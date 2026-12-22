@@ -773,7 +773,6 @@ fn reading(
     Some(column.into_any_element())
 }
 
-/// The parts of the text by time.
 fn times(reading: &Reading, cx: &Context<SplatRoot>) -> gpui::Div {
     let (part, count) = (reading.part, reading.parts.len());
     let step = |to: usize| {

@@ -3,7 +3,6 @@ use super::recordings::status;
 use super::*;
 use std::{cell::OnceCell, collections::HashMap, collections::HashSet, rc::Rc};
 
-/// The rows that match the search, as places in the notes.
 pub struct ListModel {
     key: (design::memo::Revision, u64, String),
     pub rows: Vec<usize>,
@@ -12,7 +11,6 @@ pub struct ListModel {
     pub made: u64,
 }
 
-/// The place of each session, and the sessions whose title and date are not their own.
 pub struct Titles {
     places: Arc<HashMap<Uuid, usize>>,
     twins: Arc<HashSet<Uuid>>,
@@ -64,7 +62,6 @@ impl Sessions {
         model
     }
 
-    /// The session to open when the open one goes: the row under it, else the row above it.
     pub(super) fn next_in_list(&mut self, id: Uuid) -> Option<Uuid> {
         let list = self.gv_list();
         let place = self.place_of(id)?;
@@ -104,8 +101,6 @@ impl Sessions {
         })
     }
 
-    /// The place of a session in the notes. The index is made at the first question after a
-    /// change that can keep it.
     pub(super) fn place_of(&self, id: Uuid) -> Option<usize> {
         match self.ids.get(self.notes.revision()) {
             Some(places) => places.get(&id).copied(),
@@ -129,8 +124,6 @@ impl Sessions {
             .ok()
     }
 
-    /// The file name of a row whose title another session also has, and the line that the search
-    /// found.
     pub fn list_facts(&self, model: &ListModel, row: usize) -> (Option<String>, Option<String>) {
         let note = &self.notes[model.rows[row]];
         let file = model.twins.contains(&note.id);
@@ -141,12 +134,11 @@ impl Sessions {
         (file.then(|| super::super::path_name(&note.path)), excerpt)
     }
 
-    /// The recorder's or the processing's state in the row of `session`, and its spoken words.
     pub fn list_status(&self, session: Uuid) -> Option<(RecordingStatus, String)> {
         let live = self.live.as_ref().map(|live| live.session);
         let job = self.job.as_ref().map(|(_, session)| *session);
         if live == Some(session) || job == Some(session) {
-            let status = self.rail_recording_status()?;
+            let status = self.recording_line()?.0;
             return Some((status, status.word.to_owned()));
         }
         let c = colors().result;
@@ -179,7 +171,6 @@ impl Sessions {
         crate::sessions::folder_read::body_term(note, &query.to_lowercase()).map(str::to_owned)
     }
 
-    /// Put the caret at the first line of the note that holds the words of a search.
     pub fn gv_show_match(&mut self, id: Uuid, query: &str) {
         if self.selected == Some(id)
             && !self.gv_locked()

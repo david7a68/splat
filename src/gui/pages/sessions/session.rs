@@ -294,7 +294,6 @@ pub(super) fn render(
     (pane.into_any_element(), columns)
 }
 
-/// What the page says below the note. The open plan shows the acts itself.
 fn messages(
     root: &mut SplatRoot,
     scope: &kit::UndoScope,
@@ -559,7 +558,6 @@ pub(super) fn record_line(
     )
 }
 
-/// The question before a recording starts: what is recorded, and where the audio goes.
 fn record_question(
     root: &mut SplatRoot,
     window: &mut Window,

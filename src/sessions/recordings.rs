@@ -11,7 +11,6 @@ const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events"
 const NO_FOLDER: &str = "Session folder is gone. Edit the session folder before recording.";
 const DRAFT_WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
 
-/// What processing made from a recording, in the order of the tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Made {
     Summary,
@@ -51,7 +50,6 @@ impl Made {
     }
 }
 
-/// The recorder and the session that it records.
 pub struct Live {
     pub session: Uuid,
     pub label: String,
@@ -78,15 +76,12 @@ impl AlertKind {
     }
 }
 
-/// A fault of the recorder or of the job, on every page until the DM ends it.
 pub struct Alert {
     pub kind: AlertKind,
     pub words: String,
     pub session: Uuid,
     pub recording: Option<Recording>,
-    /// The recorder's own words.
     pub said: Option<String>,
-    /// Why the last try did not start.
     pub problem: Option<String>,
 }
 
@@ -107,7 +102,6 @@ pub(super) fn status(icon: &'static str, word: &'static str, color: Color) -> Re
     }
 }
 
-/// A question before the recorder starts. The press must match what the DM read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordRequest {
     pub session: Uuid,
@@ -116,13 +110,11 @@ pub struct RecordRequest {
     input: Option<String>,
 }
 
-/// Why a recording cannot be processed, and the setting that repairs it.
 pub struct ProcessBlock {
     pub words: String,
     pub link: Option<SettingsLink>,
 }
 
-/// The words of one recording, in parts by time.
 pub struct Reading {
     pub recording: PathBuf,
     pub title: String,
@@ -133,10 +125,8 @@ pub struct Reading {
     pub short_of: Option<(u64, u64)>,
     pub parts: Vec<(String, String)>,
     pub part: usize,
-    /// The part's words, up to the marker's line if the DM came from a marker.
     pub body: Arc<str>,
     pub marker: Option<ReadMarker>,
-    /// A new part: the page starts it at the top.
     pub fresh: bool,
     marker_ranges: Vec<std::ops::Range<usize>>,
 }
@@ -149,7 +139,6 @@ pub struct ReadMarker {
 }
 
 impl Reading {
-    /// Show a part, opened at `marker` when that starts at a byte of the part.
     fn show(&mut self, part: usize, marker: Option<(Arc<Suggestion>, usize)>) {
         let (time, text) = &self.parts[part];
         let mut body = text.replace(DRAFT_WARNING, "");
@@ -174,7 +163,6 @@ impl Reading {
         (self.part, self.body, self.fresh) = (part, body.into(), true);
     }
 
-    /// The part that holds a byte of the full text, and the place in it.
     fn part_at(&self, mut byte: usize) -> Option<(usize, usize)> {
         for (part, (_, words)) in self.parts.iter().enumerate() {
             if byte < words.len() {
@@ -245,7 +233,6 @@ pub fn processing_llm(settings: &ProcessingSettings) -> String {
     }
 }
 
-/// What processing sends, and to whom.
 pub fn recording_destination(
     settings: &ProcessingSettings,
     plan: AudioPlan,
@@ -345,7 +332,6 @@ impl Recording {
         }
     }
 
-    /// The stored reason of the state in plain words, and the recorder's own words.
     pub fn reason(&self) -> Option<(String, Option<String>)> {
         let words = self.status.as_ref()?;
         if let Some(cancelled) = words.strip_prefix("Processing cancelled: ") {
@@ -409,7 +395,6 @@ impl Sessions {
         }
     }
 
-    /// Once a second: the files that the rows and the alerts show.
     pub(super) fn follow_recordings(&mut self) {
         for alert in &mut self.alerts {
             if let Some(recording) = &mut alert.recording {
@@ -452,14 +437,12 @@ impl Sessions {
         self.recordings_here(session) && self.recordings.iter().any(|row| row.path == path)
     }
 
-    /// The recorder that no longer saves, when no row on the screen says so.
     pub fn stalled_elsewhere(&self) -> Option<&Live> {
         self.live.as_ref().filter(|live| {
             live.recorder.stalled() && !self.row_here(live.session, live.recorder.path())
         })
     }
 
-    /// The alerts that no row on the screen shows.
     pub fn alerts_elsewhere(&self) -> impl Iterator<Item = (usize, &Alert)> {
         self.alerts.iter().enumerate().filter(|(_, alert)| {
             let recording = alert.recording.as_ref();
@@ -486,7 +469,6 @@ impl Sessions {
         });
     }
 
-    /// The recording that stopped by itself: its row offers to record again.
     pub fn recovers(&self, path: &Path) -> bool {
         match &self.live {
             Some(live) => live.recorder.stalled() && live.recorder.path() == path,
@@ -546,57 +528,44 @@ impl Sessions {
         })
     }
 
-    pub fn rail_recording_status(&self) -> Option<RecordingStatus> {
+    pub fn recording_line(&self) -> Option<(RecordingStatus, String, String)> {
         let c = colors();
-        if self.live.is_some() {
-            return self.recording_status();
-        }
-        if self.job.is_some() {
-            return Some(status(icons::AUDIO, "Processing", c.connection.busy));
-        }
-        if let Some(alert) = self.alerts.last() {
-            let word = match alert.kind {
-                AlertKind::Stopped => "Recording stopped",
-                AlertKind::Unverified => "Check recording",
-                AlertKind::Failed => "Processing failed",
-                AlertKind::Cancelled => {
-                    return Some(status(icons::WARN, CANCELLED, c.result.warning));
-                }
-            };
-            return Some(status(icons::ERROR, word, c.result.error));
-        }
-        match &self.processed {
-            Some(done) if done.warned => Some(status(icons::WARN, "Processed", c.result.warning)),
-            Some(_) => Some(status(icons::OK, "Processed", c.result.success)),
-            None => self
-                .saved_at
-                .is_some()
-                .then(|| status(icons::OK, "Recording saved", c.document.saved)),
-        }
-    }
-
-    pub fn recording_detail(&self) -> Option<String> {
-        let word = self.rail_recording_status()?.word;
-        Some(match &self.live {
-            Some(live) if !matches!(word, "Not saving audio" | "Recording silence") => {
-                format!("{word} {}", clock(live.recorder.seconds()))
-            }
-            _ => word.to_owned(),
-        })
-    }
-
-    pub fn recording_hover(&self) -> Option<String> {
+        let line = |state: RecordingStatus, words: String| (state, state.word.to_owned(), words);
         if let Some(live) = &self.live {
-            if self.recording_silence() {
-                let time = clock(live.recorder.seconds());
-                return Some(format!("Recording silence · {time} recorded"));
-            }
-        } else if let Some((job, _)) = &self.job {
-            return Some(format!("Processing · {}", job.progress.words()));
-        } else if self.alerts.is_empty() && self.job_warned() {
-            return Some("Processed, with a warning".to_owned());
+            let state = self.recording_status()?;
+            let time = clock(live.recorder.seconds());
+            return Some(match state.word {
+                "Not saving audio" => line(state, state.word.to_owned()),
+                "Recording silence" => line(state, format!("{} · {time} recorded", state.word)),
+                word => (state, format!("{word} {time}"), format!("{word} {time}")),
+            });
         }
-        self.recording_detail()
+        if let Some((job, _)) = &self.job {
+            let state = status(icons::AUDIO, "Processing", c.connection.busy);
+            let words = format!("Processing · {}", job.progress.words());
+            return Some(line(state, words));
+        }
+        let state = match (self.alerts.last().map(|alert| alert.kind), &self.processed) {
+            (Some(AlertKind::Cancelled), _) => status(icons::WARN, CANCELLED, c.result.warning),
+            (Some(kind), _) => {
+                let word = match kind {
+                    AlertKind::Stopped => "Recording stopped",
+                    AlertKind::Unverified => "Check recording",
+                    _ => "Processing failed",
+                };
+                status(icons::ERROR, word, c.result.error)
+            }
+            (None, Some(done)) if done.warned => {
+                let state = status(icons::WARN, "Processed", c.result.warning);
+                return Some(line(state, "Processed, with a warning".to_owned()));
+            }
+            (None, Some(_)) => status(icons::OK, "Processed", c.result.success),
+            (None, None) => {
+                self.saved_at.as_ref()?;
+                status(icons::OK, "Recording saved", c.document.saved)
+            }
+        };
+        Some(line(state, state.word.to_owned()))
     }
 
     pub fn recording_silence(&self) -> bool {
@@ -610,7 +579,6 @@ impl Sessions {
             .then_some("Recording silence. Check the input in Settings.")
     }
 
-    /// What the microphone does now, beside the state and the time.
     pub fn microphone_words(&self) -> Option<&'static str> {
         let recorder = &self.live.as_ref()?.recorder;
         Some(match recorder.health() {
@@ -682,7 +650,6 @@ impl Sessions {
         self.wants_recording_settings = Some(RecordingDestination::Input);
     }
 
-    /// Open the question before a recording at the next frame.
     pub fn ask_to_record(&mut self) {
         self.asks_to_record = true;
     }
@@ -702,7 +669,6 @@ impl Sessions {
         })
     }
 
-    /// The question's words. `dated` tells of a session from an earlier day.
     pub fn record_question(
         &self,
         request: &RecordRequest,
@@ -955,7 +921,6 @@ impl Sessions {
         })
     }
 
-    /// The session's name, and the words that processing sends about it.
     pub fn processing_context(&mut self, session: Uuid, book: &Book) -> Option<(String, String)> {
         let input = self.read_processing_context(session, book);
         let problem = input.as_ref().err().cloned();
@@ -1009,7 +974,6 @@ impl Sessions {
         Ok((note.label(), context))
     }
 
-    /// Ask before new results replace those of `path`.
     pub fn ask_to_replace(&mut self, session: Uuid, path: &Path) {
         if self.selected != Some(session) || !self.recordings_here(session) {
             self.open_recording(session, Some(path.to_owned()));
@@ -1019,7 +983,6 @@ impl Sessions {
         }
     }
 
-    /// The question before new results replace the old ones.
     pub fn replace_question(&self, path: &Path, settings: &ProcessingSettings) -> Option<String> {
         let replace = self.confirm_again.as_ref();
         let replace = replace.filter(|replace| replace.recording() == path)?;
@@ -1034,7 +997,6 @@ impl Sessions {
         ))
     }
 
-    /// Process the recording that the DM saw: `shown.audio` is what the page said it sends.
     pub fn process_recording(
         &mut self,
         ctx: &StateContext,
@@ -1139,7 +1101,6 @@ impl Sessions {
         }
     }
 
-    /// Add a marked event to the Timeline, if the recording still says it.
     pub fn add_marked(&mut self, path: &Path, suggestion: &Suggestion, book: &mut Book) {
         if suggestion.text(path).is_none() {
             self.recording_changed();
@@ -1161,7 +1122,6 @@ impl Sessions {
             .refuse("The recording changed. Read its events again.");
     }
 
-    /// Read the transcript at a marked event.
     pub fn read_marked(&mut self, path: &Path, suggestion: &Arc<Suggestion>) {
         match suggestion.text(path) {
             Some(text) => self.open_reading(path, suggestion.made, Ok(text), Some(suggestion)),
@@ -1169,7 +1129,6 @@ impl Sessions {
         }
     }
 
-    /// Read what processing made, near the time that the open text shows.
     pub fn read_made(&mut self, path: &Path, made: Made) {
         let time = self.reading.as_ref().and_then(|reading| {
             part_seconds(&reading.parts[reading.part].0).filter(|_| reading.recording == path)
@@ -1239,8 +1198,6 @@ impl Sessions {
         }
     }
 
-    /// Show the passage at a byte of the full text: the marker there, or the file and the
-    /// bytes to mark in it.
     pub fn read_match(&mut self, byte: usize) -> Option<(PathBuf, std::ops::Range<usize>)> {
         let reading = self.reading.as_mut()?;
         let (part, offset) = reading.part_at(byte)?;

@@ -7,7 +7,6 @@ use crate::timeline::page::SessionLink;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// The notes that link to an event, and how often each label stands for it.
 #[derive(Default)]
 struct Mentioned {
     notes: Vec<(Uuid, String)>,
@@ -19,7 +18,6 @@ pub(super) struct TimelineLinks {
     events: HashMap<String, Mentioned>,
 }
 
-/// Links that still say an old title of an event.
 pub struct LinkOffer {
     pub words: String,
     pub label: String,
@@ -32,12 +30,10 @@ pub struct WrittenRead {
     draft: Option<(Uuid, BodyRevision)>,
 }
 
-/// The key of the result of a change of an event's links.
 pub fn event_key(event: &str) -> String {
     format!("event:{event}")
 }
 
-/// The body with the links to `only` under their events' titles now, and how many changed.
 pub(super) fn links_for_event(body: &str, book: &Book, only: &str) -> (String, usize) {
     let (mut out, mut copied, mut count) = (String::new(), 0, 0);
     let renamed = book.renamed_links.get(only);
@@ -92,7 +88,6 @@ impl Sessions {
         }
     }
 
-    /// Each session with its file in the folder and its name, for a menu.
     pub fn note_choices(&self) -> Vec<(Uuid, &Path, String)> {
         let folder = self.folder.as_deref().unwrap_or(Path::new(""));
         let file = |path| Path::strip_prefix(path, folder).unwrap_or(path);
@@ -123,7 +118,6 @@ impl Sessions {
             .zip(self.draft.as_ref().map(|draft| draft.body.revision()))
     }
 
-    /// The links to each event, read again after a change of the folder or of the open note.
     fn timeline_links(&mut self, event: &str) -> Option<&Mentioned> {
         let draft = self.draft_read();
         if self
@@ -174,7 +168,6 @@ impl Sessions {
         })
     }
 
-    /// The note of `session` for one act: the open draft, or its file.
     pub(super) fn with_note<R>(
         &mut self,
         session: Uuid,
@@ -199,7 +192,6 @@ impl Sessions {
         result
     }
 
-    /// Put an event's title now in each link to it, in every note. One Undo puts all back.
     pub fn update_event_links(&mut self, book: &Book, event: &str) {
         let Some(at) = book.position(event) else {
             return;
@@ -321,7 +313,6 @@ impl Sessions {
             || self.draft.iter().chain(&self.template_draft).any(in_draft)
     }
 
-    /// An encounter or a group has a new name: its links in every note follow.
     pub fn rename_links(&mut self, old: &str, new: &str) {
         if let Some(campaign) = &self.campaign {
             let entries = splat::content::read_directory(&campaign.path);
@@ -399,7 +390,6 @@ impl Sessions {
             .collect()
     }
 
-    /// Give Lookup the words of the notes and the events that changed since `seen`.
     pub fn follow_written(
         &mut self,
         book: &Book,

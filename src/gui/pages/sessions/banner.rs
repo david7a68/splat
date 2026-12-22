@@ -71,7 +71,6 @@ pub(crate) fn render(
     Some(notice.into_any_element())
 }
 
-/// The Notes panel holds the note: its question stands under the panel.
 fn beside_notes(root: &SplatRoot, window: &Window, cx: &Context<SplatRoot>) -> gpui::Pixels {
     let panel = root.app.sessions.notes_open
         && root.app.page != crate::Page::Sessions
@@ -244,7 +243,6 @@ fn alert_words(alert: &Alert, folder_gone: bool, missing_input: bool) -> String 
     format!("{} {recovery}", alert.words)
 }
 
-/// Two files with one id, and the files that Splat cannot read.
 fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) {
     let sessions = &root.app.sessions;
     if !sessions.notebook_visible() {
@@ -278,7 +276,6 @@ fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) 
     }
 }
 
-/// The question of a draft whose file changed, went away, or could not be written.
 fn draft_warning(
     root: &SplatRoot,
     draft: &Draft,

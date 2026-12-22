@@ -30,13 +30,10 @@ pub fn files_parsed() -> usize {
     PARSED.with(std::cell::Cell::get)
 }
 
-/// What a file says. Its last note stays in the list while the file cannot be read.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Found {
     note: Option<Note>,
-    /// The file says that it holds a session, and its properties cannot be read.
     broken: bool,
-    /// The file holds text that Splat could read.
     text: bool,
     mentions: Vec<String>,
     labels: Vec<(String, String)>,
@@ -46,7 +43,6 @@ struct Found {
 }
 
 impl Found {
-    /// The note, when the file holds it now.
     fn whole(&self) -> Option<&Note> {
         self.note.as_ref().filter(|_| self.text && !self.broken)
     }
@@ -99,7 +95,6 @@ pub struct SessionFolder {
     words: Words,
 }
 
-/// The search index of the notes. A file keeps its place in it.
 #[derive(Default)]
 struct Words {
     places: HashMap<PathBuf, usize>,
@@ -116,7 +111,8 @@ impl Words {
         });
         let lower = text.to_lowercase();
         let words: std::collections::BTreeSet<_> = splat_content::matching::words(&lower).collect();
-        self.index.replace(place, |add| words.into_iter().for_each(add));
+        self.index
+            .replace(place, |add| words.into_iter().for_each(add));
         self.revision += 1;
     }
 
@@ -340,8 +336,6 @@ impl SessionFolder {
         note.also.is_empty().then_some(note)
     }
 
-    /// Whether the last session before `id` with a fight's rewards wrote their XP. A file that
-    /// cannot be read may be that session: then there is no answer.
     pub(super) fn prior_xp(&self, id: Uuid, book: &crate::timeline::Book) -> Option<bool> {
         if (self.files.values()).any(|file| !file.found.text || file.found.broken) {
             return None;
@@ -405,8 +399,8 @@ impl SessionFolder {
                     any |= planned.put(note.id, note.number, file, plans);
                 }
             }
-            any |= planned
-                .keep_only(|id| rows.get(id).is_some_and(|at| plans(&notes[*at]).is_some()));
+            any |=
+                planned.keep_only(|id| rows.get(id).is_some_and(|at| plans(&notes[*at]).is_some()));
             changed(any)
         });
     }
@@ -514,4 +508,3 @@ fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, 
     };
     (found, Some(body))
 }
-

@@ -22,7 +22,6 @@ use uuid::Uuid;
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
 const RECAP: &str = "Recap of last time";
 use crate::sessions::{PLAN, WHAT_HAPPENED};
-/// The parts that a note can have carried over, as its properties say them.
 const PARTS: [&str; 3] = ["recap", "plan", "threads"];
 
 pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
@@ -48,8 +47,6 @@ fn carried(text: &str) -> Carried {
         .unwrap_or_default()
 }
 
-/// What a section holds, in the pieces that go over whole: a task with the lines under it, a
-/// block of code, or a line.
 fn units(found: &Headings<'_>, heading: &str) -> Vec<String> {
     let body = found.body();
     let comments = Commented::of(body);
@@ -130,7 +127,6 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
         })
 }
 
-/// The open scenes and the fights that were not played.
 fn to_come(
     found: &Headings<'_>,
     targets: &super::plan::Targets,
@@ -175,7 +171,6 @@ enum Recap {
     Later,
     Embed,
     Draft,
-    /// The DM wrote the notes after a draft went over: a link takes its place.
     Swap,
 }
 
@@ -225,7 +220,6 @@ impl Offer {
         (!offer.listed().is_empty()).then_some(offer)
     }
 
-    /// What goes over, in words. Empty: nothing.
     fn listed(&self) -> String {
         let recap = match self.recap {
             Recap::Embed | Recap::Draft => "recap",
@@ -252,7 +246,6 @@ impl Offer {
     }
 }
 
-/// The note with what `source` left, and what to say. `Err`: why nothing goes over.
 fn carry(text: &str, source: &Source) -> Result<(String, String), String> {
     let nothing = || ActFault::LineChanged.words().to_owned();
     let offer = Offer::of(text, source).ok_or_else(nothing)?;
@@ -308,7 +301,10 @@ impl Sessions {
         let shape = book.shape();
         let mut events = shape.of_session(Some(session)).iter();
         self.current() == Some(session)
-            && self.live.as_ref().is_none_or(|live| live.session != session)
+            && self
+                .live
+                .as_ref()
+                .is_none_or(|live| live.session != session)
             && !events.any(|at| book.events()[*at].run.is_some())
     }
 
@@ -327,7 +323,6 @@ impl Sessions {
         Some(Source::read(note, self.folder.as_deref()?, plan, book))
     }
 
-    /// What the button of the last session adds, or why it cannot.
     pub(super) fn carry_offer(&mut self) -> Option<Result<String, String>> {
         let draft = self.draft.as_ref()?;
         let last = self.last_time.as_mut()?.1.as_mut()?;
@@ -344,7 +339,6 @@ impl Sessions {
         offer.clone().map(Ok)
     }
 
-    /// Add what the last session left to the open note, if it still is what the DM was shown.
     pub(super) fn carry_over(
         &mut self,
         session: Uuid,
@@ -377,9 +371,7 @@ impl Sessions {
         };
         let mut said = Err(String::new());
         let result = draft.apply_with_properties(session, |text| {
-            let (text, words) = carry(text, &source)
-                .map_err(|why| said = Err(why))
-                .ok()?;
+            let (text, words) = carry(text, &source).map_err(|why| said = Err(why)).ok()?;
             said = Ok(words);
             Some(text)
         });
@@ -399,10 +391,8 @@ impl Sessions {
 
 use crate::lookup::embed::Fault as EmbedFault;
 
-/// What the embeds of the open note depend on, beside their own lines.
 type EmbedKey = (Option<Uuid>, Option<u64>, design::memo::Revision);
 
-/// The previews of the open note. The embeds stay while the DM types: each reads a file.
 #[derive(Default)]
 pub(super) struct Previews {
     read: Option<(ReadKey, NotePreviews)>,
@@ -462,7 +452,9 @@ impl Sessions {
             super::compact_plan(&found, &plan.targets, &model.scene_lines(), events, beside)
                 .filter(|(range, _)| range.start >= start);
         let written = |range| super::has_written_text(&found, range);
-        let rest = compact.as_ref().map_or(start..start, |(range, _)| range.clone());
+        let rest = compact
+            .as_ref()
+            .map_or(start..start, |(range, _)| range.clone());
         if key.playing && (written(start..rest.start) || written(rest.end..body.len())) {
             for range in crate::sessions::empty_sections(&found) {
                 if range.start >= start {
@@ -508,12 +500,15 @@ impl Sessions {
         Some(items)
     }
 
-    /// The sessions that a link by name or by path can mean.
     fn sessions_named(&self, link: &str) -> Vec<&Note> {
         let link = link.trim_start_matches('/').to_lowercase();
         let link = link.trim_end_matches(".md");
         let named = |note: &&Note| {
-            let path = note.path.with_extension("").to_string_lossy().to_lowercase();
+            let path = note
+                .path
+                .with_extension("")
+                .to_string_lossy()
+                .to_lowercase();
             Path::new(&path).ends_with(link)
         };
         self.notes.iter().filter(named).collect()
@@ -558,7 +553,10 @@ impl Sessions {
                     return None;
                 }
                 let is_session = item.note_role() == Some(crate::world::Role::Session);
-                let session = self.notes.iter().find(|note| is_session && note.path == path);
+                let session = self
+                    .notes
+                    .iter()
+                    .find(|note| is_session && note.path == path);
                 if is_session && session.is_none() {
                     return None;
                 }

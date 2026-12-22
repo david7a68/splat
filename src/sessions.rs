@@ -80,7 +80,6 @@ use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
-/// Give a copy of a session's file an identity of its own.
 fn new_identity(path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String> {
     let name = path_name(path);
     let before = fs::read_to_string(path);
@@ -287,7 +286,6 @@ impl StorageCounts {
     }
 }
 
-/// Move each session file to another folder. All files move, or none.
 pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
@@ -625,11 +623,9 @@ impl Recording {
     }
 }
 
-/// An event that processing marked in a recording's text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
     pub made: page::Made,
-    /// Its place among the markers of that text, and in the recording's list.
     pub nth: usize,
     pub index: usize,
     pub source: crate::timeline::RecordedMarker,
@@ -655,7 +651,6 @@ impl Suggestion {
         list
     }
 
-    /// The text that holds the marker, if it still does.
     pub fn text(&self, path: &Path) -> Option<String> {
         let text = fs::read_to_string(self.made.path(path)).ok()?;
         let markers = crate::timeline::parse_markers(body_of(&text));
@@ -769,7 +764,6 @@ fn made_from(recording: &Path) -> [(&'static str, PathBuf); 6] {
     ]
 }
 
-/// A recording and its files as the question before the delete showed them.
 #[derive(Clone, Debug)]
 pub struct RecordingShown {
     pub path: PathBuf,
@@ -808,8 +802,6 @@ impl RecordingShown {
     }
 }
 
-/// Remove the files that the question showed: the audio last, and no file that changed since.
-/// Says what went and what stays, or where it stopped.
 pub fn delete_recording(shown: &RecordingShown) -> Result<String, String> {
     use file_batch::{Refusal, Seen};
     let act = match shown.bin.is_trash() {
@@ -902,15 +894,16 @@ fn line_end(body: &str, next: usize) -> usize {
     next - usize::from(next < body.len())
 }
 
-/// A line without its list mark, and its task box.
 pub fn bare(line: &str) -> &str {
     let line = line.trim();
-    let item = || ["- ", "* ", "+ "].iter().find_map(|mark| line.strip_prefix(mark));
+    let item = || {
+        ["- ", "* ", "+ "]
+            .iter()
+            .find_map(|mark| line.strip_prefix(mark))
+    };
     task_parts(line).map_or_else(|| item().unwrap_or(line).trim(), |(_, words)| words)
 }
 
-/// Put `block` at the end of a section, or in a new section at the end of the note. The items of
-/// one list stand together; other words get a blank line before them.
 pub fn add_below(body: &mut String, heading: &str, block: &str) -> Range<usize> {
     if let Some(section) = section(body, heading) {
         return put_below(body, section.words, block);
@@ -944,14 +937,17 @@ fn put_below(body: &mut String, within: Range<usize>, block: &str) -> Range<usiz
             (within.end, within.is_empty() && within.end > 0, tail)
         }
     };
-    let ending = if body[..at].is_empty() || body[..at].ends_with('\n') { "" } else { "\n" };
+    let ending = if body[..at].is_empty() || body[..at].ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
     let before = format!("{ending}{}", if blank { "\n" } else { "" });
     body.insert_str(at, &format!("{before}{block}\n{tail}"));
     let start = at + before.len();
     start..start + block.len()
 }
 
-/// Add words under What happened, or at the end of a note without it. Returns their end.
 pub fn insert_in_note(body: &mut String, words: &str) -> usize {
     let within = section(body, WHAT_HAPPENED).map_or(0..body.len(), |section| section.words);
     put_below(body, within, words.trim()).end
@@ -2189,9 +2185,7 @@ fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'s
     let mut after = text.to_owned();
     let block_at = add_below(&mut after, REWARDS, block.trim_end()).start;
     let read = outline(&after);
-    let mut matching = read
-        .iter()
-        .filter(|found| !found.review && found.id == id);
+    let mut matching = read.iter().filter(|found| !found.review && found.id == id);
     let ours = matching
         .next()
         .is_some_and(|found| found.range == (block_at..block_at + block.len()))

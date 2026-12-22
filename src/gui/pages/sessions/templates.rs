@@ -62,7 +62,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// A template with a built-in name goes back to the built-in words.
 fn delete_word(name: &str) -> &'static str {
     let built_in = crate::sessions::BUILT_IN_TEMPLATES;
     match built_in.iter().any(|(other, _)| *other == name) {

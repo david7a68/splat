@@ -505,6 +505,6 @@ pub(crate) fn render_notes_panel(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<note::NoteText>) {
+) -> (AnyElement, Option<kit::NoteHandle>) {
     panel::render(root, window, cx)
 }

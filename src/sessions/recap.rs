@@ -3,7 +3,6 @@
 use super::*;
 use splat_campaign::file_batch::Print;
 
-/// The session before the open one, read once after each scan.
 pub(super) struct LastTime {
     body: Arc<str>,
     print: Print,
@@ -17,14 +16,11 @@ pub(super) struct LastTime {
 pub struct LastTimeView {
     pub id: Uuid,
     pub label: String,
-    /// The first line of what happened.
     pub preview: String,
     pub full: String,
-    /// What the carry-over button adds, or why there is none.
     pub carry: Option<Result<String, String>>,
 }
 
-/// The words of a session beside the open one, for one print of its file.
 #[derive(Default)]
 pub enum Comparison {
     #[default]
@@ -325,8 +321,6 @@ impl Sessions {
         })
     }
 
-    /// The words of `note` for the comparison. A file that cannot be read is tried again at the
-    /// next scan.
     pub fn gv_compare(&self, note: &Note, cache: &mut Comparison) -> Option<Arc<str>> {
         let print = self.folder_read.note_print(&note.path)?;
         if let Some((owner, Some(last))) = &self.last_time

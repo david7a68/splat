@@ -6,8 +6,8 @@ use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::{EmbedFrom, PreviewContent};
 use gpui::{
-    AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window, div,
+    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Window, div,
 };
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, sync::Arc};
@@ -24,9 +24,9 @@ pub(crate) struct State {
     previews: Memo<Revision, PreviewRows>,
     comparison: kit::comparison::Review,
     template_comparison: kit::comparison::Review,
-    page_text: Option<NoteText>,
+    page_text: Option<kit::NoteHandle>,
     #[cfg(test)]
-    pub(crate) platform_text: Option<NoteText>,
+    pub(crate) platform_text: Option<kit::NoteHandle>,
 }
 
 impl State {
@@ -51,116 +51,7 @@ impl State {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct NoteText(kit::NoteHandle);
-
-impl NoteText {
-    fn input(&self, window: &mut Window, cx: &mut App) -> impl gpui::InputHandler {
-        if !self.0.focused(window, cx) {
-            self.0.focus(window, cx);
-        }
-        self.0.input_handler(cx)
-    }
-
-    fn put(&self, words: &str, window: &mut Window, cx: &mut App) {
-        let words = splat_content_ui::note_editor::normalise_line_endings(words);
-        self.input(window, cx)
-            .replace_text_in_range(None, &words, window, cx);
-    }
-}
-
-impl gpui::InputHandler for NoteText {
-    fn selected_text_range(
-        &mut self,
-        ignore_disabled_input: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui::UTF16Selection> {
-        self.0
-            .input_handler(cx)
-            .selected_text_range(ignore_disabled_input, window, cx)
-    }
-
-    fn marked_text_range(
-        &mut self,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<std::ops::Range<usize>> {
-        self.0.input_handler(cx).marked_text_range(window, cx)
-    }
-
-    fn text_for_range(
-        &mut self,
-        range_utf16: std::ops::Range<usize>,
-        adjusted_range: &mut Option<std::ops::Range<usize>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<String> {
-        self.0
-            .input_handler(cx)
-            .text_for_range(range_utf16, adjusted_range, window, cx)
-    }
-
-    fn replace_text_in_range(
-        &mut self,
-        replacement_range: Option<std::ops::Range<usize>>,
-        text: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.input(window, cx)
-            .replace_text_in_range(replacement_range, text, window, cx);
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        range_utf16: Option<std::ops::Range<usize>>,
-        new_text: &str,
-        new_selected_range: Option<std::ops::Range<usize>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.input(window, cx).replace_and_mark_text_in_range(
-            range_utf16,
-            new_text,
-            new_selected_range,
-            window,
-            cx,
-        );
-    }
-
-    fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
-        self.0.input_handler(cx).unmark_text(window, cx);
-    }
-
-    fn paste(&mut self, item: gpui::ClipboardItem, window: &mut Window, cx: &mut App) {
-        self.0.paste_from_page(Some(item), window, cx);
-    }
-
-    fn bounds_for_range(
-        &mut self,
-        range_utf16: std::ops::Range<usize>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<gpui::Bounds<gpui::Pixels>> {
-        self.0
-            .input_handler(cx)
-            .bounds_for_range(range_utf16, window, cx)
-    }
-
-    fn character_index_for_point(
-        &mut self,
-        point: gpui::Point<gpui::Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<usize> {
-        self.0
-            .input_handler(cx)
-            .character_index_for_point(point, window, cx)
-    }
-}
-
-pub(crate) fn set_page_text(root: &mut SplatRoot, text: Option<NoteText>) {
+pub(crate) fn set_page_text(root: &mut SplatRoot, text: Option<kit::NoteHandle>) {
     root.pages.sessions.note.page_text = text;
     #[cfg(test)]
     {
@@ -170,7 +61,7 @@ pub(crate) fn set_page_text(root: &mut SplatRoot, text: Option<NoteText>) {
 
 pub(crate) fn text_input(
     root: &gpui::WeakEntity<SplatRoot>,
-    text: NoteText,
+    text: kit::NoteHandle,
     area: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut App,
@@ -184,10 +75,10 @@ pub(crate) fn text_input(
     }
     #[cfg(not(test))]
     let _ = root;
-    window.handle_input(area, text, cx);
+    window.handle_input(area, text.input_handler(cx), cx);
 }
 
-pub(crate) fn page_text(root: &SplatRoot) -> Option<NoteText> {
+pub(crate) fn page_text(root: &SplatRoot) -> Option<kit::NoteHandle> {
     root.pages.sessions.note.page_text.clone()
 }
 
@@ -234,7 +125,7 @@ pub(super) fn keys(
     let words = if paste {
         let clipboard = cx.read_from_clipboard();
         if !modifiers.shift {
-            text.0.paste_from_page(clipboard, window, cx);
+            text.paste_from_page(clipboard, window, cx);
             cx.stop_propagation();
             cx.notify();
             return;
@@ -251,7 +142,15 @@ pub(super) fn keys(
     let Some(words) = words.filter(|words| !words.is_empty()) else {
         return;
     };
-    text.put(&words, window, cx);
+    text.focus(window, cx);
+    let words = splat_content_ui::note_editor::normalise_line_endings(&words);
+    gpui::InputHandler::replace_text_in_range(
+        &mut text.input_handler(cx),
+        None,
+        &words,
+        window,
+        cx,
+    );
     cx.stop_propagation();
     cx.notify();
 }
@@ -312,9 +211,8 @@ pub(super) fn panel_editor(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<NoteText>) {
-    let (editor, handle) = drawn_editor(root, NoteView::Panel, false, window, cx);
-    (editor, handle.map(NoteText))
+) -> (AnyElement, Option<kit::NoteHandle>) {
+    drawn_editor(root, NoteView::Panel, false, window, cx)
 }
 
 pub(crate) fn document(
@@ -416,6 +314,10 @@ fn drawn_editor(
     )));
     let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
     let typed_here = in_panel && root.focus.is_focused(window);
+    if typed_here && handle.composing(window, cx) {
+        handle.focus(window, cx);
+    }
+    let typed = handle.clone();
     let file = session.and_then(|session| {
         let note = root.app.sessions.gv_note_of(session)?;
         Some(std::rc::Rc::<std::path::Path>::from(note.path.as_path()))
@@ -443,7 +345,11 @@ fn drawn_editor(
     .fill()
     .document(from.clone())
     .on_note_link(follow_link(from, cx))
-    .on_edit(move |edit, base, _, cx| {
+    .on_edit(move |edit, base, window, cx| {
+        if typed_here {
+            let typed = typed.clone();
+            window.defer(cx, move |window, cx| typed.focus(window, cx));
+        }
         on_edit
             .update(cx, |root, cx| edited(root, edit, base, cx))
             .ok()

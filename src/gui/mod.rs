@@ -1001,7 +1001,7 @@ impl SplatRoot {
             area
         };
         // The page area's text input: beside the Notes panel, an input method's composition and
-        // its commit go to the note, as typed and pasted words do (`note::NoteText`).
+        // its commit go to the note, as typed and pasted words do.
         let text = pages::sessions::note::page_text(self).map(|text| {
             let focus = self.focus.clone();
             let root = cx.entity().downgrade();

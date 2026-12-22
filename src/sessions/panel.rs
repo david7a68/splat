@@ -20,7 +20,6 @@ pub(super) enum PanelState {
     Closed(Panel),
 }
 
-/// What the Sessions page keeps for a campaign.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Notebook {
     pub(super) panel: PanelState,
@@ -37,7 +36,6 @@ impl Notebook {
     }
 }
 
-/// What the notes panel beside another page shows.
 pub enum NotesPanel {
     NoSession,
     NoCurrent,
@@ -82,7 +80,6 @@ impl Sessions {
         }
     }
 
-    /// The first panel of a campaign: the comparison, open on a wide page.
     pub fn gv_init_panel(&mut self, compare: bool) {
         if self.panel_state() == PanelState::Auto && self.notes.len() > 1 {
             self.initial_panel = match compare {
@@ -126,7 +123,6 @@ impl Sessions {
         self.panel_state() == PanelState::Open(Panel::List)
     }
 
-    /// The page shows a note, or the form of its details.
     pub fn notebook_visible(&self) -> bool {
         self.on_page
             && self.view == View::Notes
@@ -175,7 +171,6 @@ impl Sessions {
         self.focus_notes = (self.notes_open && self.current().is_some()).then_some(NoteLine::Play);
     }
 
-    /// What Ctrl+J does now.
     pub fn notes_hint(&mut self) -> String {
         if self.form.is_some() {
             return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();

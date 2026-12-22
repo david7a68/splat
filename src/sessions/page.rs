@@ -104,7 +104,6 @@ enum Agenda {
 pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -> Option<design::outcome::KeptLine<'f, ()>>
     + 'a;
 
-/// What the plan of a session shows from the rest of the app.
 pub struct Plan<'a> {
     pub targets: Arc<plan::Targets>,
     pub fights: &'a [PlanFight],
@@ -152,7 +151,6 @@ impl Plan<'_> {
     }
 }
 
-/// The session that events from play go to.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 enum EventTarget {
     #[default]
@@ -170,7 +168,6 @@ pub enum Played {
     Session(Uuid),
 }
 
-/// The last processing that ended well, until the next one.
 struct Processed {
     session: Uuid,
     recording: PathBuf,
@@ -199,9 +196,7 @@ struct TonightLinks {
 
 #[derive(Default)]
 pub struct Sessions {
-    /// Results of acts on a session, a form, a template, an event's links or the folder.
     pub acts: design::acts::Acts<Sessions>,
-    /// Results of acts on the open threads of a story, by the story's id.
     pub thread_acts: design::acts::Acts<Sessions>,
     left: std::collections::HashMap<String, (files::Left, u64)>,
 
@@ -284,7 +279,6 @@ pub struct Sessions {
     processed: Option<Processed>,
     pub alerts: Vec<Alert>,
     saved_at: Option<(Uuid, PathBuf, f64)>,
-    /// The Timeline's result of an act on this page.
     pub event_act: Option<design::ResultOrder>,
     pub reading: Option<Reading>,
     pub reveal_recording: Option<PathBuf>,
@@ -344,7 +338,6 @@ pub struct Sessions {
     pub wants_index_refresh: bool,
 }
 
-/// The rail's word for a session with an earlier date.
 pub fn old_session() -> Status<'static> {
     Status {
         icon: icons::WARN,
@@ -353,7 +346,6 @@ pub fn old_session() -> Status<'static> {
     }
 }
 
-/// The names of two sessions in one sentence. Sessions with one number go by their files.
 fn two_names(open: &Note, other: &Note) -> (String, String) {
     let name = |note: &Note| match open.number == other.number {
         true => super::path_name(&note.path),
@@ -515,7 +507,6 @@ impl Sessions {
         self.select(self.current().or(self.notes.first().map(|note| note.id)));
     }
 
-    /// Read the folder again: the notes that changed since the last scan, and the templates.
     pub fn refresh(&mut self) {
         self.folder_files = None;
         let Some(folder) = self.folder.clone() else {
@@ -662,7 +653,6 @@ impl Sessions {
         self.notes_revision
     }
 
-    /// The names of the files in the folder that Splat cannot read as notes.
     pub fn unreadable(&self) -> &[String] {
         &self.unreadable
     }
@@ -709,7 +699,6 @@ impl Sessions {
         self.draft.as_ref().is_some_and(|draft| draft.unsaved())
     }
 
-    /// An input method composes in this note: the draft must stay.
     pub(super) fn draft_held(&self) -> bool {
         self.composing_view.is_some()
             && self.composing_view == self.selected
@@ -726,7 +715,6 @@ impl Sessions {
         self.select(Some(id));
     }
 
-    /// Open a session's note. A note that needs the DM's choice stays open.
     pub fn select(&mut self, session: Option<Uuid>) {
         self.before_panel = None;
         self.flush();
@@ -797,7 +785,6 @@ impl Sessions {
         }
     }
 
-    /// The session that is played, or that would be played next.
     pub fn current(&self) -> Option<Uuid> {
         if let Some(choice) = self.destination() {
             let id = choice?;
@@ -838,7 +825,6 @@ impl Sessions {
             .unwrap_or_else(|| self.played_session() != Played::No)
     }
 
-    /// The words for a session from an earlier day that the DM did not choose to play.
     pub fn dated_before_today(&mut self, id: Uuid) -> Option<String> {
         let today = self.today();
         if self.explicit_play() == Some(id) {
@@ -887,7 +873,6 @@ impl Sessions {
         }
     }
 
-    /// The session that the words of `events_go_elsewhere` name.
     pub fn events_session(&mut self, group_open: bool) -> Option<Uuid> {
         match self.group_session.filter(|_| group_open) {
             Some(id) => Some(id),
@@ -895,7 +880,6 @@ impl Sessions {
         }
     }
 
-    /// Where events from play go, when that is not the open session.
     pub fn events_go_elsewhere(&mut self, group_open: bool) -> Option<String> {
         let played = self.gv_list_playing();
         if played == self.selected {
@@ -1047,7 +1031,6 @@ impl Sessions {
         groups
     }
 
-    /// The page shows another session or view: the result of its last Timeline act ends.
     pub fn gv_follow_context(&mut self) {
         if let Some(previous) = self.before_panel.take()
             && self.gv_note_of(previous).is_some()
@@ -1066,7 +1049,6 @@ impl Sessions {
         self.event_act = None;
     }
 
-    /// Read the files on the disk at the next poll.
     pub fn check_files(&mut self) {
         self.last_check = None;
     }

@@ -26,7 +26,6 @@ pub enum FormField {
     Template,
 }
 
-/// Unsaved work that a close asks about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseWork {
     Form(Option<Uuid>),
@@ -74,7 +73,6 @@ impl Form {
         self.editing.as_ref().map(|note| note.id)
     }
 
-    /// The session number, or what the DM must enter first.
     fn check(&self, templates: &[Template]) -> Result<u32, &'static str> {
         let number = self.number.trim().parse();
         let number = number.map_err(|_| "Enter the session number as a whole number.")?;
@@ -124,7 +122,6 @@ impl Sessions {
         })
     }
 
-    /// The form's fields stand in the header of the open note.
     pub fn gv_editing_details(&self) -> bool {
         self.view == View::Notes
             && self.gv_form_open()
@@ -138,13 +135,11 @@ impl Sessions {
         self.form.as_ref().is_some_and(|form| form.date_only)
     }
 
-    /// The open session has a form with another date, which the DM left.
     pub fn gv_parked_date(&self) -> bool {
         let other = |form: &&Form| form.owner() == self.selected && form.date != form.opened[2];
         self.selected.is_some() && self.other_forms.iter().any(|form| other(&form))
     }
 
-    /// Why the form cannot be saved, or the file that it makes.
     pub fn form_ready(&self) -> Result<Option<String>, &'static str> {
         let Some(form) = &self.form else {
             return Ok(None);
@@ -193,7 +188,6 @@ impl Sessions {
         self.form.is_some()
     }
 
-    /// Discard the open form. Its words come back with Undo.
     pub fn gv_form_cancel(&mut self) {
         let Some(form) = self.form.take().filter(Form::changed) else {
             return;
@@ -259,7 +253,6 @@ impl Sessions {
         self.focus_form = Some(FormField::Date);
     }
 
-    /// Make the new session, or save the details of the open one.
     pub fn gv_form_create(&mut self, book: &Book) {
         let Some(mut form) = self.form.take() else {
             return;
@@ -348,7 +341,6 @@ impl Sessions {
         Ok(note.id)
     }
 
-    /// A new session does not take the open fight with it. The DM can move the fight.
     fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
         if let Some(fight) = &book.open_fight
             && let Some(session) = book.run_session(fight.id).filter(|session| *session != new)
@@ -377,8 +369,6 @@ impl Sessions {
         }
     }
 
-    /// Take the work that was not saved at the last close, and keep a copy of the work that is
-    /// not saved now.
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
         let campaign = self.campaign_id();
         let Some(folder) = self.folder.clone() else {
@@ -497,7 +487,6 @@ impl Sessions {
         .flatten()
     }
 
-    /// Each changed form with a name of its own: two sessions can have one title.
     fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
         let forms = || self.unsent_form().into_iter().chain(&self.other_forms);
         forms().map(move |form| {
@@ -528,7 +517,6 @@ impl Sessions {
         self.folder_unsaved() || self.has_unsaved_words() || self.template_unsaved()
     }
 
-    /// Each piece of unsaved work: its line, its place, and what stops its save.
     pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
         let mut items: Vec<_> = self
             .named_forms()
@@ -595,7 +583,6 @@ impl Sessions {
         !save_details || self.form.is_none()
     }
 
-    /// Show the unsaved work that the DM chose to keep.
     pub fn keep_editing(&mut self, item: CloseWork) {
         match item {
             CloseWork::NewTemplate | CloseWork::Template => {

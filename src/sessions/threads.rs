@@ -202,7 +202,6 @@ impl Sessions {
         self.with_note(session, act)
     }
 
-    /// Add or complete a thread of the story `subject` in the note of the played session.
     pub fn change_thread(
         &mut self,
         index: &ContentIndex,

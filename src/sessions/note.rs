@@ -6,7 +6,6 @@ use splat_content_ui::note_editor::{FreshLine, history::Change};
 
 pub type NotePreviews = design::memo::Revised<Arc<[NotePreview]>>;
 
-/// What the editor draws in place of a range of the note.
 #[derive(Clone, Debug)]
 pub struct NotePreview {
     pub range: std::ops::Range<usize>,
@@ -34,19 +33,16 @@ pub enum EmbedFrom {
     Note(Uuid),
 }
 
-/// Words that the DM typed before the editor had the focus, for one load of one note.
 pub(super) struct WaitingWords {
     owner: (Uuid, BodyRevision),
     words: String,
 }
 
-/// The line that takes the caret when the note opens.
 pub(super) enum NoteLine {
     Play,
     Created(BodyRevision),
 }
 
-/// Typing at the end of a line starts a new paragraph, and a step of its own.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     let Edit { range, text, .. } = edit;
     let at = range.start;
@@ -285,8 +281,6 @@ impl Sessions {
         self.refocus_note |= self.waiting_words.is_some();
     }
 
-    /// Give the waiting words to the editor that has the focus back. `Some(false)`: the editor
-    /// cannot take them yet.
     pub fn gv_take_words(
         &mut self,
         insert: impl FnOnce(BodyRevision, &str) -> Option<Edit>,
@@ -312,7 +306,6 @@ impl Sessions {
         Some(true)
     }
 
-    /// Add a line to the open note in one act, with its Undo.
     pub(super) fn insert_line(
         &mut self,
         words: String,
@@ -341,7 +334,6 @@ impl Sessions {
         Ok(())
     }
 
-    /// Add words under What happened, and show them.
     pub(super) fn add_to_note(&mut self, words: &str, name: String) -> bool {
         let mut end = 0;
         let said = format!("Added “{name}” to the notes.");

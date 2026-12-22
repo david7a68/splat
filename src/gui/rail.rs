@@ -256,13 +256,7 @@ fn status_slot(
         );
     }
     let mut information = v_flex().gap(RAIL_ITEM_GAP);
-    if let (Some(status), Some(words)) = (
-        app.sessions.rail_recording_status(),
-        app.sessions.recording_detail(),
-    ) {
-        let state = status.word;
-        let full = app.sessions.recording_hover();
-        let full = full.unwrap_or_else(|| state.to_owned());
+    if let Some((status, words, full)) = app.sessions.recording_line() {
         let shown = kit::Status::new(status.icon, words, theme::color(status.word_color))
             .icon_color(theme::color(status.icon_color));
         let recording = app.sessions.recording_label();
@@ -281,7 +275,7 @@ fn status_slot(
             }));
         if recording.is_some() {
             live = Some(line);
-        } else if app.sessions.job_warned() || state == "Failed" {
+        } else if app.sessions.job_warned() {
             slot = slot.child(line);
         } else {
             information = information.child(line);

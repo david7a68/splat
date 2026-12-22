@@ -9,7 +9,7 @@ pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<super::note::NoteText>) {
+) -> (AnyElement, Option<kit::NoteHandle>) {
     let mut text = None;
     let c = colors();
     let panel = root.app.sessions.gv_panel();

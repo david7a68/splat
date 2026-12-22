@@ -7,10 +7,8 @@ use std::cell::RefCell;
 
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
 
-/// What the last act on an open note left, and the draft's revision that was checked last.
 pub(super) enum Left {
     Act(NoteUndo),
-    /// A reload or a discard: the draft keeps the words.
     Dropped,
     Overwrote(WriteUndo),
 }
@@ -53,7 +51,6 @@ pub enum DraftAct {
     Save,
 }
 
-/// The files of one session that the DM is asked about before they go.
 #[derive(Clone, PartialEq)]
 pub struct SessionRemoval {
     pub id: Uuid,
@@ -77,8 +74,6 @@ fn template_key(name: &str) -> String {
 }
 
 impl Sessions {
-    /// The act stands in the footer of the open session: it is on that session, or on something
-    /// that has no other place. Templates, events and the folder show their own.
     pub fn act_here(&self, act: &design::acts::Act<Self>) -> bool {
         let (kind, id) = act.object.split_once(':').unwrap_or(("", &act.object));
         let id = Uuid::parse_str(id).ok();
@@ -99,7 +94,6 @@ impl Sessions {
         self.draft.as_mut().filter(|_| open)
     }
 
-    /// Keep what an act left on a note, for `undo_left`.
     pub(super) fn keep_left(&mut self, key: &str, left: Left) {
         let revision = self.draft_for(key).map(|draft| draft.revision());
         self.left
@@ -118,14 +112,12 @@ impl Sessions {
         undone
     }
 
-    /// The file of a note has a new place: the Undo follows it.
     pub(super) fn left_moved(&mut self, id: Uuid, from: &Path, to: &Path) {
         if let Some((Left::Act(undo), _)) = self.left.get_mut(&id.to_string()) {
             undo.moved(from, to);
         }
     }
 
-    /// An act on the open note, with its Undo.
     pub(super) fn note_done(&mut self, words: String, undo: String, act: NoteUndo) {
         if let Some(id) = self.selected {
             self.left_done(id.to_string(), words, undo, Left::Act(act));
@@ -138,7 +130,6 @@ impl Sessions {
             .done(key.clone(), words, undo, move |s| s.undo_left(&key));
     }
 
-    /// An edit of a note ends the result of the last act on it.
     pub(super) fn follow_left(&mut self) {
         let template = self.template.as_ref().map(|name| template_key(name));
         for key in [self.selected.map(|id| id.to_string()), template]
@@ -167,7 +158,6 @@ impl Sessions {
         }
     }
 
-    /// The DM's choice for a draft that needs attention, while the draft is as it was shown.
     pub fn draft_act(&mut self, template: bool, revision: u64, act: DraftAct) {
         let key = match template {
             true => self.template.as_ref().map(|name| template_key(name)),
@@ -216,7 +206,6 @@ impl Sessions {
         }
     }
 
-    /// Two files hold one session: give the copy an identity of its own.
     pub fn separate_copy(&mut self, session: Uuid, copy: &Path) {
         let note = self.gv_note_of(session);
         if !note.is_some_and(|note| note.also.iter().any(|path| path == copy)) {
@@ -281,7 +270,6 @@ impl Sessions {
         }
     }
 
-    /// The files of the open session as Splat last read them, or why they must stay.
     fn removal(&mut self, book: &Book, id: Uuid) -> Result<SessionRemoval, String> {
         if let Some(words) = self.delete_blocked(book, id) {
             return Err(words.to_owned());
@@ -334,7 +322,6 @@ impl Sessions {
         })
     }
 
-    /// Delete a session, or ask first when it has several files or the disk has no Trash.
     pub fn ask_to_delete(&mut self, book: &Book, id: Uuid) {
         if self.form.is_some() || self.gv_locked() {
             return;
@@ -431,7 +418,6 @@ impl Sessions {
         self.view = View::Notes;
     }
 
-    /// The results that the templates view shows.
     pub fn template_acts(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
         self.acts.newest_first().filter(|act| {
             design::acts::Acts::is_refusal(act) || act.object.starts_with("template:")
@@ -453,7 +439,6 @@ impl Sessions {
         self.template_draft = path.and_then(|path| Draft::without_id(path).ok());
     }
 
-    /// The open template: the first one when the DM chose none.
     pub fn open_template(&mut self) -> Option<&Template> {
         if self.template.is_none()
             && let Some(first) = self.templates.first().map(|t| t.name.clone())
@@ -673,7 +658,6 @@ impl Sessions {
         }
     }
 
-    /// The save row of the session folder, and whether the typed folder is another one.
     pub fn folder_row<'a>(
         &mut self,
         book: &Book,
@@ -701,7 +685,6 @@ impl Sessions {
         self.folder_error.clone().map(String::from)
     }
 
-    /// What the current folder keeps when the typed folder is another one.
     pub fn folder_question(&mut self, book: &Book) -> Option<String> {
         let kept = self.folder_keeps(book)?;
         Some(format!(
