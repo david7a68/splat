@@ -110,6 +110,8 @@ pub(super) fn name_command(before: &str) -> Option<(usize, &str)> {
 
 /// The key of a command's unfinished name: its line's number and words.
 pub(super) fn command_owner(before: &str) -> String {
+    #[cfg(test)]
+    super::tests::count_read();
     let line = before.matches('\n').count() + 1;
     format!("/{line} {}", before.rsplit('\n').next().unwrap_or_default())
 }

@@ -7539,7 +7539,7 @@ mod tests {
         assert_eq!(
             draft.state,
             DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
-                splat_content_ui::library::ReadOnly::Folder.reason().into()
+                splat_content_ui::library::ReadOnly::Folder.reason()
             )),
             "Z6: the campaign root"
         );

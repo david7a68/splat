@@ -1091,9 +1091,15 @@ fn the_global_keys_open_and_close_panels() {
     shell.click("Library");
     shell.press("ctrl-k ctrl-n");
     assert!(shell.lookup_open());
-    assert_eq!(shell.read_app(|app| app.library.forms()), (false, false));
+    assert_eq!(
+        shell.read_app(|app| app.library.form),
+        crate::library::Form::Closed
+    );
     shell.press("ctrl-k ctrl-n");
-    assert_eq!(shell.read_app(|app| app.library.forms()), (false, true));
+    assert_eq!(
+        shell.read_app(|app| app.library.form),
+        crate::library::Form::Entry
+    );
     shell.click("Session");
     shell.press("ctrl-n");
     shell.expect_unclipped("Session title");
@@ -1531,7 +1537,7 @@ fn the_switcher_changes_the_campaign() {
     shell.click_through(&["Manage packages…"]);
     shell.type_in("Package folder", "Sources/Weather");
     shell.press("escape");
-    assert!(!shell.read_app(|app| app.library.forms().0));
+    assert!(!shell.read_app(|app| app.library.form == crate::library::Form::Packages));
     shell.capture("gpui-switcher__03-two-drafts__960x1080");
     shell.update_and_notify(|root| root.checkpoint());
     let local = shell.read_app(|app| app.ui_store.draft_path(Some(original)).unwrap());
@@ -1568,7 +1574,7 @@ fn the_switcher_changes_the_campaign() {
     shell.click("Package draft");
     assert_eq!(shell.page(), Page::Library);
     assert_eq!(
-        shell.update_app(|app| app.library.package_form_view(&app.campaigns).path),
+        shell.update_app(|app| app.library.package.path.clone()),
         "Sources/Weather"
     );
     shell.click("Package folder");
@@ -3421,7 +3427,7 @@ fn dialogs() {
     );
     shell.click_through(&["Suggestions for Folder", "Main folder"]);
     assert_eq!(
-        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
+        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder.clone())),
         Some(String::new()),
         "Main folder keeps the copy in the destination's main folder"
     );
@@ -3429,7 +3435,7 @@ fn dialogs() {
         shell.read_app(|app| {
             app.copy_dialog
                 .as_ref()
-                .and_then(|dialog| dialog.destination())
+                .and_then(|dialog| dialog.destination)
         })
     };
     let first = destination(&mut shell);
@@ -3475,7 +3481,7 @@ fn dialogs() {
         root.app
             .copy_dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.name() == "Watch Aboleth" && dialog.plan().is_some())
+            .is_some_and(|dialog| dialog.name == "Watch Aboleth" && dialog.plan().is_some())
     });
     assert_eq!(
         shell.library_search(),
@@ -3490,7 +3496,7 @@ fn dialogs() {
         shell.read_app(|app| app
             .copy_dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.completed().is_some())),
+            .is_some_and(|dialog| dialog.copied.is_some())),
         "Enter in Copy name writes the reviewed copy"
     );
     // The copy reloads the Library behind the dialog; the step waits until the page is still, so
@@ -4076,7 +4082,7 @@ fn a_list_keeps_its_place_after_a_visit() {
             }
             Page::Library => {
                 let entry = root.app.library.entry_row(0, None).expect("an entry");
-                format!("id:library-row-{}", entry.id)
+                format!("id:library-row-{}", entry.at)
             }
             Page::Timeline => {
                 // The Timeline opens at its latest events: its last row.

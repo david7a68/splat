@@ -16,7 +16,7 @@ use gpui_component::input::Textarea;
 use pointer::{Dropped, Press};
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use splat_content_ui::note_editor::{Managed, NoteModel};
-use state::{Ed, Frame, NoteState, edit};
+use state::{Ed, Frame, NoteState, edit, event};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -316,6 +316,11 @@ impl NoteEditor {
             .text_size(frame.ty.size_px())
             .line_height(line);
         let (marks, links, repairs) = (state.clone(), state.clone(), state.clone());
+        let whole: field::LinkAt = Rc::new(move |at, cx| {
+            let state = links.read(cx);
+            state.source_link(state.source_byte(at)?, cx)
+        });
+        let (presses, area_input, follows) = (state.clone(), input.clone(), whole.clone());
         let area = div()
             .relative()
             .ml(-side)
@@ -332,23 +337,25 @@ impl NoteEditor {
             }))
             .children(rules)
             .child(field::caret_mark(field::area_caret(input.clone())))
-            .capture_any_mouse_down(on(state, |ed, event: &MouseDownEvent| {
-                if event.button == MouseButton::Left {
-                    ed.pointer_down(Press::At, event);
-                    claim_press(ed.window, ed.cx);
-                } else {
-                    ed.settle();
+            .capture_any_mouse_down(move |down, window, cx| {
+                let (left, follow) = (down.button == MouseButton::Left, down.modifiers);
+                if !left || follow.secondary(cx) {
+                    edit(&presses, window, cx, |_| ());
                 }
-            }));
+                if left {
+                    // The press that follows a link leaves the caret and the selection.
+                    let link = field::link_press(&area_input, &follows, down, window, cx);
+                    let press = link.map_or(Press::At, |_| Press::Control);
+                    event(&presses, window, cx, |ed| ed.pointer_down(press, down));
+                    claim_press(window, cx);
+                }
+            });
         let area = field::follow_links_in(
             area,
             &input,
             &press,
             self.host.links.clone(),
-            Rc::new(move |at, cx| {
-                let state = links.read(cx);
-                state.source_link(state.source_byte(at)?, cx)
-            }),
+            whole,
             Some(Rc::new(move |byte, window, cx| {
                 edit(&repairs, window, cx, |ed| {
                     if let Some(at) = ed.source_byte(byte) {
@@ -396,7 +403,9 @@ impl NoteEditor {
             let edits = state.clone();
             visual.edit_embed = Some(Rc::new(move |range, window, cx| {
                 edit(&edits, window, cx, |ed| {
-                    ed.edit_range(&drawn.map(|()| range), true)
+                    if let Some(range) = ed.now_range(&range) {
+                        ed.edit_range(range, true);
+                    }
                 });
             }));
             View::Formatted(visual)
@@ -414,7 +423,11 @@ impl NoteEditor {
             .end(end)
             .editor(view)
             .on_missing_link(move |at, window, cx| {
-                edit(&repairs, window, cx, |ed| ed.change_link(at));
+                edit(&repairs, window, cx, |ed| {
+                    if let Some(at) = ed.now(at) {
+                        ed.change_link(at.get());
+                    }
+                });
             })
             .document(links.from.clone())
             .rolls_of(self.rolls)
@@ -442,9 +455,9 @@ impl NoteEditor {
             .spelling(editor.marks.clone())
             .table_editor(frame.tables)
             .heading_folds(frame.headings)
-            .on_press_source(move |at, event, window, cx| {
+            .on_press_source(move |at, down, window, cx| {
                 let press = at.map_or(Press::Control, |_| Press::At);
-                edit(&presses, window, cx, |ed| ed.pointer_down(press, event));
+                event(&presses, window, cx, |ed| ed.pointer_down(press, down));
             })
             .on_task_press(move |act, window, cx| {
                 let resumed = !act.done()
@@ -518,7 +531,7 @@ fn on<E>(
     act: impl Fn(&mut Ed, &E) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
     let state = state.clone();
-    move |event, window, cx| edit(&state, window, cx, |ed| act(ed, event))
+    move |given, window, cx| event(&state, window, cx, |ed| act(ed, given))
 }
 
 /// Keeps what a drag brings over the editor, and draws its caret.
@@ -548,24 +561,24 @@ fn watch(state: &Entity<NoteState>) -> impl IntoElement + use<> {
     super::on_paint(move |bounds, window, cx| {
         state.update(cx, |s, cx| Ed { s, window, cx }.painted_frame(bounds));
         let (moves, ups) = (state.clone(), state.clone());
-        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+        window.on_mouse_event(move |moved: &gpui::MouseMoveEvent, phase, window, cx| {
             if phase.capture() && moves.read(cx).selecting() && !cx.has_active_drag() {
-                let held = event.pressed_button == Some(MouseButton::Left);
-                edit(&moves, window, cx, |ed| {
-                    ed.pointer_moved(event.position, held)
+                let held = moved.pressed_button == Some(MouseButton::Left);
+                event(&moves, window, cx, |ed| {
+                    ed.pointer_moved(moved.position, held)
                 });
             }
         });
-        window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
-            if !phase.capture() || event.button != MouseButton::Left {
+        window.on_mouse_event(move |up: &gpui::MouseUpEvent, phase, window, cx| {
+            if !phase.capture() || up.button != MouseButton::Left {
                 return;
             }
-            let at = event.position;
+            let at = up.position;
             let drops = cx.has_active_drag();
             if drops && !ups.read(cx).drops_at(at) {
                 return;
             }
-            let took = edit(&ups, window, cx, |ed| {
+            let took = event(&ups, window, cx, |ed| {
                 if !drops {
                     return ed.pointer_up(at);
                 }
@@ -738,10 +751,10 @@ impl RenderOnce for NoteEditor {
             .ty(Type::Prose)
             .text_color(colors().text)
             .child(column)
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            .on_mouse_down(MouseButton::Left, move |down, window, cx| {
                 let free = !window.default_prevented();
-                if free && padding.read(cx).in_open_area(event.position, cx) {
-                    edit(&padding, window, cx, |ed| ed.pointer_down(Press::At, event));
+                if free && padding.read(cx).in_open_area(down.position, cx) {
+                    event(&padding, window, cx, |ed| ed.pointer_down(Press::At, down));
                     claim_press(window, cx);
                 }
             })

@@ -1,5 +1,5 @@
 //! The folded sections of one editor. A fold hides rows only: the words stay in the note.
-use super::state::{Ed, NoteState, edit};
+use super::state::{Ed, NoteState, event};
 use crate::design::memo::Revision;
 use crate::gui::kit::markdown::{HeadingFolds, HiddenSections, hidden_sections};
 use splat_content_ui::note_editor::folds::NoteFolds;
@@ -8,11 +8,16 @@ use splat_content_ui::note_editor::{Selection, Stamped};
 use std::ops::Range;
 use std::rc::Rc;
 
+/// What the hidden sections come from: the selection, the drawn part, the folds' revision, and
+/// whether the folds are of these words.
+type Seen = (Stamped<Option<Selection>>, Range<usize>, u64, bool);
+
 #[derive(Default)]
 pub(super) struct Kept {
     draft: Option<Revision>,
     snapshot: Option<Snapshot>,
     hidden: HiddenSections,
+    seen: Option<Seen>,
     /// What a drag selected over folded sections: a copy leaves these out.
     drag: Option<(Stamped<Selection>, HiddenSections)>,
 }
@@ -44,8 +49,18 @@ impl NoteState {
         })
     }
 
-    fn hidden(&mut self) -> HiddenSections {
+    fn seen(&self) -> Seen {
+        let selection = self.model.selection().filter(|_| !self.model.holding());
+        let folds = self.folded.snapshot.as_ref().map(|now| &now.folds);
+        let revision = folds.map_or(0, |folds| folds.read(NoteFolds::revision));
+        let known = self.folded_note().is_some();
+        (self.model.stamp(selection), self.window(), revision, known)
+    }
+
+    fn hide(&mut self) {
         let drawn = self.window();
+        #[cfg(test)]
+        super::tests::count_read();
         let find = |folds: &NoteFolds| hidden_sections(folds, &drawn, None);
         let hidden = self.folded_note().map(|now| now.folds.read(find));
         let hidden = hidden.unwrap_or_default();
@@ -53,7 +68,6 @@ impl NoteState {
         if **hidden != **self.folded.hidden {
             self.folded.hidden = hidden;
         }
-        self.folded.hidden.clone()
     }
 }
 
@@ -73,9 +87,13 @@ impl Ed<'_, '_> {
         now.folds.update(|folds| folds.follow(&now));
         let owner = now.folds.clone();
         self.folded.snapshot = Some(now);
-        let selection = self.model.selection().filter(|_| !self.model.holding());
-        if let Some(range) = selection.map(Selection::range) {
-            self.change_folds(|folds, now, drawn| folds.open_at(range, now.words.len(), drawn));
+        if self.folded.seen != Some(self.seen()) {
+            let selection = self.model.selection().filter(|_| !self.model.holding());
+            if let Some(range) = selection.map(Selection::range) {
+                self.change_folds(|folds, now, drawn| folds.open_at(range, now.words.len(), drawn));
+            }
+            self.hide();
+            self.folded.seen = Some(self.seen());
         }
         if self.drag_folds().is_none() {
             self.folded.drag = None;
@@ -83,9 +101,9 @@ impl Ed<'_, '_> {
         let (presses, opens) = (self.cx.entity(), self.cx.entity());
         HeadingFolds {
             owner,
-            hidden: self.hidden(),
+            hidden: self.folded.hidden.clone(),
             on_press: Rc::new(move |line, fold, window, cx| {
-                edit(&presses, window, cx, |ed| {
+                event(&presses, window, cx, |ed| {
                     if fold {
                         ed.fold(line);
                     } else {
@@ -96,7 +114,7 @@ impl Ed<'_, '_> {
             on_open: Rc::new(move |bytes, window, cx| {
                 let opens = opens.clone();
                 window.defer(cx, move |window, cx| {
-                    edit(&opens, window, cx, |ed| {
+                    event(&opens, window, cx, |ed| {
                         ed.change_folds(|folds, now, drawn| {
                             folds.open_points(bytes, now.words.len(), drawn)
                         });

@@ -237,7 +237,7 @@ fn offers(
         block = block.child(message.small().detail(files));
     }
     if found.close_names {
-        block = block.child(kit::secondary_text(crate::library::model::CLOSE_NAMES));
+        block = block.child(kit::secondary_text(crate::matching::CLOSE_NAMES));
     }
     for (at, creature) in unused.into_iter().enumerate() {
         let (package, entry, name) = (creature.package, creature.entry, creature.name);
