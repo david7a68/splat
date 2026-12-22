@@ -645,6 +645,11 @@ fn a_composition_lands_where_it_was_composed() {
         let words = "Birch groかve\n\nAlder".replace(word, &format!("X{word}"));
         bench.expect_words(&words);
     }
+    // A cancelled composition gives back the words that it covered.
+    bench.set("The «ash» fell");
+    bench.compose("か");
+    bench.compose("");
+    bench.expect("The «ash» fell");
     // In place of the whole of a long note, then back.
     let words = "Road to the ford.\n\n".repeat(300);
     bench.set(&mark(&words, 0..words.len()));
