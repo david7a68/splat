@@ -220,6 +220,33 @@ pub fn overview_markdown(source: &str) -> String {
     lines.collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
+/// The words and the signed numbers of a text, in one row.
+fn flat(text: &str) -> String {
+    let sign = |c| match c {
+        '−' | '–' => '-',
+        c if c == '-' || c == '+' || c.is_alphanumeric() => c,
+        _ => ' ',
+    };
+    let text: String = text.to_lowercase().chars().map(sign).collect();
+    let words: Vec<_> = text.split_whitespace().collect();
+    format!(" {} ", words.join(" "))
+}
+
+/// The printed text without the lines at its start that one of the facts on the page has
+/// whole. A line with one other value stays.
+pub fn without_shown(source: &str, facts: &[String]) -> String {
+    let facts: Vec<_> = facts.iter().map(|fact| flat(fact)).collect();
+    let top = source.find("\n#").unwrap_or(source.len());
+    // A quote stays whole.
+    let kept = source[..top].lines().filter(|raw| {
+        let line = flat(raw);
+        let words = !line.trim().is_empty() && !raw.trim_start().starts_with('>');
+        !words || !facts.iter().any(|fact| fact.contains(&line))
+    });
+    let kept: Vec<_> = kept.collect();
+    overview_markdown(&format!("{}{}", kept.join("\n"), &source[top..]))
+}
+
 pub fn reading_body<'a>(entry: Option<&Entry>, body: &'a str) -> std::borrow::Cow<'a, str> {
     match entry {
         Some(entry)
