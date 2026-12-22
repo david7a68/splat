@@ -74,7 +74,7 @@ impl CombatSync {
 
     /// `None` before the first read.
     pub fn editor(&self) -> Option<Editor> {
-        let sheet = self.remote.as_ref()?;
+        let sheet = self.sheet()?;
         let max_hp = sheet.max_hp;
         let pool = |name: &str| {
             let record = sheet.record.as_ref()?;
@@ -215,7 +215,7 @@ impl CombatSync {
     }
 
     fn edit(&mut self, key: &str, field: &str, value: Option<Value>) {
-        let writable = self.remote.as_ref().is_some_and(|sheet| sheet.can_edit);
+        let writable = self.sheet().is_some_and(|sheet| sheet.can_edit);
         if writable
             && let Some(Value::Object(group)) = self.desired.get_mut(key)
             && group.get(field) != value.as_ref()
@@ -258,7 +258,7 @@ impl CombatSync {
 
     /// Each class's hit dice, from the last read.
     pub fn hit_dice(&self) -> &[HitDice] {
-        self.remote.as_ref().map_or(&[], |sheet| &sheet.hit_dice)
+        self.sheet().map_or(&[], |sheet| &sheet.hit_dice)
     }
 
     pub fn at_zero_hp(&self) -> bool {
@@ -292,7 +292,7 @@ impl CombatSync {
                 Some("Correct the Hit Dice amounts or cancel this rest.")
             }
             SheetAction::ShortRest { hit_dice, .. } => {
-                let changed = self.remote.as_ref()?.check_rest_dice(hit_dice).is_err();
+                let changed = self.sheet()?.check_rest_dice(hit_dice).is_err();
                 changed.then_some("The hit dice changed. Check the amounts or cancel this rest.")
             }
             SheetAction::LongRest { .. } => None,
@@ -366,7 +366,7 @@ impl CombatSync {
 
     /// The run's form for the sheet of `owner`. It waits for the sheet's own identity.
     pub fn recover_rest(&mut self, drafts: &mut recovery::Drafts, owner: &str) {
-        let sheet = self.remote.as_ref();
+        let sheet = self.sheet();
         if let Some(sheet) = sheet.filter(|_| self.enabled || self.preparing_rest()) {
             self.keep_rest(drafts, recovery::Kind::rest(owner, sheet.id));
         }
@@ -379,7 +379,7 @@ impl CombatSync {
         campaign: u64,
         id: u64,
     ) {
-        let live = self.enabled && self.remote.as_ref().is_some_and(|sheet| sheet.id == id);
+        let live = self.enabled && self.sheet().is_some_and(|sheet| sheet.id == id);
         if live || self.preparing_rest() {
             let kind = recovery::Kind::rest(&format!("party/{campaign}"), id);
             self.keep_rest(drafts, kind);

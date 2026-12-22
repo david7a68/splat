@@ -7,11 +7,7 @@ use splat::character::EntitySnapshot;
 use splat_content::recovery;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
 
@@ -34,6 +30,8 @@ const WAIT_FOR_READ: &str = "Wait for the current sheet read.";
 /// The largest maximum HP modifier Splat sends, either way.
 const MAX_HP_BONUS: i64 = 999;
 const SESSION_LOST: &str = "The D&D Beyond sign-in ended, so this sync stopped. Changes since then are kept in Splat and have not been sent. Connect in Settings. Combat sync then starts again if it was on. Splat reads the sheet first, and asks before it replaces a value you changed.";
+const CHANGED_WHILE_OFF: &str =
+    "Splat and D&D Beyond differ, and you changed this while sync was off. Choose which to keep.";
 /// Groups the run holds as its own values, so a saved run keeps them.
 const KEPT_BY_THE_RUN: [&str; 3] = ["hp", "death", "conditions"];
 
@@ -86,22 +84,14 @@ impl SheetAction {
     }
 }
 
-/// Closes at drop: a thread that has not written yet writes nothing.
-struct Gate(Arc<AtomicBool>);
-
-impl Drop for Gate {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
-
 struct Pending {
     receiver: mpsc::Receiver<Reply>,
     /// All values as they stood at the start of the read, for comparison on reply.
     sent: Groups,
     /// Only those the request can send.
     writes: BTreeSet<String>,
-    _gate: Gate,
+    /// A thread that has not written yet writes nothing after this goes.
+    _alive: Arc<()>,
 }
 
 #[derive(Debug, Default)]
@@ -198,7 +188,12 @@ pub struct CombatSync {
     pub enabled: bool,
     /// The sign-in, the campaign and the character.
     scope: Option<(u64, String, String)>,
+    /// The last read. It stays as the base of the edits when sync starts again; a group that
+    /// D&D Beyond may hold in either form has none.
     remote: Option<Remote>,
+    /// The sheet was read since sync started.
+    fresh: bool,
+    /// Every value as Splat has it. What differs from the last read is an edit.
     desired: Groups,
     /// Each conflict's reason, by group.
     blocked: BTreeMap<String, String>,
@@ -211,13 +206,9 @@ pub struct CombatSync {
     /// The DM chose the sheet's value in a conflict. The run makes it a named Undo step.
     pub chose_remote: bool,
     session_lost: bool,
-    /// The sheet's values before this sync started again. What the run changed since then is
-    /// the DM's own, and the next first read must not replace it unasked.
-    matched: Option<Groups>,
-    /// Unsent values the owner does not hold itself. They last until the next first read,
-    /// where a difference asks.
-    unsent: SheetEdits,
     first_read: bool,
+    /// The values before the first read, for the run to compare with its own.
+    matched: Option<Groups>,
     action: ActionState,
     /// The last action's end: the name of one D&D Beyond took, or why one did not go.
     pub notice: Option<Result<&'static str, String>>,
@@ -252,21 +243,23 @@ impl CombatSync {
     pub fn start(&mut self) {
         self.stop();
         self.enabled = true;
-        self.unsent = self.sheet_edits().unwrap_or_default();
-        if let Some(remote) = self.remote.take() {
-            self.matched = Some(remote.groups);
-        }
-        self.desired.clear();
-        self.blocked.clear();
+        let unsettled = std::mem::take(&mut self.blocked);
+        self.forget_base(unsettled.keys());
+        self.fresh = false;
         self.next = None;
         self.error = None;
     }
 
+    /// The next read asks about these edits, whatever the sheet has.
+    fn forget_base<'a>(&mut self, keys: impl Iterator<Item = &'a String>) {
+        if let Some(remote) = &mut self.remote {
+            keys.for_each(|key| drop(remote.groups.remove(key)));
+        }
+    }
+
     pub fn stop(&mut self) {
-        if self.writing() {
-            // The DM may already have stepped back to the old number while its replacement was
-            // on the wire. Remember that last choice too.
-            self.unsent = self.sheet_edits().unwrap_or_default();
+        if let Some(pending) = self.pending.take() {
+            self.forget_base(pending.writes.iter());
         }
         match std::mem::take(&mut self.action) {
             ActionState::Idle => {}
@@ -282,7 +275,6 @@ impl CombatSync {
                 )));
             }
         }
-        self.pending = None;
         self.enabled = false;
         if std::mem::take(&mut self.session_lost) {
             self.error = None;
@@ -328,7 +320,7 @@ impl CombatSync {
 
     /// This sign-in cannot edit the sheet, so a value that differs is Splat's own to keep.
     pub fn read_only(&self) -> bool {
-        self.remote.as_ref().is_some_and(|remote| !remote.can_edit)
+        self.sheet().is_some_and(|remote| !remote.can_edit)
     }
 
     fn writing(&self) -> bool {
@@ -342,7 +334,7 @@ impl CombatSync {
     }
 
     pub fn stopped_after_read(&self) -> bool {
-        !self.enabled && self.remote.is_some()
+        !self.enabled && self.sheet().is_some()
     }
 
     /// A close loses these edits: nothing else holds them.
@@ -363,13 +355,18 @@ impl CombatSync {
         self.enabled && self.blocked.contains_key("hp")
     }
 
+    /// The sheet as read since sync started.
+    fn sheet(&self) -> Option<&Remote> {
+        self.remote.as_ref().filter(|_| self.fresh)
+    }
+
     fn sheet_value(&self, key: &str) -> Option<&Value> {
         self.remote.as_ref()?.groups.get(key)
     }
 
     /// The DM's edits that only this sync holds.
     pub(crate) fn sheet_edits(&self) -> Option<SheetEdits> {
-        let mut edits = self.unsent.clone();
+        let mut edits = SheetEdits::default();
         for (key, value) in &self.desired {
             let differs = self.sheet_value(key) != Some(value);
             // Back to the last match while another value is on its way is an edit too.
@@ -385,24 +382,28 @@ impl CombatSync {
                 edits.names.insert(key.clone(), self.group_name(key));
             }
         }
-        if let Some(max) = self.max_hp() {
-            edits.max_hp = max;
-        }
+        edits.max_hp = self.remote.as_ref().map_or(0, |remote| remote.max_hp);
         (!edits.values.is_empty()).then_some(edits)
     }
 
     /// Only a fresh read may move these into the editor, as conflicts.
     pub(crate) fn restore_edits(&mut self, edits: SheetEdits) {
-        self.unsent = edits;
+        let base = self.remote.get_or_insert_with(|| Remote {
+            max_hp: edits.max_hp,
+            ..Remote::default()
+        });
+        base.labels.extend(edits.names);
+        self.forget_base(edits.values.keys());
+        self.desired.extend(edits.values);
         if self.enabled {
             self.start();
         }
     }
 
     pub(crate) fn discard_edits(&mut self) {
-        self.unsent = SheetEdits::default();
         self.blocked.clear();
-        self.desired = self.confirmed().cloned().unwrap_or_default();
+        let remote = self.remote.as_ref();
+        self.desired = remote.map_or_else(Groups::new, |remote| remote.groups.clone());
     }
 
     pub fn awaiting_action(&self) -> bool {
@@ -437,11 +438,11 @@ impl CombatSync {
 
     /// What D&D Beyond last confirmed.
     pub fn confirmed(&self) -> Option<&Groups> {
-        self.remote.as_ref().map(|remote| &remote.groups)
+        self.sheet().map(|remote| &remote.groups)
     }
 
     pub fn ready(&self) -> bool {
-        self.enabled && self.remote.is_some()
+        self.enabled && self.sheet().is_some()
     }
 
     pub fn state(&self) -> SyncState {
@@ -455,7 +456,7 @@ impl CombatSync {
             SyncState::Error
         } else if !self.enabled {
             SyncState::Off
-        } else if self.remote.is_none() {
+        } else if !self.fresh {
             SyncState::FirstRead
         } else if self.read_only() {
             SyncState::ReadOnly
@@ -500,15 +501,11 @@ impl CombatSync {
     }
 
     pub fn record(&self) -> Option<&EntitySnapshot> {
-        self.remote
-            .as_ref()
-            .filter(|_| self.enabled)?
-            .record
-            .as_deref()
+        self.sheet().filter(|_| self.enabled)?.record.as_deref()
     }
 
     pub fn max_hp(&self) -> Option<i64> {
-        self.remote.as_ref().map(|remote| remote.max_hp)
+        self.sheet().map(|remote| remote.max_hp)
     }
 
     pub fn values(&self) -> &Groups {
@@ -551,7 +548,7 @@ impl CombatSync {
         };
         let confirmed = self.poll_exchange();
         let to_send = !self.read_only()
-            && self.remote.is_some()
+            && self.fresh
             && self.desired.iter().any(|(key, value)| {
                 !self.blocked.contains_key(key) && self.sheet_value(key) != Some(value)
             });
@@ -575,8 +572,8 @@ impl CombatSync {
                 return confirmed;
             }
             let (campaign, id) = (campaign.to_owned(), id.to_owned());
-            self.dispatch(|request, gate| {
-                ctx.background(move || request.send_live(session, campaign, id, gate))
+            self.dispatch(|request, alive| {
+                ctx.background(move || request.send_live(session, campaign, id, alive))
             });
         }
         ctx.request_repaint_after(Duration::from_millis(500));
@@ -584,7 +581,7 @@ impl CombatSync {
     }
 
     /// Freeze the values for one exchange, to compare with when its answer comes.
-    fn dispatch(&mut self, send: impl FnOnce(Exchange, Arc<AtomicBool>) -> mpsc::Receiver<Reply>) {
+    fn dispatch(&mut self, send: impl FnOnce(Exchange, Weak<()>) -> mpsc::Receiver<Reply>) {
         let action = match std::mem::take(&mut self.action) {
             ActionState::Queued(action) => {
                 self.action = ActionState::Sent(action.name());
@@ -596,7 +593,7 @@ impl CombatSync {
             }
         };
         let request = Exchange {
-            baseline: self.remote.clone(),
+            baseline: self.sheet().cloned(),
             desired: self.desired.clone(),
             blocked: self.blocked.keys().cloned().collect(),
             read_only: std::mem::take(&mut self.refresh_only),
@@ -611,12 +608,12 @@ impl CombatSync {
         )
         .map(|(_, key, _)| key.clone())
         .collect();
-        let gate = Arc::new(AtomicBool::new(true));
+        let alive = Arc::new(());
         self.pending = Some(Pending {
             sent: request.desired.clone(),
             writes,
-            receiver: send(request, gate.clone()),
-            _gate: Gate(gate),
+            receiver: send(request, Arc::downgrade(&alive)),
+            _alive: alive,
         });
     }
 
@@ -665,7 +662,7 @@ impl CombatSync {
                 }
                 self.error = Some(error);
                 wait = Duration::from_secs(60);
-                if let Some(remote) = &self.remote {
+                if let Some(remote) = self.remote.as_ref().filter(|_| self.fresh) {
                     for (key, value) in &self.desired {
                         if remote.groups.get(key) != Some(value) || sent.get(key) != Some(value) {
                             let why =
@@ -688,21 +685,15 @@ impl CombatSync {
             .as_ref()
             .is_none_or(|old| old.1 == scope.1 && old.2 == scope.2);
         let enabled = self.enabled;
-        let unsent = self.sheet_edits().unwrap_or_default();
-        self.stop();
-        let old = std::mem::take(self);
-        *self = Self {
-            enabled,
-            keeps_all_unsent: old.keeps_all_unsent,
-            scope: Some(scope),
-            ..Self::default()
-        };
-        if same_character {
-            self.matched = old.remote.map(|remote| remote.groups).or(old.matched);
-            self.unsent = unsent;
-            self.notice = old.notice;
-            self.form = old.form;
+        self.start();
+        if !same_character {
+            *self = Self {
+                keeps_all_unsent: self.keeps_all_unsent,
+                ..Self::default()
+            };
         }
+        self.enabled = enabled;
+        self.scope = Some(scope);
     }
 
     /// True once for each first read, for the run to compare with its own values.
@@ -716,15 +707,11 @@ impl CombatSync {
 
     pub fn hold_conflict(&mut self, key: &str, local: Value) {
         self.desired.insert(key.into(), local);
-        let why = "Splat and D&D Beyond differ, and you changed this while sync was off. Choose which to keep.";
-        self.blocked.insert(key.into(), why.into());
+        self.blocked.insert(key.into(), CHANGED_WHILE_OFF.into());
     }
 
     /// A change the DM recorded while sync was off. It cannot be sent yet, and it counts.
     pub fn note_while_stopped(&mut self, key: &str, local: Value) {
-        if let Some(held) = self.unsent.values.get_mut(key) {
-            *held = local.clone();
-        }
         self.desired.insert(key.into(), local);
     }
 
@@ -745,45 +732,49 @@ impl CombatSync {
     }
 
     fn accept(&mut self, outcome: Outcome, sent: &Groups) {
-        let initial = self.remote.is_none();
-        self.first_read |= initial;
-        let previous = self.confirmed().cloned().unwrap_or_default();
-        let editable_again = self.read_only() && outcome.remote.can_edit;
-        for (key, value) in &outcome.remote.groups {
-            let (local, before, went) = (self.desired.get(key), previous.get(key), sent.get(key));
-            let settled = !outcome.blocked.contains_key(key) && !self.blocked.contains_key(key);
-            let follows = local == went && settled && (before == went || went == Some(value));
-            if initial || follows {
-                self.desired.insert(key.clone(), value.clone());
-            } else if local == Some(value) {
-                self.blocked.remove(key);
-            } else if editable_again {
-                let why = "This sheet is editable again. Choose which values to keep.";
-                self.blocked.insert(key.clone(), why.into());
-            } else if before != Some(value) && before != local && went != Some(value) {
-                let why = "Splat and D&D Beyond both changed this. Choose which to keep.";
-                self.blocked.insert(key.clone(), why.into());
-            }
-        }
-        // A resource that is gone is a conflict if an edit waits, never a write to an old ID.
-        for key in previous.keys() {
-            if outcome.remote.groups.contains_key(key) {
+        let first = !self.fresh;
+        let (old, new) = (self.remote.take().unwrap_or_default(), &outcome.remote);
+        let sent = if first { &old.groups } else { sent };
+        let editable_again = !first && !old.can_edit && new.can_edit;
+        let keys: BTreeSet<_> = self.desired.keys().chain(new.groups.keys()).collect();
+        for key in keys.into_iter().cloned().collect::<Vec<_>>() {
+            let (local, before) = (self.desired.get(&key), old.groups.get(&key));
+            let (went, now) = (sent.get(&key), new.groups.get(&key));
+            let settled = !outcome.blocked.contains_key(&key) && !self.blocked.contains_key(&key);
+            let ours = self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str());
+            let follows = local.is_none()
+                || (local == went && settled && (before == went || went == now))
+                || (first && before.is_some() && !ours);
+            if follows {
+                match now {
+                    Some(value) => self.desired.insert(key, value.clone()),
+                    None => self.desired.remove(&key),
+                };
                 continue;
             }
-            if self.desired.get(key) == previous.get(key) {
-                self.desired.remove(key);
+            let why = if local == now {
+                self.blocked.remove(&key);
+                continue;
+            } else if first {
+                CHANGED_WHILE_OFF
+            } else if now.is_none() {
+                "This resource is no longer on the sheet."
+            } else if editable_again {
+                "This sheet is editable again. Choose which values to keep."
+            } else if before != now && before != local && went != now {
+                "Splat and D&D Beyond both changed this. Choose which to keep."
             } else {
-                let why = "This resource is no longer on the sheet.";
-                self.blocked.insert(key.clone(), why.into());
-            }
+                continue;
+            };
+            self.blocked.insert(key, why.into());
         }
         self.blocked.extend(outcome.blocked);
-        for (key, value) in std::mem::take(&mut self.unsent).values {
-            if outcome.remote.groups.get(&key) != Some(&value) {
-                self.hold_conflict(&key, value);
-            }
+        if first {
+            self.first_read = true;
+            self.matched = Some(old.groups);
         }
         self.remote = Some(outcome.remote);
+        self.fresh = true;
         self.error = None;
         self.updated = true;
     }
@@ -866,6 +857,7 @@ impl CombatSync {
         let read = simulated_sheet(character, max_hp, damage, state != SyncState::ReadOnly);
         sync.desired = read.groups.clone();
         sync.remote = Some(read);
+        sync.fresh = true;
         let mut edit = |more: i64| {
             sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = (damage + more).into();
         };

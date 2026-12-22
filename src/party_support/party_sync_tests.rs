@@ -1,4 +1,17 @@
 use super::*;
+impl Reader {
+    /// The party page is open on a linked campaign.
+    pub(crate) fn link_for_test(&mut self, remote: &str) {
+        self.on_page = true;
+        self.scope = Some(Scope {
+            epoch: Some(1),
+            local: Uuid::new_v4(),
+            remote: remote.into(),
+            path: "/unused".into(),
+        });
+    }
+}
+
 #[test]
 fn portraits_come_only_from_dnd_beyond_over_https() {
     assert_eq!(
@@ -120,15 +133,15 @@ fn a_delayed_roll_cannot_cross_sign_ins_on_the_same_campaign() {
     sync(&mut reader, &a);
     sync(&mut reader, &a);
     let rope = reader.inventory.stack(0).unwrap().clone();
-    reader.inventory.review_stack(rope.clone(), &Ok(7));
+    reader.inventory.set_count(&rope, 7);
     a.renew(Credentials::for_test(Duration::ZERO, Duration::ZERO));
     assert!(a.session().is_none());
     sync(&mut reader, &a);
     a.renew(Credentials::for_test(INTERVAL, SAFETY_READ));
     sync(&mut reader, &a);
     assert_eq!(
-        reader.inventory.adjustment(),
-        Some((&rope, 7)),
+        reader.inventory.amount(&rope),
+        7,
         "renewing the same login keeps the inventory visit"
     );
     drop(a);
@@ -355,13 +368,7 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     assert!(reader.take_changed().is_empty());
     let ctx = StateContext::new();
     let session = Session::for_test(INTERVAL, SAFETY_READ);
-    reader.scope = Some(Scope {
-        epoch: Some(1),
-        local: Uuid::new_v4(),
-        remote: "12".into(),
-        path: "/unused".into(),
-    });
-    reader.on_page = true;
+    reader.link_for_test("12");
     reader.inventory.simulate(&["Rope"]);
     reader.inventory.show();
     reader.tick_inventory(&session, &ctx);

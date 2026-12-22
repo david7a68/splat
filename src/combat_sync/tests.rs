@@ -346,6 +346,7 @@ fn a_sheet_this_session_cannot_edit_keeps_the_runs_value_and_holds_nothing_up() 
     let mut sync = CombatSync::default();
     sync.enabled = true;
     sync.remote = Some(read_only.clone());
+    sync.fresh = true;
     sync.desired = read_only.groups.clone();
     sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
     assert!(sync.dirty());
@@ -394,13 +395,11 @@ fn unsent_values_stay_with_their_character() {
     sync.enabled = true;
     sync.enter_scope((1, "1".into(), "123".into()));
     sync.remote = Some(remote());
+    sync.fresh = true;
     sync.desired = remote().groups;
     sync.desired.get_mut("slots").unwrap()["level1"] = 9.into();
     sync.enter_scope((1, "1".into(), "456".into()));
-    assert!(
-        sync.unsent.values.is_empty(),
-        "these are the other character's"
-    );
+    assert!(sync.desired.is_empty(), "these are the other character's");
     assert_eq!(sync.take_matched(), None);
 }
 #[test]
@@ -410,6 +409,7 @@ fn the_party_page_keeps_an_unsent_hp_change_across_a_restart() {
         sync.keeps_all_unsent = true;
         sync.enabled = true;
         sync.remote = Some(remote());
+        sync.fresh = true;
         sync.desired = remote().groups;
         sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
         sync.stop();
@@ -767,6 +767,7 @@ fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
     let old = remote();
     let mut sync = CombatSync::default();
     sync.remote = Some(old.clone());
+    sync.fresh = true;
     let mut sent = old.groups.clone();
     sent.insert(
         "hp".into(),
@@ -795,6 +796,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         sync.enabled = true;
         sync.desired = old.groups.clone();
         sync.remote = Some(old.clone());
+        sync.fresh = true;
         sync.dispatch(|_, _| mpsc::channel().1);
         assert!(sync.busy() && !sync.unconfirmed());
         let mut sent = old.groups.clone();
@@ -851,14 +853,18 @@ fn a_new_session_keeps_what_was_last_matched() {
     let mut sync = CombatSync::default();
     sync.enabled = true;
     sync.remote = Some(remote());
+    sync.fresh = true;
     let matched = remote().groups;
     sync.enter_scope((2, "1".into(), "123".into()));
     assert_eq!(sync.state(), SyncState::FirstRead);
+    sync.accept_read(remote());
     assert_eq!(sync.take_matched(), Some(matched.clone()));
     // Started again, then a new session: what was matched still stands.
     sync.remote = Some(remote());
+    sync.fresh = true;
     sync.start();
     sync.enter_scope((3, "1".into(), "123".into()));
+    sync.accept_read(remote());
     assert_eq!(sync.take_matched(), Some(matched));
 }
 #[test]
@@ -866,6 +872,7 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     let old = remote();
     let mut sync = CombatSync::default();
     sync.remote = Some(old.clone());
+    sync.fresh = true;
     sync.desired = old.groups.clone();
     sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
     let sent = sync.desired.clone();
@@ -1168,6 +1175,7 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     sync.enabled = true;
     sync.desired = r.groups.clone();
     sync.remote = Some(r.clone());
+    sync.fresh = true;
     let long = SheetAction::LongRest {
         reset_max_hp_bonus: false,
         reduce_exhaustion: true,

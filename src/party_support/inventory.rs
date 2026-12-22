@@ -857,7 +857,7 @@ mod tests {
         inv.confirm(Change::Add(rope.clone(), 1, None));
         inv.destination(Some(bag.clone()));
         inv.review_quantity(&Err("11".into()));
-        assert_eq!(inv.rejected_count(), Some("11"));
+        assert!(inv.question().unwrap().rejected.is_some());
         inv.review_quantity(&Ok(2));
         inv.filter("Rope");
         let mut reader = Reader::default();
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!(question.change, Change::Add(rope, 2, Some(bag.clone())));
         inv.pending = Some((send, mpsc::channel().1));
         inv.accept(reply);
-        assert!(inv.browsing_items() && inv.query().is_empty());
+        assert!(!inv.adding() && inv.query().is_empty());
         assert!(
             !inv.collapsed(201) && inv.collapsed(202),
             "expose only the uncertain destination"
@@ -902,77 +902,86 @@ mod tests {
                     && item.location.as_ref() == Some(&bag)
                     && item.quantity == 2)
         );
+    }
 
-        let mut shop = inv.fixture.take().unwrap();
-        shop.lose_reply = false;
-        let before = shop.read().unwrap();
-        let rope = before
-            .iter()
-            .find(|i| i.name == "Rope" && i.location.as_ref() == Some(&bag))
-            .unwrap();
-        inv.review_stack(rope.clone(), &Ok(0));
-        assert_eq!(inv.adjustment(), Some((rope, 0)));
-        inv.review_stack(rope.clone(), &Ok(rope.quantity.into()));
-        assert!(inv.browsing_items(), "no change to send");
-        inv.review_stack(rope.clone(), &Ok(7));
-        // A stale stepper, menu or Back action cannot replace a pending count.
-        let other = before.iter().find(|i| i.id == 11).unwrap();
-        inv.review_stack(other.clone(), &Ok(9));
-        inv.confirm(Change::remove(other.clone()));
-        assert!(inv.question().is_none());
-        assert_eq!(inv.adjustment(), Some((rope, 7)));
-        inv.toggle(201);
-        inv.filter("Chalk");
-        assert_eq!(
-            inv.adjustment(),
-            Some((rope, 7)),
-            "a hidden item keeps its proposal"
-        );
-        inv.close();
-        assert!(!inv.open);
-        inv.show();
-        assert_eq!(inv.query(), "Chalk");
-        assert_eq!(inv.adjustment(), Some((rope, 7)));
-        inv.filter("");
-        inv.toggle(201);
-        inv.accept(run(&mut shop, Request::Refresh, &gate));
-        assert_eq!(
-            inv.adjustment(),
-            Some((rope, 7)),
-            "a refresh preserves the original mapping"
-        );
-        let change = Change::Leave(rope.clone(), 7);
-        let send = Request::Send(1, change.clone());
-        let mut moved = rope.clone();
-        moved.quantity = 7;
-        moved.location = None;
-        assert!(!change.confirmed(&before, &[moved], &[]));
-        inv.cancel();
-        inv.accept(run(&mut shop, send.clone(), &gate));
-        assert_eq!(
-            inv.result.as_ref().unwrap().as_deref().unwrap(),
-            "Set Rope in Backpack #201 to 7."
-        );
-        let after = shop.read().unwrap();
-        let updated = after.iter().find(|i| i.id == rope.id).unwrap();
-        assert_eq!(updated.quantity, 7);
-        assert_eq!(
-            after.iter().find(|i| i.id == 11).unwrap().quantity,
-            4,
-            "the loose copy is unchanged"
-        );
-        let writes = shop.writes;
-        inv.accept(run(&mut shop, send, &gate));
-        assert_eq!(
-            shop.writes, writes,
-            "a stale quantity cannot overwrite the new one"
-        );
+    fn open(names: &[&str]) -> (Reader, impl Fn(&mut Reader)) {
+        let mut reader = Reader::default();
+        reader.link_for_test("12");
+        reader.inventory.simulate(names);
+        reader.inventory.show();
+        let session = Session::for_test(Duration::from_secs(9), Duration::from_secs(9));
+        let ctx = StateContext::new();
+        let tick = move |reader: &mut Reader| {
+            for count in reader.inventory.counts.values_mut() {
+                count.at -= Duration::from_secs(1);
+            }
+            reader.tick_inventory(&session, &ctx);
+        };
+        tick(&mut reader);
+        tick(&mut reader);
+        (reader, tick)
+    }
 
-        inv.review_stack(updated.clone(), &Ok(3));
-        shop.write(1, &Change::Leave(updated.clone(), 9)).unwrap();
-        inv.accept(run(&mut shop, Request::Refresh, &gate));
-        assert!(inv.browsing_items());
-        assert!(inv.result.unwrap().unwrap_err().contains("Rope changed"));
+    fn held(reader: &Reader) -> Vec<u32> {
+        let items = reader.inventory.items.iter().flatten();
+        items.map(|item| item.quantity).collect()
+    }
+
+    fn undo(reader: &mut Reader, id: u64) {
+        let act = reader.inventory.acts.of(id).unwrap().id;
+        crate::design::acts::undo(&mut reader.inventory, |inv| &mut inv.acts, act);
+    }
+
+    #[test]
+    fn a_count_set_while_another_is_on_its_way_still_goes() {
+        let (mut reader, tick) = open(&["Oil", "Rope"]);
+        let [oil, rope] = [0, 1].map(|at| reader.inventory.stack(at).unwrap().clone());
+        reader.inventory.set_count(&oil, 4);
+        tick(&mut reader);
+        reader.inventory.set_count(&oil, 6);
+        reader.inventory.set_count(&rope, 2);
+        tick(&mut reader);
+        assert_eq!(
+            (held(&reader), reader.inventory.amount(&oil)),
+            (vec![4, 3], 6)
+        );
+        while reader.inventory.writing() {
+            tick(&mut reader);
+        }
+        assert_eq!(held(&reader), [6, 2]);
+        undo(&mut reader, oil.id);
+        while reader.inventory.writing() {
+            tick(&mut reader);
+        }
+        assert_eq!(held(&reader), [4, 2], "Undo takes back the last count only");
+        let shop = reader.inventory.fixture.as_mut().unwrap();
+        shop.write(1, &Change::Leave(rope.clone(), 9)).unwrap();
+        reader.inventory.next = None;
+        tick(&mut reader);
+        tick(&mut reader);
+        undo(&mut reader, rope.id);
+        assert!(reader.inventory.acts.of(rope.id).unwrap().refused.is_some());
+        assert_eq!(held(&reader), [4, 9]);
+    }
+
+    #[test]
+    fn a_refused_count_leaves_the_others_and_the_newer_stack() {
+        let (mut reader, tick) = open(&["Oil", "Rope"]);
+        let [oil, rope] = [0, 1].map(|at| reader.inventory.stack(at).unwrap().clone());
+        reader.inventory.set_count(&oil, 5);
+        reader.inventory.set_count(&rope, 5);
+        let shop = reader.inventory.fixture.as_mut().unwrap();
+        shop.write(1, &Change::Leave(oil.clone(), 9)).unwrap();
+        while reader.inventory.writing() {
+            tick(&mut reader);
+        }
+        assert_eq!(
+            held(&reader),
+            [9, 5],
+            "the newer count stays, and Rope still goes"
+        );
+        let shop = reader.inventory.fixture.as_ref().unwrap();
+        assert_eq!(shop.writes, 2);
     }
 
     #[test]
@@ -985,13 +994,13 @@ mod tests {
         inv.accept(run(&mut shop, Request::Refresh, &gate));
         inv.enter_catalog(None);
         inv.pending = Some((Request::Catalog, mpsc::channel().1));
-        inv.accept(Err("No catalogue.".into()));
+        inv.accept(Ok(Reply::Catalog(Err("No catalogue.".into()))));
         assert!(
             inv.error.is_none() && inv.browsing_items(),
             "a catalogue error leaves removal available"
         );
-        let first = Change::remove(inv.stack(0).unwrap().clone());
-        let other = Change::remove(inv.stack(1).unwrap().clone());
+        let first = Change::Leave(inv.stack(0).unwrap().clone(), 2);
+        let other = Change::Leave(inv.stack(1).unwrap().clone(), 2);
         let mut pack = shop.catalog().unwrap()[0].clone();
         pack.pack = true;
         let items = shop.read().unwrap();
@@ -1007,9 +1016,11 @@ mod tests {
         let add = Change::Add(shop.catalog().unwrap()[0].clone(), 2, None);
         inv.enter_catalog(None);
         shop.lose_reply = true;
-        inv.accept(run(&mut shop, Request::Send(1, add), &gate));
+        let send = Request::Send(1, add);
+        inv.pending = Some((send.clone(), mpsc::channel().1));
+        inv.accept(run(&mut shop, send, &gate));
         assert!(
-            matches!(inv.result, Some(Err(_))),
+            inv.acts.newest_first().next().is_some_and(Acts::is_refusal),
             "a lost reply is not success"
         );
         assert_eq!(
@@ -1019,16 +1030,12 @@ mod tests {
         );
         inv.accept(run(&mut shop, Request::Refresh, &gate));
         shop.lose_reply = false;
-        inv.accept(run(&mut shop, Request::Send(1, first), &gate));
+        let send = Request::Send(1, first);
+        inv.pending = Some((send.clone(), mpsc::channel().1));
+        inv.accept(run(&mut shop, send, &gate));
         assert_eq!(shop.writes, 1, "never replay or remove a changed stack");
-        assert!(
-            inv.result
-                .as_ref()
-                .unwrap()
-                .as_ref()
-                .unwrap_err()
-                .contains("changed")
-        );
+        let said = &inv.acts.newest_first().next().unwrap().words;
+        assert!(said.contains("changed"));
         inv.accept(run(&mut shop, Request::Send(1, other), &gate));
         assert_eq!(
             inv.stack(1).unwrap().quantity,
@@ -1036,7 +1043,7 @@ mod tests {
             "only the other mapping changes"
         );
         assert_eq!(inv.stack(0).unwrap().quantity, 5);
-        let remove = Change::remove(inv.stack(0).unwrap().clone());
+        let remove = Change::Leave(inv.stack(0).unwrap().clone(), 0);
         assert!(run(&mut shop, Request::Send(1, remove), &Weak::new()).is_err());
         assert_eq!(shop.writes, 2, "a closed campaign cannot write");
     }

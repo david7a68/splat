@@ -7,11 +7,7 @@ use serde_json::{Map, Value, json};
 use splat::character::{EntitySnapshot, combat_counter, combat_health, list};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, Weak, mpsc},
 };
 
 const BASE: &str = "https://character-service.dndbeyond.com/character/v5";
@@ -39,7 +35,7 @@ pub struct HitDice {
 }
 
 /// A sheet as D&D Beyond last gave it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Remote {
     pub id: u64,
     pub max_hp: i64,
@@ -62,10 +58,7 @@ impl Remote {
             max_hp,
             can_edit: raw["canEdit"] == true,
             groups: combat_health(raw)?,
-            labels: BTreeMap::new(),
-            limits: BTreeMap::new(),
-            hit_dice: Vec::new(),
-            record: None,
+            ..Self::default()
         };
         if let Some(conditions) = raw["conditions"].as_array() {
             let mut values = Map::new();
@@ -396,12 +389,12 @@ struct Live {
     client: Client,
     id: String,
     campaign: String,
-    active: Arc<AtomicBool>,
+    alive: Weak<()>,
 }
 
 impl Transport for Live {
     fn read(&mut self) -> Result<Remote, String> {
-        if !self.active.load(Ordering::SeqCst) {
+        if self.alive.strong_count() == 0 {
             return Err("Sync stopped.".into());
         }
         let record =
@@ -417,7 +410,7 @@ impl Transport for Live {
     }
 
     fn write(&mut self, mutation: &Mutation) -> Result<(), String> {
-        if !self.active.load(Ordering::SeqCst) {
+        if self.alive.strong_count() == 0 {
             return Err("Sync stopped before writing.".into());
         }
         let url = format!("{BASE}{}", mutation.route);
@@ -582,9 +575,9 @@ impl Exchange {
         session: Session,
         campaign: String,
         id: String,
-        active: Arc<AtomicBool>,
+        alive: Weak<()>,
     ) -> Reply {
-        with_sheet(session, campaign, id, active, |live| self.send(live))
+        with_sheet(session, campaign, id, alive, |live| self.send(live))
     }
 }
 
@@ -593,7 +586,7 @@ fn with_sheet<T>(
     session: Session,
     campaign: String,
     id: String,
-    active: Arc<AtomicBool>,
+    alive: Weak<()>,
     send: impl FnOnce(&mut Live) -> Result<T, String>,
 ) -> Result<T, String> {
     static LOCKS: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
@@ -610,7 +603,7 @@ fn with_sheet<T>(
         client: crate::party_sync::client().map_err(|error| error.message)?,
         id,
         campaign,
-        active,
+        alive,
     })
 }
 
@@ -672,8 +665,9 @@ pub fn send_once(
     };
     if cfg!(not(any(test, feature = "test-support"))) {
         std::thread::spawn(move || {
-            let active = Arc::new(AtomicBool::new(true));
-            let answer = with_sheet(session, campaign, id, active, |live| act(live, &action));
+            let alive = Arc::new(());
+            let sent = Arc::downgrade(&alive);
+            let answer = with_sheet(session, campaign, id, sent, |live| act(live, &action));
             let _ = tx.send(sent_once(answer));
             waker.request_repaint();
         });
