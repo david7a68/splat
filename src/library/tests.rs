@@ -225,9 +225,9 @@ fn a_file_that_changed_under_a_draft_keeps_both_versions_until_the_dm_chooses() 
                     assert_eq!((bench.disk(), bench.files()), (disk, files), "{case}");
                     continue;
                 }
+                bench.frame();
                 assert_eq!(bench.read(path), draft, "{case}");
                 assert_eq!(bench.file("Wolf.md").exists(), path == "Wolf.md", "{case}");
-                bench.frame();
                 assert_eq!(bench.disk(), "none", "{case}");
                 assert!(!bench.library.dirty(), "{case}");
                 continue;
@@ -948,6 +948,7 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     bench.frame();
     assert_eq!(bench.disk(), "missing");
     bench.library.keep_draft();
+    bench.frame();
     assert_eq!(bench.read("Package.md"), valid);
 }
 
