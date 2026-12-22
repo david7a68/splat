@@ -38,6 +38,19 @@ fn arena(root: &Path) -> Campaign {
 }
 
 impl Desk {
+    /// The link for the session's plan, and the new name of a group in it.
+    fn plan_asks(&mut self) -> (Option<String>, Option<(String, String)>) {
+        let mut asked = (None, None);
+        for ask in std::mem::take(&mut self.page.asks) {
+            match ask {
+                Ask::PlanLink(link) => asked.0 = Some(link.unwrap()),
+                Ask::GroupRenamed(old, new) => asked.1 = Some((old, new)),
+                _ => {}
+            }
+        }
+        asked
+    }
+
     fn new() -> Self {
         let (dir, active) = temp_campaign(arena);
         let [scout, guard] = ["Scout", "Guard"].map(|name| creature(dir.path(), name));
@@ -864,11 +877,8 @@ fn drafts_come_back_after_a_restart_with_their_wrong_values() {
     assert!(desk.page.group_open_in_plan());
     assert_eq!(desk.page.group.as_ref().unwrap().rows[0].key, key);
     assert!(desk.page.save_group());
-    let link = desk.page.saved_for_plan.take();
-    assert_eq!(
-        link,
-        Some(Ok("[[Encounter Groups/Ash Pack|Ash Pack]]".into()))
-    );
+    let link = desk.plan_asks().0.unwrap();
+    assert_eq!(link, "[[Encounter Groups/Ash Pack|Ash Pack]]");
     assert!(desk.page.group.is_none());
 }
 
@@ -880,7 +890,7 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     // A group that cannot be saved stays open, and says it once.
     desk.page.new_group_in_plan();
     assert!(!desk.page.save_group() && desk.page.save_error().is_none());
-    assert!(desk.page.group_open_in_plan() && desk.page.saved_for_plan.is_none());
+    assert!(desk.page.group_open_in_plan() && desk.plan_asks() == (None, None));
     // Its Undo stands beside the plan while the encounter editor is open and clean.
     desk.page.group.as_mut().unwrap().name = "Ash Pack".into();
     desk.page.discard_group();
@@ -896,9 +906,8 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     );
     desk.page.group.as_mut().unwrap().name = "Scouts".into();
     assert!(desk.page.save_group());
-    assert_eq!(desk.page.saved_for_plan, None, "it is linked already");
-    let renamed = desk.page.renamed_group.take();
-    assert_eq!(renamed, Some(("Patrol".into(), "Scouts".into())));
+    let renamed = Some(("Patrol".into(), "Scouts".into()));
+    assert_eq!(desk.plan_asks(), (None, renamed), "it is linked already");
     // The old name also means something else now: the links stay as they are.
     let twin = desk.text(path);
     let twin = twin.replace(
@@ -910,7 +919,7 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     desk.page.open_group_in_plan(path, &active);
     desk.page.group.as_mut().unwrap().name = "Rangers".into();
     assert!(desk.page.save_group());
-    assert_eq!(desk.page.renamed_group, None);
+    assert_eq!(desk.plan_asks(), (None, None));
 }
 
 #[test]

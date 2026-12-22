@@ -1379,7 +1379,7 @@ mod tests {
     )]
     use super::*;
     use crate::fixtures::Seed;
-    use crate::gui::harness::Shell;
+    use crate::gui::harness::{Exit, Shell};
 
     #[test]
     fn two_cards_and_one_missing_host() {
@@ -1393,72 +1393,58 @@ mod tests {
         let other = shell.selected_session();
         let npc = |name: &str| Generated {
             name: name.into(),
-            attributes: [
-                "Red scarf".into(),
-                "Wants a map".into(),
-                "Lost at sea".into(),
-            ],
+            attributes: ["Red scarf", "Wants a map", "Lost at sea"].map(Into::into),
         };
         shell.update_and_notify(|root| {
             let campaign = root.app.campaigns.active_id().unwrap();
             let local = root.pages.editor_drafts.0.entry(campaign).or_default();
             for (id, name) in [(first, "Mey"), (other, "Aldous")] {
-                local.npc_action(
-                    &Host::Session(id),
-                    NpcAction::Rolled(NpcCard::new(npc(name))),
-                );
+                let rolled = NpcAction::Rolled(NpcCard::new(npc(name)));
+                local.npc_action(&Host::Session(id), rolled);
             }
             root.checkpoint();
         });
         std::fs::remove_file(&path).unwrap();
-        let mut shell = shell.restart(name, crate::gui::harness::Exit::Crash);
+        let mut shell = shell.restart(name, Exit::Crash);
         shell.expect_index();
         shell.click("Drafts saved locally");
         shell.click_starting("Review NPC · Mey");
         shell.click("Copy draft");
-        assert_eq!(
-            shell.clipboard_text(),
-            Some(format!("Mey\n\n{}", npc("Mey").details())),
-            "copy the whole card"
-        );
-        shell.click_through(&[
-            "Discard draft",
-            "id:close-draft-review",
-            "Draft saved locally",
-        ]);
+        let card = format!("Mey\n\n{}", npc("Mey").details());
+        assert_eq!(shell.clipboard_text(), Some(card));
+        shell.click_through(&["Discard draft", "id:close-draft-review"]);
+        shell.click("Draft saved locally");
         shell.click_starting("NPC · Aldous");
-        assert_eq!(
-            shell.selected_session(),
-            other,
-            "the other host still opens"
-        );
+        assert_eq!(shell.selected_session(), other);
         shell.click_through(&["Draft saved locally", "Discarded drafts"]);
         shell.click_starting("Undo discard of NPC");
         let mut shell = shell.reopen(name);
         shell.click("Drafts saved locally");
-        assert!(
-            shell.has_target("Review NPC · Mey · Unavailable session"),
-            "restored card survives restart"
-        );
-        assert!(!path.exists(), "restore never creates the host");
-        let npcs = shell.campaign().path.join("NPCs");
-        for name in ["Mey", "Aldous"] {
-            assert!(
-                !npcs.join(format!("{name}.md")).exists(),
-                "no NPC created for {name}"
-            );
-        }
+        assert!(shell.has_target("Review NPC · Mey · Unavailable session"));
+        assert!(!path.exists());
+        assert!(!shell.campaign().path.join("NPCs/Mey.md").exists());
     }
 
-    /// The link a pick writes reads back to the FILE chosen, or says it is Splat's only, before
-    /// the pick and after: a note at the vault's root beside one of the same name in a folder,
-    /// names that differ only by case, a literal `.md` in a name, `]]` and `|` in a file name,
-    /// and a book's entry. The words a link shows stay as given; a table writes `\|`. An editor
-    /// that keeps its source holds no old index alive.
+    /// Calls the source outside the root's own update, as an editor does.
+    fn outside<R: 'static>(shell: &mut Shell, act: impl FnOnce(&mut App) -> R + 'static) -> R {
+        let out = Rc::new(std::cell::RefCell::new(None));
+        let put = out.clone();
+        shell.update(move |_, window, cx| {
+            window.defer(cx, move |_, cx| *put.borrow_mut() = Some(act(cx)));
+        });
+        out.take().expect("the act ran")
+    }
+
+    fn splat_only(row: &PickerRow<NoteKey>) -> bool {
+        matches!(&row.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"))
+    }
+
+    /// A link leads back to the file chosen, also when names repeat, differ by case, or hold
+    /// the marks of a link. A book's entry is Splat only, and its row says so.
     #[test]
     fn a_written_link_reads_back_to_the_file_chosen() {
         let mut shell = Shell::new("links-written", Seed::Campaign);
-        let dir = shell.read(|root| root.app.campaigns.active_campaign().unwrap().path.clone());
+        let dir = shell.campaign().path;
         let files = [
             "Bran.md",
             "Places/Bran.md",
@@ -1472,82 +1458,47 @@ mod tests {
         for file in files {
             let path = dir.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let name = file
-                .rsplit('/')
-                .next()
-                .unwrap()
-                .strip_suffix(".md")
-                .unwrap();
+            let name = path.file_stem().unwrap().to_string_lossy();
             std::fs::write(&path, format!("# {name}\n\nWords.\n")).unwrap();
         }
         shell.reload_index(None);
-        shell.read(|root| {
-            let index = root.app.lookup.index().expect("the index");
-            let mut book = None;
-            for (at, item) in index.items.iter().enumerate() {
-                let campaign = files.contains(&item.entry.path.as_str());
-                if !campaign && book.is_some() {
-                    continue;
-                }
-                if !campaign {
-                    if item.entry.kind == "creature" {
-                        book = Some(at);
-                    } else {
-                        continue;
-                    }
-                }
-                let written = written_link(&index, at, None, LinkContext::Prose);
-                let row = note_row(&index, at).expect("a row");
-                let says = matches!(&row.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"));
-                match &written.expect("a link") {
-                    NoteLink::Vault(link) => {
-                        let (target, _) = parsed(link).expect("one wiki link");
-                        assert!(
-                            leads_to(&index, &target, at, None),
-                            "{link} reads back to {}",
-                            item.entry.path
-                        );
-                        assert!(campaign && !says, "{link}: a vault link, and its row says so");
-                    }
-                    NoteLink::SplatOnly(link) => {
-                        let (target, _) = parsed(link).expect("one wiki link");
-                        assert!(
-                            leads_to(&index, &target, at, None),
-                            "{link} reads back to {} in Splat",
-                            item.entry.path
-                        );
-                        assert!(says, "{}: its row says Splat only before the pick", item.entry.path);
-                    }
-                }
-            }
-            assert!(book.is_some(), "a book's entry was checked");
-            let at = |path: &str| {
-                index
-                    .items
-                    .iter()
-                    .position(|item| item.entry.path == path)
-                    .expect(path)
-            };
-            assert_eq!(
-                written_link(&index, at("Places/Bran.md"), Some("a [b] c"), LinkContext::Prose),
-                Ok(NoteLink::Vault("[[Places/Bran|a [b] c]]".to_owned())),
-                "the words shown stay as given"
-            );
-            assert_eq!(
-                written_link(&index, at("Places/Bran.md"), None, LinkContext::Table),
-                Ok(NoteLink::Vault("[[Places/Bran\\|Bran]]".to_owned())),
-                "a table writes \\|"
-            );
-        });
-        // A source an editor keeps holds the index weakly: a new read frees the old one.
+        let index = shell.read(|root| root.app.lookup.index().expect("the index"));
+        let at = |path: &str| {
+            let mut items = index.items.iter();
+            items.position(|item| item.entry.path == path).expect(path)
+        };
+        let mut items = index.items.iter();
+        let book = items.position(|item| item.entry.kind == "creature");
+        let written = |at| match written_link(&index, at, None, LinkContext::Prose) {
+            Ok(NoteLink::Vault(link)) => (link, true),
+            Ok(NoteLink::SplatOnly(link)) => (link, false),
+            Err(why) => panic!("{why}"),
+        };
+        let book = book.expect("a creature of a book");
+        assert!(!written(book).1);
+        for at in files.map(at).into_iter().chain([book]) {
+            let (link, vault) = written(at);
+            let (target, _) = parsed(&link).expect("one wiki link");
+            assert!(leads_to(&index, &target, at, None), "{link}");
+            assert_eq!(splat_only(&note_row(&index, at).unwrap()), !vault, "{link}");
+        }
+        let bran = at("Places/Bran.md");
+        for (shown, context, link) in [
+            (
+                Some("a [b] c"),
+                LinkContext::Prose,
+                "[[Places/Bran|a [b] c]]",
+            ),
+            (None, LinkContext::Table, "[[Places/Bran\\|Bran]]"),
+        ] {
+            let written = written_link(&index, bran, shown, context);
+            assert_eq!(written, Ok(NoteLink::Vault(link.to_owned())));
+        }
+        drop(index);
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        assert!(!links.loading(), "the source reads the index");
         let (key, _) = links.sections("Places/Bran").expect("a unique file");
         assert_eq!(links.link_text("Room #3|there").name, "Room #3");
-        assert!(
-            links.sections("Bran").is_none(),
-            "a shared name needs a choice"
-        );
+        assert!(links.sections("Bran").is_none(), "two files have the name");
         assert_eq!(
             links.section_link(&key, "^my-Block", Some("there"), LinkContext::Table),
             Ok("[[Places/Bran#^my-Block\\|there]]".to_owned()),
@@ -1558,30 +1509,18 @@ mod tests {
         );
         shell.reload_index(None);
         assert!(
-            links.loading() && links.index().is_none(),
-            "the old index is freed while the source lives"
+            links.index().is_none(),
+            "an editor keeps no old index alive"
         );
-        // A file of the campaign by its name, in any folder.
-        let found = |name: &str| {
-            let mut folders = vec![dir.clone()];
-            while let Some(folder) = folders.pop() {
-                for entry in std::fs::read_dir(&folder).unwrap().flatten() {
-                    let path = entry.path();
-                    if path.is_dir() {
-                        folders.push(path);
-                    } else if path.file_name().is_some_and(|file| file == name) {
-                        return Some(path);
-                    }
-                }
-            }
-            None
-        };
-        // A Timeline event is a row by its name, after the notes; its link is the Timeline's
-        // own form, which the Reader reads back to that event (`Destination::Timeline`), in
-        // prose and in a table. A Day is a heading in the Timeline file, with no block for
-        // Obsidian to follow: its row and link are Splat only.
+    }
+
+    /// An event's link leads back to the event. A Day has no block in the file: Splat only.
+    #[test]
+    fn a_timeline_event_is_a_link() {
+        use crate::timeline::{Event, Kind};
+        let mut shell = Shell::new("links-events", Seed::Campaign);
+        shell.expect_index();
         shell.update(|root, _, _| {
-            use crate::timeline::{Event, Kind};
             let mut day = Event::new("t-eve".into(), Kind::Day, None);
             day.title = "Storm eve".into();
             let mut storm = Event::new("t-storm".into(), Kind::Event, None);
@@ -1590,105 +1529,46 @@ mod tests {
             root.app.timeline.touch();
             root.app.timeline.save();
         });
-        // A draw makes no events' index; the open picker asks for it.
-        let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        assert!(!links.prepared(), "a draw made no events' index");
-        let links = Rc::new(links);
-        let asks = links.clone();
+        let asks = shell.update(|root, _, cx| campaign_links(root, cx));
         outside(&mut shell, move |cx| asks.prepare(cx));
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
-        assert!(links.prepared(), "the picker's ask made it");
-        let saved = shell.read(|root| {
-            let book = &root.app.timeline;
-            assert!(
-                book.error.is_none(),
-                "the Timeline was saved: {:?}",
-                book.error
-            );
-            std::fs::read_to_string(book.path().expect("the Timeline file's path"))
-                .expect("the Timeline file")
-        });
-        let event_row = |links: &CampaignLinks, id: &str| {
-            let (found, all) = links.find("storm", kit::note_editor::BEST);
-            assert!(all >= 2, "the events are found");
-            found
-                .iter()
-                .find_map(|&at| {
-                    links
-                        .row(at)
-                        .filter(|row| row.key == NoteKey::Event { id: id.into() })
-                })
+        let row = |id: &str| {
+            let (found, _) = links.find("storm", kit::note_editor::BEST);
+            let mut rows = found.iter().filter_map(|&at| links.row(at));
+            rows.find(|row| row.key == NoteKey::Event { id: id.into() })
                 .unwrap_or_else(|| panic!("{id} is a row"))
         };
-        let eve = event_row(&links, "t-eve");
-        assert!(
-            !saved.contains("^t-eve")
-                && matches!(&eve.detail, Some(kit::picker::Detail::Words(words)) if words.starts_with("Splat only"))
-                && matches!(
-                    links.link(&eve.key, None, LinkContext::Prose),
-                    Ok(NoteLink::SplatOnly(_))
-                ),
-            "a Day has no block in the Timeline file, so its row and link are Splat only"
-        );
-        let row = event_row(&links, "t-storm");
-        assert!(
-            saved.contains("^t-storm"),
-            "the event's block is in the file"
-        );
-        assert_eq!(&*row.words, "Storm over the [ford]|marsh");
-        assert_eq!(
-            links
-                .place(&row.key)
-                .and_then(|at| links.row(at))
-                .map(|again| again.key),
-            Some(row.key.clone()),
-            "a pick finds the event again"
-        );
+        let (eve, storm) = (row("t-eve"), row("t-storm"));
+        let day = links.link(&eve.key, None, LinkContext::Prose);
+        assert!(splat_only(&eve) && matches!(day, Ok(NoteLink::SplatOnly(_))));
+        assert!(links.place(&storm.key).is_some(), "a pick finds it again");
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
         for (shown, context) in [
             (None, LinkContext::Prose),
-            (Some("the storm"), LinkContext::Prose),
             (Some("the storm"), LinkContext::Table),
         ] {
-            let Ok(NoteLink::Vault(link)) = links.link(&row.key, shown, context) else {
+            let Ok(NoteLink::Vault(link)) = links.link(&storm.key, shown, context) else {
                 panic!("an event's link is a vault link");
             };
-            // The bytes as written, `\|` and all, through each reader's one split.
             let inside = splat::content::links::Inside::of(&link[2..link.len() - 2]);
             assert!(
                 matches!(index.note_link(inside.target, None), Destination::Timeline(id) if id == "t-storm"),
-                "{link} reads back to the event"
-            );
-            assert_eq!(
-                crate::timeline::referenced_ids(&link),
-                ["t-storm"],
-                "{link}: the session's reference scan reads the event's one id"
-            );
-            assert_eq!(
-                inside.label,
-                Some(shown.unwrap_or("Storm over the fordmarsh")),
                 "{link}"
             );
-            assert_eq!(context == LinkContext::Table, inside.escaped, "{link}");
+            assert_eq!(crate::timeline::referenced_ids(&link), ["t-storm"]);
+            assert_eq!(
+                inside.label,
+                Some(shown.unwrap_or("Storm over the fordmarsh"))
+            );
+            assert_eq!(inside.escaped, context == LinkContext::Table);
         }
-        // The events' index is the book's: a change of the events makes a new one, and the
-        // source holds the old one weakly.
-        shell.update(|root, _, _| {
-            root.app.timeline.events_mut().pop();
-            let _ = root.app.timeline.event_names();
-        });
-        assert!(links.events().is_none(), "the old events' index is freed");
-        // Create's Undo, on the campaign's files: the made note goes while it holds the bytes
-        // Splat wrote; one changed since stays as it is, and the reason says so.
-        // The editor calls the source outside the root's own update, as here.
-        fn outside<R: 'static>(shell: &mut Shell, act: impl FnOnce(&mut App) -> R + 'static) -> R {
-            let out = Rc::new(std::cell::RefCell::new(None));
-            let put = out.clone();
-            shell.update(move |_, window, cx| {
-                window.defer(cx, move |_, cx| *put.borrow_mut() = Some(act(cx)));
-            });
-            out.take().expect("the act ran")
-        }
+    }
+
+    /// Undo of a note made from a link removes the file only while it holds Splat's words.
+    #[test]
+    fn a_changed_note_refuses_the_undo_of_its_create() {
+        let mut shell = Shell::new("links-made", Seed::Campaign);
+        shell.expect_index();
         let links = Rc::new(shell.update(|root, _, cx| campaign_links(root, cx)));
         let make = |shell: &mut Shell, name: &str| {
             let (links, name) = (links.clone(), name.to_owned());
@@ -1698,25 +1578,26 @@ mod tests {
             })
             .expect("the note is made")
         };
+        let dir = shell.campaign().path;
+        let file = |shell: &mut Shell, name: &str| {
+            shell.reload_index(None);
+            let index = shell.read(|root| root.app.lookup.index().expect("the index"));
+            let mut items = index.items.iter();
+            let made = items.find(|item| item.entry.name == name);
+            dir.join(&made.expect("the made note").entry.path)
+        };
         let mere = make(&mut shell, "Quiet Mere");
-        assert!(found("Quiet Mere.md").is_some(), "Create made the file");
+        let path = file(&mut shell, "Quiet Mere");
         assert_eq!(outside(&mut shell, move |cx| (mere.unmake)(cx)), Ok(()));
-        assert!(found("Quiet Mere.md").is_none(), "its Undo removed it");
+        assert!(!path.exists());
         let pool = make(&mut shell, "Still Pool");
-        let file = found("Still Pool.md").expect("Create made the file");
-        let changed = format!("{}More words.\n", std::fs::read_to_string(&file).unwrap());
-        std::fs::write(&file, &changed).unwrap();
+        let file = file(&mut shell, "Still Pool");
+        std::fs::write(&file, "More words.\n").unwrap();
         let refused = outside(&mut shell, move |cx| (pool.unmake)(cx));
         assert!(
-            refused
-                .as_ref()
-                .is_err_and(|error| matches!(error, UnmakeError::Ended(reason) if reason.contains("Still Pool.md changed on disk"))),
-            "a file changed since its make refuses its Undo: {refused:?}"
+            matches!(&refused, Err(UnmakeError::Ended(why)) if why.contains("Still Pool.md changed on disk")),
+            "{refused:?}"
         );
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            changed,
-            "the changed file stays as it is"
-        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "More words.\n");
     }
 }

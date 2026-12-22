@@ -1941,10 +1941,7 @@ pub(super) fn prep(
             )
             .hint("Edit the encounter. Press Alt+Left to return to the fight.")
             .on_click(kit::clicked(cx, move |root| {
-                root.ctx.set(crate::requests::EDIT_RUN_ENCOUNTER, id);
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.prep_refusal = None;
-                }
+                root.app.edit_run_encounter(id);
             }))]))
             .children(
                 run.prep_refusal

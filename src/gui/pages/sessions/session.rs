@@ -499,7 +499,7 @@ pub(super) fn record_control(
     let blocked = root.app.sessions.record_blocked(&root.app.processing);
     let settings = blocked.is_some().then(|| {
         settings_link().on_click(kit::clicked(cx, |root| {
-            root.app.sessions.choose_recording_input()
+            root.app.open_recording_settings(None)
         }))
     });
     let content = div().children(question.flatten());
@@ -531,7 +531,7 @@ pub(super) fn record_line(
             input
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.choose_recording_input()
+                    root.app.open_recording_settings(None)
                 })),
         );
     }
@@ -592,7 +592,7 @@ fn record_question(
             |root, _, window, cx| {
                 kit::menu::close_open_popup(window, cx);
                 root.app.sessions.ask_to_record();
-                root.app.sessions.choose_recording_input();
+                root.app.open_recording_settings(None);
                 cx.notify();
             },
         )));

@@ -21,6 +21,7 @@ use splat::content::{
 };
 use splat_campaign::changes::{ANY, Seen};
 use splat_content_ui::note_draft::NoteBody;
+use splat_content_ui::requests::Ask;
 use splat_session_records::encounters::{Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
 #[cfg(any(test, feature = "test-support"))]
@@ -138,8 +139,6 @@ pub struct Encounters {
     pub from_session: Option<Uuid>,
     plan_on_save: bool,
     group_in_plan: bool,
-    pub saved_for_plan: Option<Result<String, String>>,
-    pub renamed_group: Option<(String, String)>,
     plan_read: Revised<Option<Revision>>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
 
@@ -165,12 +164,8 @@ pub struct Encounters {
 
     // What the app does next.
     /// A file was written: the other pages read again.
-    pub saved: bool,
     pub go_to_run: Option<RunEntry>,
-    pub peek: Option<Uuid>,
-    pub wants_session: Option<Uuid>,
-    pub wants_run_folder: bool,
-    pub wants_rule: Option<Uuid>,
+    pub asks: Vec<Ask>,
 }
 
 impl design::DraftOwner for Encounters {
@@ -222,8 +217,6 @@ impl Encounters {
             from_session: None,
             plan_on_save: false,
             group_in_plan: false,
-            saved_for_plan: None,
-            renamed_group: None,
             plan_read: Default::default(),
             plan_kept: Default::default(),
             run: None,
@@ -240,12 +233,8 @@ impl Encounters {
             ledger_clock: Default::default(),
             settings: Default::default(),
             run_folder_focus: false,
-            saved: false,
+            asks: Vec::new(),
             go_to_run: None,
-            peek: None,
-            wants_session: None,
-            wants_run_folder: false,
-            wants_rule: None,
         }
     }
 
@@ -306,7 +295,7 @@ impl Encounters {
     /// Read the campaign again, as the Reload button asks.
     pub fn reload(&mut self) {
         self.reading.want();
-        self.saved = true;
+        self.asks.push(Ask::CampaignWritten);
     }
 
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
@@ -485,7 +474,7 @@ impl Encounters {
     pub fn back(&mut self) {
         let session = self.from_session;
         self.show(None, None);
-        self.wants_session = session;
+        self.asks.extend(session.map(Ask::BackToSession));
     }
 
     pub fn draft_path(&self) -> Option<&str> {

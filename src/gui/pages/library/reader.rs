@@ -9,8 +9,8 @@ use crate::gui::pages::{
 use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{
-    self, DiskChange, FileId, Focus, Library, Note, OPEN_NEEDS_ONE_FILE, OpenElsewhere, Owner,
-    Scope, view::NoLinks,
+    self, DiskChange, FileId, Focus, Library, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope,
+    view::NoLinks,
 };
 use crate::lookup::{ContentIndex, NoteFile, card::Destination};
 use crate::markdown_view::LinkTarget;
@@ -206,10 +206,23 @@ impl Tool {
     }
 }
 
-fn open_elsewhere(root: &mut SplatRoot, to: fn(Uuid) -> OpenElsewhere) {
-    let library = &mut root.app.library;
-    let entry = library.open_note().and_then(|note| note.entry.as_ref());
-    library.open_elsewhere = entry.map(|entry| to(entry.id));
+fn open_id(root: &SplatRoot) -> Option<Uuid> {
+    let note = root.app.library.open_note()?;
+    note.entry.as_ref().map(|entry| entry.id)
+}
+
+fn open_in_world(root: &mut SplatRoot) {
+    if let Some(id) = open_id(root) {
+        root.app.show_in_world(id);
+    }
+}
+
+fn open_in_encounters(root: &mut SplatRoot) {
+    if let Some(id) = open_id(root)
+        && let Err(why) = root.app.edit_encounter(id, None)
+    {
+        root.app.library.report_error(why);
+    }
 }
 
 type Act = (&'static str, fn(&mut SplatRoot), Option<&'static str>);
@@ -232,17 +245,9 @@ fn acts(root: &SplatRoot) -> Vec<Act> {
     let kind = entry.kind.as_str();
     let campaign = matches!(note.owner, Owner::Campaign(_));
     if campaign && kind == "world" {
-        acts.push((
-            "Open in World",
-            |root| open_elsewhere(root, OpenElsewhere::World),
-            one_file.or(held),
-        ));
+        acts.push(("Open in World", open_in_world, one_file.or(held)));
     } else if campaign && kind == "encounter" {
-        acts.push((
-            "Open in Encounters",
-            |root| open_elsewhere(root, OpenElsewhere::Encounter),
-            one_file.or(held),
-        ));
+        acts.push(("Open in Encounters", open_in_encounters, one_file.or(held)));
     }
     if !["package", "campaign", "reference"].contains(&kind) {
         let nowhere = campaigns.modules().is_empty() && campaigns.all().is_empty();

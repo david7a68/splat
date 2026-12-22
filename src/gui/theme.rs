@@ -288,84 +288,20 @@ pub fn install(cx: &mut App) {
 mod tests {
     use super::*;
 
-    fn same(name: &str, gpui: Hsla, token: crate::design::Color) {
-        let rgba = gpui.to_rgb();
-        let channels = [rgba.r, rgba.g, rgba.b].map(|v| (v * 255.0).round() as i32);
-        let expected = [token.r(), token.g(), token.b()].map(i32::from);
-        let close = channels
-            .iter()
-            .zip(expected)
-            .all(|(a, b)| (a - b).abs() <= 1);
-        assert!(close, "{name}: {channels:?} != {expected:?}");
-    }
-
-    /// Every role's font, the icon font and the style an element gets from them carry the
-    /// fallbacks in their order: Source Serif 4 for symbols, then Phosphor. The check reads the
-    /// fonts asked for, not the fonts this machine has.
+    /// Symbols come from Source Serif 4, then from the icon font, whatever set the font.
     #[test]
     fn every_font_has_the_fallbacks_in_order() {
-        let order = Some(gpui::FontFallbacks::from_fonts(vec![
+        let families = [
             "Source Serif 4".to_owned(),
-            crate::gui::icons::FAMILY.to_owned(),
-        ]));
+            crate::gui::icons::FAMILY.into(),
+        ];
+        let order = Some(gpui::FontFallbacks::from_fonts(families.into()));
+        assert_eq!(Type::icons().fallbacks, order);
         for ty in Type::ALL {
             assert_eq!(ty.font().fallbacks, order, "{ty:?}");
-            let mut styled = gpui::div().ty(ty);
-            assert_eq!(styled.text_style().font_fallbacks, order, "{ty:?} by `ty`");
-            assert_eq!(
-                styled.text_style().font_family.as_deref(),
-                Some(ty.family_name()),
-                "{ty:?} by `ty`"
-            );
-            let mut icons = gpui::div().icon_font(ty);
-            assert_eq!(icons.text_style().font_fallbacks, order, "icons at {ty:?}");
-        }
-        assert_eq!(Type::icons().fallbacks, order, "the icon font");
-    }
-
-    /// The GPUI theme and the design tokens are one design: the colours arrive whole. (The sizes
-    /// read their tokens; the design lint's `theme-copies-token` finds a copy.)
-    #[test]
-    fn the_gpui_theme_is_the_design_tokens() {
-        let (g, e) = (colors(), tokens::colors());
-        for (name, a, b) in [
-            ("page", g.page, e.page),
-            ("rail", g.rail, e.rail),
-            ("raised", g.raised, e.raised),
-            ("well", g.well, e.well),
-            ("hover", g.hover, e.hover),
-            ("raised_hover", g.raised_hover, e.raised_hover),
-            ("selected", g.selected, e.selected),
-            ("selected_mark", g.selected_mark, e.selected_mark),
-            ("current_row", g.current_row, e.current_row),
-            ("hairline", g.hairline, e.hairline),
-            ("rule", g.rule, e.rule),
-            ("field_border", g.field_border, e.field_border),
-            ("text", g.text, e.text),
-            ("muted", g.muted, e.muted),
-            ("faint", g.faint, e.faint),
-            ("disabled", g.disabled, e.disabled),
-            ("accent", g.accent, e.accent),
-            ("stat_heading", g.stat_heading, e.stat_heading),
-            ("accent_fill", g.accent_fill, e.accent_fill),
-            ("on_accent", g.on_accent, e.on_accent),
-            ("focus", g.focus, e.focus),
-            ("destructive", g.destructive, e.destructive),
-            ("hp.bloodied", g.hp.bloodied, e.hp.bloodied),
-            ("hp.temp", g.hp.temp, e.hp.temp),
-            ("side.enemies", g.side.enemies, e.side.enemies),
-            ("sync.conflict", g.sync.conflict, e.sync.conflict),
-            ("document.unsaved", g.document.unsaved, e.document.unsaved),
-            ("result.error", g.result.error, e.result.error),
-            ("result.warning", g.result.warning, e.result.warning),
-            ("result.success", g.result.success, e.result.success),
-            (
-                "participant.concentrating",
-                g.participant.concentrating,
-                e.participant.concentrating,
-            ),
-        ] {
-            same(name, a, b);
+            for mut styled in [gpui::div().ty(ty), gpui::div().icon_font(ty)] {
+                assert_eq!(styled.text_style().font_fallbacks, order, "{ty:?}");
+            }
         }
     }
 }

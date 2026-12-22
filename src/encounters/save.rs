@@ -4,6 +4,7 @@ use super::*;
 use crate::content_workspace::CampaignDocument;
 use crate::encounter_settings::CombatFolder;
 use crate::file_batch::{Change, FileAct};
+use splat_content_ui::requests::Ask;
 use splat_session_records::encounters::file_link;
 
 const SEVERAL: &str = "Choose another name for this file.";
@@ -184,7 +185,7 @@ impl Encounters {
 
     /// The campaign again after a write of its files.
     pub(super) fn read_after_write(&mut self) {
-        self.saved = true;
+        self.asks.push(Ask::CampaignWritten);
         if let Err(error) = self.read_now() {
             self.fail(error);
         }
@@ -205,7 +206,7 @@ impl Encounters {
         self.save_failed = None;
         match saved {
             Ok(words) => {
-                self.saved = true;
+                self.asks.push(Ask::CampaignWritten);
                 self.row_acts.clear();
                 self.acts.say(SAVED, words);
                 true
@@ -236,7 +237,8 @@ impl Encounters {
             run.autosave();
         }
         if std::mem::take(&mut self.plan_on_save) {
-            self.saved_for_plan = Some(file_link(&draft.path, &draft.name));
+            self.asks
+                .push(Ask::PlanLink(file_link(&draft.path, &draft.name)));
         }
         Ok("Encounter saved.")
     }
@@ -264,13 +266,13 @@ impl Encounters {
         group.is_saved(text);
         let (id, name) = (group.id, group.title().to_owned());
         if new && self.group_in_plan && group.for_any() {
-            self.saved_for_plan = Some(file_link(&group.path, &name));
+            self.asks.push(Ask::PlanLink(file_link(&group.path, &name)));
         } else if group.for_any()
             && let Some(old) = was.filter(|old| *old != name)
             && !snapshot.encounter_names.taken(&old, id)
             && !snapshot.group_names.taken(&old, id)
         {
-            self.renamed_group = Some((old, name));
+            self.asks.push(Ask::GroupRenamed(old, name));
         }
         if self.group_in_plan {
             self.group = None;

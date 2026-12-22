@@ -6,6 +6,7 @@ use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::pages::library::tests::second_campaign;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+use crate::sessions::page::PlanAct;
 use crate::timeline::{Event, Kind};
 use gpui::{px, size};
 use std::fs;
@@ -279,9 +280,8 @@ fn add_to_keeps_the_live_session() {
     assert_eq!(events(&mut shell)[1].session, Some(other));
 
     shell.update_and_notify(|root| {
-        let app = &mut root.app;
-        let paused = app.encounters.paused_run().unwrap();
-        app.sessions.wants_saved_run = Some(paused.path.clone());
+        let paused = root.app.encounters.paused_run().unwrap().path.clone();
+        root.app.plan_act(PlanAct::WholeRun(paused));
     });
     assert_eq!(shell.page(), crate::Page::Run);
     shell.click("id:nav-Timeline");
@@ -640,7 +640,12 @@ fn a_journeys_checks() {
 
     shell.replace_in("How long", "1 day");
     shell.expect_words("Outside this journey now");
-    shell.update_and_notify(|root| root.app.lookup.search_for("quarry gate"));
+    shell.update_and_notify(|root| {
+        root.app
+            .world_page
+            .asks
+            .push(crate::requests::Ask::Find("quarry gate".into()))
+    });
     shell.settle();
     let found = shell.read_app(|app| {
         let mut rows = 0..app.lookup.result_count();

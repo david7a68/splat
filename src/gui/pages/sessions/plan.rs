@@ -193,6 +193,9 @@ fn id(words: impl std::fmt::Display) -> ElementId {
 /// Do a plan act through the page's state (the plan's controls, and the DM screen's encounter
 /// tile, whose acts are the plan's).
 pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
+    let Some(act) = root.app.plan_act(act) else {
+        return;
+    };
     let ctx = root.ctx.clone();
     let index = root.app.lookup.index();
     with_plan(root, |sessions, _, book, plan| {

@@ -16,6 +16,7 @@ use crate::{
 };
 use splat::content::creature_filter::{Facet, Filter};
 use splat_content::recovery::{Drafts, Editor, Kind};
+use splat_content_ui::requests::Ask;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -245,7 +246,7 @@ pub struct WorldPage {
     pub files: Files,
     pub acts: Acts<WorldPage>,
     pub at: Place,
-    pub ask_lookup: Option<String>,
+    pub asks: Vec<Ask>,
     pub reload: Changed,
     /// Counts the changes of folds, so that the list knows when to lay out its rows again.
     pub folds: u64,
@@ -557,7 +558,7 @@ impl WorldPage {
     pub fn take_nav(&mut self, nav: Nav, index: &ContentIndex) {
         match nav {
             Nav::Item(position) => self.visit(index.items[position].entry.id),
-            Nav::Missing(words) => self.ask_lookup = Some(words),
+            Nav::Missing(words) => self.asks.push(Ask::Find(words)),
             Nav::Show(id) => self.press_note(id),
         }
     }

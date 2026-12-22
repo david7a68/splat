@@ -159,7 +159,9 @@ pub(super) fn render(
         .density(Density::Read)
         .on_click(cx.listener(|root, _, window, cx| {
             if root.app.campaigns.all().is_empty() {
-                root.app.library.wants_settings = true;
+                root.app.campaigns.focus_add();
+                root.app
+                    .open_tab(crate::PageTab::Settings(crate::SettingsTab::Account));
                 cx.notify();
             } else {
                 kit::menu::open_popup("active-campaign", window, cx);

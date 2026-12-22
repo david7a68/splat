@@ -322,13 +322,13 @@ fn setup(
         let button = kit::Button::secondary("trackers-make-rule", MAKE_HOUSE_RULE)
             .blocked(app.encounters.make_house_rule_blocked())
             .on_click(kit::clicked(cx, |root| {
-                root.app.trackers.wants_house_rule_note = true;
+                root.app.make_house_rule_note();
             }));
         return Some(("No house rule notes yet", HOUSE_RULE_HELP, button));
     }
     let button = kit::Button::secondary("trackers-rules", RULES_ROUTE)
         .on_click(kit::clicked(cx, |root| {
-            root.app.trackers.wants_rules = true
+            root.app.open_campaign(crate::CampaignTab::RunSettings)
         }));
     let words = "Turn one on to see its trackers here.";
     Some(("No house rules in play", words, button))
