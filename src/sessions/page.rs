@@ -1294,11 +1294,11 @@ mod tests {
         let summary = processing::summary_path(&recording);
         fs::write(&recording, crate::recording::wav_bytes(&[100])).unwrap();
         fs::write(&summary, "The session summary").unwrap();
-        let mut page = Sessions::default();
-        page.job = Some((
-            Job::held(recording.clone(), processing::Progress::Reading),
-            Uuid::new_v4(),
-        ));
+        let job = Job::held(recording.clone(), processing::Progress::Reading);
+        let mut page = Sessions {
+            job: Some((job, Uuid::new_v4())),
+            ..Sessions::default()
+        };
         page.finish_job(Ok(None));
         let word = |page: &Sessions| page.recording_line().map(|(status, ..)| status.word);
         assert_eq!(word(&page), Some("Processed"));
@@ -1356,7 +1356,7 @@ mod tests {
         assert_eq!(
             draft.state,
             DraftState::Failed(splat_content_ui::note_draft::Failure::Write(
-                splat_content_ui::library::ReadOnly::Folder.reason().into()
+                splat_content_ui::library::ReadOnly::Folder.reason()
             )),
             "Z6: the campaign root"
         );
