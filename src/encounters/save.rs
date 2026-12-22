@@ -79,7 +79,7 @@ impl Doc<Team> {
 }
 
 impl Encounter {
-    fn save(&mut self, campaign: &Campaign, snapshot: &Snapshot) -> Result<FileAct, String> {
+    pub(super) fn save(&mut self, campaign: &Campaign, snapshot: &Snapshot) -> Result<FileAct, String> {
         let root = &campaign.path;
         let files = disk::Files::new(root, snapshot)?;
         self.doc.check_disk(&files)?;

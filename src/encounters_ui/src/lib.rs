@@ -18,7 +18,7 @@ use splat_session_records::{difficulty, timeline};
 pub mod encounter_run;
 #[path = "../../encounter_settings.rs"]
 pub mod encounter_settings;
-#[path = "../../encounters.rs"]
+#[path = "../../encounters/mod.rs"]
 pub mod encounters;
 #[path = "../../loot_editor.rs"]
 pub mod loot_editor;

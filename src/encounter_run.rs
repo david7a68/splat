@@ -651,7 +651,7 @@ pub struct Run {
     /// setup row marks its own fault (FF1). It changes with `roster_faults` and nowhere else.
     roster_fault_keys: BTreeMap<String, usize>,
     pub roster_names: BTreeMap<String, String>,
-    roster_names_revision: Option<Uuid>,
+    roster_names_revision: Option<crate::design::memo::Revision>,
     /// What a player character's inspiration does, from the campaign's rules. None when its
     /// packages define no inspiration rule.
     pub inspiration: Option<Inspiration>,
@@ -682,7 +682,7 @@ pub struct Run {
     #[cfg(any(test, feature = "test-support"))]
     arrival_counts: (usize, usize),
     /// The Encounters page's snapshot that `groups` and `scale` came from (`set_reads`).
-    reads_from: Option<Uuid>,
+    reads_from: Option<crate::design::memo::Revision>,
     /// A new revision with each new read of `groups` (a reload replaces it, also while
     /// Arrivals is closed). The Arrivals caches are keyed by it.
     groups_read: crate::design::memo::Revised<()>,
@@ -3512,7 +3512,7 @@ impl Run {
     /// again once per read, also while Arrivals is closed (not by comparing addresses).
     pub fn set_reads(
         &mut self,
-        from: Uuid,
+        from: crate::design::memo::Revision,
         groups: &Arc<Vec<Arc<RunGroup>>>,
         scale: &Arc<crate::difficulty::Scale>,
     ) {
@@ -3537,7 +3537,11 @@ impl Run {
         self.scale_read
             .revise(|()| crate::design::memo::Changed::Yes);
     }
-    pub fn set_roster_names(&mut self, revision: Uuid, names: &BTreeMap<String, String>) {
+    pub fn set_roster_names(
+        &mut self,
+        revision: crate::design::memo::Revision,
+        names: &BTreeMap<String, String>,
+    ) {
         if self.roster_names_revision != Some(revision) {
             self.roster_names.extend(names.clone());
             self.roster_names_revision = Some(revision);

@@ -1,0 +1,171 @@
+//! States for GUI tests that no short sequence of steps makes.
+
+use super::*;
+use crate::encounter_run::{Condition, Run, RunFolder, SavedRunInfo, Standing};
+use splat_session_records::saved_runs::Rows;
+
+fn plain(path: String, id: Uuid, name: String) -> Template {
+    Template {
+        path,
+        id,
+        name,
+        summary: None,
+        difficulty: Default::default(),
+        repeatable: false,
+        seen: None,
+    }
+}
+
+impl Encounters {
+    #[cfg(feature = "test-support")]
+    pub fn world_texts(&self) -> &crate::world::texts::Texts {
+        &self.world_texts
+    }
+
+    pub fn wait_for_load(&mut self) {
+        self.reading.wait();
+    }
+
+    fn read(&mut self) -> &mut Snapshot {
+        self.snapshot.as_mut().expect("a read of the encounters")
+    }
+
+    fn open_run(&mut self) -> &mut Run {
+        self.run.as_mut().expect("an open run")
+    }
+
+    pub fn simulate_sync_conflict(&mut self, name: &str) {
+        self.open_run().simulate_sync_conflict(name);
+    }
+
+    pub fn simulate_connection(&mut self) {
+        self.open_run().simulate_connection();
+    }
+
+    pub fn simulate_sync_state(&mut self, name: &str, state: crate::combat_sync::SyncState) {
+        self.open_run().simulate_sync_state(name, state);
+    }
+
+    pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
+        self.open_run().simulate_untimed()
+    }
+
+    pub fn simulate_conditions(&mut self, conditions: Vec<Vec<Condition>>) {
+        self.open_run().simulate_conditions(conditions);
+    }
+
+    pub fn simulate_rename(&mut self, name: &str, to: &str) {
+        self.open_run().simulate_rename(name, to);
+    }
+
+    pub fn simulate_read(&mut self, name: &str, more_damage: i64) {
+        self.open_run().simulate_read(name, more_damage);
+    }
+
+    pub fn simulate_run_error(&mut self, message: &str) {
+        self.open_run().simulate_error(message);
+    }
+
+    pub fn simulate_sheet_update(&mut self, name: &str) {
+        self.open_run().note_sheet_update(&[name.to_owned()]);
+    }
+
+    pub fn simulate_encounter_rename(&mut self, from: &str, to: &str) {
+        let snapshot = self.read();
+        let template = snapshot.templates.iter().find(|template| template.name == from);
+        let template = template.expect("an encounter of that name");
+        let renamed = plain(template.path.clone(), template.id, to.to_owned());
+        snapshot.templates.put(renamed);
+        snapshot.revision = Revised::new(()).revision();
+    }
+
+    pub fn simulate_run_creatures(&mut self, names: impl Iterator<Item = String>) {
+        let snapshot = self.read();
+        let mut rows = snapshot.run_creatures().rows().to_vec();
+        let wolf = rows.iter().find(|row| row.lower == "wolf").unwrap().clone();
+        rows.extend(names.enumerate().map(|(n, name)| {
+            let mut entry = (*wolf.entry).clone();
+            entry.id = Uuid::from_u128(n as u128 + 1);
+            entry.name = name;
+            Arc::new(crate::encounter_run::RunCreature {
+                lower: entry.name.to_lowercase(),
+                entry: Arc::new(entry),
+                npc_stat: None,
+                source: None,
+                detail: wolf.detail.clone(),
+                hp_missing: false,
+            })
+        }));
+        let creatures = crate::encounter_run::RunCreatures::new(rows);
+        snapshot.run_creatures = OnceLock::from(Arc::new(creatures));
+    }
+
+    fn simulate_runs(&mut self, rows: Vec<SavedRunInfo>) {
+        let snapshot = self.read();
+        let unread = snapshot.runs.unread.clone();
+        let folder = RunFolder { runs: Rows::new(rows), unread };
+        snapshot.take_run_list(Ok(folder), false);
+    }
+
+    /// Many encounters, each with a group of its own, and many fights of them.
+    pub fn simulate_scale(&mut self, encounters: usize, runs: usize) -> Vec<Uuid> {
+        let snapshot = self.read();
+        let mut templates = std::mem::take(&mut snapshot.templates).into_rows();
+        let mut groups: Vec<_> = snapshot.groups.shared().iter().cloned().collect();
+        let mut rows: Vec<_> = snapshot.runs.rows.iter().cloned().collect();
+        let made = groups.iter().filter(|group| group.path.starts_with("Scale group ")).count();
+        let ran = rows.iter().filter(|run| run.path.to_string_lossy().starts_with("scale-"));
+        let ran = ran.count();
+        for n in made..made + encounters {
+            let (id, name) = (Uuid::new_v4(), format!("Scale fight {n}"));
+            let group = format!("Scale group {n}");
+            groups.push(Arc::new(RunGroup {
+                encounter: Some(id),
+                encounter_name: Some(name.clone()),
+                ..RunGroup::empty(Uuid::new_v4(), format!("{group}.md"), group)
+            }));
+            templates.push(plain(format!("{name}.md"), id, name));
+        }
+        let now = crate::hermetic::now();
+        let mut ids = Vec::new();
+        for n in 0..runs {
+            let template = &templates[templates.len() - 1 - n % encounters.max(1)];
+            let id = Uuid::new_v4();
+            ids.push(id);
+            let ended = [Standing::Ended, Standing::Unfinished][n % 2];
+            let path = format!("scale-{}.json", ran + n);
+            rows.push(SavedRunInfo {
+                id: Some(id),
+                source: template.id,
+                round: 2,
+                label: "Round 2".into(),
+                saved_at: Some(now.saturating_sub(n as u64 * 60)),
+                ..SavedRunInfo::fixture(path, template.name.clone(), ended)
+            });
+        }
+        snapshot.templates = Templates::new(templates);
+        snapshot.groups = GroupList::new(groups, &snapshot.catalogue);
+        snapshot.revision = Revised::new(()).revision();
+        self.simulate_runs(rows);
+        ids
+    }
+
+    pub fn simulate_ended_run(&mut self, name: &str, ended: bool) {
+        const PATH: &str = "simulated.json";
+        let snapshot = self.read();
+        let rows = snapshot.runs.rows.iter();
+        let mut rows: Vec<_> = rows.filter(|row| row.path != Path::new(PATH)).cloned().collect();
+        if ended {
+            let template = snapshot.templates.iter().find(|template| template.name == name);
+            rows.push(SavedRunInfo {
+                id: Some(Uuid::new_v4()),
+                source: template.expect("a listed encounter").id,
+                round: 2,
+                label: "Round 2".into(),
+                saved_at: Some(crate::hermetic::now()),
+                ..SavedRunInfo::fixture(PATH.into(), name.to_owned(), Standing::Ended)
+            });
+        }
+        self.simulate_runs(rows);
+    }
+}

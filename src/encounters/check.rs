@@ -61,6 +61,8 @@ const REPAIR: &str = "Repair this encounter in Library → Campaign only.";
 pub const PARTY_SOURCE: &str = "Party members come from the sheets Splat saved last.";
 pub(super) const NOT_FOUND: &str = "Not found. Its package entry was deleted.";
 const LINKED_CAUSE: &str = "it is a character, so it joins from the roster";
+pub(crate) const EDIT_GROUP: &str = "Edit group";
+pub(crate) const PACKAGES_LINK: &str = "Open Campaign packages";
 pub const NO_MAX_HP_CAUSE: &str = "it has no maximum HP. Set it with this member’s Edit button";
 
 /// A roster line that Splat could not read.

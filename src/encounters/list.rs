@@ -3,7 +3,7 @@
 use super::*;
 use crate::encounter_run::{
     DeletedRun, FightSummary, RunTarget, SavedRunInfo, Standing, UnreadRunFile, WordsClock,
-    calendar_date, grouped_number, saved_time,
+    grouped_number, saved_time,
 };
 use crate::file_batch::{Action, FileAct, Print, Refusal};
 use crate::timeline::{RunEvents, SessionLink};
@@ -126,7 +126,7 @@ pub struct Ledger {
     /// Runs, unread run files, ready encounters, groups, then played fights.
     pub rows: Vec<ListRow>,
     pub runs_order: Option<&'static str>,
-    pub runs_unread: Option<&'static str>,
+    pub runs_unread: Option<String>,
     pub history_empty: Option<&'static str>,
     /// A played encounter could be kept in Ready.
     pub played: bool,
