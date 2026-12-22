@@ -814,7 +814,7 @@ shows them. A page keeps no second active row or scroll for such a list.
 ### Status, HP and facts
 
 - A status is an icon, a word and a colour. `Recording` paints only its record icon in the `recording`
-  token, and its words and time in the text colour (R5). A status link opens where the DM can act. A
+  token, and its words and time in the text colour. A status link opens where the DM can act. A
   status that wraps starts every line after the first at the word, never under the icon.
 - A slot for a value that changes in place is as wide as its widest example or its widest status. A wider
   value is cut with an ellipsis. It never pushes the next control.
@@ -824,34 +824,44 @@ shows them. A page keeps no second active row or scroll for such a list.
 - Headings add their own space: `L` (`XL` for a serif `Section` and a `Name`) from the item before, none
   when first in their column, and `XS` under them, so a heading belongs to what follows. In a row a
   heading adds none. `Group` uses sentence case with a muted nonzero count and no rule. Serif `Section`
-  headings belong to readers and stat blocks. `Panel` is a panel's, form's or band's own title in
-  `Heading` type and the text colour (Combat sync's `Short rest`, the run strip's `Round 3`). A status
-  heading starts with its icon and is all in the state's colour, named by its word
-  (`⚠ Hit points conflict`). `Name` is a sheet's own name in `Display` type beside its picture (Party).
-- Space between two things is one step of the scale (`XS` to `XXL`). No other amount exists. A reader's
+  headings belong to readers and stat blocks. `Name` is a sheet's own name in `Display` type beside its
+  picture. A heading for a state starts with the icon and is all in the state's colour.
+- Space between two things is one step of the scale (`XS` to `XXL`). A reader's
   block quote is set in by `L` for each level. The default indent for a tree with fold buttons is `M` per level.
   In a narrow pane, use `S` or `XS` for the whole tree to keep room for names and draft marks.
   Compact inventory groups and other outlines use `S`. Stop indenting after six levels.
-  A line that keeps one height while what it shows changes (the Sessions record line while its
-  recording runs) takes its height from tokens, never from its content.
-- `design::number` right-aligns digits. `design::count` writes `1 entry` and `2,108 entries`; zero gives no
+- `design::count` writes `1 entry` and `2,108 entries`; zero gives no
   text, and empty unit words give only the number.
+
+### Link cards
+
+A link to an object, and a row of a search result, shows a card with the object's facts.
+
+- The card comes after the pointer rests on the link, or the link has the keyboard, for half a second. One
+  card shows at a time. An open menu, an inactive window or a link that is not drawn ends it.
+- The first line has the name in `Strong` and the kind in muted `Small`. A creature's facts share one
+  line. Other kinds have one fact on each line, then the first line of the words. This card is at most
+  `TOOLTIP_WIDTH` wide.
+- A spell's card is a small reader up to `READER_MEASURE`. It holds what a press does (`Press the name to
+  read the spell.`), the roll, the facts and the whole description. The pointer can go from the link into
+  the card. The wheel scrolls the card while the pointer is over it, and the page while the pointer is over
+  the link. Page Up and Page Down scroll it from the keyboard. Escape or a press outside hides it.
+- A missing or ambiguous link says so in its card. An editable one also names the way to repair it.
+- A middle click opens the object beside the page, in Lookup.
 
 ### Columns and side panels
 
 - The rail, page lists and panels have a splitter on their inner edge: a band `SPLITTER_WIDTH` (10 px)
   wide, as tall as the column. Tab gives it focus, shown by an accent line. Left and Right move its edge by
-  `L`. Home restores its natural width, which follows the window again; a double-click on it (both
-  presses on it) does the same, through the same function. Save changes across restarts.
-  A blocked drag or arrow keeps the previous setting, including automatic width.
-  Give each splitter an accessible name (`Resize Lookup column`) and show its keys on hover. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
-  reaches the column's edge, with its text measured inside it.
-- Lookup, Trackers and Notes use one saved splitter width. On the first load use the previous
-  Lookup width, or the Notes width if the DM resized only Notes. A menu or dialog takes Escape
+  `L`. Home or a double-click restores the natural width, which follows the window again. The width stays
+  across restarts. A blocked drag or arrow keeps the previous setting, including automatic width.
+  Give each splitter an accessible name (`Resize Lookup column`) and show its keys on hover. A column keeps
+  the page's room (`page_keeps`).
+- Lookup, Trackers and Notes use one saved splitter width. A menu or dialog takes Escape
   first. Give the active field on the page its own Escape before closing a side panel.
   The Encounters editors give Lookup a smaller default when it shares the page with creature search.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
-  reaches a column splitter. The World page's centre has an `L` left gutter for this.
+  reaches a column splitter.
 
 ### Panes and footers
 
@@ -860,381 +870,150 @@ visible. Preserve a deliberate move to another control. A pointer press can move
 before it opens a field. In that case, return to the note being edited in that pane.
 Following a link in a World note gives the destination text the keyboard. A Session
 reference opens beside the draft without leaving the draft. Back, Forward and page
-shortcuts restore the last control for that note in this window and campaign. A reader
-may have rebuilt its editor. Use the current editor at its remembered selection.
+shortcuts restore the last control for that note in this window and campaign.
 
 Use `kit::status::page_notice` for a file warning, pin result or session banner below the page.
 It has a raised background, a hairline above it, `M` at the sides and `XS` above and below.
 
-- Every result, reason and notice that comes and goes sits in its pane's footer, one footer for each
-  pane. A page whose body cannot show draws its message as the page's content, at the empty-state place,
-  not in a footer. The footer is absent when it holds nothing.
-- The body's top never moves. Below short content the footer sits `S` under it and is as tall as what it
-  holds, up to the pane's end. Else it is pinned at the pane's bottom and holds up to one third of the pane
-  (ruling Q-c). A foldable repair section with consequences for each choice (`Pane::review`) can
-  use up to half the pane. Folding it gives the room back to the body.
-- When content goes on below the room, a hairline marks the footer's top edge, so a cut line reads as a
-  list that goes on. A footer below a short body has no hairline. Nothing in the body takes a press under
-  the footer or in the `S` above it.
-- Beyond its room the footer's words scroll inside it, beside a lane kept for its scroll bar. It is one
-  focusable group named **Results**. Its children give the messages in order. Tab reaches each control in it, scrolled into
-  view, and then the group. The arrows and Page Up or Page Down scroll it while it has focus, and the wheel
-  scrolls it. Its words sit `PART_INSET` (the focus ring's width and a hairline) inside its edge, so the
-  focus ring never crosses a letter.
-- A body control that gains the keyboard scrolls whole into view above the footer, with its whole field
-  block (caption, control, help, error) or its action's help line. One owner: the window notes, once
-  per frame, that a key moved the keyboard (`focus::note_focus`, from the root); in that frame only the
-  control with the keyboard, through `focus::tab_stop`, draws one canvas that asks to be shown (a text
-  field asks through gpui-base). A frame where the keyboard stayed builds no such canvas. A page's reveal
-  (`reveal::ask`, `reveal::revealed`) is an ask too, taken after any input. Every kit scroll takes asks
-  through `scroll::takes_asks` (`scroll_column`, `scroll_column_with` and so every `Pane`, `kept_column`,
-  a layer's frame, `sideways`, the screen's tab strip): the nearest scroll around the ask moves once per
-  frame, from that frame's bounds (`scroll::show`), and a later ask in it wins, so a form's reveal wins
-  over the ask of the field it opens with. The ask covers the control only; its caption, help and error
-  are not part of it yet. The pane checks this again when its
-  room changes or the block changes, and scrolls only when the block is not whole in view. Nothing moves
-  while the pointer presses, holds or releases in that column. The DM's own wheel is never pulled back. A
-  block taller than the view is never pulled to its top by a click.
-- Room that an act will fill is kept before the act (ruling R30). While a field whose act writes a Log
-  line is open (Status, Place, Home base, Part of), the body keeps room under the note for one new Log entry
-  (`L`, a Log heading, `S` and two prose lines), plus `S` and two `Read` controls for a result line and
-  its Undo. When the keyboard comes to the field, the field, that room and the growth come into view
-  above the footer together. So nothing moves at the act.
-- Give a leading quiet action room in the gutter for its padding (`S`) and any icon.
-  Where there is no gutter, keep the target inside the clip with `button::flush_line`.
-  A press on a splitter or a scroll lane belongs to that control (ruling R19).
-- The pressed control stays under the pointer through the one change its press makes to the content
-  above it (Trackers).
-- A header that must not scroll is drawn before the pane.
+- Every result, reason and notice that comes and goes sits in its pane's footer (`Pane::messages`), one
+  footer for each pane. A page whose body cannot show draws its message as the page's content, at the
+  empty-state place. The footer is absent when it holds nothing.
+- The body's top never moves. The footer sits under short content, else at the pane's bottom. It takes at
+  most half the pane, under a hairline, and then scrolls inside. A foldable repair section
+  (`Pane::review`) comes first in it. Folding it gives the room back to the body.
+- The footer is one focusable group of results. Tab reaches each control in it, scrolled into view. The
+  arrows, Page Up, Page Down and the wheel scroll it.
+- A control that a key moves the keyboard to scrolls whole into view above the footer. Nothing moves while
+  the pointer presses, and the DM's own wheel is never pulled back.
+- A press on a splitter or a scroll lane belongs to that control.
+- A header that must not scroll is drawn before the pane (`Pane::header`).
 
 ### Messages and results
 
-The data is in `src/design/` and the drawing in `kit::messages`. A page builds `Messages` as it would for
-any footer (`let frame = PaneFrame::new(); let mut messages = Messages::new();`: a kept line borrows the
-frame, so no line outlives the frame it was made in), then calls `messages.into_plain() -> Vec<PlainLine<A>>`. `RowMessages::into_plain()`, `KeptLine`,
-`FaultMessage` and `Notice::into_plain()` give one `PlainLine<A>`. An owner that feeds both a footer and a
-save row writes to `impl plain::Sink<'f, A>`. A view with its own choice look (a banner) takes
-`plain::ChoiceForm`. The kit draws the lines (`kit::messages::lines`), in the one order
-(`outcome::footer_order`).
-
 **Who and what first.** A message's words start with the thing it is about and what happened to it
 (`Sable Harrowgate’s sheet did not take the long rest: …`), so a line that a small footer cuts still says
-them. A group is counted (`5 sheets`); only the items that need the DM's act are named.
+them. A group is counted (`5 sheets`). Name only the items that need the DM's act.
 
-**Typed messages.** A caller gives data, never a tone, a closure or an action:
+**Tone.** `kit::Message` has one of four tones, and the tone comes from what happened. A finished change
+with an Undo is a success. A finished change without one is information. A refused act, and what an act
+will cost, is a warning. A file or folder that Splat cannot read or write is an error.
 
-- `Done`: a finished change, success tone, words `<Verb past> <object>.` and its Undo
-  `Undo <verb> <object>` from the same `Verb`.
-- `Said`: a finished change in the domain's words, success tone; the named escape for a result that is
-  not a verb and an object. A reviewer checks its Undo verb.
-- `Notice` (`Notice::new`: info tone; `Notice::warning`: what an act will cost, before it, in the warning
-  tone). A notice is never an error; an error is a fault.
-- `FaultMessage`: its tone comes from the fault's `Severity`: `CannotRead` and `NotSaved` are errors,
-  `NeedsFixing` is a warning. A fault's kind decides its severity in one place.
-- `Offer`: something the DM may do now about a kept entry (the Library's link offer): words in the info
-  tone, at least one choice, no Undo. It is never a success-tone `Said`, since nothing was done yet.
-- `Outcome::Refused` is legacy and counted (`design::results::STAGED`). A refused act is a `Refusal` on
-  its entry (ruling M7).
-- In a body, outside the footer, where the thing stands: `banner` (a notice that came by itself at the
-  top of a body), `row_fault` (a fault at its row), `PagePlaceholder` (the fault of a page or section
-  whose body cannot show, with its repair choices), `BodyMessage` (a notice, a fault, or a finished change
-  said where it happened, with no Undo; the Run's header notice and setup warnings, a group row's
-  faults), `PlacedResult` (a finished change at its place, with its Undo, for an owner that keeps that Undo
-  with its data: a Session plan row removed from tonight; a result line that keeps one `Read` control's
-  height so nothing below moves, M0561), `BodyFault` (a fault that the DM repairs where it is; each
-  `Repair` bordered on its own line; `BodyFault::whole` gives a cut value's whole sentence on hover and as
-  its description) and `FormOpener` (a fault whose one choice opens an inline creation form in its place,
-  the Library's `Register a copy`). `BodyMessage::compact` is a row message's size: `Small` words with
-  the tone's icon and bar, its choices in one band after the words, and no help or lock reason lines.
+**Words.** Write sentences. A result says what was done, in the past tense (`Removed “Ash”.`), and only
+after it was done. A refusal says what did not happen, why, and one next step when the DM has one. The
+words for a file, folder or program that the system refuses have one owner,
+`splat_content::file_fault`: what Splat could not do, the file, the cause and the recovery. It names an
+absolute path by its file name, so no computer path reaches a campaign file. The design lint finds a file
+error turned straight into words (`raw-io-error`). Curly quotation marks go around the name of a thing,
+and an apostrophe is curly too (`straight-apostrophe`). File content, such as YAML and a prompt for a
+model, keeps straight marks.
 
-**Words.** Words are a `Sentence`. `sentence!` checks the template when the program compiles: a capital,
-number or value first; `.`, `?` or `!` last; curly apostrophes; no code word such as `identity`, `cached`
-or `keyring`. Words from outside the app go through `Sentence::outside`, which adds the end mark and the
-capital (it leaves the first letter alone when the first word is a path or a file name). A message that
-names a file or a path uses `Sentence::outside_after(lead!("Changed on disk:"), text)`. A file, folder or
-program that the system refuses gets its words from one owner, `splat_content::file_fault`: what Splat
-could not do (the act is kept with the error where the call failed, `Failed`), the file, the cause from
-the error's kind (no permission, not found, a folder in the path is a file, ends early, disk full or
-read-only, in use by another program, not UTF-8 text) and the recovery. An unknown kind adds the system's
-own words last, in brackets, without the error number. The owner names a file by `shown`: a campaign path
-as given, an absolute path by its file name only, so no computer path reaches a campaign file. The design
-lint counts a `map_err` or a match arm that turns a file, temporary file or process error straight into
-words (`raw-io-error`). The escapes never rewrite words: the DM's own text, `(os error 13)` included,
-shows as written. A fault's words
-have one form, `<name> · line N: <Cause>` (`fault_words`): the cause starts with a capital, and `line`
-stays lowercase (R36). Choice words that hold the DM's data are `ChoiceWords` (`choice!("Repair {}",
-name)`): no `String` is ever a whole label. When the line is short, every object is cut to the same number
-of letters (at least three) with `…`, never the fixed words, and the action is named with the whole words.
-A choice may give shorter forms of itself (`ChoiceWords::or_shorter`): a form gives up a whole part, never
-a piece of one. `clippy.toml` lists the escapes (`Sentence::outside` and the macros' helpers); each use
-carries one reviewed suppression on its innermost function, counted for its file in
-`src/design/lint_allowlist.txt` (`ban-allow`).
+**Results.** Each page keeps the results of its acts in one `design::acts::Acts`, in memory. `kit::acts`
+draws them.
 
-**Undo.** Undo comes first, quiet with its icon, its words at the message's words. Its words are typed
-(`UndoStep`: a `Verb`, an optional object, and the joining word from the verb's table, `Verb::join`), so no
-caller writes Undo words: `Undo discard of Bridge Ambush`, `Undo remove Take seal`, `Undo tick`. A change's
-Undo names the field by its name on screen when one field changed, else the note (ruling R16). Its
-accessible name and hover text give the complete action. When the result identifies the change,
-show `Undo` and any detail needed to tell two actions apart. Keep the full label available to
-keyboard and screen reader users. A result whose object comes first (`“…” ticked in Horn Rings.`) is
-`Done::new(Verb::Tick, …).object_first().within(name)`.
+- An object has one result: that of its last act. The next act on it replaces the result, and any other
+  change of the object ends it (`changed`). A change to another object leaves it, also in the same file.
+- The newest result shows with its Undo. Earlier ones fold under `N older results`, newest first, each
+  with its own Undo.
+- `×` closes a line. A result with an Undo goes under the older results and keeps the Undo. A result
+  without one ends.
+- Results are kept per campaign, for this session of the app. They wait while another campaign is open and
+  come back with their own.
+- A refusal belongs to the object that was refused. It shows above the results and changes none of them.
+  It ends at the next act, or when the page opens another object.
+- A result can offer other acts beside its Undo (`offer`), such as `Update N links`.
 
-**Ctrl+Z.** Ctrl+Z presses an Undo only when the control that has the keyboard and the Undo share one
-explicit scope (`kit::UndoScope`): no shared scope, no act. A focus surface (a pane, a column, a tile's box, a
-side panel, the run strip, a form) takes part only through `UndoScope::surface` (or `kit::Pane::scope`), and
-an Undo only as a `kit::Undo`, which takes its scope when it is made; `kit::messages` takes the scope of its
-lines the same way, so a result drawn away from its surface (a DM screen tile's result in the shared footer)
-keeps its surface's scope. Nothing is derived from the nearest pane or the page. The key presses the
-newest Undo of the keyboard's scope, as a press on it does: the same press, so the same refusal and its
-reason when a file changed since. Where the keyboard is: a control inside a surface, that surface's scope
-(the innermost); the page itself (no control has it), the innermost surface that the last press
-on the page landed in (a press on a menu or a dialog does not count); else none. A text field, a note editor
-or an open find bar keeps Ctrl+Z for its own edits; an open menu, dialog or other layer takes none; the Run
-page claims the key while the run runs (`UndoScope::surface_claimed`): the run's one Undo, and no other
-there. A held key acts once until it comes up, and a key for a page or modal state that the last frame did
-not draw acts on nothing. Scrolling a result out of view keeps its place in the Undo order.
-If the newest Undo is outside the view, the first Ctrl+Z reveals it. Briefly show
-`Press Ctrl+Z again to undo.` beside that result. Press Ctrl+Z again to use it.
-A waiting Undo keeps the key and takes no action. The Undo the key presses shows `Ctrl+Z` after its words, by its
-button's element id, so two views of one result never both show it; a measured Undo (the run's header) keeps
-its width and shows its own `U`. Every Undo is a `kit::Undo` or a kept line drawn by `kit::messages`: the
-Undo icon anywhere else is the design lint's `undo-by-hand`. Ctrl+Shift+Z does nothing here: no Undo leaves
-a Redo.
+**Undo.** The button says `Undo`. Its full label (`Undo delete Ash Wolf`) is its accessible name and its
+hint. Undo puts back the object's exact words. When the object changed since, Undo refuses, writes
+nothing, and keeps the reason on its result. While another draft holds the object, Undo is blocked with
+the reason. An act that has no Undo asks before it acts.
 
-**Choices and locks.** Choices follow `L` after the Undo on its line when all fit, else on the lines under
-it from the words. A `Choice` is bordered, a `Primary` filled, a `Lose` red with exactly `L` before it, a
-`Link` a link. A message may hold one primary choice, the act the DM most likely takes next, where nothing
-else on the screen is primary (a recording alert's `Record again`, the record line's `Start recording`, an
-empty Notes panel's `New session…`). A choice may say what pressing it does (`Choice::help`, ruling M8): one
-help line `XS` under it, painted, never only on hover, and also its accessible description. The next safe
-choice starts `L` below that help. A message whose choices have help draws each choice on a line of its
-own; a red choice stands exactly `M` below the line before it. `MessageChoice::Dismiss(Lost)` is the close
-icon, at the right end of the message's first line; `Lost::TypedWords` records a `Done` with its Undo
-(ruling R3). An Undo or a choice may carry a lock: `.blocked(reason)` for as long as it is drawn, and
-`.locked_when(condition, reason)` for a lock that comes and goes, which keeps the reason's line while it is
-open so nothing below moves (ruling R29). A locked control is disabled, with its reason as its description
-and in muted `Small` words on a line of its own at the message's words. A locked Undo keeps its place. A
-locked control gives no press. In Library and Sessions, a draft blocks Undo of a separation when
-the note ID or the file path matches. If the draft’s ID is unreadable, every separation Undo waits.
-Changes to a session’s number, title or date count as a draft even after leaving the form. Show `Save or discard this draft to undo.` Check again on the press.
+**Ctrl+Z.** Ctrl+Z presses the newest Undo that shares a `kit::UndoScope` with the keyboard, also when that
+Undo is scrolled out of view.
 
-**Presses.** A press is a `Press { id, ticket }` (`PlainLine::press_undo()`, `press_choice(at)`). The id is
-the caller's kind of action. A kept line's ticket reaches only the entry that the line showed: an Undo
-goes through `undo::press` with the current scope (campaign or folder), an offer through `use_press_by`.
-A hidden, replaced or ended entry is `Gone`, so nothing changes. A kept line's controls take their ids from its ticket, so a result that comes or goes
-above it moves no focus onto another result's control.
+- A pane, a side panel, a tile, the run strip or a form takes part through `UndoScope::surface`, and an Undo
+  takes its scope when it is made. No shared scope means no act.
+- With the keyboard on the page itself, the scope is the innermost surface that the last press landed in.
+- A text field, a note editor and an open find bar keep Ctrl+Z for their own edits. A dialog takes none. An
+  open menu gives the key only to a scope that it names (`MenuButton::undo_in`). The Run page claims the key
+  while the run runs, for the run's one Undo.
+- A held key acts once. The Undo that the key presses shows `Ctrl+Z` after its words.
+- Ctrl+Shift+Z does nothing here: no Undo leaves a Redo. The design lint finds the Undo icon anywhere else
+  (`undo-by-hand`).
 
-**Order.** One function sorts every footer and every save row's messages (`outcome::footer_order`): the
-newest failed answer to the DM's last act first (one for each footer; ruling Q-x). When that act was a
-press of a kept line and the footer grows down, the answer stands directly under that line, so the line
-keeps its place under the pointer. Then a refused attempt kept on its result while it is the newest answer
-(ruling R42); then results with a live Undo, newest first; then reasons (Save's reason, a parse error, a
-disk failure); then other notices, then results with no Undo, newest first. Standing lines (faults,
-warnings, reasons, notices) never move for an answer. A state word stays on the save row. A fault that
-belongs to one row stays on the row.
+**Choices.** Safe choices come first, then `L`, then the one that loses something, in red. A message has at
+most one losing choice. A choice names the object when two could be meant. Put what a choice does, or why
+it is blocked, on a line at the message's words, never only on hover. A write that has no Undo asks in a
+menu: `You cannot undo this.`, **Cancel**, **Replace file**.
 
-**Many results.** Show the latest kept result with its Undo. Fold earlier results under
-`N older results` in the footer. Build the earlier messages only when the DM opens that section.
-List them newest first, each with its own Undo. Keep warnings and errors visible.
+**Values Splat cannot write back.** Splat refuses to change a value that it cannot write back without loss
+(a comment in the value, a Status it cannot read), and says why. The DM edits it in Obsidian.
 
-**Kept results.** `Results<Owner, T>` (`design::results`) is one store for each kind of kept result (a
-result with Undo, an offer). A page whose kinds each hold one result keeps one mark store for them, with
-the data beside it behind one boundary that changes data and mark together (Encounters' `KeptResult`;
-Library's `LibraryKept`).
-
-- **Undo.** An action with a separate state check uses an `undo::Act` in an `Undos` store (`design::results::undo`): its object,
-  one `stands` check, an optional `waits`, and `put_back`. The same `stands` ends the act at a change
-  (`undo::changed`) and answers the press (`undo::press`). A refused press keeps its answer on the line,
-  also through the change that caused it, until the next act on the object (`Undos::end`,
-  `undo::answered`). A change to another object leaves the act, also in the same file. The ready acts are
-  `ItemAct` (one item of a list: a piece table, or a `Vec` of structs), `FileUndo` (whole files) and
-  `Swap` (a value in memory).
-- A whole-file action keeps the `FileAct` that the guarded write returns. It holds the files, their exact
-  bytes before and after. Undo reverses the changes while those bytes match. A later
-  write to one of its paths, or other bytes there, ends it; a read error keeps it, and Undo checks the
-  files again. A result for part of a file checks its own part, so a change elsewhere leaves it in place.
-- Every press checks its ticket in the active scope with `Results::undo`. A guarded action uses
-  `apply` when the caller displays a failure, or `report` to keep a refusal on the entry. Use `take`
-  only for a restoration that cannot fail. A file event checks the affected paths. A reload also
-  compares the bytes on disk. The design lint bars the retired entry points.
-- `record` at the action issues its order, and the entry keeps it, so a draw cannot issue one. A new
-  action of the same owner ends its earlier result. Each kind says what each end event does to it
-  (`Ends`: the owner changed, the disk changed, its press). An Undo leaves the store only when it works.
-  A result shows only in its owner's scope (campaign or content root).
-- The store's `revision()` advances at every change that a view reads, and never at a read. A view keeps
-  a `Projection` of a result (its words, tone, Undo, lock and choices, with no ticket), made again only
-  when the revision, the owner key or the owner's inputs changed. Only `Results::present` with the live
-  store turns it into a `KeptLine` with its ticket; it refuses a projection from another store, revision,
-  key or input (ruling L9, `docs/design/retained-results.md`).
-- A kind that ends by itself declares `Kept::LIFE`, is recorded with `record_timed` (which asks for a
-  repaint at its end), and ends in its owner's update (`expire`). No reader and no footer reads the clock.
-- An owner that must revise its own result on an event that is not a press (a rest's result drops a
-  dismissed fault, M0543) uses `record_ticketed(...).hold()` and `revise_held` to change only
-  that entry, never a newer one of the same owner. No revision goes by owner.
-- A refused act's answer is a `Refusal` (`design::results::refusal`, ruling M7): an act that failed and
-  changed nothing (Start fight, Continue fight, Carry over, the plan's scenes, links and run files, a
-  tracker's acts and its history, Add to fight). It has three parts, each a bounded enum whose words the
-  part writes: what was not done to which thing (`FailedAct`, `Thing`), why (`Cause`, which alone gives
-  the tone, R41: a file or folder that cannot be read or written is an error; a change, a missing or
-  replaced file, a place another file now holds, or an app rule that the act did not meet is a warning),
-  and one next step (`Recovery`; R45: the act is not offered again). The words are
-  `<act>. <cause>. <next step>.`: `No fight started from Shrine of Cinders. Splat cannot read the file of
-  Cinder Wolf. Fix Cinder Wolf in Library first.` At a tracker's own limit, and when Continue fight or
-  the Undo of an ending is refused after the fight's encounter was deleted, the DM's only choice is not
-  to act, so the answer ends at its cause (`Refusal::at_limit`, rulings M13 and M15; counted). A tracker's
-  refusals take their cause from `splat_campaign::trackers::Refused`, which holds names and no words. A
-  name is a checked `Name`, never blank; an encounter's rows are `Rows` (`the 2 Cinder Wolf rows`).
-
-**Per-change cache.** `Memo`, `Memos`, `Revised`, `Revision` and `Measure` (`design::memo`) are a cache
-keyed only by revisions. A revision advances only on a stated change: `Revised::revise` when its closure
-returns `Changed::Yes`, `Revised::set` when the new value differs. A pointer address, a frame count or an
-input epoch is not a key. A fitted or measured text is kept with its owner's revision and a `Measure` (its
-room, font, the theme's font generation and the display scale), never a hash of its content. An owner
-with many rows keeps one entry for each row in `Memos` and drops the rows it no longer shows with
-`retain` (ruling M6).
+**Work once per change.** `Memo`, `Revised` and `Revision` (`design::memo`) keep a value that costs work. A
+key holds only revisions, and a revision advances only when the value changed. An address, a frame count or
+an input is not a key.
 
 ### The run's lines
 
-- The run's first line holds the round, the current turn's name, `Add` and `Next turn`, fitted by one rule
-  (`design::turn_heading`). Ruling R22: in a line that holds a name, a key letter gives up its room before
-  the name is cut: `’s turn` gives way first, then `Next turn`'s `N` and its room, then the name's words
-  (whole words, then the first word's letters). With Lookup open the letter does not show and its room
-  goes with it. The fit is chosen again only when the data or the metrics change.
-- On other pages, show the encounter and state in the run strip (M0274, M0275). Use the turn
-  colour for the current name and the next colour for the next name. When the turn has reminders,
-  show them on a button that opens the full list, as in the live header and Fight tile.
-  The turn reminder list can extend beyond the tile so all owners can be read.
-  Use their count when they do not fit. Keep the next name when space permits and keep actions
-  whole. Give the current name more room as the window grows. Give it priority over the next name. Shorten it first by words and then by letters.
-  Keep its first letter and copy mark. Hover and accessibility give the full text. Label the strip’s Undo action `Undo turn`. Open roll history below the strip.
-- The plan's Add strip keeps Fight, Group, Scene and Rest beside Add. The `More to add` menu
-  holds Day, Travel and Major event. Below 380 px of row space, omit the four leading
-  icons and keep each button's label. The strip stays on one line.
+- The run's first line holds the current turn's name, the round and `Next turn`. The name gives way first:
+  a smaller size, then a cut name with no `’s turn`. Its hover has the whole words. The key letter `N`
+  shows only when Lookup is closed and the header is wide enough. The next name and the turn's reminders
+  follow on their own line.
+- On other pages, the run strip shows the encounter, the state, the current and the next turn. The turn
+  colours mark both names. Reminders show on a button that opens the full list. Actions stay whole, and
+  names shorten. The strip's Undo says `Undo turn`.
+- The plan's Add strip keeps Fight, Group, Scene and Rest beside Add. The `More to add` menu holds Day,
+  Travel and Major event. In a narrow pane the buttons drop their icons and keep their words.
 
 ### Other parts
 
-- Drag (`kit::drag`) is the one way a page moves a row or brings a thing to a place with the mouse, and
-  always a second way: every drop calls the same function as a key path or a menu item. `drag::source`
-  gives an element the grab cursor and a payload; a thing that cannot go now gets `None`, so it shows no
-  grab cursor and starts no drag, and its hover or name says why. During a transfer, a `drag::Ghost`
-  shows its icon and name in `text` on a `raised` plate with a `rule` hairline.
-  When the object itself moves, `drag::in_place` leaves the pointer clear and calls the page
-  once as the drag starts.
-  `drag::target` takes one kind of payload: `accepts` says whether this drag lands there, and while one
-  that lands is held over it, its `Mark` shows where: `Into` outlines the target in accent, `Before` and
-  `After` draw an accent line at its top or bottom edge. A mark takes no room, so no row moves while a drag
-  passes. A drag that does not land shows no mark. Its release does nothing unless the target gives
-  a reason (`drag::target_with_feedback`). Escape during a drag ends it, and nothing is dropped
-  (`drag::escape`, the first step of the window’s Escape order).
-- An entry of a list (a Library row, a Lookup result) drags as itself: `Row::drags` gives it a
-  `drag::Entry` (`lookup::EntryFile`): its folder (the bundled rules, a package, or the campaign), its file
-  there, its id and, for a heading's result, the heading; never its name. A ghost with the Library icon and
-  its name follows the pointer. A note editor takes any entry on the path of a dropped image (the note's
-  ring and an insertion caret while it is held, the note under the release takes it). The drop finds that file again
-  (`ContentIndex::at_entry_file`) and writes its link by the one link writer (`written_link`, which Copy
-  link uses too) at the release point. Keep the selected words intact. It is one step that Ctrl+Z takes back,
-  and the note takes the keyboard. When no link can go there, a small warning under the note says why, with
-  Dismiss: another folder's file has the id, the entry is not in Lookup, the heading is gone, or no link can
-  name that file alone. An encounter or group editor's roster takes a creature that the Add list of that
-  roster offers, and adds it by that Add; the page hands the roster on screen (`Roster`) to its Add, its
-  Enter, the drop's mark and the drop (`Encounters::drop_adds`, `add_dropped`). Any other entry, another
-  file or folder of the id, a heading, a party member on a group, or a party member or NPC already in the
-  roster shows no mark and does not land. On release the editor footer says why in the warning tone.
-  The next drop, an Add, a change of target, Save or a new campaign read clears the warning. It also
-  ends as soon as the entry could join, for example after Undo. Escape leaves no new message.
-  The key paths for the same acts are the link picker (`[[`) and the Add search.
-- An image viewer shows an image in a modal over a rail-coloured backdrop, with Close (Esc) and its name.
-  Fit (0) shows the whole image at up to its original size. Use 100% (1) to read small details,
-  the wheel or + and − to zoom between Fit and 800%. Disable steps at each limit. A blocked
-  step keeps Fit active across a resize. Offer drag and arrow keys only when the picture overflows.
-  Close or Escape returns the keyboard to the picture. The viewer reads the dimensions
-  before the image loads.
-
-- Find (`kit::find`, Ctrl+F) acts where the keyboard is. A text view draws its `FindBar`
-  above the scroll area. Each session editor puts it at the foot of its own pane.
-  Give the documents in a view the same `FindHandle` (`Markdown::find`, `NoteEditor::find`,
-  `EntryView::find`). Use `Pane::find_in_header` to reuse an
-  existing row and keep the text still. Find takes the Library toolbar or the Lookup search row.
-  Closing it restores the controls and the search words. In a reader pane narrower than
-  `PANEL_MIN_WIDTH`, give the field its own line above the controls. With room, use one row
-  for the `Find` field, the count (`3 of 12`, `No matches`) in muted `Small`, then `Find options`,
-  `Previous match` (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). The default
-  ignores case and includes partial words. **Find options** offers **Match case** and
-  **Whole word**. The latter excludes a match with a letter or digit immediately before
-  or after it in the displayed text. Mark the button while either option is on.
-  Changing an option recounts matches for Find and Replace. Closing resets both options.
-  In a note, **Edit match** (Ctrl+Enter) closes Find and places the caret at the start
-  of the highlighted text in its own paragraph or cell. Disable this for a read-only
-  preview or a match without a known text position. A find searches the
-  words the document shows (`markdown::found`). Each drawn block maps its words back to the Markdown.
-  The active block uses the same map as its text input. Find can cross a hidden mark and skips hidden
-  comments and destinations. In Source, Find searches Markdown throughout this editor. Field rows are searched in the
-  words they show (`markdown::field_row`: `hit points`, `Yes`), and what the layout adds with no source
-  (the blanks after a short link, a link's icon) is left out of the words searched. Each match keeps where it is
-  drawn (`found::Match`: a paragraph's shown words, a table's cell, a block drawn whole) and a source byte
-  for its reveal; the current match is kept by what it is, so matches found again before it (an opened
-  block, an edit) do not move it. Matches are tinted
-  behind their words (`found`), the current one stronger (`found_current`), only on the rows built; the
-  current one comes into the column's view a third of the way down. Reveal the matching table
-  cell horizontally once, then leave the strip free to scroll. Escape closes the bar and gives the
-  keyboard back where it was at the last Ctrl+F from outside the bar; the bar keeps its words for the next
-  open. With the keyboard on no text,
-  Ctrl+F opens the bar of the text the DM last pressed in (while no control holds the keyboard); else a kit
-  search field (`TextField::search`) in the keyboard's part of the window (the page, or the side panel)
-  takes the keyboard with its words selected; else the first text's bar opens. While a raised layer is drawn
-  (a `Dialog`, a `kit::layer` menu, the full-size figure, the note editor's link picker), Ctrl+F chooses only from the
-  targets in the top layer and does nothing under it: a new raised layer starts with `find::layer_start`.
-- Every note editor has Find and Replace. In the editor, Ctrl+F or Ctrl+H uses a nonblank
-  selection on one line of at most 512 bytes as the search text. Search the displayed words in
-  Formatted and the Markdown in Source. Start at the selected occurrence, even when an earlier
-  paragraph or preview contains the same words. Keep Find below the words
-  of the focused session editor. Leave the other editor in place. Show **Replace** beside
-  Find to open the replacement row. Keep Close at the right edge in the same place as the bar
-  grows. The compared session has Find only.
-- Find and replace (Ctrl+H, `find::FindReplace`, taken by `FindHandle::on_replace` on the host): the find bar
-  opens, and while a document drawn can replace its words (`Markdown::replace`) a
-  second row shows under it: the `Replace with` field, then `Replace` and `Replace all` (quiet buttons).
-  Use the same **Find options** for marks, the count, Replace and Replace all.
-  Limit the editor’s bar to LIST_MEASURE at the text edge.
-  Tab goes from `Find` to `Replace with`. Shift+Tab goes straight back. Keep all buttons in the Tab order.
-  In the left editor below `PANEL_MIN_WIDTH`, give each field its own line. Put the replacement
-  buttons below the fields, then the count and navigation buttons.
-  In `Replace with`, Enter replaces the current match and moves to the next one.
-  Ctrl+Alt+Enter replaces every editable match. Find counts words in embedded notes.
-  Replace skips them and reports the read-only count.
-  One Undo restores the edits on both sides of a preview. If a replacement would break the
-  label with a bracket or backslash, count it under formatting. Count protected link targets
-  separately and direct the DM to Source. This includes links that use their label as the target.
-  Protect destinations in Formatted even when a selection shows table markup.
-  Source allows direct edits to a target. Resume after the inserted words. At the end,
-  stop until the DM uses Next or Previous. Show how many matches remain and that Next starts
-  over. When no matches remain, another press of Enter or Ctrl+Alt+Enter shows `No matches`.
-  Deleting all the words of a styled span takes its surrounding marks too.
-  A replacement that would split a cell leaves that cell alone. Report how many matches were skipped.
-  A replace starts from `found::Match::source`, the source bytes that hold the match exactly as it is
-  drawn, as the parser carried them (`source::Map`, a paragraph's words and each table cell's). A match that
-  is not one exact run of the source (across a mark, beside a link's hidden target, a field or a title drawn
-  in other words) has none, and is left. A replace is asked with the matches of one frame and carries the
-  words they were drawn on (`Replaced`): when the words changed since (a second Enter before the next
-  frame, a key typed), the whole request is refused before any edit and the bar says `Not replaced: the note
-  changed`. Else the document checks each range is still a match and makes them one edit through its own
-  edit path (`NoteModel::replace_matches`): one Undo step in the note. The count's place says what the
-  replace did (`Replaced 3`, `Replaced 3; 1 left (formatting)`) until the DM's next move. A find bar is its
-  note's. Keep a bar per campaign and session in each editor and reference view.
-  On return, recount matches on the current words without running Replace. Switching to source keeps the bar.
-  The bar's keys are two key tables in its key contexts (`find::KEYS`: Enter, Shift+Enter, Ctrl+Enter, Escape,
-  Ctrl+Alt+Enter; `find::REPLACE_KEYS`: Enter in `Replace with`), and the Keys panel lists both as modes
-  (`In the find bar`, `In Replace with`).
+- **Drag** (`kit::drag`) is always a second way: every drop calls the same function as a key path or a
+  menu item. A thing that cannot go shows no grab cursor and starts no drag, and its hover or name says
+  why. During a transfer, a `drag::Ghost` shows its icon and name. When the object itself moves,
+  `drag::in_place` leaves the pointer clear. While a drag that can land is held over a target, a `Mark`
+  shows where: an outline, or an accent line above or below. A mark takes no room, so no row moves. Any
+  other release does nothing, unless the target gives a reason. Escape ends the drag.
+- An entry of a list (a Library row, a Lookup result) drags as itself (`drag::Entry`): its folder, its
+  file, its id and a heading, never its name. A note editor takes it and writes its link at the release
+  point, as one Undo step, and keeps the selected words. When no link can go there, a warning says why. An
+  encounter's or group's roster takes a creature that its Add list offers, and adds it by that Add.
+  Anything else does not land, and the footer says why. The key paths are the link picker (`[[`) and the
+  Add search.
+- **Image viewer.** It shows an image over a rail-coloured backdrop, with its name and Close (Esc). Fit (0)
+  shows the whole image at up to its original size, 100% (1) shows the details, and the wheel or + and −
+  zoom from Fit to 800%. A step is disabled at its limit. Drag and the arrow keys pan only when the
+  picture overflows. Close returns the keyboard to the picture.
+- **Find** (`kit::find`, Ctrl+F) acts where the keyboard is. Each text view draws its `FindBar` above its
+  scroll area. Each Session editor puts it at the foot of its own pane. The Library toolbar and the Lookup
+  search row give their place to it, and come back when it closes. The bar wraps in a narrow pane.
+  - A selection on one line becomes the search text, and Find starts at that place.
+  - Enter goes to the next match and Shift+Enter to the previous one. The count says `3 of 12` or `No
+    matches`. **Find options** holds **Match case** and **Whole word**, for Find and Replace. Its button
+    is marked while one is on.
+  - **Edit match** (Ctrl+Enter) closes Find and puts the caret at the match.
+  - Find searches the words that the document shows, also in a closed callout, a folded section and an
+    embedded note. It skips comments and hidden targets. In Source it searches the Markdown. The current
+    match keeps its place when the words before it change. It comes into view a third of the way down.
+  - Escape closes the bar and gives the keyboard back. The bar keeps its words for the next time.
+  - With the keyboard on no text, Ctrl+F opens the bar of the text the DM last pressed in, else the search
+    field of that part of the window. While a raised layer is open, it acts only in the layer.
+- **Replace** (Ctrl+H) adds a second row for text that the DM can edit: `Replace with`, `Replace` and
+  `Replace all` (Ctrl+Alt+Enter). Enter in `Replace with` replaces the match and goes on, also to the next
+  part of the note. At the end it stops until the next Enter.
+  - All the changes of one press are one Undo step in the note.
+  - Replace changes only a match that is one exact run of the Markdown. It skips a match across a mark, a
+    protected link target, and a replacement that would split a table cell. The bar says how many it
+    skipped, and how many are read-only. Edit those in Source.
+  - When the words changed since the bar drew them, Replace changes nothing and says so.
+  - The compared session has Find only.
 
 ### Known gaps
 
-The GPUI app does not yet meet these rules:
+The app does not yet meet these rules:
 
 - Find skips related links and an embed’s `From` label. On the DM screen, only the
   Lookup tile has a find bar.
 - A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
-- Up and Down follow rule V. On a soft wrap they can land one stop away from the position a plain
-  text field would choose. They follow the visible columns and skip hidden spaces and marks.
+- On a soft wrap, Up and Down can land one stop away from the position a plain text field would choose.
 
 ### General rules
 
