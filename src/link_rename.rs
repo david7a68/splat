@@ -196,14 +196,6 @@ fn parts(text: &str) -> (usize, &str, &str) {
     (text.len() - words.len(), front, body)
 }
 
-pub(crate) fn targets(text: &str) -> impl Iterator<Item = String> {
-    let (_, front, body) = parts(text);
-    [front, body]
-        .into_iter()
-        .filter(|part| part.contains("[["))
-        .flat_map(crate::world::links_in)
-}
-
 /// `text` (the note at `path`) with each link that `renames` changes naming the moved note anew:
 /// in its words; in its properties, only when they still read after the change. A byte order
 /// mark stays in place. Saved lines end with LF.

@@ -1,512 +1,301 @@
-//! Library problems are owned by files.
+//! What is wrong with the Library's files, by file. A changed note is checked alone.
 use super::*;
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, OnceLock},
-};
+use content::{Reference, Report};
+use std::sync::{Arc, OnceLock};
 
-#[derive(Clone, Default)]
-pub struct IssueLines(imbl::OrdMap<usize, Vec<Diagnostic>>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum About {
+    Heading,
+    Tables(usize),
+    Other,
+}
 
-impl IssueLines {
-    pub(super) fn entries(&self) -> impl Iterator<Item = &Diagnostic> {
-        self.0.values().flatten()
-    }
-    pub fn iter(&self) -> impl Iterator<Item = &String> {
-        self.entries().map(|d| &d.text)
-    }
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
+#[derive(Clone)]
+pub(super) struct Problem {
+    about: About,
+    text: String,
+    correction: Option<String>,
+}
+
+/// A row of the menu of files to fix. Without a file it only tells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Issue {
+    pub file: Option<FileId>,
+    pub words: String,
+    pub full: String,
 }
 
 #[derive(Default)]
-pub(super) struct BrokenLinks {
-    pub(super) dirty: BTreeSet<usize>,
-    rows: Option<Arc<IssueRows>>,
-}
-
-pub struct IssueLinks {
-    pub(super) made: design::memo::Revision,
-    layout: Layout,
-    rows: imbl::OrdMap<usize, (NoteAt, usize, String)>,
-}
-
-impl IssueLinks {
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
-    pub(super) fn notes(&self) -> Vec<(usize, usize)> {
-        self.rows
-            .iter()
-            .map(|(&at, (_, count, _))| (at, *count))
-            .collect()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = (IssueLink, &String)> {
-        self.links_from(0).map(|(_, link, text)| (link, text))
-    }
-
-    fn links_from(&self, start: usize) -> impl Iterator<Item = (usize, IssueLink, &String)> {
-        self.rows.range(start..).map(|(&at, (note, _, words))| {
-            (
-                at,
-                IssueLink {
-                    rows: self.made,
-                    note: *note,
-                },
-                words,
-            )
-        })
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Start {
-    Fault(usize, usize),
-    Stopped,
-    Link(usize),
+pub struct Issues {
+    pub rows: Vec<Issue>,
+    pub files: usize,
+    pub unreadable: bool,
 }
 
 #[derive(Default)]
-pub struct IssuePages {
-    snapshot: Option<(design::memo::Revision, bool)>,
-    starts: Vec<Start>,
-    next: Option<Start>,
-}
-
-impl IssuePages {
-    pub fn number(&self) -> usize {
-        self.starts.len() + 1
-    }
-
-    pub fn has_next(&self) -> bool {
-        self.next.is_some()
-    }
-
-    pub fn turn(&mut self, forward: bool) {
-        if forward {
-            if let Some(next) = self.next.take() {
-                self.starts.push(next);
-            }
-        } else {
-            self.starts.pop();
-        }
-    }
-
-    pub fn rows<'a>(
-        &mut self,
-        links: &'a IssueLinks,
-        lines: &'a IssueLines,
-        stopped: Option<&'a String>,
-        limit: usize,
-    ) -> Vec<(Option<IssueLink>, &'a String, &'a String)> {
-        let snapshot = (links.made, stopped.is_some());
-        if self.snapshot != Some(snapshot) {
-            self.snapshot = Some(snapshot);
-            self.starts.clear();
-        }
-        let start = self.starts.last().copied().unwrap_or(Start::Fault(0, 0));
-        let mut rows = Vec::with_capacity(limit);
-        self.next = None;
-        let mut full = |count, position| {
-            if count == limit {
-                self.next = Some(position);
-                true
-            } else {
-                false
-            }
-        };
-        if let Start::Fault(first, offset) = start {
-            for (&slot, faults) in lines.0.range(first..) {
-                let link = slot.checked_sub(1).map(|at| IssueLink {
-                    rows: links.made,
-                    note: NoteAt {
-                        at,
-                        layout: links.layout,
-                    },
-                });
-                let skip = if slot == first { offset } else { 0 };
-                for (i, fault) in faults.iter().enumerate().skip(skip) {
-                    if full(rows.len(), Start::Fault(slot, i)) {
-                        return rows;
-                    }
-                    rows.push((
-                        link,
-                        fault.correction.as_ref().unwrap_or(&fault.text),
-                        &fault.text,
-                    ));
-                }
-            }
-        }
-        if !matches!(start, Start::Link(_))
-            && let Some(text) = stopped
-        {
-            if full(rows.len(), Start::Stopped) {
-                return rows;
-            }
-            rows.push((None, text, text));
-        }
-        let first = if let Start::Link(at) = start { at } else { 0 };
-        for (at, link, text) in links.links_from(first) {
-            if full(rows.len(), Start::Link(at)) {
-                break;
-            }
-            rows.push((Some(link), text, text));
-        }
-        rows
-    }
-}
-
-pub struct IssueRows {
+pub(super) struct Broken {
     generation: Option<u64>,
-    pub lines: Arc<IssueLines>,
-    pub links: Arc<IssueLinks>,
-    files: imbl::HashSet<FileId>,
+    counts: BTreeMap<usize, usize>,
+    pub(super) stale: BTreeSet<usize>,
+    issues: Option<Arc<Issues>>,
 }
 
-impl IssueRows {
-    pub fn files_to_fix(&self, extra: Option<&FileId>) -> usize {
-        self.files.len() + usize::from(extra.is_some_and(|file| !self.files.contains(file)))
-    }
+const TAG: &str = "\u{0}note:";
+
+fn from_report(report: Report) -> impl Iterator<Item = content::Diagnostic> {
+    report.errors.into_iter().chain(report.warnings)
 }
 
 impl Loaded {
-    pub fn issue_rows(&self, index: Option<&Arc<crate::lookup::ContentIndex>>) -> Arc<IssueRows> {
-        let generation = index.map(|i| i.link_generation());
-        let mut cache = self
-            .broken_links
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut dirty = std::mem::take(&mut cache.dirty);
-        let previous = cache.rows.as_ref().filter(|rows| {
-            if rows.generation == generation {
-                return true;
-            }
-            let Some(names) = index.and_then(|index| index.changed_links(rows.generation?)) else {
-                return false;
-            };
-            for name in names {
-                if let Some(sources) = self.users().body_links.get(name) {
-                    dirty.extend(sources);
-                }
-            }
-            true
+    fn definition(&self, reference: &Reference) -> Option<&Entry> {
+        static PAGES: OnceLock<HashMap<String, usize>> = OnceLock::new();
+        let pages = PAGES.get_or_init(|| {
+            let pages = content::builtin::entries().iter().enumerate();
+            pages
+                .flat_map(|(at, entry)| own_names(entry).map(move |name| (name, at)))
+                .collect()
         });
-        if let Some(rows) = previous
-            && dirty.is_empty()
-            && rows.generation == generation
-        {
-            return Arc::clone(rows);
+        match pages.get(&named(reference)) {
+            Some(&at) => content::builtin::entries().get(at),
+            None => self.notes[*self.at(What::Is, &named(reference)).last()?]
+                .entry
+                .as_ref(),
         }
-        #[cfg(any(test, feature = "test-support"))]
-        ISSUE_ROWS_MADE.set(ISSUE_ROWS_MADE.get() + 1);
-        let made = design::memo::Revised::new(()).revision();
-        let (mut files, mut rows) = if let Some(rows) = previous {
-            (rows.files.clone(), rows.links.rows.clone())
-        } else {
-            if index.is_some() {
-                dirty.extend(self.users().body_links.values().flatten().copied());
-            }
-            (
-                self.problem_files
-                    .iter()
-                    .chain(&self.duplicate_files)
-                    .cloned()
-                    .collect::<imbl::HashSet<_>>(),
-                imbl::OrdMap::new(),
-            )
-        };
-        for at in dirty {
-            let note = &self.notes[at];
-            let file = Self::file_key(note);
-            let count = index
-                .zip(note.entry.as_ref())
-                .filter(|_| note.owner != Owner::Builtin && !note.is_manifest())
-                .map_or(0, |(index, entry)| {
-                    #[cfg(test)]
-                    LINKS_CHECKED.set(LINKS_CHECKED.get() + 1);
-                    index.broken_link_count(&entry.body, &crate::lookup::NoteFile::of(entry))
-                });
-            if count > 0 {
-                rows.insert(
-                    at,
-                    (
-                        self.note_at(at),
-                        count,
-                        format!(
-                            "{}: {}",
-                            self.file_label(note),
-                            design::count(count, "broken link", "broken links")
-                        ),
-                    ),
-                );
-            } else {
-                rows.remove(&at);
-            }
-            if count > 0
-                || self.problem_files.contains(&file)
-                || self.duplicate_files.contains(&file)
-            {
-                files.insert(file);
-            } else {
-                files.remove(&file);
-            }
-        }
-        let rows = Arc::new(IssueRows {
-            generation,
-            lines: Arc::new(self.diagnostics.clone()),
-            links: Arc::new(IssueLinks {
-                made,
-                layout: self.layout,
-                rows,
-            }),
-            files,
-        });
-        cache.rows = Some(Arc::clone(&rows));
-        rows
     }
 
-    pub fn refresh_diagnostics(&mut self) {
-        self.broken_links = Default::default();
-        self.subtitles.take();
-        self.link_faults_only.clear();
-        self.problem_files.clear();
-        self.diagnostics = Default::default();
-        let shared = self.shared_paths();
-        let tagged: std::collections::HashMap<usize, Entry> = self
-            .notes
-            .iter()
-            .enumerate()
-            .filter(|(_, note)| shared.contains_key(&note.path))
-            .filter_map(|(at, note)| {
-                let mut entry = note.entry.clone()?;
-                entry.path = format!("{SHARED_PATH_TAG}{at}");
-                Some((at, entry))
-            })
-            .collect();
+    /// Check every note against every other.
+    pub(super) fn check_all(&self) -> BTreeMap<usize, Vec<Problem>> {
         let entries: Vec<_> = self
             .notes
             .iter()
             .enumerate()
-            .filter_map(|(at, n)| tagged.get(&at).or(n.entry.as_ref()))
-            .chain(content::builtin::entries())
-            .collect();
-        #[cfg(test)]
-        VALIDATED.set(VALIDATED.get() + self.notes.len());
-        let report = content::validate_all(&entries);
-        let checks = report.errors.into_iter().chain(report.warnings);
-        let mut outside: Vec<_> = self
-            .load_errors
-            .iter()
-            .map(|(file, text)| Diagnostic {
-                file: file.clone(),
-                text: text.clone(),
-                correction: None,
+            .filter_map(|(at, note)| {
+                let mut entry = note.entry.clone()?;
+                entry.path = format!("{TAG}{at}");
+                Some(entry)
             })
             .collect();
-        let mut problems = std::collections::HashMap::<usize, Vec<Diagnostic>>::new();
-        for check in checks {
-            let at = match check.path.strip_prefix(SHARED_PATH_TAG) {
-                Some(at) => at.parse::<usize>().ok(),
-                None => self
-                    .duplicate_index()
-                    .paths
-                    .get(&check.path)
-                    .and_then(|notes| notes.first().copied()),
-            };
-            if let Some(at) = at {
-                problems
-                    .entry(at)
-                    .or_default()
-                    .push(self.note_problem(&self.notes[at], &check.message));
-            } else {
-                outside.push(Diagnostic {
-                    file: (OwnerKey::Builtin, check.path.clone()),
-                    text: format!("{}: {}", check.path, check.message),
-                    correction: None,
-                });
+        let entries: Vec<&Entry> = entries.iter().chain(content::builtin::entries()).collect();
+        let mut found = HashMap::<usize, Vec<String>>::new();
+        let mut problems = BTreeMap::new();
+        for check in from_report(content::validate_all(&entries)) {
+            // A built-in page is right in every release.
+            if let Some(at) = check.path.strip_prefix(TAG).and_then(|at| at.parse().ok()) {
+                found.entry(at).or_default().push(check.message);
             }
         }
-        if !outside.is_empty() {
-            self.problem_files
-                .extend(outside.iter().map(|d| d.file.clone()));
-            self.diagnostics.0.insert(0, outside);
-        }
         for at in 0..self.notes.len() {
-            self.set_problems(at, problems.remove(&at).unwrap_or_default());
+            let own = self.problems_of(at, found.remove(&at).unwrap_or_default());
+            if !own.is_empty() {
+                problems.insert(at, own);
+            }
         }
-        let maps = self.duplicate_index();
-        self.duplicate_files = maps
-            .ids
-            .values()
-            .chain(maps.keys.values())
-            .filter(|positions| positions.len() > 1)
-            .flatten()
-            .map(|&at| Self::file_key(&self.notes[at]))
-            .collect();
-        self.unreadable_counted = self.notes.iter().any(|note| {
-            note.entry.is_none()
-                && note.error.is_some()
-                && note.error.as_deref() != Some(crate::content_workspace::DELETED_MANIFEST)
-        });
-        self.problems_ready = true;
+        problems
     }
 
-    pub(super) fn can_follow_problems(&self, old: &Note, at: usize) -> bool {
-        let note = &self.notes[at];
-        let (Some(a), Some(b)) = (&old.entry, &note.entry) else {
+    /// Check one changed note. The answer is false when other notes can have new problems.
+    pub(super) fn recheck(&mut self, at: usize, old: &Note) -> bool {
+        let mut report = Report::default();
+        if let Some(entry) = &self.notes[at].entry {
+            let later = |name: &str| self.at(What::Is, name).first().is_some_and(|&n| n < at);
+            let id = later(&entry.id.to_string());
+            content::validate_identity(
+                entry,
+                id,
+                entry.key.as_deref().is_some_and(later),
+                &mut report,
+            );
+            content::validate_contents(&[entry], |r| self.definition(r), &mut report);
+        }
+        let found = from_report(report).map(|check| check.message).collect();
+        match self.problems_of(at, found) {
+            own if own.is_empty() => self.problems.remove(&at),
+            own => self.problems.insert(at, own),
+        };
+        let (Some(a), Some(b)) = (&old.entry, &self.notes[at].entry) else {
             return false;
         };
-        self.problems_ready
-            && old.owner == note.owner
-            && old.path == note.path
-            && note.owner.editable()
-            && !note.is_manifest()
-            && a.id == b.id
-            && a.key == b.key
-            && a.kind == b.kind
-            && a.kind != "campaign"
-            && a.kind != "package"
-            && (a.kind != "container"
-                || (a
-                    .inventory
-                    .iter()
-                    .map(|row| &row.item)
-                    .eq(b.inventory.iter().map(|row| &row.item))
-                    && self.duplicates(at).is_empty()))
-            && a.fields.get("splat_item") == b.fields.get("splat_item")
-            && a.fields.get("splat_resources") == b.fields.get("splat_resources")
-            && a.fields.get("splat_conversion") == b.fields.get("splat_conversion")
+        let same = |field| a.fields.get(field) == b.fields.get(field);
+        old.owner == self.notes[at].owner
+            && old.path == b.path
+            && (a.id, &a.key, &a.kind) == (b.id, &b.key, &b.kind)
+            && !["campaign", "package", "container"].contains(&a.kind.as_str())
+            && ["splat_item", "splat_resources", "splat_conversion"]
+                .into_iter()
+                .all(same)
             && (a.name == b.name || a.fields.conversion_heading().parent.is_none())
     }
 
-    fn definition(&self, reference: &content::Reference) -> Option<&Entry> {
-        static PAGES: OnceLock<DuplicateIndex> = OnceLock::new();
-        let pages = PAGES.get_or_init(|| {
-            let mut pages = DuplicateIndex::default();
-            for (i, entry) in content::builtin::entries().iter().enumerate() {
-                pages.ids.entry(entry.id).or_default().push(i);
-                if let Some(key) = &entry.key {
-                    pages.keys.entry(key.clone()).or_default().push(i);
-                }
-            }
-            pages
-        });
-        let find = |maps: &DuplicateIndex| {
-            match reference {
-                content::Reference::Id(id) => maps.ids.get(id),
-                content::Reference::Key(key) => maps.keys.get(key),
-            }
-            .and_then(|list| list.last().copied())
+    fn problems_of(&self, at: usize, found: Vec<String>) -> Vec<Problem> {
+        let note = &self.notes[at];
+        let of = |about, text| Problem {
+            about,
+            text,
+            correction: None,
         };
-        if let Some(at) = find(pages) {
-            return content::builtin::entries().get(at);
-        }
-        self.notes[find(self.duplicate_index())?].entry.as_ref()
-    }
-
-    pub(super) fn recheck(&mut self, at: usize) {
-        #[cfg(test)]
-        VALIDATED.set(VALIDATED.get() + 1);
-        let note = &self.notes[at];
-        let mut report = content::Report::default();
-        if let Some(entry) = &note.entry {
-            let maps = self.duplicate_index();
-            let later_id = maps
-                .ids
-                .get(&entry.id)
-                .and_then(|v| v.first())
-                .is_some_and(|&first| first < at);
-            let later_key = entry
-                .key
-                .as_ref()
-                .and_then(|key| maps.keys.get(key))
-                .and_then(|v| v.first())
-                .is_some_and(|&first| first < at);
-            content::validate_identity(entry, later_id, later_key, &mut report);
-            content::validate_contents(&[entry], |r| self.definition(r), &mut report);
-        }
-        let diagnostics = report
-            .errors
+        let mut problems: Vec<_> = found
             .into_iter()
-            .chain(report.warnings)
-            .map(|d| self.note_problem(note, &d.message))
+            .map(|text| of(About::Other, text))
             .collect();
-        self.set_problems(at, diagnostics);
-    }
-
-    fn set_problems(&mut self, at: usize, mut diagnostics: Vec<Diagnostic>) {
-        let note = &self.notes[at];
         if let Some(error) = &note.error {
-            let mut diagnostic = self.note_problem(note, error);
-            if note.fault.is_none()
-                && !note.manifest_gone
-                && let (Some(words), Some(_)) =
-                    crate::content_workspace::repair_problem(&note.path, &note.text)
+            let readable = note.fault.is_none() && !note.manifest_gone;
+            let repair = crate::content_workspace::repair_problem(&note.path, &note.text);
+            problems.push(Problem {
+                correction: repair.0.filter(|_| readable && repair.1.is_some()),
+                ..of(About::Other, error.clone())
+            });
+        }
+        if let Some(entry) = note.entry.as_ref().filter(|_| note.owner.editable()) {
+            problems.extend(
+                entry
+                    .flags
+                    .iter()
+                    .map(|f| of(About::Other, f.message.clone())),
+            );
+            let tables = crate::roll_table::fault_count(&entry.body);
+            if tables > 0 {
+                let words = design::count(tables, "table fault", "table faults");
+                problems.push(of(About::Tables(tables), words));
+            }
+            if let Some((old, _)) = presentation::heading_fix(&note.text, entry) {
+                let name = &entry.name;
+                let words = format!("The first heading says {old}, but the name is {name}.");
+                problems.push(of(About::Heading, words));
+            }
+        }
+        problems
+    }
+
+    pub fn has_problem(&self, at: usize) -> bool {
+        self.problems.contains_key(&at)
+    }
+
+    /// The words before a row's subtitle for a file that needs the DM.
+    pub(super) fn row_mark(
+        &self,
+        at: usize,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> Option<String> {
+        let problems = self.problems.get(&at).map_or(&[][..], Vec::as_slice);
+        let note = &self.notes[at];
+        let mut marks = Vec::new();
+        for problem in problems {
+            if let About::Tables(count) = problem.about {
+                marks.push(design::count(count, "table fault", "table faults"));
+            }
+        }
+        if let Some(broken) = index
+            .map(|index| broken_links(note, index))
+            .filter(|n| *n > 0)
+        {
+            marks.push(design::count(broken, "broken link", "broken links"));
+        }
+        if self.doubled.contains(&at) {
+            marks.push(SAME_ENTRY.to_owned());
+        }
+        if problems
+            .iter()
+            .any(|problem| problem.about == About::Heading)
+        {
+            marks.push("First heading differs".to_owned());
+        }
+        if marks.is_empty() && !problems.is_empty() && note.entry.is_some() && !note.is_manifest() {
+            marks.push("Needs fixing".to_owned());
+        }
+        (!marks.is_empty()).then(|| format!("{} {}", icons::WARN, marks.join(" · ")))
+    }
+
+    /// The files to fix. It is made again only after a change of a note or of what links lead to.
+    pub fn issues(&self, index: Option<&Arc<crate::lookup::ContentIndex>>) -> Arc<Issues> {
+        let mut broken = self
+            .broken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let broken = &mut *broken;
+        let generation = index.map(|index| index.link_generation());
+        if broken.generation != generation {
+            match index
+                .zip(broken.generation)
+                .and_then(|(index, at)| index.changed_links(at))
             {
-                diagnostic.correction = Some(format!("{}: {words}", self.file_label(note)));
-            }
-            diagnostics.push(diagnostic);
-        }
-        if note.owner.editable() {
-            if let Some(entry) = &note.entry {
-                for flag in &entry.flags {
-                    diagnostics.push(self.note_problem(note, &flag.message));
+                Some(names) => {
+                    let notes = names.iter().flat_map(|name| self.at(What::Link, name));
+                    broken.stale.extend(notes);
                 }
-                let faults = crate::roll_table::fault_count(&entry.body);
-                if faults > 0 {
-                    diagnostics.push(
-                        self.note_problem(
-                            note,
-                            &design::count(faults, "table fault", "table faults"),
-                        ),
-                    );
-                }
+                None => broken.stale.extend(0..self.notes.len()),
             }
-            if let Some(entry) = &note.entry
-                && let Some((old, _)) = presentation::heading_fix(&note.text, entry)
-            {
-                diagnostics.push(self.note_problem(
-                    note,
-                    &format!(
-                        "The first heading says {old}, but the name is {}.",
-                        entry.name
-                    ),
-                ));
-            }
+            broken.generation = generation;
         }
-        let file = Self::file_key(note);
-        if diagnostics.is_empty() {
-            self.diagnostics.0.remove(&(at + 1));
-            self.problem_files.remove(&file);
-        } else {
-            self.problem_files.insert(file.clone());
-            self.diagnostics.0.insert(at + 1, diagnostics);
+        if !broken.stale.is_empty() {
+            broken.issues = None;
         }
-        self.link_faults_only.remove(&file);
-        let Some(problems) = self.diagnostics.0.get(&(at + 1)) else {
-            return;
-        };
-        let Some(entry) = note.entry.as_ref().filter(|_| note.owner.editable()) else {
-            return;
-        };
-        let content::Requirements::Known(references) = content::required_references(entry) else {
-            return;
-        };
-        let missing: Vec<_> = references
-            .into_iter()
-            .filter(|r| self.definition(r).is_none())
+        for at in std::mem::take(&mut broken.stale) {
+            match index.map_or(0, |index| broken_links(&self.notes[at], index)) {
+                0 => broken.counts.remove(&at),
+                count => broken.counts.insert(at, count),
+            };
+        }
+        let make = || Arc::new(self.make_issues(&broken.counts));
+        Arc::clone(broken.issues.get_or_insert_with(make))
+    }
+
+    fn make_issues(&self, broken: &BTreeMap<usize, usize>) -> Issues {
+        let mut rows: Vec<_> = self
+            .load_errors
+            .iter()
+            .map(|text| Issue {
+                file: None,
+                words: text.clone(),
+                full: text.clone(),
+            })
             .collect();
-        if problems.len() == missing.len() {
-            let links: std::collections::HashSet<_> =
-                crate::world::links_in(&entry.body).into_iter().collect();
-            if missing
-                .iter()
-                .all(|r| links.contains(&r.to_string().to_lowercase()))
-            {
-                self.link_faults_only.insert(file);
-            }
+        let mut files: BTreeSet<_> = self.doubled.clone();
+        let outside = rows.len();
+        for (&at, problems) in &self.problems {
+            let note = &self.notes[at];
+            let label = self.file_label(note);
+            files.insert(at);
+            rows.extend(problems.iter().map(|problem| {
+                let full = format!("{label}: {}", problem.text);
+                let words = problem
+                    .correction
+                    .as_ref()
+                    .map(|words| format!("{label}: {words}"));
+                Issue {
+                    file: Some(note.file()),
+                    words: words.unwrap_or(full.clone()),
+                    full,
+                }
+            }));
         }
+        for (&at, &count) in broken {
+            let note = &self.notes[at];
+            let links = design::count(count, "broken link", "broken links");
+            let words = format!("{}: {links}", self.file_label(note));
+            files.insert(at);
+            rows.push(Issue {
+                file: Some(note.file()),
+                words: words.clone(),
+                full: words,
+            });
+        }
+        let unread = |at| {
+            let note: &Note = &self.notes[at];
+            note.entry.is_none() && !note.manifest_gone
+        };
+        Issues {
+            rows,
+            files: outside + files.len(),
+            unreadable: self.problems.keys().any(|&at| unread(at)),
+        }
+    }
+}
+
+fn broken_links(note: &Note, index: &crate::lookup::ContentIndex) -> usize {
+    match &note.entry {
+        Some(entry) if note.owner.editable() && !note.is_manifest() => {
+            index.broken_link_count(&entry.body, &crate::lookup::NoteFile::of(entry))
+        }
+        _ => 0,
     }
 }

@@ -1,30 +1,33 @@
-#![allow(deprecated)]
-use crate::state_context::StateContext;
+//! The dialog that copies a Library entry to a package or a campaign.
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Catalogue, CopyPlan, CopySource, EntryUse, Made, check_destination},
-    design::memo::{Revised, Revision},
+    content_workspace::{
+        CampaignDocument, Catalogue, CopyPlan, CopySource, EntryUse, Made, WholePackages,
+        check_destination, note_id,
+    },
     library::OwnerKey,
+    state_context::StateContext,
 };
+use splat::content::Entry;
+use splat_content::recovery;
 use std::{
-    borrow::Cow,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
 use uuid::Uuid;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Checkpoint<'a, T = CopyDraft> {
+struct Checkpoint {
     #[serde(flatten)]
-    current: T,
-    #[serde(default, skip_serializing_if = "<[CopyDraft]>::is_empty")]
-    others: Cow<'a, [CopyDraft]>,
+    current: CopyDraft,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<CopyDraft>,
 }
 
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct CopyDraft<T = String> {
+struct CopyDraft {
     path: String,
-    text: T,
+    text: String,
     root: Option<PathBuf>,
     campaign: Option<Uuid>,
     destination: Option<(bool, Uuid)>,
@@ -33,47 +36,17 @@ struct CopyDraft<T = String> {
     not_used: bool,
 }
 
-#[derive(Default)]
-pub struct CopyDrafts {
-    editor: splat_content::recovery::Editor,
-    campaign: Option<Uuid>,
-    paused: Vec<CopyDraft>,
-    checkpoint: splat_content::recovery::Checkpoint<Option<CopyDraft<Revision>>>,
-    discarded: crate::design::Results<SourceFile, CopyDraft>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct SourceFile(Option<PathBuf>, String, Option<Uuid>);
-impl SourceFile {
-    pub fn key(&self) -> String {
-        format!("{:?}:{}:{:?}", self.0, self.1, self.2)
-    }
-}
-crate::design::results::result_scope!(SourceFile, ());
-
-impl crate::design::results::Kept for CopyDraft {
-    type Owner = SourceFile;
-    const ENDS: crate::design::results::Ends =
-        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Self::Owner {
-        SourceFile(
-            self.root.clone(),
-            self.path.clone(),
-            crate::content_workspace::note_id(&self.text),
-        )
-    }
-}
-
 impl CopyDraft {
+    fn key(&self) -> String {
+        format!("{:?}:{}:{:?}", self.root, self.path, note_id(&self.text))
+    }
+
     fn source(&self, campaigns: &Campaigns) -> Option<CopySource> {
-        if self
-            .campaign
-            .is_some_and(|id| campaigns.active_id() != Some(id))
-        {
+        if self.campaign.is_some() && campaigns.active_id() != self.campaign {
             return None;
         }
         Some(CopySource {
-            entry: splat::content::Entry::parse(&self.path, &self.text).ok()?,
+            entry: Entry::parse(&self.path, &self.text).ok()?,
             text: self.text.clone(),
             root: self.root.clone(),
             campaign: self.campaign.and_then(|_| campaigns.active_campaign()),
@@ -81,42 +54,43 @@ impl CopyDraft {
     }
 }
 
+/// The copies that the DM started and did not finish.
+#[derive(Default)]
+pub struct CopyDrafts {
+    editor: recovery::Editor,
+    campaign: Option<Uuid>,
+    paused: Vec<CopyDraft>,
+    checkpoint: recovery::Checkpoint<Option<CopyDraft>>,
+    discarded: Option<CopyDraft>,
+}
+
 impl CopyDrafts {
-    pub fn paused(&self, campaigns: &Campaigns) -> Vec<(SourceFile, String)> {
-        use crate::design::results::Kept;
-        let destinations = CopyDialog::destinations(campaigns);
-        self.paused
-            .iter()
-            .map(|draft| {
-                let to = destinations
-                    .iter()
-                    .find(|d| Some(d.key()) == draft.destination)
-                    .map_or_else(|| "Choose a destination".to_owned(), Destination::words);
-                let source = draft
-                    .root
-                    .as_ref()
-                    .and_then(|path| path.file_name())
-                    .map_or_else(
-                        || draft.path.clone(),
-                        |root| format!("{}/{}", root.to_string_lossy(), draft.path),
-                    );
-                (draft.owner(), format!("Copy · {source} → {to}"))
-            })
-            .collect()
+    /// Each unfinished copy: its key and what to call it.
+    pub fn paused(&self, campaigns: &Campaigns) -> Vec<(String, String)> {
+        let destinations = destinations(campaigns);
+        let line = |draft: &CopyDraft| {
+            let to = destinations
+                .iter()
+                .find(|d| Some(d.key()) == draft.destination)
+                .map_or_else(|| "Choose a destination".to_owned(), Destination::words);
+            let root = draft.root.as_deref().and_then(Path::file_name);
+            let source = match root {
+                Some(root) => format!("{}/{}", root.to_string_lossy(), draft.path),
+                None => draft.path.clone(),
+            };
+            (draft.key(), format!("Copy · {source} → {to}"))
+        };
+        self.paused.iter().map(line).collect()
     }
 
     pub fn resume(
         &mut self,
-        file: &SourceFile,
+        key: &str,
         campaigns: &Campaigns,
         ctx: &StateContext,
     ) -> Option<CopyDialog> {
-        use crate::design::results::Kept;
-        let source = self
-            .paused
-            .iter()
-            .find(|draft| draft.owner() == *file)?
-            .source(campaigns)?;
+        let draft = self.paused.iter().find(|draft| draft.key() == key)?;
+        let source = draft.source(campaigns)?;
         Some(self.open(source, None, campaigns, ctx))
     }
 
@@ -128,20 +102,17 @@ impl CopyDrafts {
         ctx: &StateContext,
     ) -> CopyDialog {
         let paused = self.paused.iter().enumerate().find_map(|(at, draft)| {
-            if draft.path != source.entry.path || draft.root != source.root {
-                return None;
-            }
-            let old = draft.source(campaigns)?;
+            let same = draft.path == source.entry.path && draft.root == source.root;
+            let old = same.then(|| draft.source(campaigns))??;
             (old.entry.id == source.entry.id).then_some((at, old))
         });
         if let Some((at, old)) = paused {
-            let mut dialog = CopyDialog::new(old, campaigns, ctx);
-            dialog.restore(self.resume_paused(at));
-            return dialog;
+            self.checkpoint = Default::default();
+            return CopyDialog::restored(old, self.paused.remove(at), campaigns, ctx);
         }
         let mut dialog = CopyDialog::new(source, campaigns, ctx);
         if let Some(package) = package {
-            dialog.prefer_package(package);
+            dialog.destination = Some((false, package));
         }
         dialog
     }
@@ -153,15 +124,10 @@ impl CopyDrafts {
         }
     }
 
-    fn resume_paused(&mut self, at: usize) -> CopyDraft {
-        self.checkpoint = Default::default();
-        self.paused.remove(at)
-    }
-
     pub fn recover(
         &mut self,
         open: &mut Option<CopyDialog>,
-        drafts: &mut splat_content::recovery::Drafts,
+        drafts: &mut recovery::Drafts,
         campaigns: &Campaigns,
         ctx: &StateContext,
     ) {
@@ -172,114 +138,63 @@ impl CopyDrafts {
             };
         }
         let (claim, waiting) =
-            drafts.claim::<Checkpoint>(&self.editor, splat_content::recovery::Kind::LIBRARY_COPY);
+            drafts.claim::<Checkpoint>(&self.editor, recovery::Kind::LIBRARY_COPY);
         if let Some(work) = waiting {
-            if open.is_some() {
-                return;
+            if open.is_none()
+                && let Some(source) = work.current.source(campaigns)
+            {
+                let dialog = CopyDialog::restored(source, work.current, campaigns, ctx);
+                *open = Some(dialog);
+                self.paused = work.others;
+                self.checkpoint = Default::default();
+                claim.unchanged(drafts);
             }
-            let Some(source) = work.current.source(campaigns) else {
-                return;
-            };
-            let mut dialog = CopyDialog::new(source, campaigns, ctx);
-            dialog.restore(work.current);
-            self.paused = work.others.into_owned();
-            self.checkpoint = Default::default();
-            *open = Some(dialog);
-            claim.unchanged(drafts);
             return;
         }
-        let current = open.as_ref().filter(|dialog| {
-            dialog.saved().is_none()
-                && (dialog.changed() || self.discarded.get(&dialog.file()).is_none())
+        let current = open
+            .as_ref()
+            .filter(|dialog| dialog.copied.is_none())
+            .filter(|dialog| dialog.changed() || !self.can_undo_discard(dialog))
+            .map(CopyDialog::inputs);
+        let key = match &current {
+            Some(inputs) => Some(Some(inputs.clone())),
+            None => (!self.paused.is_empty()).then_some(None),
+        };
+        self.checkpoint.capture(claim, drafts, key, || {
+            let mut others = self.paused.clone();
+            let current = current.or_else(|| others.pop())?;
+            Some(Checkpoint { current, others })
         });
-        if let Some(dialog) = current {
-            let inputs = dialog.with_source(dialog.source.revision());
-            self.checkpoint
-                .capture(claim, drafts, Some(Some(inputs)), || Checkpoint {
-                    current: dialog.with_source(dialog.source.text.as_str()),
-                    others: Cow::Borrowed(&self.paused),
-                });
-        } else {
-            let paused = self.paused.split_last();
-            self.checkpoint
-                .capture(claim, drafts, paused.map(|_| None), || {
-                    paused.map(|(current, others)| Checkpoint {
-                        current,
-                        others: Cow::Borrowed(others),
-                    })
-                });
-        }
     }
 
     pub fn discard(&mut self, dialog: &mut CopyDialog) {
         if dialog.changed() {
-            self.discarded.record(dialog.inputs());
+            self.discarded = Some(dialog.inputs());
             dialog.name = dialog.source.entry.name.clone();
             dialog.folder.clear();
-            dialog.destination = dialog.initial_destination;
+            dialog.destination = dialog.first_destination;
             dialog.not_used = false;
-            dialog.stage = Stage::Planning;
+            dialog.plan = None;
         }
     }
 
-    pub fn discard_result(
-        &mut self,
-        dialog: &CopyDialog,
-    ) -> Option<crate::design::outcome::plain::PlainLine<()>> {
-        use crate::design::outcome::{
-            KeptOutcome, Notice, PaneFrame, UndoStep, Verb, discarded_draft,
-        };
-        let file = dialog.file();
-        if dialog.changed()
-            || dialog.saved().is_some()
-            || self
-                .discarded
-                .get(&file)
-                .is_some_and(|old| old.value().text != dialog.source.text)
-        {
-            self.discarded.owner_changed(&file);
-            return None;
-        }
-        Some(
-            self.discarded
-                .get(&file)?
-                .outcome(&PaneFrame::new(), |old| {
-                    let name = if old.name.trim().is_empty() {
-                        dialog.source_name()
-                    } else {
-                        old.name.as_str()
-                    };
-                    KeptOutcome::Notice(
-                        Notice::new(discarded_draft(name)),
-                        UndoStep::of(Verb::Discard, name).pressed_as(()),
-                    )
-                })
-                .into_plain(),
-        )
-    }
-
-    pub fn undo_discard(
-        &mut self,
-        dialog: &mut CopyDialog,
-        ticket: crate::design::results::Ticket,
-    ) {
-        use crate::design::results::Kept;
-        if !dialog.changed()
-            && dialog.saved().is_none()
-            && let Ok((draft, ())) = self.discarded.undo(&ticket, &()).apply(|old| {
-                (old.owner() == dialog.file() && old.text == dialog.source.text)
-                    .then_some(())
-                    .ok_or(())
+    pub fn can_undo_discard(&self, dialog: &CopyDialog) -> bool {
+        dialog.copied.is_none()
+            && !dialog.changed()
+            && self.discarded.as_ref().is_some_and(|old| {
+                old.path == dialog.source.entry.path
+                    && old.root == dialog.source.root
+                    && old.text == dialog.source.text
             })
+    }
+
+    pub fn undo_discard(&mut self, dialog: &mut CopyDialog) {
+        if self.can_undo_discard(dialog)
+            && let Some(draft) = self.discarded.take()
         {
             dialog.restore(draft);
         }
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 enum Loading<T> {
@@ -288,176 +203,132 @@ enum Loading<T> {
     Failed(String),
 }
 
-struct CopyCatalogue {
-    source: Arc<Catalogue>,
-    whole: crate::content_workspace::WholePackages,
-}
-
 impl<T> Loading<T> {
     fn poll(&mut self) {
         if let Self::Checking(rx) = self {
             *self = match rx.try_recv() {
                 Ok(Ok(value)) => Self::Ready(value),
                 Ok(Err(error)) => Self::Failed(error),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Self::Failed("Content loading stopped.".into())
-                }
                 Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => Self::Failed("Content loading stopped.".into()),
             };
         }
     }
 }
 
-type Dependencies = Loading<CopyCatalogue>;
-
-impl Dependencies {
-    fn load(source: &CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Self {
-        let modules = campaigns.modules().to_vec();
-        let campaign = source.campaign.clone();
-        let active = campaigns.active_campaign();
-        Self::Checking(ctx.background(move || {
-            let source = Catalogue::load(&modules, campaign.as_ref())?;
-            let whole = active
-                .as_ref()
-                .and_then(|active| {
-                    crate::content_workspace::CampaignDocument::load_with_modules(active, &modules)
-                        .ok()
-                })
-                .map(|doc| doc.whole_packages(&source))
-                .unwrap_or_default();
-            Ok(CopyCatalogue { source, whole })
-        }))
-    }
+struct Contents {
+    catalogue: Arc<Catalogue>,
+    whole: WholePackages,
 }
 
-enum Stage {
-    Planning,
-    Blocked(String),
-    Ready(Arc<Revised<Review>>),
-    Saved(Box<SavedCopy>),
+fn load(source: &CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Loading<Contents> {
+    let modules = campaigns.modules().to_vec();
+    let campaign = source.campaign.clone();
+    let active = campaigns.active_campaign();
+    Loading::Checking(ctx.background(move || {
+        let catalogue = Catalogue::load(&modules, campaign.as_ref())?;
+        let whole = active
+            .and_then(|active| CampaignDocument::load_with_modules(&active, &modules).ok())
+            .map(|document| document.whole_packages(&catalogue))
+            .unwrap_or_default();
+        Ok(Contents { catalogue, whole })
+    }))
 }
 
-#[derive(Clone)]
-pub struct Approval {
-    review: Arc<Revised<Review>>,
-    used: bool,
-}
-
-impl Approval {
-    pub fn review(&self) -> &Review {
-        &self.review
-    }
-}
-
-pub struct Review {
-    pub plan: CopyPlan,
-    pub shared_names: Vec<String>,
-    pub show_requirements: bool,
-    preview: std::sync::OnceLock<Vec<(String, Arc<str>)>>,
-}
-
-impl Review {
-    pub fn files(&self) -> &[(String, Arc<str>)] {
-        self.preview.get_or_init(|| {
-            let plan = &self.plan;
-            std::iter::once((&plan.relative, &plan.text))
-                .chain(plan.shared.iter().map(|file| (&file.relative, &file.text)))
-                .map(|(path, text)| (path.clone(), Arc::from(text.as_str())))
-                .collect()
-        })
-    }
-
-    fn of(plan: CopyPlan) -> Result<Self, String> {
-        let shared_names = plan
-            .shared
-            .iter()
-            .map(|p| {
-                splat::content::Entry::parse(&p.relative, &p.text).map(|entry| entry.name.clone())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let shared: std::collections::HashSet<_> = shared_names.iter().collect();
-        let show_requirements = plan.dependencies.iter().any(|name| !shared.contains(name));
-        Ok(Self {
-            plan,
-            shared_names,
-            show_requirements,
-            preview: Default::default(),
-        })
-    }
-}
-
-struct SavedCopy {
-    entry: splat::content::Entry,
-    message: String,
-    path: PathBuf,
+/// A finished copy.
+pub struct Copied {
+    pub entry: Entry,
+    pub message: String,
+    pub path: PathBuf,
+    /// The active campaign, when it uses the copy.
+    pub active: Option<Uuid>,
+    /// The campaign that holds the copy, when it is not the active one.
+    pub other_campaign: Option<String>,
+    /// Why the campaign's choice of the copy was not saved.
+    pub choice_error: Option<String>,
+    /// Why the copy did not join the open encounter draft.
+    pub add_error: Option<String>,
     text: String,
-    add_error: Option<String>,
-    destination: String,
-    availability: Availability,
-}
-
-impl SavedCopy {
-    fn active_creature_campaign(&self) -> Option<Uuid> {
-        let Availability::Active(owner) = self.availability else {
-            return None;
-        };
-        (self.entry.kind == "creature").then_some(owner)
-    }
-}
-
-enum Availability {
-    Active(Uuid),
-    OtherCampaign(String),
-    Package,
-    ChoiceFailed {
-        campaign: Uuid,
-        notes: Made,
-        error: String,
-    },
+    place: String,
+    unchosen: Option<(Uuid, Made)>,
 }
 
 pub struct CopyDialog {
-    initial_destination: Option<(bool, Uuid)>,
-    source: Revised<CopySource>,
-    destination: Option<(bool, Uuid)>,
-    name: String,
-    folder: String,
-    stage: Stage,
-    dependencies: Dependencies,
-    inspected: Option<(OwnerKey, PathBuf, Loading<()>)>,
+    pub source: CopySource,
+    first_destination: Option<(bool, Uuid)>,
+    pub destination: Option<(bool, Uuid)>,
+    pub name: String,
+    pub folder: String,
+    pub not_used: bool,
+    pub focus_name: bool,
     pub review_files: bool,
+    contents: Loading<Contents>,
+    checked: Option<(OwnerKey, PathBuf, Loading<()>)>,
+    plan: Option<Result<CopyPlan, String>>,
+    pub copied: Option<Copied>,
     pub refresh: Option<PathBuf>,
-    pub draft: Option<String>,
-    pub edit_copy: Option<splat::content::Entry>,
-    focus_name: bool,
-    not_used: bool,
+    pub edit_copy: Option<Entry>,
     pub made: Option<(Made, String, String)>,
 }
+
 impl CopyDialog {
-    fn file(&self) -> SourceFile {
-        SourceFile(
-            self.source.root.clone(),
-            self.source.entry.path.clone(),
-            Some(self.source.entry.id),
-        )
+    pub fn new(source: CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Self {
+        let from = source.campaign.as_ref().map(|c| c.id);
+        let destination = campaigns
+            .active_id()
+            .filter(|active| from != Some(*active))
+            .map(|active| (true, active));
+        Self {
+            contents: load(&source, campaigns, ctx),
+            first_destination: destination,
+            destination,
+            name: source.entry.name.clone(),
+            folder: String::new(),
+            not_used: false,
+            focus_name: true,
+            review_files: false,
+            checked: None,
+            plan: None,
+            copied: None,
+            refresh: None,
+            edit_copy: None,
+            made: None,
+            source,
+        }
+    }
+
+    fn restored(
+        source: CopySource,
+        draft: CopyDraft,
+        campaigns: &Campaigns,
+        ctx: &StateContext,
+    ) -> Self {
+        let mut dialog = Self::new(source, campaigns, ctx);
+        dialog.restore(draft);
+        dialog
+    }
+
+    fn restore(&mut self, draft: CopyDraft) {
+        self.destination = draft.destination;
+        self.name = draft.name;
+        self.folder = draft.folder;
+        self.not_used = draft.not_used;
+        self.plan = None;
+        self.focus_name = true;
     }
 
     pub fn changed(&self) -> bool {
-        self.saved().is_none()
-            && (self.destination != self.initial_destination
+        self.copied.is_none()
+            && (self.destination != self.first_destination
                 || self.name != self.source.entry.name
                 || !self.folder.is_empty()
                 || self.not_used)
     }
 
     fn inputs(&self) -> CopyDraft {
-        self.with_source(self.source.text.clone())
-    }
-
-    fn with_source<T>(&self, text: T) -> CopyDraft<T> {
         CopyDraft {
             path: self.source.entry.path.clone(),
-            text,
+            text: self.source.text.clone(),
             root: self.source.root.clone(),
             campaign: self.source.campaign.as_ref().map(|c| c.id),
             destination: self.destination,
@@ -467,77 +338,32 @@ impl CopyDialog {
         }
     }
 
-    fn restore(&mut self, draft: CopyDraft) {
-        self.destination = draft.destination;
-        self.name = draft.name;
-        self.folder = draft.folder;
-        self.not_used = draft.not_used;
-        self.stage = Stage::Planning;
-        self.focus_name = true;
-    }
-
-    pub fn prefer_package(&mut self, package: Uuid) {
-        self.set_destination(Some((false, package)));
-    }
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        matches!(self.dependencies, Dependencies::Checking(_))
-            || matches!(self.inspected, Some((_, _, Loading::Checking(_))))
+        matches!(self.contents, Loading::Checking(_))
+            || matches!(self.checked, Some((_, _, Loading::Checking(_))))
     }
 
-    pub fn new(source: CopySource, campaigns: &Campaigns, ctx: &StateContext) -> Self {
-        let dependencies = Dependencies::load(&source, campaigns, ctx);
-        let destination = campaigns
-            .active_campaign()
-            .filter(|active| source.campaign.as_ref().map(|c| c.id) != Some(active.id))
-            .map(|active| (true, active.id));
-        Self {
-            initial_destination: destination,
-            name: source.entry.name.clone(),
-            destination,
-            source: Revised::new(source),
-            folder: String::new(),
-            stage: Stage::Planning,
-            dependencies,
-            inspected: None,
-            review_files: false,
-            refresh: None,
-            draft: None,
-            edit_copy: None,
-            focus_name: true,
-            not_used: false,
-            made: None,
-        }
-    }
-
+    /// Reads the contents and the destination again.
     pub fn retry(&mut self, campaigns: &Campaigns, ctx: &StateContext) {
-        if !matches!(self.stage, Stage::Saved(_)) {
-            self.stage = Stage::Planning;
-            self.inspected = None;
-            self.dependencies = Dependencies::load(&self.source, campaigns, ctx);
-        }
+        self.plan = None;
+        self.checked = None;
+        self.contents = load(&self.source, campaigns, ctx);
     }
 
-    pub fn destinations(campaigns: &Campaigns) -> Vec<Destination> {
-        campaigns
-            .labeled_packages()
-            .map(|(package, label)| Destination {
-                id: package.id,
-                campaign: false,
-                path: package.path.clone(),
-                label,
-            })
-            .chain(
-                campaigns
-                    .labeled_campaigns()
-                    .map(|(campaign, label)| Destination {
-                        id: campaign.id,
-                        campaign: true,
-                        path: campaign.path.clone(),
-                        label,
-                    }),
-            )
-            .collect()
+    pub fn copy_another(&mut self, campaigns: &Campaigns, ctx: &StateContext) {
+        self.copied = None;
+        self.destination = None;
+        self.focus_name = true;
+        self.retry(campaigns, ctx);
+    }
+
+    /// Changes an answer, so the copy is planned again.
+    pub fn edit(&mut self, edit: impl FnOnce(&mut Self)) {
+        if self.copied.is_none() {
+            edit(self);
+            self.plan = None;
+        }
     }
 
     pub fn selected<'a>(&self, destinations: &'a [Destination]) -> Option<&'a Destination> {
@@ -546,424 +372,280 @@ impl CopyDialog {
             .find(|d| Some(d.key()) == self.destination)
     }
 
+    /// Plans the copy. Returns what it still waits for.
     pub fn prepare(
         &mut self,
         destinations: &[Destination],
         ctx: &StateContext,
     ) -> Option<&'static str> {
-        if matches!(self.stage, Stage::Saved(_)) {
+        if self.copied.is_some() {
             return None;
         }
-        self.dependencies.poll();
-        let catalogue = match &self.dependencies {
-            Dependencies::Ready(catalogue) => &catalogue.source,
-            Dependencies::Checking(_) => return Some("Checking content dependencies…"),
-            Dependencies::Failed(_) => return None,
+        self.contents.poll();
+        let contents = match &self.contents {
+            Loading::Ready(contents) => contents,
+            Loading::Checking(_) => return Some("Checking content dependencies…"),
+            Loading::Failed(_) => return None,
         };
-        let Some(destination) = self.selected(destinations) else {
-            self.stage = Stage::Planning;
+        let Some(to) = destinations
+            .iter()
+            .find(|d| Some(d.key()) == self.destination)
+        else {
+            self.plan = None;
             return Some("Choose a destination first.");
         };
-        if self.inspected.as_ref().is_none_or(|(owner, path, _)| {
-            *owner != destination.owner() || *path != destination.path
-        }) {
-            let path = destination.path.clone();
-            let (private, id) = destination.key();
-            #[cfg(any(test, feature = "test-support"))]
-            INSPECTIONS.set(INSPECTIONS.get() + 1);
-            let checking = ctx.background(move || check_destination(&path, id, private));
-            self.inspected = Some((
-                destination.owner(),
-                destination.path.clone(),
-                Loading::Checking(checking),
-            ));
-            self.stage = Stage::Planning;
+        let checked = matches!(&self.checked,
+            Some((owner, path, _)) if *owner == to.owner() && *path == to.path);
+        if !checked {
+            let (path, id, campaign) = (to.path.clone(), to.id, to.campaign);
+            let check = ctx.background(move || check_destination(&path, id, campaign));
+            self.checked = Some((to.owner(), to.path.clone(), Loading::Checking(check)));
+            self.plan = None;
         }
-        if matches!(self.stage, Stage::Planning) {
-            let (_, _, check) = self.inspected.as_mut()?;
+        if self.plan.is_none() {
+            let (_, _, check) = self.checked.as_mut()?;
             check.poll();
-            let result = match check {
+            self.plan = Some(match check {
                 Loading::Checking(_) => return Some("Checking the destination…"),
                 Loading::Failed(error) => Err(error.clone()),
                 Loading::Ready(()) => CopyPlan::review(
                     &self.source,
-                    &destination.path,
-                    destination.is_campaign().then_some(destination.id),
+                    &to.path,
+                    to.campaign.then_some(to.id),
                     &self.name,
                     &self.folder,
-                    catalogue,
+                    &contents.catalogue,
                 ),
-            };
-            self.stage = match result.and_then(Review::of) {
-                Ok(review) => Stage::Ready(Arc::new(Revised::new(review))),
-                Err(error) => Stage::Blocked(error),
-            };
+            });
         }
         None
     }
 
-    pub fn whole(&self, destination: &Destination) -> bool {
-        !destination.is_campaign()
-            && matches!(&self.dependencies,
-            Dependencies::Ready(catalogue) if catalogue.whole.contains(&destination.id))
+    pub fn plan(&self) -> Option<&CopyPlan> {
+        self.plan.as_ref()?.as_ref().ok()
     }
 
-    pub fn choice_block(
-        &self,
-        destinations: &[Destination],
-        campaigns: &Campaigns,
-    ) -> Option<&'static str> {
-        let destination = self.selected(destinations)?;
-        let Dependencies::Ready(catalogue) = &self.dependencies else {
+    pub fn error(&self) -> Option<&str> {
+        match (&self.contents, &self.plan) {
+            (Loading::Failed(error), _) | (_, Some(Err(error))) => Some(error),
+            _ => None,
+        }
+    }
+
+    /// The folder to look at when the source's own package did not load.
+    pub fn failed_folder(&self) -> Option<&Path> {
+        let failed = matches!(self.contents, Loading::Failed(_));
+        self.source.root.as_deref().filter(|_| failed)
+    }
+
+    /// The campaign uses every entry of the destination package.
+    pub fn whole(&self, to: &Destination) -> bool {
+        !to.campaign
+            && matches!(&self.contents, Loading::Ready(contents) if contents.whole.contains(&to.id))
+    }
+
+    pub fn choice_block(&self, to: &Destination, campaigns: &Campaigns) -> Option<&'static str> {
+        let Loading::Ready(contents) = &self.contents else {
             return None;
         };
-        catalogue
+        contents
             .whole
-            .blocked(destination.owner(), self.used(), campaigns)
+            .blocked(to.owner(), !self.not_used, campaigns)
     }
 
-    pub fn create(&mut self, approval: &Approval, campaigns: &Campaigns) {
-        let (Stage::Ready(review), Dependencies::Ready(catalogue)) =
-            (&self.stage, &self.dependencies)
-        else {
+    pub fn create(&mut self, campaigns: &Campaigns) {
+        let destinations = destinations(campaigns);
+        let to = self.selected(&destinations);
+        if to.is_some_and(|to| self.choice_block(to, campaigns).is_some()) {
+            return;
+        }
+        let (Some(Ok(plan)), Loading::Ready(contents)) = (&self.plan, &self.contents) else {
             return;
         };
-        if review.revision() != approval.review.revision() || approval.used != self.used() {
-            return;
-        }
-        let destinations = Self::destinations(campaigns);
-        if self.choice_block(&destinations, campaigns).is_some() {
-            return;
-        }
-        let plan = &review.plan;
-        let result = self
-            .selected(&destinations)
+        let written = to
             .ok_or_else(|| "Destination is no longer registered.".to_owned())
-            .and_then(|d| {
-                d.check()?;
-                if d.path != plan.root {
+            .and_then(|to| {
+                check_destination(&to.path, to.id, to.campaign)?;
+                if to.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
-                let ((entry, made), usage) =
-                    catalogue
+                let written =
+                    contents
                         .whole
-                        .create(d.owner(), approval.used, campaigns, || plan.save_act())?;
-                Ok((d, entry, Made::new(made, &plan.root, campaigns), usage))
+                        .create(to.owner(), !self.not_used, campaigns, || plan.save_act())?;
+                Ok((to, written))
             });
-        let (destination, entry, mut made, usage) = match result {
-            Ok(saved) => saved,
+        let (to, ((entry, act), usage)) = match written {
+            Ok(written) => written,
             Err(error) => {
-                self.stage = Stage::Blocked(error);
+                self.plan = Some(Err(error));
                 return;
             }
         };
-        let availability = match usage {
+        let mut made = Made::new(act, &plan.root, campaigns);
+        let two_kinds = destinations
+            .iter()
+            .any(|other| other.campaign != to.campaign && other.label == to.label);
+        let mut place = if two_kinds {
+            to.words()
+        } else {
+            to.label.clone()
+        };
+        if let Some((folder, _)) = plan.relative.rsplit_once('/') {
+            place = format!("{place}/{folder}");
+        }
+        let names: Vec<_> = std::iter::once(&entry.name)
+            .chain(plan.shared.iter().map(|copy| &copy.name))
+            .map(|name| format!("“{name}”"))
+            .collect();
+        let mut copied = Copied {
+            message: format!("Copied {} to {place}.", names.join(", ")),
+            path: plan.root.join(&plan.relative),
+            text: plan.text.clone(),
+            place: place.clone(),
+            active: None,
+            other_campaign: None,
+            choice_error: None,
+            add_error: None,
+            unchosen: None,
+            entry,
+        };
+        match usage {
             EntryUse::Active(id, choice) => {
+                copied.active = Some(id);
                 if let Some(choice) = choice {
                     made = made.with_choice(choice);
                 }
-                Availability::Active(id)
             }
-            EntryUse::ChoiceFailed(campaign, error) => Availability::ChoiceFailed {
-                campaign,
-                notes: made.clone(),
-                error,
-            },
-            EntryUse::Elsewhere if destination.is_campaign() => {
-                Availability::OtherCampaign(destination.label.clone())
+            EntryUse::ChoiceFailed(campaign, error) => {
+                copied.choice_error = Some(error);
+                copied.unchosen = Some((campaign, made.clone()));
             }
-            EntryUse::Elsewhere => Availability::Package,
-        };
-        let folder = std::path::Path::new(&plan.relative)
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty());
-        let mut place = if destinations.iter().any(|other| {
-            other.is_campaign() != destination.is_campaign() && other.label == destination.label
-        }) {
-            destination.words()
-        } else {
-            destination.label.clone()
-        };
-        if let Some(folder) = folder {
-            place.push_str(&format!("/{}", folder.display()));
+            EntryUse::Elsewhere => {
+                copied.other_campaign = to.campaign.then(|| to.label.clone());
+            }
         }
-        let names = std::iter::once(entry.name.clone())
-            .chain(review.shared_names.iter().cloned())
-            .map(|name| format!("“{name}”"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let saved = SavedCopy {
-            path: plan.root.join(&plan.relative),
-            text: plan.text.clone(),
-            add_error: None,
-            message: format!("Copied {names} to {place}."),
-            destination: place.clone(),
-            entry,
-            availability,
-        };
         self.refresh = Some(plan.root.clone());
-        self.made = Some((made, saved.entry.name.clone(), place));
-        self.stage = Stage::Saved(Box::new(saved));
+        self.made = Some((made, copied.entry.name.clone(), place));
+        self.copied = Some(copied);
+        self.plan = None;
     }
 
     pub fn retry_choice(&mut self, campaigns: &Campaigns) {
-        let destinations = Self::destinations(campaigns);
-        let destination = self.selected(&destinations);
-        let Stage::Saved(saved) = &mut self.stage else {
+        let destinations = destinations(campaigns);
+        let to = self.selected(&destinations);
+        let Some(copied) = &mut self.copied else {
             return;
         };
-        let Availability::ChoiceFailed {
-            campaign,
-            notes,
-            error,
-        } = &mut saved.availability
-        else {
+        let Some((campaign, made)) = &copied.unchosen else {
             return;
         };
-        let result = (|| {
+        let chosen = (|| {
             let active = campaigns
                 .active_campaign()
-                .filter(|c| c.id == *campaign && notes.belongs_to(campaigns))
+                .filter(|c| c.id == *campaign && made.belongs_to(campaigns))
                 .ok_or("The active campaign changed.")?;
-            let package = destination
-                .filter(|d| d.path.join(&saved.entry.path) == saved.path)
+            let package = to
+                .filter(|to| to.path.join(&copied.entry.path) == copied.path)
                 .ok_or("The destination package changed.")?;
-            package.check()?;
-            notes
-                .act()
+            check_destination(&package.path, package.id, package.campaign)?;
+            made.act()
                 .file_state()
                 .verify(splat_campaign::file_batch::Action::ChooseCopy)?;
-            campaigns
-                .choose_in_campaign(active.id, package.id, Some(saved.entry.id))
-                .map(|choice| (active, choice))
+            let choice =
+                campaigns.choose_in_campaign(active.id, package.id, Some(copied.entry.id))?;
+            Ok::<_, String>((active, made.clone().with_choice(choice)))
         })();
-        match result {
-            Err(reason) => *error = reason,
-            Ok((active, choice)) => {
-                if let Availability::ChoiceFailed { notes, .. } =
-                    std::mem::replace(&mut saved.availability, Availability::Active(active.id))
-                {
-                    self.made = Some((
-                        notes.with_choice(choice),
-                        saved.entry.name.clone(),
-                        saved.destination.clone(),
-                    ));
-                }
+        match chosen {
+            Err(reason) => copied.choice_error = Some(reason),
+            Ok((active, made)) => {
+                copied.unchosen = None;
+                copied.choice_error = None;
+                copied.active = Some(active.id);
+                copied.message.push_str(" Chosen for this campaign.");
+                self.made = Some((made, copied.entry.name.clone(), copied.place.clone()));
                 self.refresh = Some(active.path);
-                saved.message.push_str(" Chosen for this campaign.");
             }
         }
+    }
+
+    /// The copied creature to add to the open encounter draft: its id, name and place.
+    pub fn draft_creature(&mut self, campaigns: &Campaigns) -> Option<(Uuid, String, String)> {
+        let destinations = destinations(campaigns);
+        let to = self.selected(&destinations);
+        let copied = self.copied.as_mut()?;
+        copied.add_error = if copied.active != campaigns.active_id() {
+            Some("The active campaign changed. Open the copy in its campaign.".to_owned())
+        } else {
+            let path = &copied.entry.path;
+            let same = to.is_some_and(|to| {
+                to.path.join(path) == copied.path
+                    && crate::library::read_disk(&to.path, path)
+                        .is_ok_and(|text| text.as_deref() == Some(&copied.text))
+            });
+            (!same).then(|| {
+                format!(
+                    "Could not add “{}”. Check {path} and try again, or reload the Library.",
+                    copied.entry.name
+                )
+            })
+        };
+        let copied = self.copied.as_ref().filter(|c| c.add_error.is_none())?;
+        Some((
+            copied.entry.id,
+            copied.entry.name.clone(),
+            copied.place.clone(),
+        ))
+    }
+
+    pub fn same_name_warning(&self) -> Option<String> {
+        let (campaign, _) = self.destination?;
+        let source = self.source.entry.name.trim().to_lowercase();
+        name_taken_warning(&self.name, campaign, |lower| lower == source)
     }
 }
 
 pub struct Destination {
-    id: Uuid,
-    campaign: bool,
+    pub id: Uuid,
+    pub campaign: bool,
     pub path: PathBuf,
-    label: String,
+    pub label: String,
 }
 
 impl Destination {
-    pub fn is_campaign(&self) -> bool {
-        self.campaign
-    }
-
     fn owner(&self) -> OwnerKey {
-        if self.is_campaign() {
-            OwnerKey::Campaign(self.id)
-        } else {
-            OwnerKey::Package(self.id)
+        match self.campaign {
+            true => OwnerKey::Campaign(self.id),
+            false => OwnerKey::Package(self.id),
         }
     }
 
     pub fn key(&self) -> (bool, Uuid) {
-        (self.is_campaign(), self.id)
-    }
-
-    pub fn preview_path(&self, relative: &str) -> String {
-        format!("Will create {}/{}", self.label, relative)
+        (self.campaign, self.id)
     }
 
     pub fn words(&self) -> String {
-        let kind = if self.is_campaign() {
-            "Campaign"
-        } else {
-            "Package"
-        };
+        let kind = if self.campaign { "Campaign" } else { "Package" };
         format!("{kind} · {}", self.label)
     }
-
-    fn check(&self) -> Result<(), String> {
-        check_destination(&self.path, self.id, self.is_campaign())
-    }
 }
 
-impl CopyDialog {
-    pub fn source_name(&self) -> &str {
-        &self.source.entry.name
-    }
-
-    fn saved(&self) -> Option<&SavedCopy> {
-        match &self.stage {
-            Stage::Saved(saved) => Some(saved),
-            _ => None,
-        }
-    }
-
-    pub fn completed(&self) -> Option<(&str, Option<&std::path::Path>, Option<&str>)> {
-        let saved = self.saved()?;
-        Some((
-            &saved.message,
-            Some(&saved.path),
-            saved.active_creature_campaign().and(self.draft.as_deref()),
-        ))
-    }
-
-    pub fn other_campaign(&self) -> Option<&str> {
-        match &self.saved()?.availability {
-            Availability::OtherCampaign(name) => Some(name),
-            _ => None,
-        }
-    }
-
-    pub fn choice_error(&self) -> Option<&str> {
-        match &self.saved()?.availability {
-            Availability::ChoiceFailed { error, .. } => Some(error),
-            _ => None,
-        }
-    }
-
-    pub fn dependency_folder(&self) -> Option<&std::path::Path> {
-        self.source
-            .root
-            .as_deref()
-            .filter(|_| matches!(self.dependencies, Dependencies::Failed(_)))
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        match (&self.dependencies, &self.stage) {
-            (Dependencies::Failed(error), _) | (_, Stage::Blocked(error)) => Some(error),
-            _ => None,
-        }
-    }
-
-    pub fn destination(&self) -> Option<(bool, Uuid)> {
-        self.destination
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn folder(&self) -> &str {
-        &self.folder
-    }
-
-    pub fn used(&self) -> bool {
-        !self.not_used
-    }
-
-    pub fn plan(&self) -> Option<&CopyPlan> {
-        match &self.stage {
-            Stage::Ready(review) => Some(&review.plan),
-            _ => None,
-        }
-    }
-
-    pub fn approval(&self) -> Option<Approval> {
-        match &self.stage {
-            Stage::Ready(review) => Some(Approval {
-                review: review.clone(),
-                used: self.used(),
-            }),
-            _ => None,
-        }
-    }
-
-    pub fn take_focus_name(&mut self) -> bool {
-        std::mem::take(&mut self.focus_name)
-    }
-
-    pub fn set_destination(&mut self, destination: Option<(bool, Uuid)>) {
-        if !matches!(self.stage, Stage::Saved(_)) && self.destination != destination {
-            self.inspected = None;
-            self.destination = destination;
-            self.stage = Stage::Planning;
-        }
-    }
-
-    pub fn set_name(&mut self, name: &str) {
-        if !matches!(self.stage, Stage::Saved(_)) && self.name != name {
-            self.name = name.to_owned();
-            self.stage = Stage::Planning;
-        }
-    }
-
-    pub fn set_folder(&mut self, folder: &str) {
-        if !matches!(self.stage, Stage::Saved(_)) && self.folder != folder {
-            self.folder = folder.to_owned();
-            self.stage = Stage::Planning;
-        }
-    }
-
-    pub fn toggle_used(&mut self) {
-        if !matches!(self.stage, Stage::Saved(_)) {
-            self.not_used = !self.not_used;
-        }
-    }
-
-    pub fn copy_another(&mut self, campaigns: &Campaigns, ctx: &StateContext) {
-        self.destination = None;
-        self.stage = Stage::Planning;
-        self.focus_name = true;
-        self.retry(campaigns, ctx);
-    }
-
-    pub fn edit_the_copy(&mut self) {
-        if self.other_campaign().is_none() {
-            self.edit_copy = self.saved().map(|saved| saved.entry.clone());
-        }
-    }
-
-    pub fn add_error(&self) -> Option<&str> {
-        self.saved()?.add_error.as_deref()
-    }
-
-    pub fn draft_creature(&mut self, campaigns: &Campaigns) -> Option<(Uuid, String, String)> {
-        let destinations = Self::destinations(campaigns);
-        let destination = self.selected(&destinations);
-        let Stage::Saved(saved) = &mut self.stage else {
-            return None;
-        };
-        let owner = saved.active_creature_campaign()?;
-        if Some(owner) != campaigns.active_id() {
-            saved.add_error =
-                Some("The active campaign changed. Open the copy in its campaign.".to_owned());
-            return None;
-        }
-        if !destination.is_some_and(|d| {
-            d.path.join(&saved.entry.path) == saved.path
-                && crate::library::saved_note_matches(&d.path, &saved.entry.path, &saved.text)
-        }) {
-            saved.add_error = Some(format!(
-                "Could not add “{}”. Check {} and try again, or reload the Library.",
-                saved.entry.name, saved.entry.path
-            ));
-            return None;
-        }
-        saved.add_error = None;
-        Some((
-            saved.entry.id,
-            saved.entry.name.clone(),
-            saved.destination.clone(),
-        ))
-    }
-}
-
-pub fn same_name_warning(dialog: &CopyDialog) -> Option<String> {
-    let (campaign, _) = dialog.destination?;
-    let source = dialog.source.entry.name.trim().to_lowercase();
-    name_taken_warning(&dialog.name, campaign, |lower| lower == source)
+pub fn destinations(campaigns: &Campaigns) -> Vec<Destination> {
+    let packages = campaigns
+        .labeled_packages()
+        .map(|(package, label)| (false, package.id, &package.path, label));
+    let owned = campaigns
+        .labeled_campaigns()
+        .map(|(campaign, label)| (true, campaign.id, &campaign.path, label));
+    packages
+        .chain(owned)
+        .map(|(campaign, id, path, label)| Destination {
+            id,
+            campaign,
+            path: path.clone(),
+            label,
+        })
+        .collect()
 }
 
 pub fn name_taken_warning(

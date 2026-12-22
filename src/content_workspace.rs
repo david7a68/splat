@@ -2997,6 +2997,8 @@ pub struct CopyPlan {
 pub struct SharedCopy {
     pub relative: String,
     pub text: String,
+    #[serde(skip)]
+    pub name: String,
 }
 
 type SavedCopy = (Entry, FileAct<Option<String>, String>);
@@ -3199,8 +3201,15 @@ impl CopyPlan {
                 "A note already exists at this destination. Choose another name or folder.".into(),
             );
         }
-        Entry::parse(&relative, &text)?;
-        Ok((id, SharedCopy { relative, text }))
+        let name = Entry::parse(&relative, &text)?.name.clone();
+        Ok((
+            id,
+            SharedCopy {
+                relative,
+                text,
+                name,
+            },
+        ))
     }
 
     fn validate(&self) -> Result<(), String> {
