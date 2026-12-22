@@ -10,16 +10,12 @@ type NameOrder = (Vec<(String, u64)>, String, Uuid);
 pub(super) struct Tables {
     /// The name-order rank of each position. A followed file can break the order of the list.
     pub order: Vec<u32>,
-    pub locations: HashMap<FileId, usize>,
     pub key_files: HashMap<String, Vec<usize>>,
     pub id_files: HashMap<Uuid, Vec<usize>>,
     pub spells: Vec<usize>,
     pub creatures: Vec<usize>,
-    pub files: HashMap<String, Vec<usize>>,
-    pub link_names: HashMap<String, Vec<usize>>,
-    pub by_lower: HashMap<String, Vec<usize>>,
-    /// Every name and alias in order, for the first letters of a name.
-    pub starts: Vec<(String, usize)>,
+    /// Every name, file name, path and alias, in lower case.
+    pub names: BTreeMap<String, Vec<usize>>,
     pub sections: HashMap<String, Vec<usize>>,
     pub world: imbl::Vector<usize>,
 }
@@ -28,14 +24,8 @@ impl Tables {
     pub(super) fn of(index: &ContentIndex) -> Self {
         let items = &index.items;
         let mut t = Self::default();
-        let once = |rows: &mut Vec<usize>, at| {
-            if rows.last() != Some(&at) {
-                rows.push(at);
-            }
-        };
         for (at, item) in items.iter().enumerate() {
             let entry = &item.entry;
-            t.by_lower.entry(item.lower.clone()).or_default().push(at);
             if item.searched() {
                 let section = item.section.label().to_lowercase();
                 t.sections.entry(section).or_default().push(at);
@@ -61,35 +51,9 @@ impl Tables {
                 add(t.key_files.entry(key.clone()).or_default());
             }
             for name in links::names_of(entry) {
-                once(t.link_names.entry(name).or_default(), at);
-            }
-            let aliases = || world::aliases(entry).into_iter().map(str::to_lowercase);
-            if item.is_private() {
-                let [stem, path] = item.file_keys();
-                t.files.entry(stem).or_default().push(at);
-                if entry.path.contains('/') {
-                    t.files.entry(path).or_default().push(at);
-                }
-                for alias in aliases() {
-                    once(t.files.entry(alias).or_default(), at);
-                }
-            }
-            if item.note_role() != Some(Role::Transcript) {
-                t.starts.push((item.lower.clone(), at));
-                if item.in_world() {
-                    t.starts.extend(aliases().map(|alias| (alias, at)));
-                }
-            }
-            let owner = match item.folder {
-                Folder::Campaign => index.campaign.as_ref().map(|c| OwnerKey::Campaign(c.id)),
-                Folder::Package(id) => Some(OwnerKey::Package(id)),
-                Folder::Builtin => None,
-            };
-            if let Some(owner) = owner {
-                t.locations.insert((owner, entry.path.clone()), at);
+                t.names.entry(name).or_default().push(at);
             }
         }
-        t.starts.sort_unstable();
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_cached_key(|&at| items[at].name_order());
         t.order = vec![0; order.len()];
@@ -120,7 +84,7 @@ impl Item {
     }
 
     /// Other notes can name it, so its page lists them.
-    pub(super) fn has_mentions(&self) -> bool {
+    pub(crate) fn has_mentions(&self) -> bool {
         self.in_world() || self.note_role() == Some(Role::Session)
     }
 
@@ -129,13 +93,6 @@ impl Item {
     }
 }
 
-/// One changed file, read again.
-struct Read {
-    at: Option<usize>,
-    /// Empty when the file is gone.
-    item: Option<Item>,
-    errors: Vec<String>,
-}
 fn has_link_mapping(value: &serde_yaml_ng::Value) -> bool {
     match value {
         serde_yaml_ng::Value::Mapping(mapping) => {
@@ -172,7 +129,7 @@ fn same_identity(a: &Item, b: &Item) -> bool {
             .iter()
             .all(|key| fields(a, key) == fields(b, key))
         && a.section.label() == b.section.label()
-        && a.from_sheet == b.from_sheet
+        && a.origin == b.origin
 }
 
 pub(super) fn walk_stamps(
@@ -255,7 +212,7 @@ impl ContentIndex {
             .entries
             .values()
             .chain(catalogue.duplicate_world())
-            .filter(|e| !["package", "campaign", "reference"].contains(&e.entry.kind.as_str()))
+            .filter(|e| in_index(&e.entry))
             .map(|e| {
                 let mut entry = e.entry.clone();
                 let duplicate = claimed.contains_key(&entry.id);
@@ -300,10 +257,9 @@ impl ContentIndex {
                 let text = folder.text(&item.entry.path).filter(|_| same);
                 finish_world_entry(item, text, &scan.images, &session_names);
             }
-            for note in scan.notes {
-                errors.extend(property_fault(&note));
-                items.push(note_item(note, &scan.images, &session_names));
-            }
+            let notes = scan.notes.into_iter();
+            items.extend(notes.map(|note| note_item(note, &scan.images, &session_names)));
+            errors.extend(items.iter().filter_map(Item::property_fault));
             images = scan.images;
         }
         items.sort_by_cached_key(Item::name_order);
@@ -351,7 +307,7 @@ impl ContentIndex {
         index.bodies = Arc::new(crate::body_search::Bodies::new(
             index.items.iter().enumerate().filter_map(|(at, item)| {
                 let entry = item.indexed_body()?;
-                let root = match index.folder_of(at) {
+                let root = match index.items[at].folder {
                     Folder::Builtin => None,
                     Folder::Campaign => Some(campaign?.path.as_path()),
                     Folder::Package(owner) => Some(*roots.get(&owner)?),
@@ -454,7 +410,10 @@ impl ContentIndex {
             stories.changed(self, at);
         }
         self.stories = stories;
-        self.world_lists = Arc::new(WorldLists::follow(before.map(Self::world_lists), self));
+        self.world_lists = Arc::new(WorldLists::follow(
+            before.map(|before| &*before.world_lists),
+            self,
+        ));
         self.note_faults.take();
         if let Some(before) = before {
             before.compare_link_targets(self);
@@ -542,61 +501,70 @@ impl ContentIndex {
                 }
                 continue;
             }
-            let read = self.read_changed(*owner, path, &mut next.files_seen)?;
-            match read.item {
-                Some(item) => notes.push((read.at, item, read.errors)),
-                None if gone.is_none() => gone = read.at,
-                None => return None,
+            match self.read_changed(*owner, path, &mut next.files_seen)? {
+                (at, Some(item)) => notes.push((at, item)),
+                (at, None) if gone.is_none() => gone = at,
+                _ => return None,
             }
         }
-        if gone.is_some() && notes.iter().filter(|(at, ..)| at.is_none()).count() != 1 {
+        if gone.is_some() && notes.iter().filter(|(at, _)| at.is_none()).count() != 1 {
             return None;
         }
-        let (mut changed, mut moved) = (BTreeSet::new(), Vec::new());
-        for (at, item, errors) in notes {
+        let kept = |at: Option<usize>, item: &Item| {
+            at.is_some_and(|at| same_identity(&self.items[at], item))
+        };
+        // One note that moves can change what every other read note leads to.
+        let in_place = notes.iter().all(|(at, item)| kept(*at, item));
+        let (mut read, mut moved) = (BTreeSet::new(), Vec::new());
+        for (at, item) in notes {
+            let kept = kept(at, &item);
             let old = at.or(gone).map(|at| &self.items[at]);
-            if let Some(at) = at
-                && same_identity(&self.items[at], &item)
-            {
-                if item.in_world() {
-                    changed.insert(at);
-                }
-                next.patch(at, item, errors);
-                continue;
-            }
             let builtin = |item: &Item| {
-                let rows = self.tables.by_lower.get(&item.lower);
-                rows.is_some_and(|rows| rows.iter().any(|&at| self.items[at].is_builtin()))
+                let mut same = self.titled(&item.lower);
+                same.any(|at| self.items[at].is_builtin())
             };
-            let known = self.position(item.entry.id);
-            if !item.in_world()
-                || builtin(&item)
-                || !errors.is_empty()
-                || known.is_some_and(|known| Some(known) != at.or(gone))
-                || old.is_some_and(|old| {
-                    old.note != item.note
-                        || old.entry.key != item.entry.key
-                        || (old.entry.id != item.entry.id && !old.is_note())
-                        || builtin(old)
-                })
+            if !kept
+                && (!item.in_world()
+                    || builtin(&item)
+                    || item.property_fault().is_some()
+                    || old.is_some_and(|old| {
+                        old.note != item.note
+                            || old.entry.key != item.entry.key
+                            || (old.entry.id != item.entry.id && !old.is_note())
+                            || builtin(old)
+                    }))
             {
                 return None;
             }
             let at = at.or(gone).unwrap_or(next.items.len());
-            if !item.is_note() {
-                next.usable.as_mut()?.insert(item.entry.id);
+            read.insert(at);
+            if in_place {
+                next.patch(at, item);
+                continue;
             }
-            next.put(at, item, errors);
-            moved.push(at);
+            if !kept {
+                moved.push(at);
+                if !item.is_note() {
+                    next.usable.as_mut()?.insert(item.entry.id);
+                }
+            }
+            next.put(at, item);
         }
-        if moved.is_empty() {
-            next.change = Some((self.generation, changed.into_iter().collect()));
+        if in_place {
+            read.retain(|&at| next.items[at].in_world());
+            next.change = Some((self.generation, read.into_iter().collect()));
             return Some(next);
         }
         next.change = None;
         next.link_generation = next.generation;
         next.tables = Arc::new(Tables::of(&next));
-        let pages = next.pages_that_name(self, &moved)?;
+        // A second file with an id is a choice for the DM, which a load prepares.
+        let alone = |&at: &usize| next.files_with_id(next.items[at].entry.id) == [at];
+        if !moved.iter().all(alone) {
+            return None;
+        }
+        let mut pages = next.pages_that_name(self, &moved)?;
+        pages.extend(read);
         next.connect(Some(self), Some(&pages));
         Some(next)
     }
@@ -629,23 +597,20 @@ impl ContentIndex {
         (!pages.iter().any(resolved)).then_some(pages)
     }
 
+    /// The place of a changed file, and its new item. A file that is gone has none.
     fn read_changed(
         &self,
         owner: OwnerKey,
         path: &str,
         seen: &mut imbl::HashMap<PathBuf, world::Stamp>,
-    ) -> Option<Read> {
+    ) -> Option<(Option<usize>, Option<Item>)> {
         let own = matches!(owner, OwnerKey::Campaign(_));
         let root = match owner {
             OwnerKey::Campaign(id) => &self.campaign.as_ref().filter(|c| c.id == id)?.path,
             OwnerKey::Package(id) => &self.modules.iter().find(|m| m.id == id)?.path,
             OwnerKey::Builtin => return None,
         };
-        let at = self
-            .tables
-            .locations
-            .get(&(owner, path.to_owned()))
-            .copied();
+        let at = self.at_location(Folder::from(&owner), path);
         let old = at.map(|at| &self.items[at]);
         let sessions = self
             .timeline_folder
@@ -659,6 +624,7 @@ impl ContentIndex {
         } else {
             (root, path)
         };
+        // A load reads no symbolic link, and this path refuses one.
         let file = crate::library::note_path(folder, relative).ok()?;
         let folders = self.campaign.iter().map(|c| &c.path);
         let folders = folders
@@ -670,10 +636,8 @@ impl ContentIndex {
             return None;
         }
         let linked = old.is_none_or(|old| old.has_mentions());
-        let twice = |files: &Vec<usize>| files.len() > 1 && self.items[files[0]].has_mentions();
         if old.is_some_and(|old| old.duplicate_identity)
-            || linked
-                && (!self.duplicate_world.is_empty() || self.tables.id_files.values().any(twice))
+            || linked && !self.duplicate_world.is_empty()
         {
             return None;
         }
@@ -683,24 +647,19 @@ impl ContentIndex {
             None => seen.remove(&file),
         };
         if at.is_some() && !file.exists() {
-            return (own && old?.in_world()).then_some(Read {
-                at,
-                item: None,
-                errors: Vec::new(),
-            });
+            return (own && old?.in_world()).then_some((at, None));
         }
         if old.is_none() {
             let [stem, _] = file_keys(path);
-            let files = self.tables.files.get(&stem).into_iter().flatten();
             if !own
                 || !splat::content::is_note_file(std::path::Path::new(path))
                 || splat::character::campaign_package::in_folder(path)
                 || path.split('/').any(|part| part.starts_with('.'))
                 || self.broken_world.iter().any(|(broken, _)| broken == path)
                 || self.session_names.contains_key(&stem)
-                || files
-                    .into_iter()
-                    .any(|&at| self.items[at].note_role() == Some(Role::Session))
+                || self
+                    .named_items(&stem)
+                    .any(|at| self.items[at].note_role() == Some(Role::Session))
             {
                 return None;
             }
@@ -710,7 +669,6 @@ impl ContentIndex {
         if !problems.is_empty() || old.is_some_and(|old| splat_note == old.is_note()) {
             return None;
         }
-        let mut errors = Vec::new();
         let item = if splat_note {
             let mut entry = Entry::parse(path, &text).ok()?;
             let kind = old.map_or("world", |old| &old.entry.kind);
@@ -719,7 +677,6 @@ impl ContentIndex {
                 || entry.fields.contains_key("splat_requires")
                 || old.is_some_and(|old| old.entry.fields.contains_key("splat_requires"))
                 || entry.fields.values().any(has_link_mapping)
-                || at.is_some_and(|at| self.files_with_id(entry.id).iter().any(|&o| o != at))
                 || requirements(&entry)?
                     != old.map_or(Some(Vec::new()), |o| requirements(&o.entry))?
             {
@@ -745,36 +702,31 @@ impl ContentIndex {
             if Some(note.role) != role || note.path != path || note.role == Role::Transcript {
                 return None;
             }
-            errors.extend(property_fault(&note));
             let item = note_item(note, &self.images, &self.session_names);
             if old.is_some_and(|old| old.note != item.note) {
                 return None;
             }
             item
         };
-        Some(Read {
-            at,
-            item: Some(item),
-            errors,
-        })
+        Some((at, Some(item)))
     }
 
     /// Put the item at its position with its words. The connections follow after.
-    fn put(&mut self, at: usize, item: Item, errors: Vec<String>) {
+    fn put(&mut self, at: usize, item: Item) {
         let item = Arc::new(item);
         if let Some(old) = self.items.get(at) {
             old.spelling(&mut self.spelling, false);
         }
         item.spelling(&mut self.spelling, true);
-        if item.is_campaign_file()
+        if item.is_private()
             && let Some(words) = self.link_words.get_mut()
         {
             words.replace(at, |add| link_texts(&item, add));
         }
-        if item.is_world_note() {
+        if item.is_note() {
             let prefix = format!("{}: ", item.entry.path);
             self.errors.retain(|error| !error.starts_with(&prefix));
-            self.errors.extend(errors);
+            self.errors.extend(item.property_fault());
         }
         self.words.replace(at, |add| search_words(&item, add));
         if item.in_world() {
@@ -798,6 +750,9 @@ impl ContentIndex {
                 }
             }
         }
+        if let Some(entry) = item.indexed_body() {
+            Arc::make_mut(&mut self.bodies).change(at, Some(entry));
+        }
         if at == self.items.len() {
             self.items.push_back(item);
         } else {
@@ -806,14 +761,13 @@ impl ContentIndex {
     }
 
     /// A change that no other note's words can depend on.
-    fn patch(&mut self, at: usize, item: Item, errors: Vec<String>) {
+    fn patch(&mut self, at: usize, item: Item) {
         let before = self.sources_named(at, &self.items[at]);
         let mut targets: Vec<usize> = before.into_keys().collect();
         let ids = targets.iter().map(|&at| self.items[at].entry.id).collect();
-        self.put(at, item, errors);
+        self.put(at, item);
         let item = self.items[at].clone();
-        if let Some(entry) = item.indexed_body() {
-            Arc::make_mut(&mut self.bodies).change(at, Some(entry));
+        if item.indexed_body().is_some() {
             return;
         }
         let outgoing = self.swap_mentions(at, ids);
@@ -868,7 +822,7 @@ impl ContentIndex {
             let targets = targets.filter(|&target| self.items[target].has_mentions());
             linked.extend(targets.map(|target| (number, target)));
         }
-        self.mention_matcher.of_source(at, source, &linked)
+        self.mention_matcher.of_source(self, at, source, &linked)
     }
 
     pub(super) fn all_mentions(&self) -> imbl::HashMap<Uuid, Vec<Mention>> {
@@ -886,7 +840,7 @@ impl ContentIndex {
         for (before, after) in [(self, &*next), (&*next, self)] {
             let none =
                 |name: &&String| before.named(name).is_empty() != after.named(name).is_empty();
-            changed.extend(before.tables.link_names.keys().filter(none).cloned());
+            changed.extend(before.tables.names.keys().filter(none).cloned());
             let keys = before.tables.key_files.keys();
             let gone = |key: &&String| !after.tables.key_files.contains_key(*key);
             changed.extend(keys.filter(gone).cloned());

@@ -99,6 +99,14 @@ impl Layout {
         self.slots.get(at)?.hole.then_some(at)
     }
 
+    fn slot_at(&self, rows: &[Row], at: usize) -> Option<usize> {
+        self.of_row(rows::containing(rows, self.shown.drawn.clone(), at)?)
+    }
+
+    pub fn top_of(&self, rows: &[Row], at: usize) -> Option<Pixels> {
+        Some(self.slots[self.slot_at(rows, at)?].top)
+    }
+
     fn within(&self, band: Range<Pixels>) -> Range<usize> {
         let first = self.slots.partition_point(|slot| slot.top <= band.start);
         let end = self.slots.partition_point(|slot| slot.top < band.end);
@@ -301,19 +309,15 @@ impl PlacedRows {
         v_flex().w_full().children(row).into_any_element()
     }
 
-    fn slot_at(&self, at: usize, layout: &Layout) -> Option<usize> {
-        layout.of_row(rows::containing(&self.draw.rows, self.drawn.clone(), at)?)
-    }
-
     /// The slots to build, in the order Tab steps through them.
     fn built(&self, layout: &Layout, visible: Range<Pixels>, view: Pixels) -> BTreeSet<usize> {
-        let mut built = BTreeSet::new();
+        let (mut built, rows) = (BTreeSet::new(), &self.draw.rows);
         if visible.start < visible.end {
             built.extend(layout.within(visible.start - view..visible.end + view));
         }
         built.extend(layout.stops.first());
         built.extend(layout.stops.last());
-        let focused = self.focused.and_then(|at| self.slot_at(at, layout));
+        let focused = self.focused.and_then(|at| layout.slot_at(rows, at));
         let hole = layout.hole();
         for slot in focused.into_iter().chain(hole) {
             built.insert(slot);
@@ -324,7 +328,7 @@ impl PlacedRows {
         }
         // The embed's own reader reveals a match inside it.
         let marks = self.marks.as_ref().filter(|marks| marks.reveal);
-        built.extend(marks.and_then(|marks| self.slot_at(marks.inner?, layout)));
+        built.extend(marks.and_then(|marks| layout.slot_at(rows, marks.inner?)));
         if let Some(jump) = &self.jump
             && matches!(jump.want, Target::Excerpt(_))
         {
@@ -344,7 +348,7 @@ impl PlacedRows {
         let input = doc.find_input.as_ref().and_then(|input| input.top(at, cx));
         let presses = self.draw.presses.as_ref();
         let words = || presses.and_then(|presses| Some(presses.point_at_source(at)?.y));
-        let row = || Some(top + layout.slots[self.slot_at(at, layout)?].top);
+        let row = || Some(top + layout.top_of(&self.draw.rows, at)?);
         let Some(top) = input.or_else(words).or_else(row) else {
             return;
         };
@@ -492,6 +496,8 @@ impl Element for PlacedRows {
             bottom: top + layout.total,
             built: Vec::new(),
             settled: complete,
+            layout: layout.clone(),
+            rows: self.draw.rows.clone(),
         };
         let built = self.built(&layout, visible.clone(), mask.size.height);
         #[cfg(test)]

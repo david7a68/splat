@@ -1830,7 +1830,13 @@ fn world_held_npc_row_discard_and_undo() {
     );
     assert_eq!(held(&mut shell), newer);
     shell.click_through(&["Clear", "Generate NPC"]);
-    let lookup = shell.read_app(|app| app.lookup.generated_name().unwrap().to_owned());
+    let lookup = shell.read_app(|app| {
+        app.lookup
+            .generated()
+            .map(|npc| npc.name.as_str())
+            .unwrap()
+            .to_owned()
+    });
     shell.click_through(&["Close Lookup", "Library", "Unsaved NPC"]);
     shell.expect_unclipped("A newer card · World");
     shell.click(&format!("{lookup} · Lookup"));
@@ -6688,7 +6694,7 @@ fn the_second_heading_survives_refresh_and_open() {
     shell.click(&format!("id:lookup-result-{row}"));
     shell.reload_index(Some(id));
     assert_eq!(
-        shell.read_app(|app| app.lookup.highlighted()),
+        shell.read_app(|app| app.lookup.here.highlight),
         Some(row),
         "reload keeps the occurrence"
     );

@@ -37,7 +37,7 @@ impl LootPick {
         Ok(LootRoll {
             place: self.place.clone(),
             owner: self.owner.clone(),
-            roll: index.roll_table(&self.key)?,
+            roll: index.loot_sources().roll(&self.key)?,
             times: self.times,
         })
     }
