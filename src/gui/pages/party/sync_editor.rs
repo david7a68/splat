@@ -169,14 +169,14 @@ pub(crate) fn panel(
     if in_party {
         column = column
             .child(block_label("Hit points"))
-            .child(life(host, &editor, None, window, cx));
+            .child(life(host, sync, &editor, None, window, cx));
     }
     let form = form(host, sync, name, window, cx);
     column
         .child(block_label("Rests and recovery"))
         .child(recovery(host, sync, cx))
         .children(form)
-        .child(sections(host, &editor, party, window, cx))
+        .child(sections(host, sync, &editor, party, window, cx))
         .into_any_element()
 }
 
@@ -255,9 +255,9 @@ type Columns = (Pixels, Pixels);
 
 fn step_row(
     host: Host,
+    sync: &CombatSync,
     step: &Step,
     (label, well): Columns,
-    writable: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -271,7 +271,7 @@ fn step_row(
     )
     .well(well.max(stepper::well_for(window, digits)))
     .beside()
-    .blocked((!writable).then_some(READ_ONLY))
+    .blocked(sync.edit_blocker(&step.key))
     .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
         host.with(root, |sync| sync.step(&changed, *value));
     }));
@@ -288,11 +288,13 @@ pub(crate) fn run_life(
     cx: &mut Context<SplatRoot>,
 ) -> Option<Div> {
     let editor = sync.editor()?;
-    Some(life(Host::Run(index), &editor, Some(columns), window, cx))
+    let host = Host::Run(index);
+    Some(life(host, sync, &editor, Some(columns), window, cx))
 }
 
 fn life(
     host: Host,
+    sync: &CombatSync,
     editor: &Editor,
     given: Option<Columns>,
     window: &Window,
@@ -304,12 +306,12 @@ fn life(
     let columns = given.unwrap_or((LABEL, Pixels::ZERO));
     let mut grid = kit::v_flex().gap(XS);
     for step in steps {
-        grid = grid.child(step_row(host, step, columns, editor.writable, window, cx));
+        grid = grid.child(step_row(host, sync, step, columns, window, cx));
     }
     grid.children(editor.inspiration.map(|on| {
         kit::h_flex().child(
             host.check("inspiration", "Inspiration", on)
-                .blocked((!editor.writable).then_some(READ_ONLY))
+                .blocked(sync.edit_blocker("inspiration"))
                 .on_click(host.press(cx, move |sync| sync.set_inspiration(!on))),
         )
     }))
@@ -476,6 +478,7 @@ pub(super) fn personal(cx: &Context<SplatRoot>) -> Div {
 
 fn sections(
     host: Host,
+    sync: &CombatSync,
     editor: &Editor,
     party: Option<&super::State>,
     window: &Window,
@@ -498,13 +501,12 @@ fn sections(
                 }
             }))
     };
-    let writable = editor.writable;
     let mut column = kit::v_flex().gap(XS).pt(S);
     if let Some(present) = &editor.conditions {
         let boxes = present.iter().map(|(id, name, on)| {
             let (id, on) = (*id, *on);
             host.check(format!("condition-{id}"), name, on)
-                .blocked((!writable).then_some(READ_ONLY))
+                .blocked(sync.edit_blocker("conditions"))
                 .on_click(host.press(cx, move |sync| sync.set_condition(id, !on)))
         });
         let boxes = kit::flex_row()
@@ -514,7 +516,7 @@ fn sections(
             .children(boxes);
         let columns = (LABEL, Pixels::ZERO);
         let exhaustion = editor.exhaustion.as_ref();
-        let exhaustion = exhaustion.map(|step| step_row(host, step, columns, writable, window, cx));
+        let exhaustion = exhaustion.map(|step| step_row(host, sync, step, columns, window, cx));
         column = column.child(
             section("section-conditions", "Sheet conditions", cx)
                 .child(boxes)
@@ -528,7 +530,7 @@ fn sections(
         for (name, steps) in &part.things {
             let rows = steps
                 .iter()
-                .map(|step| step_row(host, step, columns, writable, window, cx));
+                .map(|step| step_row(host, sync, step, columns, window, cx));
             let rows = kit::v_flex()
                 .gap(XS)
                 .when(named, |rows| rows.pl(L))
