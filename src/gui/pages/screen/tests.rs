@@ -14,6 +14,7 @@ use crate::gui::pages::sessions::tests::{change_note_outside, load_note_from_dis
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{MIN_TARGET, Type, XS};
 use gpui::{Bounds, Modifiers, Pixels, px, size};
+use splat_party::combat_sync::SheetAction;
 use std::fs;
 
 /// The sizes for a workflow: half a 1080p screen, where rows wrap and controls fold, and a whole
@@ -11336,7 +11337,12 @@ fn a_party_tile_row_rests_one_player() {
     shell.update_app(|app| {
         let sync = app.party.editor_mut(owner).unwrap();
         sync.open_rest(true);
-        sync.set_rest_exhaustion(false);
+        if let Some(SheetAction::LongRest {
+            reduce_exhaustion, ..
+        }) = &mut sync.form
+        {
+            *reduce_exhaustion = false;
+        }
     });
     choose_dice(&mut shell);
     assert!(
@@ -11346,11 +11352,11 @@ fn a_party_tile_row_rests_one_player() {
     shell.expect_unclipped("Take long rest");
     assert!(
         shell.read_app(|app| matches!(
-            app.party.combat().unwrap().rest(),
-            splat_party::combat_sync::view::Rest::Long {
+            app.party.combat().unwrap().form,
+            Some(SheetAction::LongRest {
                 reduce_exhaustion: false,
                 ..
-            }
+            })
         )),
         "the existing long rest keeps the DM's choice"
     );

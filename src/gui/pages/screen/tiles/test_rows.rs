@@ -157,7 +157,7 @@ pub(super) fn footer<'f>(
 }
 
 /// A press of the kind's footer line: its Undo, by its ticket, written down as `undo <words>`.
-pub(super) fn footer_press(
+pub(in crate::gui::pages::screen) fn footer_press(
     root: &mut SplatRoot,
     press: crate::design::outcome::Press<tile::TileAct>,
 ) {
