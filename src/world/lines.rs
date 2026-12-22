@@ -14,7 +14,7 @@ pub enum Kind {
 
 /// The name of an open or ticked task: its words, the headings above it, and which of the
 /// tasks with that name it is, of how many.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Task {
     pub words: String,
     pub under: Vec<String>,
