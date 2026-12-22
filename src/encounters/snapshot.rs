@@ -235,7 +235,7 @@ pub(super) struct Snapshot {
     pub group_names: NameIndex,
     pub group_links: content::formats::Readable,
     pub plan_groups: Vec<Arc<RunGroup>>,
-    run_creatures: OnceLock<Arc<RunCreatures>>,
+    pub run_creatures: OnceLock<Arc<RunCreatures>>,
     run_party: OnceLock<Arc<Vec<Arc<RunCreature>>>>,
     pub scale: Arc<Scale>,
 }

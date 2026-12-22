@@ -1,8 +1,8 @@
 //! States for GUI tests that no short sequence of steps makes.
 
 use super::*;
-use crate::encounter_run::{Condition, Run, RunFolder, SavedRunInfo, Standing};
-use splat_session_records::saved_runs::Rows;
+use crate::encounter_run::ad_hoc::RunCreatures;
+use crate::encounter_run::{Condition, Run, SavedRunInfo, Standing};
 
 fn plain(path: String, id: Uuid, name: String) -> Template {
     Template {
@@ -26,48 +26,53 @@ impl Encounters {
         self.reading.wait();
     }
 
+    pub fn searchable_creature(&self, name: &str) -> bool {
+        let snapshot = self.snapshot.as_ref();
+        snapshot.is_some_and(|snapshot| snapshot.creatures.iter().any(|c| c.name == name))
+    }
+
     fn read(&mut self) -> &mut Snapshot {
         self.snapshot.as_mut().expect("a read of the encounters")
     }
 
-    fn open_run(&mut self) -> &mut Run {
+    fn own_run(&mut self) -> &mut Run {
         self.run.as_mut().expect("an open run")
     }
 
     pub fn simulate_sync_conflict(&mut self, name: &str) {
-        self.open_run().simulate_sync_conflict(name);
+        self.own_run().simulate_sync_conflict(name);
     }
 
     pub fn simulate_connection(&mut self) {
-        self.open_run().simulate_connection();
+        self.own_run().simulate_connection();
     }
 
     pub fn simulate_sync_state(&mut self, name: &str, state: crate::combat_sync::SyncState) {
-        self.open_run().simulate_sync_state(name, state);
+        self.own_run().simulate_sync_state(name, state);
     }
 
     pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
-        self.open_run().simulate_untimed()
+        self.own_run().simulate_untimed()
     }
 
     pub fn simulate_conditions(&mut self, conditions: Vec<Vec<Condition>>) {
-        self.open_run().simulate_conditions(conditions);
+        self.own_run().simulate_conditions(conditions);
     }
 
     pub fn simulate_rename(&mut self, name: &str, to: &str) {
-        self.open_run().simulate_rename(name, to);
+        self.own_run().simulate_rename(name, to);
     }
 
     pub fn simulate_read(&mut self, name: &str, more_damage: i64) {
-        self.open_run().simulate_read(name, more_damage);
+        self.own_run().simulate_read(name, more_damage);
     }
 
     pub fn simulate_run_error(&mut self, message: &str) {
-        self.open_run().simulate_error(message);
+        self.own_run().simulate_error(message);
     }
 
     pub fn simulate_sheet_update(&mut self, name: &str) {
-        self.open_run().note_sheet_update(&[name.to_owned()]);
+        self.own_run().note_sheet_update(&[name.to_owned()]);
     }
 
     pub fn simulate_encounter_rename(&mut self, from: &str, to: &str) {
@@ -99,18 +104,14 @@ impl Encounters {
                 hp_missing: false,
             })
         }));
-        let creatures = crate::encounter_run::RunCreatures::new(rows);
+        let creatures = RunCreatures::new(rows);
         snapshot.run_creatures = OnceLock::from(Arc::new(creatures));
     }
 
     fn simulate_runs(&mut self, rows: Vec<SavedRunInfo>) {
-        let snapshot = self.read();
-        let unread = snapshot.runs.unread.clone();
-        let folder = RunFolder {
-            runs: Rows::new(rows),
-            unread,
-        };
-        snapshot.take_run_list(Ok(folder), false);
+        let runs = &mut self.read().runs;
+        runs.rows = SavedRuns::new(rows);
+        runs.read.revise(|_| Changed::Yes);
     }
 
     /// Many encounters, each with a group of its own, and many fights of them.
@@ -180,7 +181,7 @@ impl Encounters {
                 round: 2,
                 label: "Round 2".into(),
                 saved_at: Some(crate::hermetic::now()),
-                ..SavedRunInfo::fixture(PATH.into(), name.to_owned(), Standing::Ended)
+                ..SavedRunInfo::fixture(PATH, name.to_owned(), Standing::Ended)
             });
         }
         self.simulate_runs(rows);
