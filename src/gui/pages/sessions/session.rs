@@ -322,8 +322,7 @@ pub(super) fn note_tools(
         .flex_none()
         .pl(theme::HAIRLINE_WIDTH)
         .gap(S)
-        .children(status)
-        .child(div().flex_1())
+        .child(div().flex_1().whitespace_nowrap().children(status))
         .children(menu)
         .children(source)
 }
