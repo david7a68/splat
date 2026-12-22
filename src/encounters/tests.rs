@@ -7,6 +7,7 @@ use super::*;
 use crate::encounter_run::{Command, RunFolderFault, Standing};
 use crate::encounter_settings::{CombatFolder, Grouping};
 use design::acts;
+use splat::content::challenge::Rating;
 use splat_content::recovery::Drafts;
 use splat_content_ui::test_support::{temp_campaign, with_document, write_note_fixture};
 
@@ -1336,6 +1337,20 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
             "",
             "(XP 50; PB +2) [[Patrol]]",
         ),
+        (
+            "1/4 (50 XP; PB +2) [[XP 2024 Rules]]",
+            "6",
+            "6 (2300 XP; PB +3) [[XP 2024 Rules]]",
+        ),
+        ("TBD", "6", "6 TBD (XP 2300; PB +3)"),
+        // Not saved, with a reason in the form: more than a rating, and a number of the DM.
+        ("TBD", "6 [[Patrol]]", "TBD"),
+        ("1/4 (XP 50; PB +2)", "6 (2,500 XP)", "1/4 (XP 50; PB +2)"),
+        (
+            "1/4 (XP 25 more at night)",
+            "6",
+            "1/4 (XP 25 more at night)",
+        ),
     ] {
         desk.write("Scout.md", &rated(cell));
         desk.read();
@@ -1343,6 +1358,21 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
         desk.page.creature_mut().unwrap().fields.cr = cr.into();
         desk.page.save_creature();
         assert_eq!(desk.text("Scout.md"), rated(after), "{cell} to {cr}");
+        if let Some(form) = desk.page.creature_mut() {
+            assert_eq!((after, form.fields.cr.as_str()), (cell, cr));
+            let number = Rating::new(cr).is_some();
+            let why = if number {
+                "Splat cannot tell"
+            } else {
+                "CR takes only"
+            };
+            let error = form.error.as_deref();
+            assert!(
+                error.is_some_and(|error| error.starts_with(why)),
+                "{error:?}"
+            );
+            desk.page.close_creature();
+        }
     }
     desk.write("Scout.md", &saved);
     desk.read();

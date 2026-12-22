@@ -200,7 +200,7 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
                 serde_yaml_ng::from_str(&format!("value: {n}")).unwrap(),
             );
         }
-        creature.insert("cr_text".into(), new.into());
+        creature.insert("cr_text".into(), "6".into());
         let changes = [("splat_stats", stats), ("splat_creature", creature)];
         let changes = changes.map(|(key, fields)| (key, Some(fields.into())));
         assert_eq!(formats::patch_model(&before, &changes).ok(), after);
@@ -251,11 +251,7 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
                 assert!(text.contains(&row), "{label}");
                 let entry = parse(&text);
                 let (root, value) = match key {
-                    "cr_text" => {
-                        let old = entry.fields["splat_creature"]["cr_text"].as_str();
-                        let new = stat_blocks::with_challenge(old.unwrap_or_default(), "6");
-                        ("splat_creature", new.into())
-                    }
+                    "cr_text" => ("splat_creature", "6".into()),
                     _ => (
                         "splat_stats",
                         serde_yaml_ng::from_str("{value: 17}").unwrap(),

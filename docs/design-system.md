@@ -1366,7 +1366,9 @@ right-aligned numbers. No card surrounds it.
   warns with its line, and the other values still show, also in the run panel. A rejected vital keeps its
   original text. An absent saving throw leaves an empty cell. Unknown rows stay readable.
 - CR gives a missing XP and proficiency bonus. A value that disagrees with them gets a warning, except for
-  lair values.
+  lair values. Splat never reads a number in a link, a comment or code as one of them.
+- A new CR changes the rating, its XP and its bonus in the cell. All other words stay. When a number there can
+  be the DM's own (`XP 25 more at night`), Splat keeps the note and says why. The CR field takes a rating only.
 - New creatures keep identity, CR, speed and ability scores in the table. A creature template omits HP and AC
   until the DM sets them.
 

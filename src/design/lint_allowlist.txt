@@ -40,7 +40,8 @@ src/npc_generator.rs straight-apostrophe 3
 src/processing.rs straight-apostrophe 2
 
 # XP of a stat block, of a group of creatures, and of the foes at 0 HP.
-crates/content/src/content/stat_blocks.rs xp-words 2
+crates/content/src/content/challenge.rs xp-words 1
+crates/content/src/content/stat_blocks.rs xp-words 1
 src/content_ui/src/roster.rs xp-words 2
 src/session_records/src/rewards.rs xp-words 2
 

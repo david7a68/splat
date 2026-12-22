@@ -4,6 +4,7 @@ use super::*;
 use crate::content_workspace::{CopyPlan, CopySource};
 use crate::encounter_run::ad_hoc;
 use crate::file_batch::FileAct;
+use splat::content::challenge::Rating;
 use splat_content_ui::file_act::save_entry;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -186,8 +187,8 @@ impl CreatureDraft {
             stats.push(("initiative", initiative_of(&now.initiative)?));
         }
         let cr = now.cr.trim();
-        if now.cr != was.cr && !cr.is_empty() && content::stat_blocks::challenge_xp(cr).is_none() {
-            return Err("CR must be a challenge rating, such as 2 or 1/4.".into());
+        if now.cr != was.cr && !cr.is_empty() && Rating::new(cr).is_none() {
+            return Err("CR takes only a challenge rating, such as 2 or 1/4.".into());
         }
         Ok(stats)
     }
@@ -221,15 +222,9 @@ impl CreatureDraft {
         }
         if new_cr || new {
             let mut fields = block("splat_creature");
-            let old = fields.get("cr_text").and_then(Value::as_str);
-            let text = match old {
-                _ if cr.is_empty() => None,
-                None => Some(content::stat_blocks::complete_challenge(cr)),
-                Some(old) => Some(content::stat_blocks::with_challenge(old, cr)),
-            };
-            match text {
-                Some(text) => fields.insert("cr_text".into(), text.into()),
-                None => fields.remove("cr_text"),
+            match cr.is_empty() {
+                true => fields.remove("cr_text"),
+                false => fields.insert("cr_text".into(), cr.into()),
             };
             changes.push(("splat_creature", Some(fields.into())));
         }

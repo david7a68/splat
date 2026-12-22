@@ -194,9 +194,7 @@ pub(super) fn stat_facts(
 ) -> Vec<String> {
     let challenge = crate::library::presentation::challenge_text(entry);
     let cr = challenge.and_then(|text| text.split_whitespace().next());
-    let xp = cr
-        .and(challenge)
-        .and_then(content::stat_blocks::challenge_xp);
+    let xp = cr.and(challenge).and_then(content::challenge::xp);
     let ac = changed.map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class);
     let hp = match max_hp(entry, changed) {
         Some(max) => format!("HP {}", starting_hp(max, initial, party)),

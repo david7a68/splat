@@ -28,6 +28,7 @@ pub fn has_data_marker(text: &str) -> bool {
 pub mod adapters;
 pub mod art;
 pub mod builtin;
+pub mod challenge;
 pub mod character;
 pub mod contracts;
 pub mod creature_filter;
