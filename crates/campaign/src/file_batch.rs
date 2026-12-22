@@ -630,7 +630,7 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
-    use std::cell::RefCell;
+    use std::{cell::RefCell, os::unix::fs::PermissionsExt};
 
     type Hook = Box<dyn FnMut(&Path)>;
 
@@ -804,6 +804,21 @@ mod tests {
         let info = format!(".Trash-{uid}/info/night 1.wav.trashinfo");
         let info = fs::read_to_string(dir.path().join(info)).unwrap();
         assert!(info.contains("\nPath=Recordings/night%201.wav\n"));
+        let shared = dir.path().join(".Trash");
+        for (mode, moved) in [(0o777, 0), (0o1777, 1)] {
+            fs::create_dir_all(&shared).unwrap();
+            fs::set_permissions(&shared, fs::Permissions::from_mode(mode)).unwrap();
+            fs::write(&audio, "on a shared drive").unwrap();
+            let seen = Print::of(b"on a shared drive");
+            let top = bin(None, folder.parent());
+            discard(&audio, Seen::Print(&seen), &top).unwrap();
+            let files = names(&shared.join(format!("{uid}/files")));
+            assert_eq!(
+                files.len(),
+                moved,
+                "a Trash of all users has the sticky bit"
+            );
+        }
         let blocked = dir.path().join("blocked");
         fs::write(&blocked, "a file where the data folder would be").unwrap();
         assert!(!bin(Some(&blocked), None).is_trash());

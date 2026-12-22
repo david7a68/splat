@@ -22,11 +22,16 @@ impl Bin {
             root: data.join("Trash"),
             top: None,
         });
-        let own = top.map(|top| Trash {
-            root: top.join(format!(".Trash-{}", user())),
-            top: Some(top),
+        let shared = top.as_deref().and_then(shared);
+        let own = top
+            .as_ref()
+            .map(|top| top.join(format!(".Trash-{}", user())));
+        let on_disk = [shared, own].into_iter().flatten();
+        let on_disk = on_disk.map(|root| Trash {
+            root,
+            top: top.clone(),
         });
-        let mut found = [home, own].into_iter().flatten();
+        let mut found = home.into_iter().chain(on_disk);
         Self(found.find(|trash| trash.takes(folder).unwrap_or(false)))
     }
 
@@ -108,6 +113,22 @@ fn same_disk(one: &Path, other: &Path) -> io::Result<bool> {
 #[cfg(not(unix))]
 fn same_disk(_one: &Path, _other: &Path) -> io::Result<bool> {
     Ok(false)
+}
+
+/// The user’s folder in the Trash that all users of a disk share. Such a Trash is a real folder
+/// with the sticky bit, so that no user can take the files of another.
+#[cfg(unix)]
+fn shared(top: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let trash = top.join(".Trash");
+    let found = fs::symlink_metadata(&trash).ok()?;
+    let safe = found.is_dir() && found.permissions().mode() & 0o1000 != 0;
+    safe.then(|| trash.join(user().to_string()))
+}
+
+#[cfg(not(unix))]
+fn shared(_top: &Path) -> Option<PathBuf> {
+    None
 }
 
 #[cfg(target_os = "linux")]

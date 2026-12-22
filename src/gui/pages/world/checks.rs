@@ -21,6 +21,8 @@ enum Row {
     /// The lines of one note.
     Found(Arc<Vec<Found>>),
     Request(Requested),
+    /// More notes with the link of the request above, from this one.
+    Repairs(Requested, usize),
     /// Some notes, and the words that they share.
     Notes(Option<String>, Vec<usize>),
 }
@@ -38,7 +40,8 @@ fn found(rows: &mut Vec<Row>, findings: &Findings) {
     rows.extend(findings.groups().cloned().map(Row::Found));
 }
 
-fn problems(checks: &Checks) -> Vec<Row> {
+/// `whole`: whether the DM asked for all the notes with a link.
+fn problems(checks: &Checks, whole: impl Fn(&str) -> bool) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut section = |title, help, add: &dyn Fn(&mut Vec<Row>)| {
         let start = rows.len();
@@ -56,7 +59,15 @@ fn problems(checks: &Checks) -> Vec<Row> {
     section(
         "Notes to write",
         "These links have no note. The most requested note comes first.",
-        &|rows| rows.extend(checks.requests().keys().cloned().map(Row::Request)),
+        &|rows| {
+            for (wanted, sources) in checks.requests() {
+                rows.push(Row::Request(wanted.clone()));
+                if whole(&wanted.1) {
+                    let more = (LINKS..sources.len()).step_by(LINKS);
+                    rows.extend(more.map(|from| Row::Repairs(wanted.clone(), from)));
+                }
+            }
+        },
     );
     let notes = |rows: &mut Vec<Row>, notes: &crate::world::checks::Notes| {
         let notes: Vec<_> = notes.iter().copied().collect();
@@ -90,10 +101,10 @@ fn problems(checks: &Checks) -> Vec<Row> {
 }
 
 impl List {
-    fn new(key: Key, checks: &Checks, index: &ContentIndex) -> Self {
+    fn new(key: Key, checks: &Checks, index: &ContentIndex, whole: impl Fn(&str) -> bool) -> Self {
         let mut rows = Vec::new();
         match &key.1 {
-            None => rows = problems(checks),
+            None => rows = problems(checks, whole),
             Some((resolved, query)) => {
                 let all = match resolved {
                     true => &checks.resolved,
@@ -119,6 +130,7 @@ fn row_key(row: &Row, index: &ContentIndex) -> kit::RowKey {
         Row::Head(title, _) => kit::RowKey::of(title),
         Row::Found(lines) => kit::RowKey::of(&index.items[lines[0].page].entry.id),
         Row::Request((_, name)) => kit::RowKey::of(name),
+        Row::Repairs((_, name), from) => kit::RowKey::of(&(name, from)),
         Row::Notes(Some(words), _) => kit::RowKey::of(words),
         Row::Notes(None, on) => kit::RowKey::of(&index.items[on[0]].entry.id),
     }
@@ -147,9 +159,11 @@ pub(super) fn render(
     let place = kit::PlaceKey::new("world-checks", Some(campaign.id)).view(&key.1);
     let list = root.pages.world.checks.take();
     let changed = list.as_ref().is_none_or(|list| list.key != key);
+    let all = &root.pages.world.all_links;
+    let whole = |name: &str| all.contains(&(campaign.id, name.to_owned()));
     let list = list
         .filter(|_| !changed)
-        .unwrap_or_else(|| List::new(key, &checks, index));
+        .unwrap_or_else(|| List::new(key, &checks, index, whole));
     if changed {
         root.pages.lists.rebuilt(&place);
     }
@@ -187,6 +201,10 @@ pub(super) fn render(
                     let all = all.contains(&(campaign.id, wanted.1.clone()));
                     request(campaign.id, &index, at, (wanted, all), cx)
                 }
+                Some(Row::Repairs(wanted, from)) => {
+                    let links = repairs(campaign.id, &index, at, (wanted, *from), cx);
+                    kit::v_flex().children(links)
+                }
                 Some(Row::Notes(words, on)) => {
                     let words = words.clone();
                     let text = theme::colors().text;
@@ -200,7 +218,8 @@ pub(super) fn render(
                 }
                 None => div(),
             };
-            let row = row.max_w(width).pb(theme::XS);
+            let goes_on = matches!(rows.get(at + 1), Some(Row::Repairs(..)));
+            let row = row.max_w(width).when(!goes_on, |row| row.pb(theme::XS));
             div().w_full().pl(theme::S).child(row).into_any_element()
         }),
     );
@@ -380,11 +399,39 @@ fn request(
         )));
     let example = checks.example(first, name);
     let example = example.and_then(|at| index.items[first].lines.get(at));
-    let shown = if all { sources.len() } else { LINKS };
-    let repairs = sources.iter().take(shown).enumerate().map(|(at, &page)| {
+    let repairs = repairs(campaign, index, row, (wanted, 0), cx);
+    let hidden = sources.len().saturating_sub(LINKS);
+    let more = (hidden > 0 && !all).then(|| {
+        let link = (campaign, name.to_owned());
+        let more = kit::Button::quiet(("world-fix-more", row), format!("Show {hidden} more"))
+            .name(format!("Show {hidden} more notes with a link to {name}"))
+            .on_click(kit::clicked(cx, move |root| {
+                root.pages.world.all_links.insert(link.clone());
+                root.pages.world.checks = None;
+            }));
+        kit::button::line([more])
+    });
+    kit::v_flex()
+        .child(head)
+        .children(example.map(|line| kit::secondary_text(line.words())))
+        .children(repairs)
+        .children(more)
+}
+
+/// The next notes with a missing link, each with its repair.
+fn repairs(
+    campaign: Uuid,
+    index: &ContentIndex,
+    row: usize,
+    (wanted, from): (&Requested, usize),
+    cx: &mut Context<SplatRoot>,
+) -> Vec<kit::Link> {
+    let sources = index.world_checks.requests().get(wanted);
+    let sources = sources.into_iter().flatten().skip(from).take(LINKS);
+    let links = sources.enumerate().map(|(at, &page)| {
         let source = crate::lookup::NoteFile::of(&index.items[page].entry);
         let path = source.path().to_owned();
-        let name = name.to_owned();
+        let name = wanted.1.clone();
         let link = super::LinkRequest {
             campaign,
             source,
@@ -400,22 +447,7 @@ fn request(
             repair_link(root, campaign, index, &link, cx);
         }))
     });
-    let repairs: Vec<_> = repairs.collect();
-    let hidden = sources.len().saturating_sub(shown);
-    let more = (hidden > 0).then(|| {
-        let link = (campaign, name.to_owned());
-        let more = kit::Button::quiet(("world-fix-more", row), format!("Show {hidden} more"))
-            .name(format!("Show {hidden} more notes with a link to {name}"))
-            .on_click(kit::clicked(cx, move |root| {
-                root.pages.world.all_links.insert(link.clone());
-            }));
-        kit::button::line([more])
-    });
-    kit::v_flex()
-        .child(head)
-        .children(example.map(|line| kit::secondary_text(line.words())))
-        .children(repairs)
-        .children(more)
+    links.collect()
 }
 
 /// Opens the note with the broken link, and asks its editor to change that link.
