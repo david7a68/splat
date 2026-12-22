@@ -933,17 +933,17 @@ impl Splat {
     }
 
     fn toggle_lookup(&mut self) {
-        self.to_lookup(lookup::Lookup::toggle);
+        self.in_lookup(lookup::Lookup::toggle);
     }
 
     /// One panel beside the page at a time.
-    fn to_lookup<T>(&mut self, show: impl FnOnce(&mut lookup::Lookup) -> T) {
+    fn in_lookup<T>(&mut self, show: impl FnOnce(&mut lookup::Lookup) -> T) {
         self.notes_give_way();
         show(&mut self.lookup);
     }
 
     pub(crate) fn open_in_lookup(&mut self, id: Uuid) {
-        self.to_lookup(|lookup| lookup.open_id(id));
+        self.in_lookup(|lookup| lookup.open_id(id));
     }
 
     /// The path comes before the id: two packages can hold one id.
@@ -951,7 +951,7 @@ impl Splat {
         let wait = || format!("Wait for Lookup to load before opening {}.", file.path);
         let index = self.lookup.index().ok_or_else(wait);
         match index.and_then(|index| index.at_entry_file(file)) {
-            Ok(at) => self.to_lookup(|lookup| lookup.open_position(at)),
+            Ok(at) => self.in_lookup(|lookup| lookup.open_position(at)),
             Err(reason) => self.library.report_error(reason),
         }
     }
@@ -1207,10 +1207,10 @@ impl Splat {
     fn route_links(&mut self, ctx: &StateContext) {
         if let Some(target) = markdown_view::take_note_link(ctx) {
             let from = ctx.take(requests::CLICKED_READER_DOCUMENT).flatten();
-            self.to_lookup(|lookup| lookup.open_note_link(&target, from.as_ref(), ctx));
+            self.in_lookup(|lookup| lookup.open_note_link(&target, from.as_ref(), ctx));
         }
         if let Some(to) = markdown_view::take_destination(ctx) {
-            self.to_lookup(|lookup| lookup.open_destination(&to));
+            self.in_lookup(|lookup| lookup.open_destination(&to));
             ctx.request_repaint();
         }
         let active = self.campaigns.active_campaign();
@@ -1234,7 +1234,7 @@ impl Splat {
             self.lookup.refresh();
         }
         if let Some(words) = markdown_view::take_lookup_link(ctx) {
-            self.to_lookup(|lookup| lookup.open_words(&words));
+            self.in_lookup(|lookup| lookup.open_words(&words));
         }
         match self.library.take_peek() {
             Some(library::Peek::Link(id)) => self.open_in_lookup(id),
@@ -1242,7 +1242,7 @@ impl Splat {
             None => {}
         }
         if let Some(id) = self.encounters.peek.take() {
-            self.to_lookup(|lookup| lookup.open_creature_result(id));
+            self.in_lookup(|lookup| lookup.open_creature_result(id));
         }
         if let Some(repair) = ctx.take(requests::OPEN_LIBRARY_REPAIR) {
             let requests::LibraryRepair { path, link } = repair;
@@ -1304,7 +1304,7 @@ impl Splat {
             && let Some(index) = self.lookup.index()
             && let Ok(position) = index.at_entry_file(&file)
         {
-            self.to_lookup(|lookup| lookup.open_position(position));
+            self.in_lookup(|lookup| lookup.open_position(position));
         }
         if sign_in {
             self.open_sign_in();
@@ -1463,7 +1463,7 @@ impl Splat {
             self.open_in_lookup(id);
         }
         if let Some(to) = to {
-            self.to_lookup(|lookup| lookup.open_destination(&to));
+            self.in_lookup(|lookup| lookup.open_destination(&to));
         }
     }
 

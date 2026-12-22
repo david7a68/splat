@@ -353,7 +353,7 @@ impl Splat {
     }
 
     fn forms(&self) -> Vec<RailLine> {
-        let sessions = self.sessions.campaign_forms().into_iter();
+        let sessions = self.sessions.campaign_forms();
         let mut forms: Vec<_> = sessions
             .map(|form| match form {
                 CampaignForm::Session(_) => RailLine::draft("Session draft", self.session_forms()),
@@ -575,7 +575,7 @@ impl Splat {
             let status = warning(word, c.sync.conflict);
             lines.push(RailLine::fault(status, sync_conflict(owner)));
         }
-        let files = self.sessions.attention_files().into_iter();
+        let files = self.sessions.attention_files();
         lines.extend(files.map(|(owner, status, word, _)| {
             RailLine::fault(Status { word, ..status }, session(owner))
         }));
@@ -740,7 +740,7 @@ impl Splat {
             rows.push((line.to_owned(), waiting()));
         }
         for name in party.sheet_actions() {
-            rows.push((unconfirmed_action(&name.to_string()), waiting()));
+            rows.push((unconfirmed_action(name), waiting()));
         }
         for sheet in party.pending_sheets() {
             let line = format!("{} · {}.", sheet.name, sheet.values.join(" · "));

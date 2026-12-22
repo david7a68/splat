@@ -16,11 +16,13 @@ pub(super) enum DraftId {
 }
 
 type Live = Rc<dyn Fn(&Splat, &States) -> bool>;
+type Restore = Box<dyn Fn(&mut Splat, &mut States) -> bool>;
+type Discard = Box<dyn Fn(&mut SplatRoot) -> Option<DiscardedDraft>>;
 
 /// What a discard leaves: whether its place is still free, and the way to put it back.
 pub(super) struct DiscardedDraft {
     live: Live,
-    undo: Box<dyn Fn(&mut Splat, &mut States) -> bool>,
+    undo: Restore,
 }
 
 impl DiscardedDraft {
@@ -42,7 +44,7 @@ struct Review {
     label: String,
     reason: String,
     words: SharedString,
-    discard: Box<dyn Fn(&mut SplatRoot) -> Option<DiscardedDraft>>,
+    discard: Discard,
 }
 
 #[derive(Default)]

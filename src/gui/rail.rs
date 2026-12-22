@@ -367,7 +367,7 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .pl(XS)
         .role(Role::Label)
         .aria_label(state.word)
-        .aria_description(hint.clone())
+        .aria_description(hint)
         .with_tooltip(hint)
         .min_h(Type::Small.line_px() * 2.0)
         .child(kit::status(&Status::of(&shown)))
