@@ -708,8 +708,7 @@ fn creation(
     .map(|(id, word, kind)| {
         let full = format!("{word} “{name}”");
         Button::quiet(id, word)
-            .name(full.clone())
-            .hint(full)
+            .name(full)
             .density(Density::Read)
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 let app = &mut root.app;

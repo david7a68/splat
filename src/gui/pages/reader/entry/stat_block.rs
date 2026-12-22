@@ -295,6 +295,7 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
             numbers: plain::spell_numbers(out.ctx.as_ref(), spell),
         };
         let (open, link) = (out.view.on_open.clone(), out.entry_link(spell.open));
+        let mut stops = 0;
         row = row.child(action_tile::spell_for(
             parts::child(&id, format!("spell-{at}")),
             view,
@@ -306,7 +307,8 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
             },
             effects,
             |tile, name| {
-                let keys = out.keyboard(&format!("{id}-spell-{at}"));
+                let keys = out.keyboard(&format!("{id}-spell-{at}-{stops}"));
+                stops += 1;
                 tile.tracked(keys.focus.clone(), |tile| keys.on(tile, name))
             },
         ));

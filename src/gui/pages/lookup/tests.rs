@@ -1168,24 +1168,7 @@ fn nothing_found_offers_new_entries() {
             "{action:?} ends at the text edge {edge:?}"
         );
     }
-    for (action, word) in [(npc, "New NPC"), (place, "New location")] {
-        let whole = format!("{word} “{name}”");
-        let tipped = |shell: &mut Shell| shell.text_bounds(|words| words == whole);
-        assert!(tipped(&mut shell).is_none(), "no hover yet on {word}");
-        shell.update(|_, window, cx| {
-            window.dispatch_event(pointer::hover(action.center()), cx);
-        });
-        shell.wait(std::time::Duration::from_secs(1));
-        let tip = tipped(&mut shell).expect("the hover shows the whole words");
-        assert!(
-            tip.top() >= npc.bottom().max(place.bottom())
-                || tip.bottom() <= npc.top().min(place.top()),
-            "{word} hint {tip:?} must clear both actions {npc:?} {place:?}"
-        );
-        if action == npc {
-            shell.capture("lookup-new__02-long-name__960x1080");
-        }
-    }
+    shell.capture("lookup-new__02-long-name__960x1080");
     shell.click(&format!("New NPC “{name}”"));
     shell.settle();
     let campaign = shell.campaign();
