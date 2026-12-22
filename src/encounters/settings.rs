@@ -548,7 +548,7 @@ impl Encounters {
         let draft = std::mem::take(&mut self.settings.rules);
         self.settings.edited(RULES);
         let words = "Discarded the run settings draft.";
-        let undo = "Undo discard Run settings";
+        let undo = "Undo discard of Run settings";
         self.settings.acts.done(RULES, words, undo, move |world| {
             world.settings.rules = draft.clone();
             Ok(())
@@ -804,7 +804,7 @@ impl Encounters {
         };
         self.settings.edited(label);
         let words = design::outcome::discarded_draft(label);
-        let undo = format!("Undo discard {}", label.to_lowercase());
+        let undo = format!("Undo discard of {}", label.to_lowercase());
         self.settings
             .acts
             .done(label, words.as_str(), undo, move |world| {

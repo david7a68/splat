@@ -437,14 +437,12 @@ impl Encounters {
         if let Some(reason) = self.start_blocked() {
             return Err(reason.into());
         }
-        let was = (self.draft.take(), self.group.take());
-        self.creature = None;
-        self.draft = Some(Encounter::open(&active.path, path)?);
+        let draft = Encounter::open(&active.path, path)?;
+        let was = (self.draft.replace(draft), self.group.take());
         let started = self.open_run(active);
+        (self.draft, self.group) = was;
         if started.is_ok() {
-            self.draft = None;
-        } else {
-            (self.draft, self.group) = was;
+            self.show(None, None);
         }
         started
     }

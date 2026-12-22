@@ -297,8 +297,10 @@ impl Encounters {
         if !keep {
             if self.group.is_some() {
                 self.discard_group();
-            } else {
+            } else if self.draft.as_ref().is_some_and(|draft| draft.id == id) {
                 self.discard_draft();
+            } else if let Err(error) = self.take_disk_group(id) {
+                self.fail(error);
             }
             return;
         }
@@ -314,13 +316,53 @@ impl Encounters {
         }
     }
 
+    /// Read one group of the open encounter again. The other edits stay.
+    fn take_disk_group(&mut self, id: Uuid) -> Result<(), String> {
+        let (Some(draft), Some(active)) = (&mut self.draft, &self.active) else {
+            return Ok(());
+        };
+        let Some(at) = draft.groups.iter().position(|group| group.id == id) else {
+            return Ok(());
+        };
+        let gone = draft.groups[at].disk.file_gone();
+        let again = if gone {
+            None
+        } else {
+            let path = &draft.groups[at].path;
+            Some(Doc::open_group(&active.path, path, self.snapshot.as_ref())?)
+        };
+        let read = again.clone();
+        let group = draft.groups.splice(at..=at, again).next();
+        let Some(group) = group else { return Ok(()) };
+        draft.add_to.take_if(|to| gone && *to == id);
+        let (words, undo) = discarded(&group.name, gone);
+        self.row_acts
+            .done(format!("group:{id}"), words, undo, move |world| {
+                let groups = &mut world.draft.as_mut().ok_or(edit::CHANGED)?.groups;
+                let now = groups.iter().position(|group| group.id == id);
+                let unchanged = match (now, &read) {
+                    (Some(now), Some(read)) => {
+                        !groups[now].dirty() && groups[now].source == read.source
+                    }
+                    (now, read) => now.is_none() && read.is_none(),
+                };
+                if !unchanged {
+                    return Err(edit::CHANGED.into());
+                }
+                let at = at.min(groups.len());
+                groups.splice(at..at + usize::from(now.is_some()), [group.clone()]);
+                Ok(())
+            });
+        Ok(())
+    }
+
     pub fn discard_draft(&mut self) {
         let Some(draft) = self.draft.take() else {
             return;
         };
         let session = self.from_session.take();
         let plan = std::mem::take(&mut self.plan_on_save);
-        self.creature = None;
+        self.close_creature();
         self.save_failed = None;
         let gone = draft.disk.file_gone();
         if draft.baseline.is_some() && !gone {
@@ -384,5 +426,5 @@ pub(super) fn discarded(name: &str, gone: bool) -> (String, String) {
         );
     }
     let words = design::outcome::discarded_draft(name);
-    (words.as_str().to_owned(), format!("Undo discard {name}"))
+    (words.as_str().to_owned(), format!("Undo discard of {name}"))
 }

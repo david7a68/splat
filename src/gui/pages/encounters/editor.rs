@@ -630,7 +630,7 @@ fn roster(
         _ => column
             .child(groups)
             .child(loot.pt(L))
-            .child(section_title("Read-aloud and notes").mt(S))
+            .child(section_title("Read-aloud and notes"))
             .child(notes.rows(3))
             .child(options),
     };

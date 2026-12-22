@@ -109,8 +109,8 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
 
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
     let (page, state) = (&root.app.encounters, &mut root.pages.encounters);
-    let open = page.draft.as_ref().map(|draft| draft.key);
-    let open = open.or_else(|| page.group.as_ref().map(|group| group.key));
+    let open = page.draft.as_ref().map(|draft| draft.id);
+    let open = open.or_else(|| page.group.as_ref().map(|group| group.id));
     if state.editor != open {
         let list = std::mem::take(&mut state.list);
         let room = Rc::clone(&state.room);

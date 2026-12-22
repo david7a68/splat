@@ -615,7 +615,7 @@ fn items(
             .children(filter),
     );
     let blocked = wrong.as_ref().map(|_| "Correct the count first.");
-    if browse || quantity > 1 || wrong.is_some() {
+    if browse || quantity > 1 || wrong.is_some() || !typed.trim().is_empty() {
         let target = list.clone();
         let most = i64::from(MAX_QTY);
         let review = move |root: &mut SplatRoot, number: &Result<i64, String>| {

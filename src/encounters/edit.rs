@@ -24,7 +24,7 @@ pub enum RowMove {
     Onto(String),
 }
 
-const CHANGED: &str = "This changed since. Nothing was undone.";
+pub(super) const CHANGED: &str = "This changed since. Nothing was undone.";
 
 type Typed = BTreeMap<String, String>;
 
@@ -150,6 +150,9 @@ impl Encounters {
             Some(words) => typed.insert(name, words),
             None => typed.remove(&name),
         };
+        if let Some(Table::Group(id)) = self.table_of(key) {
+            self.settle_group(id);
+        }
     }
 
     pub fn set_count(&mut self, key: &str, count: &Result<i64, String>) {
@@ -262,6 +265,9 @@ impl Encounters {
             format!("Undo remove {name}"),
             move |world| {
                 let (rows, typed) = world.rows_mut(table).ok_or(CHANGED)?;
+                if index(rows, &row.key).is_some() {
+                    return Err(CHANGED.into());
+                }
                 place.restore(rows, row.clone());
                 typed.extend(half.clone());
                 world.keep_sides();

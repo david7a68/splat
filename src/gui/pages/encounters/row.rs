@@ -116,7 +116,7 @@ pub(super) fn row(
         let (icon, color) = tone.parts_in(c.result);
         detail = detail
             .child(small_icon(icon, color).mr(XS))
-            .child(div().text_color(color).child(gone.words.clone()));
+            .child(kit::text(Type::Small, color, gone.words.clone()));
     }
     if needs_cr {
         let link = kit::Link::new(id("set-cr"), "Set CR")

@@ -338,7 +338,12 @@ impl Encounters {
         }
         self.active = Some(active);
         match read {
-            Some((Ok(snapshot), basis)) => self.install(snapshot, basis),
+            Some((Ok(snapshot), basis)) => {
+                self.install(snapshot, basis);
+                if let Some(active) = self.active.clone().filter(|_| !first) {
+                    self.read_run_list(&active, None);
+                }
+            }
             Some((Err(error), basis)) => {
                 self.basis = Some(basis);
                 self.fail(error);
