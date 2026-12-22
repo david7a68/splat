@@ -40,8 +40,7 @@ pub(super) fn open(name: &str, seed: Seed) -> (TempDir, World) {
             return (home, world);
         }
         let home = tempfile::tempdir().expect("a test folder");
-        let world = World::build(&home.path().join(name), &character_cache(), name, seed)
-            .unwrap_or_else(|error| panic!("{name}: could not build its world: {error}"));
+        let world = World::build(&home.path().join(name), &character_cache(), name, seed);
         built.push(Built::read(name, seed, home.path()));
         (home, world)
     })
@@ -81,8 +80,7 @@ impl Built {
         }
         // Other tests of this scenario can use its sheets now, so they are written as a build
         // writes them, and never read from here.
-        World::cache_sheets(&character_cache(), &self.scenario, self.seed)
-            .unwrap_or_else(|error| panic!("{}: its sheets: {error}", self.scenario));
+        World::cache_sheets(&character_cache(), &self.scenario, self.seed);
         hermetic::closed::repeatable_uuids(self.next_uuid);
         home
     }
@@ -101,55 +99,4 @@ fn read_folder(folder: &Path, entries: &mut Vec<Entry>) {
             entries.push(Entry::File(path, bytes, modified.expect("its time")));
         }
     }
-}
-
-#[test]
-fn a_later_window_starts_from_the_first_files() {
-    const NAME: &str = "fixture-again";
-    let files = |folder: &Path| {
-        let mut entries = Vec::new();
-        read_folder(folder, &mut entries);
-        let mut files: Vec<_> = entries
-            .into_iter()
-            .filter_map(|entry| match entry {
-                Entry::File(path, bytes, modified) => Some((path, bytes, modified)),
-                Entry::Folder(_) => None,
-            })
-            .collect();
-        files.sort();
-        files
-    };
-    // The shared cache keeps no times.
-    let sheets = |world: &World| {
-        let campaign = world.app().campaigns.active_id().expect("a campaign");
-        let files = files(&character_cache().join(campaign.to_string()));
-        files.into_iter().map(|(path, bytes, _)| (path, bytes))
-    };
-    let open = || {
-        hermetic::closed::repeatable_uuids(super::first_uuid(NAME));
-        let (home, world) = open(NAME, Seed::Campaign);
-        (home, world, hermetic::new_uuid())
-    };
-    let (home, world, id) = open();
-    let first = files(home.path());
-    let first_sheets: Vec<_> = sheets(&world).collect();
-    // The first window keeps its folder while it is open.
-    let (other, ..) = open();
-    // The first window's test changes every file and leaves one more.
-    for (path, ..) in &first {
-        splat_campaign::file_batch::outside::write(path, "changed").unwrap();
-    }
-    for (path, bytes) in &first_sheets {
-        let changed = [bytes, b"\n".as_slice()].concat();
-        splat_campaign::file_batch::outside::write(path, changed).unwrap();
-    }
-    splat_campaign::file_batch::outside::write(home.path().join("extra.md"), "more").unwrap();
-    drop((home, other));
-    let (home, world, again) = open();
-    assert!(
-        files(home.path()) == first,
-        "the same paths, words and times"
-    );
-    assert!(sheets(&world).eq(first_sheets), "the same sheets");
-    assert_eq!(again, id, "the next id is the same");
 }

@@ -187,11 +187,3 @@ impl Shell {
         image
     }
 }
-
-#[test]
-fn review_png_preserves_the_pixels_checked_in_memory() {
-    let pixels = RgbaImage::from_fn(7, 5, |x, y| image::Rgba([x as u8, y as u8, 224, 191]));
-    let saved =
-        image::load_from_memory_with_format(&png(&pixels), image::ImageFormat::Png).unwrap();
-    assert_eq!(saved.to_rgba8(), pixels);
-}

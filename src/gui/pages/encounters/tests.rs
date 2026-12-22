@@ -5510,8 +5510,7 @@ fn use_it_offers_a_creature_from_an_unused_package() {
         &crate::gui::harness::character_cache(),
         "use-it",
         Seed::Campaign,
-    )
-    .unwrap();
+    );
     let relative = "Creatures/Gloam Stalker.md";
     let text = splat_content::content::formats::fixture(
         relative,
