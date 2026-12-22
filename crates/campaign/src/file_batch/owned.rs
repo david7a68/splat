@@ -1,5 +1,5 @@
-//! The files with no words of a person, which Splat writes without a check.
-use crate::changes::Side;
+//! The files with no words of a person, which Splat writes without a check. No list reads them, so a
+//! write here makes no list read its folder again.
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -40,7 +40,7 @@ pub fn write(file: Owned<'_>, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(parent)?;
     let temp = super::staged(&path, bytes)?;
     temp.persist(&path).map_err(|e| e.error)?;
-    super::counted(&path, Side::Unknown, Side::Bytes(bytes));
+    super::completed(&path);
     let _ = super::sync_folder(parent);
     Ok(())
 }
@@ -55,7 +55,7 @@ pub fn remove(file: Owned<'_>) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
         Ok(()) => {
-            super::counted(&path, Side::Unknown, Side::Absent);
+            super::completed(&path);
             Ok(())
         }
     }

@@ -179,6 +179,7 @@ impl Drop for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_batch::owned::{self, Owned};
 
     fn write(path: &Path, before: Option<&[u8]>, after: &[u8]) {
         changed(&Change {
@@ -233,6 +234,15 @@ mod tests {
         assert!(
             !seen.holds(),
             "a write over bytes the holder did not write is news"
+        );
+        let seen = Seen::begin([(campaign.as_path(), ANY)]);
+        let (campaign, sheet) = (campaign.as_path(), uuid::Uuid::nil());
+        let record = Owned::PathRecord { campaign, sheet };
+        owned::write(record, b"Ash.md").unwrap();
+        owned::remove(record).unwrap();
+        assert!(
+            seen.holds(),
+            "no list reads the files that only Splat reads"
         );
         let seen = Seen::begin([(runs.as_path(), ANY)]);
         let _copy = Live::hold(runs.join("copy.json"), None);

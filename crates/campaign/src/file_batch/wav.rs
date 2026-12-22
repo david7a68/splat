@@ -1,5 +1,4 @@
 //! The lengths in the header of a recording that ended in a crash.
-use crate::changes::Side;
 use splat_content::file_fault::{on_read, on_write, shown};
 use std::{
     fs,
@@ -55,6 +54,6 @@ pub fn repair_lengths<T>(
             .map_err(&saving)?;
     }
     file.sync_all().map_err(&saving)?;
-    super::counted(path, Side::Unknown, Side::Unknown);
+    super::completed(path);
     Ok(value)
 }
