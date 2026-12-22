@@ -48,20 +48,18 @@ type Levels<'a> = BTreeMap<Option<u64>, Level<'a>>;
 struct Sheet<'a> {
     root: &'a SplatRoot,
     record: &'a EntitySnapshot,
-    place: &'a str,
     search: String,
     filter: Option<SpellFilter>,
     run: bool,
 }
 
 impl<'a> Sheet<'a> {
-    fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &'a str, run: bool) -> Self {
+    fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &str, run: bool) -> Self {
         let (words, filter) = query(searched(root, place).unwrap_or_default());
         let search = words.to_lowercase();
         Self {
             root,
             record,
-            place,
             search,
             filter,
             run,
@@ -140,13 +138,11 @@ impl<'a> Sheet<'a> {
         let pact = key
             .starts_with("pact_slots_")
             .then(|| kit::secondary_text("Pact"));
-        let none = left == Some(0) && pool.max > 0;
         let row = kit::h_flex()
             .gap(XS)
             .id(id(self.key(key)))
             .children(pact)
-            .child(marks)
-            .children(none.then(|| kit::secondary_text("No slots left")));
+            .child(marks);
         let row = kit::named_target(row, gpui::Role::Label, label.clone());
         row.with_tooltip(label).into_any_element()
     }
@@ -187,34 +183,19 @@ impl<'a> Sheet<'a> {
         entries.map(key).collect()
     }
 
-    fn actions(
-        &self,
-        attacks: Vec<Attack>,
-        spells: usize,
-        cx: &Context<SplatRoot>,
-    ) -> Option<gpui::Div> {
-        let count = spells + attacks.iter().filter(|a| a.chip.can_preview()).count();
+    fn actions(&self, attacks: Vec<Attack>, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         let entries = self.entries(1);
         let filtered = self.filtered();
-        if filtered && count == 0 && attacks.is_empty() && entries.is_empty() {
+        if filtered && attacks.is_empty() && entries.is_empty() {
             return None;
         }
         let key = self.key("actions");
         let open = self.open(&key);
-        let under = format!("{spells} under Spellcasting");
-        let mut header = title("Actions")
-            .child(count_label("Attacks", count))
-            .children((spells > 0).then(|| kit::secondary_text(under)));
-        if filtered {
-            header = header.child(count_label("Action descriptions", entries.len()));
-        } else if !entries.is_empty() {
+        let count = kit::text::group_label("Attacks", attacks.len());
+        let mut header = title("Actions").child(count);
+        if !filtered && !entries.is_empty() {
             let words = format!("Action descriptions {}", entries.len());
-            let shown =
-                crate::design::count(entries.len(), "character action", "character actions");
-            let fold = FoldHeading::new(id(key.clone()), words, open)
-                .on_toggle(toggle(key, cx))
-                .child(kit::text(Type::Small, colors().accent, shown));
-            header = header.child(fold);
+            header = header.child(self.fold_link(key, &words, cx));
         }
         let tiles = attacks.into_iter().map(|attack| {
             kit::flex_row()
@@ -271,23 +252,8 @@ impl<'a> Sheet<'a> {
         if levels.is_empty() && (self.filtered() || !casts) {
             return None;
         }
-        let key = self.key("bonuses");
-        let open = self.open(&key) && !self.filtered();
-        let mut header = title("Spellcasting");
-        if !self.filtered() {
-            let bonus = match array(&casting["spellAttacks"]) {
-                [one] => one["value"].as_i64(),
-                _ => None,
-            };
-            let words = bonus.map(|bonus| format!("Spell attack {}", crate::design::signed(bonus)));
-            let words = words.unwrap_or_else(|| "Casting details".to_owned());
-            let fold = FoldHeading::new(id(key.clone()), "Casting details", open)
-                .on_toggle(toggle(key, cx))
-                .child(kit::text(Type::Small, colors().accent, words));
-            let closed = !self.run && searched(self.root, self.place).is_none();
-            let filters = closed.then(|| spell_filters(self.root, self.place, cx));
-            header = header.child(fold).children(filters);
-        }
+        let numbers = (!self.filtered()).then(|| kit::secondary_text(casting_facts(self.record)));
+        let header = title("Spellcasting").children(numbers);
         let mut list = kit::v_flex().gap(L);
         let mut reader = None;
         let selected = self
@@ -322,11 +288,7 @@ impl<'a> Sheet<'a> {
             let group = kit::v_flex().gap(XS).child(marker).child(tiles);
             list = list.child(group);
         }
-        let column = kit::v_flex()
-            .gap(XS)
-            .child(header)
-            .children(open.then(|| casting_facts(self.record)))
-            .child(list);
+        let column = kit::v_flex().gap(XS).child(header).child(list);
         Some((kit::target(column, "Party spellcasting"), reader))
     }
 
@@ -380,10 +342,6 @@ impl<'a> Sheet<'a> {
         let name = &spell.entry.name;
         let owner = self.record.definition.splat_id;
         let part = |part: &str| id(format!("{}-{part}", spell.key));
-        let level = match spell.entry.level {
-            Some(0) => "Cantrip".to_owned(),
-            level => level_name(level),
-        };
         let lookup = self.root.app.lookup.index().and_then(|index| {
             let to = index.bold_name(name);
             let at = to.object().and_then(|id| index.position(id))?;
@@ -410,7 +368,7 @@ impl<'a> Sheet<'a> {
             .child(text.max_w(READER_MEASURE))
             .child(kit::markdown::select::end());
         let reveal = self.run && self.root.pages.party.reveals(&spell.key);
-        let title = action_tile::spell_heading(name.clone(), level)
+        let title = action_tile::spell_heading(name.clone(), level_name(spell.entry.level))
             .relative()
             .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
             .children(lookup)
@@ -427,67 +385,33 @@ impl<'a> Sheet<'a> {
         link.on_click(move |_, window, cx| show(&!open, window, cx))
     }
 
-    fn traits(&self, room: Pixels, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
+    fn traits(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         let entries = self.entries(4);
         if entries.is_empty() {
             return None;
         }
-        let summary = room >= READER_MEASURE && entries.len() <= 8;
-        let mut column = kit::v_flex().child(title("Traits"));
         let mut links = kit::wrapping_row().gap_x(M);
         let mut texts = Vec::new();
         for (key, entry) in entries {
             let words = entry.body.words();
-            let open = self.open(&key);
-            let link = self.fold_link(key, &entry.name, cx).hint(words.to_owned());
-            if summary {
-                let start = Type::ProseCompact;
-                let start = kit::text::one_line(start, colors().text, words.to_owned());
-                let line = kit::h_flex()
-                    .gap(S)
-                    .child(link)
-                    .child(start.flex_1().min_w_0());
-                let text = open.then(|| prose(Some(&entry.meta), words));
-                column = column.child(line).children(text);
-            } else {
-                let label = format!("{} · {}", entry.name, entry.meta);
-                links = links.child(link);
-                texts.extend(open.then(|| prose(Some(&label), words)));
-            }
+            let label = format!("{} · {}", entry.name, entry.meta);
+            texts.extend(self.open(&key).then(|| prose(Some(&label), words)));
+            links = links.child(self.fold_link(key, &entry.name, cx).hint(words.to_owned()));
         }
-        Some(column.children((!summary).then_some(links)).children(texts))
+        let column = kit::v_flex().child(title("Traits"));
+        Some(column.child(links).children(texts))
     }
 
-    fn equipped(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
-        if self.filtered() {
-            return None;
-        }
+    fn equipped(&self) -> Option<gpui::Div> {
         let attacks = self.record.character.attacks.iter();
         let weapons: HashSet<_> = attacks
             .filter_map(|attack| attack["name"].as_str())
             .collect();
-        let items = self.record.inventory.iter();
-        let items = items.filter(|item| item.equipped && !weapons.contains(item.name.as_str()));
-        let mut links = Vec::new();
-        let mut texts = Vec::new();
-        for item in items {
-            let key = self.key(&format!("equipped-{}", item.id));
-            if self.open(&key) {
-                let printed = item.definition["description"].as_str();
-                let printed = printed.or_else(|| item.definition["snippet"].as_str());
-                let words = printed.map(splat::character::description_text);
-                let words = words.unwrap_or_else(|| "No description supplied.".to_owned());
-                texts.push(prose(Some(&item.name), &words));
-            }
-            let link = self.fold_link(key, &item.name, cx);
-            links.push(link.name(format!("Equipped {}", item.name)));
-        }
-        (!links.is_empty()).then(|| {
-            let line = kit::wrapping_row()
-                .gap_x(M)
-                .child(kit::secondary_text("Equipped"));
-            kit::v_flex().child(line.children(links)).children(texts)
-        })
+        let items = self.record.inventory.iter().filter(|item| item.equipped);
+        let items = items.map(|item| item.name.as_str());
+        let items: Vec<_> = items.filter(|name| !weapons.contains(name)).collect();
+        let shown = !self.filtered() && !items.is_empty();
+        shown.then(|| kit::fact::fact_line("Equipped", items))
     }
 }
 
@@ -504,8 +428,8 @@ fn compact_facts(
         "Save DC",
         "Concentration",
     ];
-    let preparation = entry.preparation_words();
-    let mut facts: Vec<String> = preparation.into_iter().map(str::to_owned).collect();
+    let mut facts = vec![entry.meta.clone()];
+    facts.retain(|words| !words.is_empty());
     for key in shown {
         let Some((_, value)) = display.facts.iter().find(|(label, _)| label == key) else {
             continue;
@@ -530,14 +454,6 @@ fn compact_facts(
 fn title(name: &'static str) -> gpui::Div {
     let row = kit::wrapping_row().gap_x(S).min_h(MIN_TARGET);
     row.child(kit::text::stat_heading(name))
-}
-
-fn count_label(title: &'static str, count: usize) -> gpui::Div {
-    if count == 0 {
-        kit::text::group_label(format!("{title} 0"), 0)
-    } else {
-        kit::text::group_label(title, count)
-    }
 }
 
 fn level_name(level: Option<u64>) -> String {
@@ -571,12 +487,10 @@ pub(super) fn body(
     let sheet = Sheet::new(root, record, &place, false);
     let spells = entries(root, record, SPELLS_PAGE);
     let (attacks, levels) = sheet.groups(&spells);
-    let rolls = levels.values().flat_map(|level| &level.spells);
-    let rolls = rolls.filter(|spell| spell.attack.as_ref().is_some_and(|a| a.chip.can_preview()));
-    let actions = sheet.actions(attacks, rolls.count(), cx);
+    let actions = sheet.actions(attacks, cx);
     let (casting, reader) = sheet.casting(levels, cx).unzip();
-    let traits = sheet.traits(room, cx);
-    let equipped = sheet.equipped(cx);
+    let traits = sheet.traits(cx);
+    let equipped = sheet.equipped();
     let content = kit::v_flex().gap(S);
     let content = if room >= LIST_MEASURE && casting.is_some() && actions.is_some() {
         let left = kit::v_flex().flex_1().min_w_0().gap(S);

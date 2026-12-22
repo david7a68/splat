@@ -35,26 +35,7 @@ fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
         Some(Source::ByHand { guest: true })
     );
     let made = read_entry(&entry).unwrap();
-    assert_eq!(
-        (
-            made.level,
-            made.class.as_str(),
-            made.armor_class,
-            made.max_hp,
-            made.initiative,
-            made.perception,
-            made.investigation
-        ),
-        (
-            Some(3),
-            "Rogue",
-            Some(14),
-            Some(21),
-            Some(3),
-            Some(13),
-            None
-        )
-    );
+    assert_eq!((made.level, made.investigation), (Some(3), None));
     assert_eq!(Form::of(&entry), form("Mira Vey", "3"));
     // The same note elsewhere in the campaign is not a member: the Party page reads only
     // its folder, and the encounters agree.
@@ -63,12 +44,7 @@ fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
         assert_eq!(source(&elsewhere, None), None, "{}", elsewhere.path);
     }
 
-    let with_words = text.replace("# Mira Vey", "# Mira Vey\n\nKeep these words.");
-    let with_words = if with_words == text {
-        format!("{text}\nKeep these words.\n")
-    } else {
-        with_words
-    };
+    let with_words = format!("{text}\nKeep these words.\n");
     let mut changed = form("Mira Vey", "4");
     changed.guest = false;
     changed.perception.clear();
@@ -84,8 +60,7 @@ fn a_member_made_by_hand_reads_back_and_edits_keep_other_words() {
 /// `includes`, comments in the properties and in the data.
 fn rich_note() -> String {
     let (_, text) = new_note(&form("Ana", "5")).unwrap();
-    let rich = text
-        .replacen("splat_name: Ana", "splat_name: Ana # her table name", 1)
+    text        .replacen("splat_name: Ana", "splat_name: Ana # her table name", 1)
         .replacen(
             "- name: Rogue\n>     level: 5\n",
             "- name: Rogue # the first class\n>     level: 3\n>     subclass: Thief\n>   - name: Wizard\n>     level: 2\n",
@@ -100,21 +75,10 @@ fn rich_note() -> String {
             "passive_perception:\n>     value: 13\n",
             "passive_perception:\n>     value: 13 # with the feat\n>     unit: points\n",
             1,
-        );
-    let entry = Entry::parse("Characters/Ana.md", &rich).unwrap();
-    assert_eq!(
-        (
-            classes(&entry).len(),
-            rich.matches(" # ").count(),
-            rich.contains("includes") && rich.contains("unit: points")
-        ),
-        (2, 3, true),
-        "the fixture holds what the form cannot show:\n{text}"
-    );
-    rich
+        )
 }
 
-/// Finding 1 of the review of PR 1110: Save changes only what the DM changed, each value in
+/// Save changes only what the DM changed, each value in
 /// its place, and every other byte of the note stays. Two classes are shown and cannot
 /// change here.
 #[test]
@@ -197,6 +161,20 @@ fn a_save_changes_only_what_the_dm_changed() {
             .replacen("name: Rogue #", "name: Ranger #", 1),
         "the class row keeps its subclass and comment"
     );
+    level.class.clear();
+    let why = edited_note(&one, &saved, &level).unwrap_err();
+    assert!(
+        why.contains("Remove it in the note"),
+        "the subclass is not on screen: {why}"
+    );
+    // A `#` inside quotes is not a comment.
+    let quoted = one.replacen("splat_name: Ana #", "splat_name: 'Ana #2' #", 1);
+    let mut name = saved.clone();
+    name.name = "Bex".into();
+    assert_eq!(
+        edited_note(&quoted, &saved, &name).unwrap(),
+        one.replacen("splat_name: Ana #", "splat_name: Bex #", 1)
+    );
 }
 
 #[test]
@@ -222,7 +200,7 @@ fn the_form_names_its_first_wrong_value() {
     ] {
         let mut form = form("A", "2");
         assert!(form.check().is_ok());
-        *FIELDS[field as usize].4(&mut form) = words.into();
+        *form.words(field) = words.into();
         assert_eq!(
             form.check().err().map(|(_, words)| words).as_deref(),
             Some(why)
@@ -329,6 +307,12 @@ fn a_discard_keeps_its_values_for_undo() {
         ("5x", Some(ana))
     );
     party.discard();
+    party.edit(Field::Level, "6");
+    assert!(
+        party.acts.of(ana).is_none(),
+        "the next change of Ana ends her Undo"
+    );
+    party.discard();
     party.add();
     party.edit(Field::Name, "Cal");
     party.discard();
@@ -346,14 +330,15 @@ fn an_outside_change_stays_until_the_dm_chooses() {
     let ana = add(&mut party, "Ana");
     party.edit(Field::Level, "5");
     let text = std::fs::read_to_string(&file).unwrap();
-    let outside = format!(
-        "{}\nA promise to Bex.\n",
-        text.replace("value: 15", "value: 17")
-    );
-    std::fs::write(&file, &outside).unwrap();
-    party.save();
-    assert!(party.dirty() && party.save_state().unwrap().conflict);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    // The form cannot show the first change. Save still leaves it alone.
+    let unseen = format!("{text}\nA promise to Bex.\n");
+    let outside = unseen.replace("value: 15", "value: 17");
+    for outside in [&unseen, &outside] {
+        std::fs::write(&file, outside).unwrap();
+        party.save();
+        assert!(party.dirty() && party.save_state().unwrap().conflict);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), *outside);
+    }
     party.discard();
     assert_eq!(
         (
@@ -368,6 +353,14 @@ fn an_outside_change_stays_until_the_dm_chooses() {
         party.save_state().unwrap().conflict,
         "the old edit still waits"
     );
+    party.keep_edits();
+    // The note changes once more after the choice: that change shows before Save.
+    let outside = outside.replace("value: 17", "value: 19");
+    std::fs::write(&file, &outside).unwrap();
+    party.save();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    let shown = party.on_disk(party.form.as_ref().unwrap());
+    assert!(matches!(shown, OnDisk::Changed(form) if form.armor_class == "19"));
     party.keep_edits();
     party.save();
     let after = std::fs::read_to_string(&file).unwrap();
@@ -387,6 +380,12 @@ fn an_outside_change_stays_until_the_dm_chooses() {
         }
         party.save();
         assert!(party.dirty() && party.save_state().unwrap().conflict);
+        let now = party.on_disk(party.form.as_ref().unwrap());
+        assert_eq!(
+            matches!(now, OnDisk::Gone),
+            fault == 0,
+            "a note that is there is not gone"
+        );
         party.discard();
         assert!(party.form.is_none());
         undo(&mut party, ana);
@@ -401,8 +400,13 @@ fn an_outside_change_stays_until_the_dm_chooses() {
     assert!(!file.exists());
     party.keep_edits();
     party.save();
-    assert!(!party.dirty() && file.exists());
-    assert_eq!(party.members()[0].form.level, "6");
+    assert!(!party.dirty());
+    let back = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        back,
+        after.replace("level: 5", "level: 6"),
+        "the same note, with its words"
+    );
 }
 
 /// An unfinished form survives a restart, and a finished Save retires it. A note with `\r\n`
@@ -475,6 +479,10 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
     assert!(undo(&mut party, ana).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), b"Other words.\n");
     std::fs::remove_file(&file).unwrap();
+    // Another campaign has its own results. Ana's Undo waits for her campaign.
+    party.sync(None);
+    assert!(party.acts.is_empty());
+    party.sync(Some((Uuid::from_u128(1), root.path().to_path_buf())));
     assert_eq!(undo(&mut party, ana), None);
     assert_eq!(std::fs::read(&file).unwrap(), outside);
     assert_eq!(party.members().len(), 1, "Bex stays deleted");

@@ -586,10 +586,13 @@ impl Splat {
                 if root.app.party.unconfirmed() {
                     return pages::party::review_changes(root);
                 }
-                root.app.party.wants_combat_sync = true;
                 root.app.page = Page::Party;
+                pages::party::show_sync(root);
             };
-            say(crate::party::SyncStopped::rail(), Rc::new(open));
+            say(
+                crate::encounter_run::view::sync_status(SyncState::Stopped),
+                Rc::new(open),
+            );
         }
         if waits && (conflict.is_some() || !party.connected() && !party.sync_stopped) {
             let status = status(icons::WARN, UNSENT_SHEET_CHANGES, c.sync.conflict);
@@ -599,8 +602,7 @@ impl Splat {
                 root.app.page = Page::Party;
                 if root.app.party.can_open(owner) {
                     root.app.party.choose(owner.character.to_string());
-                    pages::party::show_selected(root);
-                    root.app.party.wants_combat_sync = root.app.party.by_hand.form.is_none();
+                    pages::party::show_sync(root);
                 }
             };
             let status = status(icons::WARN, "Combat sync conflict", c.sync.conflict);

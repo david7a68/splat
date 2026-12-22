@@ -1,13 +1,15 @@
 //! The run strip above every other page while a run is open.
 use super::measure;
+use crate::Page;
+use crate::encounter_run::view::sync_status;
 use crate::encounter_run::{NEXT_STEP, NOBODY_PRESENT, Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::{Page, party};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div,
 };
 use kit::WithTooltip as _;
+use splat_party::combat_sync::SyncState;
 use theme::{Density, Type, colors};
 
 pub(crate) fn back_label(run: &Run) -> &'static str {
@@ -74,7 +76,7 @@ pub(crate) fn render_strip(
         crate::gui::live_rolls::space(&root.app.party.reader, cx).into_any_element()
     };
     let stopped = (stopped && !root.app.party.sync_stopped)
-        .then(|| kit::status(&kit::Status::of(&party::SyncStopped::rail())));
+        .then(|| kit::status(&kit::Status::of(&sync_status(SyncState::Stopped))));
     let unsaved = unsaved.map(|_| super::save_status(run));
     let refusal = refusal.map(|words| {
         super::cut(

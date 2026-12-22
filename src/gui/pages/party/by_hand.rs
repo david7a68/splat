@@ -1,8 +1,8 @@
 //! The form of a party member made by hand.
 use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
-use splat_party::members::{Draft, Field, Form, SAVE_OR_DISCARD};
+use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
 
 pub(super) fn add(root: &mut SplatRoot) {
     root.pages.party.inventory.focus = false;
@@ -25,11 +25,8 @@ fn named(part: &str, key: &str) -> ElementId {
 
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let draft = root.app.party.by_hand.form.clone()?;
-    let mut save = root.app.party.by_hand.save_state()?;
+    let save = root.app.party.by_hand.save_state()?;
     let new = draft.of.is_none();
-    if new && !draft.dirty() && save.wrong.is_some() {
-        save.waits = Some("Name, level, armor class and maximum HP are required.".into());
-    }
     let key = draft.key();
     let focus_name = std::mem::take(&mut root.pages.party.focus_name) && new;
     let bar = kit::SaveBar::new("party-hand", "Save character", &save)
@@ -41,30 +38,26 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     } else {
         bar
     };
-    let hand = &root.app.party.by_hand;
-    let disk = draft.id().filter(|_| save.conflict);
-    let disk = disk.and_then(|id| Some(&hand.member(id)?.form));
-    let conflict = save.conflict.then(|| {
-        let twice = draft.id().is_some_and(|id| hand.copies(id));
-        let (words, keep) = if twice {
-            (splat_party::members::two_notes(&draft.saved.name), false)
-        } else if disk.is_some() {
+    let mut disk = None;
+    let (words, keep, load) = match root.app.party.by_hand.on_disk(&draft) {
+        OnDisk::Same => ("", false, ""),
+        OnDisk::Changed(now) => {
+            disk = Some(now);
             let words = "The note changed. Keep your edits on the new note, or load the file.";
-            (words.to_owned(), true)
-        } else {
+            (words, true, "Load the file")
+        }
+        OnDisk::Gone => {
             let words = "The note is gone. Keep your edits to save the character again.";
-            (words.to_owned(), true)
-        };
-        let message = kit::Message::new(kit::Tone::Warning, words).actions_under();
+            (words, true, "Discard my edits")
+        }
+        OnDisk::Unreadable(why) => (why, false, "Discard my edits"),
+    };
+    let conflict = save.conflict.then(|| {
+        let message = kit::Message::new(kit::Tone::Warning, words.to_owned()).actions_under();
         let keep = keep.then(|| {
             kit::Button::secondary("party-hand-keep", "Keep my edits")
                 .on_click(kit::clicked(cx, |root| root.app.party.by_hand.keep_edits()))
         });
-        let load = if disk.is_some() {
-            "Load the file"
-        } else {
-            "Discard my edits"
-        };
         let load = kit::Button::secondary("party-hand-load", load)
             .on_click(kit::clicked(cx, |root| root.app.party.by_hand.discard()));
         keep.into_iter()
@@ -94,7 +87,6 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
 }
 
 fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Div {
-    use splat_party::party_bar::HpFrom;
     let c = colors();
     let party = &root.app.party;
     let size = px(splat_party::party::SHEET_PORTRAIT);
@@ -104,29 +96,13 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     } else {
         super::NEW_CHARACTER
     };
-    let picture = if draft.of.is_some() {
-        kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size)
-    } else {
-        let icon = kit::icon(icons::PARTY, Type::Title, c.muted);
-        kit::h_flex().size(size).justify_center().child(icon)
-    };
-    let mut kind = "Made by hand".to_owned();
-    if let Some(member) = member {
-        let max = member.facts.max_hp;
-        let now = party.current_hp(&root.pages.party.fight, member.id, max, max, 0);
-        if let (Some(source), Some(hp)) = (now.from.words(), now.hp) {
-            kind += &format!(" · Current HP {hp}");
-            if now.from == HpFrom::Fight {
-                kind += &format!(" from {source}");
-            }
-        }
-    }
+    let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
     let conditions = draft.id().map(|id| super::conditions(root, id, None));
     let words = kit::v_flex()
         .flex_1()
         .min_w_0()
         .child(kit::text::one_line(Type::Title, c.text, title.to_owned()))
-        .child(kit::secondary_text(kind))
+        .child(kit::secondary_text("Made by hand"))
         .children(conditions.into_iter().flatten().map(kit::secondary_text));
     let delete = draft.id().map(|id| {
         kit::Button::quiet("party-hand-delete", "Delete character")

@@ -7,12 +7,22 @@ impl Reader {
     /// The party page is open on a linked campaign.
     pub(crate) fn link_for_test(&mut self, remote: &str) {
         self.on_page = true;
-        self.scope = Some(Scope {
-            epoch: Some(1),
-            local: Uuid::new_v4(),
-            remote: remote.into(),
-            path: "/unused".into(),
-        });
+        self.scope = Some(scope(Some(1), remote, "/unused".as_ref()));
+    }
+}
+fn scope(epoch: Option<u64>, remote: &str, path: &Path) -> Scope {
+    Scope {
+        epoch,
+        local: Uuid::new_v4(),
+        remote: remote.into(),
+        path: path.into(),
+    }
+}
+fn member(id: &str) -> Member {
+    Member {
+        id: id.into(),
+        name: id.into(),
+        level: None,
     }
 }
 
@@ -62,13 +72,8 @@ fn a_wrong_reply_is_an_error_and_not_an_empty_party() {
 fn switching_campaign_closes_workers_and_discards_late_replies() {
     let mut reader = Reader::default();
     let ctx = StateContext::new();
-    let id = Uuid::new_v4();
-    reader.scope = Some(Scope {
-        epoch: Some(1),
-        local: id,
-        remote: "12".into(),
-        path: "/unused".into(),
-    });
+    reader.link_for_test("12");
+    let id = reader.scope.as_ref().unwrap().local;
     let alive = Arc::downgrade(&reader.alive);
     let (tx, rx) = mpsc::channel();
     reader.pending = Some(rx);
@@ -84,8 +89,8 @@ fn switching_campaign_closes_workers_and_discards_late_replies() {
     );
     assert_eq!(alive.strong_count(), 0);
     assert!(
-        tx.send(Event::Stored(Stored::Roster, Err("late".into())))
-            .is_err()
+        tx.send(Event::Roster(Ok(Vec::new()))).is_err(),
+        "only the reader stores a roster, so a late one is not stored"
     );
 }
 #[test]
@@ -170,15 +175,16 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
     let b = HEROES[1].snapshot().unwrap();
     let other = b.definition.splat_name.clone();
     party.reader.members = vec![Member::from(&a), Member::from(&b)];
+    let old_roster = party.reader.members.clone();
     let mut corrected = a.clone();
     corrected.definition.splat_name = "Corrected".into();
-    corrected.source.raw_fetched_at += 1;
     party
         .reader
         .sheets
         .insert(a.source.character_id.clone(), Arc::new(a.clone()));
     party.take_read(corrected.clone());
     let cached = a.clone();
+    tx.send(Event::Roster(Ok(old_roster))).unwrap();
     for sheet in [a, b] {
         tx.send(Event::Sheet(
             sheet.source.character_id.clone(),
@@ -193,7 +199,7 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
             party.sheet(id).unwrap().definition.splat_name.as_str()
         )),
         [("Corrected", "Corrected"), (other.as_str(), other.as_str())],
-        "a delayed batch updates only the other sheet"
+        "a read that started earlier updates only the other sheet, also in the same second"
     );
     assert!(
         party.reader.online_ids.contains(HEROES[0].id),
@@ -225,12 +231,7 @@ fn saving(scope: Scope) -> Reader {
 fn only_the_computer_with_the_turn_saves_automatic_reads() {
     let campaign = tempfile::tempdir().unwrap();
     let record = Arc::new(crate::test_support::sheets::sample_sheet());
-    let mut reader = saving(Scope {
-        epoch: Some(1),
-        local: Uuid::new_v4(),
-        remote: record.source.campaign_id.clone(),
-        path: campaign.path().into(),
-    });
+    let mut reader = saving(scope(Some(1), &record.source.campaign_id, campaign.path()));
     let saved = |root: &std::path::Path| {
         std::fs::read_dir(root.join("Characters/D&D Beyond")).map_or(0, |files| {
             files
@@ -247,6 +248,11 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
         since: now - 120,
         until: now + 300,
     };
+    reader.simulate_roster(vec![Member::from(&*record)]);
+    reader.poll();
+    reader.wait_for_load();
+    let no_cache = "Test builds have no character cache.";
+    assert_eq!(reader.warnings.remove(&Stored::Roster).unwrap(), no_cache);
     // Another computer holds the turn. An out-of-date answer that says this computer
     // saves does not count: the save asks the note.
     crate::sheet_writer::hold(campaign.path(), &turn(7, "Desk"));
@@ -257,8 +263,8 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert_eq!(reader.writer_elsewhere.as_deref(), Some("Desk"));
     assert!(reader.sheet(&id).unwrap().same_sheet(&record));
     // A manual refresh may publish even while Desk holds the turn.
-    let scope = reader.scope.clone().unwrap();
-    reader.save(record.clone(), SheetRead::Refresh);
+    let refreshed = || Job::Sheet(record.clone(), SheetRead::Refresh);
+    reader.save(refreshed());
     reader.wait_for_load();
     assert_eq!(saved(campaign.path()), 1);
     let path = record.campaign_path(campaign.path());
@@ -273,7 +279,7 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     let confirmed = EntitySnapshot::from_beyond(
         source.raw,
         source.computed,
-        &scope.remote,
+        &record.source.campaign_id,
         &id,
         source.raw_fetched_at + 1,
         source.fetched_at + 1,
@@ -303,7 +309,7 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
         splat_campaign::file_batch::write(&path, Some(published.as_bytes()), edited.as_bytes()),
         Ok(())
     ));
-    reader.save(record.clone(), SheetRead::Refresh);
+    reader.save(refreshed());
     reader.wait_for_load();
     assert!(reader.conflicts.contains_key(&id));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
@@ -327,7 +333,7 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert!(!replaced.contains("my own text"), "{replaced}");
     // A campaign that closed gets no save that still waits.
     reader.alive = Arc::default();
-    reader.save(record.clone(), SheetRead::Refresh);
+    reader.save(refreshed());
     assert!(reader.saver.take().unwrap().events.recv().is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), replaced);
 }
@@ -336,12 +342,7 @@ fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
     let campaign = tempfile::tempdir().unwrap();
     let record = crate::test_support::sheets::sample_sheet();
     // No note yet: this computer claims the turn, and the claim has not settled.
-    let mut reader = saving(Scope {
-        epoch: None,
-        local: Uuid::new_v4(),
-        remote: record.source.campaign_id.clone(),
-        path: campaign.path().into(),
-    });
+    let mut reader = saving(scope(None, &record.source.campaign_id, campaign.path()));
     reader.take(Event::Cache(Ok(vec![record.clone()])));
     reader.wait_for_load();
     assert!(reader.cache_saves_at.is_some());
@@ -367,18 +368,13 @@ fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
 #[test]
 fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     let mut reader = Reader::default();
-    let member = |id: &str| Member {
-        id: id.into(),
-        name: id.into(),
-        level: None,
-    };
     reader.members = vec![member("12"), member("13"), member("14")];
     reader.selected = Some("12".into());
     reader.note_change("13");
-    assert!(reader.refresh_requested);
+    assert_eq!(reader.due.len(), 2);
     let taken = |reader: &mut Reader| reader.take_changed().into_iter().collect::<Vec<_>>();
     assert_eq!(taken(&mut reader), ["13"]);
-    reader.followup = None;
+    reader.due.clear();
     assert_eq!(taken(&mut reader), ["13"]);
     assert!(taken(&mut reader).is_empty());
     let ctx = StateContext::new();
@@ -400,35 +396,13 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     );
     assert_eq!(taken(&mut reader), ["12", "13", "14"]);
     // Someone new: the roster is read, and no sheet is owed yet.
-    reader.followup = None;
+    reader.due.clear();
     taken(&mut reader);
     reader.note_change("99");
     assert!(taken(&mut reader).is_empty());
 }
 #[test]
-fn replacing_one_characters_sheet_keeps_the_other_characters_edits() {
-    let mut reader = Reader::default();
-    reader
-        .conflicts
-        .insert("12".into(), "/campaign/12.md".into());
-    reader
-        .conflicts
-        .insert("13".into(), "/campaign/13.md".into());
-    reader.force_read_character("12");
-    reader.force_read_character("missing");
-    assert_eq!(
-        reader.force.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["12"]
-    );
-    assert!(reader.conflicts.contains_key("13"));
-
-    let failed = Failure::from("Not read.");
-    reader.take(Event::Sheet("13".into(), Box::new(Err(failed))));
-    assert!(reader.force_waiting(), "another sheet does not answer it");
-}
-
-#[test]
-fn a_warning_stays_until_the_same_thing_saves_and_force_reads_at_once() {
+fn a_warning_stays_until_the_same_thing_saves_and_a_replacement_reads_at_once() {
     let mut reader = Reader::default();
     reader.connection = live_rolls::Connection::Live;
     reader.last_check = Some(Instant::now());
@@ -445,12 +419,21 @@ fn a_warning_stays_until_the_same_thing_saves_and_force_reads_at_once() {
     assert_eq!(reader.conflicts.keys().collect::<Vec<_>>(), ["12"]);
     assert_eq!(reader.warnings.len(), 2);
 
-    reader.next = Some(Instant::now() + Duration::from_secs(600));
     assert!(!reader.wants_refresh(Instant::now()));
-    reader.force_read_character("12");
-    assert!(reader.force_waiting());
+    reader.replace_conflict("12", &path);
     assert!(reader.wants_refresh(Instant::now()));
-    assert_eq!(reader.force.iter().collect::<Vec<_>>(), ["12"]);
+    reader.take(Event::Sheet("13".into(), Box::new(Err("Not read.".into()))));
+    // A save that was already on its way finds the same edits.
+    let conflict = || Err(CampaignCopyError::Conflict(path.clone()));
+    reader.take(Event::Copy("12".into(), conflict()));
+    assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
+
+    // Another conflict asks for itself, and its question ends with its character.
+    reader.take(Event::Copy("14".into(), conflict()));
+    assert!(!reader.conflicts["14"].replacing);
+    reader.replace_conflict("14", &path);
+    reader.take(Event::Roster(Ok(vec![member("12"), member("13")])));
+    assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
 
     reader.take(Event::Copy("12".into(), Ok(vec![path.clone()])));
     reader.take(Event::Copy("13".into(), Ok(Vec::new())));
@@ -468,20 +451,16 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
     let now = Instant::now();
     let mut reader = Reader::default();
     let session = Session::for_test(INTERVAL, SAFETY_READ);
-    reader.scope = Some(Scope {
-        epoch: Some(session.epoch()),
-        local: Uuid::new_v4(),
-        remote: "12".into(),
-        path: "/unused".into(),
-    });
+    reader.scope = Some(scope(Some(session.epoch()), "12", "/unused".as_ref()));
     reader.connection = live_rolls::Connection::Live;
     reader.last_check = Some(now);
     assert!(!reader.wants_refresh(now + Duration::from_secs(15)));
     assert!(reader.wants_refresh(now + SAFETY_READ));
     reader.select("12".into());
+    let now = Instant::now();
     assert!(reader.wants_refresh(now));
+    reader.last_check = Some(now);
     reader.cooldown = Some(now + Duration::from_secs(120));
-    reader.next = None;
     assert!(!reader.wants_refresh(now + Duration::from_secs(60)));
     assert!(reader.wants_refresh(now + Duration::from_secs(120)));
     assert!(reader.refresh_wait().unwrap().starts_with("Retry in "));
@@ -498,14 +477,13 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
         &StateContext::new(),
     );
     assert!(
-        reader.refresh_requested,
+        !reader.due.is_empty(),
         "another sign-in cannot take the read"
     );
     reader.refresh_by_hand(session, &StateContext::new());
-    assert!(!reader.refresh_requested, "a new press starts the read");
+    assert!(reader.due.is_empty(), "a new press starts the read");
     reader.connection = live_rolls::Connection::Interrupted;
     // The stream is down. Away from the page, a sheet waits for the safety read.
-    reader.next = Some(now);
     reader.last_check = Some(now);
     assert!(!reader.wants_refresh(now + INTERVAL));
     assert!(reader.wants_refresh(now + SAFETY_READ));

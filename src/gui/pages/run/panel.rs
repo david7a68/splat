@@ -112,13 +112,7 @@ pub(super) fn render(
         && let Some(sync) = sync.filter(|sync| sync.state() == SyncState::Conflict)
     {
         let host = sync_editor::Host::Run(index);
-        body = body.child(sync_editor::conflicts(
-            host,
-            sync,
-            &p.shown_name(),
-            true,
-            cx,
-        ));
+        body = body.child(sync_editor::conflicts(host, sync, &p.shown_name(), cx));
     }
     body = match panel {
         Panel::Reference => body.child(reference(root, run, index, sheet, &scroll, cx)),
@@ -150,12 +144,7 @@ pub(super) fn render(
         Panel::Reference if !sheet && p.definition.path != MADE_UP => {
             super::footer::notes("run-reference-footer", run.snapshot_note(index), cx)
         }
-        Panel::Record => sync_editor::result(
-            sync_editor::Host::Run(index),
-            sync,
-            &super::page_scope(),
-            cx,
-        ),
+        Panel::Record => sync_editor::result(sync_editor::Host::Run(index), sync, cx),
         Panel::Groups => super::added(root, "run-arrivals-footer", "run", &super::page_scope(), cx),
         _ => Vec::new(),
     };
@@ -306,7 +295,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
         let (host, state) = (sync_editor::Host::Run(index), sync.state());
         block = block.child(kit::gap(theme::S));
         if state == SyncState::Conflict {
-            block = block.child(sync_editor::conflicts(host, sync, &name, false, cx));
+            block = block.child(sync_editor::conflicts(host, sync, &name, cx));
             continue;
         }
         let mut status = super::roster::sync_status(state);
@@ -315,12 +304,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
         block = block
             .child(kit::status(&status))
             .children(pending)
-            .children(sync_editor::result(
-                host,
-                Some(sync),
-                &super::page_scope(),
-                cx,
-            ));
+            .children(sync_editor::result(host, Some(sync), cx));
     }
     (!open.is_empty()).then(|| block.child(kit::rule()).into_any_element())
 }
@@ -375,15 +359,7 @@ fn linked_sheet(
         },
         death_saves_shown: p.shows_death_saves(),
     };
-    let freshness = crate::party::freshness(record, run.connected);
-    let known = || {
-        let words = if run.connected {
-            "Connected"
-        } else {
-            "Not connected"
-        };
-        kit::Status::new(freshness.icon, words, theme::color(freshness.color))
-    };
+    let known = || kit::Status::of(&crate::party::connection(run.connected));
     let state = run.row_sync_word(index);
     let status = state.map_or_else(known, super::roster::sync_status);
     let age = splat_party::party::record_age(record);

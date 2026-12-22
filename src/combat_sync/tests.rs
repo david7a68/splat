@@ -10,6 +10,16 @@ use wire::*;
 fn remote() -> Remote {
     Remote::from_raw(123,30,&json!({"id":123,"canEdit":true,"removedHitPoints":5,"temporaryHitPoints":3,"deathSaves":{"successCount":0,"failCount":0},"conditions":[{"id":11,"level":null}],"spellSlots":[{"level":1,"used":1},{"level":2,"used":2}],"pactMagic":[{"level":2,"used":1}],"actions":{"class":[{"id":8,"entityTypeId":9,"name":"Second Wind","limitedUse":{"numberUsed":1}}]},"classSpells":[{"spells":[{"id":20,"entityTypeId":21,"definition":{"id":999,"entityTypeId":998,"name":"Gift spell"},"limitedUse":{"numberUsed":0}}]}]})).unwrap()
 }
+/// Sync on, with `remote` just read and nothing edited.
+fn synced(remote: &Remote) -> CombatSync {
+    CombatSync {
+        enabled: true,
+        desired: remote.groups.clone(),
+        remote: Some(remote.clone()),
+        fresh: true,
+        ..CombatSync::default()
+    }
+}
 use crate::state_context::Slot;
 pub(super) const NETWORK: Slot<Fake> = Slot::new("test-sheet");
 pub(super) const REPLY: Slot<(Fake, mpsc::Sender<Reply>, Reply)> = Slot::new("test-reply");
@@ -52,7 +62,7 @@ impl Transport for Fake {
                 source.raw_fetched_at,
                 source.fetched_at,
             )?;
-            self.remote.attach(record);
+            self.remote.record = Some(record.into());
         }
         Ok(self.remote.clone())
     }
@@ -166,7 +176,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         party.recover(&mut drafts);
         party.sync_off.remove(&campaign.id);
         party.request_combat_sync(false);
-        assert_eq!(party.stopping.as_ref().unwrap().sent.len(), 2);
+        assert_eq!(party.stopping.as_ref().unwrap().len(), 2);
         party.answer_stop(false);
         for id in [first, last] {
             let wire = release(id);
@@ -342,7 +352,7 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
     };
     let (applied, external) = (with(8, last.max_hp, true), with(12, last.max_hp, true));
     let (denied, new_maximum) = (with(5, last.max_hp, false), with(5, 40, true));
-    let (edit, none) = (&applied.groups, &last.groups);
+    let (edit, none, free) = (&applied.groups, &last.groups, BTreeSet::new());
     let (known, timeout) = (Some(&last), Err("Timeout after send"));
     let exchange =
         |baseline, target, blocked: &BTreeSet<String>, forced, reads: &[&Remote], reply| {
@@ -354,125 +364,29 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
             let got = exchange(&mut wire, baseline, target, blocked, forced).unwrap();
             assert_eq!(wire.reads.len(), 0, "a read did not come");
             assert_eq!(got.remote.groups, reads.last().unwrap().groups);
-            (
-                wire.writes,
-                got.blocked.into_keys().collect::<BTreeSet<_>>(),
-            )
+            let blocked: BTreeSet<_> = got.blocked.into_keys().collect();
+            (wire.writes, blocked)
         };
-    for (name, baseline, target, forced, reads, reply, writes, conflict) in [
-        (
-            "first sync",
-            None,
-            edit,
-            false,
-            &[&last][..],
-            Ok(()),
-            0,
-            false,
-        ),
-        ("Read now", known, edit, true, &[&last], Ok(()), 0, false),
-        (
-            "regained permission",
-            Some(&denied),
-            edit,
-            false,
-            &[&last],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "inbound HP only",
-            known,
-            none,
-            false,
-            &[&external],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "permission denied",
-            known,
-            edit,
-            false,
-            &[&denied],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "competing edit",
-            known,
-            edit,
-            false,
-            &[&external],
-            Ok(()),
-            0,
-            true,
-        ),
-        (
-            "changed maximum",
-            known,
-            edit,
-            false,
-            &[&new_maximum],
-            Ok(()),
-            0,
-            true,
-        ),
-        (
-            "already applied",
-            known,
-            edit,
-            false,
-            &[&applied],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "confirmed",
-            known,
-            edit,
-            false,
-            &[&last, &applied],
-            Ok(()),
-            1,
-            false,
-        ),
-        (
-            "lost reply, applied",
-            known,
-            edit,
-            false,
-            &[&last, &applied],
-            timeout,
-            1,
-            false,
-        ),
-        (
-            "lost reply, not applied",
-            known,
-            edit,
-            false,
-            &[&last, &last],
-            timeout,
-            1,
-            true,
-        ),
-        (
-            "answered, not applied",
-            known,
-            edit,
-            false,
-            &[&last, &last],
-            Ok(()),
-            1,
-            true,
-        ),
+    for (name, baseline, target, forced, read) in [
+        ("first sync", None, edit, false, &last),
+        ("Read now", known, edit, true, &last),
+        ("regained permission", Some(&denied), edit, false, &last),
+        ("inbound HP only", known, none, false, &external),
     ] {
-        let (sent, blocked) = exchange(baseline, target, &BTreeSet::new(), forced, reads, reply);
+        let only_read = exchange(baseline, target, &free, forced, &[read], Ok(()));
+        assert_eq!(only_read, (0, BTreeSet::new()), "{name}");
+    }
+    for (name, reads, reply, writes, conflict) in [
+        ("permission denied", &[&denied][..], Ok(()), 0, false),
+        ("competing edit", &[&external], Ok(()), 0, true),
+        ("changed maximum", &[&new_maximum], Ok(()), 0, true),
+        ("already applied", &[&applied], Ok(()), 0, false),
+        ("confirmed", &[&last, &applied], Ok(()), 1, false),
+        ("lost, applied", &[&last, &applied], timeout, 1, false),
+        ("lost, not applied", &[&last, &last], timeout, 1, true),
+        ("answered, not applied", &[&last, &last], Ok(()), 1, true),
+    ] {
+        let (sent, blocked) = exchange(known, edit, &free, false, reads, reply);
         assert_eq!((sent, blocked.contains("hp")), (writes, conflict), "{name}");
         if writes == 1 && conflict {
             let again = exchange(known, edit, &blocked, false, &[&last], reply);
@@ -555,6 +469,59 @@ fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
     let missing = Remote::from_raw(1, 20, &json!({"id": 1})).unwrap();
     assert!(!missing.groups.contains_key("hp"));
     assert!(read((-1).into()).is_err());
+
+    // One strange value stops its own group and names it. The other groups stay.
+    for (key, name, change) in [
+        (
+            "slots",
+            "Spell slots",
+            json!({"spellSlots": [{"level": 1}, {"level": 2, "used": 1}]}),
+        ),
+        (
+            "pact",
+            "Pact slots",
+            json!({"pactMagic": [{"level": 2, "used": null}]}),
+        ),
+        (
+            "conditions",
+            "Conditions",
+            json!({"conditions": [{"id": 11, "level": null}, {"id": 99, "level": null}]}),
+        ),
+        (
+            "conditions",
+            "Conditions",
+            json!({"conditions": [{"id": 4, "level": null}]}),
+        ),
+        ("inspiration", "Inspiration", json!({"inspiration": "yes"})),
+        ("currency", "Coins", json!({"currencies": {"gp": 3}})),
+        (
+            "item/8",
+            "Wand",
+            json!({"inventory": [{"id": 8, "quantity": null, "definition": {"name": "Wand"}}]}),
+        ),
+    ] {
+        let mut sync = CombatSync::default();
+        sync.start();
+        let mut sheet = full_sheet(true);
+        sheet["spellSlots"] = json!([{"level": 1, "used": 0}, {"level": 2, "used": 1}]);
+        sheet["pactMagic"] = json!([{"level": 2, "used": 1}]);
+        sheet["conditions"] = json!([]);
+        sync.simulate_sheet(123, 30, &sheet);
+        assert!(sync.values().contains_key(key) && sync.editor().unwrap().unread.is_none());
+        sheet
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        sync.simulate_sheet(123, 30, &sheet);
+        assert!(
+            !sync.values().contains_key(key) && sync.values().contains_key("hp"),
+            "{key}"
+        );
+        let words = sync.editor().unwrap().unread.unwrap();
+        assert!(words.ends_with(&format!(": {name}.")), "{words}");
+        let target = json!({"level1": 0});
+        assert!(mutations(sync.remote.as_ref().unwrap(), key, &target).is_err());
+    }
 }
 #[test]
 fn a_restarted_sheet_owns_only_its_new_reply() {
@@ -606,19 +573,12 @@ fn a_restarted_sheet_owns_only_its_new_reply() {
 }
 #[test]
 fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
-    let old = remote();
-    let mut sync = CombatSync::default();
-    sync.remote = Some(old.clone());
-    sync.fresh = true;
-    let mut sent = old.groups.clone();
-    sent.insert(
-        "hp".into(),
-        json!({"removedHitPoints":5,"temporaryHitPoints":0}),
-    );
-    sync.desired = sent.clone();
-    sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-    let mut confirmed = old;
-    confirmed.groups = sent.clone();
+    let mut confirmed = remote();
+    let mut sync = synced(&confirmed);
+    let hp = |spent| json!({"removedHitPoints": spent, "temporaryHitPoints": 0});
+    confirmed.groups.insert("hp".into(), hp(5));
+    let sent = confirmed.groups.clone();
+    sync.desired.insert("hp".into(), hp(8));
     sync.accept(
         Outcome {
             remote: confirmed,
@@ -626,19 +586,14 @@ fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
         },
         &sent,
     );
-    assert_eq!(sync.desired["hp"]["removedHitPoints"], 8);
-    assert!(sync.blocked.is_empty());
-    assert!(sync.dirty());
+    assert_eq!(sync.desired["hp"], hp(8));
+    assert!(sync.blocked.is_empty() && sync.dirty());
 }
 #[test]
 fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
     let old = remote();
     for (lost_reply, restart) in [(false, true), (true, true), (true, false)] {
-        let mut sync = CombatSync::default();
-        sync.enabled = true;
-        sync.desired = old.groups.clone();
-        sync.remote = Some(old.clone());
-        sync.fresh = true;
+        let mut sync = synced(&old);
         sync.dispatch(|_, _| mpsc::channel().1);
         assert!(sync.busy() && !sync.unconfirmed());
         let mut sent = old.groups.clone();
@@ -647,9 +602,9 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         sync.desired = sent.clone();
         sync.check_now();
         sync.dispatch(|_, _| mpsc::channel().1);
-        let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
-        assert!(review.sent.is_empty(), "Read now cannot send edits");
-        assert_eq!(review.changes, ["Mira"]);
+        assert!(!sync.writing(), "Read now cannot send edits");
+        let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
+        assert_eq!(asks.unwrap(), [unsent("Mira")]);
         sync.blocked = ["hp", "slots"]
             .map(|key| (key.to_owned(), "Conflict".into()))
             .into();
@@ -658,7 +613,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         sync.blocked.clear();
         sync.dispatch(|_, _| mpsc::channel().1);
         assert!(sync.writing(), "this request can send edits");
-        assert_eq!(sync.progress(), Some("Waiting for confirmation"));
+        assert_eq!(sync.progress(), Some("Sending changes…"));
         sync.desired = old.groups.clone();
         assert!(sync.unconfirmed(), "the DM's change is on its way");
         // Both values were stepped back while the write was on its way. The
@@ -692,10 +647,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
 }
 #[test]
 fn a_new_session_keeps_what_was_last_matched() {
-    let mut sync = CombatSync::default();
-    sync.enabled = true;
-    sync.remote = Some(remote());
-    sync.fresh = true;
+    let mut sync = synced(&remote());
     let matched = remote().groups;
     sync.enter_scope((2, "1".into(), "123".into()));
     assert_eq!(sync.state(), SyncState::FirstRead);
@@ -711,40 +663,27 @@ fn a_new_session_keeps_what_was_last_matched() {
 }
 #[test]
 fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
-    let old = remote();
-    let mut sync = CombatSync::default();
-    sync.remote = Some(old.clone());
-    sync.fresh = true;
-    sync.desired = old.groups.clone();
+    let mut read = remote();
+    let mut sync = synced(&read);
     sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
     let sent = sync.desired.clone();
-    sync.accept(
-        Outcome {
-            remote: old.clone(),
-            blocked: BTreeMap::new(),
-        },
-        &sent,
-    );
-    assert_eq!(sync.desired, sent);
-    let mut changed = old;
-    changed.groups.get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
-    sync.accept(
-        Outcome {
-            remote: changed,
-            blocked: BTreeMap::new(),
-        },
-        &sent,
-    );
-    assert_eq!(sync.desired, sent);
-    assert!(sync.blocked.contains_key("hp"));
+    for (damage, conflict) in [(5, false), (12, true)] {
+        read.groups.get_mut("hp").unwrap()["removedHitPoints"] = damage.into();
+        sync.accept(
+            Outcome {
+                remote: read.clone(),
+                blocked: BTreeMap::new(),
+            },
+            &sent,
+        );
+        assert_eq!(sync.desired, sent);
+        assert_eq!(sync.blocked.contains_key("hp"), conflict);
+    }
     sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
     sync.desired.get_mut("hp").unwrap()["temporaryHitPoints"] = 5.into();
     let row = &sync.conflict_rows()[0];
-    assert_eq!(row.use_label, "Use 18/30 HP, 3 temporary HP in Splat");
-    assert_eq!(
-        row.keep_label,
-        "Send 18/30 HP, 5 temporary HP to D&D Beyond"
-    );
+    assert_eq!(row.beyond, "18/30 HP, 3 temporary HP");
+    assert_eq!(row.splat, "18/30 HP, 5 temporary HP");
     assert_eq!(
         describe_change(
             "slots",
@@ -756,25 +695,23 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     );
 }
 fn full_remote(can_edit: bool) -> Remote {
-    Remote::from_raw(
-        123,
-        30,
-        &json!({
-            "id": 123, "canEdit": can_edit, "removedHitPoints": 30, "temporaryHitPoints": 0,
-            "inspiration": null, "bonusHitPoints": null,
-            "currencies": {"cp": 1, "sp": 2, "ep": 0, "gp": 40, "pp": null},
-            "inventory": [
-                {"id": 7, "quantity": 20, "definition": {"name": "Arrows"}},
-                {"id": 8, "quantity": 1, "limitedUse": {"maxUses": 7, "numberUsed": 2}, "definition": {"name": "Wand of Magic Missiles"}}
-            ],
-            "creatures": [{"id": 9, "name": "", "removedHitPoints": 3, "temporaryHitPoints": null, "definition": {"name": "Wolf", "averageHitPoints": 11}}],
-            "classes": [
-                {"id": 50, "level": 3, "hitDiceUsed": 1, "definition": {"name": "Fighter", "hitDice": 10}},
-                {"id": 51, "level": 2, "hitDiceUsed": null, "definition": {"name": "Wizard", "hitDice": 6}}
-            ]
-        }),
-    )
-    .unwrap()
+    Remote::from_raw(123, 30, &full_sheet(can_edit)).unwrap()
+}
+fn full_sheet(can_edit: bool) -> Value {
+    json!({
+        "id": 123, "canEdit": can_edit, "removedHitPoints": 30, "temporaryHitPoints": 0,
+        "inspiration": null, "bonusHitPoints": null,
+        "currencies": {"cp": 1, "sp": 2, "ep": 0, "gp": 40, "pp": null},
+        "inventory": [
+            {"id": 7, "quantity": 20, "definition": {"name": "Arrows"}},
+            {"id": 8, "quantity": 1, "limitedUse": {"maxUses": 7, "numberUsed": 2}, "definition": {"name": "Wand of Magic Missiles"}}
+        ],
+        "creatures": [{"id": 9, "name": "", "removedHitPoints": 3, "temporaryHitPoints": null, "definition": {"name": "Wolf", "averageHitPoints": 11}}],
+        "classes": [
+            {"id": 50, "level": 3, "hitDiceUsed": 1, "definition": {"name": "Fighter", "hitDice": 10}},
+            {"id": 51, "level": 2, "hitDiceUsed": null, "definition": {"name": "Wizard", "hitDice": 6}}
+        ]
+    })
 }
 #[test]
 fn inspiration_bonus_purse_items_companions_and_hit_dice_are_read_with_their_identities() {
@@ -831,79 +768,41 @@ fn new_groups_write_exact_payloads_and_read_back_each_change() {
     let out = exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false).unwrap();
     assert!(out.blocked.is_empty(), "{:?}", out.blocked);
     assert_eq!(out.remote.groups, desired);
-    let sent: Vec<_> = fake
-        .writes
-        .iter()
-        .map(|w| (w.route.as_str(), w.body.clone()))
-        .collect();
-    assert_eq!(
-        sent,
-        vec![
-            (
-                "/creature/hp",
-                json!({"characterId": 123, "id": 9, "removedHitPoints": 11, "temporaryHitPoints": 4})
-            ),
-            (
-                "/inventory/currency/gold",
-                json!({"characterId": 123, "amount": 35, "destinationEntityId": 123, "destinationEntityTypeId": CHARACTER_ENTITY_TYPE})
-            ),
-            (
-                "/inventory/currency/platinum",
-                json!({"characterId": 123, "amount": 1, "destinationEntityId": 123, "destinationEntityTypeId": CHARACTER_ENTITY_TYPE})
-            ),
-            (
-                "/life/hp/bonus",
-                json!({"characterId": 123, "bonusHitPoints": -5})
-            ),
-            (
-                "/character/inspiration",
-                json!({"characterId": 123, "inspiration": true})
-            ),
-            (
-                "/inventory/item/charge",
-                json!({"characterId": 123, "id": 8, "charges": 3})
-            ),
-            (
-                "/inventory/item/quantity",
-                json!({"characterId": 123, "id": 8, "quantity": 2})
-            ),
-        ]
-    );
+    let coin = |amount: i64| json!({"amount": amount, "destinationEntityId": 123, "destinationEntityTypeId": CHARACTER_ENTITY_TYPE});
+    let grit = json!({"id": 9, "removedHitPoints": 11, "temporaryHitPoints": 4});
+    let sent = [
+        ("/creature/hp", grit),
+        ("/inventory/currency/gold", coin(35)),
+        ("/inventory/currency/platinum", coin(1)),
+        ("/life/hp/bonus", json!({"bonusHitPoints": -5})),
+        ("/character/inspiration", json!({"inspiration": true})),
+        ("/inventory/item/charge", json!({"id": 8, "charges": 3})),
+        ("/inventory/item/quantity", json!({"id": 8, "quantity": 2})),
+    ];
+    assert_eq!(fake.writes.len(), sent.len());
     // Each write is read back before the next.
     assert_eq!(fake.read_count, 1 + sent.len());
+    for (write, (route, mut body)) in fake.writes.iter().zip(sent) {
+        body["characterId"] = 123.into();
+        assert_eq!((write.route.as_str(), &write.body), (route, &body));
+    }
 }
 #[test]
 fn new_groups_refuse_values_the_sheet_cannot_hold() {
     let r = full_remote(true);
     // The sheet works maximums out itself, so the stat block's numbers are not limits.
+    let item =
+        |id: u64, quantity, charges| json!({"id": id, "quantity": quantity, "charges": charges});
+    let hurt = json!({"id": 9, "removedHitPoints": 12, "temporaryHitPoints": 0});
+    let owed = json!({"pp": 0, "gp": -1, "ep": 0, "sp": 2, "cp": 1});
     for (key, value, fits) in [
-        (
-            "item/8",
-            json!({"id": 8, "quantity": 0, "charges": 2}),
-            false,
-        ),
-        (
-            "item/8",
-            json!({"id": 99, "quantity": 1, "charges": 2}),
-            false,
-        ),
-        (
-            "item/8",
-            json!({"charges": 8, "id": 8, "quantity": 1}),
-            true,
-        ),
-        (
-            "creature/9",
-            json!({"id": 9, "removedHitPoints": 12, "temporaryHitPoints": 0}),
-            true,
-        ),
+        ("item/8", item(8, 0, 2), false),
+        ("item/8", item(99, 1, 2), false),
+        ("item/8", item(8, 1, 8), true),
+        ("creature/9", hurt, true),
         ("hp_bonus", json!({"bonusHitPoints": 1000}), false),
         ("inspiration", json!({"inspiration": 1}), false),
-        (
-            "currency",
-            json!({"pp": 0, "gp": -1, "ep": 0, "sp": 2, "cp": 1}),
-            false,
-        ),
+        ("currency", owed, false),
     ] {
         assert_eq!(mutations(&r, key, &value).is_ok(), fits, "{key} {value}");
     }
@@ -936,11 +835,19 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
             "a rest cannot follow the sign-in or campaign link"
         );
     }
-    let mut fake = Fake::new(r.clone());
-    let (_, taken) = act(&mut fake, &short).unwrap();
+    // One write and a fresh read. A sheet that says no gets no write.
+    let send = |remote: &Remote, action: &SheetAction, lost| {
+        let mut fake = Fake::new(remote.clone());
+        fake.failure_after_apply = lost;
+        let taken = sent_once(act(&mut fake, action)).taken;
+        let sent = fake.writes.pop();
+        assert!(fake.writes.is_empty(), "never sent again");
+        assert_eq!(fake.read_count, 1 + usize::from(sent.is_some()));
+        (taken, sent)
+    };
+    let (taken, w) = send(&r, &short, false);
+    let w = w.unwrap();
     assert_eq!(taken, Ok(()));
-    assert_eq!((fake.read_count, fake.writes.len()), (2, 1));
-    let w = &fake.writes[0];
     assert_eq!(
         (w.method.clone(), w.route.as_str()),
         (Method::POST, "/character/rest/short")
@@ -955,74 +862,44 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
         rejected: BTreeMap::new(),
         reset_max_hp_bonus: false,
     };
-    let mut fake = Fake::new(r.clone());
-    let (_, taken) = act(&mut fake, &too_many).unwrap();
-    assert!(taken.is_err() && fake.writes.is_empty());
+    assert!(matches!(send(&r, &too_many, false), (Err(_), None)));
 
     // Restore to life goes only while the new read still shows 0 HP.
+    let restore = SheetAction::RestoreLife { full: false };
     let mut alive = r.clone();
-    alive.groups.insert(
-        "hp".into(),
-        json!({"removedHitPoints": 10, "temporaryHitPoints": 0}),
-    );
-    let mut fake = Fake::new(alive);
-    let (_, taken) = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
-    assert!(matches!(taken, Err(e) if e.contains("no longer at 0 HP")));
-    assert!(fake.writes.is_empty());
-    let mut fake = Fake::new(r.clone());
-    let _ = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
+    alive.groups.get_mut("hp").unwrap()["removedHitPoints"] = 10.into();
+    let (taken, sent) = send(&alive, &restore, false);
+    assert!(sent.is_none() && taken.unwrap_err().contains("no longer at 0 HP"));
+    let w = send(&r, &restore, false).1.unwrap();
     assert_eq!(
-        (
-            fake.writes[0].method.clone(),
-            fake.writes[0].route.as_str(),
-            fake.writes[0].body.clone()
-        ),
-        (
-            Method::PUT,
-            "/life/restore",
-            json!({"characterId": 123, "totalHp": 30, "restoreType": 2})
-        )
+        (&w.method, w.route.as_str()),
+        (&Method::PUT, "/life/restore")
+    );
+    assert_eq!(
+        w.body,
+        json!({"characterId": 123, "totalHp": 30, "restoreType": 2})
     );
 
-    // A party rest sent outside a sync gets one write and a fresh read.
     let long = SheetAction::LongRest {
         reset_max_hp_bonus: true,
         reduce_exhaustion: true,
     };
-    let mut fake = Fake::new(r.clone());
-    let sent = sent_once(act(&mut fake, &long));
-    assert_eq!(sent.taken, Ok(()));
-    assert_eq!((fake.read_count, fake.writes.len()), (2, 1));
-    assert_eq!(fake.writes[0].route, "/character/rest/long");
+    let (taken, w) = send(&r, &long, false);
+    let w = w.unwrap();
+    assert_eq!((taken, w.route.as_str()), (Ok(()), "/character/rest/long"));
     assert_eq!(
-        fake.writes[0].body,
+        w.body,
         json!({"characterId": 123, "resetMaxHpModifier": true, "adjustConditionLevel": true})
     );
-    let mut fake = Fake::new(full_remote(false));
-    let sent = sent_once(act(&mut fake, &long));
-    assert!(matches!(sent.taken, Err(e) if e.contains("cannot edit")));
-    assert!(
-        fake.writes.is_empty(),
-        "a sheet this sign-in cannot edit gets nothing"
-    );
-    let mut fake = Fake::new(r);
-    fake.failure_after_apply = true;
-    let sent = sent_once(act(&mut fake, &long));
-    assert!(matches!(sent.taken, Err(e) if e.contains("Check the sheet")));
-    assert_eq!(
-        (fake.read_count, fake.writes.len()),
-        (2, 1),
-        "an uncertain write is read back without sending it again"
-    );
+    let (taken, sent) = send(&full_remote(false), &long, false);
+    assert!(sent.is_none() && taken.unwrap_err().contains("cannot edit"));
+    let (taken, sent) = send(&r, &long, true);
+    assert!(sent.is_some() && taken.unwrap_err().contains("Check the sheet"));
 }
 #[test]
 fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     let r = full_remote(true);
-    let mut sync = CombatSync::default();
-    sync.enabled = true;
-    sync.desired = r.groups.clone();
-    sync.remote = Some(r.clone());
-    sync.fresh = true;
+    let mut sync = synced(&r);
     let long = SheetAction::LongRest {
         reset_max_hp_bonus: false,
         reduce_exhaustion: true,
@@ -1037,10 +914,9 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     assert!(sync.request(long.clone()).is_ok());
     // One is queued, so another waits.
     assert!(sync.request(long).is_err());
-    let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
-    assert_eq!(review.queued, ["Mira · long rest"]);
-    assert!(review.sent.is_empty());
-    // #1099: stopping sync drops a rest that has not gone, and the panel says so.
+    let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
+    assert_eq!(asks.unwrap(), ["Mira: the long rest has not gone."]);
+    // Stopping sync drops a rest that has not gone, and the panel says so.
     sync.stop();
     assert!(matches!(sync.action, ActionState::Idle));
     assert_eq!(
@@ -1053,9 +929,8 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     // A rest on its way when sync stops has an unknown result, and the panel says so.
     sync.dispatch(|_, _| mpsc::channel().1);
     sync.action = ActionState::Sent("long rest");
-    let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
-    assert_eq!(review.sent, ["Mira · long rest"]);
-    assert!(review.queued.is_empty());
+    let asks = unfinished(std::iter::once(("Mira".into(), &sync)));
+    assert_eq!(asks.unwrap(), ["Mira: the long rest is on its way."]);
     sync.stop();
     assert!(matches!(&sync.notice, Some(Err(words)) if words.contains("Check the sheet")));
     sync.start();

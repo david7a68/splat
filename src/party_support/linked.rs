@@ -2,7 +2,7 @@
 //! sheet gets a reply.
 use super::Party;
 use crate::auth::Session;
-use crate::combat_sync::{CombatSync, SheetEdits, StopSync, SyncState};
+use crate::combat_sync::{CombatSync, SheetEdits, SyncState, unfinished};
 use crate::state_context::StateContext;
 use splat_content::recovery::{Drafts, Kind};
 use uuid::Uuid;
@@ -21,6 +21,10 @@ impl SheetOwner {
             campaign: reader.remote_campaign()?.parse().ok()?,
             character: id.parse().ok()?,
         })
+    }
+
+    fn object(self) -> String {
+        format!("{}-{}", self.campaign, self.character)
     }
 
     fn available(self, reader: &crate::party_sync::Reader) -> bool {
@@ -56,14 +60,6 @@ pub struct PendingSheet {
     pub name: String,
     pub values: Vec<String>,
     pub advice: &'static str,
-    pub step: SheetStep,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SheetStep {
-    Link,
-    Start,
-    Other,
 }
 
 impl Party {
@@ -125,10 +121,12 @@ impl Party {
         Some(&self.linked.get(&owner)?.sync)
     }
 
+    /// For the DM's next act on this sheet, which ends the result of the last.
     pub fn editor_mut(&mut self, owner: SheetOwner) -> Option<&mut CombatSync> {
         if self.selected_owner() != Some(owner) || self.by_hand.form.is_some() {
             return None;
         }
+        self.acts.changed(owner.object());
         Some(&mut self.linked.get_mut(&owner)?.sync)
     }
 
@@ -136,21 +134,11 @@ impl Party {
         self.campaign.is_some_and(|id| !self.sync_off.contains(&id))
     }
 
-    fn label(&self, owner: &SheetOwner, sheet: &Linked) -> String {
-        let same = |other: &&Linked| other.name == sheet.name;
-        if self.linked.values().filter(same).count() < 2 {
-            return sheet.name.clone();
-        }
-        let (campaign, character) = (owner.campaign, owner.character);
-        let name = &sheet.name;
-        format!("{name} · D&D Beyond campaign {campaign} · Character {character}")
-    }
-
     pub fn request_combat_sync(&mut self, enabled: bool) {
         if !enabled {
-            let sheets = self.linked.iter();
-            let sheets = sheets.map(|(owner, sheet)| (self.label(owner, sheet), &sheet.sync));
-            self.stopping = StopSync::review(sheets);
+            let sheets = self.linked.values();
+            let sheets = sheets.map(|sheet| (sheet.name.clone(), &sheet.sync));
+            self.stopping = unfinished(sheets);
         }
         if self.stopping.is_none() {
             self.set_combat_sync(enabled);
@@ -229,14 +217,11 @@ impl Party {
         if !sync.enabled {
             let words = "Turn on Combat sync in Party to review the unsent changes.";
             sync.pending_changes().then_some(words)
-        } else if sync.state() == SyncState::Conflict {
-            Some("Settle the conflicts first.")
-        } else if sync.busy() || sync.awaiting_action() {
-            Some("Wait for the current sheet read.")
-        } else if sync.pending_changes() {
-            Some("Wait until your changes reach D&D Beyond.")
+        } else if sync.ready() {
+            sync.action_blocker()
         } else {
-            None
+            sync.has_work()
+                .then_some("Wait for the current sheet read.")
         }
     }
 
@@ -272,48 +257,22 @@ impl Party {
         let campaign = self.reader.remote_campaign().and_then(|id| id.parse().ok());
         self.linked.iter().filter_map(move |(&owner, sheet)| {
             let sync = &sheet.sync;
-            let (step, advice) = if campaign != Some(owner.campaign) {
-                (
-                    SheetStep::Link,
-                    "Link the original D&D Beyond campaign to compare these values.",
-                )
-            } else if !self.connected {
-                (
-                    SheetStep::Other,
-                    "Connect in Settings to compare these values with the sheet.",
-                )
-            } else if !owner.available(&self.reader) {
-                (
-                    SheetStep::Other,
-                    "This sheet is unavailable. Refresh the party to read it again.",
-                )
+            let advice = if campaign != Some(owner.campaign) {
+                "Link the original D&D Beyond campaign to compare these values."
             } else if !sync.enabled {
-                (
-                    SheetStep::Start,
-                    "Turn on Combat sync for the party to compare the values.",
-                )
+                "Connect, refresh the party and turn on Combat sync to compare these values."
             } else if sync.read_only() {
-                (
-                    SheetStep::Other,
-                    "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond.",
-                )
+                "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
             } else if sync.state() == SyncState::Conflict {
-                (
-                    SheetStep::Other,
-                    "Choose which values to keep on the Sync tab.",
-                )
+                "Choose which values to keep on the Sync tab."
             } else {
-                (
-                    SheetStep::Other,
-                    "Wait for D&D Beyond to confirm these changes.",
-                )
+                "Wait for D&D Beyond to confirm these changes."
             };
             Some(PendingSheet {
                 owner,
                 values: sync.sheet_edits()?.descriptions(),
-                name: self.label(&owner, sheet),
+                name: sheet.name.clone(),
                 advice,
-                step,
             })
         })
     }
@@ -353,8 +312,7 @@ impl Party {
         let name = sheet.name.clone();
         let words = format!("Discarded unsent sheet changes for “{name}”.");
         let undo = format!("Undo discard {name}");
-        let object = format!("{}-{}", owner.campaign, owner.character);
-        self.acts.done(object, words, undo, move |party| {
+        self.acts.done(owner.object(), words, undo, move |party| {
             let restored = party.restore_edits(owner, name.clone(), edits.clone());
             let other = || format!("{name} has other unsent changes.");
             restored.then_some(()).ok_or_else(other)

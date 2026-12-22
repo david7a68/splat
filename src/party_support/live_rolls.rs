@@ -134,10 +134,8 @@ impl Reader {
                 }
                 self.connection = Connection::Live;
                 self.inventory.invalidate();
-                self.stream_failures = 0;
                 self.reconnect_at = None;
-                self.refresh_requested = true;
-                self.next = None;
+                self.due.push(Instant::now());
             }
             Event::Refresh => {
                 self.stream = None;
@@ -149,10 +147,7 @@ impl Reader {
                     self.rolls.push(Report::Lost);
                 }
                 self.connection = Connection::Interrupted;
-                self.stream_failures = self.stream_failures.saturating_add(1);
-                self.reconnect_at = Some(
-                    Instant::now() + Duration::from_secs(2u64.pow(self.stream_failures.min(5))),
-                );
+                self.reconnect_at = Some(Instant::now() + Duration::from_secs(15));
             }
             Event::Changed(id) => self.note_change(&id),
             Event::Roll(id, roll) => {
@@ -191,9 +186,9 @@ mod tests {
             reader.simulate_message(&format!(r#"{{"id":"{id}","gameId":12,"eventType":"dice/roll/fulfilled","messageScope":"gameId","messageTarget":"12","data":{{"context":{{"name":"Iselle"}},"action":"Stealth","rolls":[{{"rollType":"check","result":{{"total":19}}}}]}}}}"#),"12","2");
         };
         reader.receive(Event::Open);
-        reader.refresh_requested = false;
+        reader.due.clear();
         roll(&mut reader, 1);
-        assert!(!reader.refresh_requested && reader.changed.is_empty());
+        assert!(reader.due.is_empty() && reader.changed.is_empty());
         reader.receive(Event::Refresh);
         reader.receive(Event::Open);
         assert_eq!(reader.rolls.entries().len(), 1);

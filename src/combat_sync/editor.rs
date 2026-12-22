@@ -31,6 +31,7 @@ pub struct Section {
 
 pub struct Editor {
     pub writable: bool,
+    pub unread: Option<String>,
     pub life: Vec<Step>,
     pub inspiration: Option<bool>,
     pub conditions: Option<Vec<(u64, &'static str, bool)>>,
@@ -188,9 +189,18 @@ impl CombatSync {
             things,
         })
         .collect();
+        let unread: Vec<_> = sheet
+            .unread
+            .iter()
+            .map(|key| self.group_name(key))
+            .collect();
         let present = self.desired.get("conditions").and_then(Value::as_object);
         Some(Editor {
             writable: sheet.can_edit,
+            unread: (!unread.is_empty()).then(|| {
+                let names = unread.join(", ");
+                format!("Splat cannot read these on the D&D Beyond sheet, so you cannot change them here: {names}.")
+            }),
             life,
             inspiration: self
                 .desired
@@ -287,14 +297,9 @@ impl CombatSync {
         })
     }
 
-    pub fn open_rest(&mut self, long: bool) -> bool {
+    pub fn open_rest(&mut self, long: bool) {
         if self.form.is_none() && self.action_blocker().is_none() {
             self.form = Some(SheetAction::rest(long));
-        }
-        match self.form {
-            Some(SheetAction::ShortRest { .. }) => !long,
-            Some(SheetAction::LongRest { .. }) => long,
-            _ => false,
         }
     }
 
@@ -305,11 +310,10 @@ impl CombatSync {
     }
 
     pub fn preparing_rest(&self) -> bool {
-        self.form.as_ref().is_some_and(SheetAction::is_rest)
-    }
-
-    pub fn recovery_open(&self) -> bool {
-        self.form.is_some()
+        matches!(
+            self.form,
+            Some(SheetAction::ShortRest { .. } | SheetAction::LongRest { .. })
+        )
     }
 
     pub fn set_rest_dice(&mut self, class: u64, amount: &Result<i64, String>) {
@@ -345,10 +349,6 @@ impl CombatSync {
         Ok(())
     }
 
-    pub fn cancel_rest(&mut self) {
-        self.form = None;
-    }
-
     pub fn recover_rest(&mut self, drafts: &mut recovery::Drafts, owner: &str) {
         let sheet = self.sheet();
         if let Some(sheet) = sheet.filter(|_| self.enabled || self.preparing_rest()) {
@@ -375,11 +375,5 @@ impl CombatSync {
             self.form = saved;
         }
         draft.changes(drafts, self.preparing_rest(), || &self.form);
-    }
-}
-
-impl SheetAction {
-    fn is_rest(&self) -> bool {
-        matches!(self, Self::ShortRest { .. } | Self::LongRest { .. })
     }
 }

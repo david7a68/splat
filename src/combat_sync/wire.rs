@@ -4,7 +4,7 @@ use super::{SheetAction, SheetEdits};
 use crate::auth::Session;
 use reqwest::{Method, blocking::Client};
 use serde_json::{Map, Value, json};
-use splat::character::{EntitySnapshot, combat_counter, combat_health, list};
+use splat::character::{EntitySnapshot, combat_health, list};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, Weak, mpsc},
@@ -37,6 +37,7 @@ pub(super) struct Remote {
     pub max_hp: i64,
     pub can_edit: bool,
     pub groups: Groups,
+    pub unread: BTreeSet<String>,
     pub labels: BTreeMap<String, String>,
     pub limits: BTreeMap<String, i64>,
     pub hit_dice: Vec<HitDice>,
@@ -55,76 +56,79 @@ impl Remote {
             groups: combat_health(raw)?,
             ..Self::default()
         };
-        if let Some(conditions) = raw["conditions"].as_array() {
+        sheet.group("conditions".into(), raw.get("conditions"), |conditions| {
             let mut values = Map::new();
-            for condition in conditions {
-                let id = source_id(condition, "A condition")?;
-                values.insert(id.to_string(), condition["level"].clone());
+            for condition in conditions.as_array()? {
+                let (id, level) = (condition["id"].as_u64()?, &condition["level"]);
+                let known = super::CONDITIONS.iter().any(|(known, _)| *known == id);
+                let fits = id != 4 || level.as_i64().is_some_and(|n| (1..=6).contains(&n));
+                let old = values.insert(id.to_string(), level.clone());
+                (known && fits && old.is_none()).then_some(())?;
             }
-            sheet.groups.insert("conditions".into(), values.into());
-        }
-        for (field, group, levels) in [("spellSlots", "slots", 9), ("pactMagic", "pact", 5)] {
-            if let Some(slots) = raw[field].as_array() {
-                let mut values: Map<String, Value> = (1..=levels)
-                    .map(|level| (format!("level{level}"), 0.into()))
-                    .collect();
-                for slot in slots {
-                    let level = slot["level"]
-                        .as_u64()
-                        .filter(|level| (1..=levels).contains(level))
-                        .ok_or("Invalid spell slot level.")?;
-                    let used = combat_counter(&slot["used"], "slots used")?;
-                    values.insert(format!("level{level}"), used.into());
+            Some(values.into())
+        });
+        for (field, key, levels) in [("spellSlots", "slots", 9), ("pactMagic", "pact", 5)] {
+            sheet.group(key.into(), raw.get(field), |slots| {
+                let mut used = BTreeMap::new();
+                for slot in slots.as_array()? {
+                    let old = used.insert(slot["level"].as_u64()?, count(&slot["used"])?);
+                    old.is_none().then_some(())?;
                 }
-                sheet.groups.insert(group.into(), values.into());
-            }
+                let pool: Map<_, _> = (1..=levels)
+                    .map(|level| {
+                        (
+                            format!("level{level}"),
+                            used.remove(&level).unwrap_or(0).into(),
+                        )
+                    })
+                    .collect();
+                used.is_empty().then_some(pool.into())
+            });
         }
         for source in ["actions", "spells", "classSpells"] {
-            sheet.limited_uses(&raw[source])?;
+            sheet.limited_uses(&raw[source]);
         }
-        if let Some(inspiration) = raw.get("inspiration") {
-            sheet.groups.insert(
-                "inspiration".into(),
-                json!({"inspiration": inspiration == true}),
-            );
-        }
-        if let Some(bonus) = raw.get("bonusHitPoints") {
-            let bonus = match bonus {
-                Value::Null => 0,
-                bonus => bonus
-                    .as_i64()
-                    .ok_or("D&D Beyond returned an invalid maximum HP modifier.")?,
-            };
-            sheet
-                .groups
-                .insert("hp_bonus".into(), json!({"bonusHitPoints": bonus}));
-        }
-        if let Some(purse) = raw.get("currencies").filter(|purse| !purse.is_null()) {
-            let mut coins = Map::new();
-            for (field, _, name) in COINS {
-                coins.insert(field.into(), combat_counter(&purse[field], name)?.into());
-            }
-            sheet.groups.insert("currency".into(), coins.into());
-        }
+        let inspiration = raw.get("inspiration");
+        sheet.group("inspiration".into(), inspiration, |on| {
+            let on = if on.is_null() { false } else { on.as_bool()? };
+            Some(json!({"inspiration": on}))
+        });
+        sheet.group("hp_bonus".into(), raw.get("bonusHitPoints"), |bonus| {
+            let bonus = if bonus.is_null() { 0 } else { bonus.as_i64()? };
+            Some(json!({"bonusHitPoints": bonus}))
+        });
+        sheet.group("currency".into(), raw.get("currencies"), |purse| {
+            let coins = COINS.iter().map(|(coin, ..)| {
+                let amount = or_zero(purse.get(coin))?;
+                Some(((*coin).to_owned(), amount.into()))
+            });
+            Some(Value::Object(coins.collect::<Option<_>>()?))
+        });
         for item in list(&raw["inventory"]) {
-            let id = source_id(item, "An item")?;
-            let quantity = combat_counter(&item["quantity"], "item quantity")?;
-            let mut group = json!({"id": id, "quantity": quantity});
-            if let Some(used) = item["limitedUse"].get("numberUsed") {
-                group["charges"] = combat_counter(used, "item charges")?.into();
-            }
             let max = item["limitedUse"]["maxUses"].as_i64();
-            sheet.name(format!("item/{id}"), item, "Item", group, max);
+            sheet.thing(format!("item/{}", item["id"]), item, max, |item| {
+                let mut group =
+                    json!({"id": item["id"].as_u64()?, "quantity": count(&item["quantity"])?});
+                if let Some(used) = item["limitedUse"].get("numberUsed") {
+                    group["charges"] = or_zero(Some(used))?.into();
+                }
+                Some(group)
+            });
         }
         for creature in list(&raw["creatures"]) {
-            let id = source_id(creature, "A companion")?;
-            let group = json!({
-                "id": id,
-                "removedHitPoints": combat_counter(&creature["removedHitPoints"], "companion HP")?,
-                "temporaryHitPoints": combat_counter(&creature["temporaryHitPoints"], "companion temporary HP")?,
-            });
             let max = creature["definition"]["averageHitPoints"].as_i64();
-            sheet.name(format!("creature/{id}"), creature, "Companion", group, max);
+            sheet.thing(
+                format!("creature/{}", creature["id"]),
+                creature,
+                max,
+                |creature| {
+                    Some(json!({
+                        "id": creature["id"].as_u64()?,
+                        "removedHitPoints": or_zero(creature.get("removedHitPoints"))?,
+                        "temporaryHitPoints": or_zero(creature.get("temporaryHitPoints"))?,
+                    }))
+                },
+            );
         }
         for class in list(&raw["classes"]) {
             if let (Some(id), Some(level)) = (class["id"].as_u64(), class["level"].as_i64()) {
@@ -134,59 +138,75 @@ impl Remote {
                     name: definition["name"].as_str().unwrap_or("Class").into(),
                     die: definition["hitDice"].as_i64().unwrap_or(0),
                     level,
-                    used: combat_counter(&class["hitDiceUsed"], "hit dice used")?,
+                    used: or_zero(class.get("hitDiceUsed"))
+                        .ok_or("D&D Beyond returned invalid Hit Dice.")?,
                 });
             }
         }
         Ok(sheet)
     }
 
-    fn limited_uses(&mut self, value: &Value) -> Result<(), String> {
+    fn limited_uses(&mut self, value: &Value) {
         for item in value.as_array().into_iter().flatten() {
-            self.limited_uses(item)?;
+            self.limited_uses(item);
         }
+        let limited = &value["limitedUse"];
         if let (Some(id), Some(kind), Some(used)) = (
             value["id"].as_u64(),
             value["entityTypeId"].as_u64(),
-            value["limitedUse"].get("numberUsed"),
+            limited.get("numberUsed"),
         ) {
-            let uses = combat_counter(used, "limited uses")?;
             // Raw maxUses is only a base when a modifier or proficiency applies.
-            let limited = &value["limitedUse"];
             let plain =
                 limited["statModifierUsesId"].is_null() && limited["useProficiencyBonus"] != true;
             let max = limited["maxUses"].as_i64().filter(|max| plain && *max > 0);
-            self.name(
-                format!("limited/{kind}/{id}"),
-                value,
-                "Limited-use resource",
-                json!({"id": id, "entityTypeId": kind, "uses": uses}),
-                max,
-            );
+            self.thing(format!("limited/{kind}/{id}"), value, max, |_| {
+                Some(json!({"id": id, "entityTypeId": kind, "uses": count(used)?}))
+            });
         }
         for (key, child) in value.as_object().into_iter().flatten() {
             if key != "definition" && key != "limitedUse" {
-                self.limited_uses(child)?;
+                self.limited_uses(child);
             }
         }
-        Ok(())
     }
 
-    fn name(&mut self, key: String, source: &Value, or: &str, group: Value, limit: Option<i64>) {
+    fn thing(
+        &mut self,
+        key: String,
+        source: &Value,
+        limit: Option<i64>,
+        read: impl FnOnce(&Value) -> Option<Value>,
+    ) {
         let label = [&source["name"], &source["definition"]["name"]]
             .into_iter()
             .filter_map(Value::as_str)
             .find(|name| !name.trim().is_empty())
-            .unwrap_or(or);
+            .unwrap_or_else(|| group_label(&key));
         self.labels.insert(key.clone(), label.into());
-        if let Some(limit) = limit {
-            self.limits.insert(key.clone(), limit);
-        }
-        self.groups.insert(key, group);
+        self.limits.extend(limit.map(|limit| (key.clone(), limit)));
+        self.group(key, Some(source), read);
     }
 
-    pub fn attach(&mut self, record: EntitySnapshot) {
-        self.record = Some(Arc::new(record));
+    /// Splat sends a group back whole, so it never fills in a value. A group with a missing,
+    /// strange or second value is `unread`: it has no controls, and the sheet names it.
+    fn group(
+        &mut self,
+        key: String,
+        source: Option<&Value>,
+        read: impl FnOnce(&Value) -> Option<Value>,
+    ) {
+        let Some(source) = source else { return };
+        match read(source) {
+            Some(value) if self.groups.get(&key).is_none_or(|old| *old == value) => {
+                self.groups.insert(key, value);
+            }
+            None if source.is_null() => {}
+            _ => {
+                self.groups.remove(&key);
+                self.unread.insert(key);
+            }
+        }
     }
 
     pub fn check_rest_dice(&self, hit_dice: &BTreeMap<u64, i64>) -> Result<(), String> {
@@ -261,10 +281,19 @@ impl Remote {
     }
 }
 
-fn source_id(value: &Value, what: &str) -> Result<u64, String> {
-    value["id"]
-        .as_u64()
-        .ok_or_else(|| format!("{what} has no source ID."))
+fn count(value: &Value) -> Option<i64> {
+    value.as_i64().filter(|n| *n >= 0)
+}
+
+/// D&D Beyond writes null for a counter that nobody used. A counter that is not there is unknown.
+fn or_zero(value: Option<&Value>) -> Option<i64> {
+    value.and_then(|value| {
+        if value.is_null() {
+            Some(0)
+        } else {
+            count(value)
+        }
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -394,7 +423,7 @@ impl Transport for Live {
             record.stat("max_hp").ok_or("Missing maximum HP.")?,
             &record.source.raw,
         )?;
-        remote.attach(record);
+        remote.record = Some(Arc::new(record));
         Ok(remote)
     }
 
@@ -404,30 +433,10 @@ impl Transport for Live {
         }
         let url = format!("{BASE}{}", mutation.route);
         let request = self.client.request(mutation.method.clone(), url);
-        let response = self
-            .session
-            .authorize(request)?
-            .json(&mutation.body)
-            .send()
-            .map_err(
-                |_| "D&D Beyond did not answer the write. Read the sheet before you try again.",
-            )?;
-        match response.status().as_u16() {
-            200..300 => {}
-            401 | 403 => {
-                return Err("D&D Beyond denied this write. Reconnect and check that this sign-in can edit the character.".into());
-            }
-            400 => {
-                return Err(
-                    "D&D Beyond rejected the change. The sheet may have changed elsewhere.".into(),
-                );
-            }
-            429 => {
-                return Err("D&D Beyond is limiting writes. Try again later.".into());
-            }
-            _ => return Err("D&D Beyond could not confirm the write.".into()),
-        }
-        let answer: Value = response.json().map_err(|_| "Unexpected write response.")?;
+        let request = self.session.authorize(request)?.json(&mutation.body);
+        let answer = crate::party_sync::send(request).map_err(|error| error.message)?;
+        let answer: Value =
+            serde_json::from_slice(&answer).map_err(|_| "Unexpected write response.")?;
         if answer["success"] != true {
             return Err("D&D Beyond did not accept the change.".into());
         }
@@ -778,7 +787,7 @@ pub(super) fn group_label(key: &str) -> &str {
         "hp_bonus" => "Maximum HP modifier",
         "currency" => "Coins",
         key if key.starts_with("item/") => "Item",
-        key if key.starts_with("creature/") => "Companion HP",
+        key if key.starts_with("creature/") => "Companion",
         _ => "Limited-use resource",
     }
 }

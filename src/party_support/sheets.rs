@@ -5,7 +5,7 @@ use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use crate::{
     auth::Login,
-    combat_sync::fraction,
+    combat_sync::{CombatSync, fraction},
     design::{self, Status, colors, icons, memo},
     party_sync::Reader,
 };
@@ -20,7 +20,7 @@ use std::time::Duration;
 use uuid::Uuid;
 #[path = "linked.rs"]
 mod linked;
-pub use linked::{PendingSheet, SheetOwner, SheetStep};
+pub use linked::{PendingSheet, SheetOwner};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tonight {
@@ -76,10 +76,9 @@ pub struct Party {
     campaign: Option<Uuid>,
     pub sync_off: BTreeSet<Uuid>,
     pub opened: BTreeMap<Uuid, String>,
-    pub stopping: Option<crate::combat_sync::StopSync>,
+    pub stopping: Option<Vec<String>>,
     pub acts: design::Acts<Party>,
     pub sync_stopped: bool,
-    pub wants_combat_sync: bool,
     pub by_hand: crate::members::ByHand,
     rested: BTreeMap<Uuid, Uuid>,
 }
@@ -92,9 +91,15 @@ pub struct CurrentHp {
 }
 
 impl Party {
-    pub fn sheet_read_failed(&self, id: &str) -> bool {
-        let sync = self.combat_for(id);
-        self.reader.errors.contains_key(id) || sync.is_some_and(|sync| sync.read_failed())
+    /// Why the words of this sheet can be old.
+    pub fn sheet_fault(&self, id: &str) -> Option<&'static str> {
+        let failed = |sync: &CombatSync| sync.enabled && sync.error.is_some();
+        if self.reader.errors.contains_key(id) {
+            return Some("Read failed");
+        }
+        self.combat_for(id)
+            .is_some_and(failed)
+            .then_some("Sync error")
     }
 
     pub fn busy(&self) -> bool {
@@ -118,7 +123,6 @@ impl Party {
             self.acts.campaign(local);
             self.stopping = None;
             self.sync_stopped = false;
-            self.wants_combat_sync = false;
             let member = opened.as_ref().and_then(|id| id.parse().ok());
             if let Some(id) = member.filter(|id| self.by_hand.member(*id).is_some())
                 && self.by_hand.form.is_none()
@@ -298,40 +302,27 @@ impl Party {
                 let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
                 let oldest = sheets.min_by_key(|record| record.source.fetched_at);
                 if let Some(oldest) = oldest {
-                    let fresh = freshness(oldest, self.connected);
+                    let fresh = connection(self.connected);
                     return Source {
                         icon: fresh.icon,
                         word: format!("Oldest sheet read {}", record_age(oldest)),
                         short: "Sheets",
-                        sheet_age: Some(compact_age(age(oldest))),
+                        sheet_age: Some(record_age(oldest)),
                         color: fresh.color,
                     };
                 }
                 (icons::WARN, "No sheets yet".to_owned(), "No sheets")
             }
-            [(HpFrom::Sheet, true)] => (icons::PARTY, "From the Party page".into(), "Party page"),
-            [(HpFrom::Fight, _)] => (icons::RUN, "From the open fight".into(), "This fight"),
-            [(HpFrom::Fight, _), (HpFrom::Sheet, false)] => (
-                icons::RUN,
-                "From the open fight, else as each sheet says".into(),
-                "Fight and sheets",
-            ),
-            [(HpFrom::LongRest, _)] => {
-                (icons::LONG_REST, "After the long rest".into(), "Long rest")
+            [(from, _)] => match from {
+                HpFrom::Fight => (icons::RUN, "From the open fight".into(), "This fight"),
+                HpFrom::LongRest => (icons::LONG_REST, "After the long rest".into(), "Long rest"),
+                HpFrom::Tonight(name) => (icons::ENCOUNTERS, format!("After {name}"), "Last fight"),
+                HpFrom::Sheet => (icons::PARTY, "From the Party page".into(), "Party page"),
+            },
+            _ => {
+                let words = "HP sources vary by character";
+                (icons::PARTY, words.into(), "Mixed HP")
             }
-            [(HpFrom::Tonight(name), _)] => {
-                (icons::ENCOUNTERS, format!("After {name}"), "Last fight")
-            }
-            [(HpFrom::Tonight(name), _), (HpFrom::Sheet, false)] => (
-                icons::ENCOUNTERS,
-                format!("After {name}, else as each sheet says"),
-                "Fights and sheets",
-            ),
-            _ => (
-                icons::PARTY,
-                "HP sources vary by character".into(),
-                "Mixed HP",
-            ),
         };
         Source {
             icon,
@@ -384,24 +375,6 @@ pub struct LiveValues {
     pub death_saves_shown: bool,
 }
 
-pub struct SyncStopped;
-
-impl SyncStopped {
-    pub const NOTICE: &str = "Combat sync stopped when the connection to D&D Beyond ended. Changes not yet sent did not reach D&D Beyond. Connect in Settings, and sync starts again.";
-
-    pub fn hover() -> &'static str {
-        "Party sync stopped when D&D Beyond disconnected. Connect, and it starts again."
-    }
-
-    pub fn rail() -> Status<'static> {
-        Status {
-            icon: icons::SYNC_OFF,
-            word: "Sync stopped",
-            color: colors().result.warning,
-        }
-    }
-}
-
 fn sheet_hp(record: &EntitySnapshot) -> (i64, i64) {
     let hp = record.initial.hp;
     (hp, record.stat("max_hp").unwrap_or(hp))
@@ -450,28 +423,19 @@ pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String>
     let hp = sum(sheets.iter().map(|record| sheet_hp(record)).collect()).unwrap_or_default();
     let mut parts = vec![format!("Saved sheets · HP {hp}")];
     parts.extend(slots.map(|slots| format!("Slots {slots}")));
-    parts.push(freshness(oldest, connected).word);
+    parts.push(connection(connected).word.to_owned());
+    parts.push(format!("Last read {}", record_age(oldest)));
     Some(parts.join(" · "))
 }
 
-pub struct Freshness {
-    pub word: String,
-    pub icon: &'static str,
-    pub color: design::Color,
-}
-
-pub fn freshness(record: &EntitySnapshot, connected: bool) -> Freshness {
+pub fn connection(connected: bool) -> Status<'static> {
     let c = colors().connection;
     let (word, icon, color) = if connected {
         ("Connected", icons::ONLINE, c.connected)
     } else {
         ("Not connected", icons::OFFLINE, c.offline)
     };
-    Freshness {
-        word: format!("{word} · Last read {}", record_age(record)),
-        icon,
-        color,
-    }
+    Status { icon, word, color }
 }
 
 fn age(record: &EntitySnapshot) -> u64 {
@@ -489,15 +453,6 @@ pub fn fetch_age(seconds: u64) -> String {
         3600..86400 => format!("{} h ago", seconds / 3600),
         86400..172800 => "1 day ago".into(),
         _ => format!("{} days ago", seconds / 86400),
-    }
-}
-
-fn compact_age(seconds: u64) -> String {
-    match seconds {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86400),
     }
 }
 
@@ -559,9 +514,7 @@ pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) 
         None => &record.initial.death_saves,
     };
     let (good, bad) = (saves.successes, saves.failures);
-    let successes = if good == 1 { "success" } else { "successes" };
-    let failures = if bad == 1 { "failure" } else { "failures" };
-    Some(format!("{good} {successes} · {bad} {failures}"))
+    Some(format!("Successes {good} · Failures {bad}"))
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -570,69 +523,40 @@ pub struct SheetEntry {
     pub meta: String,
     pub body: SheetBody,
     pub level: Option<u64>,
-    pub preparation: Option<SpellFilter>,
-    ritual: bool,
+    prepared: bool,
     pub attack: Option<usize>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpellFilter {
     Prepared,
-    Always,
-    Unprepared,
-    Unknown,
     Ritual,
     Concentration,
 }
 
 impl SpellFilter {
-    pub const ALL: [Self; 6] = [
-        Self::Prepared,
-        Self::Always,
-        Self::Unprepared,
-        Self::Unknown,
-        Self::Ritual,
-        Self::Concentration,
-    ];
+    pub const ALL: [Self; 3] = [Self::Prepared, Self::Ritual, Self::Concentration];
 
     pub fn words(self) -> &'static str {
         match self {
             Self::Prepared => "Prepared",
-            Self::Always => "Always prepared",
-            Self::Unprepared => "Not prepared",
-            Self::Unknown => "Preparation unknown",
             Self::Ritual => "Ritual",
             Self::Concentration => "Concentration",
         }
     }
 
-    pub fn parse(search: &str) -> Option<Self> {
-        let words = match search.trim() {
-            "unprepared" => "Not prepared",
-            "unknown" => "Preparation unknown",
-            words => words,
-        };
-        let mut all = Self::ALL.into_iter();
-        all.find(|filter| filter.words().eq_ignore_ascii_case(words))
-    }
-
     pub fn matches(self, entry: &SheetEntry) -> bool {
+        let SheetBody::Spell(spell) = &entry.body else {
+            return false;
+        };
+        let has = |name: &str, word: &str| {
+            let mut facts = spell.facts.iter();
+            facts.any(|(label, value)| label == name && value.contains(word))
+        };
         match self {
-            Self::Ritual => entry.ritual,
-            Self::Concentration => entry.matching_fact("concentration").is_some(),
-            _ => {
-                let always = self == Self::Prepared && entry.preparation == Some(Self::Always);
-                always || entry.preparation == Some(self)
-            }
-        }
-    }
-
-    fn preparation(spell: &Value) -> Self {
-        match spell["prepared"].as_bool() {
-            _ if spell["alwaysPrepared"] == true => Self::Always,
-            Some(true) => Self::Prepared,
-            Some(false) => Self::Unprepared,
-            None => Self::Unknown,
+            Self::Prepared => entry.prepared,
+            Self::Ritual => has("Casting time", "Ritual"),
+            Self::Concentration => has("Concentration", "Yes"),
         }
     }
 }
@@ -644,37 +568,18 @@ impl SheetEntry {
             meta,
             body: SheetBody::Prose(words),
             level: None,
-            preparation: None,
-            ritual: false,
+            prepared: false,
             attack: None,
         }
-    }
-
-    pub fn preparation_words(&self) -> Option<&'static str> {
-        let state = self
-            .preparation
-            .filter(|state| *state != SpellFilter::Prepared);
-        state.map(SpellFilter::words)
     }
 
     pub fn matching_fact(&self, search: &str) -> Option<String> {
         let SheetBody::Spell(spell) = &self.body else {
             return None;
         };
-        if search.is_empty() {
-            return None;
-        }
-        let filter = SpellFilter::parse(search);
-        spell.facts.iter().find_map(|(label, value)| match filter {
-            Some(SpellFilter::Concentration) => {
-                (label == "Concentration" && value == "Yes").then(|| label.clone())
-            }
-            Some(SpellFilter::Ritual) if !self.ritual || label != "Casting time" => None,
-            _ => {
-                let words = design::fact::words(label, [value]);
-                words.to_lowercase().contains(search).then_some(words)
-            }
-        })
+        let facts = spell.facts.iter().filter(|_| !search.is_empty());
+        let mut facts = facts.map(|(label, value)| design::fact::words(label, [value]));
+        facts.find(|words| words.to_lowercase().contains(search))
     }
 }
 
@@ -731,13 +636,10 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
     let words = character::spell_description(def).unwrap_or(NO_DESCRIPTION);
     let mut display = SpellDisplay::from_casting(&casting, spell_markdown(words));
     let facts = &mut display.facts;
-    if ritual_only {
-        let time = facts.iter().position(|(key, _)| key == "Casting time");
-        if let Some(at) = time {
-            facts[at].0 = "Base casting time".into();
-        }
-        let ritual = ("Casting time".into(), "Ritual only".into());
-        facts.insert(time.unwrap_or(facts.len()), ritual);
+    if let Some((_, time)) = facts.iter_mut().find(|(key, _)| key == "Casting time")
+        && ritual_only
+    {
+        *time = format!("Ritual only ({time})");
     }
     let number = |value: &Value| value.as_u64().filter(|n| *n > 0);
     let words = |value: &Value| {
@@ -772,23 +674,17 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
     entry.level = def["level"].as_u64();
     let mut meta = Vec::new();
     if page == 2 {
-        entry.preparation = (def["level"] != 0).then(|| SpellFilter::preparation(v));
-        entry.ritual = def["ritual"] == true || v["castOnlyAsRitual"] == true;
-        meta.extend(entry.preparation_words().map(str::to_owned));
-        let spell = sheet_spell(v, def);
-        meta.extend(
-            spell
-                .facts
-                .iter()
-                .filter_map(|(label, value)| match label.as_str() {
-                    "Range" | "Casting time" | "Cast at level" | "Save DC" | "Printed damage" => {
-                        Some(format!("{label}: {value}"))
-                    }
-                    "Concentration" if value == "Yes" => Some(label.clone()),
-                    _ => None,
-                }),
-        );
-        entry.body = SheetBody::Spell(Arc::new(spell));
+        // A spell that is simply prepared needs no words.
+        let (prepared, words) = match v["prepared"].as_bool() {
+            _ if def["level"] == 0 => (false, None),
+            _ if v["alwaysPrepared"] == true => (true, Some("Always prepared")),
+            Some(true) => (true, None),
+            Some(false) => (false, Some("Not prepared")),
+            None => (false, Some("Preparation unknown")),
+        };
+        entry.prepared = prepared;
+        meta.extend(words.map(str::to_owned));
+        entry.body = SheetBody::Spell(Arc::new(sheet_spell(v, def)));
     } else {
         if page == 3 {
             let worn = v["equipped"] == true;
@@ -997,46 +893,29 @@ mod sheet_now_tests {
     use serde_json::json;
 
     #[test]
-    fn overview_death_saves_covers_live_stored_hidden_and_all_counts() {
-        for successes in 0..=2 {
-            for failures in 0..=2 {
-                let expected = format!(
-                    "{successes} {} · {failures} {}",
-                    if successes == 1 {
-                        "success"
-                    } else {
-                        "successes"
-                    },
-                    if failures == 1 { "failure" } else { "failures" }
-                );
-                let mut stored = wizard(0);
-                stored.initial.death_saves = splat::character::DeathSaves {
-                    successes,
-                    failures,
-                };
-                assert_eq!(
-                    super::overview_death_saves(&stored, None),
-                    Some(expected.clone())
-                );
-                let mut live = super::LiveValues {
-                    hp: Some(1),
-                    max_hp: Some(25),
-                    temporary_hp: 0,
-                    conditions: vec![],
-                    death_saves: stored.initial.death_saves.clone(),
-                    death_saves_shown: false,
-                };
-                stored.initial.death_saves.successes = 3;
-                stored.initial.death_saves.failures = 3;
-                assert_eq!(
-                    super::overview_death_saves(&stored, Some(&live)),
-                    Some(expected)
-                );
-                live.hp = Some(0);
-                live.death_saves_shown = true;
-                assert_eq!(super::overview_death_saves(&stored, Some(&live)), None);
-            }
-        }
+    fn overview_death_saves_come_from_the_live_sheet_until_it_shows_them() {
+        let mut stored = wizard(0);
+        let saves = |successes, failures| splat::character::DeathSaves {
+            successes,
+            failures,
+        };
+        stored.initial.death_saves = saves(1, 2);
+        let words = |live: Option<&super::LiveValues>| super::overview_death_saves(&stored, live);
+        assert_eq!(words(None).as_deref(), Some("Successes 1 · Failures 2"));
+        let mut live = super::LiveValues {
+            hp: Some(1),
+            max_hp: Some(25),
+            temporary_hp: 0,
+            conditions: vec![],
+            death_saves: saves(0, 1),
+            death_saves_shown: false,
+        };
+        assert_eq!(
+            words(Some(&live)).as_deref(),
+            Some("Successes 0 · Failures 1")
+        );
+        live.death_saves_shown = true;
+        assert_eq!(words(Some(&live)), None);
     }
 
     #[test]
@@ -1116,10 +995,10 @@ mod sheet_now_tests {
             entries[1].matching_fact("range").as_deref(),
             Some("Range: 90 ft")
         );
-        assert_eq!(entries[0].preparation_words(), Some("Not prepared"));
-        assert_eq!(entries[1].preparation_words(), None);
+        assert_eq!(entries[0].meta, "Not prepared");
+        assert_eq!(entries[1].meta, "");
         for entry in &entries {
-            assert!(entry.meta.contains("Ritual"));
+            assert!(super::SpellFilter::Ritual.matches(entry));
             let super::SheetBody::Spell(spell) = &entry.body else {
                 panic!("expected spell")
             };
@@ -1190,8 +1069,7 @@ mod sheet_now_tests {
         assert!(!ritual.matches(&copies[0]));
         assert!(ritual.matches(&copies[1]));
         for fact in [
-            "Casting time: Ritual only",
-            "Base casting time: 1 action",
+            "Casting time: Ritual only (1 action)",
             "Cast at level: 3",
             "Save DC: 15",
             "Restriction: While holding the staff",
@@ -1228,7 +1106,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// iter-20-R-FD8: a Party tile says where its attack lands, as Library and run tiles do,
+    /// A Party tile says where its attack lands, as Library and run tiles do,
     /// when the sheet gives it; a sheet without a distance keeps one line.
     #[test]
     fn a_sheets_attack_tile_says_where_it_lands() {

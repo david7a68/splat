@@ -92,34 +92,26 @@ enum ActionState {
     Sent(&'static str),
 }
 
-#[derive(Default)]
-pub struct StopSync {
-    pub changes: Vec<String>,
-    pub queued: Vec<String>,
-    pub sent: Vec<String>,
+/// What D&D Beyond has not confirmed, a line for each. A stop with none of it asks nothing.
+pub fn unfinished<'a>(
+    sheets: impl Iterator<Item = (String, &'a CombatSync)>,
+) -> Option<Vec<String>> {
+    let mut lines = Vec::new();
+    for (name, sync) in sheets {
+        lines.extend(match &sync.action {
+            ActionState::Queued(action) => {
+                Some(format!("{name}: the {} has not gone.", action.name()))
+            }
+            ActionState::Sent(action) => Some(format!("{name}: the {action} is on its way.")),
+            ActionState::Idle => None,
+        });
+        lines.extend(sync.pending_changes().then(|| unsent(&name)));
+    }
+    (!lines.is_empty()).then_some(lines)
 }
 
-impl StopSync {
-    pub fn review<'a>(sheets: impl Iterator<Item = (String, &'a CombatSync)>) -> Option<Self> {
-        let mut review = Self::default();
-        for (name, sync) in sheets {
-            match &sync.action {
-                ActionState::Queued(action) => {
-                    review.queued.push(format!("{name} · {}", action.name()));
-                }
-                ActionState::Sent(action) => review.sent.push(format!("{name} · {action}")),
-                ActionState::Idle if sync.writing() => {
-                    review.sent.push(format!("{name} · sheet update"));
-                }
-                ActionState::Idle => {}
-            }
-            if sync.pending_changes() {
-                review.changes.push(name);
-            }
-        }
-        let empty = review.changes.is_empty() && review.queued.is_empty() && review.sent.is_empty();
-        (!empty).then_some(review)
-    }
+pub fn unsent(name: &str) -> String {
+    format!("{name}: D&D Beyond has not confirmed the changes.")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -142,8 +134,7 @@ pub struct ConflictRow {
     pub message: String,
     pub splat: String,
     pub beyond: String,
-    pub use_label: String,
-    pub keep_label: String,
+    pub keep: &'static str,
     pub busy: Option<&'static str>,
     pub keep_blocked: Option<&'static str>,
 }
@@ -181,8 +172,7 @@ pub struct CombatSync {
     pub updated: bool,
     /// The DM chose the sheet's value in a conflict. The run makes it a named Undo step.
     pub chose_remote: bool,
-    session_lost: bool,
-    first_read: bool,
+    /// What was last matched, from the first read until the fight compares it.
     matched: Option<Groups>,
     action: ActionState,
     pub notice: Option<Result<&'static str, String>>,
@@ -244,7 +234,7 @@ impl CombatSync {
             }
         }
         self.enabled = false;
-        if std::mem::take(&mut self.session_lost) {
+        if self.session_lost() {
             self.error = None;
         }
     }
@@ -257,12 +247,11 @@ impl CombatSync {
         if self.enabled {
             self.stop();
             self.error = Some(SESSION_LOST.into());
-            self.session_lost = true;
         }
     }
 
     pub fn session_lost(&self) -> bool {
-        self.session_lost
+        self.error.as_deref() == Some(SESSION_LOST)
     }
 
     pub fn unconfirmed(&self) -> bool {
@@ -308,14 +297,6 @@ impl CombatSync {
     pub fn unsent_group_names(&self) -> Vec<String> {
         let edits = self.sheet_edits().unwrap_or_default();
         edits.names.into_values().collect()
-    }
-
-    pub fn hp_conflicts_only(&self) -> bool {
-        self.blocked.keys().all(|key| key == "hp")
-    }
-
-    pub fn hp_conflict(&self) -> bool {
-        self.enabled && self.blocked.contains_key("hp")
     }
 
     fn sheet(&self) -> Option<&Remote> {
@@ -379,10 +360,6 @@ impl CombatSync {
         self.error.as_deref().filter(|_| !said)
     }
 
-    pub fn read_failed(&self) -> bool {
-        self.enabled && self.error.is_some() && !self.dirty() && !self.failed_action()
-    }
-
     pub(crate) fn has_work(&self) -> bool {
         self.busy() || self.pending_work()
     }
@@ -407,7 +384,7 @@ impl CombatSync {
             SyncState::Conflict
         } else if self.stranded() || (!self.enabled && self.unsent_only_here()) {
             SyncState::NotSent
-        } else if self.session_lost {
+        } else if self.session_lost() {
             SyncState::Stopped
         } else if self.error.is_some() {
             SyncState::Error
@@ -425,14 +402,10 @@ impl CombatSync {
     }
 
     pub fn progress(&self) -> Option<&'static str> {
-        if self.writing() || matches!(self.action, ActionState::Sent(_)) {
-            Some("Waiting for confirmation")
-        } else if self.busy() {
-            Some("Reading…")
-        } else if self.state() == SyncState::Pending {
+        if self.writing() || self.state() == SyncState::Pending {
             Some("Sending changes…")
         } else {
-            None
+            self.busy().then_some("Reading…")
         }
     }
 
@@ -488,7 +461,7 @@ impl CombatSync {
         if self.simulated || !self.keeps_all_unsent {
             return Confirmation::default();
         }
-        if self.session_lost {
+        if self.session_lost() {
             return Confirmation::default();
         }
         let epoch = session.as_ref().map_or(0, Session::epoch);
@@ -648,10 +621,6 @@ impl CombatSync {
         self.scope = Some(scope);
     }
 
-    pub fn take_first_read(&mut self) -> bool {
-        std::mem::take(&mut self.first_read)
-    }
-
     pub fn take_matched(&mut self) -> Option<Groups> {
         self.matched.take()
     }
@@ -709,7 +678,7 @@ impl CombatSync {
             } else if first {
                 CHANGED_WHILE_OFF
             } else if now.is_none() {
-                "This resource is no longer on the sheet."
+                "This is no longer on the sheet, or Splat cannot read it there."
             } else if editable_again {
                 "This sheet is editable again. Choose which values to keep."
             } else if before != now && before != local && went != now {
@@ -721,7 +690,6 @@ impl CombatSync {
         }
         self.blocked.extend(outcome.blocked);
         if first {
-            self.first_read = true;
             self.matched = Some(old.groups);
         }
         self.remote = Some(outcome.remote);
@@ -732,37 +700,28 @@ impl CombatSync {
 
     pub fn conflict_rows(&self) -> Vec<ConflictRow> {
         let max = self.max_hp().unwrap_or(0);
-        let busy = if self.busy() {
-            Some(WAIT_FOR_READ)
-        } else {
-            let failed = self.error.is_some();
-            failed.then_some("Wait for a fresh sheet read before choosing.")
-        };
+        let waits = self.busy() || self.error.is_some();
+        let busy = waits.then_some(WAIT_FOR_READ);
         let read_only = self.read_only();
         self.blocked
             .iter()
             .map(|(key, message)| {
                 let (splat, sheet) = (self.desired.get(key), self.sheet_value(key));
-                let mine = describe_change(key, splat, sheet, max);
                 ConflictRow {
                     key: key.clone(),
                     title: format!("{} conflict", self.group_name(key)),
                     message: message.clone(),
-                    splat: describe(key, splat, max),
-                    beyond: describe(key, sheet, max),
-                    use_label: match sheet {
-                        None => format!("Discard {mine} in Splat"),
-                        _ => format!("Use {} in Splat", describe_change(key, sheet, splat, max)),
-                    },
-                    keep_label: if read_only {
-                        format!("Keep {mine} in Splat only")
+                    splat: describe_change(key, splat, sheet, max),
+                    beyond: describe_change(key, sheet, splat, max),
+                    keep: if read_only {
+                        "Keep Splat’s value here"
                     } else {
-                        format!("Send {mine} to D&D Beyond")
+                        "Send Splat’s value"
                     },
                     busy,
                     keep_blocked: busy.or_else(|| {
                         let gone = sheet.is_none() && !read_only;
-                        gone.then_some("The sheet no longer has this.")
+                        gone.then_some("Splat cannot read this on the sheet.")
                     }),
                 }
             })

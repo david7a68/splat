@@ -1,5 +1,5 @@
 //! The party at a glance, below the Session page while a session is played.
-use crate::gui::kit::{self, IconButton, WithTooltip as _};
+use crate::gui::kit::{self, IconButton, Link, WithTooltip as _};
 use crate::gui::theme::{Density, L, M, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, theme};
 use gpui::{
@@ -75,7 +75,7 @@ pub(super) fn render(
     used = widths.iter().fold(used, |sum, width| sum + *width);
     let hidden = &glances[kept..];
     if !hidden.is_empty() {
-        used += M + more_width(hidden.len()) + XS * 2.0;
+        used += M + more_width(hidden.len());
     }
     let icon = kit::measure::icon_width(window, Type::Small, source.icon);
     let source_width = |words: &str| icon + XS + small(window, words);
@@ -94,7 +94,7 @@ pub(super) fn render(
         .w(room - beside)
         .overflow_hidden()
         .children(shown)
-        .children((!hidden.is_empty()).then(|| more_members(root, hidden, window, cx)));
+        .children((!hidden.is_empty()).then(|| more_members(hidden, cx)));
     let source = words.map(|words| {
         let color = theme::color(source.color);
         let status = kit::status(&kit::Status::new(source.icon, words.to_owned(), color));
@@ -121,44 +121,22 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn more_members(
-    root: &SplatRoot,
-    hidden: &[Glance],
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let lines = hidden
+fn more_members(hidden: &[Glance], cx: &Context<SplatRoot>) -> kit::MenuButton {
+    let hp = |glance: &Glance| glance.facts().swap_remove(0);
+    let names = hidden
         .iter()
-        .map(|glance| format!("{} · {}", glance.name, glance.facts()[0]));
-    let lines: Vec<String> = lines.collect();
-    let count = format!("{} more", hidden.len());
-    let menu_id = ElementId::from("party-bar-members");
-    let opener = menu_id.clone();
-    let more = cell("party-bar-more".into()).child(kit::secondary_text(count.clone()));
-    let words = lines.join("\n");
-    let more = preview(
-        root,
-        more,
-        "party-bar-more",
-        (words, "party-bar-more-list"),
-        window,
-        cx,
-    )
-    .on_click(move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx));
-    let label = format!("{count}: {}", lines.join("; "));
-    let more = kit::named_target(more, gpui::Role::Button, label);
-    let stack = kit::v_flex().flex_none().child(kit::target(more, count));
-    if !kit::menu::is_open(&menu_id, window, cx) {
-        return stack.into_any_element();
-    }
-    let items = hidden.iter().map(|member| {
+        .map(|glance| format!("{} · {}", glance.name, hp(glance)));
+    let link = Link::new("party-bar-more", format!("{} more", hidden.len())).small();
+    let link = link.hint(names.collect::<Vec<_>>().join("\n"));
+    let menu = kit::MenuButton::link("party-bar-members", link);
+    hidden.iter().fold(menu, |menu, member| {
         let id = member.id.clone();
-        kit::MenuItem::keyed(id.clone(), member.name.clone())
-            .detail(member.facts()[0].clone())
-            .on_click(cx.listener(move |root, _, _, cx| super::open_member(root, id.clone(), cx)))
-    });
-    let menu = items.fold(kit::LayerMenu::new(menu_id), kit::LayerMenu::item);
-    menu.on_trigger(stack).into_any_element()
+        let item = kit::MenuItem::keyed(id.clone(), member.name.clone()).detail(hp(member));
+        let open = move |root: &mut SplatRoot, _: &_, _: &mut _, cx: &mut Context<SplatRoot>| {
+            super::open_member(root, id.clone(), cx);
+        };
+        menu.item(item.on_click(cx.listener(open)))
+    })
 }
 
 fn cell(id: ElementId) -> gpui::Stateful<gpui::Div> {
@@ -185,52 +163,25 @@ fn item(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut parts = parts(glance, step, &root.app.party, window);
-    let (label, hover) = (
-        std::mem::take(&mut parts.label),
-        std::mem::take(&mut parts.hover),
-    );
-    let id = format!("party-bar-{}", glance.id);
-    let row = cell(ElementId::Name(id.clone().into()))
-        .w(width)
-        .overflow_hidden();
-    let row = row.children(line(parts));
+    let label = std::mem::take(&mut parts.label);
+    let hover = SharedString::from(std::mem::take(&mut parts.hover));
+    let id = SharedString::from(format!("party-bar-{}", glance.id));
+    let focus = kit::focus::own_stop(&ElementId::Name(id.clone()), window, cx);
+    let keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
     let details = format!("party-bar-details-{}", glance.id);
+    let tip = (keyboard && !kit::menu::any_open(window, cx))
+        .then(|| kit::tooltip::anchored_named("party-bar-tip", hover.clone(), details));
+    let row = cell(ElementId::Name(id))
+        .w(width)
+        .overflow_hidden()
+        .children(line(parts));
     let member = glance.id.clone();
-    let row = preview(root, row, &id, (hover, &details), window, cx)
+    let row = kit::focus::tab_stop(row, &focus, kit::focus::Ring::Edge, window, cx)
+        .with_tooltip(hover)
+        .relative()
+        .children(tip)
         .on_click(cx.listener(move |root, _, _, cx| super::open_member(root, member.clone(), cx)));
     kit::named_target(row, gpui::Role::Button, label).into_any_element()
-}
-
-fn preview(
-    root: &SplatRoot,
-    row: gpui::Stateful<gpui::Div>,
-    id: &str,
-    (words, target): (String, &str),
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Stateful<gpui::Div> {
-    let id = ElementId::Name(id.to_owned().into());
-    let focus = kit::focus::own_stop(&id, window, cx);
-    let here = if window.last_input_was_keyboard() {
-        focus.is_focused(window)
-    } else {
-        root.pages.party.hovered_bar.as_ref() == Some(&id)
-    };
-    let show = here && !kit::menu::any_open(window, cx);
-    let key = id.clone();
-    let hover = kit::on_edit(cx, move |root: &mut SplatRoot, over: &bool| {
-        let hovered = &mut root.pages.party.hovered_bar;
-        if *over || hovered.as_ref() == Some(&key) {
-            *hovered = over.then(|| key.clone());
-        }
-    });
-    let target = SharedString::from(target.to_owned());
-    kit::focus::tab_stop(row, &focus, kit::focus::Ring::Edge, window, cx)
-        .on_hover(hover)
-        .when(show, |row| {
-            row.relative()
-                .child(kit::tooltip::anchored_named(id, words, target))
-        })
 }
 
 pub(crate) struct Parts {
@@ -259,12 +210,8 @@ pub(crate) fn parts(
             || "No successful read yet".to_owned(),
             |record| format!("Sheet last read {}", splat_party::party::record_age(record)),
         );
-        let failed = party.sheet_read_failed(&glance.id);
-        facts.push(if failed {
-            format!("Read failed · {age}")
-        } else {
-            age
-        });
+        facts.extend(party.sheet_fault(&glance.id).map(str::to_owned));
+        facts.push(age);
     }
     let name = match step.names {
         Names::Initial => &glance.short_name,

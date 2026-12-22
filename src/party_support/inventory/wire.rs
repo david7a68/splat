@@ -8,10 +8,7 @@ use reqwest::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    io::Read,
-};
+use std::collections::{HashMap, HashSet};
 
 const BASE: &str = "https://character-service.dndbeyond.com/character";
 const CAMPAIGN: u64 = 618115330;
@@ -19,7 +16,6 @@ const CONTAINER: u64 = 1439493548;
 const CUSTOM: u64 = 988229960;
 const INVALID: &str = "D&D Beyond returned an incomplete inventory. Refresh to try again.";
 const PAGE_SIZE: usize = 1000;
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Envelope<T> {
@@ -49,23 +45,9 @@ impl Live {
     }
 
     fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<Envelope<T>, String> {
-        let reply = self.session.authorize(request)?.send();
-        let reply = reply
-            .map_err(|_| "No reply from D&D Beyond. Check the inventory before trying again.")?;
-        let refused = match reply.status().as_u16() {
-            200..=299 => None,
-            401 | 403 => {
-                Some("D&D Beyond denied access. Check your sign-in and campaign permissions.")
-            }
-            429 => Some("D&D Beyond is limiting requests. Wait before trying again."),
-            _ => Some("D&D Beyond could not complete the inventory request."),
-        };
-        if let Some(refused) = refused {
-            return Err(refused.into());
-        }
-        let envelope: Envelope<T> =
-            serde_json::from_reader(std::io::BufReader::new(reply.take(MAX_BYTES)))
-                .map_err(|_| INVALID)?;
+        let request = self.session.authorize(request)?;
+        let reply = crate::party_sync::send(request).map_err(|error| error.message)?;
+        let envelope: Envelope<T> = serde_json::from_slice(&reply).map_err(|_| INVALID)?;
         if !envelope.success {
             return Err("D&D Beyond rejected the inventory request.".into());
         }
@@ -271,15 +253,15 @@ fn item(id: u64, raw: Value, attributes: Vec<Value>, in_use: bool) -> Result<(It
         || !definition.as_ref().is_some_and(known)
         || (bag && number(&raw["entityTypeId"]) != Some(CONTAINER));
     let in_use = in_use || raw["equipped"] == true || raw["isAttuned"] == true;
-    let coins = raw["currency"].as_object().into_iter().flatten();
+    let empty = |coins: &Value| {
+        let amounts = coins.as_object().map(|coins| coins.values());
+        amounts.is_some_and(|mut amounts| amounts.all(|n| *n == 0 || n.is_null()))
+    };
     let blocked = if invalid {
         Some("Check this item on D&D Beyond.")
     } else if in_use {
         Some("This item is in use. Release it on D&D Beyond first.")
-    } else if coins
-        .into_iter()
-        .any(|(_, coins)| *coins != 0 && !coins.is_null())
-    {
+    } else if !raw["currency"].is_null() && !empty(&raw["currency"]) {
         Some("Move the coins out of this container on D&D Beyond first.")
     } else {
         None
@@ -346,7 +328,7 @@ fn mutation(
             let body = json!({"id": item.id, "removeContainerContents": false});
             (Method::DELETE, "v5/inventory/item", body)
         }
-        Change::Leave(item, _) if item.whole_only() => return Err(super::CHANGED.into()),
+        Change::Leave(item, _) if item.whole_only() => return Err(super::changed(change.name())),
         Change::Leave(item, left) => {
             let body = json!({"id": item.id, "quantity": left});
             (Method::PUT, "v5/inventory/item/quantity", body)
@@ -511,17 +493,20 @@ mod tests {
         let mut coins = empty.clone();
         coins["id"] = json!(74);
         coins["currency"] = json!({"gp":1});
+        let mut strange = coins.clone();
+        strange["id"] = json!(76);
+        strange["currency"] = json!([{"gp":1}]);
         let mut loose = data["partyItems"][1].clone();
         loose["id"] = json!(75);
         loose["containerEntityId"] = json!(45);
         loose["containerEntityTypeId"] = json!(CAMPAIGN);
         let mappings = data["partyItems"].as_array_mut().unwrap();
-        mappings.extend([empty, coins, loose]);
+        mappings.extend([empty, coins, strange, loose]);
         mappings.reverse();
         let rows = inventory(serde_json::from_value(data).unwrap(), 45).unwrap();
         assert_eq!(
             rows.iter().map(|i| i.id).collect::<Vec<_>>(),
-            [75, 71, 72, 73, 74]
+            [75, 71, 72, 73, 74, 76]
         );
         assert_eq!(rows[0].location, None);
         assert_eq!(rows[1].name, "Blue bag #71");
@@ -530,6 +515,8 @@ mod tests {
         assert_eq!(rows[3].contents, Some(0));
         assert!(rows[3].blocked.is_none() && rows[3].can_store);
         assert!(!rows[3].can_adjust(), "even an empty bag is a container");
-        assert!(rows[4].blocked.is_some() && rows[4].can_store);
+        for coins in &rows[4..] {
+            assert!(coins.blocked.is_some() && coins.can_store);
+        }
     }
 }

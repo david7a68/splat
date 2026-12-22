@@ -9,6 +9,7 @@ use serde_yaml_ng::{Mapping, Value};
 use splat_campaign::file_batch::{Print, remove_seen, write};
 use splat_content::recovery;
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 #[path = "yaml_edit.rs"]
@@ -98,51 +99,35 @@ pub enum Field {
     Investigation,
 }
 
-/// Each field's label, its key in `splat_stats`, its limits and its words in the form. A number
-/// outside its limits is a slip, in the form and in a note.
-type Row = (
-    Field,
-    &'static str,
-    &'static str,
-    std::ops::RangeInclusive<i64>,
-    fn(&mut Form) -> &mut String,
-);
-const FIELDS: [Row; 9] = {
-    use Field::*;
-    [
-        (Name, "Name", "", 0..=0, |f| &mut f.name),
-        (Level, "Level", "", 1..=20, |f| &mut f.level),
-        (Class, "Class", "", 0..=0, |f| &mut f.class),
-        (ArmorClass, "Armor class", "armor_class", 1..=50, |f| {
-            &mut f.armor_class
-        }),
-        (MaxHp, "Maximum HP", "max_hp", 1..=9_999, |f| &mut f.max_hp),
-        (
-            Initiative,
-            "Initiative modifier",
-            "initiative",
-            -20..=20,
-            |f| &mut f.initiative,
-        ),
-        (
-            Perception,
-            "Passive perception",
-            "passive_perception",
-            1..=50,
-            |f| &mut f.perception,
-        ),
-        (Insight, "Passive insight", "passive_insight", 1..=50, |f| {
-            &mut f.insight
-        }),
-        (
-            Investigation,
-            "Passive investigation",
-            "passive_investigation",
-            1..=50,
-            |f| &mut f.investigation,
-        ),
-    ]
-};
+/// Each field's label, its key in `splat_stats` and its limits. A number outside its limits is a
+/// slip, in the form and in a note.
+type Row = (Field, &'static str, &'static str, RangeInclusive<i64>);
+const FIELDS: [Row; 9] = [
+    (Field::Name, "Name", "", 0..=0),
+    (Field::Level, "Level", "", 1..=20),
+    (Field::Class, "Class", "", 0..=0),
+    (Field::ArmorClass, "Armor class", "armor_class", 1..=50),
+    (Field::MaxHp, "Maximum HP", "max_hp", 1..=9_999),
+    (
+        Field::Initiative,
+        "Initiative modifier",
+        "initiative",
+        -20..=20,
+    ),
+    (
+        Field::Perception,
+        "Passive perception",
+        "passive_perception",
+        1..=50,
+    ),
+    (Field::Insight, "Passive insight", "passive_insight", 1..=50),
+    (
+        Field::Investigation,
+        "Passive investigation",
+        "passive_investigation",
+        1..=50,
+    ),
+];
 
 impl Field {
     pub fn label(self) -> &'static str {
@@ -169,9 +154,9 @@ impl Form {
             guest: party.is_some_and(|party| party["guest"] == true),
             ..Self::default()
         };
-        for (.., key, _, slot) in FIELDS.iter().filter(|row| !row.2.is_empty()) {
+        for (field, _, key, _) in FIELDS.iter().filter(|row| !row.2.is_empty()) {
             use splat_content::content::stat_blocks::stat_value;
-            *slot(&mut form) = raw(stat_value(&entry.fields, key));
+            *form.words(*field) = raw(stat_value(&entry.fields, key));
         }
         if let Some(n) = crate::design::parse_signed(&form.initiative) {
             form.initiative = format!("{n:+}");
@@ -179,13 +164,27 @@ impl Form {
         form
     }
 
+    fn words(&mut self, field: Field) -> &mut String {
+        match field {
+            Field::Name => &mut self.name,
+            Field::Level => &mut self.level,
+            Field::Class => &mut self.class,
+            Field::ArmorClass => &mut self.armor_class,
+            Field::MaxHp => &mut self.max_hp,
+            Field::Initiative => &mut self.initiative,
+            Field::Perception => &mut self.perception,
+            Field::Insight => &mut self.insight,
+            Field::Investigation => &mut self.investigation,
+        }
+    }
+
     pub fn value(&self, field: Field) -> String {
-        FIELDS[field as usize].4(&mut self.clone()).clone()
+        self.clone().words(field).clone()
     }
 
     fn number(&self, field: Field) -> Result<Option<i64>, (Field, String)> {
         let typed = self.value(field);
-        let (_, label, _, limits, _) = &FIELDS[field as usize];
+        let (_, label, _, limits) = &FIELDS[field as usize];
         if typed.trim().is_empty() {
             return match field {
                 Field::ArmorClass | Field::MaxHp | Field::Level => {
@@ -322,6 +321,16 @@ fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, Stri
     {
         return Err(reason);
     }
+    let more = |class: &Value| {
+        let mut keys = class.as_mapping().into_iter().flat_map(Mapping::keys);
+        keys.any(|key| key != "name" && key != "level")
+    };
+    if changed(Field::Class) && facts.class.is_empty() && classes(&original).iter().any(more) {
+        let name = &original.name;
+        return Err(format!(
+            "The class of {name} has more details. Remove it in the note."
+        ));
+    }
     let one_class = classes(&original).len() == 1;
     if changed(Field::Level) {
         changes.push((vec!["splat_character", "level"], Some(facts.level())));
@@ -445,7 +454,9 @@ fn read(root: &Path) -> Read {
             continue;
         }
         for copy in copies {
-            fault(copy.path, two_notes(&copy.facts.name), Some(id));
+            let name = &copy.facts.name;
+            let words = format!("Two notes hold {name}. Keep one and delete the other.");
+            fault(copy.path, words, Some(id));
         }
     }
     let by_name = |member: &Member| (member.facts.name.to_lowercase(), member.id);
@@ -453,13 +464,12 @@ fn read(root: &Path) -> Read {
     read
 }
 
-pub fn two_notes(name: &str) -> String {
-    format!("Two notes hold {name}. Keep one and delete the other.")
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Draft {
     pub of: Option<(Uuid, String, String)>,
+    /// The DM chose to save the character again after its note went away.
+    #[serde(default)]
+    gone: bool,
     pub saved: Form,
     pub form: Form,
     pub locked: Option<String>,
@@ -482,6 +492,15 @@ impl Draft {
         self.id()
             .map_or_else(|| "new".to_owned(), |id| id.to_string())
     }
+}
+
+/// The note of a draft now, next to the note as the draft read it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OnDisk<'a> {
+    Same,
+    Changed(&'a Form),
+    Gone,
+    Unreadable(&'a str),
 }
 
 #[derive(Default)]
@@ -544,7 +563,7 @@ impl ByHand {
         }
         self.read.set(read);
         if let Some(draft) = self.form.as_ref().filter(|draft| !draft.dirty()) {
-            if self.changed_on_disk(draft)
+            if self.on_disk(draft) != OnDisk::Same
                 && let Some(id) = draft.id()
             {
                 self.select(id);
@@ -578,11 +597,25 @@ impl ByHand {
         self.members().iter().find(|member| member.id == id)
     }
 
-    fn changed_on_disk(&self, draft: &Draft) -> bool {
-        draft.of.as_ref().is_some_and(|(id, path, text)| {
-            let now = self.member(*id);
-            now.is_none_or(|now| now.path != *path || now.text != *text)
-        })
+    pub fn on_disk(&self, draft: &Draft) -> OnDisk<'_> {
+        let Some((id, path, text)) = &draft.of else {
+            return OnDisk::Same;
+        };
+        if let Some(now) = self.member(*id) {
+            let same = !draft.gone && now.path == *path && now.text == *text;
+            return if same {
+                OnDisk::Same
+            } else {
+                OnDisk::Changed(&now.form)
+            };
+        }
+        let mut faults = self.faults().iter();
+        let fault = faults.find(|fault| fault.copy_of == Some(*id) || fault.path == *path);
+        match fault {
+            Some(fault) => OnDisk::Unreadable(&fault.reason),
+            None if draft.gone => OnDisk::Same,
+            None => OnDisk::Gone,
+        }
     }
 
     pub fn save_state(&self) -> Option<Save<'static>> {
@@ -590,7 +623,7 @@ impl ByHand {
         Some(Save {
             changed: draft.dirty(),
             wrong: draft.form.check().err().map(|(_, words)| words.into()),
-            conflict: self.changed_on_disk(draft),
+            conflict: self.on_disk(draft) != OnDisk::Same,
             failed: draft.error.is_some(),
             saved: draft.written,
             ..Save::default()
@@ -612,12 +645,9 @@ impl ByHand {
                 ..Form::default()
             };
             self.form = Some(Draft {
-                of: None,
                 saved: form.clone(),
                 form,
-                error: None,
-                written: false,
-                locked: None,
+                ..Draft::default()
             });
         }
     }
@@ -627,24 +657,25 @@ impl ByHand {
             of: Some((id, member.path.clone(), member.text.clone())),
             saved: member.form.clone(),
             form: member.form.clone(),
-            error: None,
-            written: false,
             locked: member.locked.clone(),
+            ..Draft::default()
         });
         self.selected = self.form.as_ref().map(|_| id);
     }
 
     pub fn edit(&mut self, field: Field, words: &str) {
-        if let Some(draft) = &mut self.form {
-            words.clone_into(FIELDS[field as usize].4(&mut draft.form));
-            draft.error = None;
-        }
+        self.change(|form| words.clone_into(form.words(field)));
     }
 
     pub fn set_guest(&mut self, guest: bool) {
+        self.change(|form| form.guest = guest);
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Form)) {
         if let Some(draft) = &mut self.form {
-            draft.form.guest = guest;
+            change(&mut draft.form);
             draft.error = None;
+            self.acts.changed(draft.key());
         }
     }
 
@@ -672,21 +703,24 @@ impl ByHand {
         }
     }
 
+    /// The DM saw the note as it is in `read`. Save meets a change after that.
     pub fn keep_edits(&mut self) {
-        self.reload();
         let Some(mut old) = self.form.take() else {
             return;
         };
-        let Some(id) = old.id().filter(|id| self.member(*id).is_some()) else {
-            old.of = old.of.filter(|(id, ..)| self.copies(*id));
+        let on_disk = self.on_disk(&old);
+        if let (OnDisk::Changed(_), Some(id)) = (on_disk, old.id()) {
+            self.select(id);
+        } else {
+            old.gone |= on_disk == OnDisk::Gone;
             self.form = Some(old);
             return;
-        };
-        self.select(id);
+        }
         if let Some(draft) = &mut self.form {
-            for (.., slot) in &FIELDS {
-                if slot(&mut old.form) != slot(&mut old.saved) {
-                    slot(&mut draft.form).clone_from(slot(&mut old.form));
+            for (field, ..) in &FIELDS {
+                let mine = old.form.value(*field);
+                if mine != old.saved.value(*field) {
+                    *draft.form.words(*field) = mine;
                 }
             }
             if old.form.guest != old.saved.guest {
@@ -726,10 +760,6 @@ impl ByHand {
         }
     }
 
-    pub fn copies(&self, id: Uuid) -> bool {
-        self.faults().iter().any(|fault| fault.copy_of == Some(id))
-    }
-
     pub fn delete(&mut self, id: Uuid) {
         let (Some((_, root)), Some(member)) = (self.root.clone(), self.member(id).cloned()) else {
             return;
@@ -740,8 +770,9 @@ impl ByHand {
         if self.dirty_for(id) {
             return self.acts.refuse(SAVE_OR_DISCARD);
         }
-        if self.copies(id) {
-            return self.acts.refuse(two_notes(&name));
+        if self.member(id).is_none() {
+            let words = format!("The note of {name} changed. Check it before you delete it.");
+            return self.acts.refuse(words);
         }
         let bytes = match remove_seen(&path, &Print::of(member.text.as_bytes())) {
             Ok(bytes) => bytes,
@@ -756,7 +787,7 @@ impl ByHand {
         let undo = format!("Undo delete {name}");
         self.acts.done(id, words, undo, move |hand| {
             hand.reload();
-            if hand.member(id).is_some() || hand.copies(id) {
+            if hand.member(id).is_some() {
                 return Err(format!("Another note now holds {name}."));
             }
             let written = write(&path, None, &bytes);
@@ -777,7 +808,7 @@ impl ByHand {
         let planned = match &draft.of {
             None => new_note(&draft.form).map(|(path, text)| (path, None, text)),
             Some((_, path, old)) => edited_note(old, &draft.saved, &draft.form)
-                .map(|text| (path.clone(), Some(old.as_str()), text)),
+                .map(|text| (path.clone(), (!draft.gone).then_some(old.as_str()), text)),
         };
         #[allow(
             clippy::disallowed_methods,
@@ -788,8 +819,6 @@ impl ByHand {
         });
         match written {
             Ok((entry, _)) => {
-                self.acts.changed(draft.key());
-                self.acts.changed(entry.id);
                 self.reload();
                 self.select(entry.id);
                 if let Some(draft) = &mut self.form {

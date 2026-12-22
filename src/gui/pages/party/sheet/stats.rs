@@ -2,7 +2,6 @@
 //! owns spell slots.
 use super::*;
 use crate::gui::theme::{HAIRLINE_WIDTH, LINE_GAP};
-use splat_character::character::Check;
 
 const SCORE: Pixels = px(42.);
 const CHECK: Pixels = px(44.);
@@ -34,14 +33,14 @@ fn heading(title: &'static str, pitch: Pixels) -> gpui::Div {
 }
 
 impl Stats<'_> {
-    pub(super) fn panel(self, root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
+    pub(super) fn panel(self) -> AnyElement {
         let stacked = self.room < px(360.);
         let wide = self.room >= px(520.);
         let gap = if wide { L } else { M };
-        let pitch = match (self.compact, wide) {
-            (true, _) => MIN_TARGET,
-            (_, true) => Density::Scan.row(),
-            _ => Density::Read.row(),
+        let pitch = if self.compact {
+            MIN_TARGET
+        } else {
+            Density::Read.row()
         };
         let skill_width = (self.room - gap) * 0.44;
         let left = kit::v_flex()
@@ -50,7 +49,7 @@ impl Stats<'_> {
             .child(self.abilities(pitch, !stacked && self.room < px(410.)))
             .child(self.facts());
         let right = self
-            .skills(root, pitch, stacked || skill_width >= px(190.), cx)
+            .skills(pitch, stacked || skill_width >= px(190.))
             .when(!stacked, |col| col.w(skill_width).flex_none());
         let selection = self.id(format!("stats-{}", self.record.definition.splat_id));
         let columns = kit::flex_row()
@@ -124,53 +123,39 @@ impl Stats<'_> {
         kit::v_flex().child(header).children(rows)
     }
 
-    fn skills(
-        &self,
-        root: &SplatRoot,
-        pitch: Pixels,
-        show_ability: bool,
-        cx: &Context<SplatRoot>,
-    ) -> gpui::Div {
-        const KEY: &str = "party-skill-key";
-        let open = root.pages.party.open.contains(KEY);
-        let show = toggle(KEY.to_owned(), cx);
-        let key = Link::new(KEY, if open { "Hide key" } else { "Proficient" })
-            .small()
-            .name("Skill marks")
-            .hint("Show or hide the skill key")
-            .on_click(move |_, window, cx| show(&!open, window, cx));
+    fn skills(&self, pitch: Pixels, show_ability: bool) -> gpui::Div {
+        let dot = || div().size(LINE_GAP).rounded_full();
+        let dot = || dot().bg(colors().participant.condition);
         let header = heading("Skills", pitch)
             .gap(XS)
-            .child(Mark::Proficient.symbol())
-            .child(key);
+            .child(dot())
+            .child(kit::secondary_text("Proficient"));
         let rows = skill_order(self.record).into_iter().map(|at| {
             let skill = &self.record.character.skills[at];
-            let marks = marks(skill);
-            let words: Vec<_> = marks.iter().flatten().map(|mark| mark.label()).collect();
-            let trained = div().children(marks[0].map(Mark::symbol));
+            let half = skill.half_proficient && !skill.proficient && !skill.expertise;
+            let marks = [
+                (skill.expertise, "Expertise", "Exp."),
+                (half, "Half proficiency", "Half"),
+                (skill.advantage, "Advantage", "Adv."),
+                (skill.disadvantage, "Disadvantage", "Dis."),
+            ];
+            let marks = marks.into_iter().filter(|(on, ..)| *on);
+            let proficient = skill.proficient && !skill.expertise;
+            let words = proficient.then_some("Proficient").into_iter();
+            let words: Vec<_> = words.chain(marks.clone().map(|mark| mark.1)).collect();
+            let trained = (skill.proficient || skill.expertise).then(dot);
             let label = kit::h_flex()
-                .child(cell(M, trained))
+                .gap(XS)
+                .child(cell(S, div().children(trained)))
                 .child(kit::body_text(skill.name.clone()).flex_1().min_w_0())
-                .children(marks.into_iter().skip(1).flatten().map(Mark::symbol))
+                .children(marks.map(|mark| kit::secondary_text(mark.2)))
                 .children(show_ability.then(|| kit::secondary_text(skill_ability(&skill.name))));
             let roll = self.roll(format!("skill-{at}"), &skill.stat, D20::Skill, &skill.name);
             let row = Self::row(roll, label, words.join(" · "), BONUS);
             let row = kit::h_flex().min_h(pitch).child(row);
             kit::target(row, format!("{}-skill-row-{at}", self.key))
         });
-        let legend = open.then(|| {
-            let marks = Mark::ALL.map(|mark| {
-                let mark_cell = cell(M, mark.symbol());
-                let words = kit::secondary_text(mark.label());
-                kit::h_flex().gap(XS).child(mark_cell).child(words)
-            });
-            let keys = "Hold Shift for advantage or Ctrl for disadvantage.";
-            kit::v_flex()
-                .py(XS)
-                .children(marks)
-                .child(kit::secondary_text(keys))
-        });
-        kit::v_flex().child(header).children(legend).children(rows)
+        kit::v_flex().child(header).children(rows)
     }
 
     fn facts(&self) -> gpui::Div {
@@ -192,13 +177,6 @@ impl Stats<'_> {
         let group = |title| {
             let title = kit::text(Type::Group, colors().stat_heading, title);
             title.mt(gap).pb(XS)
-        };
-        let description = |name: &str, value: &str| {
-            if self.compact {
-                kit::text(Type::Small, colors().text, kit::fact::words(name, [value]))
-            } else {
-                kit::fact::fact_line(name, [value])
-            }
         };
         let initiative = metric("Initiative", signed(record, "initiative"));
         let proficiency = metric("Proficiency", signed(record, "proficiency_bonus"));
@@ -230,7 +208,7 @@ impl Stats<'_> {
             .filter(|(_, values)| !values.is_empty());
         let defenses = defenses.map(|(label, values)| {
             let names: Vec<_> = values.iter().map(|value| text(&value["name"])).collect();
-            description(label, &names.join(", "))
+            kit::fact::fact_line(label, [names.join(", ")])
         });
         let senses = character.senses.iter().map(|sense| {
             let distance = text(&sense["distance"]);
@@ -263,7 +241,7 @@ impl Stats<'_> {
         let resources: Vec<_> = dice.into_iter().chain(pools).collect();
         let proficiencies = character.proficiencies.iter().filter_map(|group| {
             let values = text(&group["values"]);
-            (!values.is_empty()).then(|| description(text(&group["group"]), values))
+            (!values.is_empty()).then(|| kit::fact::fact_line(text(&group["group"]), [values]))
         });
         let proficiencies: Vec<_> = proficiencies.collect();
         kit::v_flex()
@@ -286,67 +264,6 @@ impl Stats<'_> {
             .children((!proficiencies.is_empty()).then(|| group("Proficiencies & languages")))
             .children(proficiencies)
     }
-}
-
-#[derive(Clone, Copy)]
-enum Mark {
-    Proficient,
-    Expertise,
-    Half,
-    Advantage,
-    Disadvantage,
-}
-
-impl Mark {
-    const ALL: [Self; 5] = [
-        Self::Proficient,
-        Self::Expertise,
-        Self::Half,
-        Self::Advantage,
-        Self::Disadvantage,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Proficient => "Proficient",
-            Self::Expertise => "Expertise",
-            Self::Half => "Half proficiency",
-            Self::Advantage => "Advantage",
-            Self::Disadvantage => "Disadvantage",
-        }
-    }
-
-    fn symbol(self) -> gpui::Div {
-        use icons::phosphor::{ARROW_DOWN, ARROW_UP};
-        let c = colors();
-        let color = c.participant.condition;
-        let ring = || div().border(HAIRLINE_WIDTH).border_color(color);
-        match self {
-            Self::Proficient => div().size(LINE_GAP).rounded_full().bg(color),
-            Self::Expertise => ring()
-                .size(S + HAIRLINE_WIDTH)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().size(XS).bg(color)),
-            Self::Half => ring().size(LINE_GAP).rounded_full(),
-            Self::Advantage => kit::icon(ARROW_UP, Type::Small, c.hp.temp),
-            Self::Disadvantage => kit::icon(ARROW_DOWN, Type::Small, c.hp.bloodied),
-        }
-    }
-}
-
-fn marks(skill: &Check) -> [Option<Mark>; 3] {
-    let trained = match (skill.expertise, skill.proficient, skill.half_proficient) {
-        (true, ..) => Some(Mark::Expertise),
-        (_, true, _) => Some(Mark::Proficient),
-        (.., half) => half.then_some(Mark::Half),
-    };
-    [
-        trained,
-        skill.advantage.then_some(Mark::Advantage),
-        skill.disadvantage.then_some(Mark::Disadvantage),
-    ]
 }
 
 fn skill_ability(skill: &str) -> &'static str {

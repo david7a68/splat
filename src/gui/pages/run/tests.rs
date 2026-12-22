@@ -152,7 +152,11 @@ pub(super) fn conflict_choice(shell: &mut Shell, who: &str, key: &str, sheet: bo
     shell.read_run(|run| {
         let rows = run.syncs()[&index_in(run, who)].conflict_rows();
         let row = rows.into_iter().find(|row| row.key == key).unwrap();
-        let label = if sheet { row.use_label } else { row.keep_label };
+        let label = if sheet {
+            crate::gui::pages::party::sync_editor::USE_SHEET
+        } else {
+            row.keep
+        };
         format!("{who} · {} · {label}", row.title)
     })
 }
