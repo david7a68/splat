@@ -133,7 +133,9 @@ impl Encounters {
     }
 
     pub fn pending_sync_names(&self) -> Vec<String> {
-        self.run.as_ref().map_or_else(Vec::new, Run::pending_sync_names)
+        self.run
+            .as_ref()
+            .map_or_else(Vec::new, Run::pending_sync_names)
     }
 
     pub fn pending_sync(&self) -> bool {
@@ -176,7 +178,10 @@ impl Encounters {
 
     /// Open an ended fight and ask to take its end away.
     pub fn continue_saved_run(&mut self, path: &Path, active: &Campaign) {
-        let here = self.run.as_ref().is_some_and(|run| run.path() == Some(path));
+        let here = self
+            .run
+            .as_ref()
+            .is_some_and(|run| run.path() == Some(path));
         if !here {
             if self.has_run() {
                 return self.fail(BLOCKED_BY_RUN);
@@ -212,7 +217,12 @@ impl Encounters {
     /// Whether the open fight and the one shown in History can go on, by the timeline.
     pub fn follow_continue_rule(&mut self, timeline: &crate::timeline::Book) {
         let ended = self.run.as_ref().filter(|run| run.ended()).map(Run::id);
-        let key = (timeline.changes(), ended, self.history_shown, timeline.conflict());
+        let key = (
+            timeline.changes(),
+            ended,
+            self.history_shown,
+            timeline.conflict(),
+        );
         if self.continue_key != Some(key) {
             let rule = |id| {
                 if timeline.conflict() {
@@ -232,10 +242,11 @@ impl Encounters {
         }
     }
 
-    /// Why the ended fight shown in History cannot go on.
-    pub fn show_history(&mut self, run: Option<Uuid>) -> Option<&'static str> {
+    /// Why the ended fight shown in History cannot go on. `reusable`: its encounter exists.
+    pub fn show_history(&mut self, run: Option<Uuid>, reusable: bool) -> Option<&'static str> {
         self.history_shown = run;
-        self.history_blocked
+        let why = self.history_blocked?;
+        Some(crate::encounter_run::continue_reason(why, reusable))
     }
 
     pub fn tick_sync(
@@ -317,7 +328,9 @@ impl Encounters {
 
     pub(super) fn note_run_facts(&mut self) {
         self.run_facts.set((
-            self.snapshot.as_ref().map(|snapshot| snapshot.runs.read.revision()),
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.runs.read.revision()),
             self.run.as_ref().map(Run::keeps_saved_hp),
         ));
     }
@@ -357,7 +370,11 @@ impl Encounters {
                 "Save and start",
                 "Close the ended fight (History keeps it), save this encounter and start a fight.",
             ),
-            (None, _) => (START_FIGHT, "Save and start", "Start a fight from this encounter."),
+            (None, _) => (
+                START_FIGHT,
+                "Save and start",
+                "Start a fight from this encounter.",
+            ),
         };
         let held = self.run_holds().then_some(BLOCKED_BY_RUN);
         let creature = self.creature_dirty().then_some(BLOCKED_BY_CREATURE);
@@ -448,7 +465,10 @@ impl Encounters {
         }
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let draft = self.draft.as_ref().ok_or("Select a saved encounter first.")?;
+        let draft = self
+            .draft
+            .as_ref()
+            .ok_or("Select a saved encounter first.")?;
         if draft.dirty() {
             return Err("Save the encounter before running it.".into());
         }
@@ -465,7 +485,9 @@ impl Encounters {
         let mut automatic_hp = Vec::new();
         for (index, row) in draft.rows.iter().enumerate() {
             let named = |words| format!("Row {} ({}): {words}", index + 1, row.name(snapshot));
-            let fighter = snapshot.fighter(row, draft.more.combat_sync).map_err(named)?;
+            let fighter = snapshot
+                .fighter(row, draft.more.combat_sync)
+                .map_err(named)?;
             let count = row.number();
             let end = placed + usize::try_from(count.max(1)).unwrap_or(1);
             if !row.initial.contains_key("hp") && crate::encounter_run::is_player(&fighter) {
@@ -526,11 +548,14 @@ impl Encounters {
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let mut draft = Encounter::new();
         let party = snapshot.creatures.iter().filter(|creature| creature.party);
-        draft.rows.extend(party.map(|creature| Row::slot(creature.id, "party")));
+        draft
+            .rows
+            .extend(party.map(|creature| Row::slot(creature.id, "party")));
         if let Some(id) = fight.creature {
             let mut row = Row::slot(id, "enemies");
             if fight.npc {
-                row.overrides.insert("name".into(), fight.name.as_str().into());
+                row.overrides
+                    .insert("name".into(), fight.name.as_str().into());
             }
             draft.rows.push(row);
         }
@@ -588,7 +613,11 @@ impl Encounters {
 
     /// Add a creature that the Library just made. The result's id is for its Undo there.
     pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) -> Option<design::ResultOrder> {
-        let roster = if self.group.is_some() { Roster::Group } else { Roster::Encounter };
+        let roster = if self.group.is_some() {
+            Roster::Group
+        } else {
+            Roster::Encounter
+        };
         self.add_new(self.add_table(roster)?, id, name);
         Some(self.row_acts.newest_first().next()?.id)
     }
@@ -606,7 +635,9 @@ impl Encounters {
         }
         let own = self.draft.as_ref().filter(|draft| draft.dirty());
         own.is_some_and(|draft| links(&draft.doc, target))
-            || self.all_groups().any(|group| group.dirty() && links(group, target))
+            || self
+                .all_groups()
+                .any(|group| group.dirty() && links(group, target))
     }
 }
 
@@ -651,7 +682,10 @@ fn same_fight(snapshot: &Snapshot, a: &Encounter, b: &Encounter) -> bool {
                     creature: None,
                     ..row.clone()
                 };
-                (row.id_in(&snapshot.catalogue), serde_yaml_ng::to_string(&plain).ok())
+                (
+                    row.id_in(&snapshot.catalogue),
+                    serde_yaml_ng::to_string(&plain).ok(),
+                )
             })
             .collect();
         rows.sort();
@@ -659,4 +693,3 @@ fn same_fight(snapshot: &Snapshot, a: &Encounter, b: &Encounter) -> bool {
     };
     a.more == b.more && rows(a) == rows(b)
 }
-

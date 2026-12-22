@@ -52,9 +52,13 @@ impl Fault {
 }
 
 fn worst(faults: impl IntoIterator<Item = Fault>) -> Option<Fault> {
-    faults
-        .into_iter()
-        .reduce(|kept, fault| if fault.rank() > kept.rank() { fault } else { kept })
+    faults.into_iter().reduce(|kept, fault| {
+        if fault.rank() > kept.rank() {
+            fault
+        } else {
+            kept
+        }
+    })
 }
 
 const REPAIR: &str = "Repair this encounter in Library → Campaign only.";
@@ -96,7 +100,9 @@ pub fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> Vec<Ros
             read += 1;
             continue;
         };
-        let Some(problem) = flag.words() else { continue };
+        let Some(problem) = flag.words() else {
+            continue;
+        };
         let label = owned.value(row, Column::Creature);
         let target = label.split("%%").next().unwrap_or(label).trim();
         let target = target.trim_start_matches("[[").trim_end_matches("]]");
@@ -133,8 +139,14 @@ pub(super) fn unread_roster(entry: &Entry, known: &BTreeMap<String, String>) -> 
         .iter()
         .map(|fault| fault.words().trim_end_matches('.').to_owned())
         .collect();
-    (!rows.is_empty())
-        .then(|| format!("{}: {}. {}", entry.path, rows.join("; "), fix_roster(rows.len())))
+    (!rows.is_empty()).then(|| {
+        format!(
+            "{}: {}. {}",
+            entry.path,
+            rows.join("; "),
+            fix_roster(rows.len())
+        )
+    })
 }
 
 fn counted_rows(names: &[String]) -> String {
@@ -155,9 +167,7 @@ fn counted_rows(names: &[String]) -> String {
     splat_campaign::and_list(&rows)
 }
 
-pub(super) fn unreadable(
-    note: Option<&crate::content_workspace::UnreadableNote>,
-) -> bool {
+pub(super) fn unreadable(note: Option<&crate::content_workspace::UnreadableNote>) -> bool {
     note.is_some_and(|note| !note.duplicate)
 }
 
@@ -184,10 +194,13 @@ impl Encounter {
     /// The first group with changes and without creatures: a fight cannot use it.
     pub(super) fn empty_group(&self) -> Option<String> {
         let empty = |group: &&Doc<Team>| group.rows.is_empty() && group.dirty();
-        self.groups.iter().find(empty).map(|group| match group.title() {
-            "" => "Add a creature to the new group first.".into(),
-            name => format!("Add a creature to {name} first."),
-        })
+        self.groups
+            .iter()
+            .find(empty)
+            .map(|group| match group.title() {
+                "" => "Add a creature to the new group first.".into(),
+                name => format!("Add a creature to {name} first."),
+            })
     }
 
     fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
@@ -238,7 +251,9 @@ impl Encounter {
                 return Err(self.gone_creature(snapshot, row, reference));
             };
             let Some(creature) = snapshot.creature(id) else {
-                return Err(at(": this creature is unavailable in campaign content.".into()));
+                return Err(at(
+                    ": this creature is unavailable in campaign content.".into()
+                ));
             };
             if creature.linked && (!characters.insert(id) || row.number() > 1) {
                 return Err(at(" uses the same character more than once. Remove the extra row or reduce its count.".into()));
@@ -250,7 +265,9 @@ impl Encounter {
             if let Some(side) = &overrides.side
                 && !sides.contains_key(side.trim())
             {
-                return Err(at(format!(": side {side} is not a side of this encounter.")));
+                return Err(at(format!(
+                    ": side {side} is not a side of this encounter."
+                )));
             }
             for (field, words) in [("hp", "HP"), ("temporary_hp", "Temporary HP")] {
                 if row.initial.get(field).is_some_and(|v| v.as_u64().is_none()) {
@@ -289,7 +306,9 @@ impl Encounter {
         let rows = counted_rows(&names);
         let one = names.iter().all(|name| *name == names[0]);
         let words = match (note, catalogue.missing_package_of(reference)) {
-            (Some(_), _) if one => format!("Fix the file of {rows} before you save or start a fight."),
+            (Some(_), _) if one => {
+                format!("Fix the file of {rows} before you save or start a fight.")
+            }
             (Some(_), _) => format!("Fix the files of {rows} before you save or start a fight."),
             (None, Some(package)) => format!(
                 "Add the package {package} to this campaign, or choose a replacement for {rows}."
@@ -301,7 +320,11 @@ impl Encounter {
         };
         Fault {
             words,
-            tone: if unreadable(note) { Tone::Error } else { Tone::Warning },
+            tone: if unreadable(note) {
+                Tone::Error
+            } else {
+                Tone::Warning
+            },
             at: if note.is_some() {
                 At::Row(row.key.clone())
             } else {
@@ -341,7 +364,10 @@ pub(super) fn member_problem(
         } else if note.is_none() && snapshot.known_names.contains_key(&reference.label()) {
             (FaultKind::NotInPackages, NOT_FOUND.into())
         } else {
-            (FaultKind::NotInPackages, "not in this campaign’s packages".into())
+            (
+                FaultKind::NotInPackages,
+                "not in this campaign’s packages".into(),
+            )
         });
     };
     let Some(creature) = snapshot.creature(id) else {
@@ -370,9 +396,9 @@ impl Doc<Team> {
     pub(super) fn fault(&self, snapshot: &Snapshot, saving: Option<Uuid>) -> Option<Fault> {
         let name = self.title();
         let taken = |known: &NameIndex| self.for_any() && known.taken(name, self.id);
-        let gone = self.owner().filter(|id| {
-            Some(*id) != saving && snapshot.templates.first_with_id(*id).is_none()
-        });
+        let gone = self
+            .owner()
+            .filter(|id| Some(*id) != saving && snapshot.templates.first_with_id(*id).is_none());
         let own = [
             self.unfinished(snapshot),
             name.is_empty()
@@ -395,7 +421,10 @@ impl Doc<Team> {
                 at: At::BelongsTo,
             }),
         ];
-        let rows = self.rows.iter().filter_map(|row| self.row_fault(row, snapshot));
+        let rows = self
+            .rows
+            .iter()
+            .filter_map(|row| self.row_fault(row, snapshot));
         worst(own.into_iter().flatten().chain(rows))
     }
 
@@ -447,7 +476,11 @@ impl NameIndex {
     pub fn new<'a>(names: impl Iterator<Item = (Uuid, &'a str)>) -> Self {
         let mut index = Self::default();
         for (id, name) in names {
-            index.0.entry(links::fold(name.trim())).or_default().push(id);
+            index
+                .0
+                .entry(links::fold(name.trim()))
+                .or_default()
+                .push(id);
         }
         index
     }
@@ -474,7 +507,10 @@ pub(super) fn file_notes(path: &str, flags: &[Flag], rows: &[RosterFault]) -> Ve
         .map(|flag| match rows.iter().find(|row| row.line == flag.line) {
             Some(row) => (row.words(), Tone::Error),
             None => match flag.words() {
-                Some(words) => (format!("{path}, line {}: {words}", flag.line), Tone::Warning),
+                Some(words) => (
+                    format!("{path}, line {}: {words}", flag.line),
+                    Tone::Warning,
+                ),
                 None => (format!("{path}: {}", flag.message), Tone::Warning),
             },
         })

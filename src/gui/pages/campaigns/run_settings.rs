@@ -1,6 +1,7 @@
 //! Campaign → Rules and runs: one save row for the initiative and inspiration choices,
 //! fight difficulty and house rules. The footer keeps the results and unread rules.
 use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
+use crate::gui::pages::encounters::settings;
 use crate::gui::theme::{L, S, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{
@@ -45,23 +46,15 @@ pub(super) fn render(
         .encounters
         .draft_dirty()
         .then_some("Save or discard the open encounter first.");
-    let lines = root.app.encounters.run_settings_lines(&active);
     let row = root.app.encounters.run_row(&active);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
     let scope = kit::UndoScope::new("run-settings");
-    let handler = || {
-        let press_active = active.clone();
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            super::super::trackers::rule_press(root, &press_active, press, cx);
-        })
-    };
-    let footer = kit::messages::lines("run-settings-footer", &scope, lines, handler());
-    let warnings = kit::messages::lines(
-        "run-rule-warnings",
-        &scope,
-        root.app.encounters.rule_warnings(&active),
-        handler(),
-    );
+    let notes = root.app.encounters.run_settings_notes();
+    let mut footer = settings::notes("run-settings-note", notes, cx);
+    let results = root.app.encounters.settings_results(None);
+    footer.extend(settings::acts("run-settings-footer", &scope, results, cx));
+    let warnings = root.app.encounters.rule_warnings(&active);
+    let warnings = settings::notes("run-rule-warnings", warnings, cx);
     let mut initiative = kit::v_flex().child(kit::field(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),

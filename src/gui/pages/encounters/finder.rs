@@ -1,10 +1,10 @@
 //! The finder: creatures, saved groups and the party, and the drop of a creature on the rows.
 
 use super::*;
-use crate::design::memo::{Memo, Revision};
-use crate::gui::theme::{Density, L, TypeExt};
+use crate::design::memo::Revision;
+use crate::gui::theme::{Density, L, TypeExt, TypeFace as _};
 use crate::state_context::Slot;
-use gpui::{StatefulInteractiveElement as _, px};
+use gpui::px;
 use splat_content::content::creature_filter::Filter;
 use splat_content_ui::roster::RunGroup;
 use splat_encounters_ui::encounters::{Found, ResultRow, ResultSort};
@@ -31,7 +31,7 @@ pub(super) struct State {
     words: String,
     keys: kit::KeyList,
     index: kit::KeptIndex,
-    groups: Memo<GroupKey, Arc<Vec<Arc<RunGroup>>>>,
+    groups: Option<(GroupKey, Arc<Vec<Arc<RunGroup>>>)>,
     group_rows: Option<gpui::ListState>,
 }
 
@@ -55,7 +55,11 @@ pub(super) fn render(
 ) -> AnyElement {
     let focus = std::mem::take(&mut root.app.encounters.focus_search);
     let group = roster == Roster::Group;
-    let title = if group { "Add creatures" } else { "Add participants" };
+    let title = if group {
+        "Add creatures"
+    } else {
+        "Add participants"
+    };
     let new = (!group).then(|| {
         kit::Button::quiet("encounter-new-creature", "New creature…")
             .name("New creature")
@@ -128,7 +132,7 @@ fn destination(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<Div> {
         .icon_after(icons::DOWN)
         .name("Choose where to add creatures");
     let choose = |cx: &mut Context<SplatRoot>, to: Option<Uuid>| {
-        kit::clicked(cx, move |root: &mut SplatRoot| {
+        press(cx, move |root| {
             root.app.encounters.choose_destination(to);
         })
     };
@@ -156,7 +160,11 @@ fn search(
         Roster::Group => "Find a creature",
         Roster::Encounter => "Find a creature or party member",
     };
-    let by_name = if words.trim().is_empty() { "Name" } else { "Best match" };
+    let by_name = if words.trim().is_empty() {
+        "Name"
+    } else {
+        "Best match"
+    };
     let hint = "Find a creature by name or detail…";
     let typed = |root: &mut SplatRoot, words: &str| {
         words.clone_into(&mut root.app.encounters.search);
@@ -183,7 +191,11 @@ fn search(
         root.ctx.set(FILTER, filter.clone());
     }));
     let filter = div().flex_1().min_w_0().child(filter);
-    let row = kit::flex_row().items_start().gap(S).child(filter).child(sort);
+    let row = kit::flex_row()
+        .items_start()
+        .gap(S)
+        .child(filter)
+        .child(sort);
     kit::v_flex().flex_none().gap(XS).child(field).child(row)
 }
 
@@ -213,7 +225,13 @@ fn offers(
                     root.app.encounters.separate_copy(&root.ctx, &copy);
                 }));
             let help = help.clone().map(kit::help);
-            files = files.child(kit::v_flex().items_start().gap(XS).child(button).children(help));
+            files = files.child(
+                kit::v_flex()
+                    .items_start()
+                    .gap(XS)
+                    .child(button)
+                    .children(help),
+            );
         }
         let message = kit::Message::new(kit::Tone::Warning, repair.warning.clone());
         block = block.child(message.small().detail(files));
@@ -229,7 +247,8 @@ fn offers(
             .name(format!("Choose for this campaign: {name}"))
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                app.encounters.choose_entry(&app.campaigns, package, entry, &name);
+                app.encounters
+                    .choose_entry(&app.campaigns, package, entry, &name);
             }));
         let words = kit::secondary_text(creature.words).min_w_0();
         let line = kit::wrapping_row().items_baseline().gap(S);
@@ -371,7 +390,12 @@ fn result(
             ),
         None => stats(row),
     };
-    let link = creature_link(name_id(format!("result-read:{id}")), row.name.clone(), id, cx);
+    let link = creature_link(
+        name_id(format!("result-read:{id}")),
+        row.name.clone(),
+        id,
+        cx,
+    );
     let source = row.source.clone().map(|source| {
         let words = kit::secondary_text(source.clone()).ml(XS);
         kit::target(words.flex_none().whitespace_nowrap(), source)
@@ -387,7 +411,9 @@ fn result(
         kit::h_flex().child(in_roster())
     } else {
         let page = &root.app.encounters;
-        let after = page.fight_after(id).filter(|_| roster == Roster::Encounter && !row.party);
+        let after = page
+            .fight_after(id)
+            .filter(|_| roster == Roster::Encounter && !row.party);
         let hint = match after {
             Some(after) => format!("After adding {} · {after}", row.name),
             None => format!("Add {}", row.name),
@@ -442,7 +468,11 @@ pub(super) fn stats(row: &ResultRow) -> Div {
         .min_w_0()
         .overflow_hidden();
     for (prefix, least) in [("CR ", 49.0), ("XP ", 64.0), ("HP ", 49.0), ("AC ", 41.0)] {
-        let known = |part: &&str| ["XP ", "HP ", "AC "].iter().any(|other| part.starts_with(other));
+        let known = |part: &&str| {
+            ["XP ", "HP ", "AC "]
+                .iter()
+                .any(|other| part.starts_with(other))
+        };
         let mut found = parts.iter().copied().find(|part| part.starts_with(prefix));
         if prefix == "CR " {
             found = found.or_else(|| parts.iter().copied().find(|part| !known(part)));
@@ -495,10 +525,7 @@ fn other_search(
     keys.field(field.focus_selected(focus), cx)
 }
 
-fn other_keys(
-    count: usize,
-    add: impl Fn(&mut SplatRoot, usize) + 'static,
-) -> kit::Keys<SplatRoot> {
+fn other_keys(count: usize, add: impl Fn(&mut SplatRoot, usize) + 'static) -> kit::Keys<SplatRoot> {
     kit::Keys::new(
         count,
         PAGE,
@@ -539,7 +566,10 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
                     root.app.encounters.add_party();
                 }));
             let add = div().flex().child(add);
-            kit::v_flex().gap(S).child(add).children(blocked.map(kit::help))
+            kit::v_flex()
+                .gap(S)
+                .child(add)
+                .children(blocked.map(kit::help))
         }
     };
     let panel = kit::v_flex()
@@ -556,7 +586,7 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
         let row = rows.get(at)?;
         let (id, name) = (row.id, &row.name);
         let set = |cx: &mut Context<SplatRoot>, here: bool| {
-            kit::clicked(cx, move |root: &mut SplatRoot| {
+            press(cx, move |root| {
                 root.app.encounters.set_party_member(id, here);
             })
         };
@@ -579,9 +609,21 @@ fn party(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div 
             .min_w_0()
             .child(kit::body_text(name.clone()).truncate())
             .child(kit::secondary_text(detail.clone()).truncate());
-        Some(kit::h_flex().gap(S).py(XS).child(words).child(action.flex_none()))
+        Some(
+            kit::h_flex()
+                .gap(S)
+                .py(XS)
+                .child(words)
+                .child(action.flex_none()),
+        )
     });
-    let list = keys.fill("participant-results", "Matching party members", root, draw, cx);
+    let list = keys.fill(
+        "participant-results",
+        "Matching party members",
+        root,
+        draw,
+        cx,
+    );
     panel.child(div().flex_1().min_h_0().child(list))
 }
 
@@ -589,9 +631,14 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
     let words = root.pages.encounters.finder.words.clone();
     let key = (root.app.encounters.plan_revision(), words.clone());
     let kept = &mut root.pages.encounters.finder.groups;
-    let page = &mut root.app.encounters;
-    let found = kept.get_or(key, || Arc::new(page.find_groups(&words)));
-    let found = Arc::clone(found);
+    let (key, found) = kept
+        .take()
+        .filter(|(old, _)| *old == key)
+        .unwrap_or_else(|| {
+            let found = root.app.encounters.find_groups(&words);
+            (key, Arc::new(found))
+        });
+    *kept = Some((key, Arc::clone(&found)));
     let picked = Arc::clone(&found);
     let count = found.len();
     let keys = other_keys(count, move |root, at| {
@@ -609,9 +656,12 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
         let none = "No shared groups yet. Make one in Encounters → Groups.";
         return panel.child(nothing(&words, none, "groups"));
     }
-    let state = root.pages.encounters.finder.group_rows.get_or_insert_with(|| {
-        gpui::ListState::new(count, gpui::ListAlignment::Top, px(240.0))
-    });
+    let state = root
+        .pages
+        .encounters
+        .finder
+        .group_rows
+        .get_or_insert_with(|| gpui::ListState::new(count, gpui::ListAlignment::Top, px(240.0)));
     if state.item_count() != count {
         state.reset(count);
     }
@@ -622,16 +672,18 @@ fn groups(root: &mut SplatRoot, focus: bool, cx: &mut Context<SplatRoot>) -> Div
         let row = |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| saved(root, at, &group, cx);
         entity.update(app, row).into_any_element()
     };
-    let list = keys.measured("participant-results", "Matching groups", root, &state, draw, cx);
+    let list = keys.measured(
+        "participant-results",
+        "Matching groups",
+        root,
+        &state,
+        draw,
+        cx,
+    );
     panel.child(div().flex_1().min_h_0().child(list))
 }
 
-fn saved(
-    root: &SplatRoot,
-    at: usize,
-    group: &Arc<RunGroup>,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
+fn saved(root: &SplatRoot, at: usize, group: &Arc<RunGroup>, cx: &mut Context<SplatRoot>) -> Div {
     let name = &group.name;
     let after = root.app.encounters.group_after(group);
     let (adding, copying) = (Arc::clone(group), Arc::clone(group));
@@ -678,9 +730,11 @@ pub(super) fn drop_target(
         let adds = root.read(cx).app.encounters.drop_adds(roster, entry);
         adds.is_ok().then_some(kit::drag::Mark::Into)
     };
-    let drop = cx.listener(move |root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
-        root.app.encounters.add_dropped(roster, entry);
-        cx.notify();
-    });
+    let drop = cx.listener(
+        move |root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
+            root.app.encounters.add_dropped(roster, entry);
+            cx.notify();
+        },
+    );
     kit::drag::target_with_feedback(place, accepts, drop).into_any_element()
 }

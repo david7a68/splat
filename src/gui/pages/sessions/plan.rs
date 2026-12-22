@@ -331,7 +331,17 @@ pub(super) fn render(
         on_press.clone(),
         cx,
     );
-    let footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    let mut footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    if root.app.sessions.group_session == root.app.sessions.gv_selected() {
+        footer.extend(kit::acts(
+            "plan-group-discard",
+            &plan_scope(),
+            root.app.encounters.group_discard_in_plan(),
+            cx,
+            |root| &mut root.app.encounters,
+            |page| &mut page.acts,
+        ));
+    }
     let scroll = root.pages.sessions.plan.scroll.clone();
     // A new session is for prep: the keyboard starts at the Add strip's Fight.
     let fight_focus = root

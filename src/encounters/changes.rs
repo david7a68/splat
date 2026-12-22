@@ -194,7 +194,9 @@ pub(super) fn stat_facts(
 ) -> Vec<String> {
     let challenge = crate::library::presentation::challenge_text(entry);
     let cr = challenge.and_then(|text| text.split_whitespace().next());
-    let xp = cr.and(challenge).and_then(content::stat_blocks::challenge_xp);
+    let xp = cr
+        .and(challenge)
+        .and_then(content::stat_blocks::challenge_xp);
     let ac = changed.map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class);
     let hp = match max_hp(entry, changed) {
         Some(max) => format!("HP {}", starting_hp(max, initial, party)),
@@ -328,15 +330,18 @@ impl Snapshot {
                 },
                 error: check::unreadable(note),
                 repair: note.map(|note| {
-                    let page = if world { "Open in World" } else { "Open in Library" };
+                    let page = if world {
+                        "Open in World"
+                    } else {
+                        "Open in Library"
+                    };
                     (page, note.path.clone())
                 }),
                 check_packages: note.is_none() && !deleted,
             }
         });
-        let npc = |entry| {
-            row.overrides.len() == 1 && self.npc_name_for(entry, &row.overrides).is_some()
-        };
+        let npc =
+            |entry| row.overrides.len() == 1 && self.npc_name_for(entry, &row.overrides).is_some();
         let changed = entry
             .filter(|entry| !row.overrides.is_empty() && !npc(entry))
             .map(|entry| {

@@ -3,6 +3,7 @@
 use super::*;
 use crate::design::reader::human_label;
 use crate::gui::theme::{Density, FORM_WIDTH, HAIRLINE_WIDTH, L, TypeExt};
+use gpui::px;
 use splat_content::content::overrides::{Change, MAX_NAME, Overrides, same_condition};
 use splat_encounters_ui::encounter_run::change_preview;
 use splat_encounters_ui::encounters::{
@@ -93,18 +94,25 @@ pub(super) fn row(
     let id = |part: &str| name_id(format!("roster-{part}:{key}"));
     let act = |cx: &mut Context<SplatRoot>, act: fn(&mut Encounters, &str)| {
         let key = key.clone();
-        kit::clicked(cx, move |root: &mut SplatRoot| act(&mut root.app.encounters, &key))
+        super::press(cx, move |root| act(&mut root.app.encounters, &key))
     };
     let press = |cx: &mut Context<SplatRoot>| {
         let key = key.clone();
-        kit::clicked(cx, move |root: &mut SplatRoot| toggle(root, &key))
+        super::press(cx, move |root| toggle(root, &key))
     };
     let open = root.app.encounters.expanded.as_deref() == Some(key.as_str());
     let needs_cr = line.needs_cr && table == Table::Roster;
 
-    let mut detail = facts(&line.facts, line.gone.is_some() || needs_cr || line.changed.is_some());
+    let mut detail = facts(
+        &line.facts,
+        line.gone.is_some() || needs_cr || line.changed.is_some(),
+    );
     if let Some(gone) = &line.gone {
-        let tone = if gone.error { kit::Tone::Error } else { kit::Tone::Warning };
+        let tone = if gone.error {
+            kit::Tone::Error
+        } else {
+            kit::Tone::Warning
+        };
         let (icon, color) = tone.parts_in(c.result);
         detail = detail
             .child(small_icon(icon, color).mr(XS))
@@ -114,7 +122,9 @@ pub(super) fn row(
         let link = kit::Link::new(id("set-cr"), "Set CR")
             .small()
             .name(format!("Set the CR of {}", line.name))
-            .on_click(act(cx, |page, key| page.make_it_yours(key, CreatureField::Cr)));
+            .on_click(act(cx, |page, key| {
+                page.make_it_yours(key, CreatureField::Cr)
+            }));
         detail = detail
             .child(small_icon(icons::WARN, c.result.warning).mr(XS))
             .child(div().text_color(c.result.warning).child("XP not known"))
@@ -162,7 +172,11 @@ pub(super) fn row(
             .review(root.app.encounters.typed(key, "count"), change)
     });
 
-    let edit = if line.gone.is_some() { "Replace…" } else { "Edit" };
+    let edit = if line.gone.is_some() {
+        "Replace…"
+    } else {
+        "Edit"
+    };
     let action = match line.gone.as_ref().and_then(|gone| gone.repair.clone()) {
         Some((label, path)) => {
             let repair = crate::requests::LibraryRepair::file(path);
@@ -207,22 +221,33 @@ pub(super) fn row(
     for (up, edge) in [(true, at == 0), (false, at + 1 == count)] {
         let to = if up { RowMove::Up } else { RowMove::Down };
         let key = key.clone();
-        items.push(kit::key_list::move_at_edge(up, edge).on_click(kit::clicked(
-            cx,
-            move |root: &mut SplatRoot| root.app.encounters.move_row(&key, &to),
-        )));
+        items.push(
+            kit::key_list::move_at_edge(up, edge)
+                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                    root.app.encounters.move_row(&key, &to)
+                })),
+        );
     }
     if line.can_repeat {
         let copy = act(cx, |page, key| page.duplicate_row(key));
         items.push(kit::MenuItem::new("Duplicate").on_click(copy));
     }
     if let Some(own) = line.own.filter(|_| table == Table::Roster) {
-        let words = if own { "Edit creature" } else { "Make it yours" };
+        let words = if own {
+            "Edit creature"
+        } else {
+            "Make it yours"
+        };
         let make = act(cx, |page, key| page.make_it_yours(key, CreatureField::Hp));
         items.push(kit::MenuItem::new(words).on_click(make));
     }
     let remove = act(cx, |page, key| page.remove_row(key));
-    items.push(kit::MenuItem::new("Remove").rule_before().removal().on_click(remove));
+    items.push(
+        kit::MenuItem::new("Remove")
+            .rule_before()
+            .removal()
+            .on_click(remove),
+    );
 
     let facts = kit::h_flex()
         .flex_1()
@@ -342,12 +367,21 @@ fn form(
             .name("Initiative group (optional)")
             .placeholder("Optional")
             .width(LABEL_WIDTH)
-            .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
-                root.app.encounters.set_initiative_group(&owner, words);
-            }));
+            .on_change(kit::on_edit(
+                cx,
+                move |root: &mut SplatRoot, words: &str| {
+                    root.app.encounters.set_initiative_group(&owner, words);
+                },
+            ));
         column = column
             .child(labelled("Side", side))
-            .children(hostility(root, format!("roster-side:{key}"), table, &row.side, cx))
+            .children(hostility(
+                root,
+                format!("roster-side:{key}"),
+                table,
+                &row.side,
+                cx,
+            ))
             .child(labelled("Initiative group", group));
     }
     let title = format!("Changes for {}", line.name);
@@ -369,25 +403,38 @@ fn form(
         let owner = key.clone();
         let choice = side_choice(
             root,
-            (format!("changes-side:{key}"), key, "changed side", "Changed side"),
+            (
+                format!("changes-side:{key}"),
+                key,
+                "changed side",
+                "Changed side",
+            ),
             side,
             move |root, side| {
                 let side = side.trim().to_lowercase();
                 let side = (!side.is_empty()).then_some(side);
-                root.app.encounters.change(&owner, |values| values.side = side);
+                root.app
+                    .encounters
+                    .change(&owner, |values| values.side = side);
             },
             cx,
         );
         let owner = key.clone();
         let same = kit::Button::quiet(
             id("same-side"),
-            if table == Table::Roster { "Same as row" } else { "Same as group" },
+            if table == Table::Roster {
+                "Same as row"
+            } else {
+                "Same as group"
+            },
         );
-        let same = same
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                root.app.encounters.change(&owner, |values| values.side = None);
-            }));
+        let same =
+            same.density(Density::Read)
+                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                    root.app
+                        .encounters
+                        .change(&owner, |values| values.side = None);
+                }));
         let hostile = changed
             .and_then(|side| hostility(root, format!("changes-side:{key}"), table, side, cx));
         column = column
@@ -395,14 +442,24 @@ fn form(
             .children(hostile);
     }
     let typed = page_typed(root, key, "name");
-    let name = typed.clone().or_else(|| values.name.clone()).unwrap_or_default();
+    let name = typed
+        .clone()
+        .or_else(|| values.name.clone())
+        .unwrap_or_default();
     let hint = now.base.name.clone();
     let owner = key.clone();
     let rename = move |root: &mut SplatRoot, words: &str| {
         root.app.encounters.rename_row(&owner, words);
     };
     column = column
-        .child(text_row(id("Display name"), "Display name", name, hint, rename, cx))
+        .child(text_row(
+            id("Display name"),
+            "Display name",
+            name,
+            hint,
+            rename,
+            cx,
+        ))
         .children(typed.map(|_| {
             wrong(format!(
                 "Shorten the display name to {MAX_NAME} characters or fewer."
@@ -431,7 +488,9 @@ fn form(
     let hint = "Why this creature differs";
     let write = move |root: &mut SplatRoot, words: &str| {
         let note = (!words.trim().is_empty()).then(|| words.to_owned());
-        root.app.encounters.change(&owner, |values| values.note = note);
+        root.app
+            .encounters
+            .change(&owner, |values| values.note = note);
     };
     column = column.child(text_row(id("Note"), "Note", note, hint.into(), write, cx));
     let loot = loot::list(root, key, &line.name, false, window, cx);
@@ -458,7 +517,7 @@ fn text_row(
     labelled(label, div().w(px(320.0)).min_w(LABEL_WIDTH).child(field))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum How {
     Same,
     Set,
@@ -527,10 +586,13 @@ fn stat_row(
             .well(STAT_WELL)
             .review(
                 typed.map(|(_, words)| words),
-                kit::on_edit(cx, move |root: &mut SplatRoot, value: &Result<i64, String>| {
-                    let value = Some((set, value.clone()));
-                    root.app.encounters.change_stat(&owner, stat, value);
-                }),
+                kit::on_edit(
+                    cx,
+                    move |root: &mut SplatRoot, value: &Result<i64, String>| {
+                        let value = Some((set, value.clone()));
+                        root.app.encounters.change_stat(&owner, stat, value);
+                    },
+                ),
             );
         line = line.child(if set { stepper } else { stepper.change() });
     }
@@ -545,7 +607,11 @@ fn stat_row(
                 .filter(|_| fault.is_none())
                 .map(|words| below(kit::secondary_text(words).into_any_element())),
         )
-        .children(fault.clone().map(|words| below(wrong(words).into_any_element())));
+        .children(
+            fault
+                .clone()
+                .map(|words| below(wrong(words).into_any_element())),
+        );
     (block, fault.is_some())
 }
 
@@ -562,12 +628,18 @@ fn starting(root: &SplatRoot, key: &str, cx: &mut Context<SplatRoot>) -> Div {
         let blocked = (now.is_none() && next.is_none()).then_some("Set Maximum HP first.");
         let owner = key.to_owned();
         let on = now.is_some() || page.typed(key, field).is_some();
-        let tick = kit::Checkbox::new(name_id(format!("roster-value:{field}:{key}")), value.label, on)
-            .blocked(blocked)
-            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                let next = next.map(Ok);
-                root.app.encounters.set_starting(&owner, field, next.as_ref());
-            }));
+        let tick = kit::Checkbox::new(
+            name_id(format!("roster-value:{field}:{key}")),
+            value.label,
+            on,
+        )
+        .blocked(blocked)
+        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            let next = next.map(Ok);
+            root.app
+                .encounters
+                .set_starting(&owner, field, next.as_ref());
+        }));
         let owner = key.to_owned();
         let stepper = now.map(|now| {
             let id = name_id(format!("roster-number:{field}:{key}"));
@@ -576,32 +648,37 @@ fn starting(root: &SplatRoot, key: &str, cx: &mut Context<SplatRoot>) -> Div {
                 .review(
                     page.typed(key, field),
                     kit::on_edit(cx, move |root: &mut SplatRoot, number| {
-                        root.app.encounters.set_starting(&owner, field, Some(number));
+                        root.app
+                            .encounters
+                            .set_starting(&owner, field, Some(number));
                     }),
                 )
         });
         let tick = div().w(LABEL_WIDTH).flex_none().child(tick);
         column = column.child(kit::h_flex().gap(S).child(tick).children(stepper));
     }
-    column.child(kit::help("Leave a box clear to use the creature’s usual value."))
+    column.child(kit::help(
+        "Leave a box clear to use the creature’s usual value.",
+    ))
 }
 
-fn conditions(
-    root: &SplatRoot,
-    key: &str,
-    chosen: &[String],
-    cx: &mut Context<SplatRoot>,
-) -> Div {
+fn conditions(root: &SplatRoot, key: &str, chosen: &[String], cx: &mut Context<SplatRoot>) -> Div {
     let toggle = |cx: &mut Context<SplatRoot>, name: String| {
         let key = key.to_owned();
-        kit::clicked(cx, move |root: &mut SplatRoot| {
+        super::press(cx, move |root| {
             root.app.encounters.toggle_condition(&key, &name);
         })
     };
-    let known = || splat_party::combat_sync::CONDITIONS.iter().map(|(_, name)| *name);
+    let known = || {
+        splat_party::combat_sync::CONDITIONS
+            .iter()
+            .map(|(_, name)| *name)
+    };
     let mut grid = kit::wrapping_row().gap(XS).max_w(FORM_WIDTH);
     for name in known() {
-        let on = chosen.iter().any(|condition| same_condition(condition, name));
+        let on = chosen
+            .iter()
+            .any(|condition| same_condition(condition, name));
         let id = name_id(format!("changes-condition:{name}:{key}"));
         let button = kit::Button::quiet(id, name)
             .icon(if on { icons::OK } else { icons::ADD })
@@ -615,19 +692,32 @@ fn conditions(
         .pt(S)
         .child(kit::text::group_label("Starting conditions", 0))
         .child(grid);
-    for other in chosen.iter().filter(|c| !known().any(|name| same_condition(c, name))) {
+    for other in chosen
+        .iter()
+        .filter(|c| !known().any(|name| same_condition(c, name)))
+    {
         let id = name_id(format!("changes-effect:{other}:{key}"));
         let remove = kit::IconButton::new(id, icons::REMOVE, format!("Remove {other}"))
             .on_click(toggle(cx, other.clone()));
         let words = kit::body_text(other.clone()).flex_1().min_w_0();
-        column = column.child(kit::h_flex().gap(S).max_w(FORM_WIDTH).child(words).child(remove));
+        column = column.child(
+            kit::h_flex()
+                .gap(S)
+                .max_w(FORM_WIDTH)
+                .child(words)
+                .child(remove),
+        );
     }
     let typed = page_typed(root, key, "effect").unwrap_or_default();
     let waits = typed.trim().is_empty().then_some("Type an effect first.");
     let owner = key.to_owned();
     let add = move |root: &mut SplatRoot| {
         let page = &mut root.app.encounters;
-        let words = page.typed(&owner, "effect").unwrap_or_default().trim().to_owned();
+        let words = page
+            .typed(&owner, "effect")
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         let changes = page.changing(&owner).and_then(|now| now.values.ok());
         let there = changes.is_some_and(|c| c.conditions.iter().any(|c| same_condition(c, &words)));
         if !words.is_empty() && !there {
@@ -640,17 +730,26 @@ fn conditions(
         .name("Other effect")
         .clearable(name_id(format!("clear-effect:{key}")), "Clear effect")
         .placeholder("Other effect…")
-        .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
-            let words = Some(words.to_owned());
-            root.app.encounters.type_in(&owner, "effect", words);
-        }))
+        .on_change(kit::on_edit(
+            cx,
+            move |root: &mut SplatRoot, words: &str| {
+                let words = Some(words.to_owned());
+                root.app.encounters.type_in(&owner, "effect", words);
+            },
+        ))
         .on_enter(kit::on_act(cx, add.clone()));
     let button = kit::Button::secondary(name_id(format!("changes-other-effect-add:{key}")), "Add")
         .density(Density::Read)
         .blocked(waits)
         .on_click(kit::clicked(cx, add));
     let field = div().flex_1().child(field);
-    column.child(kit::h_flex().gap(XS).max_w(FORM_WIDTH).child(field).child(button))
+    column.child(
+        kit::h_flex()
+            .gap(XS)
+            .max_w(FORM_WIDTH)
+            .child(field)
+            .child(button),
+    )
 }
 
 /// A side by menu, or typed after `Other…`. `field`: where the draft keeps the half-typed name.
@@ -663,7 +762,11 @@ pub(super) fn side_choice(
 ) -> Div {
     let page = &root.app.encounters;
     let mut sides = vec!["party".to_owned(), "enemies".to_owned()];
-    for other in page.sides().chain([side]).filter(|side| !side.trim().is_empty()) {
+    for other in page
+        .sides()
+        .chain([side])
+        .filter(|side| !side.trim().is_empty())
+    {
         if !sides.iter().any(|known| known == other) {
             sides.push(other.to_owned());
         }
@@ -698,7 +801,11 @@ pub(super) fn side_choice(
     let end = move |root: &mut SplatRoot, take: bool| {
         root.pages.encounters.other_side = None;
         let page = &mut root.app.encounters;
-        let words = page.typed(&owner, field).unwrap_or_default().trim().to_owned();
+        let words = page
+            .typed(&owner, field)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         page.type_in(&owner, field, None);
         if take && !words.is_empty() {
             pick(root, &words);
@@ -713,10 +820,13 @@ pub(super) fn side_choice(
             .placeholder("Side name")
             .width(px(96.0))
             .focus(root.pages.encounters.focus_other_side.take())
-            .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
-                let words = Some(words.to_owned());
-                root.app.encounters.type_in(&owner, field, words);
-            }))
+            .on_change(kit::on_edit(
+                cx,
+                move |root: &mut SplatRoot, words: &str| {
+                    let words = Some(words.to_owned());
+                    root.app.encounters.type_in(&owner, field, words);
+                },
+            ))
             .on_enter(kit::on_act(cx, move |root| enter(root, true)))
             .on_blur(kit::on_act(cx, move |root| blur(root, true)))
             .on_escape(kit::on_act(cx, move |root| escape(root, false))),
@@ -744,7 +854,7 @@ pub(super) fn hostility(
 // Another creature for a row whose own is gone.
 
 fn replacement(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     line: &RowLine,
     packages: bool,
     cx: &mut Context<SplatRoot>,
@@ -754,7 +864,7 @@ fn replacement(
     let id = |part: &str| name_id(format!("replacement-{part}:{key}"));
     let state = root.pages.encounters.replacing.get(key).cloned();
     let (query, all, start) = state.unwrap_or_else(|| (String::new(), true, 0));
-    let page = &root.app.encounters;
+    let page = &mut root.app.encounters;
     let (rows, start, total) = page.replacement_rows(&query, start, PAGE);
     let same = page.missing_rows(key);
     let owner = key.clone();
@@ -764,17 +874,23 @@ fn replacement(
     };
     let picker = name_id(format!("replacement-choice:{key}:{start}:{query}"));
     let active = active_choice(root, &picker, rows.len(), true);
-    let ids: Vec<_> = rows.iter().map(|row| row.unavailable.is_none().then_some(row.id)).collect();
+    let ids: Vec<_> = rows
+        .iter()
+        .map(|row| row.unavailable.is_none().then_some(row.id))
+        .collect();
     let owner = key.clone();
     let field = kit::TextField::new(id("search"), query)
         .search()
         .name("Replacement creature")
         .clearable(id("clear"), "Clear replacement search")
         .placeholder("Choose another creature…")
-        .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
-            let state = &mut root.pages.encounters.replacing;
-            state.insert(owner.clone(), (words.to_owned(), all, 0));
-        }));
+        .on_change(kit::on_edit(
+            cx,
+            move |root: &mut SplatRoot, words: &str| {
+                let state = &mut root.pages.encounters.replacing;
+                state.insert(owner.clone(), (words.to_owned(), all, 0));
+            },
+        ));
     let use_it = choose.clone();
     let pick = move |root: &mut SplatRoot, at: Option<usize>| {
         if let Some(id) = at.and_then(|at| ids[at]) {
@@ -821,15 +937,15 @@ fn replacement(
             .gap(XS)
             .child(kit::body_text(row.name.clone()))
             .children(source);
-        let button = kit::Button::quiet(
-            name_id(format!("replacement-use:{key}:{creature}")),
-            "Use",
-        )
-        .name(format!("Use {}", row.name))
-        .selected(on)
-        .density(Density::Read)
-        .blocked(row.unavailable.clone())
-        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| choose(root, creature)));
+        let button =
+            kit::Button::quiet(name_id(format!("replacement-use:{key}:{creature}")), "Use")
+                .name(format!("Use {}", row.name))
+                .selected(on)
+                .density(Density::Read)
+                .blocked(row.unavailable.clone())
+                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                    choose(root, creature)
+                }));
         let words = kit::v_flex()
             .flex_1()
             .min_w_0()
@@ -848,10 +964,10 @@ fn replacement(
 }
 
 pub(super) fn packages_link(id: ElementId, cx: &mut Context<SplatRoot>) -> kit::Link {
-    kit::Link::new(id, "Open Campaign packages").on_click(kit::clicked(
-        cx,
-        |root: &mut SplatRoot| root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true),
-    ))
+    kit::Link::new(id, "Open Campaign packages")
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true)
+        }))
 }
 
 /// What stops a save or a start, with the way to the row.
@@ -863,7 +979,11 @@ pub(super) fn fault_button(fault: &Fault, cx: &mut Context<SplatRoot>) -> Option
         _ => return None,
     };
     let button = kit::Button::quiet("review-encounter-choice", words).density(Density::Read);
-    Some(button.on_click(kit::clicked(cx, move |root: &mut SplatRoot| open(root, &key))))
+    Some(
+        button.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            open(root, &key)
+        })),
+    )
 }
 
 /// The frame of a group's card: strong while it takes the creatures the DM adds.

@@ -32,7 +32,10 @@ impl Encounters {
             }
             if let Some(draft) = &mut kept.encounter {
                 draft.resume(snapshot);
-                draft.groups.iter_mut().for_each(|group| group.resume(snapshot));
+                draft
+                    .groups
+                    .iter_mut()
+                    .for_each(|group| group.resume(snapshot));
             }
             if let Some(group) = &mut kept.group {
                 group.resume(snapshot);

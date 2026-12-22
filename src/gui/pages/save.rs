@@ -18,17 +18,6 @@ impl Form for crate::SettingsForm {
     }
 }
 
-impl Form for splat_encounters_ui::encounters::model::SaveTarget {
-    fn key(&self) -> SharedString {
-        match self {
-            Self::Encounter => "encounter",
-            Self::Creature => "creature",
-            Self::Group => "group",
-        }
-        .into()
-    }
-}
-
 pub(super) enum Single {
     Account,
     Session,

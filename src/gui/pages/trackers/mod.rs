@@ -246,7 +246,7 @@ fn render_body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let footer = footer(root, window, cx);
+    let footer = footer(root, cx);
     let body = if let Some((title, words, button)) = setup(root, cx) {
         div()
             .pt(S)
@@ -318,34 +318,7 @@ fn setup(
     Some(("No house rules in play", words, button))
 }
 
-/// The result of `Make a house rule note`, wherever it was pressed.
-pub(crate) fn rule_press(
-    root: &mut SplatRoot,
-    active: &crate::persistence::Campaign,
-    press: crate::design::outcome::Press<crate::encounters::FooterPress>,
-    cx: &mut Context<SplatRoot>,
-) {
-    let SplatRoot { app, ctx, .. } = root;
-    if let Some(id) = app
-        .encounters
-        .run_settings_press(ctx, active, &app.campaigns, press)
-    {
-        app.library
-            .refresh_destination(&active.path, ctx, &app.campaigns);
-        app.library.edit_copy(id);
-        root.show_page(crate::Page::Library, cx);
-    } else if app.encounters.has_made_rule() && app.page != crate::Page::Campaign {
-        app.set_campaign_tab(crate::CampaignTab::RunSettings);
-        root.show_page(crate::Page::Campaign, cx);
-    }
-    cx.notify();
-}
-
-fn footer(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let mut footer = if root.app.page == crate::Page::Screen {
         Vec::new()
     } else {
@@ -353,22 +326,15 @@ fn footer(
     };
     let beside_settings = root.app.page == crate::Page::Campaign
         && root.app.campaign_tab() == crate::CampaignTab::RunSettings;
-    if root.app.encounters.has_made_rule()
-        && !beside_settings
-        && let Some(active) = root.app.campaigns.active_campaign()
-    {
-        let lines = root.app.encounters.made_rule_lines(&active);
-        let press = kit::messages::handler(cx, move |root, press, _, cx| {
-            rule_press(root, &active, press, cx);
-        });
-        footer.extend(super::screen::embedded_results(
-            root,
-            window,
-            cx,
-            "trackers-made-rule",
-            lines,
-            press,
-        ));
+    if !beside_settings {
+        let made = root.app.encounters.made_rule();
+        let scope = root.pages.lookup.undo_scope();
+        let made = super::encounters::settings::acts("trackers-made-rule", &scope, made, cx);
+        if root.app.page == crate::Page::Screen {
+            super::screen::embed(root, made);
+        } else {
+            footer.extend(made);
+        }
     }
     footer
 }

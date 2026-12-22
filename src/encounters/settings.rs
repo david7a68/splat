@@ -210,7 +210,9 @@ impl Settings {
 }
 
 fn folder_value(file: &crate::encounter_settings::Options, label: &str) -> Value {
-    let kind = CombatFolder::ALL.into_iter().find(|kind| kind.label() == label);
+    let kind = CombatFolder::ALL
+        .into_iter()
+        .find(|kind| kind.label() == label);
     kind.map_or(Value::Null, |kind| kind.value(file).as_str().into())
 }
 
@@ -238,7 +240,10 @@ impl RunsLeft {
     fn review(runs: &snapshot::Runs) -> Self {
         let mut left = Self::default();
         for row in runs.rows.iter() {
-            let print = runs.rows.observed_file(&row.path).and_then(|file| file.print);
+            let print = runs
+                .rows
+                .observed_file(&row.path)
+                .and_then(|file| file.print);
             left.reviewed.record(row.path.clone(), print);
             if print.is_none() {
                 left.unread += 1;
@@ -250,7 +255,9 @@ impl RunsLeft {
                 let state = row.label.split(" · Last: ").next().unwrap_or(&row.label);
                 left.single = Some(format!("{} ({state}).", row.encounter));
             }
-            let twin = row.id.is_some_and(|id| runs.rows.with_id(id).nth(1).is_some());
+            let twin = row
+                .id
+                .is_some_and(|id| runs.rows.with_id(id).nth(1).is_some());
             left.duplicate |= twin;
         }
         for file in runs.unread_files.values() {
@@ -271,7 +278,11 @@ impl RunsLeft {
             format!("{runs} in {saved}. {} {are} unfinished.", self.unfinished)
         });
         if self.unread > 0 {
-            let they = if self.unread == 1 { "it is" } else { "they are" };
+            let they = if self.unread == 1 {
+                "it is"
+            } else {
+                "they are"
+            };
             let n = self.unread;
             words += &format!(" Splat cannot read {n}, so whether {they} unfinished is unknown.");
         }
@@ -285,12 +296,12 @@ impl RunsLeft {
         if self.duplicate {
             words += " Resolve duplicate run IDs before moving runs.";
         } else if self.files > 0 {
-            words +=
-                " Move runs and save transfers this campaign’s runs. You cannot undo a move.";
+            words += " Move runs and save transfers this campaign’s runs. You cannot undo a move.";
         }
-        words + &format!(
-            " Save without moving leaves all files in {saved}. Splat will no longer list them."
-        )
+        words
+            + &format!(
+                " Save without moving leaves all files in {saved}. Splat will no longer list them."
+            )
     }
 }
 
@@ -322,6 +333,21 @@ impl Encounters {
         &mut self.settings.acts
     }
 
+    /// The results of the run settings, or of one folder.
+    pub fn settings_results(
+        &self,
+        folder: Option<CombatFolder>,
+    ) -> impl Iterator<Item = &design::acts::Act<Self>> {
+        let folder = folder.map(CombatFolder::label);
+        self.settings
+            .acts
+            .newest_first()
+            .filter(move |act| match folder {
+                Some(folder) => act.object == folder,
+                None => [RULES, HOUSE_RULE].iter().any(|form| act.object == *form),
+            })
+    }
+
     pub fn settings_unsaved(&self) -> bool {
         !self.settings.rules.is_empty()
     }
@@ -331,7 +357,9 @@ impl Encounters {
     }
 
     pub fn edited_folder(&self) -> Option<CombatFolder> {
-        CombatFolder::ALL.into_iter().find(|&kind| self.folder_unsaved(kind))
+        CombatFolder::ALL
+            .into_iter()
+            .find(|&kind| self.folder_unsaved(kind))
     }
 
     pub(crate) fn settings_draft_waits(&self) -> Option<&'static str> {
@@ -408,9 +436,9 @@ impl Encounters {
             level: level.clamp(1, highest),
         });
         let form = self.run_form().filter(|_| stated.is_none());
-        self.settings.rules.party_before = form.and_then(|form| form.weigh_for).map(
-            |(count, level)| crate::difficulty::Stated { count, level },
-        );
+        self.settings.rules.party_before = form
+            .and_then(|form| form.weigh_for)
+            .map(|(count, level)| crate::difficulty::Stated { count, level });
         if stated.is_none() {
             self.settings.rules.typed.clear();
         }
@@ -482,7 +510,10 @@ impl Encounters {
         }
         if let Some(wait) = self.settings_wait(self.draft_dirty(), true) {
             state = state.waits(wait);
-        } else if draft.edits.clash(|field| rule(&snapshot.options.rules, field)) {
+        } else if draft
+            .edits
+            .clash(|field| rule(&snapshot.options.rules, field))
+        {
             state = state.waits(CHOOSE_CONFLICT);
         } else if !draft.typed.is_empty() {
             state = state.waits("Correct the fallback party numbers first.");
@@ -586,11 +617,13 @@ impl Encounters {
         let words = format!("Made {} and put it in play.", made.entry.name);
         let (act, id) = (made.act, made.entry.id);
         let undo = "Undo add house rule note";
-        self.settings.acts.done(HOUSE_RULE, words, undo, move |world| {
-            act.undo()?;
-            world.read_after_write();
-            Ok(())
-        });
+        self.settings
+            .acts
+            .done(HOUSE_RULE, words, undo, move |world| {
+                act.undo()?;
+                world.read_after_write();
+                Ok(())
+            });
         let edit = move |world: &mut Self| world.wants_rule = Some(id);
         self.settings.acts.offer("Edit rule", edit);
         self.read_after_write();
@@ -639,7 +672,8 @@ impl Encounters {
         let edit = self.settings.folders.0.get(kind.label());
         let file = self.snapshot.as_ref();
         let file = file.map(|snapshot| folder_value(&snapshot.options, kind.label()));
-        edit.zip(file).is_some_and(|(edit, file)| edit.was != file && edit.now != file)
+        edit.zip(file)
+            .is_some_and(|(edit, file)| edit.was != file && edit.now != file)
     }
 
     /// What a change of the run folder leaves behind; nothing when there is no change.
@@ -663,15 +697,22 @@ impl Encounters {
             None | Some(RunFolderFault::Missing(_)) => {}
             Some(fault) => return Err(fault.message()),
         }
-        let left = self.settings.left.get_or(snapshot.runs.read.revision(), || {
-            Arc::new(RunsLeft::review(&snapshot.runs))
-        });
+        let left = self
+            .settings
+            .left
+            .get_or(snapshot.runs.read.revision(), || {
+                Arc::new(RunsLeft::review(&snapshot.runs))
+            });
         Ok(left.has_files().then(|| Arc::clone(left)))
     }
 
     pub fn folder_row<'a>(&mut self, kind: CombatFolder, active: &Campaign) -> Option<RunRow<'a>> {
         let runs = kind == CombatFolder::Runs;
-        let left = if runs { self.runs_left_now(active) } else { Ok(None) };
+        let left = if runs {
+            self.runs_left_now(active)
+        } else {
+            Ok(None)
+        };
         let file = kind.value(&self.snapshot.as_ref()?.options);
         let changed = self.folder_unsaved(kind);
         let mut state = self.form_state(kind.label(), changed);
@@ -712,7 +753,9 @@ impl Encounters {
             Ok(warning) => {
                 self.settings.folders.0.remove(kind.label());
                 self.settings.saved = Some(kind.label());
-                self.settings.failed.extend(warning.map(|words| (kind.label(), words)));
+                self.settings
+                    .failed
+                    .extend(warning.map(|words| (kind.label(), words)));
                 self.read_after_write();
             }
             Err(error) => {
@@ -762,10 +805,12 @@ impl Encounters {
         self.settings.edited(label);
         let words = design::outcome::discarded_draft(label);
         let undo = format!("Undo discard {}", label.to_lowercase());
-        self.settings.acts.done(label, words.as_str(), undo, move |world| {
-            world.settings.folders.0.insert(label.into(), edit.clone());
-            Ok(())
-        });
+        self.settings
+            .acts
+            .done(label, words.as_str(), undo, move |world| {
+                world.settings.folders.0.insert(label.into(), edit.clone());
+                Ok(())
+            });
     }
 
     pub fn folder_notes(&mut self, kind: CombatFolder, active: &Campaign) -> Vec<Note> {
@@ -808,7 +853,9 @@ impl Encounters {
             notes.push(Note {
                 tone: Tone::Warning,
                 choices: vec![("Keep my changes", NoteAct::KeepMine(Some(kind)))],
-                ..problem(format!("{label} changed in Campaign.md after your edit. {now}"))
+                ..problem(format!(
+                    "{label} changed in Campaign.md after your edit. {now}"
+                ))
             });
         }
         notes.extend(self.settings.failed.get(kind.label()).map(problem));
@@ -824,7 +871,10 @@ impl Encounters {
             NoteAct::MoveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(true)),
             NoteAct::LeaveRuns => self.commit_folder(CombatFolder::Runs, &active, Some(false)),
             NoteAct::KeepMine(None) => {
-                self.settings.rules.edits.keep(|field| rule(&options.rules, field));
+                self.settings
+                    .rules
+                    .edits
+                    .keep(|field| rule(&options.rules, field));
             }
             NoteAct::KeepMine(Some(kind)) => {
                 if let Some(edit) = self.settings.folders.0.get_mut(kind.label()) {

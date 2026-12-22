@@ -2,6 +2,7 @@
 //! folder drafts. The page lock and footer belong to both groups.
 use crate::CombatFolder;
 use crate::gui::kit::{self, Button, HeadingNote, HeadingRow, Link, Pane, TextField, ValueBlock};
+use crate::gui::pages::encounters::settings as forms;
 use crate::gui::pages::settings::{self, campaign_list};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
@@ -231,17 +232,20 @@ fn combat_folder(
 ) -> AnyElement {
     let c = colors();
     let form = crate::SettingsForm::CombatFolder(kind);
-    let (id, help) = match kind {
+    let (id, results_id, help) = match kind {
         CombatFolder::Runs => (
             "run_folder",
+            "run_folder-results",
             "Use a folder inside the campaign or an absolute path for saved fights.",
         ),
         CombatFolder::Encounters => (
             "encounter_folder",
+            "encounter_folder-results",
             "Use a folder inside the campaign, outside Campaign Package. If you move existing encounters, update their path links.",
         ),
         CombatFolder::Groups => (
             "group_folder",
+            "group_folder-results",
             "Use a folder inside the campaign, outside Campaign Package. Existing groups stay in place.",
         ),
     };
@@ -262,7 +266,7 @@ fn combat_folder(
     };
     let closed = encounters.folder_locked(kind);
     let focus = kind == CombatFolder::Runs && encounters.take_run_folder_focus();
-    let lines = encounters.folder_lines(kind, active);
+    let notes = encounters.folder_notes(kind, active);
     let field = TextField::new(
         gpui::ElementId::Name(format!("{id}-{}", active.id).into()),
         words,
@@ -299,26 +303,15 @@ fn combat_folder(
                 cx.notify();
             })),
         );
-    let press_active = active.clone();
-    let messages = kit::messages::lines(
-        gpui::ElementId::Name(format!("{}-messages", form.id()).into()),
-        &scope(),
-        lines,
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            let crate::Splat {
-                encounters,
-                campaigns,
-                ..
-            } = &mut root.app;
-            encounters.folder_press(kind, &press_active, campaigns, press);
-            cx.notify();
-        }),
-    );
+    let messages = forms::notes(&form.id(), notes, cx);
+    let results = root.app.encounters.settings_results(Some(kind));
+    let results = forms::acts(results_id, &scope(), results, cx);
     kit::v_flex()
         .key_context(super::super::save::scope(form))
         .gap(S)
         .child(block.end())
         .children(messages)
+        .children(results)
         .into_any_element()
 }
 

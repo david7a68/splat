@@ -362,10 +362,6 @@ enum Agenda {
     Open,
 }
 
-/// The Encounters store's line of a plan group's discard, for one frame's footer.
-pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -> Option<design::outcome::KeptLine<'f, ()>>
-    + 'a;
-
 /// What the rest of the app tells this page about fights.
 pub struct Plan<'a> {
     pub targets: std::sync::Arc<plan::Targets>,
@@ -387,10 +383,6 @@ pub struct Plan<'a> {
     pub group_blocked: Option<&'a str>,
     /// A group being assembled takes the plan's place, beside the note.
     pub group_open: bool,
-    /// A new group started in the plan was discarded there: the Encounters store's own line
-    /// of that discard for this frame's footer (`Encounters::group_discard_line`), with the
-    /// store's words, order and ticket.
-    pub group_discard: &'a GroupDiscardLine<'a>,
     /// A fight is open that something can still join.
     pub arrivals_open: bool,
     /// The run's own source, even when its name also matches another encounter.
@@ -421,7 +413,6 @@ impl Plan<'_> {
             groups: &[],
             group_blocked: None,
             group_open: false,
-            group_discard: &|_| None,
             arrivals_open: false,
             arrivals_source: None,
             blocked: None,
@@ -1513,11 +1504,8 @@ pub struct Sessions {
     pub wants_new_fight: bool,
     pub wants_encounters: bool,
     pub wants_new_group: bool,
-    /// The plan footer's `Undo discard` of a plan group, by its line's ticket
-    /// (`Encounters::undo_group_discard_in_plan`).
-    pub wants_group_undo: Option<design::results::Ticket>,
     /// The session whose plan a group is being assembled in. It is the one that gets the link.
-    group_session: Option<Uuid>,
+    pub group_session: Option<Uuid>,
     /// B4 review F1: the plan's group whose name the DM pressed while an unsaved draft refuses
     /// to open it: the session and the group's stable id (B4b N2: not its path, which another
     /// group can take). The plan paints the refusing reason under that group's line. It ends at

@@ -78,11 +78,13 @@ pub(super) fn plan_offer(
         }
         files[place].push(group);
     }
-    let offered = files.into_iter().map(|files| match Found::from_matches(files) {
-        Found::One(group) if group.encounter.is_none() => vec![group],
-        Found::One(_) | Found::None => Vec::new(),
-        Found::Many(files) => files,
-    });
+    let offered = files
+        .into_iter()
+        .map(|files| match Found::from_matches(files) {
+            Found::One(group) if group.encounter.is_none() => vec![group],
+            Found::One(_) | Found::None => Vec::new(),
+            Found::Many(files) => files,
+        });
     offered.flatten().collect()
 }
 
@@ -106,8 +108,8 @@ pub(super) fn claimed_groups(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<R
 
 pub(super) fn group_list(snapshot: &Snapshot, campaign: Uuid) -> Vec<Arc<RunGroup>> {
     let entries = snapshot.catalogue.entries.values();
-    let own = entries
-        .filter(|e| e.private && e.owner == campaign && e.entry.kind == "encounter_group");
+    let own =
+        entries.filter(|e| e.private && e.owner == campaign && e.entry.kind == "encounter_group");
     let mut groups: Vec<_> = own
         .filter_map(|e| resolve_group(&e.entry, snapshot, campaign))
         .collect();
@@ -183,13 +185,19 @@ fn resolve_group(entry: &Entry, snapshot: &Snapshot, campaign: Uuid) -> Option<A
             Some(cause) => member_fault(&shown, None, Some(flag.line), cause),
             None => member_fault(&shown, None, None, &flag.message),
         };
-        group.warnings.push(MemberFault::new(FaultKind::Unreadable, words));
+        group
+            .warnings
+            .push(MemberFault::new(FaultKind::Unreadable, words));
         let count = member.count.unwrap_or(1);
         group.unavailable = group.unavailable.saturating_add(count);
         let name = format!("{shown} (not read)");
         group.unavailable_members.push((member.before, count, name));
     }
-    let faults: Vec<_> = group.warnings.iter().map(|fault| fault.text.as_str()).collect();
+    let faults: Vec<_> = group
+        .warnings
+        .iter()
+        .map(|fault| fault.text.as_str())
+        .collect();
     group.problem = group.members.is_empty().then(|| match faults[..] {
         [] => "No members can join.".into(),
         _ => faults.join("\n"),
@@ -246,8 +254,12 @@ impl Encounters {
         let fight = |fight: &'_ PlanFight| (fight.name.clone(), fight.path.clone(), fight.id);
         let of_fights: Vec<_> = fights.iter().map(fight).collect();
         let names = PlanNames::new(
-            of_fights.iter().map(|(name, path, id)| (&**name, &**path, *id)),
-            groups.iter().map(|group| (&*group.name, &*group.path, group.id)),
+            of_fights
+                .iter()
+                .map(|(name, path, id)| (&**name, &**path, *id)),
+            groups
+                .iter()
+                .map(|group| (&*group.name, &*group.path, group.id)),
         );
         let built = PlanKept {
             fight_of_run: splat_session_records::encounters::fight_of_run(&fights).into(),
@@ -270,7 +282,9 @@ impl Encounters {
                 id: template.id,
                 name: template.name.clone(),
                 path: template.path.clone(),
-                summary: summary.map(|roster| roster.parts.clone()).unwrap_or_default(),
+                summary: summary
+                    .map(|roster| roster.parts.clone())
+                    .unwrap_or_default(),
                 revision: summary.map(|roster| roster.revision),
                 difficulty: template.difficulty.clone(),
             }
@@ -296,6 +310,14 @@ impl Encounters {
     pub fn plan_blocked(&self) -> Option<&'static str> {
         let reading = self.reading.busy().then_some(STILL_READING);
         self.start_blocked().or(reading)
+    }
+
+    pub fn plan_group_id(&self, path: &str) -> Option<Uuid> {
+        let groups = self.snapshot.as_ref()?.groups.shared();
+        groups
+            .iter()
+            .find(|group| group.path == path)
+            .map(|group| group.id)
     }
 
     /// Whether the refusal to open `group` in the plan still is true.
@@ -329,12 +351,15 @@ impl Encounters {
     }
 
     fn begin_group(&mut self, name: &str) {
-        let base = if name.trim().is_empty() { "New group" } else { name };
+        let base = if name.trim().is_empty() {
+            "New group"
+        } else {
+            name
+        };
         let id = Uuid::nil();
         let name = matching_name(base, |name| {
-            let taken = |s: &Snapshot| {
-                s.group_names.taken(name, id) || s.encounter_names.taken(name, id)
-            };
+            let taken =
+                |s: &Snapshot| s.group_names.taken(name, id) || s.encounter_names.taken(name, id);
             self.snapshot.as_ref().is_some_and(taken)
         });
         self.show(None, Some(Doc::new_group(&name, None)));
@@ -373,8 +398,9 @@ impl Encounters {
     }
 
     /// The discarded group of the plan can come back.
-    pub fn group_discarded_in_plan(&self) -> bool {
-        self.group_in_plan && self.group.is_none() && self.acts.of(GROUP_DRAFT).is_some()
+    pub fn group_discard_in_plan(&self) -> Option<&design::acts::Act<Self>> {
+        let open = self.group_in_plan && self.group.is_none();
+        self.acts.of(GROUP_DRAFT).filter(|_| open)
     }
 
     pub fn new_from_plan(&mut self, session: Option<Uuid>) -> PlanOpen {
@@ -421,7 +447,8 @@ impl Encounters {
 
     pub fn open_group_id(&self) -> Option<Uuid> {
         let open = self.group.as_ref().filter(|_| !self.group_in_plan);
-        open.filter(|group| group.baseline.is_some()).map(|group| group.id)
+        open.filter(|group| group.baseline.is_some())
+            .map(|group| group.id)
     }
 
     pub fn group_name(&self, id: Uuid) -> Option<&str> {
@@ -512,7 +539,10 @@ impl Encounters {
         }
         let row = row?;
         let alone = templates.named_count(&row.name) < 2
-            && self.draft.as_ref().is_none_or(|draft| draft.name != row.name);
+            && self
+                .draft
+                .as_ref()
+                .is_none_or(|draft| draft.name != row.name);
         Some(if alone {
             row.name.clone()
         } else {
@@ -534,7 +564,8 @@ impl Encounters {
             .map(|place| snapshot.templates[place].id)
             .filter(|id| open.is_none_or(|draft| draft.id != *id))
             .chain(own.map(|draft| draft.id));
-        ids.filter_map(|id| Some((id, self.encounter_label(id)?))).collect()
+        ids.filter_map(|id| Some((id, self.encounter_label(id)?)))
+            .collect()
     }
 }
 

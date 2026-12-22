@@ -25,7 +25,11 @@ pub(super) fn note_path_for(
 
 pub(super) fn note_stem(name: &str) -> Result<String, String> {
     let kept = |c: char| !c.is_control() && !"<>:\"/\\|?*#[]^".contains(c);
-    let stem: String = name.trim().chars().map(|c| if kept(c) { c } else { '-' }).collect();
+    let stem: String = name
+        .trim()
+        .chars()
+        .map(|c| if kept(c) { c } else { '-' })
+        .collect();
     let stem = stem.trim_matches([' ', '.']);
     if stem.is_empty() {
         return Err("Enter a file name.".into());
@@ -64,7 +68,9 @@ impl Doc<Team> {
         }
         if disk::read(&campaign.path, &self.path)? != self.baseline {
             let name = &self.name;
-            return Err(format!("{name} changed on disk. Reload before deleting it."));
+            return Err(format!(
+                "{name} changed on disk. Reload before deleting it."
+            ));
         }
         self.change(campaign, None)
     }
@@ -79,7 +85,11 @@ impl Doc<Team> {
 }
 
 impl Encounter {
-    pub(super) fn save(&mut self, campaign: &Campaign, snapshot: &Snapshot) -> Result<FileAct, String> {
+    pub(super) fn save(
+        &mut self,
+        campaign: &Campaign,
+        snapshot: &Snapshot,
+    ) -> Result<FileAct, String> {
         let root = &campaign.path;
         let files = disk::Files::new(root, snapshot)?;
         self.doc.check_disk(&files)?;
@@ -246,7 +256,11 @@ impl Encounters {
         let was = old.filter(|old| old.more.encounter.is_none());
         let was = was.map(|old| old.name.trim().to_owned());
         let new = group.baseline.is_none();
-        write(&campaign, &group.path, vec![group.change(&campaign, Some(&text))?])?;
+        write(
+            &campaign,
+            &group.path,
+            vec![group.change(&campaign, Some(&text))?],
+        )?;
         group.is_saved(text);
         let (id, name) = (group.id, group.title().to_owned());
         if new && self.group_in_plan && group.for_any() {

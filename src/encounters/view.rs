@@ -98,7 +98,9 @@ impl Encounters {
             if joins {
                 join += row.number();
                 let each = row.entry(&snapshot.catalogue).and_then(creature_xp);
-                xp = xp.zip(each).map(|(xp, each)| xp.saturating_add(each * row.number()));
+                xp = xp
+                    .zip(each)
+                    .map(|(xp, each)| xp.saturating_add(each * row.number()));
             } else {
                 faults = true;
             }
@@ -116,7 +118,10 @@ impl Encounters {
         let entry = row.entry(&self.snapshot.as_ref()?.catalogue)?;
         let side = row.base_side(self.group_side(self.table_of(key)?));
         let values = Overrides::parse(&row.overrides);
-        let resolved = values.as_ref().ok().map(|values| values.resolve_for(entry, side));
+        let resolved = values
+            .as_ref()
+            .ok()
+            .map(|values| values.resolve_for(entry, side));
         Some(Changing {
             base: overrides::Base::of(entry, side),
             linked: entry.fields.contains_key("splat_external"),

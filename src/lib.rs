@@ -994,8 +994,7 @@ impl Splat {
         let Some(campaign) = self.campaigns.active_campaign() else {
             return;
         };
-        self.encounters
-            .start_fight_with(fight, &campaign, self.campaigns.modules());
+        self.encounters.start_fight_with(fight, &campaign);
         if self.encounters.go_to_run.is_none() {
             self.page = Page::Encounters;
         }
@@ -1233,7 +1232,6 @@ impl Splat {
             self.campaigns.end_superseded();
             self.campaign_content.end_superseded();
             self.sessions.end_superseded();
-            self.encounters.end_superseded();
             self.world_page.reader.end_superseded();
             self.lookup.reader.end_superseded();
             self.world_page.creations.end_superseded();
@@ -1256,11 +1254,9 @@ impl Splat {
             self.lookup.open_destination(&to);
             ctx.request_repaint();
         }
-        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY)
-            && let Some(campaign) = self.campaigns.active_campaign()
-        {
+        if let Some((package, entry)) = ctx.take(requests::USE_PACKAGE_ENTRY) {
             self.encounters
-                .choose_entry(ctx, &campaign, &self.campaigns, package, entry);
+                .choose_entry(&self.campaigns, package, entry, "This creature");
         }
         if let Some(root) = self
             .campaign_content
@@ -1361,7 +1357,7 @@ impl Splat {
         }
         if std::mem::take(&mut self.campaigns.wants_encounters) {
             self.page = Page::Encounters;
-            if self.encounters.list_header().new_blocked.is_none()
+            if self.encounters.new_blocked().is_none()
                 && crate::design::first_unsaved(&self.encounters).is_none()
             {
                 self.encounters.new_encounter();
@@ -1382,9 +1378,6 @@ impl Splat {
         }
         if let Some((old, new)) = self.encounters.renamed_group.take() {
             self.sessions.rename_links(&old, &new);
-        }
-        if let Some(ticket) = self.sessions.wants_group_undo.take() {
-            self.encounters.undo_group_discard_in_plan(ticket);
         }
         if let Some(group) = self.sessions.wants_arrivals.take()
             && self.encounters.run_takes_arrivals()
@@ -1421,10 +1414,8 @@ impl Splat {
                     || !self.encounters.plan_refusal_stands(group) =>
             {
                 self.sessions.plan_group_refused = None;
-                self.encounters.forget_plan_refusal();
             }
-            Some(_) => {}
-            None => self.encounters.forget_plan_refusal(),
+            _ => {}
         }
         // The editor's way back belongs to its route: leaving the editor another way ends it.
         if self.page != Page::Encounters {
@@ -1446,6 +1437,14 @@ impl Splat {
         if std::mem::take(&mut self.trackers.wants_house_rule_note) {
             self.make_house_rule_note();
         }
+        if let Some(id) = self.encounters.wants_rule.take()
+            && let Some(campaign) = &active
+        {
+            self.library
+                .refresh_destination(&campaign.path, ctx, &self.campaigns);
+            self.library.edit_copy(id);
+            self.page = Page::Library;
+        }
         if std::mem::take(&mut self.encounters.wants_run_folder) {
             self.page = Page::Campaign;
             self.set_campaign_tab(CampaignTab::Link);
@@ -1462,24 +1461,18 @@ impl Splat {
                 || self.sessions.wants_continue.is_some();
             if let Some(path) = self.sessions.wants_fight.take() {
                 self.encounters
-                    .run_path(&path, campaign, self.campaigns.modules());
+                    .list_act(encounters::ListAction::Run(path), campaign);
             }
             if let Some(path) = self.sessions.wants_saved_run.take() {
                 self.encounters.open_saved_run(&path, campaign);
             }
             if let Some(target) = self.sessions.wants_resume.take() {
-                self.encounters.list_act(
-                    encounters::ListAction::Resume(target),
-                    campaign,
-                    &self.campaigns,
-                );
+                self.encounters
+                    .list_act(encounters::ListAction::Resume(target), campaign);
             }
             if let Some(target) = self.sessions.wants_continue.take() {
-                self.encounters.list_act(
-                    encounters::ListAction::ContinueFight(target),
-                    campaign,
-                    &self.campaigns,
-                );
+                self.encounters
+                    .list_act(encounters::ListAction::ContinueFight(target), campaign);
             }
             if let Some(fight) = self.sessions.wants_start_fight.take() {
                 self.start_fight_with(&fight);
@@ -1889,7 +1882,6 @@ impl Splat {
             self.rail_preview = None;
             // A length typed on the page the DM left is the journey's now, as at focus loss.
             timeline::checks::settle_length(&mut self.timeline, None);
-            self.encounters.clear_notice();
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
             let left = self.shown_page;

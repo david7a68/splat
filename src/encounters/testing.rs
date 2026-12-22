@@ -72,7 +72,10 @@ impl Encounters {
 
     pub fn simulate_encounter_rename(&mut self, from: &str, to: &str) {
         let snapshot = self.read();
-        let template = snapshot.templates.iter().find(|template| template.name == from);
+        let template = snapshot
+            .templates
+            .iter()
+            .find(|template| template.name == from);
         let template = template.expect("an encounter of that name");
         let renamed = plain(template.path.clone(), template.id, to.to_owned());
         snapshot.templates.put(renamed);
@@ -103,7 +106,10 @@ impl Encounters {
     fn simulate_runs(&mut self, rows: Vec<SavedRunInfo>) {
         let snapshot = self.read();
         let unread = snapshot.runs.unread.clone();
-        let folder = RunFolder { runs: Rows::new(rows), unread };
+        let folder = RunFolder {
+            runs: Rows::new(rows),
+            unread,
+        };
         snapshot.take_run_list(Ok(folder), false);
     }
 
@@ -113,8 +119,13 @@ impl Encounters {
         let mut templates = std::mem::take(&mut snapshot.templates).into_rows();
         let mut groups: Vec<_> = snapshot.groups.shared().iter().cloned().collect();
         let mut rows: Vec<_> = snapshot.runs.rows.iter().cloned().collect();
-        let made = groups.iter().filter(|group| group.path.starts_with("Scale group ")).count();
-        let ran = rows.iter().filter(|run| run.path.to_string_lossy().starts_with("scale-"));
+        let made = groups
+            .iter()
+            .filter(|group| group.path.starts_with("Scale group "))
+            .count();
+        let ran = rows
+            .iter()
+            .filter(|run| run.path.to_string_lossy().starts_with("scale-"));
         let ran = ran.count();
         for n in made..made + encounters {
             let (id, name) = (Uuid::new_v4(), format!("Scale fight {n}"));
@@ -154,9 +165,15 @@ impl Encounters {
         const PATH: &str = "simulated.json";
         let snapshot = self.read();
         let rows = snapshot.runs.rows.iter();
-        let mut rows: Vec<_> = rows.filter(|row| row.path != Path::new(PATH)).cloned().collect();
+        let mut rows: Vec<_> = rows
+            .filter(|row| row.path != Path::new(PATH))
+            .cloned()
+            .collect();
         if ended {
-            let template = snapshot.templates.iter().find(|template| template.name == name);
+            let template = snapshot
+                .templates
+                .iter()
+                .find(|template| template.name == name);
             rows.push(SavedRunInfo {
                 id: Some(Uuid::new_v4()),
                 source: template.expect("a listed encounter").id,

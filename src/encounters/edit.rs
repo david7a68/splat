@@ -38,7 +38,8 @@ impl Place {
     }
 
     fn restore(&self, rows: &mut Vec<Row>, row: Row) {
-        let find = |key: &Option<String>| rows.iter().position(|row| Some(&row.key) == key.as_ref());
+        let find =
+            |key: &Option<String>| rows.iter().position(|row| Some(&row.key) == key.as_ref());
         let at = find(&self.2)
             .or_else(|| find(&self.1).map(|at| at + 1))
             .unwrap_or(self.0.min(rows.len()));
@@ -92,7 +93,9 @@ impl Encounters {
     }
 
     pub fn row(&self, key: &str) -> Option<&Row> {
-        self.rows(self.table_of(key)?).iter().find(|row| row.key == key)
+        self.rows(self.table_of(key)?)
+            .iter()
+            .find(|row| row.key == key)
     }
 
     /// The side the group gives its members; nothing for a roster row.
@@ -133,7 +136,8 @@ impl Encounters {
     }
 
     pub fn type_in(&mut self, key: &str, field: &str, words: Option<String>) {
-        let mine = |typed: Uuid, rows: &[Row]| typed.to_string() == key || index(rows, key).is_some();
+        let mine =
+            |typed: Uuid, rows: &[Row]| typed.to_string() == key || index(rows, key).is_some();
         let typed = match &mut self.draft {
             Some(draft) if mine(draft.key, &draft.rows) => &mut draft.doc.typed,
             _ => match self.all_groups_mut().find(|g| mine(g.key, &g.rows)) {
@@ -470,7 +474,13 @@ impl Encounters {
                     return Err(CHANGED.into());
                 }
                 let count = RowCount::new(count - 1);
-                world.swap_rows(table, &[Row { count, ..row.clone() }]);
+                world.swap_rows(
+                    table,
+                    &[Row {
+                        count,
+                        ..row.clone()
+                    }],
+                );
                 Ok(())
             },
         );
@@ -518,7 +528,13 @@ impl Encounters {
                 let Some(name) = name else { return };
                 let row = Row::slot(id, "party");
                 let at = self.rows(Table::Roster).len();
-                self.insert(Table::Roster, at, vec![row], format!("Added “{name}”."), &name);
+                self.insert(
+                    Table::Roster,
+                    at,
+                    vec![row],
+                    format!("Added “{name}”."),
+                    &name,
+                );
             }
             _ => {}
         }
@@ -552,7 +568,11 @@ impl Encounters {
     pub fn start_owned_group(&mut self, source: Option<&RunGroup>) {
         let Some(draft) = &mut self.draft else { return };
         let base = source.map_or("New group", |source| &source.name);
-        let taken: BTreeSet<_> = draft.groups.iter().map(|g| links::fold(g.title())).collect();
+        let taken: BTreeSet<_> = draft
+            .groups
+            .iter()
+            .map(|g| links::fold(g.title()))
+            .collect();
         let name = matching_name(base, |name| taken.contains(&links::fold(name)));
         let mut group = Doc::new_group(&name, Some(draft.id));
         let id = group.id;
@@ -626,7 +646,11 @@ impl Encounters {
         if let Some(draft) = &mut self.draft {
             draft.add_to.take_if(|target| *target == id);
         }
-        let name = if name.trim().is_empty() { "This group" } else { name.trim() };
+        let name = if name.trim().is_empty() {
+            "This group"
+        } else {
+            name.trim()
+        };
         self.row_acts.done(
             format!("group:{id}"),
             format!("{name} moves to {to} when you save."),
@@ -720,7 +744,13 @@ impl Encounters {
         use crate::world::UnmakeError;
         fn part<M>(doc: &Doc<M>) -> (Uuid, &NoteBody, &str, Option<&str>, bool) {
             let conflict = doc.disk.change.is_some();
-            (doc.id, &doc.notes, &doc.path, doc.baseline.as_deref(), conflict)
+            (
+                doc.id,
+                &doc.notes,
+                &doc.path,
+                doc.baseline.as_deref(),
+                conflict,
+            )
         }
         let open = self.draft.iter().map(|draft| part(&draft.doc));
         let found = open

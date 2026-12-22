@@ -90,7 +90,7 @@ impl SplatRoot {
         }
         let ready = (
             self.app.library.loaded() && !self.app.library.loading(),
-            self.app.encounters.loaded(),
+            self.app.encounters.is_read(),
         );
         let loaded = self.app.recovery.ready != ready;
         self.app.recovery.ready = ready;

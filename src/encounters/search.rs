@@ -188,10 +188,11 @@ impl Snapshot {
         if indexed.entry.path != file.path || folder != file.folder {
             return Err(COPY);
         }
-        self.creature(file.id).ok_or(match indexed.entry.kind.as_str() {
-            "creature" => "This campaign does not use that creature.",
-            _ => OTHER,
-        })
+        self.creature(file.id)
+            .ok_or(match indexed.entry.kind.as_str() {
+                "creature" => "This campaign does not use that creature.",
+                _ => OTHER,
+            })
     }
 }
 
@@ -209,7 +210,10 @@ impl Encounters {
             words: self.search.trim().to_lowercase(),
             filter: filter.clone(),
             sort: self.sort,
-            here: rows.iter().map(|r| (r.id_in(&snapshot.catalogue), name(r))).collect(),
+            here: rows
+                .iter()
+                .map(|r| (r.id_in(&snapshot.catalogue), name(r)))
+                .collect(),
             recent: self.recent.clone(),
         };
         if self.finder.asked.as_ref() != Some(&asked) {
@@ -244,7 +248,8 @@ impl Encounters {
         let groups = draft.groups.iter().enumerate();
         groups
             .map(|(at, group)| {
-                let same = |other: &&Doc<Team>| links::fold(other.title()) == links::fold(group.title());
+                let same =
+                    |other: &&Doc<Team>| links::fold(other.title()) == links::fold(group.title());
                 let label = match group.title() {
                     "" => format!("Group {}", at + 1),
                     name if draft.groups.iter().filter(same).count() > 1 => {
@@ -325,7 +330,10 @@ impl Encounters {
         Some(match self.add_table(roster)? {
             Table::Roster => (self.draft.as_ref()?.id, "roster".into()),
             Table::Group(id) if roster == Roster::Encounter => {
-                let named = self.add_destinations().into_iter().find(|(group, ..)| *group == id);
+                let named = self
+                    .add_destinations()
+                    .into_iter()
+                    .find(|(group, ..)| *group == id);
                 (id, named?.1)
             }
             Table::Group(id) => match self.group(id)?.title() {
@@ -356,7 +364,10 @@ impl Encounters {
         };
         let words = words.trim().to_lowercase();
         let rows = self.rows(Table::Roster);
-        let here = |id| rows.iter().any(|row| row.id_in(&snapshot.catalogue) == Some(id));
+        let here = |id| {
+            rows.iter()
+                .any(|row| row.id_in(&snapshot.catalogue) == Some(id))
+        };
         let party = snapshot.run_party().iter();
         party
             .filter(|member| member.lower.contains(&words))
@@ -434,7 +445,11 @@ impl Encounters {
         for side in sides {
             let role = sides::encounter(&plan.sides, side);
             if role != group.sides.role(side) {
-                let relation = if role == Role::Foe { "hostile" } else { "neutral" };
+                let relation = if role == Role::Foe {
+                    "hostile"
+                } else {
+                    "neutral"
+                };
                 let side = design::reader::human_label(side);
                 words.push_str(&format!(
                     ". In this encounter, {side} are {relation} to the party."
@@ -478,11 +493,12 @@ impl Encounters {
                 let act = Made::choice(write).act().clone();
                 let words = format!("{name} is now chosen for this campaign.");
                 let undo = format!("Undo choose {name}");
-                self.acts.done(format!("choice:{entry}"), words, undo, move |world| {
-                    act.undo()?;
-                    world.read_after_write();
-                    Ok(())
-                });
+                self.acts
+                    .done(format!("choice:{entry}"), words, undo, move |world| {
+                        act.undo()?;
+                        world.read_after_write();
+                        Ok(())
+                    });
                 self.read_after_write();
             }
             Err(error) => self.fail(error),
@@ -519,13 +535,17 @@ impl Encounters {
         ctx.set(crate::requests::ENCOUNTER_IDENTITY_CHANGED, true);
         let file = path.rsplit('/').next().unwrap_or(&path);
         let words = change.identity_message(file);
-        self.acts
-            .done(format!("identity:{id}"), words, format!("Undo separate {path}"), move |world| {
+        self.acts.done(
+            format!("identity:{id}"),
+            words,
+            format!("Undo separate {path}"),
+            move |world| {
                 change.undo(&texts, &active)?;
                 ctx.set(crate::requests::ENCOUNTER_IDENTITY_CHANGED, true);
                 world.read_after_write();
                 Ok(())
-            });
+            },
+        );
         self.read_after_write();
     }
 }

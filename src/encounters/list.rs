@@ -228,7 +228,10 @@ const CHANGED: &str = "This encounter changed. Reload from disk before keeping i
 impl Encounters {
     pub fn saved_runs(&self) -> SavedRuns {
         let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
-        let live = self.run.as_ref().and_then(crate::encounter_run::Run::live_info);
+        let live = self
+            .run
+            .as_ref()
+            .and_then(crate::encounter_run::Run::live_info);
         rows.unwrap_or(SavedRuns::none()).with_open(live)
     }
 
@@ -312,7 +315,7 @@ impl Encounters {
         target.verify(rows, folder.as_deref(), active.id).map(drop)
     }
 
-    pub fn list_act(&mut self, action: ListAction, active: &Campaign, _campaigns: &Campaigns) {
+    pub fn list_act(&mut self, action: ListAction, active: &Campaign) {
         let done = match action {
             ListAction::BackToRun => {
                 self.go_to_run = Some(RunEntry::Return);
@@ -322,8 +325,9 @@ impl Encounters {
                 self.open_group_file(&path, active, None);
                 Ok(())
             }
-            ListAction::Edit(path) => Encounter::open(&active.path, &path)
-                .map(|draft| self.show(Some(draft), None)),
+            ListAction::Edit(path) => {
+                Encounter::open(&active.path, &path).map(|draft| self.show(Some(draft), None))
+            }
             ListAction::Run(path) => self.run_path(&path, active),
             ListAction::Resume(target) => self
                 .checked_run(&target, active)
@@ -367,22 +371,23 @@ impl Encounters {
         let name = &shown.name;
         let words = format!("Deleted {noun} “{name}”.");
         let undo = format!("Undo delete {noun} {name}");
-        self.acts.done(format!("note:{}", shown.id), words, undo, move |world| {
-            world.read_now()?;
-            let back = |why: String| format!("The {noun} did not come back: {why}");
-            let taken = world.snapshot.as_ref().is_some_and(|snapshot| {
-                let mut entries = snapshot.catalogue.entries.values();
-                snapshot.own_file(shown.id).is_some()
-                    || entries.any(|e| e.private && e.entry.path == shown.path)
+        self.acts
+            .done(format!("note:{}", shown.id), words, undo, move |world| {
+                world.read_now()?;
+                let back = |why: String| format!("The {noun} did not come back: {why}");
+                let taken = world.snapshot.as_ref().is_some_and(|snapshot| {
+                    let mut entries = snapshot.catalogue.entries.values();
+                    snapshot.own_file(shown.id).is_some()
+                        || entries.any(|e| e.private && e.entry.path == shown.path)
+                });
+                if taken {
+                    let why = "a note with its id or its path is in the campaign now.";
+                    return Err(back(why.into()));
+                }
+                act.undo().map_err(back)?;
+                world.read_after_write();
+                Ok(())
             });
-            if taken {
-                let why = "a note with its id or its path is in the campaign now.";
-                return Err(back(why.into()));
-            }
-            act.undo().map_err(back)?;
-            world.read_after_write();
-            Ok(())
-        });
         self.read_after_write();
         Ok(())
     }
@@ -433,22 +438,23 @@ impl Encounters {
         } else {
             self.show(Some(Encounter::open(&active.path, &path)?), None);
         }
-        self.acts.done(format!("note:{id}"), words, undo, move |world| {
-            let own = world.draft.as_ref().is_some_and(|draft| draft.id == id);
-            let open = own || world.group.as_ref().is_some_and(|group| group.id == id);
-            if open && world.draft_dirty() {
-                return Err(creature::unsaved(&name));
-            }
-            if world.saved_runs().any_of(id) {
-                return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
-            }
-            act.undo()?;
-            if open {
-                world.show(None, None);
-            }
-            world.read_after_write();
-            Ok(())
-        });
+        self.acts
+            .done(format!("note:{id}"), words, undo, move |world| {
+                let own = world.draft.as_ref().is_some_and(|draft| draft.id == id);
+                let open = own || world.group.as_ref().is_some_and(|group| group.id == id);
+                if open && world.draft_dirty() {
+                    return Err(creature::unsaved(&name));
+                }
+                if world.saved_runs().any_of(id) {
+                    return Err(format!("{name} stays. {KEPT_BY_RUNS}"));
+                }
+                act.undo()?;
+                if open {
+                    world.show(None, None);
+                }
+                world.read_after_write();
+                Ok(())
+            });
         Ok(())
     }
 
@@ -457,10 +463,16 @@ impl Encounters {
             return Err(reason.into());
         }
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let row = snapshot.templates.first_with_id(id).filter(|row| !row.repeatable);
+        let row = snapshot
+            .templates
+            .first_with_id(id)
+            .filter(|row| !row.repeatable);
         let row = row.ok_or(CHANGED)?;
         let mut draft = Encounter::open(&active.path, &row.path)?;
-        let print = draft.baseline.as_ref().map(|text| Print::of(text.as_bytes()));
+        let print = draft
+            .baseline
+            .as_ref()
+            .map(|text| Print::of(text.as_bytes()));
         if draft.id != id || row.seen != print {
             return Err(CHANGED.into());
         }
@@ -471,11 +483,12 @@ impl Encounters {
         let name = draft.name.clone();
         let words = format!("Kept “{name}” in Ready.");
         let undo = format!("Undo change Ready status for {name}");
-        self.acts.done(format!("note:{id}"), words, undo, move |world| {
-            act.undo()?;
-            world.read_after_write();
-            Ok(())
-        });
+        self.acts
+            .done(format!("note:{id}"), words, undo, move |world| {
+                act.undo()?;
+                world.read_after_write();
+                Ok(())
+            });
         self.read_after_write();
         Ok(())
     }
@@ -490,7 +503,11 @@ impl Snapshot {
         now: Now,
     ) -> (Ledger, Option<u64>) {
         let sessions = (story.sessions)();
-        let by_id = sessions.iter().enumerate().rev().map(|(at, link)| (link.id, at));
+        let by_id = sessions
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(at, link)| (link.id, at));
         let told = Told {
             events: story.events,
             sessions: &sessions,
@@ -498,7 +515,9 @@ impl Snapshot {
         };
         let open = runs.open();
         let is_open = |run: &SavedRunInfo| open.is_some_and(|open| open.id == run.id);
-        let on_disk = runs.rows().filter(|run| open.is_none_or(|open| !open.covers(run)));
+        let on_disk = runs
+            .rows()
+            .filter(|run| open.is_none_or(|open| !open.covers(run)));
         let (going, ended): (Vec<_>, Vec<_>) = open
             .into_iter()
             .chain(on_disk)
@@ -536,12 +555,10 @@ impl Snapshot {
             let going = unfinished.contains(&template.id);
             if template.repeatable || !going && !played.contains(&template.id) {
                 let open = open.is_some_and(|run| run.source == template.id) && going;
-                let plans = story.planned.links_of(
-                    template.id,
-                    &template.name,
-                    &template.path,
-                    names,
-                );
+                let plans =
+                    story
+                        .planned
+                        .links_of(template.id, &template.name, &template.path, names);
                 let kept = runs.any_of(template.id);
                 rows.push(self.ready_row(template, (going, open, kept), plans, now));
             }
@@ -560,12 +577,17 @@ impl Snapshot {
         for (place, run) in past {
             let under = place.map_or("No session", |(at, _)| &told.sessions[at].label);
             let row = self.past_row(run, is_open(run), under.to_owned(), &mut soonest, now);
-            kept |= row.items.iter().any(|item| matches!(item.action, ListAction::KeepReady(_)));
+            kept |= row
+                .items
+                .iter()
+                .any(|item| matches!(item.action, ListAction::KeepReady(_)));
             rows.push(row);
         }
         let closed = going.iter().filter(|run| !is_open(run)).count();
         let unread = self.runs.unread.as_ref();
-        let names = rows.iter().map(|row| row.plain_name.as_ref().unwrap_or(&row.name).as_str());
+        let names = rows
+            .iter()
+            .map(|row| row.plain_name.as_ref().unwrap_or(&row.name).as_str());
         let ledger = Ledger {
             issues: self.issues.clone(),
             names: NameList::new(names),
@@ -584,16 +606,23 @@ impl Snapshot {
 
     fn run_row(&self, run: &SavedRunInfo, open: bool, detail: String, now: Now) -> ListRow {
         let path = self.templates.of(run).map(|template| template.path.clone());
-        let another = path.clone().map(|path| {
-            item(START_ANOTHER_FIGHT, ListAction::Run(path), now.start)
-        });
+        let another = path
+            .clone()
+            .map(|path| item(START_ANOTHER_FIGHT, ListAction::Run(path), now.start));
         let target = run.target();
-        let delete = (!open)
-            .then(|| item(DELETE_FIGHT, ListAction::Delete(target.clone()), now.loading));
+        let delete = (!open).then(|| {
+            item(
+                DELETE_FIGHT,
+                ListAction::Delete(target.clone()),
+                now.loading,
+            )
+        });
         let enter = if open {
             Some(ListAction::BackToRun)
         } else {
-            now.start.is_none().then(|| ListAction::Resume(target.clone()))
+            now.start
+                .is_none()
+                .then(|| ListAction::Resume(target.clone()))
         };
         ListRow {
             id: format!("run:{}", run.path.display()),
@@ -651,9 +680,8 @@ impl Snapshot {
         let words = summary.map_or("", |roster| roster.words.as_str());
         let hard = &template.difficulty;
         let line = summary.filter(|_| !going);
-        let line = line.and_then(|roster| {
-            crate::difficulty::Line::ledger(hard, &roster.parts).fit(|_| true)
-        });
+        let line = line
+            .and_then(|roster| crate::difficulty::Line::ledger(hard, &roster.parts).fit(|_| true));
         let detail = match &line {
             Some(line) => line.lead.clone(),
             None if words.is_empty() => "No participants yet".into(),
@@ -682,7 +710,9 @@ impl Snapshot {
             items,
             kind: RowKind::Ready {
                 note,
-                context: form.filter(|form: &String| !form.is_empty()).unwrap_or(detail),
+                context: form
+                    .filter(|form: &String| !form.is_empty())
+                    .unwrap_or(detail),
                 budgets: rating.map(crate::difficulty::Rating::budget_line),
                 xp: (!going && hard.unknown == 0 && (hard.xp > 0 || rating.is_some()))
                     .then(|| grouped_number(hard.xp)),
@@ -700,7 +730,10 @@ impl Snapshot {
     }
 
     fn group_rows(&self, rows: &mut Vec<ListRow>, blocked: Option<&'static str>) {
-        let any = self.groups.for_any().map(|group| (group, "For any encounter".to_owned()));
+        let any = self
+            .groups
+            .for_any()
+            .map(|group| (group, "For any encounter".to_owned()));
         let own = self.templates.iter().flat_map(|template| {
             let groups = self.groups.for_encounter(template.id);
             groups.map(move |group| {
@@ -709,7 +742,10 @@ impl Snapshot {
                 (group, format!("For {name}"))
             })
         });
-        let orphans = self.groups.orphans().map(|group| (group, "Encounter deleted".to_owned()));
+        let orphans = self
+            .groups
+            .orphans()
+            .map(|group| (group, "Encounter deleted".to_owned()));
         for (group, under) in any.chain(own).chain(orphans) {
             let path = &group.path;
             let note = Shown {
@@ -738,7 +774,9 @@ impl Snapshot {
                 plain_name: None,
                 detail: format!("{lost}{}", group.heading()),
                 under,
-                enter: blocked.is_none().then(|| ListAction::OpenGroup(path.clone())),
+                enter: blocked
+                    .is_none()
+                    .then(|| ListAction::OpenGroup(path.clone())),
                 items: vec![
                     item("Edit group", ListAction::OpenGroup(path.clone()), blocked),
                     item("Duplicate", ListAction::Duplicate(note.clone()), blocked),
@@ -769,18 +807,33 @@ impl Snapshot {
         let template = self.templates.of(run);
         let when = run.saved_at.map(|at| saved_time(at, now.clock));
         let when = soonest(when.unwrap_or_else(|| ("Date unknown".into(), None)));
-        let gone = if template.is_none() { " · Encounter deleted" } else { "" };
+        let gone = if template.is_none() {
+            " · Encounter deleted"
+        } else {
+            ""
+        };
         let encounter = template.map(|template| {
-            (template.path.clone(), now.start.or(template.start_blocked()))
+            (
+                template.path.clone(),
+                now.start.or(template.start_blocked()),
+            )
         });
         let mut items = Vec::new();
         if let (Some(template), Some((path, blocked))) = (template, &encounter) {
-            items.push(item(START_ANOTHER_FIGHT, ListAction::Run(path.clone()), *blocked));
+            items.push(item(
+                START_ANOTHER_FIGHT,
+                ListAction::Run(path.clone()),
+                *blocked,
+            ));
             let mut edit = item("Edit encounter", ListAction::Edit(path.clone()), None);
             edit.key = None;
             items.push(edit);
             if !template.repeatable {
-                items.push(item("Keep in Ready", ListAction::KeepReady(template.id), None));
+                items.push(item(
+                    "Keep in Ready",
+                    ListAction::KeepReady(template.id),
+                    None,
+                ));
             }
         }
         let closed = open.then_some("Close this fight before deleting its save.");
@@ -810,7 +863,11 @@ fn run_detail(
     told: &Told<'_>,
     now: u64,
 ) -> (String, Option<u64>) {
-    let label = if open { "" } else { run.label.trim_end_matches('.') };
+    let label = if open {
+        ""
+    } else {
+        run.label.trim_end_matches('.')
+    };
     let mut parts: Vec<_> = label
         .split(" · ")
         .filter(|part| !part.is_empty())
@@ -841,14 +898,16 @@ fn read_run(summary: FightSummary, rewards: Rewards) -> ReadRun {
         let rest = [
             state.map(|(icon, word, color)| (format!("{icon}\u{a0}{word}"), color)),
             (!row.present).then(|| ("Absent".to_owned(), muted)),
-            row.concentration.then(crate::encounter_run::view::concentration_mark),
+            row.concentration
+                .then(crate::encounter_run::view::concentration_mark),
             (!conditions.is_empty()).then(|| (conditions.join(", "), muted)),
         ];
         let hp = crate::combat_sync::fraction(number(row.hp), number(row.max_hp));
         FinalRow {
             name: row.name.clone(),
             hp: format!("HP {hp}"),
-            temp: (row.temporary_hp > 0).then(|| format!("{} +{}", icons::TEMP_HP, row.temporary_hp)),
+            temp: (row.temporary_hp > 0)
+                .then(|| format!("{} +{}", icons::TEMP_HP, row.temporary_hp)),
             rest: rest.into_iter().flatten().collect(),
         }
     });

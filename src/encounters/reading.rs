@@ -10,11 +10,13 @@ static LISTED: Concern = Concern {
 };
 
 fn listed(change: &Change<'_>) -> bool {
-    [change.before, change.after].into_iter().any(|side| match side {
-        Side::Unknown => true,
-        Side::Absent => false,
-        Side::Bytes(bytes) => lists_from(change.path, bytes),
-    })
+    [change.before, change.after]
+        .into_iter()
+        .any(|side| match side {
+            Side::Unknown => true,
+            Side::Absent => false,
+            Side::Bytes(bytes) => lists_from(change.path, bytes),
+        })
 }
 
 fn lists_from(path: &Path, bytes: &[u8]) -> bool {
@@ -25,9 +27,17 @@ fn lists_from(path: &Path, bytes: &[u8]) -> bool {
     if name == "Campaign.md" {
         return true;
     }
-    let entry = std::str::from_utf8(bytes).ok().and_then(|text| Entry::parse(name, text).ok());
+    let entry = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| Entry::parse(name, text).ok());
     entry.is_some_and(|entry| {
-        let kinds = ["creature", "encounter", "encounter_group", "rule", "campaign"];
+        let kinds = [
+            "creature",
+            "encounter",
+            "encounter_group",
+            "rule",
+            "campaign",
+        ];
         kinds.contains(&entry.kind.as_str()) || crate::world::fights(&entry)
     })
 }

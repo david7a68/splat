@@ -1,7 +1,7 @@
 //! One draft for an encounter or a group: its rows, its note, and the text a save writes.
 
 use super::*;
-use splat::content::{Reference, list_formats, loot};
+use splat::content::{list_formats, loot};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Row {
@@ -161,17 +161,6 @@ pub(super) fn link_name(link: &str) -> Option<String> {
     let name = crate::sessions::plain_links(link).trim().to_owned();
     (!name.is_empty() && Uuid::parse_str(&name).is_err() && !content::resource_key(&name))
         .then_some(name)
-}
-
-pub(super) fn entry_ref(reference: &Reference) -> EntryRef {
-    match reference {
-        Reference::Id(id) => EntryRef::id(*id),
-        Reference::Key(key) => EntryRef {
-            id: None,
-            key: Some(key.clone()),
-            link: None,
-        },
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -417,7 +406,9 @@ impl<M: Kind> Doc<M> {
     }
 
     pub fn typed(&self, row: &str, field: &str) -> Option<&str> {
-        self.typed.get(&format!("{row}:{field}")).map(String::as_str)
+        self.typed
+            .get(&format!("{row}:{field}"))
+            .map(String::as_str)
     }
 
     pub(super) fn uses(&self, id: Uuid) -> bool {
@@ -609,7 +600,10 @@ impl Encounter {
     pub(super) fn dirty(&self) -> bool {
         self.doc.dirty()
             || self.groups.iter().any(Doc::dirty)
-            || self.deleted.iter().any(|(_, group)| group.baseline.is_some())
+            || self
+                .deleted
+                .iter()
+                .any(|(_, group)| group.baseline.is_some())
     }
 
     pub(super) fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {

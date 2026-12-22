@@ -381,7 +381,7 @@ thread_local! {
 /// The same indexed plan targets as Sessions, and the runs that connect events to them.
 #[derive(Default)]
 pub struct PlanNames {
-    pub revision: Option<Uuid>,
+    pub revision: Option<design::memo::Revision>,
     pub targets: std::sync::Arc<splat_session_records::encounters::PlanNames>,
     pub saved_runs: crate::saved_runs::SavedRuns,
     pub saved_runs_revision: Option<design::memo::Revision>,
@@ -390,7 +390,7 @@ pub struct PlanNames {
 impl PlanNames {
     pub fn set_targets(
         &mut self,
-        revision: Option<Uuid>,
+        revision: Option<design::memo::Revision>,
         targets: std::sync::Arc<splat_session_records::encounters::PlanNames>,
     ) {
         #[cfg(any(test, feature = "test-support"))]

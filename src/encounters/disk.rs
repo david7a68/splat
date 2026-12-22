@@ -58,7 +58,9 @@ impl Conflict {
     }
 
     pub fn file_gone(&self) -> bool {
-        self.change.as_ref().is_some_and(|change| change.text.is_none())
+        self.change
+            .as_ref()
+            .is_some_and(|change| change.text.is_none())
     }
 
     /// Whether the file still holds the bytes of the draft. Follows a file that moved.
@@ -76,7 +78,10 @@ impl Conflict {
         let id = note_id(baseline);
         let holds = |text: &str| content::file_id(text).whole() == id;
         let mut text = read(files.root, path)?;
-        if text.as_ref().is_some_and(|text| text != baseline && !holds(text)) {
+        if text
+            .as_ref()
+            .is_some_and(|text| text != baseline && !holds(text))
+        {
             return Err(format!(
                 "Splat cannot identify {path} as this {what}. Check the file before saving."
             ));
@@ -117,9 +122,10 @@ impl Conflict {
 
     pub fn view(&self, draft: &str, (what, name): (&str, &str)) -> Option<DiskView> {
         let change = self.change.as_ref()?;
-        let copies = change.copies.iter().map(|path| {
-            format!("Another file claims to be this {what}: {path}. Both files stay.")
-        });
+        let copies = change
+            .copies
+            .iter()
+            .map(|path| format!("Another file claims to be this {what}: {path}. Both files stay."));
         let (keep, lose) = match &change.text {
             Some(_) => (design::OVERWRITE_DRAFT, design::RELOAD_DRAFT.to_owned()),
             None => (
@@ -248,7 +254,9 @@ fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
         }
         let rows = |tables: &[(String, Lines)]| -> Vec<Lines> {
             let table = tables.iter().find(|(name, _)| name == heading);
-            table.map_or_else(Vec::new, |(_, rows)| rows.iter().map(|row| row_key(row)).collect())
+            table.map_or_else(Vec::new, |(_, rows)| {
+                rows.iter().map(|row| row_key(row)).collect()
+            })
         };
         let (a, b) = (rows(&my_tables), rows(&their_tables));
         let differ = a.iter().zip(&b).filter(|(a, b)| a != b).count();

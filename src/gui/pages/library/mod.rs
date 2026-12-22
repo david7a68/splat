@@ -193,7 +193,7 @@ pub(crate) fn lookup_width(root: &SplatRoot, room: gpui::Pixels) -> Option<gpui:
 struct Addition {
     key: uuid::Uuid,
     words: String,
-    line: std::rc::Rc<crate::design::outcome::plain::PlainLine<crate::encounters::FooterPress>>,
+    order: crate::design::ResultOrder,
 }
 
 fn add_to_draft(
@@ -206,12 +206,12 @@ fn add_to_draft(
     let encounters = &mut root.app.encounters;
     if let Some((target, draft)) = encounters.library_destination()
         && key == target
-        && let Some(line) = encounters.add_copy_to_draft(id, &name)
+        && let Some(order) = encounters.add_copy_to_draft(id, &name)
     {
         root.pages.library.added = Some(Addition {
             key,
             words: format!("Added “{name}” from {place} to “{draft}”."),
-            line: std::rc::Rc::new(line),
+            order,
         });
         true
     } else {
@@ -240,27 +240,17 @@ pub(crate) fn render(
         if root.app.encounters.library_destination()?.0 != key {
             return None;
         }
-        let line = addition.line.clone();
+        let order = addition.order;
+        let mut acts = root.app.encounters.row_acts.newest_first();
+        let label = acts.find(|act| act.id == order)?.undo.clone()?;
         let undo = kit::Undo::new(
             &footer::reader_scope(),
-            line.ticket_order(),
-            kit::Button::quiet("library-undo-add", "Undo add")
-                .name(line.undo.as_ref()?.label.clone()),
-            kit::on_window_act(cx, move |root, _, cx| {
+            Some(order),
+            kit::Button::quiet("library-undo-add", "Undo add").name(label),
+            kit::on_act(cx, move |root| {
                 let app = &mut root.app;
-                if app
-                    .encounters
-                    .library_destination()
-                    .is_some_and(|(current, _)| current == key)
-                    && let Some(active) = app.campaigns.active_campaign()
-                    && let Some(press) = line.press_undo()
-                {
-                    app.encounters
-                        .footer_press(&root.ctx, press, &active, &app.campaigns);
-                    root.pages.library.added = None;
-                    app.library.roster_changed();
-                    cx.notify();
-                }
+                crate::design::acts::undo(&mut app.encounters, |page| &mut page.row_acts, order);
+                app.library.roster_changed();
             }),
         );
         Some(

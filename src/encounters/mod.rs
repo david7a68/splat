@@ -22,7 +22,7 @@ use splat::content::{
 use splat_campaign::changes::{ANY, Seen};
 use splat_content_ui::note_draft::NoteBody;
 use splat_session_records::encounters::{Template, Templates};
-use splat_session_records::saved_runs::SavedRuns;
+pub use splat_session_records::saved_runs::SavedRuns;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
@@ -46,9 +46,9 @@ mod save;
 mod search;
 mod settings;
 mod snapshot;
-mod view;
 #[cfg(any(test, feature = "test-support"))]
 mod testing;
+mod view;
 
 use check::{NameIndex, matching_name, member_problem, shown_as, unread_member_name};
 use doc::{GroupSetup, Setup, changed_name, notes_and_loot};
@@ -57,10 +57,10 @@ use reading::{Basis, Reading};
 use snapshot::{Creature, Snapshot};
 
 pub use changes::*;
-pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK};
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
 };
+pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK};
 pub use creature::{CopyTo, CreatureDraft, CreatureField, CreatureFields};
 pub use disk::DiskView;
 pub use doc::{Doc, Encounter, Form, Kind, Plan, Row, Team};
@@ -73,8 +73,8 @@ pub use settings::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use snapshot::load_for_bench;
 pub use snapshot::{Participant, Preview};
-pub use view::{Changing, Starting, SyncState};
 pub use splat_session_records::encounters::PlanFight;
+pub use view::{Changing, Starting, SyncState};
 
 const STILL_READING: &str = "Still reading this campaign.";
 const BLOCKED_BY_DRAFT: &str = design::Unsaved::Encounter.reason();
@@ -265,7 +265,10 @@ impl Encounters {
 
     /// Another campaign is open: nothing of the old one stays.
     fn enter(&mut self, campaign: Campaign) {
-        let same = self.active.as_ref().is_some_and(|old| old.id == campaign.id);
+        let same = self
+            .active
+            .as_ref()
+            .is_some_and(|old| old.id == campaign.id);
         if !same {
             self.recent.clear();
             self.settings = Default::default();
@@ -283,7 +286,9 @@ impl Encounters {
     pub fn refresh_content(&mut self, _: &StateContext, campaigns: &Campaigns, _: &Path) {
         let active = campaigns.active_campaign();
         let same = |own: &Campaign| {
-            active.as_ref().is_some_and(|active| own.id == active.id && own.path == active.path)
+            active
+                .as_ref()
+                .is_some_and(|active| own.id == active.id && own.path == active.path)
         };
         if self.active.as_ref().is_some_and(same) {
             self.reading.want();
@@ -400,7 +405,10 @@ impl Encounters {
 
     pub fn draft_name(&self) -> Option<String> {
         let group = self.group.as_ref().map(|group| group.name.clone());
-        self.draft.as_ref().map(|draft| draft.name.clone()).or(group)
+        self.draft
+            .as_ref()
+            .map(|draft| draft.name.clone())
+            .or(group)
     }
 
     pub fn draft_word(&self) -> &'static str {
@@ -427,8 +435,7 @@ impl Encounters {
     /// The groups of the open encounter are read once, when nothing else is read.
     pub fn read_owned_groups(&mut self) {
         let root = self.active.as_ref().map(|active| active.path.clone());
-        if let (Some(root), Some(snapshot), Some(draft)) =
-            (root, &self.snapshot, &mut self.draft)
+        if let (Some(root), Some(snapshot), Some(draft)) = (root, &self.snapshot, &mut self.draft)
             && !draft.groups_read
             && !self.reading.busy()
         {

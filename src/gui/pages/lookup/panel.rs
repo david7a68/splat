@@ -1007,20 +1007,20 @@ fn add_target(
     root: &SplatRoot,
     file: &kit::drag::Entry,
 ) -> Option<(
-    splat_encounters_ui::encounters::model::Roster,
+    splat_encounters_ui::encounters::Roster,
     (uuid::Uuid, String),
 )> {
     let roster = open_roster(root)?;
     let page = &root.app.encounters;
-    page.drop_adds(roster, file)?;
+    page.drop_adds(roster, file).ok()?;
     Some((roster, page.drop_destination(roster)?))
 }
 
-fn open_roster(root: &SplatRoot) -> Option<splat_encounters_ui::encounters::model::Roster> {
-    use splat_encounters_ui::encounters::model::Roster;
+fn open_roster(root: &SplatRoot) -> Option<splat_encounters_ui::encounters::Roster> {
+    use splat_encounters_ui::encounters::Roster;
     let app = &root.app;
-    if app.page == crate::Page::Encounters && app.encounters.builder_open() {
-        Some(if app.encounters.editor_open() {
+    if app.page == crate::Page::Encounters && app.encounters.editor_open() {
+        Some(if app.encounters.builder_open() {
             Roster::Encounter
         } else {
             Roster::Group

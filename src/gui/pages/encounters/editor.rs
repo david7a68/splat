@@ -1,11 +1,10 @@
 //! The editor of an encounter or a group: its head, its columns and what stands around the rows.
 
 use super::*;
-use crate::design::EXTERNAL;
 use crate::gui::links;
 use crate::gui::theme::{
     Density, FORM_WIDTH, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, READER_MEASURE,
-    SCROLL_BAR_WIDTH, TypeExt, TypeFace, XXL,
+    SCROLL_BAR_WIDTH, TypeFace, XXL,
 };
 use crate::state_context::Slot;
 use gpui::px;
@@ -45,6 +44,16 @@ pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
 
 fn add_share(room: Pixels) -> Pixels {
     (room * 0.30).clamp(PANEL_MIN_WIDTH, READER_MEASURE).round()
+}
+
+/// Keeps the width of the page's content for the next frame.
+pub(super) fn probe(root: &SplatRoot) -> impl IntoElement + use<> {
+    let room = Rc::clone(&root.pages.encounters.room);
+    kit::on_prepaint(move |bounds, window, _| {
+        if room.replace(Some(bounds.size.width)) != Some(bounds.size.width) {
+            window.refresh();
+        }
+    })
 }
 
 /// The room of the editor, and the natural width of its add column.
@@ -89,7 +98,9 @@ impl Layout {
         }
         let rows = window.viewport_size().height / Type::Prose.line_px() / 4.0;
         Self::Beside(Writing {
-            width: (columns * 0.45).min(columns - READER_MEASURE).min(FORM_WIDTH),
+            width: (columns * 0.45)
+                .min(columns - READER_MEASURE)
+                .min(FORM_WIDTH),
             rows: (rows as usize).max(10),
         })
     }
@@ -118,7 +129,9 @@ impl Writing {
     fn rows_for(self, words: &str) -> usize {
         let columns = (self.width / (Type::Prose.line_px() / 2.0)) as usize;
         let lines = words.lines().take(self.rows);
-        let rows: usize = lines.map(|line| 1 + line.chars().count() / columns.max(1)).sum();
+        let rows: usize = lines
+            .map(|line| 1 + line.chars().count() / columns.max(1))
+            .sum();
         rows.clamp(7 + self.rows / 10, self.rows)
     }
 }
@@ -133,7 +146,11 @@ pub(super) fn render(
     root.app.encounters.read_owned_groups();
     let conflict = root.app.encounters.disk_views().into_iter().next();
     if let Some((id, disk)) = conflict {
-        let name = if group { "group-disk" } else { "encounter-disk" };
+        let name = if group {
+            "group-disk"
+        } else {
+            "encounter-disk"
+        };
         let choose = move |root: &mut SplatRoot, keep| {
             root.app.encounters.disk_choice(id, keep);
         };
@@ -146,7 +163,11 @@ pub(super) fn render(
         .page_keeps(PANEL_MIN_WIDTH);
     let add_width = add.width(content, cx);
     let layout = Layout::new(content, add_width, window);
-    let target = if group { SaveTarget::Group } else { SaveTarget::Encounter };
+    let target = if group {
+        SaveTarget::Group
+    } else {
+        SaveTarget::Encounter
+    };
     let scope = super::super::save::scope(target);
     let head = head(root, which, layout, fault.as_ref(), cx).key_context(scope);
     let body = if root.app.encounters.is_read() {
@@ -155,7 +176,11 @@ pub(super) fn render(
         kit::flex_row()
             .gap(S)
             .child(small_icon(icons::BUSY, colors().muted))
-            .child(kit::text(Type::Body, colors().muted, crate::design::STILL_READING))
+            .child(kit::text(
+                Type::Body,
+                colors().muted,
+                "Reading this campaign…",
+            ))
             .into_any_element()
     };
     let (id, acts) = if group {
@@ -182,12 +207,7 @@ pub(super) fn render(
     let notes = page.file_notes().into_iter();
     lines.extend(notes.map(|(words, tone)| kit::Message::new(tone, words).into_any_element()));
     lines.extend(results(acts, &undo, root, cx));
-    let room = Rc::clone(&root.pages.encounters.room);
-    let probe = kit::on_prepaint(move |bounds, window, _| {
-        if room.replace(Some(bounds.size.width)) != Some(bounds.size.width) {
-            window.refresh();
-        }
-    });
+    let probe = probe(root);
     let head = kit::v_flex().child(head).child(kit::rule());
     let body = div().size_full().pt(S).child(body);
     let pane = kit::Pane::editor(id, &undo, head, body).messages(lines);
@@ -239,13 +259,16 @@ fn head(
         .placeholder(title)
         .text_type(Type::Title)
         .focus_selected(focus)
-        .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
-            let page = &mut root.app.encounters;
-            match page.open_group_id().filter(|_| group) {
-                Some(id) => page.edit_group(id, |group| words.clone_into(&mut group.name)),
-                None => page.edit_encounter(|draft| words.clone_into(&mut draft.name)),
-            }
-        }))
+        .on_change(kit::on_edit(
+            cx,
+            move |root: &mut SplatRoot, words: &str| {
+                let page = &mut root.app.encounters;
+                match page.open_group_id().filter(|_| group) {
+                    Some(id) => page.edit_group(id, |group| words.clone_into(&mut group.name)),
+                    None => page.edit_encounter(|draft| words.clone_into(&mut draft.name)),
+                }
+            },
+        ))
         .on_enter(kit::on_act(cx, |root| {
             finder::reset(root);
             root.app.encounters.ask_focus_search();
@@ -261,7 +284,11 @@ fn head(
         .on_save(kit::clicked(cx, move |root| save(root, target)))
         .on_discard(kit::clicked(cx, move |root: &mut SplatRoot| {
             let page = &mut root.app.encounters;
-            if group { page.discard_group() } else { page.discard_draft() }
+            if group {
+                page.discard_group()
+            } else {
+                page.discard_draft()
+            }
         }));
     let review = fault.filter(|_| state.changed);
     let review = review.and_then(|fault| row::fault_button(fault, cx));
@@ -304,7 +331,7 @@ fn head(
 
 fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> Div {
     let press = |cx: &mut Context<SplatRoot>, another: bool| {
-        kit::clicked(cx, move |root: &mut SplatRoot| {
+        press(cx, move |root| {
             if let Some(active) = root.app.campaigns.active_campaign() {
                 root.app.encounters.start(another, &active);
             }
@@ -318,13 +345,22 @@ fn start_buttons(start: &Start, changed: bool, cx: &mut Context<SplatRoot>) -> D
         .on_click(press(cx, false));
     let another = start.another.clone().map(|blocked| {
         let longest = "Save and start another fight";
-        let label = if changed { longest } else { crate::encounters::START_ANOTHER_FIGHT };
+        let label = if changed {
+            longest
+        } else {
+            crate::encounters::START_ANOTHER_FIGHT
+        };
         kit::Button::quiet("encounter-start-another", label)
             .reserve_label(longest)
             .blocked(blocked)
             .on_click(press(cx, true))
     });
-    kit::h_flex().flex_none().gap(S).py(XS).child(first).children(another)
+    kit::h_flex()
+        .flex_none()
+        .gap(S)
+        .py(XS)
+        .child(first)
+        .children(another)
 }
 
 fn body(
@@ -340,13 +376,25 @@ fn body(
     let content = content.unwrap_or_else(|| root.page_width(window, cx));
     let form = root.app.encounters.creature_form().is_some();
     if root.app.encounters.focus_search {
-        root.pages.encounters.loot.values_mut().for_each(loot::State::close);
+        root.pages
+            .encounters
+            .loot
+            .values_mut()
+            .for_each(loot::State::close);
     }
-    let picker = if form || narrow || group { None } else { loot::picker(root, window, cx) };
+    let picker = if form || narrow || group {
+        None
+    } else {
+        loot::picker(root, window, cx)
+    };
     let page = &root.app.encounters;
     let table = page.open_group_id().filter(|_| group);
     let table = table.map_or(Table::Roster, Table::Group);
-    let count: usize = page.rows(table).iter().map(|row| row.number() as usize).sum();
+    let count: usize = page
+        .rows(table)
+        .iter()
+        .map(|row| row.number() as usize)
+        .sum();
     let adding = narrow && page.pane == NarrowPane::Add;
     let rows = (!adding).then(|| {
         let column = match table {
@@ -402,12 +450,20 @@ fn body(
     };
     let tabs = kit::Segmented::new(id, [list, other.to_owned()], usize::from(adding)).on_select(
         kit::on_edit(cx, |root: &mut SplatRoot, at: &usize| {
-            let pane = if *at == 0 { NarrowPane::Roster } else { NarrowPane::Add };
+            let pane = if *at == 0 {
+                NarrowPane::Roster
+            } else {
+                NarrowPane::Add
+            };
             root.app.encounters.pane = pane;
         }),
     );
     let cost = cost(root).filter(|_| !group);
-    let header = kit::h_flex().gap(L).justify_between().child(tabs).children(cost);
+    let header = kit::h_flex()
+        .gap(L)
+        .justify_between()
+        .child(tabs)
+        .children(cost);
     kit::tabs::scope(kit::v_flex(), id)
         .size_full()
         .gap(XS)
@@ -421,7 +477,7 @@ fn cost(root: &SplatRoot) -> Option<Div> {
     let c = colors();
     let difficulty = root.app.encounters.difficulty()?;
     let mut cost = kit::wrapping_row().items_baseline().gap_x(XS);
-    for (at, (words, rated)) in difficulty.parts().into_iter().enumerate() {
+    for (at, (words, rated)) in difficulty.parts()?.into_iter().enumerate() {
         let ty = match (at, rated) {
             (0, _) if difficulty.unknown == 0 => Type::NumeralLarge,
             (_, true) => Type::Heading,
@@ -441,7 +497,11 @@ fn composition(root: &SplatRoot, lines: &[RowLine]) -> Div {
         let side = page.row(&line.key).map(|row| row.side.as_str());
         side.is_none_or(|side| side == "enemies")
     });
-    let label = if enemies { "Enemies" } else { "Other participants" };
+    let label = if enemies {
+        "Enemies"
+    } else {
+        "Other participants"
+    };
     let count = others().map(|line| line.count as usize).sum();
     let difficulty = page.difficulty();
     let budgets = difficulty.as_ref().and_then(|difficulty| {
@@ -463,8 +523,15 @@ fn roster(
     let lines = row::lines(root, Table::Roster);
     let party: Vec<_> = lines.iter().filter(|line| line.party).collect();
     let page = &root.app.encounters;
-    let wanted = [&page.row_added, &page.row_focus, &root.pages.encounters.reveal];
-    if party.iter().any(|line| wanted.contains(&&Some(line.key.clone()))) {
+    let wanted = [
+        &page.row_added,
+        &page.row_focus,
+        &root.pages.encounters.reveal,
+    ];
+    if party
+        .iter()
+        .any(|line| wanted.contains(&&Some(line.key.clone())))
+    {
         root.ctx.set(PARTY_OPEN, true);
     }
     let open = root.ctx.get(PARTY_OPEN).unwrap_or_default();
@@ -489,7 +556,9 @@ fn roster(
         Layout::Stacked(_) => pinned = Some(title),
         Layout::Beside(writing) => {
             let notes = section_title("Read-aloud and notes");
-            let title = writing.columns(notes, div().child(title)).pr(SCROLL_BAR_WIDTH);
+            let title = writing
+                .columns(notes, div().child(title))
+                .pr(SCROLL_BAR_WIDTH);
             pinned = Some(title.into_any_element());
         }
     }
@@ -504,7 +573,14 @@ fn roster(
         if !line.party {
             column = column.children(heading.take());
         }
-        column = column.child(row::row(root, Table::Roster, &line, (at, count), window, cx));
+        column = column.child(row::row(
+            root,
+            Table::Roster,
+            &line,
+            (at, count),
+            window,
+            cx,
+        ));
     }
     if empty {
         let words = "Add a creature from the search or choose a saved group.";
@@ -514,20 +590,31 @@ fn roster(
     }
     let faults = root.app.encounters.unread_rows(Table::Roster);
     column = column.children(unread_rows("roster", &faults, None));
-    let Some((key, words)) = root.app.encounters.draft.as_ref().map(|draft| {
-        (draft.key, draft.notes.as_str().to_owned())
-    }) else {
+    let Some((key, words)) = root
+        .app
+        .encounters
+        .draft
+        .as_ref()
+        .map(|draft| (draft.key, draft.notes.as_str().to_owned()))
+    else {
         return (column, pinned);
     };
     let placeholder = "What you read to the table, then your tactics. The fight shows this before the first turn.";
     let notes = notes(root, key, "Read-aloud and notes", placeholder, window, cx);
     let groups = owned_groups(root, window, cx);
-    let loot = if root.app.encounters.draft.as_ref().is_some_and(|draft| draft.loot_owned()) {
-        let beside = !matches!(layout, Layout::Tabs(_))
-            && root.app.encounters.creature_form().is_none();
+    let loot = if root
+        .app
+        .encounters
+        .draft
+        .as_ref()
+        .is_some_and(|draft| draft.loot_owned())
+    {
+        let beside =
+            !matches!(layout, Layout::Tabs(_)) && root.app.encounters.creature_form().is_none();
         loot::list(root, &key.to_string(), "the encounter", beside, window, cx)
     } else {
-        let why = "The Loot section of this note has more than a list. Edit it in Read-aloud and notes.";
+        let why =
+            "The Loot section of this note has more than a list. Edit it in Read-aloud and notes.";
         kit::v_flex()
             .child(kit::group_heading("Loot", 0, false))
             .child(kit::secondary_text(why))
@@ -589,11 +676,18 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         let line = sync.line.map(|line| {
             let words = kit::text(Type::Small, colors().text, line);
             let words = words.min_w_0().flex_1();
-            kit::flex_row().items_baseline().gap(S).child(words).children(connect)
+            kit::flex_row()
+                .items_baseline()
+                .gap(S)
+                .child(words)
+                .children(connect)
         });
         options = options.child(tick).children(line);
     }
-    let keep = page.draft.as_ref().is_some_and(|draft| draft.more.repeatable);
+    let keep = page
+        .draft
+        .as_ref()
+        .is_some_and(|draft| draft.more.repeatable);
     let keep = kit::Checkbox::new("encounter-repeatable", "Keep in Ready when played", keep)
         .hint("Keep this encounter ready for another fight. History keeps each fight.")
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
@@ -733,16 +827,22 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
             kit::MenuItem::new("Move to another encounter…")
                 .on_click(move |_, window, cx| kit::picker::open(owner_picker(id), window, cx)),
             kit::MenuItem::new("Make available to any encounter").on_click(to_any),
-            kit::MenuItem::new("Delete group").rule_before().removal().on_click(delete),
+            kit::MenuItem::new("Delete group")
+                .rule_before()
+                .removal()
+                .on_click(delete),
         ];
         let field = kit::TextField::new(name_id(format!("owned-group-name:{id}")), name.clone())
             .name(format!("Group name: {name}"))
             .text_type(Type::Heading)
             .focus_selected(focus == Some(id))
-            .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
-                let page = &mut root.app.encounters;
-                page.edit_group(id, |group| words.clone_into(&mut group.name));
-            }));
+            .on_change(kit::on_edit(
+                cx,
+                move |root: &mut SplatRoot, words: &str| {
+                    let page = &mut root.app.encounters;
+                    page.edit_group(id, |group| words.clone_into(&mut group.name));
+                },
+            ));
         let add = kit::Button::quiet(name_id(format!("owned-group-add:{id}")), "Add here")
             .icon(if adding { icons::OK } else { icons::ADD })
             .density(Density::Read)
@@ -756,7 +856,11 @@ fn owned_groups(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spla
             .gap(S)
             .child(div().flex_1().min_w_0().max_w(FORM_WIDTH).child(field))
             .child(add)
-            .child(row_menu(name_id(format!("owned-group-menu:{id}")), &name, items));
+            .child(row_menu(
+                name_id(format!("owned-group-menu:{id}")),
+                &name,
+                items,
+            ));
         let reveal = (focus == Some(id)).then(|| kit::reveal::reveal(Align::Top));
         let card = row::card(adding)
             .child(top)
@@ -793,11 +897,19 @@ fn members(
     let words = group.notes.as_str().to_owned();
     let path = group.path.clone();
     let label = |words: &'static str| {
-        div().w(px(120.0)).flex_none().child(kit::secondary_text(words))
+        div()
+            .w(px(120.0))
+            .flex_none()
+            .child(kit::secondary_text(words))
     };
     let choice = row::side_choice(
         root,
-        (format!("group-side:{id}"), &key.to_string(), "side", "Default side"),
+        (
+            format!("group-side:{id}"),
+            &key.to_string(),
+            "side",
+            "Default side",
+        ),
         &side,
         move |root, side| {
             let page = &mut root.app.encounters;
@@ -808,8 +920,19 @@ fn members(
     let mut column = kit::v_flex()
         .gap(XS)
         .w_full()
-        .child(kit::h_flex().gap(S).child(label("Default side")).child(choice))
-        .children(row::hostility(root, format!("group-side:{id}"), table, &side, cx));
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .child(label("Default side"))
+                .child(choice),
+        )
+        .children(row::hostility(
+            root,
+            format!("group-side:{id}"),
+            table,
+            &side,
+            cx,
+        ));
     if alone || kit::menu::is_open(&owner_picker(id), window, cx) {
         const ANY: &str = "Any encounter";
         let page = &root.app.encounters;
@@ -824,7 +947,7 @@ fn members(
             .search_name("Find an encounter")
             .clear(ANY)
             .density(Density::Read)
-            .on_pick(move |root: &mut SplatRoot, pick, _, _, cx| {
+            .on_pick(move |root: &mut SplatRoot, pick, _, cx| {
                 let to = match pick {
                     kit::Pick::Row(id) => Some(id),
                     kit::Pick::Clear | kit::Pick::Create(_) => None,
@@ -834,7 +957,12 @@ fn members(
                 kit::Answer::Took
             });
         let picker = div().flex_1().child(picker);
-        column = column.child(kit::h_flex().gap(S).child(label("Belongs to")).child(picker));
+        column = column.child(
+            kit::h_flex()
+                .gap(S)
+                .child(label("Belongs to"))
+                .child(picker),
+        );
         column = column.child(match (gone, owner) {
             (true, _) => {
                 let words = "Its encounter was deleted, so no fight offers this group. Choose another encounter, or Any encounter.";
@@ -874,16 +1002,26 @@ fn members(
     match writing {
         Some(writing) => {
             let editor = editor.rows(writing.rows_for(&words));
-            let notes = kit::v_flex().child(section_title("Group notes")).child(editor);
+            let notes = kit::v_flex()
+                .child(section_title("Group notes"))
+                .child(editor);
             writing.columns(notes, kit::target(column, "Roster column"))
         }
         None if alone => column
             .child(section_title("Group notes").mt(S))
             .child(editor.rows(4)),
         None => {
-            let title = if words.is_empty() { "Add notes" } else { "Notes" };
+            let title = if words.is_empty() {
+                "Add notes"
+            } else {
+                "Notes"
+            };
             let section = kit::QuietSection::new(name_id(format!("owned-notes:{id}")), title);
-            column.child(section.default_open(!words.is_empty()).child(editor.rows(4)))
+            column.child(
+                section
+                    .default_open(!words.is_empty())
+                    .child(editor.rows(4)),
+            )
         }
     }
 }

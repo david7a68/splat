@@ -328,14 +328,22 @@ impl Snapshot {
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
             previews: HashMap::new(),
-            issues: catalogue.errors.iter().chain(&closure.errors).cloned().collect(),
+            issues: catalogue
+                .errors
+                .iter()
+                .chain(&closure.errors)
+                .cloned()
+                .collect(),
             options,
             campaign_text: document.text,
             runs: Runs::default(),
             groups: GroupList::default(),
             group_names: NameIndex::default(),
             group_links: content::formats::Readable::new(
-                catalogue.campaign_files.iter().flat_map(|folder| &folder.entries),
+                catalogue
+                    .campaign_files
+                    .iter()
+                    .flat_map(|folder| &folder.entries),
             ),
             plan_groups: Vec::new(),
             run_creatures: OnceLock::new(),
@@ -344,7 +352,8 @@ impl Snapshot {
             catalogue: Arc::clone(&catalogue),
         };
         let own = catalogue.entries.values();
-        let own = own.filter(|e| e.private && e.owner == campaign.id && e.entry.kind == "encounter");
+        let own =
+            own.filter(|e| e.private && e.owner == campaign.id && e.entry.kind == "encounter");
         let templates: Vec<_> = own.map(|e| snapshot.template(&e.entry, None)).collect();
         snapshot.encounter_names = NameIndex::new(templates.iter().map(|t| (t.id, &*t.name)));
         snapshot.templates = Templates::new(templates);
@@ -356,16 +365,19 @@ impl Snapshot {
     pub fn template(&mut self, entry: &Entry, text: Option<&str>) -> Template {
         let setup = entry.fields.get(Plan::FIELD).cloned();
         let setup = setup.and_then(|setup| serde_yaml_ng::from_value::<Setup>(setup).ok());
-        let difficulty = setup.as_ref().map(|setup| {
-            self.difficulty(&setup.roster, &setup.plan.sides, None)
-        });
+        let difficulty = setup
+            .as_ref()
+            .map(|setup| self.difficulty(&setup.roster, &setup.plan.sides, None));
         let difficulty = difficulty.unwrap_or_default();
         let summary = setup.as_ref().map(|setup| {
             let (preview, parts) = self.preview(entry, &setup.roster, &setup.plan);
             self.previews.insert(entry.path.clone(), preview);
             Counted::new(parts, setup.roster.len(), &difficulty)
         });
-        let own = text.is_none().then(|| self.catalogue.text_of(entry.id)).flatten();
+        let own = text
+            .is_none()
+            .then(|| self.catalogue.text_of(entry.id))
+            .flatten();
         Template {
             path: entry.path.clone(),
             id: entry.id,
@@ -373,7 +385,9 @@ impl Snapshot {
             summary,
             difficulty,
             repeatable: setup.is_some_and(|setup| setup.plan.repeatable),
-            seen: text.or(own.as_deref()).map(|text| Print::of(text.as_bytes())),
+            seen: text
+                .or(own.as_deref())
+                .map(|text| Print::of(text.as_bytes())),
         }
     }
 
@@ -394,7 +408,12 @@ impl Snapshot {
                 (Some(entry), Ok(changes)) => {
                     let synced = self.creature(entry.id).is_some_and(Creature::synced);
                     let live = plan.combat_sync && synced;
-                    Participant::new(entry, side, &changes, if live { &none } else { &row.initial })
+                    Participant::new(
+                        entry,
+                        side,
+                        &changes,
+                        if live { &none } else { &row.initial },
+                    )
                 }
                 _ => Participant {
                     creature: entry.map(|entry| entry.id),
@@ -514,15 +533,24 @@ impl Snapshot {
             let usable = |c: &&Creature| !c.linked && c.unavailable.is_none();
             let usable = self.creatures.iter().filter(usable);
             Arc::new(RunCreatures::new(
-                usable.map(|creature| creature.in_run(&self.catalogue)).collect(),
+                usable
+                    .map(|creature| creature.in_run(&self.catalogue))
+                    .collect(),
             ))
         })
     }
 
     pub fn run_party(&self) -> &Arc<Vec<Arc<RunCreature>>> {
         self.run_party.get_or_init(|| {
-            let party = self.creatures.iter().filter(|creature| creature.member.is_some());
-            Arc::new(party.map(|creature| creature.in_run(&self.catalogue)).collect())
+            let party = self
+                .creatures
+                .iter()
+                .filter(|creature| creature.member.is_some());
+            Arc::new(
+                party
+                    .map(|creature| creature.in_run(&self.catalogue))
+                    .collect(),
+            )
         })
     }
 
@@ -570,7 +598,10 @@ impl Snapshot {
             Unknown::Level if roster_party => party_names.get(at).cloned()?,
             Unknown::Level => {
                 let id = self.scale.party.keys().nth(at)?;
-                let known = catalogue.entries.get(id).map(|entry| entry.entry.name.clone());
+                let known = catalogue
+                    .entries
+                    .get(id)
+                    .map(|entry| entry.entry.name.clone());
                 known.or_else(|| file_name(catalogue.unreadable.get(id)?))
             }
         })
@@ -589,7 +620,9 @@ fn creatures(
         .filter(|(id, e)| e.entry.kind == "creature" && used(id, e.private, e.owner))
         .map(|(id, e)| {
             let entry = &e.entry;
-            let member = e.private.then(|| splat_party::members::source(entry, linked_to));
+            let member = e
+                .private
+                .then(|| splat_party::members::source(entry, linked_to));
             let member = member.flatten();
             let party = member.is_some();
             Creature {
@@ -690,5 +723,7 @@ fn campaign_party(
                     .is_ok_and(|text| splat_party::members::looks_like_member(path, &text))
             })
     });
-    readable.chain(unreadable.map(|(id, _)| (*id, None))).collect()
+    readable
+        .chain(unreadable.map(|(id, _)| (*id, None)))
+        .collect()
 }

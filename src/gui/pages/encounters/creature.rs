@@ -10,7 +10,11 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
     if let Some(disk) = root.app.encounters.creature_disk() {
         let choose = |root: &mut SplatRoot, keep: bool| {
             let page = &mut root.app.encounters;
-            if keep { page.keep_creature() } else { page.close_creature() }
+            if keep {
+                page.keep_creature()
+            } else {
+                page.close_creature()
+            }
         };
         return self::disk("creature-disk", &disk, choose, cx);
     }
@@ -54,16 +58,19 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
     let save = crate::design::Save {
         changed,
         wrong: form.text().err().map(Into::into),
-        waits: new_row.is_some().then(|| "Choose a row for this copy first.".into()),
+        waits: new_row
+            .is_some()
+            .then(|| "Choose a row for this copy first.".into()),
         failed: form.error.is_some(),
         ..Default::default()
     };
-    let close = |cx: &mut Context<SplatRoot>| {
-        kit::clicked(cx, |root: &mut SplatRoot| root.app.encounters.close_creature())
-    };
+    let close =
+        |cx: &mut Context<SplatRoot>| press(cx, |root| root.app.encounters.close_creature());
     let bar = kit::SaveBar::new("creature", "Save creature", &save)
         .key(save_target(root) == Some(SaveTarget::Creature))
-        .on_save(kit::clicked(cx, |root| super::save(root, SaveTarget::Creature)))
+        .on_save(kit::clicked(cx, |root| {
+            super::save(root, SaveTarget::Creature)
+        }))
         .on_discard(close(cx));
     let done = (!changed).then(|| {
         kit::Button::quiet("creature-done", "Done")
@@ -102,23 +109,27 @@ fn fields(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let key = &form.path;
-    let write = |cx: &mut Context<SplatRoot>, field: CreatureField| {
-        kit::on_edit(cx, move |root: &mut SplatRoot, words: &str| {
-            let Some(form) = root.app.encounters.creature_mut() else {
-                return;
-            };
-            let fields = &mut form.fields;
-            let value = match field {
-                CreatureField::Name => &mut fields.name,
-                CreatureField::Hp => &mut fields.hp,
-                CreatureField::ArmorClass => &mut fields.armor_class,
-                CreatureField::Initiative => &mut fields.initiative,
-                CreatureField::Cr => &mut fields.cr,
-                CreatureField::Body => &mut fields.body,
-            };
-            words.clone_into(value);
-            form.error = None;
-        })
+    type Write = Box<dyn Fn(&str, &mut Window, &mut gpui::App)>;
+    let write = |cx: &mut Context<SplatRoot>, field: CreatureField| -> Write {
+        Box::new(kit::on_edit(
+            cx,
+            move |root: &mut SplatRoot, words: &str| {
+                let Some(form) = root.app.encounters.creature_mut() else {
+                    return;
+                };
+                let fields = &mut form.fields;
+                let value = match field {
+                    CreatureField::Name => &mut fields.name,
+                    CreatureField::Hp => &mut fields.hp,
+                    CreatureField::ArmorClass => &mut fields.armor_class,
+                    CreatureField::Initiative => &mut fields.initiative,
+                    CreatureField::Cr => &mut fields.cr,
+                    CreatureField::Body => &mut fields.body,
+                };
+                words.clone_into(value);
+                form.error = None;
+            },
+        ))
     };
     let now = &form.fields;
     let name = kit::TextField::new(name_id(format!("creature-name:{key}")), now.name.clone())
@@ -129,8 +140,22 @@ fn fields(
     let warning = warning.map(|words| kit::Message::new(kit::Tone::Warning, words));
     let mut numbers = kit::flex_row().gap(S);
     for (id, label, name, hint, value, field) in [
-        ("hp", "Hit points", "Hit points", "HP", &now.hp, CreatureField::Hp),
-        ("ac", "Armor class", "Armor class", "AC", &now.armor_class, CreatureField::ArmorClass),
+        (
+            "hp",
+            "Hit points",
+            "Hit points",
+            "HP",
+            &now.hp,
+            CreatureField::Hp,
+        ),
+        (
+            "ac",
+            "Armor class",
+            "Armor class",
+            "AC",
+            &now.armor_class,
+            CreatureField::ArmorClass,
+        ),
         (
             "initiative",
             "Initiative",
@@ -139,7 +164,14 @@ fn fields(
             &now.initiative,
             CreatureField::Initiative,
         ),
-        ("cr", "CR", "Challenge rating", "CR", &now.cr, CreatureField::Cr),
+        (
+            "cr",
+            "CR",
+            "Challenge rating",
+            "CR",
+            &now.cr,
+            CreatureField::Cr,
+        ),
     ] {
         let id = name_id(format!("creature-{id}:{key}"));
         let input = kit::TextField::new(id, value.clone())
@@ -189,7 +221,10 @@ pub(super) fn disk(
             risk,
             choose,
         );
-    let mut block = kit::v_flex().gap(S).children(facts.iter().map(warn)).child(choices);
+    let mut block = kit::v_flex()
+        .gap(S)
+        .children(facts.iter().map(warn))
+        .child(choices);
     if !disk.differences.is_empty() {
         let c = colors();
         let title = kit::text::group_label("Changes to your draft", 0);
@@ -210,14 +245,17 @@ pub(super) fn disk(
         let comparison = kit::DraftComparison::new(comparison, both.0, both.1)
             .compare_with(DiskView::compare)
             .source();
-        let section = kit::QuietSection::new(name_id(format!("{id}-source")), "Compare source text")
-            .child(kit::help("This includes differences in spacing and formatting."))
-            .children_when_open(move |window, _| {
-                let reserve = Density::Read.row() * 9.0;
-                let height = (window.viewport_size().height - reserve).max(reserve);
-                let shown = div().h(height).child(comparison);
-                vec![kit::target(shown, "Encounter comparison").into_any_element()]
-            });
+        let section =
+            kit::QuietSection::new(name_id(format!("{id}-source")), "Compare source text")
+                .child(kit::help(
+                    "This includes differences in spacing and formatting.",
+                ))
+                .children_when_open(move |window, _| {
+                    let reserve = Density::Read.row() * 9.0;
+                    let height = (window.viewport_size().height - reserve).max(reserve);
+                    let shown = div().h(height).child(comparison);
+                    vec![kit::target(shown, "Encounter comparison").into_any_element()]
+                });
         block = block.child(section);
     }
     kit::scroll_column(id, block).into_any_element()

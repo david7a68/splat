@@ -14,6 +14,7 @@ use std::rc::Rc;
 use uuid::Uuid;
 
 mod creature;
+mod details;
 mod editor;
 mod finder;
 mod list;
@@ -174,6 +175,14 @@ fn name_id(name: impl Into<SharedString>) -> ElementId {
     ElementId::Name(name.into())
 }
 
+/// `kit::clicked` for a closure that several controls call.
+fn press(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut SplatRoot) + 'static,
+) -> Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)> {
+    Box::new(kit::clicked(cx, act))
+}
+
 fn small_icon(glyph: &'static str, color: gpui::Hsla) -> Div {
     kit::icon(glyph, Type::Small, color)
 }
@@ -196,7 +205,9 @@ fn results(
     let mut lines = kit::acts(id, scope, files, cx, world, |page| &mut page.acts);
     if page.editor_open() || page.group.is_some() {
         let rows = page.row_acts.newest_first();
-        let rows = kit::acts("row-acts", scope, rows, cx, world, |page| &mut page.row_acts);
+        let rows = kit::acts("row-acts", scope, rows, cx, world, |page| {
+            &mut page.row_acts
+        });
         lines.splice(0..0, rows);
     }
     lines
@@ -205,9 +216,10 @@ fn results(
 fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::MenuItem>) -> Div {
     let id: ElementId = id.into();
     let button = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "button".into());
-    let menu = items
-        .into_iter()
-        .fold(kit::MenuButton::more(id, button, name), kit::MenuButton::item);
+    let menu = items.into_iter().fold(
+        kit::MenuButton::more(id, button, name),
+        kit::MenuButton::item,
+    );
     div().flex_none().child(menu)
 }
 
@@ -246,7 +258,9 @@ fn picker_keys(
 fn active_choice(root: &SplatRoot, id: &ElementId, count: usize, first: bool) -> Option<usize> {
     let chosen = root.pages.encounters.choice.as_ref();
     let chosen = chosen.filter(|(owner, at)| owner == id && *at < count);
-    chosen.map(|(_, at)| *at).or((first && count > 0).then_some(0))
+    chosen
+        .map(|(_, at)| *at)
+        .or((first && count > 0).then_some(0))
 }
 
 /// Scroll to the row that an arrow key made active.
@@ -263,9 +277,11 @@ fn section_title(label: impl Into<SharedString>) -> Div {
 
 fn heading(label: &str, count: usize, cost: impl IntoElement) -> Div {
     let count = crate::design::grouped_number(count);
-    let title = section_title(label.to_owned())
-        .gap(S)
-        .child(kit::text(Type::Numeral, colors().muted, count));
+    let title = section_title(label.to_owned()).gap(S).child(kit::text(
+        Type::Numeral,
+        colors().muted,
+        count,
+    ));
     kit::wrapping_row()
         .items_center()
         .justify_between()

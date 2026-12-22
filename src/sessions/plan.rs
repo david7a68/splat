@@ -58,7 +58,6 @@ pub enum FooterAct {
     GoToGroup,
     GoToEncounters,
     DismissFight,
-    UndoGroupDiscard,
     UndoNoteChange,
     UndoDeletedRun,
     /// `Undo add`: the press's ticket names the result (`Sessions::added`).
@@ -1904,7 +1903,7 @@ type JourneyKey = (
     std::path::PathBuf,
     NoteSource,
     u64,
-    Option<Uuid>,
+    Option<design::memo::Revision>,
     Option<design::memo::Revision>,
 );
 
@@ -3755,7 +3754,6 @@ impl Sessions {
                     self.wants_encounters = self.scenes.refused_fight.take().is_some();
                 }
                 FooterAct::DismissFight => self.scenes.refused_fight = None,
-                FooterAct::UndoGroupDiscard => self.wants_group_undo = press.ticket,
                 FooterAct::UndoNoteChange => {
                     if let Some(ticket) = press.ticket {
                         self.undo_note_change(ticket);
@@ -3939,7 +3937,6 @@ impl Sessions {
         plan: &Plan<'_>,
     ) -> Messages<'f, super::SessionAct> {
         let session = self.selected;
-        let here = self.group_session == session;
         let mut messages = Messages::new();
         if let Some(why) = &self.scenes.refused_fight {
             messages.outcome(
@@ -3972,10 +3969,6 @@ impl Sessions {
                     pressed(FooterAct::GoToGroup),
                 )),
             );
-        }
-        // M0244: the Encounters store's own line of the discard, with its order and ticket.
-        if here && let Some(line) = (plan.group_discard)(frame) {
-            messages.kept(line.map(|()| pressed(FooterAct::UndoGroupDiscard)));
         }
         if let Some(problem) = &self.rename_problem {
             messages.outcome(Outcome::Refused(as_sentence(problem)));

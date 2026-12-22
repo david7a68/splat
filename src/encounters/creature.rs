@@ -85,10 +85,11 @@ fn initiative_of(typed: &str) -> Result<i64, String> {
     if bonus.is_empty() {
         return Ok(0);
     }
-    let bonus = bonus.parse().ok().filter(|bonus| (-20..=40).contains(bonus));
-    bonus.ok_or_else(|| {
-        "Initiative must be a whole number from -20 to +40, such as +2.".into()
-    })
+    let bonus = bonus
+        .parse()
+        .ok()
+        .filter(|bonus| (-20..=40).contains(bonus));
+    bonus.ok_or_else(|| "Initiative must be a whole number from -20 to +40, such as +2.".into())
 }
 
 impl CreatureDraft {
@@ -319,7 +320,9 @@ impl Encounters {
         let active = self.active.as_ref().ok_or(STILL_READING)?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let draft = self.draft.as_ref().ok_or("No encounter is open.")?;
-        let row = draft.row(key).ok_or("This row is no longer in the encounter.")?;
+        let row = draft
+            .row(key)
+            .ok_or("This row is no longer in the encounter.")?;
         let was = row.creature.as_ref().ok_or("This row has no creature.")?;
         let id = snapshot.catalogue.resolve_ref(was)?;
         let indexed = &snapshot.catalogue.entries[&id];
@@ -395,7 +398,8 @@ impl Encounters {
             if baseline.is_some() {
                 let files = disk::Files::new(root, snapshot)?;
                 let what = ("creature", form.fields.name.as_str());
-                form.disk.check(&files, &mut form.path, Some(&form.source), what)?;
+                form.disk
+                    .check(&files, &mut form.path, Some(&form.source), what)?;
             }
             let text = form.text()?;
             let path = match made_up {
@@ -411,7 +415,9 @@ impl Encounters {
         self.focus_search = true;
         let Some(id) = id else { return Ok(()) };
         match to {
-            Some(CopyTo::Row(key)) => self.edit_row(&key, |row| row.creature = Some(EntryRef::id(id))),
+            Some(CopyTo::Row(key)) => {
+                self.edit_row(&key, |row| row.creature = Some(EntryRef::id(id)))
+            }
             Some(_) => self.add_new(Table::Roster, id, &name),
             None if made_up => {
                 self.add_new(self.add_table_now(), id, &name);
@@ -439,27 +445,31 @@ impl Encounters {
     ) {
         let words = format!("Made creature “{name}”.");
         let label = format!("Undo make creature {name}");
-        self.acts.done(format!("creature:{id}"), words, label, move |world| {
-            let open = world.creature.as_ref().is_some_and(|form| form.id() == Some(id));
-            if open && world.creature_dirty() {
-                return Err(unsaved(&name));
-            }
-            let saved = world.draft.as_ref().map(|draft| &draft.saved_form().rows);
-            let own = world.group.as_ref().map(|group| &group.saved_form().rows);
-            let mut rows = saved.into_iter().chain(own).flatten();
-            if rows.any(|row| row.creature.as_ref().is_some_and(|c| c.id == Some(id))) {
-                return Err(format!(
-                    "{name} stays. The saved roster uses it. Remove its row and save first."
-                ));
-            }
-            act.undo()?;
-            if open {
-                world.creature = None;
-            }
-            world.drop_creature(id);
-            world.read_after_write();
-            Ok(())
-        });
+        self.acts
+            .done(format!("creature:{id}"), words, label, move |world| {
+                let open = world
+                    .creature
+                    .as_ref()
+                    .is_some_and(|form| form.id() == Some(id));
+                if open && world.creature_dirty() {
+                    return Err(unsaved(&name));
+                }
+                let saved = world.draft.as_ref().map(|draft| &draft.saved_form().rows);
+                let own = world.group.as_ref().map(|group| &group.saved_form().rows);
+                let mut rows = saved.into_iter().chain(own).flatten();
+                if rows.any(|row| row.creature.as_ref().is_some_and(|c| c.id == Some(id))) {
+                    return Err(format!(
+                        "{name} stays. The saved roster uses it. Remove its row and save first."
+                    ));
+                }
+                act.undo()?;
+                if open {
+                    world.creature = None;
+                }
+                world.drop_creature(id);
+                world.read_after_write();
+                Ok(())
+            });
     }
 
     /// Leave the form. What was typed stays with Undo.
