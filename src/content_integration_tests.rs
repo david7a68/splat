@@ -21,34 +21,6 @@ fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo() {
 }
 
 #[test]
-fn iter14_e_changed_files_end_every_undo_result() {
-    let temp = tempfile::tempdir().unwrap();
-    let world = World::build(
-        temp.path(),
-        &temp.path().join("cache"),
-        "undo-ends",
-        Seed::Campaign,
-    )
-    .unwrap();
-    let mut app = world.app();
-    let mut campaigns = std::mem::take(&mut app.campaigns);
-    let frame_context = StateContext::new();
-    library::iter14_e_changed_files_end_every_undo_result(
-        &temp,
-        &mut campaigns,
-        |campaigns, library, ctx| {
-            app.campaigns = std::mem::take(campaigns);
-            app.library = library;
-            app.route(ctx);
-            app.begin_draw();
-            *campaigns = std::mem::take(&mut app.campaigns);
-            std::mem::take(&mut app.library)
-        },
-        |library, campaigns| library.begin(&frame_context, campaigns),
-    );
-}
-
-#[test]
 fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
     campaign_content::applied_changes_reload_the_catalogue_and_failures_are_shown(|content| {
         let app = Splat {
@@ -158,6 +130,8 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     texts.save_pending();
     texts.fail_writes(campaign.id, retry, None);
     texts.fail_writes(campaign.id, changed, None);
+    let failing = &splat_content_ui::note_draft::FAILING_FILE;
+    failing.set(Some((path(ids[0]), 28)));
     splat_campaign::file_batch::outside::write(path(changed), "# Beacon\nOutside").unwrap();
     // Neither the timer nor a rename check should use the close retry.
     texts.save_pending();
@@ -174,6 +148,7 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     });
     let conflict = texts.disk(campaign.id, changed);
     let written = texts.writes() - before;
+    failing.set(None);
     let expected_files = [
         "# Pier\n",
         "# Beacon\nOutside",

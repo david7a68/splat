@@ -57,6 +57,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
         return View::body(Body::Content(labels.into_any_element()));
     }
     let asking = root.app.trackers.asking(&from);
+    let paused = root.app.trackers.asking.is_some();
     let mut wrong = Vec::new();
     let mut buttons: Vec<AnyElement> = Vec::new();
     for (n, (chosen, action)) in slots.enumerate() {
@@ -102,7 +103,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
             hint = format!("{hint} · {effect}");
         }
         let button = kit::Button::secondary(id, words)
-            .key_before(Some((n + 1).to_string()), holds)
+            .key_before(Some((n + 1).to_string()), holds && !paused)
             .density(Density::Read);
         let button = match room.content_width() < button.width(window) {
             true => button.compact(),
@@ -122,7 +123,9 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
         .gap(S)
         .w_full()
         .children(buttons);
-    let column = kit::v_flex().gap(S).w_full().child(buttons).children(more);
+    let paused = paused.then(|| kit::secondary_text("Number keys paused"));
+    let column = kit::v_flex().gap(S).w_full().child(buttons);
+    let column = column.children(paused).children(more);
     let warning = match wrong.len() {
         0 | 1 => wrong.pop(),
         n => {
@@ -143,7 +146,7 @@ pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key
     let chosen = chosen
         .get(n - 1)
         .filter(|chosen| resolve(root, chosen).is_some());
-    if let Some(chosen) = chosen {
+    if let Some(chosen) = chosen.filter(|_| root.app.trackers.asking.is_none()) {
         root.app
             .trackers
             .press_quick(chosen, &super::asked_in(held));

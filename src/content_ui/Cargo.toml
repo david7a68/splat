@@ -35,6 +35,7 @@ similar = "2.7"
 petgraph = { version = "0.8.3", default-features = false, features = ["graphmap", "std"] }
 tungstenite = "0.29"
 base64 = "0.22"
+rfd = "0.15"
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 

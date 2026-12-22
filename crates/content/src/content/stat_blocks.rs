@@ -411,7 +411,9 @@ fn metadata<'a>(
             .trim()
             .strip_prefix("%% splat ")?
             .strip_suffix(" %%")?
-            .split_once('=')?;
+            .split_once('=')
+            // Without its blank line, a hint is one paragraph with the table.
+            .filter(|(_, value)| value.lines().skip(1).all(|line| line.starts_with("%% ")))?;
         Some((at, key, value))
     })
 }
@@ -1635,19 +1637,6 @@ pub(super) fn patch(
     Ok(after)
 }
 
-pub(super) fn include_printed_vitals(entry: &Entry, checked: &Entry, expected: &mut Mapping) {
-    if entry.kind == "creature" {
-        for (_, key, prose) in vitals().filter(|(_, _, prose)| !prose.is_empty()) {
-            if numeric(&entry.fields, key) != numeric(expected, key)
-                && let Some(Value::Mapping(creature)) = expected.get_mut("splat_creature")
-                && !creature.contains_key(prose)
-                && let Some(value) = val(&checked.fields, "splat_creature", prose)
-            {
-                creature.insert(prose.into(), value.clone());
-            }
-        }
-    }
-}
 pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
     if entry.kind != "creature" || entry.stat(key).is_some() {
         return None;

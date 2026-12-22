@@ -8847,7 +8847,7 @@ mod tests {
         let failed = texts.view(&campaign, item, Place::World).unwrap().state;
         assert_eq!(
             failed,
-            TextState::Failed(crate::library::ReadOnly::File.reason().into()),
+            TextState::Failed(crate::library::ReadOnly::File.reason()),
             "X5: the draft says why"
         );
         assert!(

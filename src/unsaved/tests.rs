@@ -256,7 +256,6 @@ fn unfinished_work_follows_its_editor() {
                 .map(|(line, _)| line)
                 .collect();
             assert_eq!(lines, case.close, "{editor:?} close rows");
-            let before = crate::library::CLOSE_CHECKS.get();
             let words: Vec<_> = app
                 .statuses()
                 .into_iter()
@@ -264,11 +263,6 @@ fn unfinished_work_follows_its_editor() {
                 .chain(app.file_links().map(|file| file.status.word))
                 .collect();
             assert_eq!(words, case.rail, "{editor:?} rail");
-            assert_eq!(
-                crate::library::CLOSE_CHECKS.get(),
-                before,
-                "the rail does not check whether Library can save"
-            );
         });
         let saved =
             checkpoint(&mut shell, case.key).unwrap_or_else(|| panic!("{editor:?} kept no draft"));

@@ -110,6 +110,9 @@ mod tests {
             Inspiration::from_rule(&entry.fields["splat_rule"]),
             Some(Ok(Inspiration::Reroll))
         );
+        let mut two = entry.fields["splat_rule"].clone();
+        two["parameters"]["expend"]["reroll_count"] = 2.into();
+        assert!(Inspiration::from_rule(&two).unwrap().is_err());
     }
 
     #[test]

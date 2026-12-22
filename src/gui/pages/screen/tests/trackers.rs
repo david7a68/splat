@@ -95,7 +95,10 @@ fn a_quick_action_is_the_trackers_own_act() {
     assert_eq!(asking(&mut shell).as_deref(), Some("2"));
     assert_eq!(shell.expect_unclipped(SEAL), fourth, "nothing moves");
     shell.capture("screen-quick__01-amount__1920x1080");
-    shell.press("enter");
+    shell.expect_tile_text("quick", "Number keys paused", "while the field is open");
+    shell.press("tab 1");
+    assert_eq!(clock(&mut shell), 20);
+    shell.press("shift-tab enter");
     assert_eq!(clock(&mut shell), 22);
 
     // The least span keeps a whole button, and Arrange acts on nothing.

@@ -592,6 +592,18 @@ mod tests {
             vec!["Attack +1", "Damage -1", "Speed 40 ft"]
         );
         assert_eq!(parsed("{max_hp: {set: 30}}").max_hp, Some(Change::Set(30)));
+        let text = include_str!("../../../../tests/fixtures/writer/creature.md");
+        let hint = "%% splat shape=speed_text %%\n\n| Stat | Value |";
+        let cell = text.replace("Speed |  |", "Speed | 40 ft. |");
+        for text in [
+            cell.replace("| Stat | Value |", hint),
+            format!("{text}\nSpeed 40 ft.\n"),
+        ] {
+            let wolf = Entry::parse("wolf.md", &text).unwrap();
+            assert_eq!(wolf.stat("speed"), None);
+            let faster = parsed("{speed: {add: 10}}").resolve_for(&wolf, "enemies");
+            assert_eq!(faster.unwrap().speed, Some(50));
+        }
     }
 
     #[test]

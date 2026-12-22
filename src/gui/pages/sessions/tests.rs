@@ -7592,9 +7592,9 @@ fn notes_panel_beside_another_page() {
     }
     let (row, file) = shell.read(|root| {
         let library = &root.app.library;
-        (0..root.pages.library.list_rows)
+        (0..root.app.library.found().map_or(0, |found| found.len()))
             .filter_map(|row| library.entry_row(row, None))
-            .find_map(|row| Some((row.id, row.entry?)))
+            .find_map(|row| Some((row.at, row.file?)))
             .expect("a Library row with an entry")
     });
     let from = shell

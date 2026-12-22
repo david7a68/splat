@@ -82,7 +82,8 @@ impl Landing {
 
     /// No reader drawn so far in this frame can still grow.
     pub(crate) fn settled_so_far(&self) -> bool {
-        !self.0.borrow().frame.unsettled
+        let frame = &self.0.borrow().frame;
+        !frame.unsettled && !frame.incomplete
     }
 
     pub(crate) fn painted(
