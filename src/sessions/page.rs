@@ -101,9 +101,6 @@ enum Agenda {
     Open,
 }
 
-pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -> Option<design::outcome::KeptLine<'f, ()>>
-    + 'a;
-
 pub struct Plan<'a> {
     pub targets: Arc<plan::Targets>,
     pub fights: &'a [PlanFight],
@@ -114,7 +111,6 @@ pub struct Plan<'a> {
     pub groups: &'a [Arc<crate::encounter_run::RunGroup>],
     pub group_blocked: Option<&'a str>,
     pub group_open: bool,
-    pub group_discard: &'a GroupDiscardLine<'a>,
     pub arrivals_open: bool,
     pub arrivals_source: Option<Uuid>,
     pub blocked: Option<&'a str>,
@@ -139,7 +135,6 @@ impl Plan<'_> {
             groups: &[],
             group_blocked: None,
             group_open: false,
-            group_discard: &|_| None,
             arrivals_open: false,
             arrivals_source: None,
             blocked: None,
@@ -306,7 +301,7 @@ pub struct Sessions {
     fight: Option<plan::KeptFight>,
     add_names: design::memo::Memo<design::memo::Revision, Arc<plan::AddNames>>,
     plan_row_focus: Option<plan_order::RowId>,
-    group_session: Option<Uuid>,
+    pub group_session: Option<Uuid>,
     pub plan_group_refused: Option<(Option<Uuid>, Uuid)>,
     rename_problem: Option<String>,
     tonight_links: Option<TonightLinks>,
@@ -324,7 +319,6 @@ pub struct Sessions {
     pub wants_new_fight: bool,
     pub wants_encounters: bool,
     pub wants_new_group: bool,
-    pub wants_group_undo: Option<design::results::Ticket>,
     pub wants_arrivals: Option<Uuid>,
     pub wants_group: Option<String>,
     pub wants_back_to_run: bool,

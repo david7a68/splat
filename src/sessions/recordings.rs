@@ -665,7 +665,7 @@ impl Sessions {
             session,
             switch_from: owner.filter(|id| *id != session),
             fight: self.running,
-            input: settings.input().map(str::to_owned),
+            input: settings.in_use().input.as_deref().map(str::to_owned),
         })
     }
 
@@ -844,12 +844,12 @@ impl Sessions {
         }
         let tool = settings.ready_recorder()?;
         let Some(live) = &mut self.live else {
-            return self.begin_recording(session, tool, settings.input());
+            return self.begin_recording(session, tool, settings.in_use().input.as_deref());
         };
         if live.session != session || !live.recorder.finishing() {
             return Err("Wait for the recorder to finish.".to_owned());
         }
-        let input = settings.input().map(str::to_owned);
+        let input = settings.in_use().input.as_deref().map(str::to_owned);
         let restart = crate::recording::Restart { tool, input };
         live.recorder.restart_after_stop(Some(restart));
         Ok(())

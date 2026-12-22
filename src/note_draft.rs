@@ -792,11 +792,8 @@ mod tests {
         fs::write(&path, &theirs).unwrap();
         assert!(!draft.meet_file() && draft.save().is_none());
         for mut draft in [after_a_crash(&draft), draft.clone()] {
-            assert_eq!(draft.disk(), Some(theirs.as_str()));
-            assert_eq!(
-                (draft.body.as_str(), on_disk()),
-                ("Mine.\n", theirs.clone())
-            );
+            assert_eq!(draft.disk(), Some(&*theirs));
+            assert!(draft.body.as_str() == "Mine.\n" && on_disk() == theirs);
             let dropped = draft.reload_keeping_undo().unwrap();
             assert_eq!(draft.body.as_str(), "Theirs.\n");
             draft.undo_reload(dropped);
@@ -804,19 +801,13 @@ mod tests {
             let undo = draft.overwrite().unwrap();
             assert_eq!(on_disk(), format!("{HEAD}Mine.\n"));
             draft.undo_overwrite(&undo).unwrap();
-            assert_eq!(
-                (draft.disk(), on_disk()),
-                (Some(theirs.as_str()), theirs.clone())
-            );
+            assert!(draft.disk() == Some(&*theirs) && on_disk() == theirs);
         }
         // A choice acts only on the bytes that the DM saw.
         let newer = format!("{HEAD}Newer.\n");
         fs::write(&path, &newer).unwrap();
         assert!(draft.overwrite().is_none());
-        assert_eq!(
-            (draft.disk(), on_disk()),
-            (Some(newer.as_str()), newer.clone())
-        );
+        assert!(draft.disk() == Some(&*newer) && on_disk() == newer);
         let undo = draft.overwrite().unwrap();
         fs::write(&path, &theirs).unwrap();
         assert!(draft.undo_overwrite(&undo).is_err());

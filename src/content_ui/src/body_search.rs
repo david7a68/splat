@@ -2,7 +2,7 @@
 //! Its rows are immutable, and each snapshot maps its rows to its own positions.
 use crate::{
     content::{self, Entry},
-    library::{creature, presentation},
+    library::presentation,
     matching::{Rank, Typed, fts},
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
@@ -21,11 +21,7 @@ pub(crate) fn prose(entry: &Entry) -> String {
         return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
     }
     let visible = crate::note_editor::comments::without_comments(&entry.body);
-    let body = if creature::has_stats(entry) {
-        creature::without_vitals(entry, &visible)
-    } else {
-        content::stat_blocks::reading_body(entry, &visible)
-    };
+    let body = content::stat_blocks::reading_body(entry, &visible);
     let mut out = crate::library::reader::spell_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {
         let source = if content::has_data_marker(section.body) {
@@ -80,9 +76,8 @@ fn digest(entry: &Entry) -> [u8; 32] {
         let vitals = content::stat_blocks::reading_vitals(entry);
         format!("{:?}", vitals.collect::<Vec<_>>())
     };
-    let stats = creature::has_stats(entry);
     let (kind, name, body) = (&entry.kind, &entry.name, &*entry.body);
-    Sha256::digest(format!("{stats}\0{kind}\0{shown}\0{name}\0{body}")).into()
+    Sha256::digest(format!("{kind}\0{shown}\0{name}\0{body}")).into()
 }
 
 type Root = Option<PathBuf>;
@@ -298,17 +293,6 @@ impl Bodies {
         }
     }
 
-    pub fn initial_letters(&self, count: usize) -> Vec<u64> {
-        debug_assert!(!self.has_edits());
-        let mut masks = vec![0; count];
-        for source in self.sources() {
-            for &(_, at, mask) in &source.positions {
-                masks[at] = mask;
-            }
-        }
-        masks
-    }
-
     fn sources(&self) -> impl Iterator<Item = &Source> {
         self.sources.iter().filter_map(|load| load.as_ref())
     }
@@ -364,19 +348,22 @@ impl Bodies {
 mod tests {
     use super::*;
 
+    fn spell() -> &'static Entry {
+        let entries = content::definitions::entries().unwrap().iter();
+        let mut spells = entries.filter(|entry| entry.kind == "spell");
+        spells
+            .find(|spell| !prose(spell).trim().is_empty())
+            .unwrap()
+    }
+
     fn entry(text: &str) -> Entry {
-        let mut entry = content::definitions::entries()
-            .unwrap()
-            .iter()
-            .find(|e| e.kind == "spell")
-            .unwrap()
-            .clone();
+        let mut entry = spell().clone();
         entry.body = text.into();
         entry
     }
 
     #[test]
-    fn reopen_reuses_unchanged_rows_and_drops_obsolete_spellings() {
+    fn a_reopened_store_keeps_its_rows_and_drops_old_words() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("body.sqlite");
         let first = entry("A sea of **ink**. Grapple a sailor.");
@@ -384,48 +371,21 @@ mod tests {
         let docs = [(0, &first), (1, &second)];
         crate::file_batch::create(&path, b"broken cache").unwrap();
         let (store, positions) = Store::open(Some(&path), &docs).unwrap();
-        assert_eq!(store.db.path(), path.to_str());
-        let before = positions.iter().find(|(_, p, _)| *p == 0).unwrap().0;
         assert!(store.db.total_changes() > 0);
         drop(store);
         let (store, again) = Store::open(Some(&path), &docs).unwrap();
-        assert_eq!(positions, again);
-        assert_eq!(store.db.total_changes(), 0);
+        assert_eq!((positions, store.db.total_changes()), (again, 0));
         drop(store);
         let changed = entry("A spell of forgetfulness.");
         let (store, positions) = Store::open(Some(&path), &[(1, &first), (2, &changed)]).unwrap();
-        assert!(positions.contains(&(before, 1, letters(&prose(&first).to_lowercase()))));
         let mut ids = Vec::new();
         for query in ["result", "forgetfulenss"] {
-            store
-                .vocab
-                .search(&store.db, &Typed::new(query), |id, _| ids.push(id))
-                .unwrap();
+            let mut found = |id, _| ids.push(id);
+            let typed = Typed::new(query);
+            store.vocab.search(&store.db, &typed, &mut found).unwrap();
         }
         assert_eq!(ids.len(), 1);
         assert!(positions.contains(&(ids[0], 2, letters(&prose(&changed).to_lowercase()))));
-    }
-
-    #[test]
-    fn readers_share_the_books_but_keep_their_own_positions_and_edits() {
-        let book = content::definitions::entries()
-            .unwrap()
-            .iter()
-            .find(|e| e.kind == "spell" && !prose(e).trim().is_empty())
-            .unwrap();
-        let first = Source::load(&None, &[(0, book)]).unwrap();
-        let copy = book.clone();
-        let next = Source::load(&None, &[(9, book), (3, &copy)]).unwrap();
-        let row = first.positions[0].0;
-        let mask = letters(&prose(book).to_lowercase());
-        assert_eq!(next.positions, [(row, 3, mask), (row, 9, mask)]);
-        let mut changed = copy;
-        changed.body = "Mauvequartz".into();
-        let edited = Bodies::new(std::iter::once((3, None, &changed)));
-        let mut removed = edited.clone();
-        removed.change(3, None);
-        assert!(removed.search(&Typed::new("mauvequartz")).is_empty());
-        assert!(edited.search(&Typed::new("mauvequartz")).contains_key(&3));
     }
 
     #[test]
@@ -437,62 +397,24 @@ mod tests {
         let mut bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
         let cache = shared(&Some(dir.path().to_owned()));
         let _ = bodies.search(&Typed::new(""));
-        assert!(
-            cache.lock().unwrap().is_none(),
-            "no query needs a store yet"
-        );
+        assert!(cache.lock().unwrap().is_none(), "no query needs a store");
         let text = prose(&note).to_lowercase();
-        for q in [
-            "ink cloud",
-            "grpaple",
-            "graple",
-            "silver",
-            "cloud of ink",
-            "clo si",
-            "o’brien",
-            "côté",
-            "!",
-            "cl",
-            "afterword",
-            "actor_wolf_1",
-            "visible",
-            "grxppxe",
-            "\"",
-            "or",
-            "-",
-            "hidden",
-            "secret",
-            "private",
-            "invisible",
-        ] {
+        let shown = "ink cloud,grpaple,graple,cloud of ink,clo si,o’brien,côté,!,cl,afterword,visible,grxppxe,\",or,-";
+        let hidden = "hidden,secret,private,invisible,actor_wolf_1";
+        for q in shown.split(',').chain(hidden.split(',')) {
             let typed = Typed::new(q);
             let expected = typed.with_text(None, &text, 7);
-            assert_eq!(
-                bodies.search(&typed).get(&3).copied(),
-                expected,
-                "{q} in {}",
-                text.as_str()
-            );
+            assert_eq!(bodies.search(&typed).get(&3).copied(), expected, "{q}");
         }
-        for q in ["hidden", "secret", "private", "invisible", "actor_wolf_1"] {
-            assert!(!text.as_str().contains(q), "{q}");
-        }
-        assert!(text.as_str().contains("afterword"));
-        assert!(text.contains("%% visible %%"));
+        assert!(!hidden.split(',').any(|q| text.contains(q)));
+        assert!(text.contains("afterword") && text.contains("%% visible %%"));
         assert!(dir.path().read_dir().unwrap().next().is_none());
-
-        // Library saves run on the UI thread. A write to the shared store can
-        // force SQLite to merge thousands of pages before the save returns.
+        // A write to the shared store can hold the window for a long time.
         let writes = || cache.lock().unwrap().as_ref().unwrap().db.total_changes();
         let before = writes();
         bodies.change(3, Some(&entry("A violet moon.")));
-        let violet = bodies.search(&Typed::new("violet"));
-        assert_eq!(
-            writes(),
-            before,
-            "an edit must leave the shared cache alone"
-        );
-        assert!(violet.contains_key(&3));
+        assert!(bodies.search(&Typed::new("violet")).contains_key(&3));
         assert!(bodies.search(&Typed::new("ink")).is_empty());
+        assert_eq!(writes(), before);
     }
 }

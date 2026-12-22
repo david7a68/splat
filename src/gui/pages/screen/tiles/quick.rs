@@ -1,522 +1,276 @@
-//! The quick-action tile, `Quick actions`: the quick actions chosen in its settings
-//! (`screen::QuickActions`, each by its `trackers::ActionRef`), in the settings' order, as
-//! secondary buttons that wrap. Each chosen reference resolves by one function
-//! (`QuickActions::resolve`) to a matching action or none. Only a match is a button. A
-//! press and a digit give the trackers the reference itself (`Trackers::press_quick`), never a
-//! place: an action that asks opens its amount field in the button's place, in this tile only
-//! (`AskedIn::Tile`), with the action's name before it; any other is pressed as Trackers presses
-//! it, and the write finds the action again by the reference. The result and its Undo are the
-//! trackers' own, in the shared footer.
-//!
-//! The digits 1 to 9 press action N while the tile has the keyboard, and each button shows its
-//! digit then; a digit typed in a field is the field's (`keys::key_down`). A hidden tab closes the field. A chosen action no longer in play keeps its place as
-//! its name, muted, and its digit does nothing. The file keeps the reference. With none chosen:
-//! `No quick actions chosen`.
-//!
-//! **Nine at most.** A tile holds nine actions, one for each digit key (`screen::Nine`), so a
-//! frame builds nine buttons at most. A file that names more (an edit by hand, a sync) keeps the
-//! rest as it has them: the tile shows the first nine and `This tile shows nine. 3 more are chosen.`
-//!
-//! **Settings.** One checkbox for each quick action in play, in the trackers' order, then each
-//! chosen one that does not name one action now. New choices go last. A separate list shows
-//! the key order and controls to swap adjacent keys. With nine ticked, every other box is blocked
-//! (`A tile holds nine quick actions.`). The file's entries past the ninth are not boxes: the
-//! form says how many, and Save writes them back after the nine, as they are.
-//!
-//! **Cost.** The chosen actions are worked out once for each change of
-//! the trackers or of the DM screen file (`Kept`); a frame with no change reads them.
-use super::super::tile::{Body, Room, View};
-use crate::design::memo::{Memo, Revision};
+//! The tracker actions that the DM chose, as buttons with a digit key each.
+use super::super::settings::{self, Value};
+use super::super::tile::{self, Body, Room, View};
 use crate::gui::pages::trackers::{self, measure};
-use crate::gui::theme::{Density, S, Type, XS, colors};
-use crate::gui::{SplatRoot, kit};
-use crate::screen::{Nine, QUICK_FULL, QuickActions, TabKey};
+use crate::gui::theme::{DIALOG_INSET, Density, L, S, Type, XS, XXL, colors};
+use crate::gui::{SplatRoot, icons, kit};
+use crate::screen::{QUICK_FULL, QUICK_MOST, TabKey};
 use crate::trackers::ActionRef;
 use crate::trackers::view::{Asked, QuickAction};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
-use std::sync::Arc;
 
-/// The words of a quick-action tile with no action chosen.
-pub(crate) const NONE_CHOSEN: &str = "No quick actions chosen";
+const NONE_CHOSEN: &str = "No quick actions chosen";
 
-crate::view_state! {
-    /// What the quick-action tile keeps from frame to frame: its chosen actions as they resolve,
-    /// by the trackers' revision and the DM screen file's.
-    #[derive(Default)]
-    pub(crate) struct Kept {
-        chosen: Memo<(Revision, Revision), Arc<Chosen>>,
+fn more_line(chosen: usize) -> Option<String> {
+    let more = chosen.checked_sub(QUICK_MOST + 1)? + 1;
+    let verb = if more == 1 { "is" } else { "are" };
+    Some(format!("This tile shows nine. {more} more {verb} chosen."))
+}
+
+fn resolve<'a>(root: &'a SplatRoot, chosen: &ActionRef) -> Option<&'a QuickAction> {
+    let mut actions = root.app.trackers.quick_actions.iter();
+    actions.find(|action| action.reference == *chosen)
+}
+
+pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
+    if chosen.is_empty() {
+        let choose = settings::quick_button(&room.key, room.cx).into_any_element();
+        return View::empty(NONE_CHOSEN, (!room.arranging).then_some(choose));
     }
-}
-
-/// The chosen actions as they resolve, by revision.
-impl super::super::ViewState for Memo<(Revision, Revision), Arc<Chosen>> {}
-
-/// The tile's chosen actions as they resolve now, in its order.
-pub(crate) struct Chosen {
-    slots: Vec<Slot>,
-}
-
-/// A chosen action and the current definition, if it still matches.
-struct Slot {
-    reference: ActionRef,
-    resolved: Option<QuickAction>,
-    words: String,
-}
-
-/// A quick-action tile's settings in progress: the chosen actions, in the order the DM ticked
-/// them (at most nine), and the file's entries past the ninth, which the save writes back as
-/// they are.
-pub(crate) struct Draft {
-    pub(in crate::gui::pages::screen) chosen: Nine,
-    beyond: Vec<ActionRef>,
-}
-
-impl Draft {
-    pub(in crate::gui::pages::screen) fn of(quick: &QuickActions) -> Self {
-        Self {
-            chosen: quick.held().clone(),
-            beyond: quick.beyond().to_vec(),
-        }
+    if let Some(fault) = super::trackers_fault(room.root) {
+        return fault;
     }
-
-    pub(in crate::gui::pages::screen) fn settings(&self) -> crate::screen::QuickActions {
-        QuickActions::new(self.chosen.clone(), self.beyond.clone())
-    }
-
-    /// Tick or untick `action`: a ticked one goes last. A tenth is not taken (its box is
-    /// blocked).
-    fn toggle(&mut self, action: &ActionRef) {
-        if !self.chosen.remove(action) {
-            let _ = self.chosen.push(action.clone());
-        }
-    }
-}
-
-/// The line of the file's entries past the ninth: `This tile shows nine. 3 more are chosen.`
-fn more_line(more: usize) -> Option<String> {
-    (more > 0).then(|| {
-        let verb = if more == 1 { "is" } else { "are" };
-        format!("This tile shows nine. {more} more {verb} chosen.")
-    })
-}
-
-/// The chosen actions as they resolve, from the tile's kept work while the trackers and the file
-/// did not change.
-fn chosen(
-    root: &mut SplatRoot,
-    quick: &QuickActions,
-    key: &TabKey,
-    cx: &mut Context<SplatRoot>,
-) -> Arc<Chosen> {
-    let revisions = (root.app.trackers.revision(), root.app.screen.revision());
-    let trackers = &root.app.trackers;
-    root.pages
-        .screen
-        .tab(key, cx)
-        .kind
-        .quick
-        .chosen
-        .get_or(revisions, || Arc::new(work_out(trackers, quick)))
-        .clone()
-}
-
-/// Resolve each chosen reference once.
-fn work_out(trackers: &crate::trackers::Trackers, quick: &QuickActions) -> Chosen {
-    #[cfg(test)]
-    QUICK_WORK.with(|work| work.set(work.get() + 1));
-    let actions = &trackers.quick_actions;
-    // At most nine: the tile builds a button for each held action only.
-    let slots: Vec<Slot> = quick
-        .held()
-        .as_slice()
-        .iter()
-        .map(|reference| {
-            let action = QuickActions::resolve(reference, actions);
-            let asks = action.is_some_and(|action| action.asks);
-            let mut words = reference.button_words(asks);
-            if let Some(action) = action
-                && quick.held().as_slice().iter().any(|other| {
-                    other.tracker != reference.tracker && other.label == reference.label
-                })
-            {
-                words = format!("{} · {}", action.tracker, words);
-            }
-            Slot {
-                reference: reference.clone(),
-                resolved: action.cloned(),
-                words,
-            }
-        })
-        .collect();
-    Chosen { slots }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread resolved a quick-action tile's actions: a frame with no change
-    /// resolves none.
-    pub(crate) static QUICK_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Show a missing action in its slot without a button.
-fn not_a_button(words: String) -> AnyElement {
-    div()
-        .min_h(Density::Read.control())
-        .flex()
-        .items_center()
-        .child(kit::text(Type::Body, colors().muted, words))
-        .into_any_element()
-}
-
-/// The tile.
-pub(super) fn view(
-    root: &mut SplatRoot,
-    quick: &QuickActions,
-    room: &Room,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    if quick.is_empty() {
-        return View::body(Body::Empty {
-            words: NONE_CHOSEN.into(),
-            action: (!room.arranging).then(|| {
-                super::super::settings::quick_button(root, &room.key, cx).into_any_element()
-            }),
-        });
-    }
-    if let Some(fault) = root.app.trackers.fault() {
-        return View::body(Body::Missing {
-            words: fault.into(),
-            next: Some(super::TRACKERS_REPAIR.into()),
-        });
-    }
-    let chosen = chosen(root, quick, &room.key, cx);
-    if room.arranging {
-        let labels = chosen
-            .slots
-            .iter()
-            .map(|slot| kit::text::one_line(Type::Body, colors().text, slot.words.clone()));
-        return View::body(Body::Content(
-            kit::wrapping_row()
-                .gap(S)
-                .w_full()
-                .children(labels)
-                .into_any_element(),
-        ));
-    }
+    let shown = &chosen[..chosen.len().min(QUICK_MOST)];
     let from = super::asked_in(&room.key);
-    let tile_focus = root.pages.screen.tab(&room.key, cx).focus.clone();
-    // The digits press while the tile holds the keyboard: then each button shows its own.
-    let digits = tile_focus.contains_focused(window, cx);
-    let name = room.key.element_name();
-    let focus = root.app.trackers.take_focus_asking(&from);
+    let focus = !room.arranging && room.root.app.trackers.take_focus_asking(&from);
+    let holds = room
+        .state()
+        .focus
+        .clone()
+        .contains_focused(room.window, room.cx);
+    let (root, window) = (&*room.root, &*room.window);
+    let slots = shown.iter().map(|chosen| (chosen, resolve(root, chosen)));
+    let words = |chosen: &ActionRef, action: Option<&QuickAction>| {
+        let words = chosen.button_words(action.is_some_and(|action| action.asks));
+        let twin =
+            |other: &ActionRef| other.tracker != chosen.tracker && other.label == chosen.label;
+        match action.filter(|_| shown.iter().any(twin)) {
+            Some(action) => format!("{} · {words}", action.tracker),
+            None => words,
+        }
+    };
+    if room.arranging {
+        let labels = slots.map(|(chosen, action)| {
+            kit::text::one_line(Type::Body, colors().text, words(chosen, action))
+        });
+        let labels = kit::wrapping_row().gap(S).w_full().children(labels);
+        return View::body(Body::Content(labels.into_any_element()));
+    }
     let asking = root.app.trackers.asking(&from);
-    let mut buttons: Vec<AnyElement> = Vec::with_capacity(chosen.slots.len());
-    // The chosen actions that name no one action: wrong references, under the title line's
-    // warning mark (`View::warning`) and in their place, unpressable.
-    let mut wrong: Vec<String> = Vec::new();
-    for (n, slot) in chosen.slots.iter().enumerate() {
-        let words = slot.words.clone();
-        let id = ElementId::Name(format!("screen-quick-{name}-{n}").into());
-        // The amount field of this slot's reference stays in its place, also when the
-        // reference named no action at its Enter: its number stays in view with the reason in
-        // the footer.
-        if let Some(field) = asking
-            .filter(|ask| matches!(&ask.asked, Asked::Amount(asked) if *asked == slot.reference))
-        {
-            let (typed, invalid) = (field.typed.to_owned(), field.invalid);
-            let (typed_in, entered, escaped, blurred) =
-                (from.clone(), from.clone(), from.clone(), from.clone());
-            let field = kit::TextField::new(id, typed)
+    let paused = root.app.trackers.asking.is_some();
+    let mut wrong = Vec::new();
+    let mut buttons: Vec<AnyElement> = Vec::new();
+    for (n, (chosen, action)) in slots.enumerate() {
+        let words = words(chosen, action);
+        let id = room.id(&id_part(chosen));
+        let asked = asking.as_ref();
+        let asked = asked.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
+        if let Some(ask) = asked {
+            let end = |keep: bool| {
+                let from = from.clone();
+                tile::on_act(&room.key, room.cx, move |root, _, _| {
+                    root.app.trackers.end_asking(&from, keep)
+                })
+            };
+            let (typed, blurred) = (from.clone(), from.clone());
+            let field = kit::TextField::new(id, ask.typed.to_owned())
                 .focus(focus)
-                .on_change(super::super::tile::on(
-                    root,
-                    &room.key,
-                    cx,
-                    move |root, words: &str, _, cx| {
-                        root.app.trackers.set_typed(&typed_in, words);
-                        cx.notify();
-                    },
-                ))
-                .on_enter(super::super::tile::on_act(
-                    root,
-                    &room.key,
-                    cx,
-                    move |root, _, cx| {
-                        root.app.trackers.end_asking(&entered, true);
-                        cx.notify();
-                    },
-                ))
-                .on_escape(super::super::tile::on_act(
-                    root,
-                    &room.key,
-                    cx,
-                    move |root, _, cx| {
-                        root.app.trackers.end_asking(&escaped, false);
-                        cx.notify();
-                    },
-                ))
-                .on_blur(super::super::tile::on_act(
-                    root,
-                    &room.key,
-                    cx,
-                    move |root, _, cx| {
-                        root.app.trackers.blur_asking(&blurred);
-                        cx.notify();
-                    },
-                ));
+                .on_change(room.on(move |root, words: &str, _, _| {
+                    root.app.trackers.set_typed(&typed, words);
+                }))
+                .on_enter(end(true))
+                .on_escape(end(false))
+                .on_blur(tile::on_act(&room.key, room.cx, move |root, _, _| {
+                    root.app.trackers.blur_asking(&blurred);
+                }));
             let width = measure::amount_slot(window, &words).min(room.content_width());
-            buttons.push(trackers::amount_in_place(
-                window,
-                words.strip_suffix('…').unwrap_or(&words),
-                field,
-                width,
-                invalid,
-                focus,
-            ));
+            let label = words.strip_suffix('…').unwrap_or(&words);
+            let field = trackers::amount_in_place(window, label, field, width, ask.invalid, focus);
+            buttons.push(field);
             continue;
         }
-        let Some(action) = &slot.resolved else {
+        let Some(action) = action else {
             wrong.push(format!("“{words}” is not in play."));
-            buttons.push(not_a_button(format!("{words} (not in play)")));
+            let words = format!("{words} (not in play)");
+            let words = kit::text(Type::Body, colors().muted, words);
+            let line = kit::h_flex().min_h(Density::Read.control()).child(words);
+            buttons.push(line.into_any_element());
             continue;
         };
         let reserved = action.asks.then(|| measure::amount_slot(window, &words));
-        let digit = (n < 9).then(|| (n + 1).to_string());
-        let mut hint = match &digit {
-            Some(digit) => format!("{words} ({digit})"),
-            _ => words.clone(),
-        };
+        let mut hint = format!("{words} ({})", n + 1);
         if let Some(effect) = &action.effects {
             hint = format!("{hint} · {effect}");
         }
-        let (pressed, by) = (slot.reference.clone(), from.clone());
         let button = kit::Button::secondary(id, words)
-            .key_before(digit, digits)
+            .key_before(Some((n + 1).to_string()), holds && !paused)
             .density(Density::Read);
-        let button = if room.content_width() < button.width(window) {
-            button.compact()
-        } else {
-            button
+        let button = match room.content_width() < button.width(window) {
+            true => button.compact(),
+            false => button,
         };
-        let button = button.hint(hint).on_click(super::super::tile::on(
-            root,
-            &room.key,
-            cx,
-            move |root, _, _, cx| {
-                root.app.trackers.press_quick(&pressed, &by);
-                cx.notify();
-            },
-        ));
+        let (pressed, by) = (chosen.clone(), from.clone());
+        let press = room.on(move |root, _, _, _| root.app.trackers.press_quick(&pressed, &by));
+        let button = button.hint(hint).on_click(press);
         buttons.push(trackers::quick_button(button, reserved));
     }
-    let more = more_line(quick.beyond().len()).map(|words| {
-        kit::wrapping_row()
-            .gap(S)
-            .child(kit::secondary_text(words))
-            .child(super::super::settings::quick_button(root, &room.key, cx))
+    let more = more_line(chosen.len()).map(|words| {
+        let row = kit::wrapping_row().gap(S).child(kit::secondary_text(words));
+        row.child(settings::quick_button(&room.key, room.cx))
     });
+    let buttons = kit::wrapping_row()
+        .items_start()
+        .gap(S)
+        .w_full()
+        .children(buttons);
+    let paused = paused.then(|| kit::secondary_text("Number keys paused"));
+    let column = kit::v_flex().gap(S).w_full().child(buttons);
+    let column = column.children(paused).children(more);
     let warning = match wrong.len() {
-        0 => None,
-        1 => wrong.pop(),
-        n => Some(format!(
-            "{} cannot be pressed.",
-            crate::design::count(n, "chosen action", "chosen actions")
-        )),
+        0 | 1 => wrong.pop(),
+        n => {
+            let count = crate::design::count(n, "chosen action", "chosen actions");
+            Some(format!("{count} cannot be pressed."))
+        }
     };
-    let view = View::body(Body::Content(
-        kit::v_flex()
-            .gap(S)
-            .w_full()
-            .child(
-                kit::wrapping_row()
-                    .items_start()
-                    .gap(S)
-                    .w_full()
-                    .children(buttons),
-            )
-            .children(more)
-            .into_any_element(),
-    ));
-    match warning {
-        Some(words) => view.warning(words),
-        None => view,
+    View {
+        warning,
+        ..View::body(Body::Content(column.into_any_element()))
     }
 }
 
-/// A digit 1 to 9 presses chosen action N while the tile has the keyboard. One that is no button
-/// now does nothing.
-pub(super) fn key(
-    root: &mut SplatRoot,
-    held: &TabKey,
-    quick: &QuickActions,
-    key: &str,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    let Some(n) = key.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else {
+pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key: &str) -> bool {
+    let Some(n) = key.parse().ok().filter(|n| (1..=QUICK_MOST).contains(n)) else {
         return false;
     };
-    let chosen = chosen(root, quick, held, cx);
-    if let Some(slot) = chosen
-        .slots
+    let chosen = chosen
         .get(n - 1)
-        .filter(|slot| slot.resolved.is_some())
-    {
-        let from = super::asked_in(held);
-        root.app.trackers.press_quick(&slot.reference, &from);
+        .filter(|chosen| resolve(root, chosen).is_some());
+    if let Some(chosen) = chosen.filter(|_| root.app.trackers.asking.is_none()) {
+        root.app
+            .trackers
+            .press_quick(chosen, &super::asked_in(held));
     }
     true
 }
 
-/// The settings form: one checkbox for each quick action, in the trackers' order, then each
-/// chosen action that names no one action now. Keep the key order beside the list.
-pub(super) fn form(
+fn id_part(action: &ActionRef) -> String {
+    let line = action.line.as_deref().unwrap_or_default();
+    format!("quick-{}-{line}-{}", action.tracker, action.label)
+}
+
+fn change(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut Vec<ActionRef>) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    settings::on_draft(cx, move |value, _: &gpui::ClickEvent| {
+        if let Value::Quick(chosen) = value {
+            act(chosen);
+        }
+    })
+}
+
+pub(crate) fn form(
     root: &SplatRoot,
-    draft: &Draft,
+    (chosen, rest): (&[ActionRef], usize),
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    let actions = &root.app.trackers.quick_actions;
-    let mut boxes: Vec<(ActionRef, String, Option<String>)> = actions
+    // The `rest` of a long list in the file stays after the actions with a key.
+    let shown = chosen.len().saturating_sub(rest).min(QUICK_MOST);
+    let boxes = root.app.trackers.quick_actions.iter().map(|action| {
+        let words = action.reference.button_words(action.asks);
+        let words = format!("{words} · {}", action.tracker);
+        (action.reference.clone(), words, action.effects.clone())
+    });
+    let gone = chosen
         .iter()
-        .map(|action| {
-            (
-                action.reference.clone(),
-                format!(
-                    "{} · {}",
-                    action.reference.button_words(action.asks),
-                    action.tracker
-                ),
-                action.effects.clone(),
-            )
-        })
-        .collect();
-    for chosen in draft.chosen.as_slice() {
-        if QuickActions::resolve(chosen, actions).is_none() {
-            boxes.push((
-                chosen.clone(),
-                format!("{} (not in play)", chosen.words()),
-                None,
-            ));
-        }
-    }
-    let mut column = kit::v_flex().gap(XS).child(kit::help(
-        "Choose up to nine actions. Move an action up or down to change its key.",
-    ));
-    // The file's entries past the ninth: kept in the file as they are, after the ticked ones.
-    if let Some(more) = more_line(draft.beyond.len()) {
-        column = column.child(kit::help(format!(
-            "{more} They stay in the file as they are, after these."
-        )));
-    }
-    if boxes.is_empty() {
-        column = column.child(kit::text(
-            Type::Body,
-            c.muted,
-            "No quick actions are in play.",
-        ));
-    }
-    let mut choices = kit::v_flex()
-        .gap(XS)
-        .child(kit::group_heading("Actions", 0, false));
-    let mut keys = kit::v_flex()
-        .gap(XS)
-        .child(kit::group_heading("Key order", 0, false));
-    for (slot, (reference, words, effect)) in boxes.iter().enumerate() {
-        let chosen = draft.chosen.as_slice().contains(reference);
-        let toggled = reference.clone();
-        let checkbox = kit::Checkbox::new(
-            ElementId::Name(format!("screen-settings-quick-{slot}").into()),
-            words.clone(),
-            chosen,
+        .filter(|chosen| resolve(root, chosen).is_none());
+    let gone = gone.map(|gone| {
+        (
+            gone.clone(),
+            format!("{} (not in play)", gone.words()),
+            None,
         )
-        .blocked((!chosen && draft.chosen.is_full()).then_some(QUICK_FULL))
-        .on_click(super::super::settings::on_draft(
-            root,
-            cx,
-            move |draft, _| {
-                if let super::super::settings::DraftMut::QuickActions(draft) = draft {
-                    draft.toggle(&toggled);
-                }
-            },
-        ));
+    });
+    let boxes: Vec<(ActionRef, String, Option<String>)> = boxes.chain(gone).collect();
+    let list = || kit::v_flex().gap(XS);
+    let mut choices = list().child(kit::group_heading("Actions", 0, false));
+    let mut keys = list().child(kit::group_heading("Key order", 0, false));
+    for (action, words, effect) in &boxes {
+        let at = chosen.iter().position(|chosen| chosen == action);
+        let toggled = action.clone();
+        let toggle = change(cx, move |chosen| {
+            match chosen.iter().position(|chosen| *chosen == toggled) {
+                Some(at) => drop(chosen.remove(at)),
+                None => chosen.insert(chosen.len().saturating_sub(rest), toggled.clone()),
+            }
+        });
+        let full = at.is_none() && shown >= QUICK_MOST;
+        let id = ElementId::Name(format!("screen-settings-{}", id_part(action)).into());
+        let choice = kit::Checkbox::new(id, words.clone(), at.is_some())
+            .blocked(full.then_some(QUICK_FULL))
+            .on_click(toggle);
         choices = choices
-            .child(checkbox)
+            .child(choice)
             .children(effect.clone().map(kit::secondary_text));
     }
-    for (at, reference) in draft.chosen.as_slice().iter().enumerate() {
-        let Some((slot, (_, words, _))) = boxes
-            .iter()
-            .enumerate()
-            .find(|(_, (item, _, _))| item == reference)
-        else {
+    for (at, action) in chosen.iter().take(shown).enumerate() {
+        let Some((_, words, _)) = boxes.iter().find(|(other, ..)| other == action) else {
             continue;
         };
-        let controls = {
-            let swap = |earlier: bool| {
-                let (direction, icon, edge) = if earlier {
-                    ("up", crate::gui::icons::MOVE_UP, at == 0)
-                } else {
-                    (
-                        "down",
-                        crate::gui::icons::MOVE_DOWN,
-                        at + 1 == draft.chosen.as_slice().len(),
-                    )
-                };
-                let action = reference.clone();
-                kit::IconButton::new(
-                    ElementId::Name(format!("screen-settings-quick-{slot}-{direction}").into()),
-                    icon,
-                    format!("Move key {} {direction}", at + 1),
-                )
-                .blocked(edge.then_some(if earlier {
-                    "Already first."
-                } else {
-                    "Already last."
+        let last = at + 1 == shown;
+        let moves = [
+            ("up", icons::MOVE_UP, at.checked_sub(1), "Already first."),
+            (
+                "down",
+                icons::MOVE_DOWN,
+                (!last).then_some(at + 1),
+                "Already last.",
+            ),
+        ];
+        let moves = moves.map(|(direction, icon, to, end)| {
+            let id = format!("screen-settings-{}-{direction}", id_part(action));
+            let name = format!("Move key {} {direction}", at + 1);
+            kit::IconButton::new(ElementId::Name(id.into()), icon, name)
+                .blocked(to.is_none().then_some(end))
+                .on_click(change(cx, move |chosen| {
+                    if let Some(to) = to.filter(|to| at.max(*to) < chosen.len()) {
+                        chosen.swap(at, to);
+                    }
                 }))
-                .on_click(super::super::settings::on_draft(
-                    root,
-                    cx,
-                    move |draft, _| {
-                        if let super::super::settings::DraftMut::QuickActions(draft) = draft {
-                            draft.chosen.move_action(&action, earlier);
-                        }
-                    },
-                ))
-            };
-            kit::h_flex()
-                .flex_none()
-                .gap(XS)
-                .child(swap(true))
-                .child(swap(false))
-        };
-        keys = keys.child(
-            kit::h_flex()
-                .gap(S)
-                .child(kit::secondary_text(format!("Key {}", at + 1)))
-                .child(kit::body_text(words.clone()).flex_1().min_w_0())
-                .child(controls),
-        );
+        });
+        let row = kit::h_flex()
+            .gap(S)
+            .child(kit::secondary_text(format!("Key {}", at + 1)))
+            .child(kit::body_text(words.clone()).flex_1().min_w_0())
+            .child(kit::h_flex().flex_none().gap(XS).children(moves));
+        keys = keys.child(row);
     }
-    // Bound each list separately, leaving the instructions and dialog actions in place.
-    use crate::gui::theme::{DIALOG_INSET, L, XXL};
+    let help = "Choose up to nine actions. Move an action up or down to change its key.";
+    let more = more_line(chosen.len());
+    let more = more.map(|more| {
+        kit::help(format!(
+            "{more} They stay in the file as they are, after these."
+        ))
+    });
+    let none = boxes
+        .is_empty()
+        .then(|| kit::text(Type::Body, colors().muted, "No quick actions are in play."));
     let height = window.viewport_size().height - DIALOG_INSET * 2. - XXL * 5.;
     let list = |id: &'static str, rows| {
-        kit::v_flex()
-            .min_w_0()
-            .flex_1()
-            .max_h(height)
-            .child(kit::scroll_column(id, rows).fit())
+        let rows = kit::scroll_column(id, rows).fit();
+        kit::v_flex().min_w_0().flex_1().max_h(height).child(rows)
     };
+    let lists = [list("quick-choices", choices), list("quick-order", keys)];
+    let lists = kit::flex_row()
+        .w_full()
+        .items_start()
+        .gap(L)
+        .children(lists);
+    let column = kit::v_flex().gap(XS).child(kit::help(help)).children(more);
     column
-        .child(
-            kit::flex_row()
-                .w_full()
-                .items_start()
-                .gap(L)
-                .child(list("quick-choices", choices))
-                .child(list("quick-order", keys)),
-        )
+        .children(none)
+        .child(div().child(lists))
         .into_any_element()
 }

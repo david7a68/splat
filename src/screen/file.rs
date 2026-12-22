@@ -1,34 +1,20 @@
-//! `DM screen.json`: its serde types, layout validation, the whole file as Splat writes it, and
-//! the built-in DM screen a campaign has before its file is first written.
-//!
-//! ```json
-//! {
-//!   "version": 2,
-//!   "grids": [
-//!     {
-//!       "id": "table",
-//!       "name": "Table",
-//!       "tiles": [
-//!         {"id":"party","col":0,"row":0,"cols":4,"rows":3,"tabs":[{"id":"view","kind":"party"}]}
-//!       ]
-//!     }
-//!   ]
-//! }
-//! ```
-//!
-//! Tiles hold geometry and ordered tabs. A tab holds its kind and settings. Unknown fields
-//! survive a checked write, including the content of a tab this Splat cannot show.
-use super::grid::Refused;
-use super::{Change, Grid, GridId, Kind, Place, Screen, Tabs, Tile, TileId, Unreadable};
+//! `DM screen.json`: how Splat reads it and writes it, and the screen of a campaign without one.
+use super::store::Unreadable;
+use super::{Clash, Grid, Kind, Place, Section, Span, Tab, Tile};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
-use serde_json::{Map, Value};
+use serde_json::value::{RawValue, to_raw_value};
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
-/// The version of the file this Splat reads and writes.
-pub const VERSION: u32 = 2;
+const VERSION: u32 = 2;
 
-/// The file, read for its faults: a field of the wrong type stops the read with its line.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    pub grids: Vec<Arc<Grid>>,
+    pub(super) extra: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
 struct File {
     version: u32,
     grids: Vec<FileGrid>,
@@ -36,7 +22,7 @@ struct File {
     extra: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct FileGrid {
     id: String,
     name: String,
@@ -46,7 +32,7 @@ struct FileGrid {
     extra: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct FileTile {
     id: String,
     col: u16,
@@ -58,142 +44,146 @@ struct FileTile {
     extra: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct FileTab {
     id: String,
     #[serde(flatten)]
     fields: Map<String, Value>,
 }
 
-// The two stacks and the Lookup column share the height that the window fits.
 const TOP_ROWS: u32 = 3;
 const BOTTOM_ROWS: u32 = 4;
 pub const STARTER_ROWS: u32 = TOP_ROWS + BOTTOM_ROWS;
 
 impl Grid {
-    /// Match the built-in cells regardless of names, tab changes or file order.
-    /// The screen rejects overlaps, so each place can occur only once.
     pub(crate) fn has_starter_layout(&self) -> bool {
-        static PLACES: std::sync::LazyLock<Vec<Place>> = std::sync::LazyLock::new(|| {
-            built_in().grids()[0]
-                .tiles()
-                .iter()
-                .map(|tile| tile.place)
-                .collect()
-        });
-        self.tiles().len() == PLACES.len()
-            && self.tiles().iter().all(|tile| PLACES.contains(&tile.place))
+        let starter = built_in();
+        let starter = &starter.grids[0].tiles;
+        self.tiles.len() == starter.len()
+            && (self.tiles.iter()).all(|tile| starter.iter().any(|one| one.place == tile.place))
     }
 }
 
-/// The DM screen of a campaign that has no `DM screen.json`. Keep the IDs stable
-/// across changes to the labels. The DM's first arrange act writes the layout.
 pub fn built_in() -> Screen {
-    let mut grid = Grid::new(GridId("table".to_owned()), "Table");
-    let section = Kind::Section(super::Section::this_session(crate::sessions::WHAT_HAPPENED));
+    let log = Kind::Section(Section::this_session(crate::sessions::WHAT_HAPPENED));
+    let mut grid = Grid::new("table", "Table");
     let cols = super::COLUMNS / 3;
+    let view = |kind| vec![Tab::new("view", kind)];
     for (id, col, row, rows, tabs) in [
-        ("party", 0, 0, TOP_ROWS, Tabs::single(Kind::Party)),
-        (
-            "current-scene",
-            cols,
-            0,
-            TOP_ROWS,
-            Tabs::single(Kind::CurrentScene),
-        ),
+        ("party", 0, 0, TOP_ROWS, view(Kind::Party)),
+        ("current-scene", cols, 0, TOP_ROWS, view(Kind::CurrentScene)),
         (
             "what-happened",
             cols,
             TOP_ROWS,
             BOTTOM_ROWS,
-            Tabs::from_fields([
-                ("view".to_owned(), section, Map::new()),
-                ("rolls".to_owned(), Kind::Rolls, Map::new()),
-            ])
-            .expect("distinct starter tabs"),
+            vec![Tab::new("view", log), Tab::new("rolls", Kind::Rolls)],
         ),
         (
             "fights-and-groups",
             0,
             TOP_ROWS,
             BOTTOM_ROWS,
-            Tabs::single(Kind::Encounters),
+            view(Kind::Encounters),
         ),
-        (
-            "lookup",
-            cols * 2,
-            0,
-            STARTER_ROWS,
-            Tabs::single(Kind::Lookup),
-        ),
+        ("lookup", cols * 2, 0, STARTER_ROWS, view(Kind::Lookup)),
     ] {
-        let place = Place::new(col, row, super::Span { cols, rows })
-            .expect("the starter tiles fit the grid");
-        let id = TileId(id.to_owned());
-        grid.apply(Change::Add(Tile::with_tabs(id, place, tabs, Map::new())))
-            .expect("the starter tiles have disjoint places");
+        let span = Span { cols, rows };
+        grid.tiles
+            .push(Tile::new(id, Place { col, row, span }, tabs));
     }
-    Screen::new(vec![grid])
+    Screen {
+        grids: vec![Arc::new(grid)],
+        extra: Map::new(),
+    }
 }
 
-/// Use the same place and grid checks as Arrange. No layout correction can
-/// enter a later write as a side effect of editing another tile.
+/// A layout with any fault is refused whole: Splat corrects nothing in passing.
 pub(super) fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
-    let file: File = serde_json::from_slice(bytes).map_err(|error| Unreadable::of(&error))?;
-    if file.version != VERSION {
-        return Err(Unreadable::version(file.version));
-    }
     let invalid = |reason| Unreadable { reason, line: None };
+    let file: File = serde_json::from_slice(bytes).map_err(|error| {
+        let words = error.to_string();
+        let words = words
+            .rsplit_once(" at line ")
+            .map_or(&*words, |(words, _)| words);
+        Unreadable {
+            reason: parser_sentence(words),
+            line: (error.line() > 0).then_some(error.line()),
+        }
+    })?;
+    if file.version != VERSION {
+        return Err(invalid(format!(
+            "It is version {}, and this Splat reads version {VERSION}.",
+            file.version
+        )));
+    }
     if file.grids.is_empty() {
         return Err(invalid("The DM screen needs at least one grid.".to_owned()));
     }
-    let mut grids: Vec<Grid> = Vec::with_capacity(file.grids.len());
-    for grid in file.grids {
-        if grid.id.trim().is_empty() {
-            return Err(invalid(format!("Grid “{}” needs an ID.", grid.name)));
+    let mut grids: Vec<Arc<Grid>> = Vec::new();
+    for from in file.grids {
+        if from.id.trim().is_empty() {
+            return Err(invalid(format!("Grid “{}” needs an ID.", from.name)));
         }
-        if grids.iter().any(|g| g.id.0 == grid.id) {
-            return Err(invalid(format!("Two grids have the ID “{}”.", grid.id)));
+        if grids.iter().any(|grid| grid.id == from.id) {
+            return Err(invalid(format!("Two grids have the ID “{}”.", from.id)));
         }
-        let grid_id = grid.id;
-        let mut laid = Grid::new(GridId(grid_id.clone()), grid.name);
-        laid.extra = grid.extra;
-        for tile in grid.tiles {
-            let id = tile.id;
-            if id.trim().is_empty() {
-                return Err(invalid(format!(
-                    "A tile in grid “{}” needs an ID.",
-                    laid.id.0
-                )));
-            }
-            let fault = |why: &str| invalid(format!("Tile “{id}” in grid “{grid_id}” {why}"));
-            let span = super::Span {
-                cols: tile.cols,
-                rows: tile.rows,
-            };
-            let place = Place::new(tile.col, tile.row, span)
-                .ok_or_else(|| fault("has an invalid position or size."))?;
-            let mut has_lookup = laid.has_lookup();
-            let tabs = Tabs::from_fields(tile.tabs.into_iter().map(|tab| {
-                let (kind, extra) = Kind::read(tab.fields, &mut has_lookup);
-                (tab.id, kind, extra)
-            }))
-            .map_err(|why| fault(&why))?;
-            let tile = Tile::with_tabs(TileId(id.clone()), place, tabs, tile.extra);
-            laid.apply(Change::Add(tile)).map_err(|why| {
-                fault(match why {
-                    Refused::Taken => "overlaps another tile.",
-                    Refused::UnderLeast => "is too small for its tabs.",
-                    Refused::SameId => "has the same ID as another tile.",
-                    _ => "cannot be added.",
-                })
-            })?;
+        let mut grid = Grid::new(from.id, from.name);
+        grid.extra = from.extra;
+        let mut has_lookup = false;
+        for tile in from.tiles {
+            read_tile(&mut grid, tile, &mut has_lookup).map_err(invalid)?;
         }
-        grids.push(laid);
+        grids.push(Arc::new(grid));
     }
-    let mut screen = Screen::new(grids);
-    screen.extra = file.extra;
-    Ok(screen)
+    Ok(Screen {
+        grids,
+        extra: file.extra,
+    })
+}
+
+fn read_tile(grid: &mut Grid, from: FileTile, has_lookup: &mut bool) -> Result<(), String> {
+    let id = from.id;
+    if id.trim().is_empty() {
+        return Err(format!("A tile in grid “{}” needs an ID.", grid.id));
+    }
+    let fault = format!("Tile “{id}” in grid “{}”", grid.id);
+    let span = Span {
+        cols: from.cols,
+        rows: from.rows,
+    };
+    let place = Place::new(from.col, from.row, span)
+        .ok_or_else(|| format!("{fault} has an invalid position or size."))?;
+    let mut tabs: Vec<Tab> = Vec::new();
+    for tab in from.tabs {
+        if tab.id.trim().is_empty() {
+            return Err(format!("{fault} has a tab without an ID."));
+        }
+        if tabs.iter().any(|other| other.id == tab.id) {
+            return Err(format!("{fault} has two tabs with the ID “{}”.", tab.id));
+        }
+        let (kind, extra) = Kind::read(tab.fields, has_lookup);
+        tabs.push(Tab {
+            id: tab.id,
+            kind,
+            extra,
+        });
+    }
+    grid.tiles.push(Tile {
+        id,
+        place,
+        tabs,
+        extra: from.extra,
+    });
+    match grid.clash(grid.tiles.len() - 1) {
+        None => Ok(()),
+        Some(clash) => Err(match clash {
+            Clash::Taken => format!("{fault} overlaps another tile."),
+            Clash::UnderLeast => format!("{fault} is too small for its tabs."),
+            Clash::SameId => format!("{fault} has the same ID as another tile."),
+            Clash::SecondLookup => format!("{fault} has a second Lookup."),
+        }),
+    }
 }
 
 #[derive(Serialize)]
@@ -213,52 +203,66 @@ struct OutGrid<'a> {
     extra: &'a Map<String, Value>,
 }
 
-/// The whole file's bytes for `screen`: two-space indents and one line for each tile, with
-/// every field this Splat does not know where it was.
-pub fn write(screen: &Screen) -> Vec<u8> {
-    let grids = screen
-        .grids()
-        .iter()
-        .map(|grid| OutGrid {
-            id: &grid.id.0,
-            name: &grid.name,
-            tiles: grid.tiles().iter().map(tile_text).collect(),
-            extra: &grid.extra,
-        })
-        .collect();
-    let mut bytes = serde_json::to_vec_pretty(&OutFile {
+pub(super) fn write(screen: &Screen) -> Vec<u8> {
+    let out = OutFile {
         version: VERSION,
-        grids,
+        grids: (screen.grids.iter())
+            .map(|grid| OutGrid {
+                id: &grid.id,
+                name: &grid.name,
+                tiles: grid.tiles.iter().map(tile_line).collect(),
+                extra: &grid.extra,
+            })
+            .collect(),
         extra: &screen.extra,
-    })
-    .expect("plain data serializes");
+    };
+    let mut bytes = serde_json::to_vec_pretty(&out).expect("plain data");
     bytes.push(b'\n');
     bytes
 }
 
-/// One tile's JSON text, including each tab and its settings.
-fn tile_text(tile: &Tile) -> Box<RawValue> {
-    serde_json::value::to_raw_value(&tile_fields(tile)).expect("plain data serializes")
+fn tile_line(tile: &Tile) -> Box<RawValue> {
+    let Place { col, row, span } = tile.place;
+    let tabs = tile.tabs.iter().map(|tab| {
+        let mut fields = tab.extra.clone();
+        fields.extend(tab.kind.fields());
+        fields.insert("id".to_owned(), tab.id.as_str().into());
+        Value::Object(fields)
+    });
+    let known = json!({
+        "id": tile.id, "col": col, "row": row, "cols": span.cols, "rows": span.rows,
+        "tabs": tabs.collect::<Vec<_>>(),
+    });
+    let mut fields = tile.extra.clone();
+    if let Value::Object(known) = known {
+        fields.extend(known);
+    }
+    to_raw_value(&fields).expect("plain data")
 }
 
-/// One tile's fields, as [`tile_text`] writes them.
-fn tile_fields(tile: &Tile) -> Map<String, Value> {
-    let place = tile.place;
-    let mut fields = tile.extra.clone();
-    fields.insert("id".to_owned(), Value::from(tile.id.0.clone()));
-    fields.insert("col".to_owned(), Value::from(place.col()));
-    fields.insert("row".to_owned(), Value::from(place.row()));
-    fields.insert("cols".to_owned(), Value::from(place.span().cols));
-    fields.insert("rows".to_owned(), Value::from(place.span().rows));
-    fields.insert(
-        "tabs".to_owned(),
-        Value::Array(
-            tile.tabs()
-                .as_slice()
-                .iter()
-                .map(|tab| Value::Object(tab.fields()))
-                .collect(),
-        ),
-    );
-    fields
+/// The parser's words as a sentence, with its code marks as quotes.
+fn parser_sentence(words: &str) -> String {
+    let mut open = false;
+    let words: String = words
+        .chars()
+        .map(|letter| match letter {
+            '`' => {
+                open = !open;
+                if open { '“' } else { '”' }
+            }
+            letter => letter,
+        })
+        .collect();
+    sentence(&words)
+}
+
+pub(super) fn sentence(words: &str) -> String {
+    let mut letters = words.trim().chars();
+    let first = letters.next().map(char::to_uppercase);
+    let sentence: String = first.into_iter().flatten().chain(letters).collect();
+    if sentence.ends_with(['.', '?', '!']) {
+        sentence
+    } else {
+        sentence + "."
+    }
 }

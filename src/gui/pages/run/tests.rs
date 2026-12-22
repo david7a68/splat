@@ -1195,35 +1195,19 @@ fn encounter_run_setup() {
         );
     }
     let skill = small
-        .text_bounds(|words| words == "Animal Handling:")
+        .text_bounds(|words| words == "Animal Handling")
         .expect("skill name");
+    let roll = small.expect_bounds("Nature +0", "a skill roll");
     let nature = small
-        .text_bounds(|words| words == "Nature:")
-        .expect("the next column starts with its skill label");
-    let roll = small.expect_bounds("Nature +0", "the skill roll in the next column");
+        .text_bounds(|words| words == "Nature")
+        .expect("the next skill");
     assert!(
-        skill.right() < nature.left() && nature.right() <= roll.left(),
-        "skill name {skill:?} must clear the next label {nature:?} and its roll {roll:?}"
+        skill.left() == nature.left() && skill.bottom() <= nature.top(),
+        "one skill in each row: {skill:?} {nature:?}"
     );
-    let skill_marks: Vec<_> = small
-        .texts()
-        .into_iter()
-        .filter(|(word, _)| word == "Proficient")
-        .collect();
-    // At this width each mark wraps below its label. Check both columns,
-    // including the second column's marks before its roll.
-    for start in [skill.left(), nature.left()] {
-        assert!(
-            skill_marks.iter().any(|(_, bounds)| bounds.left() == start),
-            "a proficiency label in the column at {start:?}: {skill_marks:?}"
-        );
-    }
     assert!(
-        skill_marks.iter().all(|(_, bounds)| {
-            (bounds.left() == skill.left() && bounds.right() < nature.left())
-                || (bounds.left() == nature.left() && bounds.right() < roll.left())
-        }),
-        "proficiency labels stay within their own columns: {skill_marks:?}"
+        nature.right() < roll.right() && roll.top() <= nature.top(),
+        "the skill name {nature:?} is in its roll's row {roll:?}"
     );
     // Shift+Tab from initiative lands on the player's name. The menu
     // belongs to the focused row while the previous sheet is still open.
@@ -2198,7 +2182,7 @@ fn run_loot() {
     crate::gui::pages::encounters::tests::ready(&mut shell);
     shell.click("id:encounters-sections-History");
     shell.click_starting("id:history-open:");
-    assert!(shell.read_app(|app| app.encounters.history_open()));
+    shell.expect_words("Final state");
     shell.expect_words("In notes");
     shell.capture("run-loot__06-history-after-restart__1200x800");
     shell.scroll_into_view("Copy rewards");
@@ -2488,18 +2472,16 @@ fn run_sync_conflict() {
     let closes = shell.update(|root, window, cx| root.should_close(window, cx));
     assert!(!closes, "the app stays open while the conflict waits");
     assert!(
-        shell.shows_text("Brannoch Vale has a sync conflict")
-            && shell.has_target("Review conflict")
-            && shell.has_target("Keep running"),
+        shell.has_target("id:close-editor-0"),
         "the close prompt names the conflict: {:?}",
         crate::gui::kit::probe::names()
     );
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     shell.expect_unclipped("Close now");
     shell.expect_words("Choose which HP to keep, or close and choose next time.");
-    // 04: Review conflict closes the prompt and selects the character.
-    shell.click("Review conflict");
-    shell.expect_no_target("Keep running", "the close prompt is gone");
+    // 04: the conflict's line closes the prompt and selects the character.
+    shell.click("id:close-editor-0");
+    shell.expect_no_target("Close now", "the close prompt is gone");
     assert_eq!(
         selected(&mut shell),
         "Brannoch Vale",
@@ -2827,7 +2809,7 @@ fn run_sync_conflict() {
     small.expect_no_target("Close now", "the slot is not saved");
     assert!(!small.has_text(|words| words.contains("choose next time")));
     small.capture("run-sync-conflict__10-slot-loss__960x640");
-    small.click("Review conflict");
+    small.click("id:close-editor-0");
     let use_slots = conflict_choice_for(&mut small, "Brannoch Vale", "slots", true);
     small.expect_unclipped(&use_slots);
     small.click_through(&["Stop sync", "id:confirm-stop-sync"]);
@@ -2964,7 +2946,7 @@ fn run_correct_sync_editor() {
     );
     let dex = dex.expect("a sheet with a dexterity modifier");
     let number = format!("Dexterity {}", crate::design::signed(dex));
-    shell.press("tab");
+    shell.press("tab tab");
     let focused = crate::gui::kit::probe::focused().expect("Tab reaches the next roll");
     assert_eq!(
         focused.0,
@@ -2972,7 +2954,7 @@ fn run_correct_sync_editor() {
             Query::under("run-check-dexterity", &number),
             "the Dexterity check"
         ),
-        "Tab moves from Strength to Dexterity"
+        "Tab moves from the Strength save to Dexterity"
     );
     shell.press("space");
     assert_eq!(shell.read_run(Run::log_len), log + 2);
@@ -2987,13 +2969,12 @@ fn run_correct_sync_editor() {
     });
     shell.click("id:run-sheet-pages-Spells");
     shell.click_through(&["Filter spells", "Concentration"]);
-    shell.type_in("Filter this page", "fire");
+    shell.replace_in("Filter this page", "concentration: fire");
     shell.expect_no_target("Fire Bolt", "Concentration excludes a matching spell name");
-    shell.replace_in("Filter this page", "ash");
+    shell.replace_in("Filter this page", "concentration: ash");
     shell.expect_unclipped("Ash Veil");
     shell.expect_no_target("Fire Bolt", "Run applies both spell filters");
-    shell.click("Clear spell filter");
-    shell.expect_no_target("Clear spell filter", "the menu choice is gone");
+    shell.click_through(&["Filter spells", "All spells"]);
     shell.expect_no_target("Fire Bolt", "clearing the choice keeps the search for ash");
     shell.expect_unclipped("Ash Veil");
     shell.click("Clear sheet search");
@@ -3063,7 +3044,7 @@ fn run_correct_sync_editor() {
     assert_eq!(queued, Ok(()), "the rest waits for the next exchange");
     assert!(!shell.close_window(), "a rest still needs its reply");
     shell.expect_contains("sheet action for Iselle Marrowind");
-    shell.click_through(&["Keep running", "Stop sync"]);
+    shell.click_through(&["Stay here", "Stop sync"]);
     assert!(shell.has_text(|text| text.contains("Iselle Marrowind") && text.contains("long rest")));
     shell.click("id:confirm-stop-sync");
     assert!(

@@ -110,11 +110,6 @@ impl Vocabulary {
             }
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn sorted(&self) -> std::collections::BTreeMap<&String, &usize> {
-        self.0.iter().collect()
-    }
 }
 
 use crate::world::Stamp;
@@ -226,17 +221,14 @@ impl File {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, reason = "outside changes of the file")]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "an outside move and return, without an app write"
-    )]
     fn dictionary_and_campaign_words() {
-        assert!(accepted("bridge", |_| false));
-        assert!(!accepted("brdge", |_| false));
+        assert!(accepted("bridge", |_| false) && !accepted("brdge", |_| false));
         assert!(suggestions("brdge").iter().any(|s| s == "bridge"));
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(FILE);
@@ -244,40 +236,23 @@ mod tests {
         assert_eq!(file.change(Some("Zyrrith")), None);
         assert!(accepted("Zyrrith’s", |s| file.contains(s)));
         let away = root.path().join("away");
-        std::fs::rename(&path, &away).unwrap();
-        assert!(
-            file.change(None)
-                .is_some_and(|words| words.starts_with("Splat cannot find Campaign words.txt."))
-                && file.added() == Some("Zyrrith"),
-            "A missing dictionary refuses Undo with its file name"
-        );
-        std::fs::rename(&away, &path).unwrap();
-        assert_eq!(file.change(None), None);
-        assert!(!path.exists());
+        fs::rename(&path, &away).unwrap();
+        let refused = file.change(None).unwrap();
+        assert!(refused.starts_with("Splat cannot find Campaign words.txt."));
+        assert_eq!(file.added(), Some("Zyrrith"), "its Undo waits");
+        fs::rename(&away, &path).unwrap();
+        assert!(file.change(None).is_none() && !path.exists());
         let old = "\u{feff}Thraxx\r\nBelvar";
-        assert!(matches!(
-            file_batch::write(&path, None, old.as_bytes()),
-            Ok(())
-        ));
-        assert!(file.follow(root.path()));
-        assert!(file.contains("thraxx"));
+        fs::write(&path, old).unwrap();
+        assert!(file.follow(root.path()) && file.contains("thraxx"));
         assert_eq!(file.change(Some("Zyrrith")), None);
         assert_eq!(file.change(None), None);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        // Words from a sync stay, and end the Undo.
         assert_eq!(file.change(Some("Zyrrith")), None);
-        assert!(matches!(
-            file_batch::write(
-                &path,
-                Some(std::fs::read(&path).unwrap().as_slice()),
-                b"Sync"
-            ),
-            Ok(())
-        ));
-        assert!(file.change(None).is_some());
-        assert!(file.change(Some("Elvar")).is_some());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Sync");
-        assert!(file.follow(root.path()));
-        assert_eq!(file.added(), None);
-        assert!(!file.contains("zyrrith"));
+        fs::write(&path, "Sync").unwrap();
+        assert!(file.change(None).is_some() && file.change(Some("Elvar")).is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "Sync");
+        assert!(file.follow(root.path()) && file.added().is_none() && !file.contains("zyrrith"));
     }
 }

@@ -254,8 +254,6 @@ pub(crate) fn with_plan<R>(
     let group_open = encounters.group_open_in_plan();
     let arrivals_open = encounters.run_takes_arrivals();
     let run_directory = encounters.run_directory(&campaign);
-    let group_discard: &crate::sessions::page::GroupDiscardLine<'_> =
-        &|frame| encounters.group_discard_line(frame);
     let party = app.party.order();
     let sources = app.lookup.index().map(|index| index.loot_sources());
     let plan = Plan {
@@ -270,7 +268,6 @@ pub(crate) fn with_plan<R>(
         groups,
         group_blocked,
         group_open,
-        group_discard,
         arrivals_open,
         arrivals_source: encounters.run().map(crate::encounter_run::Run::source),
         blocked,

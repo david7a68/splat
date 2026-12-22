@@ -1,60 +1,15 @@
-//! Splat's tokens as GPUI values: colours, the type ramp, spacing, radii, widths and fonts.
-//!
-//! The colours come from `src/design/tokens.rs` (`design::Color`, turned into GPUI colours by
-//! [`color`]). The theme uses [`Type`] and [`RunScale`] directly. The macros `token_sizes!` and
-//! `token_roles!` read each size and density by its own name. The design lint
-//! (`theme-copies-token`) finds a number copied here.
-//! `docs/design-system.md` explains every value. A test (`the_gpui_theme_is_the_design_tokens`)
-//! keeps the colours equal.
-//!
-//! Pages and kit parts take every colour, size and font from here, never a literal. Text styles
-//! come from [`Type`] through [`TypeExt::ty`]; spaces from [`XS`]..[`XXL`]; control heights from
-//! [`Density`].
+//! Splat's tokens (`design::tokens`, `docs/design-system.md`) as GPUI values. Pages and kit parts
+//! take every colour, size and font from here.
 use crate::design::tokens;
 use gpui::{App, FontStyle, FontWeight, Hsla, Pixels, Rgba, SharedString, Styled, TextAlign, px};
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
-/// A GPUI size per design token, under the token's own name: `px(tokens::NAME)` is written by
-/// the macro, so a size cannot read another token (`L` cannot hold `tokens::M`).
-macro_rules! token_sizes {
-    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
-        $($(#[$doc])* pub const $name: Pixels = px(tokens::$name);)*
-    };
-}
-
-/// A GPUI role enum that mirrors a token enum, role for role, with `ALL` and `token()`. Each role
-/// is named once and reads the token of its own name, so a role cannot map to another role's
-/// token (`Body` cannot read `tokens::Type::Small`), and a role the tokens lack does not build.
-macro_rules! token_roles {
-    (
-        $(#[$meta:meta])*
-        pub enum $name:ident: tokens::$token:ident { $($(#[$doc:meta])* $role:ident),* $(,)? }
-    ) => {
-        $(#[$meta])*
-        pub enum $name { $($(#[$doc])* $role,)* }
-
-        impl $name {
-            pub const ALL: [Self; [$(stringify!($role)),*].len()] = [$(Self::$role),*];
-
-            /// The design token of this role, the one of its own name: the owner of its sizes.
-            pub const fn token(self) -> tokens::$token {
-                match self { $(Self::$role => tokens::$token::$role,)* }
-            }
-        }
-    };
-}
-
-/// The design palette in GPUI colours, with the translucent layers used by the renderer.
 #[derive(Clone, Copy, Debug)]
 pub struct Colors {
     palette: crate::design::Colors<Hsla>,
-    /// The dim layer behind a dialog.
     pub backdrop: Hsla,
-    /// A raised layer's shadow.
     pub shadow: Hsla,
-    /// Selected text behind the caret.
     pub selection: Hsla,
-    /// A find's match behind its words, and the current match's, stronger (`kit::find`).
     pub found: Hsla,
     pub found_current: Hsla,
 }
@@ -67,152 +22,97 @@ impl std::ops::Deref for Colors {
     }
 }
 
-/// A design token's colour as a GPUI colour.
 pub fn color(token: crate::design::Color) -> Hsla {
-    Rgba {
-        r: f32::from(token.r()) / 255.0,
-        g: f32::from(token.g()) / 255.0,
-        b: f32::from(token.b()) / 255.0,
-        a: f32::from(token.a()) / 255.0,
-    }
-    .into()
+    let [r, g, b, a] =
+        [token.r(), token.g(), token.b(), token.a()].map(|part| f32::from(part) / 255.0);
+    Rgba { r, g, b, a }.into()
 }
 
-/// Black at `alpha` (a backdrop, a shadow).
-fn black(alpha: f32) -> Hsla {
-    Hsla {
-        a: alpha,
-        ..gpui::black()
-    }
-}
-
-/// The one dark theme: the design tokens' colours, and the layers' own.
-static DARK: LazyLock<Colors> = LazyLock::new(|| {
-    let palette = crate::design::colors().map(color);
-    Colors {
-        palette,
-        // Behind a dialog, and under a layer.
-        backdrop: black(120.0 / 255.0),
-        shadow: black(110.0 / 255.0),
-        selection: Hsla {
-            a: 0.28,
-            ..palette.accent
-        },
-        found: Hsla {
-            a: 0.22,
-            ..palette.result.warning
-        },
-        found_current: Hsla {
-            a: 0.5,
-            ..palette.result.warning
-        },
-    }
-});
-
-/// The active colours. Splat has one warm dark theme.
 pub fn colors() -> &'static Colors {
+    static DARK: LazyLock<Colors> = LazyLock::new(|| {
+        let palette = crate::design::colors().map(color);
+        Colors {
+            palette,
+            backdrop: gpui::black().alpha(120.0 / 255.0),
+            shadow: gpui::black().alpha(110.0 / 255.0),
+            selection: palette.accent.alpha(0.28),
+            found: palette.result.warning.alpha(0.22),
+            found_current: palette.result.warning.alpha(0.5),
+        }
+    });
     &DARK
 }
 
-// Spacing: a 4 px grid.
-token_sizes! {
-    XS,
-    S,
-    M,
-    L,
-    XL,
-    XXL,
-    /// An icon and its gap before a word: the body glyph, `XS`, and 2 px.
-    ICON_SLOT,
-    RADIUS_CONTROL,
-    RADIUS_LAYER,
-    HAIRLINE_WIDTH,
-    FOCUS_WIDTH,
+/// A size per design token, under the token's own name.
+macro_rules! token_sizes {
+    ($($name:ident),* $(,)?) => {
+        $(pub const $name: Pixels = px(tokens::$name);)*
+    };
 }
 
-/// The accent bar of a selected navigation item and of a message's tone.
+token_sizes! {
+    XS, S, M, L, XL, XXL, ICON_SLOT, RADIUS_CONTROL, RADIUS_LAYER, HAIRLINE_WIDTH, FOCUS_WIDTH,
+    MIN_TARGET, RAIL_WIDTH, RAIL_WIDE_WIDTH, RAIL_WIDE_FROM, RAIL_DRAG_MAX_WIDTH, PANEL_MIN_WIDTH,
+    PANEL_MAX_WIDTH, PANEL_DRAG_MAX_WIDTH, RUN_LIST_KEEPS, PANEL_LEAVES_PAGE, RAIL_LEAVES_WINDOW,
+    READER_MEASURE, FORM_WIDTH, LIST_MEASURE,
+}
+
 pub const MARK_WIDTH: Pixels = px(3.0);
-/// The underline of a chosen segment.
 pub const UNDERLINE_WIDTH: Pixels = px(2.0);
-/// A scroll bar's width.
 pub const SCROLL_BAR_WIDTH: Pixels = px(8.0);
-/// The gap between items in a column.
 pub const LINE_GAP: Pixels = px(6.0);
-/// The rail's own small gap between its items (`item_spacing.y = 2`).
 pub const RAIL_ITEM_GAP: Pixels = px(2.0);
-/// The width of a column's drag handle.
 pub const SPLITTER_WIDTH: Pixels = px(10.0);
-
-token_sizes! {
-    /// The minimum size of every target (WCAG 2.5.8).
-    MIN_TARGET,
-    RAIL_WIDTH,
-    RAIL_WIDE_WIDTH,
-    RAIL_WIDE_FROM,
-    RAIL_DRAG_MAX_WIDTH,
-    PANEL_MIN_WIDTH,
-    PANEL_MAX_WIDTH,
-    PANEL_DRAG_MAX_WIDTH,
-    RUN_LIST_KEEPS,
-    /// What a side panel leaves for the page beside it: the run's list and its margins.
-    PANEL_LEAVES_PAGE,
-    /// What the rail leaves for the page and a side panel.
-    RAIL_LEAVES_WINDOW,
-    READER_MEASURE,
-    FORM_WIDTH,
-    LIST_MEASURE,
-}
-
-/// A tooltip's widest line.
 pub const TOOLTIP_WIDTH: Pixels = px(320.0);
-/// A dialog's distance from the window's top and sides.
 pub const DIALOG_INSET: Pixels = XXL;
-
-/// The height of a one-line control at rest and with the keyboard: a button's default and every
-/// one-line text field, so a field and the button beside it share a top and a bottom.
 pub const CONTROL_HEIGHT: Pixels = Density::Scan.control();
 
-token_roles! {
-    /// How dense a control is, by what it is for (`docs/design-system.md`, Space, shape and density).
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum Density: tokens::Density {
-        /// The run's `Next turn` and damage entry.
-        Glance,
-        /// Run setup, Encounters, Party, Lookup results, the rail.
-        Scan,
-        /// Library, Settings, Campaign, the run's footer.
-        Read,
-    }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Density {
+    Glance,
+    Scan,
+    Read,
 }
 
 impl Density {
-    /// A control's height.
+    const fn token(self) -> tokens::Density {
+        match self {
+            Self::Glance => tokens::Density::Glance,
+            Self::Scan => tokens::Density::Scan,
+            Self::Read => tokens::Density::Read,
+        }
+    }
+
     pub const fn control(self) -> Pixels {
         px(self.token().control())
     }
 
-    /// A list row's height.
     pub const fn row(self) -> Pixels {
         px(self.token().row())
     }
 }
 
-/// The run's own type and row scale (`RunScale::fit`): the design tokens' own, in `f32`.
+pub use crate::design::Type;
 pub use tokens::{RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale};
 
-/// The fallback order of every family (docs/design-system.md, Type: Fallback): Source Serif 4
-/// for symbols such as `× – ½`, then Phosphor.
-static FALLBACKS: LazyLock<gpui::FontFallbacks> = LazyLock::new(|| {
-    gpui::FontFallbacks::from_fonts(vec![family::SERIF.to_owned(), family::ICONS.to_owned()])
-});
-
-/// The fallbacks every font has (`FALLBACKS`).
-pub fn fallbacks() -> gpui::FontFallbacks {
-    FALLBACKS.clone()
+pub mod family {
+    pub const UI: &str = "IBM Plex Sans";
+    pub const SERIF: &str = "Source Serif 4";
+    pub const SERIF_TITLE: &str = "Source Serif 4 Subhead";
+    pub const SERIF_SMALL: &str = "Source Serif 4 SmText";
+    pub const MONO: &str = "Hack";
+    pub const ICONS: &str = crate::gui::icons::FAMILY;
 }
 
-/// A font of `family` with the fallbacks: the one way Splat makes a `gpui::Font`, so text that
-/// is measured is shaped as the text that is drawn (the window's root sets the same fallbacks).
+/// The fallbacks every font has: Source Serif 4 for symbols such as `× – ½`, then Phosphor.
+pub fn fallbacks() -> gpui::FontFallbacks {
+    static ORDER: LazyLock<gpui::FontFallbacks> = LazyLock::new(|| {
+        gpui::FontFallbacks::from_fonts(vec![family::SERIF.to_owned(), family::ICONS.to_owned()])
+    });
+    ORDER.clone()
+}
+
+/// The one way Splat makes a font, so measured text is shaped as the drawn text.
 pub fn font(family: &'static str, weight: FontWeight, style: FontStyle) -> gpui::Font {
     gpui::Font {
         family: SharedString::new_static(family),
@@ -223,124 +123,83 @@ pub fn font(family: &'static str, weight: FontWeight, style: FontStyle) -> gpui:
     }
 }
 
-/// The font families Splat ships (`assets/fonts/`).
-pub mod family {
-    /// IBM Plex Sans: the working UI.
-    pub const UI: &str = "IBM Plex Sans";
-    /// Source Serif 4: what the books say.
-    pub const SERIF: &str = "Source Serif 4";
-    /// Source Serif 4 Subhead: titles, 18 to 28 px.
-    pub const SERIF_TITLE: &str = "Source Serif 4 Subhead";
-    /// Source Serif 4 SmText: stat blocks, 13 to 14 px.
-    pub const SERIF_SMALL: &str = "Source Serif 4 SmText";
-    /// Hack: source text and code (`splat_assets::MONO`).
-    pub const MONO: &str = "Hack";
-    /// Phosphor icons.
-    pub const ICONS: &str = crate::gui::icons::FAMILY;
-}
-
-pub use crate::design::Type;
-
 /// The design role as GPUI measures and fonts.
-pub trait TypeFace {
-    fn size_px(self) -> Pixels;
-    fn line_px(self) -> Pixels;
-    fn family_name(self) -> &'static str;
-    fn weight(self) -> FontWeight;
-    fn style(self) -> FontStyle;
-    fn font(self) -> gpui::Font;
-    fn capitals(self) -> bool;
-    fn icons() -> gpui::Font;
-}
+pub trait TypeFace: Sized {
+    fn role(self) -> Type;
 
-impl TypeFace for Type {
     fn size_px(self) -> Pixels {
-        px(self.size())
+        px(self.role().size())
     }
+
     fn line_px(self) -> Pixels {
-        px(self.line())
+        px(self.role().line())
     }
 
-    /// The family.
-    fn family_name(self) -> &'static str {
-        match self {
-            Self::Display | Self::Title | Self::Section => family::SERIF_TITLE,
-            Self::Heading
-            | Self::Name
-            | Self::Group
-            | Self::Label
-            | Self::Numeral
-            | Self::Body
-            | Self::Small
-            | Self::Strong
-            | Self::NumeralLarge
-            | Self::Round => family::UI,
-            Self::Prose | Self::ProseCompact | Self::ProseStrong | Self::ProseItalic => {
-                family::SERIF
+    fn face(self) -> (&'static str, FontWeight) {
+        let role = self.role();
+        match role.family() {
+            _ if role == Type::Mono => (family::MONO, FontWeight::NORMAL),
+            tokens::FAMILY_UI_MEDIUM => (family::UI, FontWeight::MEDIUM),
+            tokens::FAMILY_UI_BOLD => (family::UI, FontWeight::BOLD),
+            tokens::FAMILY_SERIF_TITLE => (family::SERIF_TITLE, FontWeight::SEMIBOLD),
+            tokens::FAMILY_SERIF_SEMIBOLD => (family::SERIF, FontWeight::SEMIBOLD),
+            tokens::FAMILY_SERIF_SMALL_STRONG => (family::SERIF_SMALL, FontWeight::SEMIBOLD),
+            tokens::FAMILY_SERIF_SMALL => (family::SERIF_SMALL, FontWeight::NORMAL),
+            tokens::FAMILY_SERIF | tokens::FAMILY_SERIF_ITALIC => {
+                (family::SERIF, FontWeight::NORMAL)
             }
-            Self::StatLabel | Self::Stat => family::SERIF_SMALL,
-            Self::Mono => family::MONO,
+            _ => (family::UI, FontWeight::NORMAL),
         }
     }
 
-    /// The weight within the family.
+    fn family_name(self) -> &'static str {
+        self.face().0
+    }
+
     fn weight(self) -> FontWeight {
-        match self.family() {
-            tokens::FAMILY_UI_MEDIUM => FontWeight::MEDIUM,
-            tokens::FAMILY_SERIF_TITLE
-            | tokens::FAMILY_SERIF_SEMIBOLD
-            | tokens::FAMILY_SERIF_SMALL_STRONG => FontWeight::SEMIBOLD,
-            tokens::FAMILY_UI_BOLD => FontWeight::BOLD,
-            _ => FontWeight::NORMAL,
-        }
+        self.face().1
     }
 
-    /// This role's font (`theme::font`).
-    fn font(self) -> gpui::Font {
-        self::font(self.family_name(), self.weight(), self.style())
-    }
-
-    /// The icon font (`family::ICONS`) at its one weight (`theme::font`).
-    fn icons() -> gpui::Font {
-        self::font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
-    }
-
-    /// Italic or upright.
     fn style(self) -> FontStyle {
-        match self {
-            Self::ProseItalic => FontStyle::Italic,
+        match self.role() {
+            Type::ProseItalic => FontStyle::Italic,
             _ => FontStyle::Normal,
         }
     }
 
-    /// `Label` is set in capitals, with +0.6 tracking (`kit::text` draws both: GPUI has no
-    /// letter spacing, so it puts a hair space between the letters of each word, 0.65 px in IBM
-    /// Plex at 11 px).
+    fn font(self) -> gpui::Font {
+        let role = self.role();
+        self::font(role.family_name(), role.weight(), role.style())
+    }
+
+    fn icons() -> gpui::Font {
+        self::font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
+    }
+
     fn capitals(self) -> bool {
-        matches!(self, Self::Label)
+        self.role() == Type::Label
     }
 }
 
-/// Text styles on any GPUI element.
+impl TypeFace for Type {
+    fn role(self) -> Type {
+        self
+    }
+}
+
 pub trait TypeExt: Styled + Sized {
-    /// Set this element's text in a role of the type ramp: its whole font with the fallbacks
-    /// (`Type::font`), so every element that sets a role, at any root (the window, a hover tip,
-    /// a drag preview), shapes its symbols and icons alike.
     fn ty(self, ty: Type) -> Self {
         self.font(ty.font())
             .text_size(ty.size_px())
             .line_height(ty.line_px())
     }
 
-    /// Icon glyphs (`gui::icons`) at a role's size and line, with the fallbacks
-    /// (`Type::icons`).
     fn icon_font(self, ty: Type) -> Self {
         self.font(Type::icons())
             .text_size(ty.size_px())
             .line_height(ty.line_px())
     }
 
-    /// Right-aligned text, for numbers.
     fn number_align(mut self) -> Self {
         self.text_style().text_align = Some(TextAlign::Right);
         self
@@ -349,22 +208,15 @@ pub trait TypeExt: Styled + Sized {
 
 impl<T: Styled> TypeExt for T {}
 
-/// The fonts Splat ships, plus the icon font.
-pub fn font_bytes() -> Vec<std::borrow::Cow<'static, [u8]>> {
-    splat_assets::FONTS
-        .iter()
-        .map(|(_, bytes)| std::borrow::Cow::Borrowed(*bytes))
-        .chain([
-            std::borrow::Cow::Borrowed(splat_assets::PHOSPHOR),
-            std::borrow::Cow::Borrowed(splat_assets::MONO),
-        ])
-        .collect()
-}
-
-/// GPUI Kit resolves its default fonts during init. Load Splat's fonts first so
-/// GPUI has its IBM Plex Sans fallback even on a system with no installed fonts.
+/// The theme of the parts that Splat uses from gpui-component. Splat's fonts load first, because
+/// gpui-component resolves its default fonts as it starts.
 pub fn install(cx: &mut App) {
-    if let Err(error) = cx.text_system().add_fonts(font_bytes()) {
+    let fonts = splat_assets::FONTS.iter().map(|(_, bytes)| *bytes);
+    let fonts = fonts.chain([splat_assets::PHOSPHOR, splat_assets::MONO]);
+    if let Err(error) = cx
+        .text_system()
+        .add_fonts(fonts.map(Cow::Borrowed).collect())
+    {
         eprintln!("Splat could not load its fonts: {error}");
     }
     gpui_component::init(cx);
@@ -381,23 +233,14 @@ pub fn install(cx: &mut App) {
         t.caret = k.focus;
         t.selection = k.selection;
         t.muted = k.raised;
-        // gpui-component draws a field's placeholder in this colour (in the parts Splat uses it
-        // is read for nothing else): placeholders are faint (docs/design-system.md, Text fields).
         t.muted_foreground = k.faint;
         t.accent = k.hover;
         t.accent_foreground = k.text;
         t.primary = k.accent_fill;
-        t.primary_hover = k.accent_hover;
-        t.primary_active = k.accent_hover;
         t.primary_foreground = k.on_accent;
         t.secondary = k.raised;
-        t.secondary_hover = k.hover;
-        t.secondary_active = k.selected;
         t.secondary_foreground = k.text;
         t.danger = k.destructive;
-        t.danger_hover = k.destructive;
-        t.danger_active = k.destructive;
-        t.danger_foreground = k.on_accent;
         t.warning = k.result.warning;
         t.success = k.result.success;
         t.info = k.result.info;
@@ -406,36 +249,9 @@ pub fn install(cx: &mut App) {
         t.link_active = k.accent;
         t.popover = k.raised;
         t.popover_foreground = k.text;
-        t.list = k.page;
-        t.list_hover = k.hover;
-        t.list_active = k.selected;
-        t.list_active_border = k.selected;
-        t.list_even = k.page;
-        t.list_head = k.page;
         t.scrollbar = k.page;
         t.scrollbar_thumb = k.field_border;
         t.scrollbar_thumb_hover = k.faint;
-        t.sidebar = k.rail;
-        t.sidebar_foreground = k.muted;
-        t.sidebar_border = k.hairline;
-        t.sidebar_accent = k.selected;
-        t.sidebar_accent_foreground = k.text;
-        t.tab = k.page;
-        t.tab_bar = k.page;
-        t.tab_active = k.page;
-        t.tab_active_foreground = k.text;
-        t.tab_foreground = k.muted;
-        t.switch = k.field_border;
-        t.switch_thumb = k.text;
-        t.title_bar = k.rail;
-        t.title_bar_border = k.hairline;
-        t.drag_border = k.focus;
-        t.drop_target = k.selection;
-        t.table = k.page;
-        t.table_head = k.page;
-        t.table_hover = k.hover;
-        t.table_active = k.selected;
-        t.table_row_border = k.hairline;
         theme.font_family = SharedString::new_static(family::UI);
         theme.font_size = Type::Body.size_px();
         theme.mono_font_family = SharedString::new_static(family::MONO);
@@ -443,40 +259,29 @@ pub fn install(cx: &mut App) {
         theme.radius = RADIUS_CONTROL;
         theme.radius_lg = RADIUS_LAYER;
         theme.shadow = true;
-        // R43: no motion that draws the eye.
         theme.focus_ring = true;
-        // A pane whose content runs past its foot shows its bar all the time, so the DM sees that
-        // more is below; a pane that fits shows none.
         theme.scrollbar_mode = gpui_component::scroll::ScrollbarMode::Always;
-        // R43: a focused field's caret stays shown; it does not blink.
         theme.cursor_blink = gpui_base::input::CursorBlink::steady();
     });
-    size_scroll_bars(cx);
-}
-
-/// Every scroll bar's track and thumb are `SCROLL_BAR_WIDTH` wide, the lane a scroll column keeps
-/// (`kit::scroll`): gpui-base's own bar is 16 px wide and would paint over the content's right
-/// edge. The thumb fills the track and keeps its width on hover and in a drag (R43: no motion that
-/// draws the eye). gpui-component rebuilds the base theme on each `Theme::update` or
-/// `Theme::change`, so this runs after `install`'s.
-fn size_scroll_bars(cx: &mut App) {
-    use gpui_component::scroll::{ScrollbarStyles, ScrollbarThumbStyle};
+    // The bar keeps to its lane (`kit::scroll`) and does not grow. `Theme::update` rebuilds the
+    // base theme, so this comes last.
     let base = gpui_base::Theme::global_mut(cx);
-    let thumb = |style: ScrollbarThumbStyle| style.width(SCROLL_BAR_WIDTH).inset(px(0.0));
-    let styles: ScrollbarStyles = base
-        .scrollbar
-        .styles()
-        .clone()
-        .track(|style| style.width(SCROLL_BAR_WIDTH))
-        .track_hover(|style| style.width(SCROLL_BAR_WIDTH))
-        .track_active(|style| style.width(SCROLL_BAR_WIDTH))
-        .thumb(thumb)
-        .thumb_hover(thumb)
-        .thumb_active(thumb);
+    let track = |style: gpui_base::ScrollbarTrackStyle| style.width(SCROLL_BAR_WIDTH);
+    let thumb =
+        |style: gpui_base::ScrollbarThumbStyle| style.width(SCROLL_BAR_WIDTH).inset(px(0.0));
+    let styles = base.scrollbar.styles().clone();
     base.scrollbar = gpui_base::ScrollbarTheme::new()
         .with_mode(base.scrollbar.mode())
         .with_motion(base.scrollbar.motion())
-        .with_styles(styles);
+        .with_styles(
+            styles
+                .track(track)
+                .track_hover(track)
+                .track_active(track)
+                .thumb(thumb)
+                .thumb_hover(thumb)
+                .thumb_active(thumb),
+        );
 }
 
 #[cfg(test)]

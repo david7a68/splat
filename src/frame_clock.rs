@@ -1,60 +1,43 @@
-//! The app's one clock for words that end by themselves (round 30 B7d): `Recording saved` on the
-//! rail, `Hearing sound`, and a kept result that is a plain notice. A result with an Undo never
-//! ends by time (#1093; `Results::record_timed` refuses one). It is
-//! the time since the app started, set once at the start of each pass of the frame logic
-//! (`tick`, from `StateContext::begin_pass`). It moves with real seconds, so every timing stays
-//! as it was. A unit test sets it (`set`), so the steps a test takes, not the machine's speed,
-//! decide when such a word ends.
+//! The clock of words that end by themselves and of save timers: seconds since the app started, set
+//! at the start of each pass of the frame logic. A test holds it and moves it.
 use std::{cell::Cell, time::Duration};
 
 thread_local! {
     static NOW: Cell<f64> = const { Cell::new(0.0) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// A test holds the clock (`hold`): the passes leave it where it is.
+    #[cfg(any(test, feature = "test-support"))]
     static HELD: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Set the frame clock to `seconds`: at the start of each pass, before anything reads `now`.
-/// While a test holds the clock (`hold`), it stays where the test put it.
 pub fn tick(seconds: f64) {
     #[cfg(any(test, feature = "test-support"))]
-    if HELD.with(Cell::get) {
+    if HELD.get() {
         return;
     }
-    NOW.with(|now| now.set(seconds));
+    NOW.set(seconds);
 }
 
-/// The frame clock, in seconds, as the pass's `tick` set it.
 pub fn now() -> f64 {
     NOW.get()
 }
 
-/// Has `duration` passed on the frame clock since `at` (a value of `now`)?
 pub fn passed(at: f64, duration: Duration) -> bool {
     now() - at >= duration.as_secs_f64()
 }
 
-/// Set the frame clock, for a unit test that steps it past a timer's end.
 #[cfg(any(test, feature = "test-support"))]
 pub fn set(seconds: f64) {
-    NOW.with(|now| now.set(seconds));
+    NOW.set(seconds);
 }
 
-/// Hold the frame clock still on this thread: from now on only the test moves it (`set`,
-/// `advance`). The GUI harness holds it, so a timer of the frame logic comes due when a test
-/// moves the clock, never because the machine was slow.
+/// From now on only the test moves this thread's clock.
 #[cfg(any(test, feature = "test-support"))]
 pub fn hold() {
-    HELD.with(|held| held.set(true));
+    HELD.set(true);
 }
 
-/// Move the frame clock on by `by`, for a test that holds it (`hold`).
 #[cfg(any(test, feature = "test-support"))]
 pub fn advance(by: Duration) {
-    NOW.with(|now| now.set(now.get() + by.as_secs_f64()));
+    NOW.set(NOW.get() + by.as_secs_f64());
 }
 
 #[cfg(test)]
@@ -78,7 +61,7 @@ mod tests {
     const READS: &[(&str, usize)] = &[
         ("src/design/results.rs", 4),
         ("src/gui/recovery.rs", 2),
-        ("src/recording.rs", 5),
+        ("src/recording.rs", 3),
         ("src/sessions/page.rs", 4),
         ("src/timeline.rs", 2),
     ];

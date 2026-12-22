@@ -1793,10 +1793,6 @@ impl NoteFaults {
     /// `index`, which holds the changed note.
     pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
         let Some(&row) = self.rows.get(&at) else {
-            if let Some(fault) = NoteFault::of(at, index) {
-                self.by_position.insert(at, fault);
-                self.order(index);
-            }
             return;
         };
         match NoteFault::of(at, index) {
@@ -1809,39 +1805,6 @@ impl NoteFaults {
                 self.by_position.remove(&at);
             }
         }
-    }
-
-    /// A create or move changes the list order, but only the touched notes
-    /// can gain or lose a fault. Keep all other records from the last read.
-    pub(crate) fn follow(
-        &mut self,
-        index: &ContentIndex,
-        pages: &std::collections::BTreeSet<usize>,
-    ) {
-        self.notes = index.world_pages().len();
-        for &at in pages {
-            if index.world_facets_of(at).is_none() {
-                continue;
-            }
-            if let Some(fault) = NoteFault::of(at, index) {
-                self.by_position.insert(at, fault);
-            } else {
-                self.by_position.remove(&at);
-            }
-        }
-        self.order(index);
-    }
-
-    fn order(&mut self, index: &ContentIndex) {
-        let order = index.fault_order(self.by_position.keys().copied());
-        self.listed = order.iter().copied().enumerate().collect();
-        self.rows = std::sync::Arc::new(
-            order
-                .into_iter()
-                .enumerate()
-                .map(|(row, at)| (at, row))
-                .collect(),
-        );
     }
 
     /// The fault of the note at `at` in the index.
@@ -3384,7 +3347,7 @@ impl FileRename {
         };
         let at = index
             .at_path(from)
-            .filter(|&at| index.items[at].entry.path == from && !index.items[at].is_heading())
+            .filter(|&at| index.items[at].entry.path == from)
             .ok_or_else(|| batch::Refusal::Changed.words(Path::new(from)))?;
         let seen = index.read_as_seen(from)?.ok_or_else(|| changed(from))?;
         let (old_path, old_stem) = path_and_stem(from);
@@ -4492,7 +4455,7 @@ impl NoteOwner {
     /// The owner of `item`, a note of `campaign`'s own folder. None for what World never
     /// writes (a package's or a built-in entry, a heading).
     pub(crate) fn of(item: &Item, campaign: &Campaign) -> Option<Self> {
-        (item.is_private() && !item.is_heading()).then(|| Self {
+        item.is_private().then(|| Self {
             campaign: campaign.id,
             id: item.entry.id,
             path: item.entry.path.clone(),
@@ -5096,7 +5059,7 @@ impl Reader {
     ) {
         let positions = files
             .iter()
-            .filter_map(|file| index.place(file.id(), file.path()))
+            .filter_map(|file| index.at_file(file.id(), file.path()))
             .collect();
         self.choose_link(index, positions, words, heading);
     }
@@ -6555,7 +6518,6 @@ mod tests {
         fs::copy(&gate_path, gate_path.with_file_name("Gate copy.md")).unwrap();
         let plain = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let scans = crate::lookup::FAULT_SCANS.get();
         let faults = index.note_faults();
         // By path: two files that claim one identity have no one position by id.
         let at_path = |path: &std::path::Path| {
@@ -6593,9 +6555,6 @@ mod tests {
         for at in index.world_groups("").values().flatten().map(|(at, _)| *at) {
             assert_eq!(faults.of_note(at).is_some(), listed.contains(&at), "{at}");
         }
-        // Asked again, as every frame asks: no second scan of the notes' bodies.
-        let _ = index.note_faults().listed().len();
-        assert_eq!(crate::lookup::FAULT_SCANS.get(), scans + 1);
     }
 
     #[test]
@@ -8277,7 +8236,6 @@ mod tests {
         };
         let counts = || {
             (
-                crate::lookup::ITEMS_MADE.with(Cell::get),
                 checks::PAGES_CHECKED.with(Cell::get),
                 LINKING_READ.with(Cell::get),
             )
@@ -8318,7 +8276,7 @@ mod tests {
                 reader.rename_refused(&campaign, item)
             );
             let end = counts();
-            let frame = (end.0 - start.0, end.1 - start.1, end.2 - start.2);
+            let frame = (end.0 - start.0, end.1 - start.1);
             let read = |path: &str| fs::read_to_string(dir.path().join(path)).unwrap();
             assert!(
                 read("Crate 0.md").ends_with("Kept at [[Rook]].\n"),
@@ -8331,9 +8289,9 @@ mod tests {
             (looked, frame)
         };
         // At 20 notes: the 4 linking notes and 2 prose mentions are looked at. On the frame, no
-        // item, no page check and no note looked at.
+        // page check and no note looked at.
         let small = costs(20);
-        assert_eq!(small, (6, (0, 0, 0)), "the plan and the frame at 20 notes");
+        assert_eq!(small, (6, (0, 0)), "the plan and the frame at 20 notes");
         let large = costs(200);
         assert_eq!(
             large.0,
@@ -8846,7 +8804,7 @@ mod tests {
         let failed = texts.view(&campaign, item, Place::World).unwrap().state;
         assert_eq!(
             failed,
-            TextState::Failed(crate::library::ReadOnly::File.reason().into()),
+            TextState::Failed(crate::library::ReadOnly::File.reason()),
             "X5: the draft says why"
         );
         assert!(

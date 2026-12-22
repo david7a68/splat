@@ -11,7 +11,7 @@ use gpui::{
 
 /// The refusal of the last act if it did nothing, the newest result, then the older ones under
 /// one closed section.
-pub fn acts<'a, W: 'static>(
+pub fn acts<'a, W: ?Sized + 'static>(
     id: &'static str,
     scope: &UndoScope,
     acts: impl IntoIterator<Item = &'a Act<W>>,
@@ -39,7 +39,7 @@ pub struct Guard {
 }
 
 /// Show the current lock and check again at the press.
-pub fn guarded<'a, W: 'static>(
+pub fn guarded<'a, W: ?Sized + 'static>(
     id: &'static str,
     scope: &UndoScope,
     acts: impl IntoIterator<Item = &'a Act<W>>,

@@ -69,11 +69,10 @@ impl Draw {
     ) -> AnyElement {
         let rolls = table.roll().and_then(Result::ok).zip(table.control);
         // It keeps its roll while the words around it change, but not its own.
-        let key = |rolls: &parse::Rolls| self.reader.table(0, rolls.id);
+        let key = |rolls: &parse::Rolls| self.reader.with(rolls.id);
         let rolls = rolls.map(|(rolls, control)| (rolls, control, key(rolls)));
         let shown = rolls.zip(self.doc.ctx.as_ref());
-        let result = shown
-            .and_then(|((rolls, _, key), ctx)| roll_table::result_in(ctx, key, &rolls.marker.key));
+        let result = shown.and_then(|((_, _, key), ctx)| roll_table::result_in(ctx, key));
         let recorder = self.recorder(at);
         let measure = self.prose_measure.filter(|_| {
             self.doc.mode != parse::Mode::Tile
@@ -85,7 +84,7 @@ impl Draw {
             (self, at),
             table,
             laid,
-            result.as_ref().and_then(RollResult::row),
+            result.as_ref().and_then(|result| result.row),
             recorder.as_ref().zip(self.source[at].as_ref()),
             (
                 self.doc.table_editor.as_ref(),
@@ -140,7 +139,7 @@ impl Draw {
         };
         let field = {
             let (changed, entered) = (ctx.clone(), ctx.clone());
-            let (kept, name) = (self.kept.clone(), marker.key.clone());
+            let kept = self.kept.clone();
             kit::TextField::new(part("typed"), typed.clone())
                 .when(!typed.trim().is_empty(), |field| {
                     field.trailing(kit::secondary_text("Enter"))
@@ -162,7 +161,7 @@ impl Draw {
                         roll_table::set_typed_in(ctx, key, String::new());
                         ask(Some(value), window);
                     } else if !typed.trim().is_empty() {
-                        roll_table::typed_not_a_number_in(ctx, key, &name);
+                        roll_table::typed_not_a_number_in(ctx, key);
                         window.refresh();
                     }
                 })
@@ -181,8 +180,9 @@ impl Draw {
                     on_table(TableAct::Mark(request), window, cx);
                 })
         });
-        let acts = result.as_ref().and_then(RollResult::matched).map(|roll| {
-            let words = roll.words().to_owned();
+        let matched = result.as_ref().filter(|result| result.row.is_some());
+        let acts = matched.map(|roll| {
+            let words = roll.words.clone();
             let owner = (rolls.id, words.clone());
             let copied = self.kept.read(cx).copied_roll.as_ref();
             let copied = copied.and_then(Copied::owner) == Some(&owner);
@@ -195,7 +195,7 @@ impl Draw {
                     let receipt = Copied::write(owner.clone(), words.clone(), window, cx);
                     kept.update(cx, |kept, _| kept.copied_roll = Some(receipt));
                 });
-            let roll = roll.clone();
+            let roll = roll.words.clone();
             let log = on_table.map(|on_table| {
                 Button::quiet(part("log-roll"), "Add to Log")
                     .density(Density::Read)
@@ -207,7 +207,7 @@ impl Draw {
             flex_row().flex_none().gap(S).child(copy).children(log)
         });
         let result = result.map(|result| {
-            let result = result.into_words();
+            let result = result.words;
             let words = format!("{ROLL_RESULT}: {result}");
             let line = kit::text::one_line(Type::Body, colors().text, result.clone())
                 .id(part("roll-result"))

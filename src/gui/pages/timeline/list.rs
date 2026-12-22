@@ -150,9 +150,7 @@ pub(super) fn delete_event(
 ) {
     let row = row_of(root, id);
     let app = &mut root.app;
-    let notes = app.sessions.mentioning(id).iter();
-    let notes: Vec<_> = notes.map(|(_, label)| label.clone()).collect();
-    app.timeline.remove(id, &notes);
+    app.timeline.remove(id, app.sessions.mentioning(id));
     if app.timeline_page.selected.as_deref() == Some(id) {
         app.timeline_page.select(None);
     }

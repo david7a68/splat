@@ -1,521 +1,334 @@
-//! Settings for recording and processing: which input, which speech service, which LLM.
-//! The choices live in a small file beside the settings file. Keys live in the keyring.
+//! Settings for recording and processing: which input, which speech service, which LLM. The
+//! choices live in a small file beside the settings file. Keys live in the keyring.
 use super::{
-    ANTHROPIC_MODEL, ANTHROPIC_URL, CODEX_MODEL, Config, KeyService, OPENAI_SPEECH_MODEL,
-    OPENAI_URL, Provider,
+    ANTHROPIC_MODEL, ANTHROPIC_URL, AudioPlan, CODEX_MODEL, Config, KeyService,
+    OPENAI_SPEECH_MODEL, OPENAI_URL, Provider, Request,
 };
-use crate::design::results::undo::Undos;
-use crate::state_context::{StateContext, Waker};
 use crate::{
-    credentials::{self, KeySlot, Keyring, ProcessingKey, Stamp},
-    design::outcome::{Fault, FaultMessage, Messages, Notice, Sentence, Severity},
+    credentials::{KeySlot, Keyring, Secret},
+    design::{Acts, Save, Tone},
     recording::{self, Probe},
+    state_context::StateContext,
 };
+use serde_json::{Map, Value};
 use splat_campaign::file_batch;
-use std::{fs, path::PathBuf, sync::mpsc};
-use zeroize::{Zeroize, Zeroizing};
+use splat_content::recovery;
+use std::{fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
+use zeroize::Zeroizing;
 
-/// A fault of the recording settings, the recorder or a key, by kind. The kind decides its
-/// severity, so each one has one tone wherever it shows.
-enum SettingsFault<'a> {
-    /// The settings file cannot be read: Splat keeps it, and Save waits for the DM.
-    Unreadable(&'a str),
-    /// The settings file Splat read or wrote is gone: its name.
-    Gone(&'a str),
-    /// A short description of what the DM and an outside edit both changed.
-    Conflict(&'a str),
-    /// A change was not saved: the system's words.
-    NotSaved(&'a str),
-    /// No recorder is installed on this computer.
-    NoRecorder,
-    /// The keyring did not save a key. Splat holds the key until it closes.
-    KeyNotKept(&'a str),
-    /// The saved key is for another service, so Splat does not send it.
-    KeyForAnother { owner: &'a str, target: &'a str },
-}
-
-impl Fault for SettingsFault<'_> {
-    fn severity(&self) -> Severity {
-        match self {
-            Self::Unreadable(_) | Self::Gone(_) => Severity::CannotRead,
-            Self::Conflict(_) => Severity::NeedsFixing,
-            Self::NotSaved(_) | Self::KeyNotKept(_) => Severity::NotSaved,
-            Self::NoRecorder | Self::KeyForAnother { .. } => Severity::NeedsFixing,
-        }
-    }
-
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the faults carry the settings reader’s, the system’s and the keyring’s words"
-    )]
-    fn cause(&self) -> Sentence {
-        use crate::sentence;
-        match self {
-            Self::Unreadable(words) => Sentence::outside(*words)
-                .unwrap_or(sentence!("The settings file could not be read."))
-                .then(sentence!(
-                    "Splat keeps it, and Save waits. Fix it and read it again, or replace it with these settings."
-                )),
-            Self::Gone(name) => sentence!(
-                "{} is gone. Save waits until you make it again with these settings.",
-                *name
-            ),
-            Self::Conflict(words) => sentence!(
-                "The settings file changed outside Splat where you changed it too. {}. Choose whose words stay.",
-                *words
-            ),
-            Self::NotSaved(error) => {
-                let said = sentence!("These settings were not saved.");
-                match Sentence::outside(*error) {
-                    Some(error) => said.then(error),
-                    None => said,
-                }
-            }
-            Self::NoRecorder => sentence!(
-                "No recorder found. Install pw-record (PipeWire), parecord (PulseAudio) or arecord (ALSA). Notes and the timeline work without one."
-            ),
-            Self::KeyNotKept(error) => Sentence::outside(*error)
-                .unwrap_or(sentence!("The key was not saved on this computer."))
-                .then(sentence!("Splat keeps this key until it closes. An older key may still be saved.")),
-            Self::KeyForAnother { owner, target } => sentence!(
-                "This key is for {}, so Splat will not send it to {}.",
-                owner,
-                target
-            ),
-        }
-    }
-}
-
-/// Common services, to fill the address. The DM can still enter any other.
-type Preset = (&'static str, Provider, &'static str, &'static str);
-const OPENAI_COMPATIBLE: Provider = Provider::OpenAiCompatible;
-
-const LLM_CHOICES: [Preset; 6] = [
-    (
-        "Codex CLI, GPT-6.1 Sol",
-        Provider::CodexCli,
-        "",
-        CODEX_MODEL,
-    ),
-    (
-        "Anthropic",
-        Provider::Anthropic,
-        ANTHROPIC_URL,
-        ANTHROPIC_MODEL,
-    ),
-    ("OpenAI", OPENAI_COMPATIBLE, OPENAI_URL, ""),
+const FILE: &str = "session-processing.json";
+const SLOTS: [KeySlot; 2] = [KeySlot::Speech, KeySlot::Llm];
+const SPEECH_SERVICES: &[(&str, &str)] = &[
+    ("OpenAI", OPENAI_URL),
+    ("Groq", "https://api.groq.com/openai/v1"),
+    ("whisper.cpp on this computer", "http://localhost:8080/v1"),
+    ("Another service", ""),
+];
+const LLM_SERVICES: &[(&str, &str)] = &[
+    ("Codex CLI, GPT-6.1 Sol", ""),
+    ("Anthropic", ANTHROPIC_URL),
+    ("OpenAI", OPENAI_URL),
     (
         "Google Gemini",
-        OPENAI_COMPATIBLE,
         "https://generativelanguage.googleapis.com/v1beta/openai",
-        "",
     ),
-    (
-        "OpenRouter",
-        OPENAI_COMPATIBLE,
-        "https://openrouter.ai/api/v1",
-        "",
-    ),
-    (
-        "Ollama on this computer",
-        OPENAI_COMPATIBLE,
-        "http://localhost:11434/v1",
-        "",
-    ),
+    ("OpenRouter", "https://openrouter.ai/api/v1"),
+    ("Ollama on this computer", "http://localhost:11434/v1"),
+    ("Another service", ""),
 ];
-const SPEECH_CHOICES: [Preset; 3] = [
-    ("OpenAI", OPENAI_COMPATIBLE, OPENAI_URL, OPENAI_SPEECH_MODEL),
-    (
-        "Groq",
-        OPENAI_COMPATIBLE,
-        "https://api.groq.com/openai/v1",
-        "",
-    ),
-    (
-        "whisper.cpp on this computer",
-        OPENAI_COMPATIBLE,
-        "http://localhost:8080/v1",
-        "",
-    ),
-];
-const OTHER_SERVICE: &str = "Another service";
 
-#[cfg_attr(any(test, feature = "test-support"), derive(Default))]
-struct Store {
-    path: Option<PathBuf>,
-    /// The file's bytes as Splat last read or wrote them (`None`: no file). A save replaces the
-    /// file only while it still holds them.
-    baseline: Option<Vec<u8>>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ServiceChoice {
+    slot: KeySlot,
+    at: usize,
 }
 
-/// What a read of the settings file found.
-enum Read {
-    Settings(Config),
-    /// No file: the defaults, and Save makes it.
-    Missing,
-    /// The file does not parse: its bytes are the baseline, so only an explicit replace writes.
-    Unreadable,
-    /// The file could not be read at all: the system's words.
-    Failed(String),
+impl ServiceChoice {
+    pub fn menu(slot: KeySlot) -> impl Iterator<Item = (Self, &'static str)> {
+        let rows = Self::table(slot).iter().enumerate();
+        rows.map(move |(at, (name, _))| (Self { slot, at }, *name))
+    }
+
+    fn table(slot: KeySlot) -> &'static [(&'static str, &'static str)] {
+        match slot {
+            KeySlot::Speech => SPEECH_SERVICES,
+            KeySlot::Llm => LLM_SERVICES,
+        }
+    }
+
+    fn of(slot: KeySlot, (provider, address): (Provider, &str)) -> Self {
+        let last = Self::table(slot).len() - 1;
+        let rows = (0..last).map(|at| Self { slot, at });
+        let is = |row: &Self| (row.provider(), row.address()) == (provider, address);
+        { rows }.find(is).unwrap_or(Self { slot, at: last })
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::table(self.slot)[self.at].0
+    }
+
+    fn address(self) -> &'static str {
+        Self::table(self.slot)[self.at].1
+    }
+
+    fn provider(self) -> Provider {
+        match (self.slot, self.at) {
+            (KeySlot::Llm, 0) => Provider::CodexCli,
+            (KeySlot::Llm, 1) => Provider::Anthropic,
+            _ => Provider::OpenAiCompatible,
+        }
+    }
+
+    fn model(self) -> &'static str {
+        match (self.slot, self.at) {
+            (KeySlot::Speech, 0) => OPENAI_SPEECH_MODEL,
+            (KeySlot::Llm, 0) => CODEX_MODEL,
+            (KeySlot::Llm, 1) => ANTHROPIC_MODEL,
+            _ => "",
+        }
+    }
+
+    pub fn custom(self) -> bool {
+        self.at + 1 == Self::table(self.slot).len()
+    }
 }
 
-/// Why a save of the processing settings did not happen.
-enum NotWritten {
-    /// Read again to distinguish an outside edit from a deletion.
-    Outside,
-    Failed(String),
+fn shown_address(address: &str) -> &str {
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    address.rsplit('@').next().unwrap_or_default()
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
-impl Default for Store {
-    fn default() -> Self {
-        Self {
-            path: directories::ProjectDirs::from("", "", "splat")
-                .map(|dirs| dirs.config_dir().join("session-processing.json")),
-            baseline: None,
+fn service_name(slot: KeySlot, provider: Provider, address: &str) -> &str {
+    let address = address.trim().trim_end_matches('/');
+    let row = ServiceChoice::of(slot, (provider, address));
+    if address.is_empty() {
+        "this service"
+    } else if row.custom() {
+        shown_address(address)
+    } else {
+        row.name()
+    }
+}
+
+fn key_name(slot: KeySlot, provider: Provider, address: &str) -> String {
+    let task = match slot {
+        KeySlot::Speech => "speech",
+        KeySlot::Llm => "transcript and summary",
+    };
+    format!("{task} key ({})", service_name(slot, provider, address))
+}
+
+fn capital(words: &str) -> String {
+    let (first, rest) = words.split_at(1);
+    first.to_uppercase() + rest
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    SpeechUrl,
+    SpeechModel,
+    LlmUrl,
+    LlmModel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    Clean,
+    Review,
+}
+
+impl Config {
+    fn prompt(&self, prompt: Prompt) -> &str {
+        match prompt {
+            Prompt::Clean => &self.clean_prompt,
+            Prompt::Review => &self.review_prompt,
         }
     }
 }
 
-impl Store {
-    /// The file's name, as the DM's messages say it: its name, never the computer's path.
-    fn name(&self) -> String {
-        self.path
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .map_or_else(
-                || "The settings file".to_owned(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-    }
-
-    fn load(&mut self) -> Read {
-        let Some(path) = &self.path else {
-            return Read::Settings(Config::default());
-        };
-        match fs::read(path) {
-            Ok(bytes) => {
-                let read = serde_json::from_slice(&bytes);
-                self.baseline = Some(bytes);
-                match read {
-                    Ok(config) => Read::Settings(config),
-                    Err(_) => Read::Unreadable,
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                self.baseline = None;
-                Read::Missing
-            }
-            Err(e) => Read::Failed(splat_content::file_fault::on_read(path)(e)),
-        }
-    }
-
-    /// The one write of the file: only while it still holds the bytes Splat last read or wrote.
-    /// Fields that Splat does not know (written by another version or by hand) stay as they are.
-    fn save(&mut self, config: &Config) -> Result<(), NotWritten> {
-        let Some(path) = &self.path else {
-            return Ok(());
-        };
-        let mut object = self
-            .baseline
-            .as_deref()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Map<_, _>>(bytes).ok())
-            .unwrap_or_default();
-        let Ok(serde_json::Value::Object(fields)) = serde_json::to_value(config) else {
-            return Err(NotWritten::Failed(
-                "The settings could not be written.".into(),
-            ));
-        };
-        object.extend(fields);
-        let bytes =
-            serde_json::to_vec_pretty(&object).map_err(|e| NotWritten::Failed(e.to_string()))?;
-        match file_batch::write(path, self.baseline.as_deref(), &bytes) {
-            Ok(()) => {
-                self.baseline = Some(bytes);
-                Ok(())
-            }
-            Err(reason) if reason.changed() => Err(NotWritten::Outside),
-            Err(reason) => Err(NotWritten::Failed(reason.words(path))),
-        }
-    }
-}
-
-/// The settings file against what Splat last read or wrote (`docs/design-system.md`, How
-/// settings apply): one state, and the reads, `save_settings` and the footer's
-/// choices are its moves (`ProcessingSettings::read_file`, `write_settings`, `file_choice`).
-/// Only an explicit repair can replace an unreadable file or recreate a missing one.
 #[derive(Clone, Debug, Default, PartialEq)]
 enum FileState {
-    /// The file holds what Splat last read or wrote (or there is none yet).
     #[default]
     InStep,
-    /// The file does not parse. It stays until a read works or the DM chooses to replace it.
-    Unreadable,
-    /// The file could not be read: the system's words.
-    Failed(String),
-    /// The file Splat read or wrote is gone. Save waits until the DM chooses to make it again.
+    Unreadable(String),
     Gone,
-    /// Fields that the DM and an outside edit both changed, each with the file's value. Save
-    /// waits until the DM chooses whose words stay.
-    Conflict(Vec<(String, serde_json::Value)>),
+    /// It changed outside Splat under the form's own changes: `saved` against `draft`.
+    Conflict,
 }
 
-/// A repair applies only to the state the DM saw. Asking about keys must not
-/// acknowledge a file warning until the actual write succeeds.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FormWrite {
-    Save,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    ReadAgain,
     Replace,
     MakeAgain,
+    Compare,
+    KeepMine,
+    UseFile,
 }
 
-impl FormWrite {
-    fn applies(self, file: &FileState) -> bool {
-        matches!(
-            (self, file),
-            (Self::Save, FileState::InStep)
-                | (Self::Replace, FileState::Unreadable)
-                | (Self::MakeAgain, FileState::Gone)
-        )
-    }
-}
+pub type Note = (Tone, String, &'static [(&'static str, Press)]);
 
-/// A conflict still needs a choice after a restart, even if the file did not change again.
+/// The form's changes in a local draft. No key goes into it.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Edit {
-    before: serde_json::Value,
-    mine: serde_json::Value,
+struct Kept {
+    had_file: bool,
     conflict: bool,
+    before: Config,
+    mine: Config,
 }
 
-type Edits = std::collections::BTreeMap<String, Edit>;
-
-fn fields(config: &Config) -> serde_json::Map<String, serde_json::Value> {
+fn fields(config: &Config) -> Map<String, Value> {
     match serde_json::to_value(config) {
-        Ok(serde_json::Value::Object(fields)) => fields,
-        _ => serde_json::Map::new(),
+        Ok(Value::Object(fields)) => fields,
+        _ => Map::new(),
     }
 }
 
-fn value_words(value: &serde_json::Value) -> &str {
-    value.as_str().unwrap_or("nothing")
+#[derive(Clone, PartialEq)]
+enum Errand {
+    List,
+    Save(KeyService),
+    Remove(KeyService),
 }
 
-/// The DM's words for a field of the settings file.
-fn field_words(field: &str) -> &str {
-    match field {
-        "input" => "Input",
-        "speech_url" => "Speech address",
-        "speech_model" => "Speech model",
-        "provider" => "Transcript and summary service",
-        "llm_url" => "Transcript and summary address",
-        "llm_model" => "Transcript and summary model",
-        "clean_prompt" => "First pass instructions",
-        "review_prompt" => "Second pass instructions",
-        other => other,
-    }
-}
+type Reply = mpsc::Receiver<Result<Vec<KeyService>, String>>;
+/// The name of each input, and its words.
+type InputMenu = Vec<(Option<String>, String)>;
 
-/// A field changes identity with its service. A confirmation also depends on the
-/// intervening edits, which must not reset the text editor's own Undo history.
+/// The keyring can wait on a locked wallet, so no errand runs on the UI thread.
 #[derive(Default)]
-struct KeyField {
-    typing: String,
+struct Keys {
+    typing: Secret,
+    /// The field starts anew with each service, so that its history holds no other key.
     revision: u64,
-    edits: u64,
-    directory: Directory,
-    services: Vec<KeyState>,
-    /// Which part of the last form Save this field reports on.
-    submitted: Option<KeyService>,
+    saved: Vec<KeyService>,
+    /// Keys that the keyring does not hold yet. They go when Splat closes.
+    held: Vec<(KeyService, Secret)>,
+    errand: Option<(Errand, Reply)>,
+    fault: Option<(Errand, String)>,
 }
 
-type KeyReply<T> = mpsc::Receiver<Result<T, String>>;
-
-fn key_task<T: Send + 'static>(
-    wake: &Waker,
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> KeyReply<T> {
-    let (tx, rx) = mpsc::channel();
-    let wake = wake.clone();
-    credentials::in_background(move || {
-        let _ = tx.send(work());
-        wake.request_repaint();
-    });
-    rx
-}
-
-fn reply<T>(rx: &KeyReply<T>) -> Option<Result<T, String>> {
-    match rx.try_recv() {
-        Ok(result) => Some(result),
-        Err(mpsc::TryRecvError::Empty) => None,
-        Err(mpsc::TryRecvError::Disconnected) => {
-            Some(Err("The keyring stopped responding.".into()))
-        }
-    }
-}
-
-#[derive(Default)]
-enum Directory {
-    #[default]
-    Ready,
-    Checking(KeyReply<Vec<(KeyService, Stamp)>>),
-    Unavailable(String),
-}
-
-/// A failed save keeps a temporary key for exactly its own service, and remembers
-/// the saved version underneath. Removing the temporary one exposes the old one.
-enum KeyState {
-    Saved(KeyService, Stamp),
-    Saving(Option<Stamp>, ProcessingKey, KeyReply<Stamp>),
-    Held(Option<Stamp>, ProcessingKey, String),
-    Removing(KeyService, Stamp, KeyReply<()>),
-    RemoveFailed(KeyService, Stamp, String),
-}
-
-impl KeyState {
-    /// A temporary key is its own source of identity, even while the save is pending.
-    fn service(&self) -> &KeyService {
-        match self {
-            Self::Saved(owner, _) | Self::Removing(owner, ..) | Self::RemoveFailed(owner, ..) => {
-                owner
-            }
-            Self::Saving(_, key, _) | Self::Held(_, key, _) => key.service(),
-        }
-    }
-
-    fn usable(&self) -> bool {
-        matches!(self, Self::Saved(..) | Self::Saving(..) | Self::Held(..))
-    }
-
-    fn stamp(&self) -> Option<Stamp> {
-        match self {
-            Self::Saved(_, stamp)
-            | Self::Removing(_, stamp, _)
-            | Self::RemoveFailed(_, stamp, _) => Some(*stamp),
-            Self::Saving(stamp, ..) | Self::Held(stamp, ..) => *stamp,
-        }
-    }
-
-    fn held(&self) -> Option<&ProcessingKey> {
-        match self {
-            Self::Saving(_, key, _) | Self::Held(_, key, _) => Some(key),
-            _ => None,
-        }
-    }
-
-    fn writing(&self) -> bool {
-        matches!(self, Self::Saving(..) | Self::Removing(..))
-    }
-
-    /// False only when a removal finished. Each operation owns its reply channel.
-    fn keep(&mut self) -> bool {
-        match self {
-            Self::Saving(previous, key, rx) => {
-                if let Some(result) = reply(rx) {
-                    *self = match result {
-                        Ok(stamp) => Self::Saved(key.service().clone(), stamp),
-                        Err(error) => Self::Held(*previous, key.clone(), error),
-                    };
-                }
-            }
-            Self::Removing(owner, stamp, rx) => match reply(rx) {
-                Some(Ok(())) => return false,
-                Some(Err(error)) => *self = Self::RemoveFailed(owner.clone(), *stamp, error),
-                None => {}
-            },
-            _ => {}
-        }
-        true
-    }
-}
-
-impl KeyField {
+impl Keys {
     fn clear(&mut self) {
-        self.typing.zeroize();
+        self.typing = Secret::default();
         self.revision += 1;
-        self.edits += 1;
     }
 
     fn pasted(&self) -> bool {
         !self.typing.trim().is_empty()
     }
 
-    fn writing(&self) -> bool {
-        self.services.iter().any(KeyState::writing)
-    }
-
-    fn find(&self, service: &KeyService) -> Option<&KeyState> {
-        self.services
-            .iter()
-            .find(|entry| entry.service() == service)
-    }
-
-    fn put(&mut self, state: KeyState) {
-        if let Some(entry) = self
-            .services
-            .iter_mut()
-            .find(|entry| entry.service() == state.service())
-        {
-            *entry = state;
-        } else {
-            self.services.push(state);
-        }
+    fn run(&mut self, ctx: &StateContext, vault: &Keyring, slot: KeySlot, errand: Errand) {
+        let (vault, job, held) = (vault.clone(), errand.clone(), self.held.clone());
+        let reply = ctx.background(move || {
+            match &job {
+                Errand::List => {}
+                Errand::Save(service) => {
+                    for (_, secret) in held.iter().filter(|(owner, _)| owner == service) {
+                        vault.save(service, secret)?;
+                    }
+                }
+                Errand::Remove(service) => vault.forget(service)?,
+            }
+            vault.list(slot)
+        });
+        (self.errand, self.fault) = (Some((errand, reply)), None);
     }
 
     fn poll(&mut self) {
-        if let Directory::Checking(rx) = &self.directory
-            && let Some(result) = reply(rx)
-        {
-            self.directory = match result {
-                Ok(items) => {
-                    self.services = items
-                        .into_iter()
-                        .map(|(service, stamp)| KeyState::Saved(service, stamp))
-                        .collect();
-                    Directory::Ready
-                }
-                Err(error) => Directory::Unavailable(error),
-            };
-        }
-        self.services.retain_mut(KeyState::keep);
-    }
-}
-
-impl Drop for KeyField {
-    fn drop(&mut self) {
-        self.typing.zeroize();
-    }
-}
-
-/// Take the source with the request, then verify the actual key against
-/// that request's configuration on the worker. Never fall back to a key
-/// still on disk during removal or after a failed replacement.
-enum RequestKey {
-    None,
-    Keyring(KeyService, Stamp),
-    Held(ProcessingKey),
-}
-
-impl RequestKey {
-    fn load(
-        self,
-        slot: KeySlot,
-        config: &Config,
-        read: impl FnOnce(&KeyService, Stamp) -> Result<ProcessingKey, String>,
-    ) -> Result<Option<Zeroizing<String>>, String> {
-        let key = match self {
-            Self::None => return Ok(None),
-            Self::Held(key) => key,
-            Self::Keyring(owner, stamp) => read(&owner, stamp)?,
+        let Some((_, reply)) = &self.errand else {
+            return;
         };
-        key.for_service(slot, config).map(Some).ok_or_else(|| {
-            "The saved key changed. Check the service and key in Settings.".to_owned()
-        })
+        let result = match reply.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            result => result.unwrap_or(Err("The keyring stopped responding.".into())),
+        };
+        match (result, self.errand.take()) {
+            (Ok(saved), errand) => {
+                self.saved = saved;
+                if let Some((Errand::Save(service), _)) = errand {
+                    self.held.retain(|(owner, _)| *owner != service);
+                }
+            }
+            (Err(error), errand) => self.fault = errand.map(|(errand, _)| (errand, error)),
+        }
+    }
+
+    fn held(&self, service: &KeyService) -> Option<&Secret> {
+        let mut held = self.held.iter();
+        Some(&held.find(|(owner, _)| owner == service)?.1)
+    }
+
+    fn has(&self, service: &KeyService) -> bool {
+        self.held(service).is_some() || self.saved.contains(service)
+    }
+
+    /// A key that is going, or that could not go, is never sent.
+    fn usable(&self, service: &KeyService) -> bool {
+        let removal = Errand::Remove(service.clone());
+        let running = self.errand.as_ref().map(|(errand, _)| errand);
+        let failed = self.fault.as_ref().map(|(errand, _)| errand);
+        self.has(service) && running != Some(&removal) && failed != Some(&removal)
+    }
+
+    fn doing(&self, key: Option<&KeyService>) -> Option<&'static str> {
+        match &self.errand.as_ref()?.0 {
+            Errand::List => Some("Checking saved keys…"),
+            Errand::Save(owner) => (key == Some(owner)).then_some("Saving the key…"),
+            Errand::Remove(owner) => (key == Some(owner)).then_some("Removing the key…"),
+        }
+    }
+
+    fn fault(&self, service: &KeyService) -> Option<String> {
+        let (error, rest) = match &self.fault {
+            Some((Errand::Remove(owner), error)) if owner == service => (
+                error.as_str(),
+                "The key may still be saved. Try removing it again.",
+            ),
+            Some((Errand::Save(owner), error)) if owner == service => (error.as_str(), HELD),
+            _ if self.held(service).is_some() && self.errand.is_none() => ("", HELD),
+            _ => return None,
+        };
+        Some(format!("{error} {rest}").trim_start().to_owned())
     }
 }
 
-/// A recording's repair text and the saved service that needs the key.
-/// A change in the Settings draft cannot redirect the link.
+const WAIT: &str = "Wait for the previous key change to finish.";
+const HELD: &str = "Splat keeps this key until it closes. An older key may still be saved.";
+
+#[derive(Clone)]
+pub struct KeyRow {
+    service: KeyService,
+    pub name: String,
+    pub remove: String,
+    pub detail: String,
+    pub temporary: bool,
+    pub pending: Option<&'static str>,
+    pub error: Option<String>,
+}
+
+pub struct KeyView {
+    pub typing: String,
+    pub revision: u64,
+    pub saved: bool,
+    pub fits: bool,
+    pub remove: Option<KeyRow>,
+    pub retry: bool,
+    pub pending: Option<&'static str>,
+    pub for_another: Option<String>,
+    pub fault: Option<String>,
+}
+
+pub struct KeyReplacement {
+    pub keys: Vec<KeyRow>,
+    repair: bool,
+}
+
+pub enum ServiceEdit {
+    Service(ServiceChoice),
+    Text(Setting, String),
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct SettingsLink {
     words: String,
@@ -526,15 +339,11 @@ impl SettingsLink {
     pub fn words(&self) -> &str {
         &self.words
     }
-
-    fn slot(&self) -> Option<KeySlot> {
-        self.key.as_ref().map(|key| key.slot)
-    }
 }
 
 impl std::fmt::Debug for SettingsLink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("SettingsLink").field(&self.slot()).finish()
+        f.write_str("SettingsLink")
     }
 }
 
@@ -543,116 +352,58 @@ pub enum RecordingDestination {
     Processing(SettingsLink),
 }
 
-/// One editor instance. A changed address or provider retires the editor,
-/// including any events still in the queue.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct KeyInput {
-    slot: KeySlot,
-    revision: u64,
-}
-
-impl KeyInput {
-    pub fn revision(self) -> u64 {
-        self.revision
-    }
-}
-
-struct ServiceDraft {
-    choice: view::ServiceChoice,
-    provider: Provider,
-    url: String,
-    model: String,
-}
-
 enum SoundCheck {
     Listening(mpsc::Receiver<Option<bool>>),
     Result(&'static str),
 }
 
+const FORM: &str = "form";
+
 #[derive(Default)]
 pub struct ProcessingSettings {
-    sound: Option<SoundCheck>,
-    draft_editor: splat_content::recovery::Editor,
-    store: Store,
-    /// The settings as saved: what recording and processing use (`in_use`). The Settings form
-    /// never reads them: its view reads only the draft.
-    saved: Config,
-    /// The tab's form (`docs/design-system.md`, How settings apply): every edit goes through
-    /// `edit`, which changes only this draft, and `save_settings` is the one write of it. A
-    /// setting added to `Config` is in the draft and its save row with no more code.
-    draft: Config,
-    /// The last Save wrote the draft, and nothing changed since: the save row says `Saved`.
-    just_saved: bool,
-    /// The settings file against what Splat last read or wrote.
-    file: FileState,
-    /// A recording is live, so a new input cannot apply to it.
-    pub recording_now: bool,
-    focus: Option<RecordingDestination>,
-    /// Non-secret fields only, while switching between presets in this edit.
-    choices: Vec<ServiceDraft>,
     started: bool,
+    path: Option<PathBuf>,
+    seen: Option<Vec<u8>>,
+    file: FileState,
+    saved: Config,
+    draft: Config,
+    recovery: recovery::Editor,
+    just_saved: bool,
     save_error: Option<String>,
+    pub acts: Acts<Self>,
+    focus: Option<RecordingDestination>,
+    pub recording_now: bool,
     probe: Option<Probe>,
+    probing: Option<mpsc::Receiver<Probe>>,
+    probed: Option<Instant>,
+    sound: Option<SoundCheck>,
+    codex_found: bool,
+    ctx: StateContext,
+    vault: Keyring,
+    keys: [Keys; 2],
+    replacing: Option<KeyReplacement>,
     #[cfg(any(test, feature = "test-support"))]
     recorder_offline: bool,
-    probing: Option<mpsc::Receiver<Probe>>,
-    probed: Option<std::time::Instant>,
-    codex_found: bool,
-    vault: Keyring,
-    wake: Waker,
-    replacing: Option<view::KeyReplacement>,
-    speech_key: KeyField,
-    llm_key: KeyField,
-    /// `Reset` of an instruction: the DM's words it replaced, with Undo
-    /// (`view::PromptReset`). It ends with the DM's next edit of that instruction, its next
-    /// Reset, its Undo, Discard, and a read of the file that replaces the instruction.
-    prompt_resets: Undos<view::PromptReset>,
-    /// `Discard` of the form: the draft it dropped, with Undo (`view::FormDiscard`). It ends at
-    /// the form's next edit, Save, Discard, and any read of the file.
-    discards: Undos<view::FormDiscard>,
 }
 
 impl ProcessingSettings {
-    fn start(&mut self, ctx: &StateContext) {
-        if self.started {
-            return;
-        }
-        self.started = true;
-        self.wake = ctx.waker();
-        self.read_file();
-        self.probing = Some(recording::probe());
-        // Test builds behave the same on every computer.
-        self.codex_found = cfg!(any(test, feature = "test-support")) || recording::on_path("codex");
-        for slot in [KeySlot::Speech, KeySlot::Llm] {
-            self.check_keys(slot);
-        }
-    }
-
-    /// The settings in use by recording and processing: the saved ones, never the form's.
-    pub fn in_use(&self) -> &Config {
-        &self.saved
-    }
-
-    /// Look again for recorders and inputs. A microphone can be plugged in at any time.
-    pub fn look_again(&mut self) {
-        #[cfg(any(test, feature = "test-support"))]
-        if self.recorder_offline {
-            return;
-        }
-        if self.probing.is_none() {
-            self.probing = Some(recording::probe());
-            self.probed = Some(std::time::Instant::now());
-        }
-    }
-
     pub fn poll(&mut self, ctx: &StateContext) {
-        self.start(ctx);
-        // The table is waiting while a chosen input is missing, so keep looking.
-        if self.input_missing()
-            && self
-                .probed
-                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5))
-        {
+        if !self.started {
+            self.started = true;
+            self.ctx = ctx.clone();
+            let test = cfg!(any(test, feature = "test-support"));
+            if !test {
+                self.path = directories::ProjectDirs::from("", "", "splat")
+                    .map(|dirs| dirs.config_dir().join(FILE));
+            }
+            self.read_file();
+            self.probing = Some(recording::probe());
+            self.codex_found = test || recording::on_path("codex");
+            SLOTS.into_iter().for_each(|slot| self.check_keys(slot));
+        }
+        // The table waits while a chosen input is missing, so keep looking.
+        let due = |at: Instant| at.elapsed() >= Duration::from_secs(5);
+        if self.input_missing() && self.probed.is_none_or(due) {
             self.look_again();
         }
         if let Some(mut found) = self.probing.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -660,121 +411,67 @@ impl ProcessingSettings {
             let previous = self.tool();
             self.probe = Some(found);
             self.probing = None;
-            if self.tool() != previous || self.missing_input(self.chosen_input()) {
+            if self.tool() != previous || self.missing(self.chosen_input()) {
                 self.sound = None;
             }
         } else if self.probing.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
         if let Some(SoundCheck::Listening(reply)) = &self.sound {
-            let result = match reply.try_recv() {
+            let words = match reply.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => None,
                 Ok(Some(true)) => Some("Heard sound."),
                 Ok(Some(false)) => Some("No sound. Check the microphone and try again."),
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
-                    Some("Could not check this input. Refresh and try again.")
-                }
-                Err(mpsc::TryRecvError::Empty) => None,
+                _ => Some("Could not check this input. Refresh and try again."),
             };
-            if let Some(words) = result {
+            if let Some(words) = words {
                 self.sound = Some(SoundCheck::Result(words));
             }
         }
-        self.speech_key.poll();
-        self.llm_key.poll();
+        self.keys.iter_mut().for_each(Keys::poll);
     }
 
-    pub fn sound_status(&self) -> Option<&'static str> {
-        match &self.sound {
-            Some(SoundCheck::Listening(_)) => Some("Listening for two seconds…"),
-            Some(SoundCheck::Result(words)) => Some(words),
-            None => None,
+    /// What recording and processing use, never the form.
+    pub fn in_use(&self) -> &Config {
+        &self.saved
+    }
+}
+
+impl ProcessingSettings {
+    pub fn look_again(&mut self) {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.recorder_offline {
+            return;
+        }
+        if self.probing.is_none() {
+            self.probing = Some(recording::probe());
+            self.probed = Some(Instant::now());
         }
     }
 
-    pub fn sound_lock(&self) -> Option<&'static str> {
-        if self.recording_now {
-            Some("A session is recording.")
-        } else if self.probing() {
-            Some("Looking for recording devices.")
-        } else if self.missing_input(self.chosen_input()) {
-            Some("The selected input is unavailable. Refresh the device list.")
-        } else if matches!(self.sound, Some(SoundCheck::Listening(_))) {
-            Some("Already checking this input.")
-        } else {
-            None
-        }
-    }
-
-    pub fn check_sound(&mut self, ctx: &StateContext) {
-        if self.sound_lock().is_none()
-            && let Some(tool) = self.tool()
-        {
-            let input = self.chosen_input().map(str::to_owned);
-            self.sound = Some(SoundCheck::Listening(
-                ctx.background(move || tool.check_input(input.as_deref())),
-            ));
-        }
-    }
-
-    fn check_keys(&mut self, slot: KeySlot) {
-        let vault = self.vault.clone();
-        self.field(slot).directory =
-            Directory::Checking(key_task(&self.wake, move || vault.list(slot)));
-    }
-
-    fn key(&self, slot: KeySlot) -> &KeyField {
-        match slot {
-            KeySlot::Speech => &self.speech_key,
-            KeySlot::Llm => &self.llm_key,
-        }
-    }
-
-    fn key_input(&self, slot: KeySlot) -> KeyInput {
-        KeyInput {
-            slot,
-            revision: self.key(slot).revision,
-        }
-    }
-
-    fn field(&mut self, slot: KeySlot) -> &mut KeyField {
-        match slot {
-            KeySlot::Speech => &mut self.speech_key,
-            KeySlot::Llm => &mut self.llm_key,
-        }
-    }
-
-    /// Discard, Undo, saves and file merges all change the same input.
-    fn swap_draft(&mut self, draft: Config) -> Config {
-        if self.draft.input != draft.input {
-            self.sound = None;
-        }
-        std::mem::replace(&mut self.draft, draft)
-    }
-
-    fn replace_draft(&mut self, draft: Config) {
-        for slot in [KeySlot::Speech, KeySlot::Llm] {
-            if self.draft.service(slot) != draft.service(slot) {
-                self.field(slot).clear();
-            }
-        }
-        self.swap_draft(draft);
-    }
-
-    pub fn tool(&self) -> Option<recording::Tool> {
-        self.probe.as_ref().and_then(|probe| probe.tool)
-    }
-
-    /// Still looking for a recorder, so the app cannot yet say there is none.
     pub fn probing(&self) -> bool {
         self.probing.is_some()
     }
 
-    /// Only a saved choice of System default permits recording from the default input.
-    pub fn input(&self) -> Option<&str> {
-        self.saved.input.as_deref()
+    pub fn tool(&self) -> Option<recording::Tool> {
+        self.probe.as_ref()?.tool
     }
 
-    /// The same check applies to Record and to a restart after a stall.
+    fn inputs(&self) -> &[recording::Input] {
+        let choose = self.tool().is_some_and(recording::Tool::can_choose_input);
+        let probe = self.probe.as_ref().filter(|_| choose);
+        probe.map_or(&[], |probe| &probe.inputs)
+    }
+
+    fn missing(&self, chosen: Option<&str>) -> bool {
+        chosen.is_some_and(|name| self.inputs().iter().all(|input| input.name != name))
+    }
+
+    /// A recording waits for its input, and never moves to another microphone.
+    pub fn input_missing(&self) -> bool {
+        self.missing(self.saved.input.as_deref())
+    }
+
     pub fn ready_recorder(&self) -> Result<recording::Tool, &'static str> {
         if self.probing() {
             return Err("Looking for a recorder.");
@@ -786,39 +483,810 @@ impl ProcessingSettings {
         Ok(tool)
     }
 
-    fn available_inputs(&self) -> &[recording::Input] {
-        self.probe
-            .as_ref()
-            .filter(|probe| probe.tool.is_some_and(recording::Tool::can_choose_input))
-            .map_or(&[], |probe| probe.inputs.as_slice())
-    }
-
-    /// Use the device the saved settings will record, even with an unsaved Settings draft.
     pub fn recording_input_label(&self) -> &str {
-        let Some(name) = self.input() else {
+        let Some(name) = self.saved.input.as_deref() else {
             return "System default";
         };
-        self.probe
-            .as_ref()
-            .and_then(|probe| probe.inputs.iter().find(|input| input.name == name))
-            .map_or(name, |input| input.description.as_str())
+        let mut known = self.probe.iter().flat_map(|probe| &probe.inputs);
+        known
+            .find(|input| input.name == name)
+            .map_or(name, |input| &input.description)
     }
 
-    /// The chosen input is gone. Recording stops here, not on another microphone.
-    pub fn input_missing(&self) -> bool {
-        self.missing_input(self.input())
+    pub fn recorder(&self) -> (String, Option<InputMenu>) {
+        let Some(probe) = &self.probe else {
+            return ("Looking for a recorder…".into(), None);
+        };
+        let Some(tool) = probe.tool else {
+            return ("No recorder found. Install pw-record (PipeWire), parecord (PulseAudio) or arecord (ALSA). Notes and the timeline work without one.".into(), None);
+        };
+        let mut help = format!(
+            "Records with {} as 16 kHz mono WAV. Audio goes to Recordings in the session folder.",
+            tool.name()
+        );
+        let chosen = self.chosen_input();
+        if !tool.can_choose_input() {
+            if chosen.or(self.saved.input.as_deref()).is_none() {
+                return (help, None);
+            }
+            help.push_str(" This recorder uses only the system default. Choose System default and save settings to use it.");
+        }
+        let mut choices = vec![(None, "System default".to_owned())];
+        let inputs = self.inputs().iter();
+        choices.extend(inputs.map(|input| (Some(input.name.clone()), input.description.clone())));
+        if let Some(name) = chosen.filter(|name| self.missing(Some(name))) {
+            choices.push((Some(name.to_owned()), format!("{name} (unavailable)")));
+        }
+        (help, Some(choices))
     }
 
-    fn missing_input(&self, chosen: Option<&str>) -> bool {
-        chosen.is_some_and(|name| {
-            !self
-                .available_inputs()
-                .iter()
-                .any(|input| input.name == name)
+    pub fn chosen_input(&self) -> Option<&str> {
+        self.draft.input.as_deref()
+    }
+
+    pub fn set_input(&mut self, input: Option<String>) {
+        self.edit(|draft| draft.input = input);
+    }
+
+    pub fn sound_status(&self) -> Option<&'static str> {
+        self.sound.as_ref().map(|sound| match sound {
+            SoundCheck::Listening(_) => "Listening for two seconds…",
+            SoundCheck::Result(words) => words,
         })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    pub fn sound_lock(&self) -> Option<&'static str> {
+        if self.recording_now {
+            Some("A session is recording.")
+        } else if self.probing() {
+            Some("Looking for recording devices.")
+        } else if self.missing(self.chosen_input()) {
+            Some("The selected input is unavailable. Refresh the device list.")
+        } else if matches!(self.sound, Some(SoundCheck::Listening(_))) {
+            Some("Already checking this input.")
+        } else {
+            None
+        }
+    }
+
+    pub fn check_sound(&mut self, ctx: &StateContext) {
+        if let (None, Some(tool)) = (self.sound_lock(), self.tool()) {
+            let input = self.draft.input.clone();
+            let reply = ctx.background(move || tool.check_input(input.as_deref()));
+            self.sound = Some(SoundCheck::Listening(reply));
+        }
+    }
+}
+
+impl ProcessingSettings {
+    /// A pasted key never stays for another service.
+    fn set_draft(&mut self, draft: Config) {
+        if draft == self.draft {
+            return;
+        }
+        if self.draft.input != draft.input {
+            self.sound = None;
+        }
+        for slot in SLOTS {
+            if self.draft.service(slot) != draft.service(slot) {
+                self.keys[slot as usize].clear();
+            }
+        }
+        let old = std::mem::replace(&mut self.draft, draft);
+        for prompt in [Prompt::Clean, Prompt::Review] {
+            if old.prompt(prompt) != self.prompt(prompt) {
+                self.acts.changed(prompt as usize);
+            }
+        }
+        self.acts.changed(FORM);
+        self.just_saved = false;
+        if self.draft == self.saved && self.file == FileState::Conflict {
+            self.file = FileState::InStep;
+        }
+    }
+
+    fn edit(&mut self, change: impl FnOnce(&mut Config)) {
+        let mut draft = self.draft.clone();
+        change(&mut draft);
+        self.set_draft(draft);
+    }
+
+    pub fn setting(&self, setting: Setting) -> &str {
+        match setting {
+            Setting::SpeechUrl => &self.draft.speech_url,
+            Setting::SpeechModel => &self.draft.speech_model,
+            Setting::LlmUrl => &self.draft.llm_url,
+            Setting::LlmModel => &self.draft.llm_model,
+        }
+    }
+
+    pub fn setting_is_blank(&self, setting: Setting) -> bool {
+        self.setting(setting).trim().is_empty()
+    }
+
+    pub fn prompt(&self, prompt: Prompt) -> &str {
+        self.draft.prompt(prompt)
+    }
+
+    pub fn prompt_changed(&self, prompt: Prompt) -> bool {
+        self.prompt(prompt) != Config::default().prompt(prompt)
+    }
+
+    pub fn set_prompt(&mut self, prompt: Prompt, words: &str) {
+        self.edit(|draft| match prompt {
+            Prompt::Clean => draft.clean_prompt = words.to_owned(),
+            Prompt::Review => draft.review_prompt = words.to_owned(),
+        });
+    }
+
+    pub fn reset_prompt(&mut self, prompt: Prompt) {
+        let words = self.prompt(prompt).to_owned();
+        let pass = ["first", "second"][prompt as usize];
+        self.set_prompt(prompt, Config::default().prompt(prompt));
+        self.acts.done(
+            prompt as usize,
+            format!("{} pass instructions are Splat’s own again.", capital(pass)),
+            format!("Undo change to {pass} pass instructions"),
+            move |settings: &mut Self| {
+                settings.set_prompt(prompt, &words);
+                Ok(())
+            },
+        );
+    }
+
+    pub fn discard_settings(&mut self) {
+        let draft = self.draft.clone();
+        self.set_draft(self.saved.clone());
+        self.keys.iter_mut().for_each(Keys::clear);
+        self.just_saved = false;
+        self.save_error = None;
+        if draft != self.saved {
+            self.acts.done(
+                FORM,
+                "Discarded the recording and processing changes.",
+                "Undo discard of recording and processing changes",
+                move |settings: &mut Self| {
+                    settings.set_draft(draft.clone());
+                    Ok(())
+                },
+            );
+        }
+    }
+
+    pub fn selected_service(&self, slot: KeySlot) -> ServiceChoice {
+        ServiceChoice::of(slot, self.draft.service(slot))
+    }
+
+    pub fn uses_codex(&self) -> bool {
+        self.draft.provider == Provider::CodexCli
+    }
+
+    pub fn codex_found(&self) -> bool {
+        self.codex_found
+    }
+
+    /// Gives the change back when it would drop a pasted key: the DM must agree first.
+    pub fn edit_service(&mut self, change: ServiceEdit) -> Option<(KeySlot, ServiceEdit)> {
+        let slot = match &change {
+            ServiceEdit::Service(choice) if *choice == self.selected_service(choice.slot) => None,
+            ServiceEdit::Service(choice) => Some(choice.slot),
+            ServiceEdit::Text(Setting::SpeechUrl, _) => Some(KeySlot::Speech),
+            ServiceEdit::Text(Setting::LlmUrl, _) => Some(KeySlot::Llm),
+            ServiceEdit::Text(..) => None,
+        };
+        if let Some(slot) = slot.filter(|slot| self.pasted_key(*slot)) {
+            return Some((slot, change));
+        }
+        self.apply_service(change);
+        None
+    }
+
+    pub fn apply_service(&mut self, change: ServiceEdit) {
+        let saved = self.saved.clone();
+        match change {
+            ServiceEdit::Text(setting, words) => self.edit(|draft| match setting {
+                Setting::SpeechUrl => draft.speech_url = words,
+                Setting::SpeechModel => draft.speech_model = words,
+                Setting::LlmUrl => draft.llm_url = words,
+                Setting::LlmModel => draft.llm_model = words,
+            }),
+            ServiceEdit::Service(chosen) if chosen == self.selected_service(chosen.slot) => {}
+            ServiceEdit::Service(chosen) => {
+                let back = chosen == ServiceChoice::of(chosen.slot, saved.service(chosen.slot));
+                let own = |saved: String, own: &str| if back { saved } else { own.to_owned() };
+                self.edit(|draft| match chosen.slot {
+                    KeySlot::Speech => {
+                        draft.speech_url = own(saved.speech_url, chosen.address());
+                        draft.speech_model = own(saved.speech_model, chosen.model());
+                    }
+                    KeySlot::Llm => {
+                        draft.provider = chosen.provider();
+                        draft.llm_url = own(saved.llm_url, chosen.address());
+                        draft.llm_model = own(saved.llm_model, chosen.model());
+                    }
+                });
+            }
+        }
+    }
+
+    pub fn settings_draft(&self) -> bool {
+        self.draft != self.saved
+    }
+
+    pub fn pasted_keys(&self) -> bool {
+        self.keys.iter().any(Keys::pasted)
+    }
+
+    pub fn pasted_key(&self, slot: KeySlot) -> bool {
+        self.keys[slot as usize].pasted()
+    }
+
+    pub fn settings_unsaved(&self) -> bool {
+        self.settings_draft() || self.pasted_keys()
+    }
+
+    pub fn save_state(&self) -> Save<'static> {
+        let any = |is: fn(&Keys, &KeyService) -> bool| {
+            let shown = |slot| Some((&self.keys[slot as usize], self.draft.key_service(slot)?));
+            let mut shown = SLOTS.into_iter().filter_map(shown);
+            self.just_saved && shown.any(|(keys, service)| is(keys, &service))
+        };
+        let waits = self.key_wait().or(match self.file {
+            FileState::Unreadable(_) => Some("Read the settings file again, or replace it, first."),
+            FileState::Gone => Some("Make the settings file again first."),
+            _ => None,
+        });
+        Save {
+            changed: self.settings_unsaved(),
+            waits: waits.map(Into::into),
+            conflict: self.file == FileState::Conflict,
+            failed: self.save_error.is_some() || any(|keys, key| keys.fault(key).is_some()),
+            saved: self.just_saved && !any(|keys, key| keys.held(key).is_some()),
+            ..Save::default()
+        }
+    }
+
+    pub fn save_settings(&mut self) {
+        if self.save_state().can_save() {
+            self.save_form(false);
+        }
+    }
+
+    /// Asks before any write that would replace a saved key (`take_replacement`).
+    fn save_form(&mut self, repair: bool) {
+        if self.key_wait().is_some() {
+            return;
+        }
+        let pasted = SLOTS.into_iter().filter(|slot| self.pasted_key(*slot));
+        let replaced = pasted.filter_map(|slot| self.shown_key(slot));
+        let keys: Vec<_> = replaced.map(|service| self.key_row(&service)).collect();
+        if keys.is_empty() {
+            self.commit(repair);
+        } else {
+            self.replacing = Some(KeyReplacement { keys, repair });
+        }
+    }
+
+    pub fn take_replacement(&mut self) -> Option<KeyReplacement> {
+        self.replacing.take()
+    }
+
+    pub fn confirm_replacement(&mut self, agreed: &KeyReplacement) {
+        if self.key_wait().is_none() {
+            self.commit(agreed.repair);
+        }
+    }
+
+    fn commit(&mut self, repair: bool) {
+        self.save_error = None;
+        if !self.write_file(repair) {
+            return;
+        }
+        self.saved = self.draft.clone();
+        self.focus = None;
+        self.just_saved = true;
+        self.acts.changed(FORM);
+        for slot in SLOTS {
+            let keys = &mut self.keys[slot as usize];
+            if keys.pasted()
+                && let Some(service) = self.saved.key_service(slot)
+            {
+                let secret = Zeroizing::new(keys.typing.trim().to_owned());
+                keys.clear();
+                self.save_key(service, secret);
+            }
+        }
+    }
+
+    /// An outside edit that changed nothing of the form gets one more try.
+    fn write_file(&mut self, repair: bool) -> bool {
+        let Some(path) = self.path.clone() else {
+            return true;
+        };
+        for _ in 0..2 {
+            // A field that Splat does not know stays.
+            let seen = self.seen.as_deref();
+            let mut object: Map<String, Value> = seen
+                .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                .unwrap_or_default();
+            object.extend(fields(&self.draft));
+            let bytes = serde_json::to_vec_pretty(&object).unwrap_or_default();
+            match file_batch::write(&path, seen, &bytes) {
+                Ok(()) => {
+                    (self.seen, self.file) = (Some(bytes), FileState::InStep);
+                    return true;
+                }
+                Err(reason) if reason.changed() => {
+                    self.read_file();
+                    if self.file != FileState::InStep {
+                        return false;
+                    }
+                    if repair {
+                        break;
+                    }
+                }
+                Err(reason) => {
+                    self.save_error = Some(reason.words(&path));
+                    return false;
+                }
+            }
+        }
+        self.save_error = Some("The settings file changed again. Check it and try again.".into());
+        false
+    }
+
+    fn read_file(&mut self) {
+        let Some(path) = &self.path else { return };
+        let bytes = match fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                let words = splat_content::file_fault::on_read(path)(e);
+                self.file = FileState::Unreadable(words);
+                return;
+            }
+        };
+        let had_file = std::mem::replace(&mut self.seen, bytes).is_some();
+        let file = match &self.seen {
+            None if had_file => {
+                self.file = FileState::Gone;
+                return;
+            }
+            None => Config::default(),
+            Some(bytes) => match serde_json::from_slice(bytes) {
+                Ok(file) => file,
+                Err(_) => {
+                    self.file = FileState::Unreadable(format!("{FILE} could not be read."));
+                    return;
+                }
+            },
+        };
+        let same = file == self.saved || file == self.draft;
+        let follow = !self.settings_unsaved();
+        self.saved = file;
+        self.file = FileState::InStep;
+        if follow {
+            self.set_draft(self.saved.clone());
+        } else if !same {
+            self.file = FileState::Conflict;
+        }
+    }
+
+    pub fn recover(&mut self, drafts: &mut recovery::Drafts) {
+        if !self.started {
+            return;
+        }
+        let (claim, kept) = drafts.claim::<Kept>(&self.recovery, recovery::Kind::RECORDING);
+        if let Some(kept) = kept {
+            self.set_draft(kept.mine);
+            if self.file == FileState::InStep && self.settings_draft() {
+                if kept.had_file && self.seen.is_none() {
+                    self.file = FileState::Gone;
+                } else if kept.conflict || kept.before != self.saved {
+                    self.file = FileState::Conflict;
+                }
+            }
+        }
+        claim.changes(drafts, self.settings_draft(), || Kept {
+            had_file: self.seen.is_some() || self.file == FileState::Gone,
+            conflict: self.file == FileState::Conflict,
+            before: self.saved.clone(),
+            mine: self.draft.clone(),
+        });
+    }
+
+    pub fn file_choice(&mut self, press: Press) {
+        match (press, &self.file) {
+            (Press::ReadAgain, FileState::Unreadable(_)) => self.read_file(),
+            (Press::Replace, FileState::Unreadable(_)) | (Press::MakeAgain, FileState::Gone) => {
+                self.save_form(true);
+            }
+            (Press::KeepMine, FileState::Conflict) => self.file = FileState::InStep,
+            (Press::UseFile, FileState::Conflict) => {
+                self.file = FileState::InStep;
+                self.set_draft(self.saved.clone());
+            }
+            _ => {}
+        }
+    }
+
+    pub fn comparison(&self) -> Option<(String, [String; 2])> {
+        if self.file != FileState::Conflict {
+            return None;
+        }
+        let forms = [&self.draft, &self.saved].map(fields);
+        let differ = |field: &&String| forms[0][*field] != forms[1][*field];
+        let differ: Vec<_> = forms[0].keys().filter(differ).collect();
+        let sides = forms.each_ref().map(|form| {
+            let words = differ.iter().map(|field| {
+                let words = form[*field].as_str().unwrap_or("nothing");
+                match differ.len() {
+                    1 => words.to_owned(),
+                    _ => format!("{}\n{words}", field.replace('_', " ")),
+                }
+            });
+            words.collect::<Vec<_>>().join("\n\n")
+        });
+        Some(("Recording settings".into(), sides))
+    }
+
+    pub fn notes(&self) -> Vec<Note> {
+        let file: Option<Note> = match &self.file {
+            FileState::InStep => None,
+            FileState::Unreadable(why) => Some((
+                Tone::Error,
+                format!("{why} Splat keeps it, and Save waits. Fix it and read it again, or replace it with these settings."),
+                &[
+                    ("Read it again", Press::ReadAgain),
+                    ("Replace it with these settings", Press::Replace),
+                ],
+            )),
+            FileState::Gone => Some((
+                Tone::Error,
+                format!("{FILE} is gone. Save waits until you make it again with these settings."),
+                &[("Make it again", Press::MakeAgain)],
+            )),
+            FileState::Conflict => Some((
+                Tone::Warning,
+                "The settings file changed outside Splat while you had changes here. Choose whose words stay.".into(),
+                &[
+                    ("Compare changes", Press::Compare),
+                    ("Keep mine", Press::KeepMine),
+                    ("Use the file’s words", Press::UseFile),
+                ],
+            )),
+        };
+        let mut notes = Vec::from_iter(file);
+        let mut note = |tone, words: String| notes.push((tone, words, &[]));
+        if let Some(error) = &self.save_error {
+            let keys = if self.pasted_keys() {
+                " No keys changed."
+            } else {
+                ""
+            };
+            note(
+                Tone::Error,
+                format!("These settings were not saved. {error}{keys}"),
+            );
+        }
+        if self.recording_now && self.tool().is_some_and(recording::Tool::can_choose_input) {
+            let words =
+                "A new input applies to the next recording. Stop and record again to use it.";
+            note(Tone::Info, words.into());
+        }
+        let changed = |slot| self.draft.service(slot) != self.saved.service(slot);
+        if SLOTS.into_iter().any(changed) {
+            note(
+                Tone::Info,
+                "Select Save settings to switch services.".into(),
+            );
+        } else if let Some(SettingsLink { words, key }) = self.problem(AudioPlan::All) {
+            let place = match key.map(|key| key.slot) {
+                Some(KeySlot::Speech) => " under Speech service to transcribe audio",
+                Some(KeySlot::Llm) => " under Transcript and summary",
+                None => "",
+            };
+            let words = words.trim_end_matches('.').replace(" in Settings", place);
+            note(Tone::Info, format!("{words}."));
+        }
+        notes
+    }
+}
+
+impl ProcessingSettings {
+    fn run_errand(&mut self, slot: KeySlot, errand: Errand) {
+        self.keys[slot as usize].run(&self.ctx, &self.vault, slot, errand);
+    }
+
+    pub fn check_keys(&mut self, slot: KeySlot) {
+        self.run_errand(slot, Errand::List);
+    }
+
+    fn usable_key(&self, slot: KeySlot) -> Option<KeyService> {
+        let service = self.saved.key_service(slot)?;
+        self.keys[slot as usize].usable(&service).then_some(service)
+    }
+
+    pub fn has_key(&self, slot: KeySlot) -> bool {
+        self.usable_key(slot).is_some()
+    }
+
+    fn shown_key(&self, slot: KeySlot) -> Option<KeyService> {
+        let service = self.draft.key_service(slot)?;
+        self.keys[slot as usize].has(&service).then_some(service)
+    }
+
+    fn save_key(&mut self, service: KeyService, secret: Secret) {
+        let slot = service.slot;
+        let held = &mut self.keys[slot as usize].held;
+        held.retain(|(owner, _)| *owner != service);
+        held.push((service.clone(), secret));
+        self.run_errand(slot, Errand::Save(service));
+    }
+
+    fn key_wait(&self) -> Option<&'static str> {
+        let mut pasted = SLOTS.into_iter().filter(|slot| self.pasted_key(*slot));
+        pasted.find_map(|slot| {
+            let keys = &self.keys[slot as usize];
+            match (&keys.errand, &keys.fault) {
+                _ if self.draft.key_service(slot).is_none() => {
+                    Some("Enter a valid service address before saving a key.")
+                }
+                (Some(_), _) => Some(WAIT),
+                (_, Some((Errand::List, _))) => {
+                    Some("Check the saved keys again before saving a new key.")
+                }
+                _ => None,
+            }
+        })
+    }
+
+    fn key_row(&self, service: &KeyService) -> KeyRow {
+        let KeyService {
+            slot,
+            provider,
+            address,
+        } = service;
+        let api = match provider {
+            Provider::Anthropic => "Anthropic",
+            _ => "OpenAI-compatible service",
+        };
+        let name = key_name(*slot, *provider, address);
+        let keys = &self.keys[*slot as usize];
+        let doing = keys.doing(Some(service));
+        KeyRow {
+            service: service.clone(),
+            name: capital(&name),
+            remove: format!("Remove {name}"),
+            detail: format!("{api} · {}", shown_address(address)),
+            temporary: keys.held(service).is_some() && doing.is_none(),
+            pending: doing.or(keys.errand.is_some().then_some(WAIT)),
+            error: keys.fault(service),
+        }
+    }
+
+    pub fn other_keys(&self) -> Vec<KeyRow> {
+        let shown = SLOTS.map(|slot| self.draft.key_service(slot));
+        let mut rows = Vec::new();
+        for keys in &self.keys {
+            let held = keys.held.iter().map(|(service, _)| service);
+            let saved = keys
+                .saved
+                .iter()
+                .filter(|service| keys.held(service).is_none());
+            let other = saved
+                .chain(held)
+                .filter(|key| !shown.iter().flatten().any(|s| s == *key));
+            rows.extend(other.map(|service| self.key_row(service)));
+        }
+        rows
+    }
+
+    pub fn listing(&self, slot: KeySlot) -> Option<Result<&'static str, &str>> {
+        let keys = &self.keys[slot as usize];
+        match (&keys.errand, &keys.fault) {
+            (Some((Errand::List, _)), _) => keys.doing(None).map(Ok),
+            (_, Some((Errand::List, error))) => Some(Err(error)),
+            _ => None,
+        }
+    }
+
+    pub fn key_view(&self, slot: KeySlot) -> KeyView {
+        let keys = &self.keys[slot as usize];
+        let key = self.shown_key(slot);
+        let row = key.as_ref().map(|key| self.key_row(key));
+        let (provider, address) = self.draft.service(slot);
+        let other = match (keys.saved.as_slice(), keys.held.as_slice()) {
+            ([only], []) | ([], [(only, _)]) => Some(only),
+            _ => None,
+        };
+        let other = other.filter(|_| key.is_none() && !keys.pasted() && !super::is_local(address));
+        let failed = self.listing(slot).and_then(Result::err);
+        let held = row.as_ref().is_some_and(|row| row.temporary);
+        let fits = key.as_ref().is_some_and(|key| keys.usable(key));
+        KeyView {
+            typing: keys.typing.to_string(),
+            revision: keys.revision,
+            saved: fits && key.as_ref().is_some_and(|key| keys.held(key).is_none()),
+            fits,
+            retry: failed.is_some() || held && !keys.pasted(),
+            pending: keys.doing(key.as_ref()),
+            for_another: other.map(|key| {
+                format!(
+                    "This key is for {}, so Splat will not send it to {}.",
+                    service_name(slot, key.provider, &key.address),
+                    service_name(slot, provider, address)
+                )
+            }),
+            fault: failed
+                .map(str::to_owned)
+                .or_else(|| row.as_ref()?.error.clone()),
+            remove: row.filter(|_| keys.errand.is_none()),
+        }
+    }
+
+    /// Edits belong to the field that sent them. A field for another service has another number.
+    pub fn edit_key(&mut self, slot: KeySlot, revision: u64, words: &str) -> bool {
+        let keys = &mut self.keys[slot as usize];
+        if keys.revision != revision || *keys.typing == words {
+            return false;
+        }
+        keys.typing = Zeroizing::new(words.to_owned());
+        self.just_saved = false;
+        self.acts.changed(FORM);
+        true
+    }
+
+    pub fn retry_key(&mut self, slot: KeySlot) {
+        if matches!(self.listing(slot), Some(Err(_))) {
+            self.check_keys(slot);
+        } else if let Some(key) = self.shown_key(slot) {
+            self.save_again(&self.key_row(&key));
+        }
+    }
+
+    pub fn save_again(&mut self, row: &KeyRow) {
+        let slot = row.service.slot;
+        let keys = &self.keys[slot as usize];
+        if keys.errand.is_none() && keys.held(&row.service).is_some() {
+            self.run_errand(slot, Errand::Save(row.service.clone()));
+        }
+    }
+
+    pub fn remove_key(&mut self, row: &KeyRow) {
+        let keys = &mut self.keys[row.service.slot as usize];
+        if keys.errand.is_some() {
+            return;
+        }
+        if keys.held(&row.service).is_some() {
+            keys.held.retain(|(owner, _)| *owner != row.service);
+            keys.fault = None;
+        } else if keys.has(&row.service) {
+            self.run_errand(row.service.slot, Errand::Remove(row.service.clone()));
+        }
+    }
+
+    pub fn key_close_warning(&self) -> Option<String> {
+        let changing = |keys: &Keys| !matches!(keys.errand, None | Some((Errand::List, _)));
+        if self.keys.iter().any(changing) {
+            return Some("Closing now may interrupt saving or removing an API key.".into());
+        }
+        let mut names = Vec::new();
+        for slot in SLOTS {
+            let keys = &self.keys[slot as usize];
+            let typed = keys.pasted().then(|| self.draft.service(slot));
+            let held = keys.held.iter();
+            let held = held.map(|(service, _)| (service.provider, service.address.as_str()));
+            names.extend(
+                typed
+                    .into_iter()
+                    .chain(held)
+                    .map(|(p, a)| capital(&key_name(slot, p, a))),
+            );
+        }
+        names.dedup();
+        (!names.is_empty()).then(|| format!("{} will be lost on close.", names.join(", ")))
+    }
+
+    pub fn problem(&self, plan: AudioPlan) -> Option<SettingsLink> {
+        let words = |words: String| Some(SettingsLink { words, key: None });
+        if let Some(reason) = self.saved.problem(plan) {
+            return words(reason);
+        }
+        let codex = self.saved.provider == Provider::CodexCli;
+        let needs = |slot| !self.has_key(slot) && !super::is_local(self.saved.service(slot).1);
+        let slot = if plan.sends_audio() && needs(KeySlot::Speech) {
+            KeySlot::Speech
+        } else if codex && !self.codex_found {
+            return words("The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into());
+        } else if !codex && needs(KeySlot::Llm) {
+            KeySlot::Llm
+        } else {
+            return None;
+        };
+        let (provider, address) = self.saved.service(slot);
+        let words = match service_name(slot, provider, address) {
+            "OpenAI" => "Save an OpenAI key in Settings".to_owned(),
+            name => format!("Save a key for {name} in Settings"),
+        };
+        let key = self.saved.key_service(slot);
+        Some(SettingsLink { words, key })
+    }
+
+    /// Takes the keys of the saved services now, and reads them on the worker.
+    pub(crate) fn key_loader(
+        &self,
+        plan: AudioPlan,
+    ) -> impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static + use<> {
+        let vault = self.vault.clone();
+        let source = |slot| {
+            let service = self.usable_key(slot)?;
+            let held = self.keys[slot as usize].held(&service).cloned();
+            Some((service, held))
+        };
+        let speech = plan
+            .sends_audio()
+            .then(|| source(KeySlot::Speech))
+            .flatten();
+        let llm = source(KeySlot::Llm);
+        move |request| {
+            let load = |key: Option<(KeyService, Option<Secret>)>| match key {
+                None | Some((_, Some(_))) => Ok(key.and_then(|(_, held)| held)),
+                Some((service, None)) => {
+                    let gone = "The saved key changed. Check the service and key in Settings.";
+                    vault.load(&service)?.map(Some).ok_or(gone.to_owned())
+                }
+            };
+            request.speech_key = load(speech)?;
+            request.llm_key = load(llm)?;
+            Ok(())
+        }
+    }
+
+    pub fn focus_recording(&mut self, destination: RecordingDestination) {
+        self.focus = Some(destination);
+    }
+
+    pub fn clear_focus(&mut self) {
+        self.focus = None;
+    }
+
+    pub fn take_focus_input(&mut self) -> bool {
+        let input = |focus: &mut _| matches!(focus, RecordingDestination::Input);
+        self.focus.take_if(input).is_some()
+    }
+
+    fn wanted_key(&self, slot: KeySlot) -> Option<(&KeyService, bool)> {
+        let Some(RecordingDestination::Processing(SettingsLink { key: Some(key), .. })) =
+            &self.focus
+        else {
+            return None;
+        };
+        let shown = self.draft.key_service(slot);
+        (key.slot == slot).then(|| (key, shown.as_ref() == Some(key)))
+    }
+
+    pub fn key_mismatch(&self, slot: KeySlot) -> Option<String> {
+        let (wanted, false) = self.wanted_key(slot)? else {
+            return None;
+        };
+        let name = service_name(slot, wanted.provider, &wanted.address);
+        Some(format!(
+            "The recording needs a key for {name}. Your draft uses a different service. Check the service before pasting a key."
+        ))
+    }
+
+    pub fn take_focus_key(&mut self, slot: KeySlot) -> bool {
+        let take = matches!(self.wanted_key(slot), Some((_, true)));
+        if take {
+            self.focus = None;
+        }
+        take
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl ProcessingSettings {
     pub fn simulate_no_recorder(&mut self) {
         self.recorder_offline = true;
         self.probing = None;
@@ -828,21 +1296,10 @@ impl ProcessingSettings {
         });
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_recorder_plugged_in(&mut self) {
         self.recorder_offline = false;
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn simulate_failed_key_save(&mut self, slot: KeySlot) {
-        let owner = self.draft.key_service(slot).expect("service with a key");
-        let prior = self.key(slot).find(&owner).and_then(KeyState::stamp);
-        let key = ProcessingKey::new(owner, "failed-key-fixture");
-        self.field(slot)
-            .put(KeyState::Held(prior, key, "Locked.".into()));
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_matching_microphones(&mut self) {
         let mut probe = recording::probe().recv().unwrap();
         for input in &mut probe.inputs {
@@ -852,564 +1309,44 @@ impl ProcessingSettings {
         self.probe = Some(probe);
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_input(&mut self, name: &str) {
         self.saved.input = Some(name.to_owned());
         self.draft.input = Some(name.to_owned());
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_prompt_conflict(&mut self, mine: &str, theirs: &str) {
-        self.set_prompt(view::Prompt::Clean, mine);
-        let edits = self.edits();
+        self.set_prompt(Prompt::Clean, mine);
         self.saved.clean_prompt = theirs.to_owned();
-        self.apply_edits(edits);
+        self.file = FileState::Conflict;
     }
 
-    /// Both keys saved for the services chosen now, as after the DM saved them in Settings.
-    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_failed_key_save(&mut self, slot: KeySlot) {
+        let service = self.draft.key_service(slot).expect("service with a key");
+        let keys = &mut self.keys[slot as usize];
+        let secret = Zeroizing::new("failed-key-fixture".into());
+        keys.held.push((service.clone(), secret));
+        keys.fault = Some((Errand::Save(service), "Locked.".into()));
+    }
+
     pub fn simulate_keys(&mut self) {
-        for slot in [KeySlot::Speech, KeySlot::Llm] {
+        for slot in SLOTS {
             if let Some(service) = self.saved.key_service(slot) {
-                let key = ProcessingKey::new(service.clone(), "fixture");
-                let stamp = self
-                    .vault
-                    .save(
-                        &key,
-                        self.key(slot).find(&service).and_then(KeyState::stamp),
-                    )
-                    .expect("fixture key");
-                let field = self.field(slot);
-                field.directory = Directory::Ready;
-                field.put(KeyState::Saved(service, stamp));
+                self.vault.save(&service, "fixture").expect("fixture key");
+                let keys = &mut self.keys[slot as usize];
+                (keys.errand, keys.fault) = (None, None);
+                keys.saved.push(service);
             }
         }
-        self.replace_draft(self.saved.clone());
+        self.set_draft(self.saved.clone());
+        self.keys.iter_mut().for_each(Keys::clear);
     }
 
-    /// A key for the service in use. A key saved or held for another service does not count,
-    /// because it must never be sent to a different company.
-    pub fn has_key(&self, slot: KeySlot) -> bool {
-        self.saved
-            .key_service(slot)
-            .is_some_and(|service| self.key(slot).find(&service).is_some_and(KeyState::usable))
+    pub fn choose_service(&mut self, slot: KeySlot, name: &str) {
+        let (choice, _) = ServiceChoice::menu(slot)
+            .find(|(_, words)| *words == name)
+            .expect("a listed service");
+        self.apply_service(ServiceEdit::Service(choice));
     }
-
-    /// Unlike a settings edit, a key never goes into a recovery file.
-    pub fn key_close_warning(&self) -> Option<String> {
-        let fields = [&self.speech_key, &self.llm_key];
-        if fields.iter().any(|field| field.writing()) {
-            return Some("Closing now may interrupt saving or removing an API key.".into());
-        }
-        let mut keys = Vec::new();
-        for (slot, purpose) in [
-            (KeySlot::Speech, "Speech"),
-            (KeySlot::Llm, "Transcript and summary"),
-        ] {
-            let field = self.key(slot);
-            let mut add = |provider, address: &str| {
-                let name = key_service_name(provider, address);
-                let label = format!("{purpose} key ({name})");
-                if !keys.contains(&label) {
-                    keys.push(label);
-                }
-            };
-            if field.pasted() {
-                let (provider, address) = self.draft.service(slot);
-                add(provider, address);
-            }
-            for key in field.services.iter().filter_map(KeyState::held) {
-                add(key.service().provider, &key.service().address);
-            }
-        }
-        (!keys.is_empty()).then(|| format!("{} will be lost on close.", keys.join(", ")))
-    }
-
-    /// The first setting the job needs and the key field to focus, if any.
-    pub fn problem(&self, plan: super::AudioPlan) -> Option<SettingsLink> {
-        if let Some(reason) = self.saved.problem(plan) {
-            return Some(SettingsLink {
-                words: reason,
-                key: None,
-            });
-        }
-        let codex = self.saved.provider == Provider::CodexCli;
-        let slot = if plan.sends_audio()
-            && !self.has_key(KeySlot::Speech)
-            && !super::is_local(&self.saved.speech_url)
-        {
-            KeySlot::Speech
-        } else if codex && !self.codex_found {
-            return Some(SettingsLink { words: "The codex command was not found. Install Codex, or choose another transcript and summary service in Settings.".into(), key: None });
-        } else if !codex && !self.has_key(KeySlot::Llm) && !super::is_local(&self.saved.llm_url) {
-            KeySlot::Llm
-        } else {
-            return None;
-        };
-        let (provider, address) = self.saved.service(slot);
-        let words = match key_service_name(provider, address) {
-            "OpenAI" => "Save an OpenAI key in Settings".to_owned(),
-            name => format!("Save a key for {name} in Settings"),
-        };
-        Some(SettingsLink {
-            words,
-            key: self.saved.key_service(slot),
-        })
-    }
-
-    fn request_key(&self, slot: KeySlot) -> RequestKey {
-        let Some(owner) = self.saved.key_service(slot) else {
-            return RequestKey::None;
-        };
-        match self.key(slot).find(&owner) {
-            Some(KeyState::Saved(_, stamp)) => RequestKey::Keyring(owner, *stamp),
-            Some(KeyState::Held(_, key, _) | KeyState::Saving(_, key, _)) => {
-                RequestKey::Held(key.clone())
-            }
-            _ => RequestKey::None,
-        }
-    }
-
-    pub(crate) fn key_loader(
-        &self,
-        plan: super::AudioPlan,
-    ) -> impl FnOnce(&mut super::Request) -> Result<(), String> + Send + 'static {
-        let vault = self.vault.clone();
-        let speech = if plan.sends_audio() {
-            self.request_key(KeySlot::Speech)
-        } else {
-            RequestKey::None
-        };
-        let llm = self.request_key(KeySlot::Llm);
-        move |request| {
-            let read = |owner: &KeyService, stamp| vault.load_checked(owner, stamp);
-            request.speech_key = speech.load(KeySlot::Speech, &request.config, read)?;
-            request.llm_key = llm.load(KeySlot::Llm, &request.config, read)?;
-            Ok(())
-        }
-    }
-
-    /// Why a write must wait for the DM: the file's state in words, or `None` in step.
-    fn file_wait(&self) -> Option<&'static str> {
-        match self.file {
-            FileState::InStep => None,
-            FileState::Unreadable | FileState::Failed(_) => {
-                Some("Read the settings file again, or replace it, first.")
-            }
-            FileState::Gone => Some("Make the settings file again first."),
-            FileState::Conflict(_) => Some("Choose whose words stay below first."),
-        }
-    }
-
-    /// Write only over the bytes Splat read. Retry a merge only while every
-    /// pasted key still belongs to the same input the DM saw at Save.
-    fn write_settings(&mut self, action: FormWrite) -> Result<(), ()> {
-        let slots = [KeySlot::Speech, KeySlot::Llm];
-        let inputs = slots.map(|slot| self.key(slot).pasted().then(|| self.key_input(slot)));
-        for _ in 0..2 {
-            if !action.applies(&self.file) {
-                return Err(());
-            }
-            match self.store.save(&self.draft) {
-                Ok(()) => {
-                    self.save_error = None;
-                    self.file = FileState::InStep;
-                    return Ok(());
-                }
-                Err(NotWritten::Outside) => {
-                    self.save_error = None;
-                    self.read_file();
-                    let changed = inputs
-                        .map(|input| input.is_some_and(|old| self.key_input(old.slot) != old));
-                    let retry = match (changed[0], changed[1]) {
-                        (false, false) if action == FormWrite::Save => continue,
-                        (false, false) => break,
-                        (true, false) => {
-                            "The speech service changed outside Splat. Check the address and paste the speech key again."
-                        }
-                        (false, true) => {
-                            "The transcript and summary service changed outside Splat. Check the address and paste the transcript and summary key again."
-                        }
-                        (true, true) => {
-                            "Both services changed outside Splat. Check the addresses and paste both keys again."
-                        }
-                    };
-                    self.save_error = Some(if self.pasted_keys() {
-                        retry.to_owned()
-                    } else {
-                        format!("No keys changed. {retry}")
-                    });
-                    return Err(());
-                }
-                Err(NotWritten::Failed(error)) => {
-                    self.save_error = Some(error);
-                    return Err(());
-                }
-            }
-        }
-        self.save_error = Some("The settings file changed again. Check it and try again.".into());
-        Err(())
-    }
-
-    /// Only these edits can go into a local draft. Keys have a separate lifetime.
-    pub fn settings_draft(&self) -> bool {
-        self.draft != self.saved
-    }
-
-    /// Keep only edits to the settings form. The key fields, held keys, and raw settings
-    /// file (which can include fields Splat does not recognise) never enter recovery.
-    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        if !self.started {
-            return;
-        }
-        let (draft, draft_work) = drafts
-            .claim::<(bool, Edits)>(&self.draft_editor, splat_content::recovery::Kind::RECORDING);
-        if let Some((had_file, edits)) = draft_work {
-            self.apply_edits(edits);
-            if had_file
-                && self.store.baseline.is_none()
-                && !matches!(self.file, FileState::Failed(_))
-            {
-                self.file = FileState::Gone;
-            }
-        }
-        let had_file = self.store.baseline.is_some() || self.file == FileState::Gone;
-        draft.changes(drafts, self.settings_draft(), || (had_file, self.edits()));
-    }
-
-    fn edits(&self) -> Edits {
-        let mut old = fields(&self.saved);
-        fields(&self.draft)
-            .into_iter()
-            .filter_map(|(field, mine)| {
-                let before = old.remove(&field).unwrap_or_default();
-                let conflict = matches!(&self.file, FileState::Conflict(choices)
-                if choices.iter().any(|(key, _)| key == &field));
-                (before != mine).then_some((
-                    field,
-                    Edit {
-                        before,
-                        mine,
-                        conflict,
-                    },
-                ))
-            })
-            .collect()
-    }
-
-    /// Read the settings file, and set the form over it. Each field only the DM changed keeps
-    /// the DM's value; each field only the file changed takes the file's; a field both changed
-    /// differently waits for the DM's choice (`FileState::Conflict`). An instruction the file
-    /// replaced ends its Reset's Undo, and any read ends Discard's Undo.
-    fn read_file(&mut self) {
-        let had_file = self.store.baseline.is_some();
-        let file = match self.store.load() {
-            Read::Settings(file) => file,
-            Read::Missing if had_file => {
-                self.file = FileState::Gone;
-                return;
-            }
-            Read::Missing => Config::default(),
-            Read::Unreadable => {
-                self.file = FileState::Unreadable;
-                return;
-            }
-            Read::Failed(error) => {
-                self.file = FileState::Failed(error);
-                return;
-            }
-        };
-        self.discards.end(&view::RecordingForm);
-        self.choices.clear();
-        let edits = self.edits();
-        self.saved = file;
-        self.file = FileState::InStep;
-        self.apply_edits(edits);
-    }
-
-    fn apply_edits(&mut self, mut edits: Edits) {
-        let mut merged = fields(&self.saved);
-        for prompt in [view::Prompt::Clean, view::Prompt::Review] {
-            if !edits.contains_key(prompt.field())
-                && merged[prompt.field()].as_str() != Some(self.prompt(prompt))
-            {
-                self.prompt_resets.end(&prompt);
-            }
-        }
-        let mut conflicts = Vec::new();
-        for (field, theirs) in &mut merged {
-            if let Some(edit) = edits.remove(field)
-                && *theirs != edit.mine
-            {
-                if edit.conflict || edit.before != *theirs {
-                    conflicts.push((field.clone(), theirs.clone()));
-                }
-                *theirs = edit.mine;
-            }
-        }
-        if let Ok(draft) = serde_json::from_value(serde_json::Value::Object(merged)) {
-            self.replace_draft(draft);
-        }
-        if !conflicts.is_empty() && self.file == FileState::InStep {
-            self.file = FileState::Conflict(conflicts);
-        }
-    }
-
-    /// Snapshot the conflicting fields only when the DM asks to read them.
-    pub fn comparison(&self) -> Option<(String, [String; 2])> {
-        let FileState::Conflict(conflicts) = &self.file else {
-            return None;
-        };
-        let draft = fields(&self.draft);
-        if let [(field, file)] = conflicts.as_slice() {
-            return Some((
-                field_words(field).to_owned(),
-                [
-                    value_words(&draft[field]).to_owned(),
-                    value_words(file).to_owned(),
-                ],
-            ));
-        }
-        let mut sides = [String::new(), String::new()];
-        for (field, file) in conflicts {
-            for (side, value) in sides.iter_mut().zip([&draft[field], file]) {
-                if !side.is_empty() {
-                    side.push_str("\n\n");
-                }
-                side.push_str(field_words(field));
-                side.push('\n');
-                side.push_str(value_words(value));
-            }
-        }
-        Some(("Recording settings".to_owned(), sides))
-    }
-
-    /// A choice in the footer about the settings file: each one is a move of `FileState`.
-    fn file_choice(&mut self, press: view::Press) {
-        match (&self.file, press) {
-            (FileState::Unreadable | FileState::Failed(_), view::Press::ReadAgain) => {
-                self.read_file();
-            }
-            (_, view::Press::Replace) => self.save_settings_now(FormWrite::Replace),
-            (_, view::Press::MakeAgain) => self.save_settings_now(FormWrite::MakeAgain),
-            (FileState::Conflict(conflicts), view::Press::UseFile) => {
-                let conflicts = conflicts.clone();
-                if let Ok(serde_json::Value::Object(mut fields)) = serde_json::to_value(&self.draft)
-                {
-                    for (field, theirs) in conflicts {
-                        for prompt in [view::Prompt::Clean, view::Prompt::Review] {
-                            if field == prompt.field() {
-                                self.prompt_resets.end(&prompt);
-                            }
-                        }
-                        fields.insert(field, theirs);
-                    }
-                    if let Ok(draft) = serde_json::from_value(serde_json::Value::Object(fields)) {
-                        self.replace_draft(draft);
-                    }
-                }
-                self.file = FileState::InStep;
-            }
-            (FileState::Conflict(_), view::Press::KeepMine) => self.file = FileState::InStep,
-            _ => {}
-        }
-    }
-
-    /// Settings kept in this file, for a test of the outside-change walk.
-    #[cfg(test)]
-    fn in_file(path: PathBuf) -> Self {
-        let mut settings = Self {
-            store: Store {
-                path: Some(path),
-                baseline: None,
-            },
-            ..Self::default()
-        };
-        settings.read_file();
-        settings.started = true;
-        settings
-    }
-
-    /// Round 27 FI7: the Recording tab's notices sit in its message footer, so the form never
-    /// moves when one comes or goes (the DM fills the last missing value, a save fails). Round
-    /// 28 FM11: so does the notice that a new input waits for the next recording.
-    fn messages<'f>(
-        &self,
-        frame: &'f crate::design::outcome::PaneFrame,
-    ) -> Messages<'f, view::Press> {
-        use crate::design::outcome::{Choice, MessageChoice};
-        let mut messages = Messages::new();
-        if let Some(shown) = self.discards.get(&view::RecordingForm) {
-            messages.kept(shown.outcome(frame, |_| view::discard_outcome()));
-        }
-        for prompt in [view::Prompt::Clean, view::Prompt::Review] {
-            if let Some(shown) = self.prompt_resets.get(&prompt) {
-                messages.kept(shown.outcome(frame, |reset| view::reset_outcome(reset.object)));
-            }
-        }
-        let name = self.store.name();
-        match &self.file {
-            FileState::InStep => {}
-            FileState::Unreadable | FileState::Failed(_) => {
-                let words = match &self.file {
-                    FileState::Failed(error) => error.clone(),
-                    _ => format!("{name} could not be read."),
-                };
-                messages.outcome(
-                    FaultMessage::new(&SettingsFault::Unreadable(&words))
-                        .choice(Choice::new(
-                            MessageChoice::Choice("Read it again"),
-                            view::Press::ReadAgain,
-                        ))
-                        .choice(Choice::new(
-                            MessageChoice::Lose("Replace it with these settings"),
-                            view::Press::Replace,
-                        )),
-                );
-            }
-            FileState::Gone => {
-                messages.outcome(FaultMessage::new(&SettingsFault::Gone(&name)).choice(
-                    Choice::new(
-                        MessageChoice::Choice("Make it again"),
-                        view::Press::MakeAgain,
-                    ),
-                ));
-            }
-            FileState::Conflict(conflicts) => {
-                let words = match conflicts.as_slice() {
-                    [(field, file)] => {
-                        let theirs = value_words(file);
-                        let short: String = theirs
-                            .chars()
-                            .take(60)
-                            .map(|c| if c.is_control() { ' ' } else { c })
-                            .collect();
-                        let more = if theirs.chars().nth(60).is_some() {
-                            "…"
-                        } else {
-                            ""
-                        };
-                        format!(
-                            "{} in the file: \u{201c}{short}{more}\u{201d}",
-                            field_words(field)
-                        )
-                    }
-                    _ => format!("{} settings differ", conflicts.len()),
-                };
-                messages.outcome(
-                    FaultMessage::new(&SettingsFault::Conflict(&words))
-                        .choice(Choice::new(
-                            MessageChoice::Choice("Compare changes"),
-                            view::Press::Compare,
-                        ))
-                        .choice(Choice::new(
-                            MessageChoice::Choice("Keep mine"),
-                            view::Press::KeepMine,
-                        ))
-                        .choice(Choice::new(
-                            MessageChoice::Lose("Use the file\u{2019}s words"),
-                            view::Press::UseFile,
-                        )),
-                );
-            }
-        }
-        if let Some(error) = &self.save_error {
-            messages.outcome(FaultMessage::new(&SettingsFault::NotSaved(error)));
-        }
-        if self.recording_now && self.tool().is_some_and(recording::Tool::can_choose_input) {
-            messages.outcome(Notice::new(crate::sentence!(
-                "A new input applies to the next recording. Stop and record again to use it."
-            )));
-        }
-        if self.pasted_keys() && (self.save_error.is_some() || self.file_wait().is_some()) {
-            messages.outcome(Notice::new(crate::sentence!(
-                "No keys changed. Any keys still in the form can be saved again."
-            )));
-        }
-        if self.just_saved {
-            let mut result = crate::sentence!("Settings saved.");
-            let mut report = false;
-            for (field, name) in [
-                (&self.speech_key, "Speech"),
-                (&self.llm_key, "Transcript and summary"),
-            ] {
-                if let Some(state) = field.submitted.as_ref().and_then(|owner| field.find(owner)) {
-                    let outcome = match state {
-                        KeyState::Saving(..) => {
-                            report = true;
-                            crate::sentence!("Saving the {} key.", name)
-                        }
-                        KeyState::Held(..) => {
-                            report = true;
-                            crate::sentence!(
-                                "{} key not saved. Splat keeps it until it closes.",
-                                name
-                            )
-                        }
-                        KeyState::Saved(..) => crate::sentence!("{} key saved.", name),
-                        _ => continue,
-                    };
-                    result = result.then(outcome);
-                }
-            }
-            if report {
-                messages.outcome(Notice::new(result));
-            }
-        }
-        let changed_service = [KeySlot::Speech, KeySlot::Llm]
-            .into_iter()
-            .any(|slot| self.draft.service(slot) != self.saved.service(slot));
-        if changed_service {
-            messages.outcome(Notice::new(crate::sentence!(
-                "Select Save settings to switch services."
-            )));
-        } else if let Some(link) = self.problem(super::AudioPlan::All) {
-            let slot = link.slot();
-            let problem = link.words();
-            let problem = match slot {
-                Some(KeySlot::Speech) => problem.replace(" in Settings", " under Speech service"),
-                Some(KeySlot::Llm) => {
-                    problem.replace(" in Settings", " under Transcript and summary")
-                }
-                None => problem.replace(" in Settings", ""),
-            };
-            let reason = problem.trim_end_matches('.');
-            messages.outcome(Notice::new(if slot == Some(KeySlot::Speech) {
-                crate::sentence!("{} to transcribe audio.", reason)
-            } else {
-                crate::sentence!("{}.", reason)
-            }));
-        }
-        messages
-    }
-}
-
-#[path = "settings/view.rs"]
-pub mod view;
-
-/// Leave URL credentials, query strings and fragments out of service labels.
-fn display_address(address: &str) -> &str {
-    address
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .rsplit('@')
-        .next()
-        .unwrap_or_default()
-}
-
-/// Only a preset with the same API and base address can use its short name.
-/// A custom service may share a host with a preset or another service.
-fn key_service_name(provider: Provider, address: &str) -> &str {
-    let address = address.trim().trim_end_matches('/');
-    if address.is_empty() {
-        return "this service";
-    }
-    SPEECH_CHOICES
-        .iter()
-        .chain(&LLM_CHOICES)
-        .find(|(_, kind, url, _)| *kind == provider && *url == address)
-        .map_or_else(|| display_address(address), |(name, ..)| name)
 }
 
 #[cfg(test)]
@@ -1418,924 +1355,365 @@ mod tests {
         clippy::disallowed_methods,
         reason = "a test writes the settings file and an outside edit in a temporary folder"
     )]
-    use super::view::Prompt;
+    use super::KeySlot::{Llm, Speech};
     use super::*;
-    use std::path::Path;
 
-    /// The Undo of the newest Reset, as its footer line gives it.
-    fn undo(settings: &mut ProcessingSettings, prompt: Prompt) {
-        let ticket = settings
-            .prompt_resets
-            .get(&prompt)
-            .expect("a Reset result")
-            .ticket_for_caller_test();
-        settings.footer_press(crate::design::outcome::Press {
-            id: view::Press::UndoReset(prompt),
-            ticket: Some(ticket),
-        });
+    struct Fixture {
+        settings: ProcessingSettings,
+        path: PathBuf,
+        _folder: tempfile::TempDir,
     }
 
-    /// A footer press of `id`, with the ticket of the kept line that offers it, if any.
-    fn press(settings: &mut ProcessingSettings, id: view::Press) {
-        let ticket = match id {
-            view::Press::UndoDiscard => Some(
-                settings
-                    .discards
-                    .get(&view::RecordingForm)
-                    .expect("a Discard result")
-                    .ticket_for_caller_test(),
-            ),
-            _ => None,
+    impl std::ops::Deref for Fixture {
+        type Target = ProcessingSettings;
+        fn deref(&self) -> &ProcessingSettings {
+            &self.settings
+        }
+    }
+
+    impl std::ops::DerefMut for Fixture {
+        fn deref_mut(&mut self) -> &mut ProcessingSettings {
+            &mut self.settings
+        }
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("session-processing.json");
+            let settings = opened(&path);
+            Self {
+                settings,
+                path,
+                _folder: folder,
+            }
+        }
+
+        fn on_disk(&self) -> Value {
+            serde_json::from_slice(&fs::read(&self.path).unwrap()).unwrap()
+        }
+
+        /// Another program changes one field of the file.
+        fn outside(&self, field: &str, value: impl Into<Value>) {
+            let mut file = self.on_disk();
+            file[field] = value.into();
+            fs::write(&self.path, file.to_string()).unwrap();
+        }
+
+        fn set(&mut self, setting: Setting, words: &str) {
+            self.apply_service(ServiceEdit::Text(setting, words.into()));
+        }
+
+        fn paste(&mut self, slot: KeySlot, words: &str) {
+            let revision = self.key_view(slot).revision;
+            self.edit_key(slot, revision, words);
+        }
+
+        fn undo(&mut self, object: impl ToString) {
+            let id = self.acts.of(object).expect("a result").id;
+            crate::design::acts::undo(&mut self.settings, |s| &mut s.acts, id);
+        }
+
+        /// What a job would send to the service in use.
+        fn sent(&self, slot: KeySlot) -> Option<String> {
+            let mut request = Request {
+                recording: PathBuf::new(),
+                config: self.in_use().clone(),
+                context: String::new(),
+                speech_hint: String::new(),
+                speech_key: None,
+                llm_key: None,
+                codex_program: PathBuf::new(),
+                replace: None,
+            };
+            self.key_loader(AudioPlan::All)(&mut request).unwrap();
+            let key = match slot {
+                Speech => request.speech_key,
+                Llm => request.llm_key,
+            };
+            key.map(|key| key.to_string())
+        }
+
+        fn finish_keys(&mut self) {
+            let started = Instant::now();
+            while self.keys.iter().any(|keys| keys.errand.is_some()) {
+                self.keys.iter_mut().for_each(Keys::poll);
+                assert!(started.elapsed().as_secs() < 5, "keyring reply");
+                std::thread::yield_now();
+            }
+        }
+
+        fn said(&self) -> String {
+            let words = self.notes().into_iter().map(|(_, words, _)| words);
+            words.collect::<Vec<_>>().join("\n")
+        }
+    }
+
+    fn opened(path: &std::path::Path) -> ProcessingSettings {
+        let mut settings = ProcessingSettings {
+            path: Some(path.to_owned()),
+            started: true,
+            codex_found: true,
+            ..ProcessingSettings::default()
         };
-        settings.footer_press(crate::design::outcome::Press { id, ticket });
-    }
-
-    /// The footer's words, in one string.
-    fn footer(settings: &ProcessingSettings) -> String {
+        settings.read_file();
         settings
-            .footer_lines()
-            .into_iter()
-            .map(|line| line.words)
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 
-    /// One rule (How settings apply): an edit, a Reset and its Undo change only the draft; Save
-    /// is the one write, and it writes only over the bytes Splat read. A file changed outside
-    /// Splat keeps its words: fields changed on one side merge, a field changed on both waits
-    /// for the DM's choice, a field Splat does not know stays, an unreadable file stays until
-    /// it reads or the DM replaces it, and a gone file is made again only when the DM says so.
     #[test]
     fn edits_wait_for_save_and_a_save_keeps_an_outside_edit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("session-processing.json");
-        let read =
-            |path: &Path| -> Config { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
-        let outside = |path: &Path, change: &dyn Fn(&mut serde_json::Value)| {
-            let mut value: serde_json::Value =
-                serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            change(&mut value);
-            fs::write(path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
-        };
-        let mut settings = ProcessingSettings::in_file(path.clone());
-        settings.set_prompt(Prompt::Clean, "My first pass words.");
-        let mut drafts = splat_content::recovery::Drafts::new(None);
-        settings.speech_key.typing = "private-key-input".into();
-        let owner = Config {
-            provider: Provider::Anthropic,
-            llm_url: ANTHROPIC_URL.into(),
-            ..Config::default()
-        }
-        .key_service(KeySlot::Llm)
-        .unwrap();
-        let held = ProcessingKey::new(owner, "private-key-in-use");
-        settings
-            .llm_key
-            .put(KeyState::Held(None, held, "locked".into()));
-        settings.recover(&mut drafts);
-        let bytes = serde_json::to_string(&drafts).unwrap();
-        assert!(!bytes.contains("private-key"));
+        use Setting::SpeechModel;
+        let mut form = Fixture::new();
+        let mut drafts = recovery::Drafts::new(None);
+        form.set_prompt(Prompt::Clean, "My words.");
+        form.paste(Speech, "private-key");
+        form.recover(&mut drafts);
+        assert!(!serde_json::to_string(&drafts).unwrap().contains("private"));
         drafts.restart();
-        let mut settings = ProcessingSettings::in_file(path.clone());
-        settings.recover(&mut drafts);
-        assert_eq!(settings.prompt(Prompt::Clean), "My first pass words.");
-        assert_ne!(settings.in_use().clean_prompt, "My first pass words.");
-        assert!(!path.exists(), "an edit writes nothing");
-        assert!(settings.settings_unsaved());
-        settings.save_settings();
-        settings.recover(&mut drafts);
+        form.settings = opened(&form.path);
+        form.recover(&mut drafts);
+        assert_eq!(form.prompt(Prompt::Clean), "My words.");
+        assert!(!form.path.exists(), "an edit writes nothing");
+        form.save_settings();
+        form.recover(&mut drafts);
         assert!(drafts.is_empty());
-        assert_eq!(read(&path).clean_prompt, "My first pass words.");
-        // Saved is the word of a draft with no change only.
-        assert_eq!(
-            settings.settings_state().word(),
-            crate::design::save_row::SaveWord::Saved
-        );
-        // A Reset and its Undo stay in the draft. The Undo writes nothing: an editor's bytes
-        // put on disk before it are the file's bytes after it.
-        settings.reset_prompt(Prompt::Clean);
-        assert_ne!(settings.prompt(Prompt::Clean), "My first pass words.");
-        assert_eq!(read(&path).clean_prompt, "My first pass words.");
-        outside(&path, &|value| {
-            value["llm_model"] = "edited-before-undo".into()
-        });
-        let before_undo = fs::read(&path).unwrap();
-        undo(&mut settings, Prompt::Clean);
-        assert_eq!(settings.prompt(Prompt::Clean), "My first pass words.");
-        assert!(settings.prompt_resets.get(&Prompt::Clean).is_none());
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            before_undo,
-            "the Undo wrote nothing"
-        );
-        // The DM changes the speech model; meanwhile an editor changes the second pass and adds
-        // a field Splat does not know. One Save keeps both sides: the fields merge.
-        settings.set_setting(view::Setting::SpeechModel, "whisper-table");
-        outside(&path, &|value| {
-            value["review_prompt"] = "Edited in the file.".into();
-            value["later_setting"] = 7.into();
-        });
-        settings.save_settings();
-        let on_disk = read(&path);
-        assert_eq!(
-            on_disk.review_prompt, "Edited in the file.",
-            "the outside edit stays"
-        );
-        assert_eq!(on_disk.llm_model, "edited-before-undo");
-        assert_eq!(
-            on_disk.speech_model, "whisper-table",
-            "and the DM's change is saved"
-        );
-        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(raw["later_setting"], 7, "a field Splat does not know stays");
-        assert_eq!(settings.prompt(Prompt::Review), "Edited in the file.");
-        assert!(settings.save_error.is_none());
-        // The same field changed on both sides: Save writes nothing, and the footer shows the
-        // file's words beside the form's until the DM chooses.
-        settings.set_setting(view::Setting::SpeechModel, "whisper-mine");
-        settings.recover(&mut drafts);
-        outside(&path, &|value| {
-            value["speech_model"] = "whisper-theirs".into()
-        });
-        let theirs = fs::read(&path).unwrap();
-        // A conflict survives a second crash even though the file did not change again.
+        assert_eq!(form.on_disk()["clean_prompt"], "My words.");
+        assert_eq!(form.save_state().word().1, "Saved");
+
+        // Reset, Discard and their Undo change only the form.
+        form.reset_prompt(Prompt::Clean);
+        form.outside("llm_model", "edited outside");
+        form.undo(Prompt::Clean as usize);
+        assert_eq!(form.prompt(Prompt::Clean), "My words.");
+        assert_eq!(form.on_disk()["llm_model"], "edited outside");
+        form.set(SpeechModel, "mine");
+        form.discard_settings();
+        assert!(!form.settings_unsaved());
+        form.undo(FORM);
+        assert_eq!(form.setting(SpeechModel), "mine");
+        form.discard_settings();
+        form.set(SpeechModel, "mine");
+        assert!(form.acts.is_empty(), "the next edit ends the Undo");
+
+        // Changes on both sides wait for the DM's choice.
+        form.save_settings();
+        assert_eq!(form.on_disk()["llm_model"], "edited outside");
+        assert_eq!(form.setting(SpeechModel), "mine");
+        form.file_choice(Press::KeepMine);
+        // A field that Splat does not know stays, and asks nothing.
+        form.outside("later_setting", 7);
+        form.save_settings();
+        let file = form.on_disk();
+        assert_eq!(file["speech_model"], "mine");
+        assert_eq!(file["later_setting"], 7);
+
+        // The choice waits also after a crash.
+        form.set(SpeechModel, "mine again");
+        form.recover(&mut drafts);
+        form.outside("speech_model", "theirs");
         for _ in 0..2 {
             drafts.restart();
-            settings = ProcessingSettings::in_file(path.clone());
-            settings.recover(&mut drafts);
-            assert_eq!(settings.in_use().speech_model, "whisper-theirs");
-            assert!(settings.settings_state().save_blocked().is_some());
+            form.settings = opened(&form.path);
+            form.recover(&mut drafts);
+            form.save_settings();
+            assert_eq!(form.on_disk()["speech_model"], "theirs");
+            assert_eq!(form.comparison().unwrap().1, ["mine again", "theirs"]);
+            assert_eq!(form.setting(SpeechModel), "mine again");
         }
-        settings.save_settings();
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            theirs,
-            "Save waits for the choice"
-        );
-        assert!(
-            footer(&settings).contains("whisper-theirs"),
-            "{}",
-            footer(&settings)
-        );
-        assert_eq!(settings.setting(view::Setting::SpeechModel), "whisper-mine");
-        assert!(settings.settings_state().save_blocked().is_some());
-        press(&mut settings, view::Press::UseFile);
-        assert_eq!(
-            settings.setting(view::Setting::SpeechModel),
-            "whisper-theirs"
-        );
-        settings.set_setting(view::Setting::SpeechModel, "whisper-mine");
-        outside(&path, &|value| {
-            value["speech_model"] = "whisper-again".into()
-        });
-        settings.save_settings();
-        press(&mut settings, view::Press::KeepMine);
-        settings.save_settings();
-        assert_eq!(
-            read(&path).speech_model,
-            "whisper-mine",
-            "Keep mine, then Save, writes"
-        );
-        // A file that does not parse stays until it reads or the DM replaces it.
-        settings.simulate_keys();
-        settings.set_setting(view::Setting::SpeechModel, "whisper-large");
-        fs::write(&path, b"{ not settings").unwrap();
-        settings.save_settings();
-        settings.save_settings();
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            b"{ not settings",
-            "no Save writes over it"
-        );
-        assert!(
-            footer(&settings).contains("session-processing.json"),
-            "the file is named"
-        );
-        press(&mut settings, view::Press::ReadAgain);
-        assert_eq!(fs::read(&path).unwrap(), b"{ not settings");
-        settings.set_key_typing(KeySlot::Speech, "replacement");
-        press(&mut settings, view::Press::Replace);
-        assert!(
-            settings.take_replacement().is_some(),
-            "Cancel the replacement"
-        );
-        settings.set_key_typing(KeySlot::Speech, "");
-        settings.save_settings();
-        assert_eq!(fs::read(&path).unwrap(), b"{ not settings");
-        assert_eq!(settings.file, FileState::Unreadable);
-        press(&mut settings, view::Press::Replace);
-        assert_eq!(
-            read(&path).speech_model,
-            "whisper-large",
-            "Replace writes the form"
-        );
-        // A gone file: Save says so, and makes it again only on the DM's choice.
-        settings.set_setting(view::Setting::LlmModel, "after-delete");
-        fs::remove_file(&path).unwrap();
-        settings.save_settings();
-        assert!(
-            !path.exists(),
-            "Save does not make a gone file again by itself"
-        );
-        assert!(
-            footer(&settings).contains("is gone"),
-            "{}",
-            footer(&settings)
-        );
-        settings.set_key_typing(KeySlot::Speech, "replacement");
-        press(&mut settings, view::Press::MakeAgain);
-        assert!(settings.take_replacement().is_some());
-        assert_eq!(settings.file, FileState::Gone);
-        assert!(!path.exists());
-        press(&mut settings, view::Press::MakeAgain);
-        let approval = settings.take_replacement().unwrap();
-        settings.confirm_replacement(&approval);
-        finish(&mut settings, KeySlot::Speech);
-        assert_eq!(read(&path).llm_model, "after-delete");
-        // A write that fails keeps the draft, says Not saved, and changes nothing in use.
-        settings.set_setting(view::Setting::SpeechModel, "whisper-failed");
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(&path).unwrap();
-        settings.save_settings();
-        assert_eq!(
-            settings.setting(view::Setting::SpeechModel),
-            "whisper-failed"
-        );
-        assert_eq!(settings.in_use().speech_model, "whisper-large");
-        assert_eq!(
-            settings.settings_state().word(),
-            crate::design::save_row::SaveWord::NotSaved
-        );
-        // Discard puts the saved settings back in the form, with one Undo of the whole draft.
-        settings.discard_settings();
-        assert_eq!(
-            settings.setting(view::Setting::SpeechModel),
-            "whisper-large"
-        );
-        assert!(!settings.settings_unsaved());
-        press(&mut settings, view::Press::UndoDiscard);
-        assert_eq!(
-            settings.setting(view::Setting::SpeechModel),
-            "whisper-failed",
-            "Undo brings the discarded draft back"
-        );
-        settings.discard_settings();
-        settings.set_setting(view::Setting::LlmModel, "a new edit");
-        assert!(
-            settings.discards.get(&view::RecordingForm).is_none(),
-            "the next edit ends the Undo"
-        );
-    }
-
-    fn key_in_use(settings: &ProcessingSettings, slot: KeySlot) -> Option<Zeroizing<String>> {
-        settings
-            .request_key(slot)
-            .load(slot, settings.in_use(), |_, _| {
-                panic!("unexpected fallback to the keyring")
-            })
-            .unwrap()
-    }
-
-    /// Drive the same replies as the app, using only the fixture's own keyring.
-    fn finish(settings: &mut ProcessingSettings, slot: KeySlot) {
-        let field = settings.field(slot);
-        let started = std::time::Instant::now();
-        while field.writing() || matches!(field.directory, Directory::Checking(_)) {
-            field.poll();
-            assert!(started.elapsed().as_secs() < 5, "keyring reply");
-            std::thread::yield_now();
-        }
-    }
-
-    /// A key goes only to the service it was saved for. A Save that cannot write the
-    /// settings file changes nothing: the key in use stays, and the typed key waits for a retry.
-    #[test]
-    fn a_refused_save_key_keeps_the_key_in_use() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("session-processing.json");
-        let mut settings = ProcessingSettings::in_file(path.clone());
-        let (first, _, first_url, _) = SPEECH_CHOICES[0];
-        settings.choose_service(KeySlot::Speech, first);
-        settings.save_settings();
-        settings.set_key_typing(KeySlot::Speech, "key-of-a");
-        settings
-            .vault
-            .reject(settings.draft.key_service(KeySlot::Speech).as_ref());
-        settings.save_settings();
-        assert_eq!(
-            key_in_use(&settings, KeySlot::Speech)
-                .as_deref()
-                .map(String::as_str),
-            Some("key-of-a")
-        );
-        finish(&mut settings, KeySlot::Speech);
-        settings.vault.reject(None);
-        // The DM chooses another service in the form and types its key; the write fails.
-        let other = SPEECH_CHOICES
-            .iter()
-            .find(|(_, _, url, _)| *url != first_url)
-            .expect("two speech services")
-            .0;
-        settings.choose_service(KeySlot::Speech, other);
-        settings.set_key_typing(KeySlot::Speech, "key-of-b");
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(&path).unwrap();
-        settings.save_settings();
-        assert!(footer(&settings).contains("No keys changed"));
-        assert!(
-            settings.save_error.is_some(),
-            "the file write was attempted"
-        );
-        assert_eq!(
-            key_in_use(&settings, KeySlot::Speech)
-                .as_deref()
-                .map(String::as_str),
-            Some("key-of-a"),
-            "the key in use is still A's, for A's service"
-        );
-        assert_eq!(settings.key_view(KeySlot::Speech).typing, "key-of-b");
-        assert_eq!(settings.in_use().speech_url, first_url);
-        settings.discard_settings();
-        assert!(
-            settings.key_view(KeySlot::Speech).typing.is_empty(),
-            "Discard clears the pasted key"
-        );
-        let retry = settings
-            .key_view(KeySlot::Speech)
-            .retry
-            .expect("retry the held key");
-        settings.retry_key(&retry);
-        assert_eq!(
-            key_in_use(&settings, KeySlot::Speech).unwrap().as_str(),
-            "key-of-a"
-        );
-        finish(&mut settings, KeySlot::Speech);
-        assert!(settings.key_view(KeySlot::Speech).saved);
-        // A locked keyring at startup must not require a restart or a new key.
-        settings.speech_key.services.clear();
-        settings.speech_key.directory = Directory::Unavailable("Locked.".into());
-        settings.set_key_typing(KeySlot::Speech, "replacement");
-        let retry = settings
-            .key_view(KeySlot::Speech)
-            .retry
-            .expect("recheck the keyring");
-        assert_eq!(retry.label(), "Try again");
-        settings.retry_key(&retry);
-        assert!(matches!(
-            settings.speech_key.directory,
-            Directory::Checking(_)
-        ));
-        assert!(!settings.settings_state().can_save());
-        finish(&mut settings, KeySlot::Speech);
-        assert!(settings.key_view(KeySlot::Speech).saved);
-        assert_eq!(settings.key_view(KeySlot::Speech).typing, "replacement");
-        // Codex hides the text key field. Saved services can still check the
-        // text keys again without changing the selected provider.
-        assert!(settings.uses_codex());
-        let text = Config {
-            provider: Provider::Anthropic,
-            llm_url: ANTHROPIC_URL.to_owned(),
-            ..Config::default()
-        }
-        .key_service(KeySlot::Llm)
-        .unwrap();
-        settings
-            .vault
-            .save(&ProcessingKey::new(text, "text"), None)
-            .unwrap();
-        settings.llm_key.directory = Directory::Unavailable("Locked.".into());
-        assert!(matches!(
-            settings.service_check(KeySlot::Llm),
-            view::ServiceCheck::Unavailable(_)
-        ));
-        settings.retry_key(&view::KeyRetry::Directory(KeySlot::Llm));
-        assert!(matches!(
-            settings.service_check(KeySlot::Llm),
-            view::ServiceCheck::Busy(_)
-        ));
-        finish(&mut settings, KeySlot::Llm);
-        assert!(matches!(
-            settings.service_check(KeySlot::Llm),
-            view::ServiceCheck::Ready
-        ));
-        assert_eq!(settings.saved_services().len(), 2);
-        assert!(settings.uses_codex());
+        form.file_choice(Press::UseFile);
+        assert_eq!(form.setting(SpeechModel), "theirs");
+        form.set(SpeechModel, "mine");
+        form.outside("speech_model", "theirs again");
+        form.save_settings();
+        form.file_choice(Press::KeepMine);
+        form.save_settings();
+        assert_eq!(form.on_disk()["speech_model"], "mine");
     }
 
     #[test]
-    fn a_saved_microphone_needs_a_recorder_that_can_use_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
-        settings.set_input(Some("table.mic".into()));
-        settings.save_settings();
-        // The system can list microphones even if the installed recorder cannot select one.
+    fn a_broken_or_missing_file_waits_for_the_dm() {
+        let mut form = Fixture::new();
+        form.save_form(false);
+        form.simulate_keys();
+        form.set(Setting::SpeechModel, "mine");
+        fs::write(&form.path, "{ not settings").unwrap();
+        for _ in 0..2 {
+            form.save_settings();
+            form.file_choice(Press::ReadAgain);
+        }
+        assert_eq!(fs::read(&form.path).unwrap(), b"{ not settings");
+        assert!(form.said().contains("session-processing.json"));
+        form.paste(Speech, "replacement");
+        form.file_choice(Press::Replace);
+        let agreed = form.take_replacement().expect("ask before a key goes");
+        // The DM repairs the file while Splat asks.
+        fs::write(&form.path, r#"{"repaired": true}"#).unwrap();
+        form.confirm_replacement(&agreed);
+        assert_eq!(fs::read(&form.path).unwrap(), br#"{"repaired": true}"#);
+        assert_eq!(form.key_view(Speech).typing, "replacement");
+        form.paste(Speech, "");
+        form.file_choice(Press::Replace);
+        assert_eq!(form.on_disk()["speech_model"], "mine");
+
+        fs::remove_file(&form.path).unwrap();
+        form.set(Setting::SpeechModel, "after delete");
+        form.save_settings();
+        form.save_settings();
+        assert!(!form.path.exists() && form.said().contains("is gone"));
+        form.file_choice(Press::MakeAgain);
+        assert_eq!(form.on_disk()["speech_model"], "after delete");
+
+        // A write that fails keeps the form and the pasted key.
+        fs::remove_file(&form.path).unwrap();
+        fs::create_dir(&form.path).unwrap();
+        form.set(Setting::SpeechModel, "not saved");
+        form.paste(Speech, "pasted");
+        form.save_settings();
+        assert_eq!(form.setting(Setting::SpeechModel), "not saved");
+        assert_eq!(form.in_use().speech_model, "after delete");
+        assert_eq!(form.key_view(Speech).typing, "pasted");
+    }
+
+    #[test]
+    fn a_key_goes_only_to_the_service_it_was_saved_for() {
+        for (slot, other) in [(Speech, "Groq"), (Llm, "Anthropic")] {
+            let mut form = Fixture::new();
+            form.choose_service(slot, "OpenAI");
+            form.paste(slot, "first");
+            form.save_settings();
+            form.finish_keys();
+            assert_eq!(form.sent(slot).as_deref(), Some("first"));
+
+            // The pasted key goes with its service, and only after the DM agrees.
+            form.paste(slot, "pasted");
+            let old = form.key_view(slot).revision;
+            let menu = ServiceChoice::menu(slot);
+            let (groq, _) = { menu }.find(|(_, name)| *name == other).unwrap();
+            let (_, change) = form.edit_service(ServiceEdit::Service(groq)).unwrap();
+            assert_eq!(form.key_view(slot).typing, "pasted");
+            form.apply_service(change);
+            assert!(!form.edit_key(slot, old, "late"), "the old field is gone");
+            assert!(form.key_view(slot).typing.is_empty());
+            form.save_settings();
+            assert_eq!(form.sent(slot), None);
+            let warning = form.key_view(slot).for_another.unwrap();
+            assert!(warning.contains("OpenAI") && warning.contains(other));
+
+            // A locked keyring: the key works until Splat closes, and never shows in words.
+            let service = form.draft.key_service(slot);
+            form.vault.lock(service.as_ref());
+            form.paste(slot, "private-2");
+            form.save_settings();
+            assert!(form.key_close_warning().is_some());
+            form.finish_keys();
+            assert_eq!(form.sent(slot).as_deref(), Some("private-2"));
+            assert_eq!(form.save_state().word().1, "Not saved");
+            let lost = form.key_close_warning().unwrap();
+            assert!(lost.contains(other) && !lost.contains("private-2"));
+            assert!(
+                !fs::read_to_string(&form.path)
+                    .unwrap()
+                    .contains("private-2")
+            );
+            form.vault.lock(None);
+            form.retry_key(slot);
+            form.finish_keys();
+            assert!(form.key_view(slot).saved && form.key_close_warning().is_none());
+
+            // A replacement asks first. A held one goes, and the saved one shows again.
+            form.paste(slot, "third");
+            form.vault.lock(service.as_ref());
+            form.save_settings();
+            assert_eq!(form.sent(slot).as_deref(), Some("private-2"));
+            let agreed = form.take_replacement().unwrap();
+            form.confirm_replacement(&agreed);
+            form.finish_keys();
+            assert_eq!(form.sent(slot).as_deref(), Some("third"));
+            let held = form.key_view(slot).remove.unwrap();
+            form.remove_key(&held);
+            assert_eq!(form.sent(slot).as_deref(), Some("private-2"));
+
+            // A key that could not go is not sent.
+            let saved = form.key_view(slot).remove.unwrap();
+            form.remove_key(&saved);
+            assert_eq!(form.sent(slot), None);
+            form.finish_keys();
+            assert!(form.key_view(slot).fault.is_some() && form.sent(slot).is_none());
+            form.vault.lock(None);
+            form.remove_key(&saved);
+            form.finish_keys();
+            assert!(form.key_view(slot).remove.is_none());
+            form.choose_service(slot, "OpenAI");
+            form.save_settings();
+            assert_eq!(form.sent(slot).as_deref(), Some("first"));
+
+            // An outside edit of the service: the pasted key goes only with its own.
+            form.paste(slot, "fourth");
+            let field = ["speech_url", "llm_url"][slot as usize];
+            form.outside(field, "https://other.example");
+            form.save_settings();
+            let agreed = form.take_replacement().unwrap();
+            form.confirm_replacement(&agreed);
+            assert_eq!(form.key_view(slot).typing, "fourth");
+            assert!(form.comparison().is_some() && form.sent(slot).is_none());
+            form.file_choice(Press::UseFile);
+            assert!(form.key_view(slot).typing.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_missing_key_link_shows_its_own_service() {
+        let mut form = Fixture::new();
+        assert!(
+            form.said()
+                .contains("Save an OpenAI key under Speech service")
+        );
+        assert_eq!(form.problem(AudioPlan::TranscriptOnly), None);
+        let link = form.problem(AudioPlan::All).unwrap();
+        form.choose_service(Speech, "Groq");
+        form.set(Setting::SpeechModel, "my Groq model");
+        form.focus_recording(RecordingDestination::Processing(link));
+        assert!(form.key_mismatch(Speech).unwrap().contains("OpenAI"));
+        assert!(!form.take_focus_key(Speech));
+        form.choose_service(Speech, "OpenAI");
+        assert!(form.take_focus_key(Speech) && !form.take_focus_key(Speech));
+        form.set(Setting::SpeechModel, "my model");
+        form.save_settings();
+        form.choose_service(Speech, "Groq");
+        form.choose_service(Speech, "OpenAI");
+        assert_eq!(form.setting(Setting::SpeechModel), "my model");
+    }
+
+    #[test]
+    fn a_recording_waits_for_its_input_and_a_sound_check_belongs_to_one() {
+        let ctx = StateContext::new();
+        let mut form = Fixture::new();
+        form.set_input(Some("table.mic".into()));
+        form.save_settings();
+        // The system can list microphones that the installed recorder cannot select.
         let mut probe = recording::probe().recv().unwrap();
         probe.tool = Some(recording::Tool::Arecord);
-        settings.probe = Some(probe);
-        assert!(
-            settings.ready_recorder().is_err() && settings.sound_lock().is_some(),
-            "a named input cannot silently fall back to the default"
-        );
-        let view::Recorder::Found { inputs, .. } = settings.recorder() else {
-            panic!("the recorder is installed");
-        };
-        assert_eq!(
-            inputs,
-            Some(vec![
-                (None, "System default".into()),
-                (Some("table.mic".into()), "table.mic (unavailable)".into()),
-            ]),
-            "offer the default without listing unsupported devices"
-        );
-        settings.set_input(None);
-        assert!(
-            settings.ready_recorder().is_err() && settings.sound_lock().is_none(),
-            "only Check input uses the unsaved default"
-        );
-        settings.save_settings();
-        assert_eq!(
-            settings.ready_recorder(),
-            Ok(recording::Tool::Arecord),
-            "saving the default makes recording available"
-        );
-    }
-
-    #[test]
-    fn a_replacement_input_keeps_its_identity_and_sound_check_across_refresh() {
-        let ctx = StateContext::new();
-        let dir = tempfile::tempdir().unwrap();
-        let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
-        settings.simulate_input("table.mic");
-        let mut probe = recording::probe().recv().unwrap();
-        probe.inputs[1].description = "Table microphone".into();
-        for _ in 0..2 {
-            let (tx, rx) = mpsc::channel();
-            settings.probing = Some(rx);
-            tx.send(probe.clone()).unwrap();
-            settings.poll(&ctx);
-            let view::Recorder::Found {
-                inputs: Some(choices),
-                ..
-            } = settings.recorder()
-            else {
-                panic!("missing device choices");
-            };
-            let labels = choices
-                .into_iter()
-                .collect::<std::collections::BTreeMap<_, _>>();
-            assert_eq!(
-                labels[&Some("desk.mic".into())],
-                "desk.mic · Table microphone",
-                "the other input has its own label"
-            );
-            assert_eq!(
-                settings.recording_input_label(),
-                "table.mic · Table microphone",
-                "consent follows the saved key"
-            );
-            probe.inputs.reverse();
-        }
-        settings.simulate_input("unplugged");
-        settings.set_input(Some("table.mic".into()));
-        let (tx, rx) = mpsc::channel();
-        settings.sound = Some(SoundCheck::Listening(rx));
-        let refresh = |settings: &mut ProcessingSettings| {
-            settings.probed = Some(std::time::Instant::now() - std::time::Duration::from_secs(6));
-            settings.poll(&ctx);
-        };
-        refresh(&mut settings);
-        let _ = tx.send(Some(true));
-        settings.poll(&ctx);
-        assert_eq!(
-            settings.sound_status(),
-            Some("Heard sound."),
-            "a delayed check survives the automatic search"
-        );
-        refresh(&mut settings);
-        assert_eq!(
-            settings.sound_status(),
-            Some("Heard sound."),
-            "a completed check survives the next search"
-        );
-        let (tx, rx) = mpsc::channel();
-        settings.sound = Some(SoundCheck::Listening(rx));
-        settings.set_input(Some("desk.mic".into()));
-        let _ = tx.send(Some(true));
-        settings.poll(&ctx);
-        assert_eq!(
-            settings.sound_status(),
-            None,
-            "a late reply belongs only to the tested input"
-        );
-    }
-
-    #[test]
-    fn a_complete_transcript_skips_the_speech_key() {
-        use crate::processing::{AudioPlan, Request};
-        let dir = tempfile::tempdir().unwrap();
-        let mut settings = ProcessingSettings::in_file(dir.path().join("session-processing.json"));
-        settings.codex_found = true;
-        assert_eq!(
-            settings.problem(AudioPlan::All).unwrap().slot(),
-            Some(KeySlot::Speech)
-        );
-        assert_eq!(settings.problem(AudioPlan::TranscriptOnly), None);
-        assert!(footer(&settings).contains("to transcribe audio"));
-        settings.choose_service(KeySlot::Llm, "Anthropic");
-        settings.save_settings();
-        assert_eq!(
-            settings.problem(AudioPlan::TranscriptOnly).unwrap().slot(),
-            Some(KeySlot::Llm)
-        );
-        settings.simulate_keys();
-        let mut request = Request {
-            recording: Default::default(),
-            config: settings.in_use().clone(),
-            context: String::new(),
-            speech_hint: String::new(),
-            speech_key: None,
-            llm_key: None,
-            codex_program: Default::default(),
-            replace: None,
-        };
-        for plan in [AudioPlan::All, AudioPlan::TranscriptOnly] {
-            settings.key_loader(plan)(&mut request).unwrap();
-            assert_eq!(request.speech_key.is_some(), plan == AudioPlan::All);
-            assert!(request.llm_key.is_some());
-        }
-    }
-
-    #[test]
-    fn pasted_keys_belong_to_the_service_shown_when_pasted() {
-        use KeySlot::{Llm, Speech};
-        let mut settings = ProcessingSettings::default();
-        assert!(footer(&settings).contains("Save an OpenAI key"));
-        let link = settings.problem(crate::processing::AudioPlan::All).unwrap();
-        settings.choose_service(Speech, "Groq");
-        let groq_input = settings.key_view(Speech).input;
-        settings.focus_recording(RecordingDestination::Processing(link.clone()));
-        settings.focus_recording(RecordingDestination::Input);
-        assert!(settings.key_mismatch(Speech).is_none());
-        settings.focus_recording(RecordingDestination::Processing(link));
-        assert!(!settings.take_focus_input());
-        settings.edit_key(groq_input, "late edit");
-        assert!(
-            settings.key_view(Speech).typing.is_empty(),
-            "the repair hid the Groq editor"
-        );
-        assert!(!settings.take_focus_key(Speech));
-        assert!(settings.key_mismatch(Speech).unwrap().contains("OpenAI"));
-        let advice = footer(&settings);
-        assert!(
-            advice.contains("Save settings") && !advice.contains("OpenAI"),
-            "{advice}"
-        );
-        settings.discard_settings();
-        assert!(settings.take_focus_key(Speech));
-        assert!(!settings.take_focus_key(Speech));
-        assert!(footer(&settings).contains("Save an OpenAI key"));
-        settings.choose_service(Llm, "Anthropic");
-        settings.set_key_typing(Llm, "text");
-        settings.set_key_typing(Speech, "speech");
-        let old_input = settings.key_view(Speech).input;
-        settings.set_setting(view::Setting::SpeechModel, "other model");
-        assert_eq!(settings.key_view(Speech).typing, "speech");
-        let address =
-            view::ServiceEdit::Field(view::Setting::SpeechUrl, "https://speech.example".into());
-        let stale = settings
-            .edit_service(address.clone())
-            .expect("ask about the paste");
-        settings.set_key_typing(Speech, "replacement");
-        settings.confirm_service(stale);
-        assert_eq!(
-            settings.key_view(Speech).typing,
-            "replacement",
-            "a stale confirmation cannot drop a later paste"
-        );
-        let current = settings
-            .edit_service(address)
-            .expect("ask about the new paste");
-        settings.confirm_service(current);
-        assert!(
-            settings.key_view(Speech).typing.is_empty(),
-            "the address changed"
-        );
-        settings.edit_key(old_input, "late edit");
-        assert!(
-            settings.key_view(Speech).typing.is_empty(),
-            "ignore a replaced input"
-        );
-        assert_eq!(settings.key_view(Llm).typing, "text");
-        settings.choose_service(Speech, "Groq");
-        settings.set_setting(view::Setting::SpeechModel, "my Groq model");
-        settings.choose_service(Speech, OTHER_SERVICE);
-        assert_eq!(
-            settings.setting(view::Setting::SpeechUrl),
-            "https://speech.example"
-        );
-        assert_eq!(settings.setting(view::Setting::SpeechModel), "other model");
-        assert!(settings.key_view(Speech).typing.is_empty());
-        settings.choose_service(Speech, "Groq");
-        assert_eq!(
-            settings.setting(view::Setting::SpeechModel),
-            "my Groq model"
-        );
-        settings.choose_service(Llm, "OpenAI");
-        assert!(
-            settings.key_view(Llm).typing.is_empty(),
-            "the provider changed"
-        );
-        settings.set_key_typing(Llm, "replacement");
-        settings.choose_service(Llm, LLM_CHOICES[0].0);
-        settings.choose_service(Llm, "OpenAI");
-        assert!(
-            settings.key_view(Llm).typing.is_empty(),
-            "Codex hid the field"
-        );
-    }
-
-    #[test]
-    fn each_key_keeps_its_owner_through_failure_quit_and_removal() {
-        for (slot, other) in [(KeySlot::Speech, "Groq"), (KeySlot::Llm, "Anthropic")] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("session-processing.json");
-            let mut settings = ProcessingSettings::in_file(path.clone());
-            settings.choose_service(slot, "OpenAI");
-            settings.save_settings();
-            let first = settings.in_use().key_service(slot).unwrap();
-            let old = ProcessingKey::new(first.clone(), "previous");
-            let (found, rx) = mpsc::channel();
-            let stamp = settings.vault.save(&old, None).unwrap();
-            settings.field(slot).directory = Directory::Checking(rx);
-            settings.choose_service(slot, other);
-            settings.save_settings();
-            settings.set_key_typing(slot, "replacement");
-            settings.save_settings();
-            assert!(
-                !settings.settings_state().can_save(),
-                "a late read cannot race a replacement"
-            );
-            found.send(Ok(vec![(first.clone(), stamp)])).unwrap();
-            finish(&mut settings, slot);
-            settings
-                .vault
-                .reject(settings.draft.key_service(slot).as_ref());
-            settings.save_settings();
-            let saving = settings.key_view(slot);
-            assert!(!saving.saved && saving.pending.is_some() && saving.remove.is_none());
-            assert!(settings.key_close_warning().is_some());
-            let busy = settings
-                .saved_services()
-                .into_iter()
-                .find(|row| row.label.contains("OpenAI"))
-                .unwrap();
-            settings.confirm_removal(&busy);
-            settings.set_key_typing(slot, "next");
-            settings.save_settings();
-            assert_eq!(
-                settings.key_view(slot).typing,
-                "next",
-                "one operation at a time"
-            );
-            finish(&mut settings, slot);
-            let failed = settings.key_view(slot);
-            assert!(!failed.saved && failed.held && failed.pending.is_none());
-            assert!(failed.not_kept.unwrap().contains("until it closes"));
-            assert_eq!(key_in_use(&settings, slot).unwrap().as_str(), "replacement");
-            settings.set_key_typing(slot, "");
-            assert!(
-                settings.key_close_warning().is_some(),
-                "a failed save leaves the only copy of the replacement in memory"
-            );
-            settings.vault.reject(None);
-            let vault = settings.vault.clone();
-            drop(settings);
-
-            // A quit before the write finishes has the same two persisted values:
-            // the new address in the settings file and the old entry in the keyring.
-            let mut settings = ProcessingSettings::in_file(path);
-            settings.vault = vault;
-            settings.check_keys(slot);
-            finish(&mut settings, slot);
-            assert!(
-                !settings.has_key(slot),
-                "the file cannot relabel the old key"
-            );
-            assert!(key_in_use(&settings, slot).is_none());
-            let warning = settings.key_view(slot).for_another.unwrap();
-            assert!(warning.contains("OpenAI") && warning.contains(other));
-            settings.set_key_typing(slot, "new");
-            settings.save_settings();
-            finish(&mut settings, slot);
-            assert!(settings.has_key(slot));
-            let read = |entry| {
-                settings
-                    .request_key(slot)
-                    .load(slot, settings.in_use(), |_, _| Ok(entry))
-            };
-            assert!(
-                read(old).is_err(),
-                "a stale worker must validate the entry it actually reads"
-            );
-            let current = ProcessingKey::new(settings.in_use().key_service(slot).unwrap(), "new");
-            assert_eq!(read(current).unwrap().unwrap().as_str(), "new");
-            let queued = settings.request_key(slot);
-            let previous = settings.key_view(slot).remove.unwrap();
-            settings.set_key_typing(slot, "another key for the same service");
-            settings.save_settings();
-            let stale = settings
-                .take_replacement()
-                .expect("replace needs a decision");
-            settings.set_key_typing(slot, "edited replacement");
-            settings.confirm_replacement(&stale);
-            assert_eq!(settings.key_view(slot).typing, "edited replacement");
-            settings.save_settings();
-            let approval = settings.take_replacement().unwrap();
-            settings.confirm_replacement(&approval);
-            finish(&mut settings, slot);
-            let read = |owner: &KeyService, stamp| settings.vault.load_checked(owner, stamp);
-            assert!(
-                queued.load(slot, settings.in_use(), read).is_err(),
-                "a queued request cannot use a replacement key for the same service"
-            );
-            assert_eq!(
-                settings
-                    .request_key(slot)
-                    .load(slot, settings.in_use(), read)
-                    .unwrap()
-                    .unwrap()
-                    .as_str(),
-                "edited replacement"
-            );
-            settings.confirm_removal(&previous);
-            assert!(
-                settings.has_key(slot),
-                "an old confirmation cannot delete a replacement"
-            );
-            let current = settings.key_view(slot).remove.unwrap();
-            settings
-                .vault
-                .reject(settings.draft.key_service(slot).as_ref());
-            settings.confirm_removal(&current);
-            assert!(settings.key_view(slot).pending.is_some());
-            assert!(key_in_use(&settings, slot).is_none());
-            finish(&mut settings, slot);
-            let failed = settings.key_view(slot);
-            assert!(!failed.saved && !failed.held && failed.remove.is_some());
-            assert_eq!(
-                failed.not_kept.as_deref(),
-                Some(
-                    "Could not remove the key. The key may still be saved. Try removing it again."
-                )
-            );
-            assert!(key_in_use(&settings, slot).is_none());
-            settings.vault.reject(None);
-            settings.confirm_removal(&failed.remove.unwrap());
-            finish(&mut settings, slot);
-            assert!(settings.key_view(slot).remove.is_none());
-            assert!(settings.key_close_warning().is_none());
-            settings.choose_service(slot, "OpenAI");
-            settings.save_settings();
-            assert!(
-                settings.has_key(slot),
-                "a different service's original key remains"
-            );
-            assert_eq!(settings.saved_services().len(), 1);
-        }
-    }
-
-    #[test]
-    fn one_save_reports_each_key_and_never_puts_keys_in_drafts_or_undo() {
-        use KeySlot::{Llm, Speech};
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("session-processing.json");
-        let mut settings = ProcessingSettings::in_file(path.clone());
-        let mut drafts = splat_content::recovery::Drafts::new(None);
-        settings.set_key_typing(Speech, "private-speech");
-        assert!(
-            settings.settings_state().can_save(),
-            "a key alone enables Save"
-        );
-        settings.recover(&mut drafts);
-        assert!(drafts.is_empty());
-        settings.choose_service(Llm, "Anthropic");
-        settings.set_key_typing(Llm, "private-text");
-        settings
-            .vault
-            .reject(settings.draft.key_service(Llm).as_ref());
-        settings.save_settings();
-        finish(&mut settings, Llm);
-        finish(&mut settings, Speech);
-        assert_eq!(settings.saved.provider, Provider::Anthropic);
-        assert!(settings.key_view(Speech).saved);
-        assert!(settings.key_view(Llm).held);
-        let outcome = footer(&settings);
-        for part in [
-            "Settings saved.",
-            "Speech key saved.",
-            "Transcript and summary key not saved.",
-        ] {
-            assert!(outcome.contains(part), "{outcome}");
-        }
-        assert!(!outcome.contains("private-"));
-        assert!(!fs::read_to_string(&path).unwrap().contains("private-"));
-        assert_eq!(
-            settings.settings_state().word(),
-            crate::design::save_row::SaveWord::NotSaved
-        );
-        let retry = settings.key_view(Llm).retry.unwrap();
-        settings.choose_service(Llm, "OpenAI");
-        settings.retry_key(&retry);
-        assert!(
-            !settings.key(Llm).writing(),
-            "the old field no longer owns Retry"
-        );
-        let warning = settings.key_close_warning().unwrap();
-        assert!(warning.contains("Transcript and summary key (Anthropic)"));
-        assert!(!warning.contains("private-text"));
-        let failed = settings
-            .other_keys()
-            .pop()
-            .expect("the inactive Anthropic key");
-        assert!(failed.temporary);
-        settings.vault.reject(None);
-        settings.retry_key(&view::KeyRetry::Save(failed));
-        finish(&mut settings, Llm);
-        assert!(settings.key_close_warning().is_none());
-        assert!(!settings.key_view(Llm).saved);
-        settings.choose_service(Llm, "Anthropic");
-        assert!(settings.key_view(Llm).saved);
-
-        // A replacement fails after confirmation. Forget only its temporary copy.
-        let owner = settings.saved.key_service(Speech).unwrap();
-        settings.vault.reject(Some(&owner));
-        settings.set_key_typing(Speech, "private-new");
-        settings.save_settings();
-        let approval = settings.take_replacement().unwrap();
-        settings.confirm_replacement(&approval);
-        finish(&mut settings, Speech);
-        assert_eq!(
-            key_in_use(&settings, Speech).unwrap().as_str(),
-            "private-new"
-        );
-        settings.set_key_typing(Speech, "private-other");
-        settings.discard_settings();
-        assert_eq!(
-            key_in_use(&settings, Speech).unwrap().as_str(),
-            "private-new"
-        );
-        let temporary = settings.key_view(Speech).remove.unwrap();
-        settings.confirm_removal(&temporary);
-        assert!(settings.key_view(Speech).saved);
-        let restored = settings
-            .request_key(Speech)
-            .load(Speech, settings.in_use(), |id, stamp| {
-                settings.vault.load_checked(id, stamp)
-            })
+        form.probe = Some(probe.clone());
+        assert!(form.ready_recorder().is_err() && form.sound_lock().is_some());
+        let names: Vec<_> = form
+            .recorder()
+            .1
             .unwrap()
-            .unwrap();
-        assert_eq!(restored.as_str(), "private-speech");
-        assert!(settings.has_key(Llm));
-    }
+            .into_iter()
+            .map(|c| c.1)
+            .collect();
+        assert_eq!(names, ["System default", "table.mic (unavailable)"]);
+        form.set_input(None);
+        assert!(form.ready_recorder().is_err() && form.sound_lock().is_none());
+        form.save_settings();
+        assert_eq!(form.ready_recorder(), Ok(recording::Tool::Arecord));
 
-    #[test]
-    fn a_key_save_cannot_follow_an_outside_change_of_service() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("session-processing.json");
-        let mut settings = ProcessingSettings::in_file(path.clone());
-        settings.set_key_typing(KeySlot::Speech, "pasted");
-        let other = Config {
-            speech_url: SPEECH_CHOICES[1].2.into(),
-            ..Config::default()
-        };
-        fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
-        settings.save_settings();
-        assert_eq!(
-            settings.in_use(),
-            &other,
-            "Save stopped when the service changed"
-        );
-        assert!(settings.key_view(KeySlot::Speech).typing.is_empty());
-        assert!(!settings.key_view(KeySlot::Speech).held);
-        let notice = footer(&settings);
-        assert!(
-            notice.contains("No keys changed.") && notice.contains("paste the speech key again"),
-            "{notice}"
-        );
-
-        // A file repaired while the key dialog is open keeps the new bytes.
-        settings.simulate_keys();
-        settings.set_setting(view::Setting::SpeechModel, "whisper");
-        fs::write(&path, b"{ broken").unwrap();
-        settings.save_settings();
-        settings.set_key_typing(KeySlot::Speech, "replacement");
-        press(&mut settings, view::Press::Replace);
-        let approval = settings.take_replacement().unwrap();
-        let repaired = serde_json::to_vec(&other).unwrap();
-        fs::write(&path, &repaired).unwrap();
-        settings.confirm_replacement(&approval);
-        assert_eq!(fs::read(&path).unwrap(), repaired);
-        assert_eq!(settings.key_view(KeySlot::Speech).typing, "replacement");
-        assert!(settings.key_view(KeySlot::Speech).saved);
+        let (tx, rx) = mpsc::channel();
+        form.sound = Some(SoundCheck::Listening(rx));
+        let _ = tx.send(Some(true));
+        form.poll(&ctx);
+        assert_eq!(form.sound_status(), Some("Heard sound."));
+        form.set_input(Some("desk.mic".into()));
+        assert_eq!(form.sound_status(), None);
     }
 }

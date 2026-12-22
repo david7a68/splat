@@ -102,7 +102,7 @@ pub(crate) fn writable(root: Option<&Path>, path: &Path) -> Result<(), Refusal> 
         return Err(Refusal::Disk(file_batch::Refusal::Io(failed)));
     }
     match ReadOnly::of(root.unwrap_or(path), path) {
-        Some(read_only) => Err(Refusal::Reason(read_only.reason().into())),
+        Some(read_only) => Err(Refusal::Reason(read_only.reason())),
         None => Ok(()),
     }
 }

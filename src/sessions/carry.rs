@@ -526,20 +526,17 @@ impl Sessions {
                 "The recap’s source is gone: {name} › {heading}. Link the session again."
             ))
         };
-        let name = || name.to_owned();
-        let fault = |fault: EmbedFault| {
-            PreviewContent::Warning(design::outcome::fault_words(&fault).as_str().to_owned())
-        };
+        let fault = |fault: EmbedFault| PreviewContent::Warning(fault.words(name));
         let part = |path: &Path| {
             let text = fs::read_to_string(path).ok()?;
             Some(crate::lookup::embed::part(body_of(&text), heading))
         };
         let root = self.campaign_root()?;
         let source = open.map(|note| NoteFile::session(&root, &note.path));
-        Some(match index.resolve_link(&name(), source.as_ref()) {
-            Go::Missing(_) => match (self.sessions_named(&name()).as_slice(), heading) {
+        Some(match index.resolve_link(name, source.as_ref()) {
+            Go::Missing(_) => match (self.sessions_named(name).as_slice(), heading) {
                 ([], Some(heading)) => gone(heading),
-                ([], None) => fault(EmbedFault::Missing { name: name() }),
+                ([], None) => fault(EmbedFault::Missing),
                 ([note], Some(heading)) if part(&note.path).flatten().is_none() => gone(heading),
                 _ => return None,
             },
@@ -547,7 +544,7 @@ impl Sessions {
                 let item = &index.items[at];
                 let path = root.join(&item.entry.path);
                 if open.is_some_and(|note| note.path == path) {
-                    return Some(fault(EmbedFault::Itself { name: name() }));
+                    return Some(fault(EmbedFault::Itself));
                 } else if !item.is_campaign_note() {
                     return None;
                 }
@@ -562,12 +559,8 @@ impl Sessions {
                 let words = match (part(&path), session) {
                     (Some(Some(words)), _) => words,
                     (_, Some(_)) => return Some(gone(heading.unwrap_or_default())),
-                    (None, _) => return Some(fault(EmbedFault::Unreadable { name: name() })),
-                    (Some(None), _) => {
-                        let heading = heading?.to_owned();
-                        let name = name();
-                        return Some(fault(EmbedFault::NoSection { name, heading }));
-                    }
+                    (None, _) => return Some(fault(EmbedFault::Unreadable)),
+                    (Some(None), _) => return Some(fault(EmbedFault::NoSection(heading?))),
                 };
                 let entry = (EmbedFrom::Note(item.entry.id), item.entry.name.clone());
                 let (from, label) =
@@ -579,10 +572,7 @@ impl Sessions {
                     words: super::words_to_read(&words),
                 }
             }
-            Go::Many(found, _) => {
-                let (name, count) = (name(), found.len());
-                fault(EmbedFault::Many { name, count })
-            }
+            Go::Many(found, _) => fault(EmbedFault::Many(found.len())),
             _ => return None,
         })
     }

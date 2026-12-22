@@ -200,32 +200,6 @@ pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
     });
 }
 
-/// The rests' lines in the plan's footer: the ask pressed in the plan, and the party's rest's
-/// result, while the plan shows the session being played (`Rests::lines`). Their presses carry
-/// `SessionAct::Outside` back to the rests.
-fn rest_lines(root: &mut SplatRoot) -> Vec<crate::sessions::page::FooterLine> {
-    let Some(session) = root.app.plan_in_play() else {
-        return Vec::new();
-    };
-    let frame = crate::design::outcome::PaneFrame::new();
-    let mut messages = crate::design::outcome::Messages::new();
-    let campaign = root.app.campaigns.active_campaign().map(|c| c.path);
-    let rests = root.app.rests.lines(
-        &frame,
-        campaign.as_deref(),
-        &AskedIn::Plan(session),
-        |press| crate::sessions::page::SessionAct::Outside(press.code()),
-        &root.app.timeline,
-    );
-    for line in rests.kept {
-        messages.kept(line);
-    }
-    if let Some(fault) = rests.fault {
-        messages.outcome(fault);
-    }
-    messages.into_plain()
-}
-
 /// A click handler that does `plan_act`.
 fn on(
     cx: &mut Context<SplatRoot>,
@@ -302,25 +276,18 @@ pub(super) fn render(
         sessions.gv_plan_footer(&history.frame, book, plan)
     })
     .unwrap_or_default();
-    let on_press: footer::OnPress = Rc::new(|root, press, _, cx| {
-        if let crate::sessions::page::SessionAct::Outside(code) = press.id {
-            if let Some(pressed) = crate::rests::RestPress::from_code(code) {
-                crate::gui::pages::party::press_rest(root, pressed, press.ticket, cx);
-            }
-            return;
-        }
+    let on_press: footer::OnPress = Rc::new(|root, press, _, _| {
         with_plan(root, |sessions, _, book, plan| {
             sessions.gv_plan_press(press, book, plan);
         });
     });
     let rest_blocked = root.app.plan_rest_blocker();
-    let rests = footer::lines(
-        "plan-rest",
-        &plan_scope(),
-        rest_lines(root),
-        on_press.clone(),
-        cx,
-    );
+    let played = root.app.plan_in_play();
+    let rests = played.map(|id| {
+        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
+    });
+    let rests = rests.into_iter().flatten().map(|(_, line)| line);
+    let rests = rests.collect::<Vec<_>>();
     let mut footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
     let here = crate::sessions::page::Sessions::act_here;
     footer.extend(super::acts(
@@ -330,14 +297,20 @@ pub(super) fn render(
         here,
         cx,
     ));
+    if root.app.sessions.group_session == root.app.sessions.gv_selected() {
+        footer.extend(kit::acts(
+            "plan-group-discard",
+            &plan_scope(),
+            root.app.encounters.group_discard_in_plan(),
+            cx,
+            |root| &mut root.app.encounters,
+            |page| &mut page.acts,
+        ));
+    }
     footer.extend(timeline::file_messages(root, cx));
     let session = root.app.sessions.gv_selected();
     let mine = root.app.timeline.acts_in(session).map(|act| act.id);
-    // The rest's own result has the words of its event.
-    let campaign = root.app.campaigns.active_campaign();
-    let rest = campaign.and_then(|campaign| root.app.rests.event_act(&campaign.path));
-    let rest = rest.filter(|_| !rests.is_empty());
-    let mine: Vec<_> = mine.filter(|act| Some(*act) != rest).collect();
+    let mine: Vec<_> = mine.collect();
     let shown = |act: &crate::design::acts::Act<_>| mine.contains(&act.id);
     footer.extend(timeline::acts(
         root,

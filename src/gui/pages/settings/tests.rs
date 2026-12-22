@@ -414,7 +414,7 @@ fn recording_tab() {
     shell.click_through(&["Speech service", "OpenAI"]);
     shell.type_text("temporary");
     shell.click_through(&["Discard", "Discard changes"]);
-    use crate::processing::settings::view::Prompt;
+    use crate::processing::settings::Prompt;
     let prompt = |shell: &mut Shell, which: Prompt| {
         shell.read_app(move |app| app.processing.prompt(which).to_owned())
     };
@@ -549,7 +549,7 @@ fn recording_keys_and_conflicts() {
         key.pending.is_none() && key.remove.is_none()
     })));
     assert!(!shell.read_app(|app| app.processing.has_key(KeySlot::Llm)));
-    use crate::processing::settings::view::Prompt;
+    use crate::processing::settings::Prompt;
     let shared = "Preserve the speaker's name and the scene.\n".repeat(20);
     let mine = format!("{shared}Leave pauses in.");
     let theirs = format!("{shared}Remove pauses.");
@@ -611,7 +611,7 @@ fn saved_recording_services_remove_one_inactive_key() {
     assert!(shell.poll_until(200, |shell| !shell.has_target(remove)));
     assert!(shell.read_app(|app| {
         let settings = &app.processing;
-        settings.saved_services().len() == 2
+        settings.other_keys().is_empty()
             && settings.has_key(Speech)
             && settings.has_key(Llm)
             && settings.key_view(Speech).typing == "pending-fixture"
