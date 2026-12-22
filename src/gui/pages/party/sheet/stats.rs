@@ -101,7 +101,7 @@ impl Stats<'_> {
         let rows = ABILITIES.iter().map(|&ability| {
             let name = crate::design::reader::human_label(ability);
             let score = val(self.record, ability);
-            let detail = kit::fact::tile_label(&name, &score);
+            let detail = kit::fact::words(&name, [&score]);
             let score = cell(SCORE, kit::body_text(score));
             let label = kit::h_flex()
                 .child(kit::text(size, colors().text, name).flex_1().min_w_0())

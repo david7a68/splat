@@ -20,8 +20,6 @@ pub mod auth {
 mod commands;
 #[cfg(test)]
 mod content_integration_tests;
-#[path = "design/app.rs"]
-mod design;
 #[cfg(test)]
 mod fixtures;
 mod gui;
@@ -35,22 +33,6 @@ mod touchpad;
 mod trackers;
 mod ui_state;
 mod unsaved;
-// The parts of `design` that only their compile-fail doc tests name.
-#[doc(hidden)]
-pub use design::{fact, layout};
-#[doc(hidden)]
-pub mod ownership {
-    pub use crate::design::components::ResultOrder;
-    pub use crate::design::memo::{Changed, Key, Memo, Revised, Revision};
-    pub use crate::design::results::{
-        AtLimit, Cause, Change, DiskChanged, Ends, FailedAct, Fallback, File, Folder, Gone, Kept,
-        Kind, Limit, Mismatch, Name, Owner, OwnerChanged, Part, Press, Projection, Recovery,
-        Refusal, Results, Retained, Rows, RunRule, Shown, Step, Thing, Way,
-    };
-    pub use crate::design::save_row::{
-        Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight, SaveWord,
-    };
-}
 use splat_campaign_packages::campaign_content;
 use splat_content_ui::rolls;
 use splat_content_ui::{
@@ -62,7 +44,7 @@ use splat_content_ui::{
 };
 #[cfg(test)]
 use splat_content_ui::{sheet_writer, test_support};
-pub use splat_design::{choice, create_reasons, lead, sentence, state_context, word};
+pub use splat_design::{choice, design, lead, sentence, state_context};
 #[cfg(test)]
 use splat_encounters_ui::encounter_settings;
 use splat_encounters_ui::encounter_settings::CombatFolder;
@@ -1060,7 +1042,7 @@ impl Splat {
             Ask::NewEncounter => {
                 self.page = Page::Encounters;
                 if self.encounters.new_blocked().is_none()
-                    && design::first_unsaved(&self.encounters).is_none()
+                    && self.encounters.first_unsaved().is_none()
                 {
                     self.encounters.new_encounter();
                 }
@@ -1165,7 +1147,8 @@ impl Splat {
     fn edit_run_encounter(&mut self, id: Uuid) {
         use encounter_run::PrepRefusal;
         let refusal = self.edit_encounter(id, None).err().map(|why| {
-            design::first_unsaved(&self.encounters)
+            self.encounters
+                .first_unsaved()
                 .map_or(PrepRefusal::Other(why), PrepRefusal::Draft)
         });
         if let Some(run) = self.encounters.run_mut() {
@@ -1286,7 +1269,7 @@ impl Splat {
             .encounters
             .run()
             .is_some_and(|run| matches!(run.prep_refusal, Some(PrepRefusal::Draft(_))));
-        let draft = refused.then(|| design::first_unsaved(&self.encounters));
+        let draft = refused.then(|| self.encounters.first_unsaved());
         let Some(run) = self.encounters.run_mut() else {
             return;
         };

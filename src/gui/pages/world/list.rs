@@ -686,7 +686,7 @@ fn draw(
             open,
         } => {
             let words = match key {
-                (3, folder) => crate::design::FolderGroup::of_path(folder).words(),
+                (3, folder) => crate::design::folder_heading(folder),
                 (_, title) => title.clone(),
             };
             let fold = open.map(|open| {
