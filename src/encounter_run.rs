@@ -2540,6 +2540,9 @@ mod tests {
         run.toggle_party_sync();
         assert_eq!(run.syncs()[&0].state(), SyncState::Conflict);
         assert!(run.syncs()[&1].enabled);
+        linked(&mut run, 1, "11");
+        connected_tick(&mut run);
+        assert!(run.syncs()[&0].enabled && !run.syncs()[&1].enabled);
     }
 
     #[test]
