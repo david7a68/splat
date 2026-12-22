@@ -171,6 +171,9 @@ impl Run {
             return set.then(|| "Enter sets current HP.".to_owned());
         }
         let count = self.page.also.len() + 1;
+        if panel == Panel::Reference && !set && self.save_caster().is_some() {
+            return None;
+        }
         let share = if self.page.lookup_open {
             "Click a mark for half or full damage."
         } else {
@@ -180,8 +183,6 @@ impl Run {
             format!("Enter sets current HP on {count} targets.")
         } else if words.starts_with('+') {
             format!("Enter heals {count} targets.")
-        } else if panel == Panel::Reference && self.save_caster().is_some() {
-            share.to_owned()
         } else {
             format!("{count} targets. Enter deals damage. {share}")
         })

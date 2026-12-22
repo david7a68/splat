@@ -297,7 +297,8 @@ fn group_row(
         None => hover,
     };
     let grip = kit::named_target(
-        grip.with_tooltip(hover.clone()),
+        grip.aria_description(hover.clone())
+            .with_tooltip(hover.clone()),
         gpui::Role::Label,
         grip_name,
     );

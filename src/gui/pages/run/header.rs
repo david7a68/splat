@@ -329,7 +329,12 @@ fn notices(
         .min_w_0()
         .children(recording)
         .children(nobody)
-        .children(sync_alert(run, half, window, cx))
+        .children(sync_alert(
+            run,
+            width * 0.55 - theme::ICON_SLOT - theme::XL,
+            window,
+            cx,
+        ))
         .children(reminder)
         .children(next);
     kit::h_flex()

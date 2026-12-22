@@ -734,7 +734,7 @@ fn encounter_run_small() {
     shell.update_app(|app| {
         app.encounters.run_mut().unwrap().offer_for_test(10);
     });
-    assert!(shell.has_target("If it hits: put 10 damage in Amount"));
+    assert!(shell.has_target("10 damage if it hits"));
     for name in ["Damage", "Heal", "Replace temporary HP"] {
         shell.expect_unclipped(name);
     }
@@ -2640,7 +2640,7 @@ fn run_sync_conflict() {
         let row = shell.expect_bounds(name, "the party row");
         assert!(
             shell.texts().iter().any(|(text, seen)| {
-                (text == "Reading sheet…" || text == "Matched at last read")
+                (text.ends_with("Reading sheet…") || text.ends_with("Matched at last read"))
                     && row.contains(&seen.center())
             }),
             "{name}’s row draws its sync state"

@@ -46,7 +46,7 @@ pub(crate) fn render_strip(
     let scope = kit::UndoScope::new("run-strip");
     let name = line(Type::Heading, c.text, strip.name.clone());
     let turn = strip.current.as_ref().filter(|_| running).map(|turn| {
-        let shown = measure::fit_name(window, Type::Name, turn, room / 5.0);
+        let shown = measure::fit_name(window, Type::Name, turn, room / 4.0);
         let whole = format!("{turn}’s turn");
         let words = if &shown == turn { whole.clone() } else { shown };
         kit::named_target(

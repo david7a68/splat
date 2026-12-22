@@ -47,7 +47,8 @@ pub(super) fn render(
     let shown = if drawn > 1.0 { drawn } else { guess };
     let overflow = total > shown + 1.0;
     let view = if overflow {
-        shown - OVERFLOW_LINE
+        // Whole rows, so that the last page starts with one too.
+        ((shown - OVERFLOW_LINE) / plan.height).floor() * plan.height
     } else {
         shown
     };
@@ -68,12 +69,12 @@ pub(super) fn render(
             }
         }
     }
-    let rows = plan.rows(root, run, &order, &handle, view, true, window, cx);
+    let rows = plan.rows(root, run, &order, &handle, shown, true, window, cx);
     let overflow = overflow
         .then(|| overflow_line(run, &order, plan.height, view, &handle))
         .flatten();
     let rows = div()
-        .when(overflow.is_some(), |rows| rows.pb(px(OVERFLOW_LINE)))
+        .when(overflow.is_some(), |rows| rows.pb(px(shown - view)))
         .child(rows);
     let messages = footer::notes("run-messages", run.notes(), cx);
     let list = arrivals::drop_zone(

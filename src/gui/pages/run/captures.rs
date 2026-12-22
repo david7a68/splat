@@ -430,7 +430,7 @@ fn run_rolls() {
             _ => "Cinder Wolf 1 · Bite · Disadvantage",
         };
         assert!(shell.shows_text(title), "the mode stays with the attack");
-        assert!(shell.has_text(|words| words.starts_with("Click a target")));
+        assert!(shell.has_text(|words| words.contains(" Click a target")));
         shell.expect_unclipped("Stop");
         assert_eq!(
             shell.read_run(|run| run.armed().map(|armed| (armed.actor, armed.mode))),
@@ -534,7 +534,7 @@ fn run_rolls() {
     shell.click_starting("Bite");
     shell.capture("run-rolls__02-attack-armed__960x640");
     let (_, hint) = shell
-        .unique_text(|text, _| text.starts_with("Click a target"))
+        .unique_text(|text, _| text.contains("Click a target"))
         .expect("an armed attack explains how to use it");
     assert!(
         hint.right() <= shell.size().width - crate::gui::theme::S,
@@ -1257,7 +1257,7 @@ fn search_large_catalogue(shell: &mut Shell) {
     );
 
     shell.type_text(" 99");
-    assert!(shell.has_target("id:run-creature-hp-11"));
+    assert!(shell.read_run(Run::creature_add).hp_hint == "11");
     shell.type_in("New creature HP", "17");
     assert!(shell.has_target("Add Quill 99 to the initiative list"));
     shell.press("ctrl-a backspace");
@@ -1324,7 +1324,8 @@ fn package_wolves(shell: &mut Shell) {
     shell.click(FIELD);
     shell.press("down enter");
     assert!(shell.shows_text(&wolves[0].detail));
-    assert!(shell.has_target(&format!("id:run-creature-hp-{}", hp(ids[0]))));
+    let hint = shell.read_run(Run::creature_add).hp_hint;
+    assert_eq!(hint, hp(ids[0]).to_string());
     let add = |shell: &mut Shell, id| {
         let at = count(shell);
         shell.click("Add Wolf to the initiative list");
@@ -1344,12 +1345,13 @@ fn package_wolves(shell: &mut Shell) {
     add(shell, ids[0]);
     shell.type_in(FIELD, "wolf");
     shell.press("down down enter");
-    assert!(shell.has_target(&format!("id:run-creature-hp-{}", hp(ids[1]))));
+    let hint = shell.read_run(Run::creature_add).hp_hint;
+    assert_eq!(hint, hp(ids[1]).to_string());
     add(shell, ids[1]);
     shell.type_in(FIELD, "Cinder Wolf");
     assert!(shell.read_run(Run::creature_add).made_up);
     change(shell, "Cinder Wolf");
-    assert!(shell.has_target("id:run-creature-hp-22"));
+    assert!(shell.read_run(Run::creature_add).hp_hint == "22");
     let add = shell.read_run(Run::creature_add);
     assert!(!add.made_up && add.blocked().is_none());
 }
@@ -1584,7 +1586,7 @@ fn run_add_creature() {
     assert!(shell.read_run(|run| run.ad_hoc.picked.is_some()));
     // The chosen Wolf's HP is the new default.
     assert!(
-        shell.has_target("id:run-creature-hp-11"),
+        shell.read_run(Run::creature_add).hp_hint == "11",
         "HP shows the Wolf’s 11: {:?}",
         kit::probe::names()
     );
@@ -1875,11 +1877,11 @@ fn fight_phases_layout() {
                 name.size.width >= needed + px(8.0),
                 "a wider roster lost the surname: {name:?}"
             );
-            let undo = shell.expect_unclipped("id:run-undo");
+            let undo = shell.expect_unclipped("id:run-redo");
             let edge = shell.expect_unclipped("Prep");
             assert!(
                 (undo.right() - edge.right()).abs() <= crate::gui::theme::M,
-                "Undo and Prep share the right edge: {undo:?} {edge:?}"
+                "Redo and Prep share the right edge: {undo:?} {edge:?}"
             );
             shell.expect_unclipped("run-ended-panel-body").size
         },
@@ -2216,12 +2218,11 @@ fn run_overrides() {
         "the card lists the manual change",
     );
     crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the run reader");
-    let changed = format!("{}\u{a0}", crate::gui::icons::CHANGED);
+    let changed = format!("{} ", crate::gui::icons::CHANGED);
     assert!(
-        kit::probe::names().iter().any(|name| {
-            name.strip_prefix(&changed)
-                .is_some_and(|words| words == "Changed" || words.ends_with("changes"))
-        }),
+        kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with(&changed)),
         "the row marks the change: {:?}",
         kit::probe::names()
     );

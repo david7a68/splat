@@ -52,7 +52,12 @@ impl Run {
             notes.push(Note::new(Tone::Error, words));
         }
         let problem = self.save_problem();
-        if let Some(words) = &problem {
+        let refused = [self.unend_refused.as_deref(), self.undo_refused()];
+        let mut refused: Vec<&str> = refused.into_iter().flatten().collect();
+        if let Some(problem) = &problem {
+            // One message: the act that was refused, and the problem that it ends with.
+            let act = refused.iter().position(|words| words.ends_with(problem));
+            let words = act.map_or(problem.as_str(), |at| refused.remove(at));
             let note = Note::new(Tone::Error, words);
             notes.push(if disk {
                 note.choice("Save as a new file", Fix::SaveAsNew)
@@ -68,16 +73,8 @@ impl Run {
             }
             notes.push(note.dismiss());
         }
-        for words in [self.unend_refused, self.undo_refused()]
-            .into_iter()
-            .flatten()
-        {
-            if !problem
-                .as_ref()
-                .is_some_and(|problem| words.ends_with(problem))
-            {
-                notes.push(Note::new(Tone::Warning, words).dismiss());
-            }
+        for words in refused {
+            notes.push(Note::new(Tone::Warning, words).dismiss());
         }
         if let Some(rolled) = self.recharge_result() {
             notes.push(Note::new(Tone::Success, &rolled.words));
