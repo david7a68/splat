@@ -141,16 +141,15 @@ fn the_shell_at_its_sizes() {
 
 #[test]
 fn window_settings_retry_without_a_page_change() {
-    use super::StateRetry;
     let mut shell = Shell::new("window-settings-retry", Seed::Campaign);
     let path = shell.home().join("unavailable.json");
     std::fs::create_dir(&path).unwrap();
     shell.update_and_notify(|root| root.app.ui_store = crate::ui_state::Store::at(path.clone()));
-    assert!(shell.read(|root| matches!(root.state_retry, Some(StateRetry::First(_)))));
+    assert!(shell.read(|root| matches!(root.state_retry, Some((_, false)))));
     let retry = |shell: &mut Shell| {
         shell.update_and_notify(|root| {
             let expired = std::time::Instant::now() - std::time::Duration::from_secs(6);
-            root.state_retry = Some(StateRetry::First(expired));
+            root.state_retry = Some((expired, false));
         })
     };
     retry(&mut shell);
@@ -257,7 +256,7 @@ fn each_page_says_what_it_is_for() {
         for page in campaign_pages {
             shell.show_page(page);
             assert!(
-                shows(&mut shell, page.purpose()),
+                shows(&mut shell, &page.says(None)),
                 "{page:?} says what it is for"
             );
             shell.expect_bounds(
@@ -307,7 +306,7 @@ fn each_page_says_what_it_is_for() {
         for page in campaign_pages.into_iter().chain([Page::Library]) {
             shell.show_page(page);
             assert!(
-                shows(&mut shell, page.purpose()),
+                shows(&mut shell, &page.says(None)),
                 "{page:?} says what it is for: {:?}",
                 shell.texts()
             );
@@ -353,7 +352,7 @@ fn each_page_says_what_it_is_for() {
         ] {
             shell.show_page(page);
             assert!(
-                shows(&mut shell, page.purpose()),
+                shows(&mut shell, &page.says(None)),
                 "{page:?} says what it is for"
             );
             let step = shell.expect_unclipped(first);
@@ -1146,7 +1145,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
         "the typed title keeps the window open"
     );
     let file = format!("drafts-{}.json", shell.campaign().id);
-    let cause = shell.read_app(|app| app.recovery.error().unwrap().to_owned());
+    let cause = shell.read_app(|app| app.recovery.errors().next().unwrap().to_owned());
     assert!(cause.contains(&file));
     let warning = format!("Splat cannot save drafts for {}.", shell.campaign().name);
     shell.expect_words(&warning);
@@ -1156,11 +1155,11 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     shell.click("Session title");
     shell.press("ctrl-q");
     assert!(
-        shell.read(|root| root.app.close_state.prompting()),
+        shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))),
         "Ctrl+Q asks first about the new session"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.close_state.prompting()));
+    assert!(!shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))));
     assert!(form_open(&mut shell), "Keep editing keeps the form");
     assert!(
         shell
@@ -3512,14 +3511,14 @@ fn dialogs() {
     // The last input is the mouse's, as when the DM presses the window's close button.
     shell.click("Markdown editor");
     assert!(!shell.close_window(), "the draft keeps the window open");
-    assert!(shell.read_app(|app| app.close_state.prompting()));
+    assert!(shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))));
     let picture = shell.capture_pixels("dialogs__06-unsaved-changes-on-close__1200x800");
     // The safe default that has the keyboard shows the focus ring, though a press opened the
     // prompt, so the DM sees what Enter does.
     shell.expect_ring_color(&picture, "Stay here", super::theme::colors().focus);
     shell.press("escape");
     assert!(
-        !shell.read_app(|app| app.close_state.prompting()),
+        !shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))),
         "Escape keeps editing"
     );
     assert!(shell.library_dirty());
@@ -3545,12 +3544,12 @@ fn dialogs() {
         Page::Timeline,
         "Enter stays on the original page"
     );
-    assert!(!shell.read_app(|app| app.close_state.prompting()));
+    assert!(!shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))));
     assert!(!shell.close_window());
     shell.expect_unclipped("Keep editing in Library");
     shell.press("tab enter");
     assert!(
-        !shell.read_app(|app| app.close_state.prompting()),
+        !shell.read_app(|app| matches!(app.close_state, crate::CloseState::Prompt(_))),
         "Enter keeps editing"
     );
     assert!(shell.read(|root| root.app.library.dirty()));
@@ -3620,7 +3619,8 @@ fn dialogs() {
     let under = focused(&mut shell);
     shell.press("f6 shift-f6");
     assert!(
-        focused(&mut shell) == under && shell.read(|root| root.app.close_state.prompting()),
+        focused(&mut shell) == under
+            && shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))),
         "F6 moves nothing under the close prompt"
     );
     let elsewhere = shell.in_another_window(|window, cx| {
@@ -3635,7 +3635,7 @@ fn dialogs() {
         "the close prompt is this window's: another window has no dialog and its Escape takes none"
     );
     assert!(
-        shell.read(|root| root.app.close_state.prompting()),
+        shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))),
         "the prompt stays"
     );
     assert!(
@@ -3643,7 +3643,7 @@ fn dialogs() {
         "the Keys panel closed under the prompt"
     );
     shell.press("escape");
-    assert!(!shell.read(|root| root.app.close_state.prompting()));
+    assert!(!shell.read(|root| matches!(root.app.close_state, crate::CloseState::Prompt(_))));
     assert!(shell.read(|root| root.app.library.dirty()));
     // Save and close writes the draft to its file and closes the window.
     let file = file_holding(shell.home(), "Ash Exposure");
@@ -3677,7 +3677,7 @@ fn discard_and_close_leaves_the_file() {
     let file = file_holding(shell.home(), "Ash Exposure");
     let before = std::fs::read_to_string(&file).unwrap();
     assert!(!shell.close_window());
-    let earlier = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
+    let earlier = shell.read_app(crate::gui::CloseReview::read).unwrap();
     shell.press("escape");
     assert!(!shell.close_window());
     assert!(
@@ -3689,7 +3689,7 @@ fn discard_and_close_leaves_the_file() {
     let closes = shell.close_window();
     assert!(!closes, "the draft keeps the window open");
     // A pending edit arrives while the same warning is open. Only its contents change.
-    let library_only = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
+    let library_only = shell.read_app(crate::gui::CloseReview::read).unwrap();
     shell.update_and_notify(|root| {
         use crate::sessions::page::gpui_facade::FormField;
         root.app

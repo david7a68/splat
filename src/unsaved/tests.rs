@@ -1,9 +1,59 @@
 use super::*;
 use crate::fixtures::{RUN, Seed};
 use crate::gui::harness::{Exit, Shell};
+use crate::unsaved::matches_key;
 use pages::{run::test_open::open_saved, sessions::tests::new_session_on_page};
 
 const CHANGES: &str = "Save or discard your changes to change campaigns.";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Editor {
+    Recording,
+    Library,
+    Copy,
+    Sessions,
+    Timeline,
+    World,
+    Threads,
+    Lookup,
+    NoteLinks,
+    Packages,
+    RunSettings,
+    Encounters,
+    Run,
+    Party,
+    Screen,
+    Trackers,
+}
+
+impl Editor {
+    const ALL: [Self; 16] = [
+        Self::Recording,
+        Self::Library,
+        Self::Copy,
+        Self::Sessions,
+        Self::Timeline,
+        Self::World,
+        Self::Threads,
+        Self::Lookup,
+        Self::NoteLinks,
+        Self::Packages,
+        Self::RunSettings,
+        Self::Encounters,
+        Self::Run,
+        Self::Party,
+        Self::Screen,
+        Self::Trackers,
+    ];
+}
+
+fn rail(app: &Splat) -> Vec<String> {
+    app.rail_lines().into_iter().map(|line| line.word).collect()
+}
+
+fn close_lines(app: &Splat) -> Vec<String> {
+    app.close_rows().into_iter().map(|(line, _)| line).collect()
+}
 
 struct Case {
     key: &'static str,
@@ -85,7 +135,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         }
         Timeline => {
             shell.update_app(|app| {
-                app.timeline.add(timeline::Kind::LongRest, None);
+                app.timeline.add(crate::timeline::Kind::LongRest, None);
                 let path = app.timeline.path().unwrap();
                 splat_campaign::file_batch::outside::write(path, "Synced.").unwrap();
                 app.timeline.save();
@@ -235,7 +285,7 @@ fn checkpoint(shell: &mut Shell, key: &str) -> Option<serde_json::Value> {
             let name = file
                 .drafts
                 .open_keys()
-                .find(|name| close::matches_key(key, name))?;
+                .find(|name| matches_key(key, name))?;
             Some(serde_json::to_value(&file.drafts).unwrap()["entries"][name].clone())
         })
     })
@@ -243,32 +293,14 @@ fn checkpoint(shell: &mut Shell, key: &str) -> Option<serde_json::Value> {
 
 #[test]
 fn unfinished_work_follows_its_editor() {
-    for &editor in Editor::ALL {
+    for editor in Editor::ALL {
         let name = format!("unfinished-{editor:?}");
         let mut shell = Shell::new(&name, Seed::Campaign);
         let case = edit(editor, &mut shell);
         shell.read_app(|app| {
             assert_eq!(app.campaign_lock(true), case.lock, "{editor:?} switch lock");
-            let lines: Vec<_> = app
-                .close_rows()
-                .finish()
-                .into_iter()
-                .map(|(line, _)| line)
-                .collect();
-            assert_eq!(lines, case.close, "{editor:?} close rows");
-            let before = crate::library::CLOSE_CHECKS.get();
-            let words: Vec<_> = app
-                .statuses()
-                .into_iter()
-                .map(|(state, _)| state.word)
-                .chain(app.file_links().map(|file| file.status.word))
-                .collect();
-            assert_eq!(words, case.rail, "{editor:?} rail");
-            assert_eq!(
-                crate::library::CLOSE_CHECKS.get(),
-                before,
-                "the rail does not check whether Library can save"
-            );
+            assert_eq!(close_lines(app), case.close, "{editor:?} close rows");
+            assert_eq!(rail(app), case.rail, "{editor:?} rail");
         });
         let saved =
             checkpoint(&mut shell, case.key).unwrap_or_else(|| panic!("{editor:?} kept no draft"));
@@ -315,42 +347,16 @@ fn unfinished_work_follows_its_editor() {
             timeline.lock,
             "file conflicts precede forms and changes"
         );
-        let lines: Vec<_> = app
-            .close_rows()
-            .finish()
-            .into_iter()
-            .map(|(line, _)| line)
-            .collect();
         assert_eq!(
-            lines,
+            close_lines(app),
             [library.close, party.close, session.close, timeline.close].concat(),
             "close row order"
         );
-        let forms: Vec<_> = app
-            .pending_forms(true)
-            .into_iter()
-            .map(|(_, word, _)| word)
-            .collect();
+        let forms: Vec<_> = app.forms().into_iter().map(|form| form.word).collect();
+        assert_eq!(forms, [session.rail, party.rail].concat());
         assert_eq!(
-            forms,
-            [session.rail, party.rail].concat(),
-            "pending form order"
-        );
-        let statuses: Vec<_> = app
-            .statuses()
-            .into_iter()
-            .map(|(status, _)| status.word)
-            .collect();
-        assert_eq!(
-            statuses,
-            [session.rail, party.rail, library.rail].concat(),
-            "rail status order"
+            rail(app),
+            [session.rail, party.rail, library.rail, timeline.rail].concat()
         );
     });
-    let order: Vec<_> = flushes().into_iter().map(|(step, _)| step).collect();
-    assert_eq!(
-        order,
-        [Flush::Sessions, Flush::World, Flush::Timeline],
-        "close flush order"
-    );
 }

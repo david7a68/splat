@@ -328,6 +328,8 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use splat_content::recovery::{Editor, Kind};
+    use std::fs;
 
     #[test]
     fn draft_progress_waits_for_a_slow_write_and_never_promises_the_first_save() {
@@ -365,9 +367,7 @@ mod tests {
         let file = recovery.global.as_mut().unwrap();
         let pending = file.writing.as_mut().unwrap();
         let (send, receive) = std::sync::mpsc::channel();
-        let result = std::mem::replace(&mut pending.result, receive)
-            .recv()
-            .unwrap();
+        let result = std::mem::replace(&mut pending.0, receive).recv().unwrap();
         assert_ne!(
             writer.get().copied().unwrap(),
             std::thread::current().id(),
@@ -399,7 +399,7 @@ mod tests {
             .0
             .update(&mut file.drafts, "Local text");
         file.save(None);
-        assert_eq!(recovery.status().unwrap().word, "World draft saved locally");
+        assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
         let file = recovery.campaign.as_mut().unwrap();
         file.drafts
             .open(&editor, Kind::WORLD_TEXT)
@@ -421,10 +421,7 @@ mod tests {
             .unwrap()
             .unchanged(&mut file.drafts);
         file.save(None);
-        assert_eq!(
-            recovery.status().unwrap().word,
-            "Session draft saved locally"
-        );
+        assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
     }
 
     #[test]
