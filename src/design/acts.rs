@@ -1,6 +1,7 @@
 //! What an act left behind: its words and its Undo, one per object, kept in memory.
 use super::ResultOrder;
 use std::rc::Rc;
+use uuid::Uuid;
 
 type UndoFn<W> = Rc<dyn Fn(&mut W) -> Result<(), String>>;
 type OfferFn<W> = Rc<dyn Fn(&mut W)>;
@@ -12,6 +13,8 @@ pub struct Act<W: ?Sized> {
     /// Later acts have larger ids, across all stores: Ctrl+Z takes the largest.
     pub id: ResultOrder,
     pub object: String,
+    /// The note whose page shows it, for a page with one note open.
+    pub owner: Option<Uuid>,
     pub words: String,
     /// The Undo's whole label, `Undo delete Ash Wolf`.
     pub undo: Option<String>,
@@ -66,6 +69,7 @@ impl<W: ?Sized> Acts<W> {
         self.0.push(Act {
             id: ResultOrder::issue(),
             object,
+            owner: None,
             words,
             undo,
             refused: None,
@@ -78,6 +82,13 @@ impl<W: ?Sized> Acts<W> {
     /// its Undo as they are.
     pub fn refuse(&mut self, why: impl Into<String>) {
         self.say(REFUSED, why);
+    }
+
+    /// The newest result is of the page of `owner`.
+    pub fn owned_by(&mut self, owner: Uuid) {
+        if let Some(newest) = self.0.last_mut() {
+            newest.owner = Some(owner);
+        }
     }
 
     /// One more button on the newest result.

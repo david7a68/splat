@@ -64,7 +64,7 @@ mod rewards;
 pub mod threads;
 pub use files::{DraftAct, FolderAct, SessionRemoval};
 pub use forms::{CloseWork, Form, FormField};
-pub use journey::RoadFight;
+pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::{ListModel, Titles};
 pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};

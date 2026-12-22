@@ -68,21 +68,17 @@ pub enum FolderAct {
     WithoutMoving,
 }
 
+/// The owner of a result that each session's page shows: the DM can be on any of them next.
+pub(super) const EACH_PAGE: Uuid = Uuid::nil();
+
 fn template_key(name: &str) -> String {
     format!("template:{name}")
 }
 
 impl Sessions {
     pub fn act_here(&self, act: &design::acts::Act<Self>) -> bool {
-        let (kind, id) = act.object.split_once(':').unwrap_or(("", &act.object));
-        if matches!(kind, "rewards" | "road") {
-            let note = id.split(':').next().unwrap_or_default();
-            return Uuid::parse_str(note).ok() == self.selected;
-        }
-        let id = Uuid::parse_str(id).ok();
-        matches!(kind, "" | "form" | "processed")
-            && act.object != "folder"
-            && id.is_none_or(|id| Some(id) == self.selected || self.place_of(id).is_none())
+        let owners = [Some(EACH_PAGE), self.selected];
+        design::acts::Acts::is_refusal(act) || act.owner.is_some() && owners.contains(&act.owner)
     }
 
     fn draft_for(&mut self, key: &str) -> Option<&mut Draft> {
@@ -123,14 +119,25 @@ impl Sessions {
 
     pub(super) fn note_done(&mut self, words: String, undo: String, act: NoteUndo) {
         if let Some(id) = self.selected {
-            self.left_done(id.to_string(), words, undo, Left::Act(act));
+            self.left_done(id.to_string(), Some(id), words, undo, Left::Act(act));
         }
     }
 
-    fn left_done(&mut self, key: String, words: String, undo: String, left: Left) {
+    fn left_done(
+        &mut self,
+        key: String,
+        owner: Option<Uuid>,
+        words: String,
+        undo: String,
+        left: Left,
+    ) {
         self.keep_left(&key, left);
+        let undone = key.clone();
         self.acts
-            .done(key.clone(), words, undo, move |s| s.undo_left(&key));
+            .done(key, words, undo, move |s| s.undo_left(&undone));
+        if let Some(owner) = owner {
+            self.acts.owned_by(owner);
+        }
     }
 
     pub(super) fn follow_left(&mut self) {
@@ -205,7 +212,8 @@ impl Sessions {
             && let Some(key) = key
         {
             let undo = format!("Undo {undo} {}", name.unwrap_or_default());
-            self.left_done(key, words.to_owned(), undo, left);
+            let owner = self.selected.filter(|_| !template);
+            self.left_done(key, owner, words.to_owned(), undo, left);
         }
     }
 
@@ -248,6 +256,7 @@ impl Sessions {
                 Ok(())
             },
         );
+        self.acts.owned_by(EACH_PAGE);
     }
 
     pub fn delete_label(&mut self, id: Uuid) -> &'static str {
@@ -406,6 +415,7 @@ impl Sessions {
                     back
                 });
             }
+            self.acts.owned_by(EACH_PAGE);
         }
         if let Some(why) = fault {
             self.acts.refuse(why);
