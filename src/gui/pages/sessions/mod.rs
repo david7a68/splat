@@ -32,8 +32,6 @@ use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
 use std::ops::Range;
 
-pub(crate) use plan::act as plan_act;
-
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
 const SWITCH_BLOCKED: &str = "Other sessions wait until you choose what to keep.";
@@ -267,11 +265,11 @@ pub(crate) fn with_plan<R>(
         group_blocked,
         group_open,
         arrivals_open,
-        arrivals_source: encounters.run().map(crate::encounter_run::Run::source),
+        arrivals_source: encounters.run().map(|run| run.source),
         blocked,
         run_directory,
         open_encounter: app.timeline.open_id().and_then(|_| {
-            let source = encounters.run()?.source();
+            let source = encounters.run()?.source;
             kept.names.run_fight(source).map(|at| fights[at].id)
         }),
     };
@@ -386,7 +384,7 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             kit::Button::secondary("session-choose-folder", "Edit session folder").on_click(
                 kit::clicked(cx, |root| {
                     root.pages.campaigns.focus_session_folder = true;
-                    root.app.sessions.wants_campaign_link = true;
+                    root.app.open_campaign(crate::CampaignTab::Link);
                 }),
             ),
         ))

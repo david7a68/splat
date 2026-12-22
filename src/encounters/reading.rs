@@ -103,12 +103,7 @@ impl Reading {
             Err(_) => Err("Loading stopped. Reload to retry.".into()),
             Ok(result) => result,
         };
-        let flight = self.flight.take()?;
-        if flight.basis.holds(campaign, modules) {
-            return Some((result, flight.basis));
-        }
-        self.wanted = true;
-        None
+        Some((result, self.flight.take()?.basis))
     }
 
     #[cfg(any(test, feature = "test-support"))]

@@ -3,6 +3,7 @@
 use super::*;
 use crate::sessions::{NoteUndo, StorageCounts, WriteUndo};
 use splat_campaign::file_batch::{self, Change, FileAct, Print, trash::Bin};
+use splat_content_ui::requests::Ask;
 use std::cell::RefCell;
 
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
@@ -768,7 +769,7 @@ impl Sessions {
         }
         self.saved_folder_text.clone_from(&self.folder_text);
         self.folder_error = None;
-        self.manifest_changed = Some(campaign.path);
+        self.asks.push(Ask::Manifest(campaign.path));
         self.acts.clear();
         self.left.clear();
         self.draft = None;

@@ -130,7 +130,7 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     shell.click_through(&["Back to the plan", "DM screen"]);
 
     shell.press("alt-4 down down down tab tab enter");
-    let open = shell.read_run(|run| run.strip().name);
+    let open = shell.read_run(|run| run.name.clone());
     assert_eq!((shell.page(), &*open), (Page::Run, SHRINE), "Start fight");
     shell.click("DM screen");
     assert_eq!(rows(&mut shell), planned, "the rows stay with a run open");

@@ -261,50 +261,6 @@ pub(super) fn render<V: Host>(root: &mut V, window: &mut Window, cx: &mut Contex
         .child(div().flex_1().min_h_0().child(body))
 }
 
-#[cfg(test)]
-pub(crate) fn ford() -> Option<tempfile::TempDir> {
-    let folder = tempfile::tempdir().ok()?;
-    let mut map = image::RgbImage::from_fn(3200, 1800, |x, y| {
-        image::Rgb(
-            if y.abs_diff((900. + 42. * (x as f32 / 90.).sin()) as u32) < 36 {
-                [92u8, 153, 171]
-            } else if x.abs_diff(1590 + y / 12) < 9 {
-                [163, 107, 64]
-            } else if x % 120 < 2 || y % 120 < 2 {
-                [184, 173, 132]
-            } else {
-                [225, 213, 171]
-            },
-        )
-    });
-    for (y, row) in [
-        "####  ##  ###  ### ",
-        "#    #  # #  # #  #",
-        "###  #  # ###  #  #",
-        "#    #  # # #  #  #",
-        "#     ##  #  # ### ",
-    ]
-    .iter()
-    .enumerate()
-    {
-        for (x, byte) in row.bytes().enumerate() {
-            if byte == b'#' {
-                for i in 0..4 {
-                    for j in 0..4 {
-                        map.put_pixel(
-                            1550 + x as u32 * 4 + i,
-                            810 + y as u32 * 4 + j,
-                            image::Rgb([41, 34, 25]),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    map.save(folder.path().join("Ford.png")).ok()?;
-    Some(folder)
-}
-
 fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
     let row = || wrapping_row().gap(theme::S);
 

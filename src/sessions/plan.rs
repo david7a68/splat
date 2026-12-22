@@ -19,6 +19,7 @@ use crate::{
 use splat::content::links::same_name;
 use splat_content::matching::choices::ChoiceList;
 use splat_content_ui::note_editor::history::Snapshot;
+use splat_content_ui::requests::{Ask, SceneLog};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
@@ -1198,12 +1199,12 @@ impl Sessions {
             let link = self.link_to(id)?;
             Some(crate::world::SceneSession { id, link })
         });
-        self.wants_log = Some(super::SceneLog {
+        self.asks.push(Ask::SceneLog(SceneLog {
             entry,
             name,
             words: scene.log_words(),
             session,
-        });
+        }));
     }
 
     pub fn delete_run(&mut self, target: &RunTarget, book: &Book, plan: &Plan<'_>) {
@@ -1219,14 +1220,14 @@ impl Sessions {
             Ok(deleted) => deleted,
             Err(why) => return self.acts.refuse(why),
         };
-        self.wants_runs_refresh = true;
+        self.asks.push(Ask::ReadRuns);
         self.acts.done(
             format!("form:{}", target.path.display()),
             deleted.message(),
             format!("Undo delete run “{}”", deleted.encounter),
             move |sessions| {
                 deleted.restore()?;
-                sessions.wants_runs_refresh = true;
+                sessions.asks.push(Ask::ReadRuns);
                 Ok(())
             },
         );
@@ -1237,7 +1238,7 @@ impl Sessions {
         if let Some(why) = why {
             self.acts.refuse(why);
             self.acts.offer("Open Encounters", |sessions| {
-                sessions.wants_encounters = true
+                sessions.asks.push(Ask::Encounters);
             });
         }
     }

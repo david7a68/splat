@@ -222,7 +222,7 @@ fn offers(
             let button = kit::Button::secondary(id, label.clone())
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.app.encounters.separate_copy(&root.ctx, &copy);
+                    root.app.encounters.separate_copy(&copy);
                 }));
             let help = help.clone().map(kit::help);
             files = files.child(
@@ -315,7 +315,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
         beside,
         "Open in Lookup",
         move |root: &mut SplatRoot, _, cx| {
-            root.app.encounters.peek = Some(id);
+            root.app.peek_creature(id);
             cx.notify();
         },
     ));
@@ -323,7 +323,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
         commands.push(kit::RowCommand::menu(
             "Open in World",
             move |root: &mut SplatRoot, _, cx| {
-                root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
+                root.app.show_in_world(id);
                 cx.notify();
             },
         ));
@@ -441,7 +441,7 @@ fn result(
             kit::Button::quiet(name_id(format!("open-in-world:{id}")), "Open in World")
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.ctx.set(crate::requests::REVEAL_ENCOUNTER_NPC, id);
+                    root.app.show_in_world(id);
                 }))
         });
         kit::h_flex().gap(S).child(add).children(world)
@@ -514,7 +514,7 @@ pub(super) fn creature_link(
 ) -> kit::Link {
     let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(creature));
     let peek = kit::clicked(cx, move |root: &mut SplatRoot| {
-        root.app.encounters.peek = Some(creature);
+        root.app.peek_creature(creature);
     });
     kit::Link::object(id, name, to).on_click(peek)
 }

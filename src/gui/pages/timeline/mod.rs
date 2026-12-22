@@ -235,7 +235,7 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         let play = kit::Button::secondary("timeline-play-dated", "Play this one")
             .density(Density::Read)
             .on_click(kit::clicked(cx, |root| {
-                root.app.timeline_page.play_current = true;
+                root.app.sessions.play_current();
             }));
         page = page.child(
             div()

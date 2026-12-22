@@ -3,13 +3,14 @@
 
 use super::*;
 use crate::design::save_row::{Changed as Edited, Diagnosis, DraftOrigin, Primary};
-use crate::encounter_run::{Phase, RunFolderFault, Standing, UnreadCause};
+use crate::encounter_run::{Phase, RunFolderFault, Standing};
 use crate::encounter_settings::{
     CombatFolder, Grouping, ReviewedRuns, Rules, move_runs, run_directory, runs_left, same_folder,
     save_folder,
 };
 use splat::content::layout::FlagKind;
 use splat_content::recovery::{Drafts, Kind};
+use splat_content_ui::requests::Ask;
 
 #[derive(Clone, Copy)]
 pub enum PartyNumber {
@@ -261,11 +262,14 @@ impl RunsLeft {
             left.duplicate |= twin;
         }
         for file in runs.unread_files.values() {
-            match file.cause {
-                UnreadCause::NotAFile => continue,
-                UnreadCause::Foreign => left.foreign += 1,
-                _ => left.unread += 1,
+            if !file.path.is_file() {
+                continue;
             }
+            *(if file.foreign {
+                &mut left.foreign
+            } else {
+                &mut left.unread
+            }) += 1;
             left.reviewed.record(file.path.to_path_buf(), None);
         }
         left
@@ -624,7 +628,7 @@ impl Encounters {
                 world.read_after_write();
                 Ok(())
             });
-        let edit = move |world: &mut Self| world.wants_rule = Some(id);
+        let edit = move |world: &mut Self| world.asks.push(Ask::Rule(id));
         self.settings.acts.offer("Edit rule", edit);
         self.read_after_write();
         Ok(())

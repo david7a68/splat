@@ -1,33 +1,17 @@
 //! Links pressed in drawn Markdown, on their way to the page that takes them.
-use crate::state_context::{Slot, StateContext};
+use crate::lookup::card::{Destination, PendingLink};
+use crate::requests::{Ask, PRESSED_LINK};
+use crate::state_context::StateContext;
 
 pub use splat_campaign::note::NOTE_LINK;
 pub const FILE_LINK: &str = "splat-file:";
 
-const CLICKED_NOTE: Slot<String> = Slot::new("markdown_clicked_note");
-const CLICKED_LOOKUP: Slot<String> = Slot::new("markdown_clicked_lookup");
-
-const CLICKED_DESTINATION: Slot<crate::lookup::card::Destination> =
-    Slot::new("markdown_clicked_destination");
-
-pub fn send_destination(ctx: &StateContext, to: crate::lookup::card::Destination) {
-    ctx.set(CLICKED_DESTINATION, to);
-}
-
-pub fn take_destination(ctx: &StateContext) -> Option<crate::lookup::card::Destination> {
-    ctx.take(CLICKED_DESTINATION)
-}
-
-pub fn take_note_link(ctx: &StateContext) -> Option<String> {
-    ctx.take(CLICKED_NOTE)
-}
-
-pub fn take_lookup_link(ctx: &StateContext) -> Option<String> {
-    ctx.take(CLICKED_LOOKUP)
+pub fn send_destination(ctx: &StateContext, to: Destination) {
+    ctx.set(PRESSED_LINK, Ask::Open(to));
 }
 
 pub fn send_lookup_link(ctx: &StateContext, words: String) {
-    ctx.set(CLICKED_LOOKUP, words);
+    ctx.set(PRESSED_LINK, Ask::Words(words));
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +47,6 @@ impl LinkTarget {
 }
 
 pub fn send_relative_link(ctx: &StateContext, path: String, from: Option<crate::lookup::NoteFile>) {
-    use crate::lookup::card::{Destination, PendingLink};
     send_destination(
         ctx,
         Destination::Pending(PendingLink {
@@ -75,6 +58,5 @@ pub fn send_relative_link(ctx: &StateContext, path: String, from: Option<crate::
 }
 
 pub fn send_note_link(ctx: &StateContext, note: String, from: Option<crate::lookup::NoteFile>) {
-    ctx.set(crate::requests::CLICKED_READER_DOCUMENT, from);
-    ctx.set(CLICKED_NOTE, note);
+    ctx.set(PRESSED_LINK, Ask::NoteLink(note, from));
 }

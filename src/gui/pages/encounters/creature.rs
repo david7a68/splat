@@ -57,7 +57,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
     let changed = form.dirty();
     let save = crate::design::Save {
         changed,
-        wrong: form.text().err().map(Into::into),
+        wrong: form.stats().err().map(Into::into),
         waits: new_row
             .is_some()
             .then(|| "Choose a row for this copy first.".into()),

@@ -655,7 +655,8 @@ pub(super) fn resume_button(
         .icon(icons::RUN)
         .hint(format!("Resume “{}”", run.encounter))
         .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.wants_resume = Some(target.clone());
+            root.app
+                .plan_act(crate::sessions::page::PlanAct::Resume(target.clone()));
         }));
     Some(button)
 }
@@ -787,28 +788,24 @@ pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
     root.pages.screen.embedded.extend(results);
 }
 
-fn encounter_result(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    use crate::design::outcome::{Messages, PaneFrame};
-    let frame = PaneFrame::new();
-    let Some(line) = tiles::encounter_result(root, &frame) else {
-        return Vec::new();
-    };
-    let mut messages = Messages::new();
-    messages.kept(line);
-    let run = root.app.encounters.run();
-    if let Some(refusal) = run.and_then(crate::encounter_run::Run::undo_refusal_message) {
-        messages.outcome(refusal);
-    }
-    let press = kit::messages::handler(cx, |root, press, _, cx| {
-        if let Some(ticket) = press.ticket
-            && let Some(run) = root.app.encounters.run_mut()
-        {
-            let _ = run.undo_plan_join(ticket);
-            cx.notify();
-        }
-    });
-    let lines = messages.into_plain();
-    kit::messages::lines("screen-encounter-result", &page_scope(), lines, press)
+/// The result of a group that joined the fight from its tile.
+fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+    let added = root.app.encounters.run().map(|run| &run.added);
+    kit::acts::guarded(
+        "screen-encounter-result",
+        &page_scope(),
+        added.and_then(|added| added.of("plan")),
+        cx,
+        |root| {
+            let run = root.app.encounters.run_mut();
+            run.expect("the fight that shows its result")
+        },
+        |run| &mut run.added,
+        kit::acts::Guard {
+            blocked: None,
+            allow: |root| root.app.encounters.run().is_some(),
+        },
+    )
 }
 
 fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {

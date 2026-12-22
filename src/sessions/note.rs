@@ -3,6 +3,7 @@
 use super::*;
 use crate::sessions::{NoteUndo, NoteView};
 use splat_content_ui::note_editor::{FreshLine, history::Change};
+use splat_content_ui::requests::Ask;
 
 pub type NotePreviews = design::memo::Revised<Arc<[NotePreview]>>;
 
@@ -389,7 +390,7 @@ impl Sessions {
     }
 
     pub fn gv_open_entry(&mut self, id: Uuid) {
-        self.wants_lookup_id = Some(id);
+        self.asks.push(Ask::Entry(id));
     }
 
     pub fn gv_open_link(

@@ -73,35 +73,10 @@ fn plan_scope() -> kit::UndoScope {
     kit::UndoScope::new("session-plan")
 }
 
-/// A press in a plan that another page answers.
-pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
-    let sessions = &mut root.app.sessions;
-    match act {
-        PlanAct::StartFight(path) => sessions.wants_fight = Some(path),
-        PlanAct::Resume(run) => sessions.wants_resume = Some(run),
-        PlanAct::ContinueFight(run) => sessions.wants_continue = Some(run),
-        PlanAct::WholeRun(path) => sessions.wants_saved_run = Some(path),
-        PlanAct::NewFight => sessions.wants_new_fight = true,
-        PlanAct::NewGroup => {
-            sessions.wants_new_group = true;
-            sessions.group_session = sessions.gv_selected();
-        }
-        PlanAct::EditGroup(path) => {
-            sessions.wants_group = Some(path);
-            sessions.group_session = sessions.gv_selected();
-        }
-        PlanAct::EditEncounter(id) => sessions.wants_edit_encounter = Some(id),
-        PlanAct::AddToFight(id) => sessions.wants_arrivals = Some(id),
-        PlanAct::BackToRun => sessions.wants_back_to_run = true,
-        PlanAct::ReadEntry(id) => sessions.wants_lookup_id = Some(id),
-        PlanAct::OpenEventOnTimeline(id) => sessions.wants_event = Some(id),
-    }
-}
-
 type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn go(cx: &Context<SplatRoot>, to: PlanAct) -> Press {
-    Box::new(kit::clicked(cx, move |root| act(root, to.clone())))
+    Box::new(kit::clicked(cx, move |root| root.app.plan_act(to.clone())))
 }
 
 /// A click that changes the plan.
@@ -481,14 +456,10 @@ fn add_menu(
         .density(Density::Read)
         .blocked(blocked.clone())
         .on_click(cx.listener(move |root, _, window, cx| {
-            act(
-                root,
-                if group {
-                    PlanAct::NewGroup
-                } else {
-                    PlanAct::NewFight
-                },
-            );
+            root.app.plan_act(match group {
+                true => PlanAct::NewGroup,
+                false => PlanAct::NewFight,
+            });
             kit::menu::close_open_popup(window, cx);
             cx.notify();
         }));
@@ -1089,7 +1060,9 @@ impl Draw<'_> {
                 .icon(icons::RUN)
                 .blocked(self.plan.blocked.map(str::to_owned));
             items.push(start.on_click(on(cx, move |sessions, _, _| {
-                sessions.wants_start_fight = Some(fight.clone());
+                sessions
+                    .asks
+                    .push(crate::requests::Ask::StartFight(fight.clone()));
             })));
         }
         let mut actions = Vec::new();

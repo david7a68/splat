@@ -8,7 +8,7 @@ use super::{
 };
 use crate::design::save_row::SaveWord;
 use crate::design::{self, Color, Status, colors, icons, memo::Changed};
-use crate::processing::settings::{ProcessingSettings, RecordingDestination, SettingsLink};
+use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
 use crate::recording::{Health, Recorder};
 use crate::state_context::StateContext;
@@ -21,6 +21,7 @@ use splat_content::recovery::key as draft_key;
 use splat_content::recovery::{Checkpoint, Kind as DraftKind};
 use splat_content_ui::note_draft::BackupRevision;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
+use splat_content_ui::requests::Ask;
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
@@ -173,14 +174,6 @@ struct Processed {
     warned: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SceneLog {
-    pub entry: Uuid,
-    pub name: String,
-    pub words: String,
-    pub session: Option<crate::world::SceneSession>,
-}
-
 struct TonightLinks {
     read: (Uuid, plan::NoteSource),
     files: design::memo::Revision,
@@ -293,28 +286,7 @@ pub struct Sessions {
     no_groups: PlannedGroups,
 
     wants_move_run: Option<(Uuid, Uuid)>,
-    pub manifest_changed: Option<PathBuf>,
-    pub wants_recording_settings: Option<RecordingDestination>,
-    pub wants_sessions_page: bool,
-    pub wants_event: Option<String>,
-    pub wants_fight: Option<String>,
-    pub wants_edit_encounter: Option<Uuid>,
-    pub wants_campaign_link: bool,
-    pub wants_runs_refresh: bool,
-    pub wants_new_fight: bool,
-    pub wants_encounters: bool,
-    pub wants_new_group: bool,
-    pub wants_arrivals: Option<Uuid>,
-    pub wants_group: Option<String>,
-    pub wants_back_to_run: bool,
-    pub wants_saved_run: Option<PathBuf>,
-    pub wants_resume: Option<crate::encounter_run::RunTarget>,
-    pub wants_continue: Option<crate::encounter_run::RunTarget>,
-    pub wants_lookup_id: Option<Uuid>,
-    pub wants_destination: Option<crate::lookup::card::Destination>,
-    pub wants_start_fight: Option<crate::world::StartFight>,
-    pub wants_log: Option<SceneLog>,
-    pub wants_content_refresh: bool,
+    pub asks: Vec<Ask>,
     pub wants_index_refresh: bool,
 }
 
@@ -835,7 +807,7 @@ impl Sessions {
     pub fn gv_start_new_session(&mut self) {
         self.view = View::Notes;
         self.gv_open_form();
-        self.wants_sessions_page = true;
+        self.asks.push(Ask::SessionsPage);
     }
 
     pub fn gv_play_this_one(&mut self) {
@@ -941,11 +913,10 @@ impl Sessions {
     pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
         use crate::lookup::card::Destination;
         match to {
-            Destination::Timeline(id) => self.wants_event = Some(id.clone()),
             Destination::Nothing { words } => {
                 self.acts.refuse(format!("No entry is named {words}."));
             }
-            to => self.wants_destination = Some(to.clone()),
+            to => self.asks.push(Ask::Open(to.clone())),
         }
     }
 

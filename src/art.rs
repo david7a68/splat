@@ -81,25 +81,21 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// A package with one image for a link, and the art index loaded from it.
-    fn package() -> (tempfile::TempDir, Arc<ArtIndex>) {
+    fn package(files: &[&str], index: &str) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("Figures")).unwrap();
-        image::DynamicImage::new_rgb8(40, 20)
-            .save(root.path().join("Figures/map.png"))
-            .unwrap();
-        fs::write(
-            root.path().join(splat::content::art::ART_FILE),
-            "```json\n{\"splat_art\":1,\"links\":{\"https://a/map.png\":\"Figures/map.png\"}}\n```\n",
-        )
-        .unwrap();
-        let index = Arc::new(ArtIndex::load([root.path()]));
-        (root, index)
+        for name in files {
+            let picture = image::DynamicImage::new_rgb8(4, 4);
+            picture.save(root.path().join(name)).unwrap();
+        }
+        let text = format!("```json\n{index}\n```\n");
+        fs::write(root.path().join(splat::content::art::ART_FILE), text).unwrap();
+        root
     }
 
     #[test]
     fn the_loader_follows_the_registered_packages() {
-        let (root, _) = package();
+        let index = r#"{"splat_art":1,"links":{"https://a/map.png":"map.png"}}"#;
+        let root = package(&["map.png"], index);
         let ctx = StateContext::new();
         let mut loader = Loader::default();
         let module = Module {
@@ -107,70 +103,37 @@ mod tests {
             name: "Art".into(),
             path: root.path().to_path_buf(),
         };
-        for _ in 0..500 {
-            loader.poll(&ctx, std::slice::from_ref(&module));
-            if link_art(&ctx, "https://a/map.png").is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        for (modules, shown) in [(std::slice::from_ref(&module), true), (&[][..], false)] {
+            let found = (0..500).any(|_| {
+                loader.poll(&ctx, modules);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                link_art(&ctx, "https://a/map.png").is_some() == shown
+            });
+            assert!(found, "shown: {shown}");
         }
-        assert!(link_art(&ctx, "https://a/map.png").is_some());
-        loader.poll(&ctx, &[]);
-        for _ in 0..500 {
-            loader.poll(&ctx, &[]);
-            if link_art(&ctx, "https://a/map.png").is_none() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(link_art(&ctx, "https://a/map.png").is_none());
     }
 
     #[test]
     fn a_creature_falls_back_to_its_origin_and_then_to_its_type() {
-        let root = tempfile::tempdir().unwrap();
-        for name in ["own.png", "origin.png", "beast.png"] {
-            image::DynamicImage::new_rgb8(4, 4)
-                .save(root.path().join(name))
-                .unwrap();
-        }
-        fs::write(
-            root.path().join(splat::content::art::ART_FILE),
-            "```json\n{\"splat_art\":1,\"entries\":{\"pack:creatures/own\":\"own.png\",\"pack:creatures/origin\":\"origin.png\"},\"creature_types\":{\"beast\":\"beast.png\"}}\n```\n",
-        )
-        .unwrap();
+        let index = r#"{"splat_art":1,"entries":{"pack:creatures/own":"own.png","pack:creatures/origin":"origin.png"},"creature_types":{"beast":"beast.png"}}"#;
+        let root = package(&["own.png", "origin.png", "beast.png"], index);
         let ctx = StateContext::new();
-        let index = Arc::new(ArtIndex::load([root.path()]));
-        ctx.set(INDEX, index);
-        let creature = |fields: &str| {
-            let text = splat::content::formats::fixture(
-                "Fixture.md",
-                &format!(
-                    "splat_id: {}\nsplat_kind: creature\nsplat_name: C\n{fields}",
-                    uuid::Uuid::new_v4()
-                ),
-                "",
-            )
-            .expect("schema-2 fixture");
-            Entry::parse("c.md", &text).unwrap()
-        };
-        let art = |fields: &str| {
-            let path = entry_art(&ctx, &creature(fields))?;
-            Some(path.file_name()?.to_str()?.to_owned())
-        };
-        let beast = "splat_creature: {size: medium, type: beast}\n";
-        assert_eq!(
-            art(&format!("splat_key: pack:creatures/own\n{beast}")).as_deref(),
-            Some("own.png")
-        );
-        assert_eq!(
-            art(&format!(
-                "splat_key: pack:creatures/copy\nsplat_origin: {{key: pack:creatures/origin}}\n{beast}"
-            ))
-            .as_deref(),
-            Some("origin.png")
-        );
-        assert_eq!(art(beast).as_deref(), Some("beast.png"));
-        assert_eq!(art("splat_creature: {size: medium, type: ooze}\n"), None);
+        ctx.set(INDEX, Arc::new(ArtIndex::load([root.path()])));
+        let origin = "splat_key: pack:creatures/copy\nsplat_origin: {key: pack:creatures/origin}\n";
+        for (keys, kind, expected) in [
+            ("splat_key: pack:creatures/own\n", "beast", Some("own.png")),
+            (origin, "beast", Some("origin.png")),
+            ("", "beast", Some("beast.png")),
+            ("", "ooze", None),
+        ] {
+            let id = uuid::Uuid::new_v4();
+            let fields = format!(
+                "splat_id: {id}\nsplat_kind: creature\nsplat_name: C\n{keys}splat_creature: {{size: medium, type: {kind}}}\n"
+            );
+            let text = splat::content::formats::fixture("Fixture.md", &fields, "").unwrap();
+            let art = entry_art(&ctx, &Entry::parse("c.md", &text).unwrap());
+            let name = art.as_deref().and_then(|path| path.file_name());
+            assert_eq!(name.and_then(|name| name.to_str()), expected);
+        }
     }
 }

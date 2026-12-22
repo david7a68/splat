@@ -8,12 +8,6 @@ use splat_party::combat_sync::SyncState;
 use splat_party::party::{Party, calendar_time, record_age, spell_dc, text};
 use splat_party::party_bar::known;
 
-#[derive(Default)]
-pub struct PartyPage {
-    pub wants_link_page: bool,
-    pub wants_settings: bool,
-}
-
 pub struct PartyHeader {
     pub context: String,
     pub icon: &'static str,
