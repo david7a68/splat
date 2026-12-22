@@ -1,111 +1,65 @@
-//! Arrange shares the tile picker's indexed results and selection keys.
-//! Add tab names its tile up front. Add tile uses the same free-space rule as every other kind.
-use super::tiles::entries::{MORE_THAN_ONE, Purpose, SEARCH_HINT, Search};
+//! The search for an entry to pin in Arrange.
+use super::tabs::Destination;
+use super::acts_on;
+use super::tiles::entries::{self, MORE_MATCH, MORE_THAN_ONE, SEARCH_HINT, Search};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::{Kind, Pin, resolved::Resolved};
+use crate::screen::{Kind, Pin, resolve_at, resolved::Resolved};
 use gpui::{AnyElement, Context, InteractiveElement, ParentElement, Window, div};
 
-#[derive(Clone)]
-pub(super) enum Target {
-    NewTile(crate::screen::GridKey),
-    Tab(crate::screen::TileKey),
-}
-
-impl Target {
-    fn available(&self, root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
-        let grid = match self {
-            Self::NewTile(grid) if root.app.screen.file().as_ref() == Some(grid.file()) => {
-                grid.grid()
-            }
-            Self::Tab(tile) if root.app.screen.holds(tile) => tile.grid(),
-            _ => return false,
-        };
-        super::arrange::acts_on(root, window, cx, grid)
-    }
-}
-
 pub(super) struct GridSearch {
-    target: Target,
+    dest: Destination,
     search: Search,
     origin: Option<gpui::FocusHandle>,
-    campaign: Option<uuid::Uuid>,
 }
 
-/// The dialog and its result handlers end together if their target goes away.
-fn active_target(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> Option<Target> {
-    let state = root.pages.screen.grid_search.as_ref()?;
-    let target = state.target.clone();
-    if state.campaign != root.app.campaigns.active_id() || !target.available(root, window, cx) {
-        root.pages.screen.grid_search = None;
-        return None;
-    }
-    Some(target)
+pub(super) fn open(root: &mut SplatRoot, dest: Destination, window: &Window, cx: &gpui::App) {
+    let (search, origin) = (Search::new(None), window.focused(cx));
+    root.pages.screen.grid_search = Some(GridSearch { dest, search, origin });
 }
 
-pub(super) fn find_for_grid(
-    root: &mut SplatRoot,
-    target: Target,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if !target.available(root, window, cx) {
-        return;
-    }
-    root.pages.screen.grid_search = Some(GridSearch {
-        target,
-        search: Search::new(Purpose::Pin),
-        origin: window.focused(cx),
-        campaign: root.app.campaigns.active_id(),
-    });
-}
-
-fn close_grid_search(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if let Some(origin) = root.pages.screen.grid_search.take().and_then(|s| s.origin) {
         window.focus(&origin, cx);
     }
     cx.notify();
 }
 
-fn choose_for_grid(
+fn choose(
     root: &mut SplatRoot,
     id: uuid::Uuid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if let Some(target) = active_target(root, window, cx)
+    if let Some(dest) = root.pages.screen.grid_search.as_ref().map(|state| state.dest.clone())
         && let Some(index) = root.app.lookup.index()
         && let Some(at) = index.position(id)
-        && let Resolved::One(found) = crate::screen::resolve_at(&index, at)
+        && let Resolved::One(found) = resolve_at(&index, at)
     {
-        close_grid_search(root, window, cx);
-        let entry = Kind::Entry(Pin::of(&index, found));
-        match target {
-            Target::NewTile(grid) => super::arrange::add(root, &grid, Some(entry), window, cx),
-            Target::Tab(tile) => {
-                let existing = root
-                    .app
-                    .screen
-                    .tile(&tile)
-                    .and_then(|current| current.tabs().entry(&index, found))
-                    .map(|tab| tile.tab_key(tab));
-                if let Some(key) = existing {
-                    super::tabs::choose(root, &key, window, cx);
-                } else {
-                    super::tabs::add(root, &tile, entry, window, cx);
-                }
+        close(root, window, cx);
+        match dest {
+            Destination::NewTile(grid) => {
+                let entry = Kind::Entry(Pin::of(&index, found));
+                super::arrange::add(root, &grid, Some(entry), window, cx);
             }
+            Destination::Tile(key, _) => entries::pin(root, &key, &index, found, window, cx),
         }
     }
 }
 
-pub(super) fn grid_dialog(
+pub(super) fn dialog(
     root: &mut SplatRoot,
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    active_target(root, window, cx)?;
-    let state = root.pages.screen.grid_search.as_mut()?;
-    let search = &mut state.search;
+    let grid = match &root.pages.screen.grid_search.as_ref()?.dest {
+        Destination::Tile(key, _) => key.grid.clone(),
+        Destination::NewTile(grid) => grid.clone(),
+    };
+    if !acts_on(root, &grid, true) {
+        root.pages.screen.grid_search = None;
+        return None;
+    }
+    let search = &mut root.pages.screen.grid_search.as_mut()?.search;
     let field = kit::TextField::new("arrange-entry-search", search.words.clone())
         .search()
         .placeholder(format!("{SEARCH_HINT}…"))
@@ -113,77 +67,52 @@ pub(super) fn grid_dialog(
         .focus(std::mem::take(&mut search.focus))
         .on_change(kit::on_edit(cx, |root, words: &str| {
             if let Some(state) = &mut root.pages.screen.grid_search {
-                state.search.words = words.to_owned();
-                state.search.chosen = None;
+                state.search.typed(words);
             }
         }))
         .on_enter(kit::on_window_act(cx, |root, window, cx| {
             if let Some(state) = &mut root.pages.screen.grid_search
                 && let Some(index) = root.app.lookup.index()
-                && let Some(row) = state.search.chosen_row(&index)
+                && let Some(id) = state.search.chosen(&index)
             {
-                let id = index.items[state.search.rows(&index)[row]].entry.id;
-                choose_for_grid(root, id, window, cx);
+                choose(root, id, window, cx);
             }
         }));
-    let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(
-        div()
-            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-                if let Some(command) =
-                    kit::ListCommand::from_key(&event.keystroke, true).filter(|cmd| cmd.is_arrow())
-                    && let Some(index) = root.app.lookup.index()
-                    && let Some(state) = &mut root.pages.screen.grid_search
-                    && let Some(row) = state.search.chosen_row(&index)
-                    && let Some(kit::ListEffect::Select(next)) = command.effect(
-                        kit::ListCursor::Active(row),
-                        state.search.rows(&index).len(),
-                        1,
-                    )
-                {
-                    state.search.choose(&index, next);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .child(field),
-    );
+    let keys = cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
+        if let Some(index) = root.app.lookup.index()
+            && let Some(state) = &mut root.pages.screen.grid_search
+            && state.search.step(&index, &event.keystroke)
+        {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    });
+    let field = div().capture_key_down(keys).child(field);
+    let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(field);
     if let Some(index) = root.app.lookup.index() {
-        let chosen = search.chosen_row(&index);
+        let chosen = search.chosen(&index);
         for (i, at) in search.rows(&index).iter().enumerate() {
-            let item = &index.items[*at].entry;
-            let id = item.id;
-            dialog = dialog.child(
-                kit::Button::quiet(
-                    ("arrange-entry-row", i),
-                    format!("{} · {}", item.name, index.result_detail(*at)),
-                )
+            let entry = &index.items[*at].entry;
+            let id = entry.id;
+            let single = matches!(resolve_at(&index, *at), Resolved::One(_));
+            let words = format!("{} · {}", entry.name, index.result_detail(*at));
+            let row = kit::Button::quiet(("arrange-entry-row", i), words)
                 .full_width()
                 .fit()
-                .selected(chosen == Some(i))
-                .blocked(
-                    (!matches!(crate::screen::resolve_at(&index, *at), Resolved::One(_)))
-                        .then_some(MORE_THAN_ONE),
-                )
-                .on_click(
-                    cx.listener(move |root, _, window, cx| choose_for_grid(root, id, window, cx)),
-                ),
-            );
+                .selected(chosen == Some(id))
+                .blocked((!single).then_some(MORE_THAN_ONE))
+                .on_click(cx.listener(move |root, _, window, cx| choose(root, id, window, cx)));
+            dialog = dialog.child(row);
         }
         if search.more() {
-            dialog = dialog.child(kit::help(super::tiles::entries::MORE_MATCH));
+            dialog = dialog.child(kit::help(MORE_MATCH));
         }
         if chosen.is_none() && !search.words.is_empty() {
             dialog = dialog.child(kit::secondary_text(crate::design::no_matches("entries")));
         }
     }
-    Some(
-        dialog
-            .action(
-                kit::Button::secondary("arrange-entry-cancel", "Cancel").on_click(
-                    cx.listener(|root, _, window, cx| close_grid_search(root, window, cx)),
-                ),
-            )
-            .on_escape(kit::on_window_act(cx, close_grid_search))
-            .present(window, cx),
-    )
+    let cancel = kit::Button::secondary("arrange-entry-cancel", "Cancel")
+        .on_click(cx.listener(|root, _, window, cx| close(root, window, cx)));
+    let dialog = dialog.action(cancel).on_escape(kit::on_window_act(cx, close));
+    Some(dialog.present(window, cx))
 }
