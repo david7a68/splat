@@ -4598,24 +4598,6 @@ fn one_link_rule_for_lookup_and_the_use_index() {
     both.sort();
     assert_eq!(found, both);
     std::fs::remove_file(dir.path().join("Watch House.md")).unwrap();
-
-    // The use index: the notes that use the original are those whose link leads to it.
-    let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
-    let selection = PackageSelection {
-        name: None,
-        package: EntryRef::id(catalogue.entries[&original.id].owner),
-        selection: Selection::Selected {
-            entries: vec![EntryRef::id(original.id)],
-        },
-    };
-    let users = selection.campaign_users(&catalogue, catalogue.campaign_files.as_deref(), None);
-    let users: Vec<&str> = users.notes.iter().map(|(_, name)| name.as_str()).collect();
-    let expected: Vec<&str> = forms
-        .iter()
-        .filter(|(_, _, leads)| *leads == original.id)
-        .map(|(name, _, _)| *name)
-        .collect();
-    assert_eq!(users, expected);
 }
 
 /// Link names come from a map built with the index. They must find exactly what a search

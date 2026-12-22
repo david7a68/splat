@@ -73,10 +73,10 @@ pub fn render(
             .on_click(go(cx, move |_| page))
     });
     let nav: Vec<_> = nav.collect();
-    let review = root.app.campaign_content.review_detail().map(|review| {
-        let link = kit::Link::new("rail-campaign-review", review).small();
+    let changes = root.app.campaign_content.review.available();
+    let review = (changes > 0).then(|| {
+        let link = kit::Link::new("rail-campaign-review", format!("{changes} to review")).small();
         kit::h_flex().pl(S).child(link.on_click(go(cx, |root| {
-            root.pages.campaigns.review_start = 0;
             root.app.open_tab(PageTab::Campaign(CampaignTab::Packages));
             Page::Campaign
         })))

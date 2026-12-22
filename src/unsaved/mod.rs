@@ -257,26 +257,6 @@ fn encounter() -> CloseWork {
     })
 }
 
-fn campaign_repair(path: &str) -> CloseWork {
-    let path = path.to_owned();
-    let owner = path.clone();
-    CloseWork::local(
-        Page::Campaign.name(),
-        key::PACKAGE_REPAIRS,
-        owner,
-        move |root| {
-            let mut held = root.app.campaign_content.dirty_repairs();
-            if held.any(|held| held == path) {
-                drop(held);
-                root.app
-                    .open_tab(crate::PageTab::Campaign(crate::CampaignTab::Packages));
-                root.pages.campaigns.repairs_open.insert(path.clone());
-                root.pages.campaigns.focus_repair = Some(path.clone());
-            }
-        },
-    )
-}
-
 fn world_repair(path: &str) -> CloseWork {
     let path = path.to_owned();
     let owner = path.clone();
@@ -521,9 +501,6 @@ impl Splat {
                 vec![("Resume Library draft".to_owned(), library())],
             );
         }
-        let repairs = self.campaign_content.dirty_repairs();
-        let repairs = repairs.map(|path| (path.to_owned(), campaign_repair(path)));
-        drafts("Repair draft", repairs.collect());
         let repairs = self.world_page.dirty_repairs();
         let repairs = repairs.map(|path| (path.to_owned(), world_repair(path)));
         drafts("World repair draft", repairs.collect());
@@ -650,10 +627,6 @@ impl Splat {
                 ));
             }
             rows.extend(form.close_line(self).map(|line| (line, form.work())));
-        }
-        if let Some(path) = self.campaign_content.dirty_repairs().next() {
-            let line = format!("The repair of {path} has unsaved changes.");
-            rows.push((line, campaign_repair(path)));
         }
         if self.world_page.dirty()
             && let Some(path) = self.world_page.dirty_repairs().next()
