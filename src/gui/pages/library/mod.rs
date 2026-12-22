@@ -1,62 +1,68 @@
-//! The Library page and the copy dialog (state
+//! The Library page: the list of entries, the reader with its editor, the forms, and the copy
+//! dialog.
 mod copy;
-mod footer;
 mod forms;
 mod header;
 mod list;
 mod reader;
-pub(crate) use reader::dismiss_more;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::Page;
+use crate::design::Acts;
 use crate::gui::{SplatRoot, kit, theme};
+use crate::library::{FileId, Form, Query, Reading, World};
+use crate::lookup::ContentIndex;
+use crate::{Page, encounter_run::StepOwner};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-    px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
+    Styled, Window, div, px,
 };
-use std::sync::Arc;
+pub(crate) use reader::dismiss_more;
+use std::{path::PathBuf, sync::Arc};
+use uuid::Uuid;
+
+/// What the last addition changed: its result ends with it.
+#[derive(PartialEq)]
+enum AddedTo {
+    Draft(Uuid),
+    Fight(StepOwner),
+}
+
+/// The place whose folders a form offers: the field, the folder and the kind of entry.
+type FolderKey = (&'static str, PathBuf, Option<String>);
 
 #[derive(Default)]
 pub struct State {
-    added: Option<Addition>,
-    fight_addition: Option<reader::FightAddition>,
-    pub(super) keys: kit::KeyList,
-    pub(super) sections: kit::KeyList,
-    reader_scroll: gpui::ScrollHandle,
-    reader_places: Vec<(
-        Option<uuid::Uuid>,
-        crate::library::FileId,
-        gpui::ScrollHandle,
-    )>,
-    pub(crate) asked: kit::markdown::PaneJump<crate::library::model::Reading>,
+    /// The result of an addition to the fight or to the open encounter draft.
+    added: Acts<SplatRoot>,
+    added_to: Option<AddedTo>,
+    keys: kit::KeyList,
+    sections: kit::KeyList,
+    scroll: ScrollHandle,
+    /// Where each entry was read to, the newest last.
+    places: Vec<(Option<Uuid>, FileId, ScrollHandle)>,
+    pub(crate) asked: kit::markdown::PaneJump<Reading>,
     pub(crate) find: kit::FindHandle,
-    find_after_open: Option<crate::library::model::Reading>,
-    pub(super) entry_keys: Option<kit::Keys<SplatRoot>>,
-    pub(super) entry_query: Option<crate::library::ListQuery>,
-    pub(crate) list_rows: usize,
-    pub(super) folders: Option<(&'static str, std::path::PathBuf, String, Arc<Vec<String>>)>,
-    pub(super) editor: Option<(String, kit::EditorHandle)>,
+    /// Ctrl+F in the search field goes on in this entry.
+    find_after_open: Option<Reading>,
+    entry_keys: Option<kit::Keys<SplatRoot>>,
+    query: Option<Query>,
+    folders: Option<(FolderKey, Vec<String>)>,
+    editor: Option<(String, kit::EditorHandle)>,
 }
 
 impl State {
-    fn show_file(&mut self, campaign: Option<uuid::Uuid>, file: &crate::library::FileId) {
-        let places = &mut self.reader_places;
-        let place = match places
-            .iter()
-            .rposition(|(id, key, _)| *id == campaign && key == file)
-        {
-            Some(at) if at + 1 == places.len() => return,
-            Some(at) => places.remove(at),
-            None => {
-                if places.len() == 32 {
-                    places.remove(0);
-                }
-                (campaign, file.clone(), gpui::ScrollHandle::new())
-            }
+    fn show_file(&mut self, campaign: Option<Uuid>, file: &FileId) {
+        let known = |(id, key, _): &(_, _, _)| *id == campaign && key == file;
+        let place = match self.places.iter().position(known) {
+            Some(at) => self.places.remove(at),
+            None => (campaign, file.clone(), ScrollHandle::new()),
         };
-        self.reader_scroll = place.2.clone();
-        places.push(place);
+        if self.places.len() == 32 {
+            self.places.remove(0);
+        }
+        self.scroll = place.2.clone();
+        self.places.push(place);
     }
 }
 
@@ -69,9 +75,9 @@ pub(crate) fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
 }
 
 pub(super) fn new_item(root: &mut SplatRoot) {
-    let app = &mut root.app;
-    if app.library.loaded() && app.library.new_entry_blocked(&app.campaigns).is_none() {
-        app.library.open_new_entry();
+    let library = &mut root.app.library;
+    if library.loaded.is_some() && library.new_entry_blocked(&root.app.campaigns).is_none() {
+        library.open_new_entry();
     }
 }
 
@@ -90,19 +96,17 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     vec![list]
 }
 
-pub(crate) fn reading(root: &SplatRoot) -> Option<crate::library::model::Reading> {
-    (root.app.page == Page::Library)
-        .then(|| root.app.library.reading())
-        .flatten()
+pub(crate) fn reading(root: &SplatRoot) -> Option<Reading> {
+    let library = &root.app.library;
+    (root.app.page == Page::Library).then(|| library.reading())?
 }
 
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if root.app.page != Page::Library {
-        root.pages.library.added = None;
-        root.app.library.cancel_link_check();
+    let app = &mut root.app;
+    if app.page != Page::Library {
+        root.pages.library.added.clear();
         return;
     }
-    let app = &mut root.app;
     if let Some((id, name)) = app.library.renamed.take()
         && let Err(error) = app.campaigns.rename_module(id, name)
     {
@@ -123,12 +127,8 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
     app.lookup.files_written(changes.lookup);
 }
 
-pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<crate::lookup::ContentIndex>> {
+pub(crate) fn link_index(root: &SplatRoot) -> Option<Arc<ContentIndex>> {
     root.ctx.get(crate::requests::LINK_INDEX)
-}
-
-pub(crate) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> f32 {
-    f32::from(root.page_width(window, cx))
 }
 
 const SECTIONS_WIDTH: f32 = 900.;
@@ -137,7 +137,7 @@ const READER_MIN: f32 = crate::gui::WINDOW_MIN_SIZE.0
     - crate::design::PANEL_MIN_WIDTH
     - crate::design::M * 2.;
 
-pub(crate) fn lookup_width(root: &SplatRoot, room: gpui::Pixels) -> Option<gpui::Pixels> {
+pub(crate) fn lookup_width(root: &SplatRoot, room: Pixels) -> Option<Pixels> {
     (root.app.page == Page::Library).then(|| {
         let available = room - theme::M * 2. - px(SECTIONS_WIDTH);
         px(crate::design::side_panel_width(f32::from(room)))
@@ -146,33 +146,78 @@ pub(crate) fn lookup_width(root: &SplatRoot, room: gpui::Pixels) -> Option<gpui:
     })
 }
 
-struct Addition {
-    key: uuid::Uuid,
-    words: String,
-    line: std::rc::Rc<crate::design::outcome::plain::PlainLine<crate::encounters::FooterPress>>,
+/// Add a creature to the open encounter or group draft.
+fn add_to_draft(root: &mut SplatRoot, key: Uuid, id: Uuid, name: &str, place: &str) -> bool {
+    let encounters = &mut root.app.encounters;
+    let Some((_, draft)) = encounters.library_destination().filter(|to| to.0 == key) else {
+        return false;
+    };
+    let Some(line) = encounters.add_copy_to_draft(id, name) else {
+        return false;
+    };
+    let label = line
+        .undo
+        .as_ref()
+        .map_or("Undo add", |undo| &undo.label)
+        .to_owned();
+    let state = &mut root.pages.library;
+    state.added.clear();
+    state.added_to = Some(AddedTo::Draft(key));
+    let words = format!("Added “{name}” from {place} to “{draft}”.");
+    state.added.done("", words, label, move |root| {
+        let app = &mut root.app;
+        let press = line.press_undo().zip(app.campaigns.active_campaign());
+        let (press, active) = press.ok_or("The draft changed. Undo the addition there.")?;
+        let encounters = &mut app.encounters;
+        encounters.footer_press(&root.ctx, press, &active, &app.campaigns);
+        Ok(())
+    });
+    state.added.offer("Open draft", |root: &mut SplatRoot| {
+        root.app.page = Page::Encounters;
+        root.app.encounters.refocus_draft();
+    });
+    true
 }
 
-fn add_to_draft(
-    root: &mut SplatRoot,
-    key: uuid::Uuid,
-    id: uuid::Uuid,
-    name: String,
-    place: String,
-) -> bool {
-    let encounters = &mut root.app.encounters;
-    if let Some((target, draft)) = encounters.library_destination()
-        && key == target
-        && let Some(line) = encounters.add_copy_to_draft(id, &name)
-    {
-        root.pages.library.added = Some(Addition {
-            key,
-            words: format!("Added “{name}” from {place} to “{draft}”."),
-            line: std::rc::Rc::new(line),
-        });
-        true
-    } else {
-        false
+fn newest_step(root: &SplatRoot) -> Option<StepOwner> {
+    use crate::design::results::Kept as _;
+    let run = root.app.encounters.run()?;
+    Some(run.newest_step_result()?.value().owner())
+}
+
+/// The results of the page, under the reader and under a form.
+fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
+    let encounters = &root.app.encounters;
+    let current = match &root.pages.library.added_to {
+        Some(AddedTo::Draft(key)) => encounters
+            .library_destination()
+            .is_some_and(|to| to.0 == *key),
+        Some(AddedTo::Fight(step)) => newest_step(root).as_ref() == Some(step),
+        None => false,
+    };
+    if !current {
+        root.pages.library.added.clear();
+        root.pages.library.added_to = None;
     }
+    let scope = kit::UndoScope::new("library-reader");
+    let added = root.pages.library.added.newest_first();
+    let mut lines = kit::acts(
+        "library-added",
+        &scope,
+        added,
+        cx,
+        |root| root,
+        |root| &mut root.pages.library.added,
+    );
+    lines.extend(kit::acts(
+        "library-acts",
+        &scope,
+        root.app.library.acts.newest_first(),
+        cx,
+        |root| &mut root.app as &mut World,
+        |desk| &mut desk.library().0.acts,
+    ));
+    lines
 }
 
 pub(crate) fn render(
@@ -180,74 +225,18 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let ctx = root.ctx.clone();
-    {
-        let app = &mut root.app;
-        app.library.begin(&ctx, &mut app.campaigns);
-    }
-    let width = page_width(root, window, cx);
+    root.app.library.begin(&root.ctx, &mut root.app.campaigns);
+    let width = f32::from(root.page_width(window, cx));
     let index = link_index(root);
-    let header = header::render(root, &index, width, window, cx);
-    let body = body(root, &index, width, window, cx);
-    let unregister = forms::unregister_dialog(root, window, cx);
-    let addition = root.pages.library.added.as_ref().and_then(|addition| {
-        let key = addition.key;
-        if root.app.encounters.library_destination()?.0 != key {
-            return None;
-        }
-        let line = addition.line.clone();
-        let undo = kit::Undo::new(
-            &footer::reader_scope(),
-            line.ticket_order(),
-            kit::Button::quiet("library-undo-add", "Undo add")
-                .name(line.undo.as_ref()?.label.clone()),
-            kit::on_window_act(cx, move |root, _, cx| {
-                let app = &mut root.app;
-                if app
-                    .encounters
-                    .library_destination()
-                    .is_some_and(|(current, _)| current == key)
-                    && let Some(active) = app.campaigns.active_campaign()
-                    && let Some(press) = line.press_undo()
-                {
-                    app.encounters
-                        .footer_press(&root.ctx, press, &active, &app.campaigns);
-                    root.pages.library.added = None;
-                    app.library.roster_changed();
-                    cx.notify();
-                }
-            }),
-        );
-        Some(
-            kit::Message::new(kit::Tone::Success, addition.words.clone())
-                .action(undo)
-                .action(
-                    kit::Button::quiet("library-open-draft", "Open draft").on_click(kit::clicked(
-                        cx,
-                        move |root| {
-                            if root
-                                .app
-                                .encounters
-                                .library_destination()
-                                .is_some_and(|(current, _)| current == key)
-                            {
-                                root.app.page = Page::Encounters;
-                                root.app.encounters.refocus_draft();
-                            }
-                        },
-                    )),
-                ),
-        )
-    });
+    let header = header::render(root, index.as_ref(), width, cx);
+    let body = body(root, index.as_ref(), width, window, cx);
     div()
         .id("library-page")
         .flex()
         .flex_col()
         .size_full()
         .child(header)
-        .children(addition)
         .child(div().flex_1().min_h_0().child(body))
-        .children(unregister)
         .into_any_element()
 }
 
@@ -261,12 +250,8 @@ pub(crate) fn page_keys(
         }))
         .on_action(
             cx.listener(|root, _: &crate::gui::keys::EntrySource, window, cx| {
-                if !root.modal_open(window, cx)
-                    && root.app.page == Page::Library
-                    && root.app.library.toolbar_owner().is_some()
-                    && !root.app.library.loading()
-                {
-                    root.app.library.set_source(!root.app.library.source_open());
+                if !root.modal_open(window, cx) && root.app.library.form == Form::Closed {
+                    root.app.library.set_source(!root.app.library.source);
                     cx.notify();
                 }
             }),
@@ -280,44 +265,30 @@ fn list_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if list_keys(root, window, cx)
-        && let Some(keys) = root.pages.library.entry_keys.clone()
-    {
-        let key = kit::ListCommand::ROWS
-            .iter()
-            .find(|row| row.action == command)
-            .and_then(|row| match row.chords.first() {
-                Some(kit::Chord::Plain(key)) => Some(*key),
-                _ => None,
-            })
-            .expect("each list command has a plain key");
-        let keystroke = gpui::Keystroke::parse(key).expect("a key name");
-        if !keys.page_key(root, &keystroke, window, cx) {
-            cx.propagate();
-        }
-    }
-}
-
-fn list_keys(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
     let ours = window.focused(cx).is_none() || root.focus.is_focused(window);
-    if ours && !root.modal_open(window, cx) {
-        true
-    } else {
+    if !ours || root.modal_open(window, cx) {
+        return cx.propagate();
+    }
+    let Some(keys) = root.pages.library.entry_keys.clone() else {
+        return;
+    };
+    let row = kit::ListCommand::ROWS
+        .iter()
+        .find(|row| row.action == command);
+    if let Some(Some(kit::Chord::Plain(key))) = row.map(|row| row.chords.first())
+        && let Ok(keystroke) = gpui::Keystroke::parse(key)
+        && !keys.page_key(root, &keystroke, window, cx)
+    {
         cx.propagate();
-        false
     }
 }
 
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
-    let focused = forms::owns_save(root);
-    let app = &mut root.app;
-    match app.library.forms() {
-        (false, true) if focused => {
-            app.library.create_entry(&app.campaigns);
+    match root.app.library.form {
+        Form::Entry if forms::owns_save(root) => {
+            root.app.library.create_entry(&root.app.campaigns);
         }
-        (false, false) => {
-            app.library.save(&app.campaigns);
-        }
+        Form::Closed => root.app.library.save(),
         _ => {}
     }
 }
@@ -329,127 +300,96 @@ fn dismiss(
     cx: &mut Context<SplatRoot>,
 ) {
     let library = &mut root.app.library;
-    let (package_form, new_form) = library.forms();
     if kit::menu::any_open(window, cx) || kit::dialog::any_open(window, cx) {
-        cx.propagate();
-        return;
+        return cx.propagate();
     }
-    if library.dismiss_links() {
-        cx.notify();
-        return;
-    }
-    if !(package_form || new_form) {
-        cx.propagate();
-        return;
-    }
-    if package_form {
-        library.close_package_form();
-    } else {
-        library.hide_new_entry();
+    if !library.dismiss_links() {
+        match library.form {
+            Form::Closed => return cx.propagate(),
+            Form::Packages => library.form = Form::Closed,
+            Form::Entry => library.hide_new_entry(),
+        }
     }
     cx.notify();
 }
 
 fn body(
     root: &mut SplatRoot,
-    index: &Option<Arc<crate::lookup::ContentIndex>>,
+    index: Option<&Arc<ContentIndex>>,
     width: f32,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let library = &root.app.library;
-    if library.loading() {
-        return kit::h_flex()
-            .gap(theme::S)
-            .child(kit::icon(
-                crate::gui::icons::BUSY,
-                theme::Type::Body,
-                c.muted,
-            ))
-            .child(kit::body_text("Loading the Library…"))
-            .into_any_element();
-    }
-    if !library.loaded() {
-        return match library.load_fault() {
-            Some((tone, words)) => kit::Message::new(tone, words).into_any_element(),
-            None => div().into_any_element(),
+    if library.loaded.is_none() {
+        let error = library.load_error.clone().filter(|_| !library.loading());
+        return match error {
+            Some(error) => {
+                kit::Message::new(kit::Tone::Error, format!("Error: {error}")).into_any_element()
+            }
+            None => kit::h_flex()
+                .gap(theme::S)
+                .child(kit::icon(
+                    crate::gui::icons::BUSY,
+                    theme::Type::Body,
+                    theme::colors().muted,
+                ))
+                .child(kit::body_text("Loading the Library…"))
+                .into_any_element(),
         };
     }
     if library.empty_scope() {
-        return list::empty_scope(root, width, window, cx);
+        return list::empty_scope(root, window, cx);
     }
-    let compact = width < SECTIONS_WIDTH || root.app.library.disk_changed();
-    let lane = theme::SCROLL_BAR_WIDTH;
-    let sections_width = f32::from(px(166.0) + lane + kit::ListDetail::LIST_GUTTER);
-    let rest = if compact {
-        width
-    } else {
-        width - sections_width
-    };
-    let list_min = 220.;
+    let compact = width < SECTIONS_WIDTH || library.disk.is_some();
+    let editing = library.dirty() || library.source;
+    let lane = theme::SCROLL_BAR_WIDTH + kit::ListDetail::LIST_GUTTER;
+    let sections_width = f32::from(px(166.0) + lane);
+    let rest = width - if compact { 0. } else { sections_width };
     let gutter = f32::from(kit::ListDetail::DETAIL_GUTTER);
-    let reader_min = if root.side_width(window, cx).is_some() {
-        READER_MIN + gutter
-    } else {
-        260.
+    if library.disk.is_some() || (rest - gutter < 680. && editing) {
+        return match compact {
+            true => reader::pane(root, index, width, window, cx),
+            false => {
+                let size = px(150.0) + lane..px(280.) + lane;
+                let size = kit::ListSize::new(kit::edge::CATEGORIES, px(sections_width), size);
+                let sections = list::sections_column(root, window, cx);
+                let columns = kit::ListDetail::new("library-columns-sections", size, sections);
+                let room = f32::from(columns.detail_width(px(width), cx));
+                let reader = reader::pane(root, index, room, window, cx);
+                columns.detail(reader).into_any_element()
+            }
+        };
+    }
+    let list_min = 220.;
+    let reader_min = match root.side_width(window, cx) {
+        Some(_) => READER_MIN + gutter,
+        None => 260.,
     }
     .min(rest - list_min);
-    let two_columns = reader::measure() + kit::ListDetail::DETAIL_GUTTER;
-    let list_limit = (rest - f32::from(two_columns)).clamp(420., 560.);
+    let list_limit = (rest - gutter - f32::from(reader::measure())).clamp(420., 560.);
     let list_width = (rest * 0.38)
         .clamp(list_min, list_limit)
         .min(rest - reader_min);
-    let sections_max = if compact {
-        0.
-    } else {
-        (width - list_width - reader_min).clamp(
-            sections_width,
-            f32::from(px(280.) + lane + kit::ListDetail::LIST_GUTTER),
-        )
+    let widest = width - list_width - reader_min;
+    let sections_max = match compact {
+        true => 0.,
+        false => widest.clamp(sections_width, f32::from(px(280.) + lane)),
     };
     let list_max = (width - sections_max - reader_min).clamp(list_min, 560.);
-    let list = {
-        let app = &mut root.app;
-        app.library
-            .list_view(&app.campaigns, index.as_deref(), compact, rest - gutter)
+    let entries = list::entries_column(root, index, compact, window, cx);
+    let size = px(list_min)..px(list_max);
+    let size = kit::ListSize::new(kit::edge::ENTRIES, px(list_width), size);
+    let columns = if compact {
+        kit::ListDetail::new("library-columns-list", size, entries)
+    } else {
+        let range = px(150.0) + lane..px(sections_max);
+        let first = kit::ListSize::new(kit::edge::CATEGORIES, px(sections_width), range);
+        let sections = list::sections_column(root, window, cx);
+        kit::ListDetail::new("library-columns-3", first, sections).list(size, entries)
     };
-    let Some(list) = list else {
-        return div().into_any_element();
-    };
-    let sections = (!compact).then(|| {
-        let size = kit::ListSize::new(
-            kit::edge::CATEGORIES,
-            px(sections_width),
-            px(150.0) + lane + kit::ListDetail::LIST_GUTTER..px(sections_max),
-        );
-        (size, list::sections_column(root, &list, window, cx))
-    });
-    let entries = (!list.list_hidden).then(|| {
-        let size = kit::ListSize::new(
-            kit::edge::ENTRIES,
-            px(list_width),
-            px(list_min)..px(list_max),
-        );
-        (
-            size,
-            list::entries_column(root, &list, index, compact, window, cx),
-        )
-    });
-    let columns = match (sections, entries) {
-        (Some((first, sections)), Some((second, entries))) => {
-            kit::ListDetail::new("library-columns-3", first, sections).list(second, entries)
-        }
-        (None, Some((size, entries))) => {
-            kit::ListDetail::new("library-columns-list", size, entries)
-        }
-        (Some((size, sections)), None) => {
-            kit::ListDetail::new("library-columns-sections", size, sections)
-        }
-        (None, None) => return reader::pane(root, index, width, window, cx),
-    };
-    let room = columns.detail_width(px(width), cx);
-    let reader = reader::pane(root, index, f32::from(room), window, cx);
+    let room = f32::from(columns.detail_width(px(width), cx));
+    let reader = reader::pane(root, index, room, window, cx);
     columns.detail(reader).into_any_element()
 }
 

@@ -19,8 +19,8 @@ use crate::{
 };
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
-pub use list::{LinkChoices, Place, Reveal, View};
-use presentation::Section;
+pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
+pub use presentation::Section;
 pub use recovery::WaitingSource;
 use splat::content::{self, Entry, Reference, SharedText};
 use splat_content::recovery::Editor;
@@ -33,7 +33,7 @@ use std::{
 use uuid::Uuid;
 
 pub const EDITOR_MAX_WIDTH: f32 = 720.0;
-const CHANGED_FILE_FIRST: &str = "Choose what to do with the changed file first.";
+use design::CHANGED_ON_DISK as CHANGED_FILE_FIRST;
 const UNDO_WAITS: &str = "Save or discard this draft to undo.";
 
 /// What an act of the Library can reach.
@@ -127,7 +127,7 @@ pub struct Library {
     opened_by: OpenedBy,
     /// The entry shows as Markdown.
     pub source: bool,
-    draft: TextDraft,
+    pub draft: TextDraft,
     parsed: RefCell<Option<(Revision, Arc<Parsed>)>>,
     pub disk: Option<DiskChange>,
     /// The last Save failed: the draft, why, and whether the file is read only.

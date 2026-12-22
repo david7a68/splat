@@ -330,8 +330,7 @@ pub(crate) fn rule_press(
         .encounters
         .run_settings_press(ctx, active, &app.campaigns, press)
     {
-        app.library
-            .refresh_destination(&active.path, ctx, &app.campaigns);
+        app.library.refresh_destination(&active.path);
         app.library.edit_copy(id);
         root.show_page(crate::Page::Library, cx);
     } else if app.encounters.has_made_rule() && app.page != crate::Page::Campaign {

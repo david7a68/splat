@@ -79,10 +79,25 @@ pub struct EntryRow {
     pub file: Option<EntryFile>,
 }
 
-fn row_id((owner, path): &FileId) -> String {
-    match owner {
-        OwnerKey::Builtin => format!("/{path}"),
-        OwnerKey::Package(id) | OwnerKey::Campaign(id) => format!("{id}/{path}"),
+/// The rows of the list by id. An id is good until the next load.
+pub struct Rows {
+    found: Arc<index::Found>,
+    load: Revision,
+}
+
+impl Rows {
+    pub fn id(&self, row: usize) -> Option<String> {
+        Some(format!("{:?}#{}", self.load, self.found.note(row)?))
+    }
+
+    pub fn row_of(&self, id: &str) -> Option<usize> {
+        self.found.row_of(self.note_of(id)?)
+    }
+
+    /// The note of a row, also when the list does not hold it now.
+    pub fn note_of(&self, id: &str) -> Option<usize> {
+        let (load, at) = id.split_once('#')?;
+        (load == format!("{:?}", self.load)).then(|| at.parse().ok())?
     }
 }
 
@@ -285,6 +300,18 @@ impl Library {
         self.view.search.clear();
     }
 
+    /// Open a file from the menu of the files to fix.
+    pub fn open_broken(&mut self, (owner, path): &FileId) {
+        let at = self
+            .file_at(*owner, path)
+            .filter(|_| self.page_locked().is_none());
+        let Some(at) = at else { return };
+        if let (OwnerKey::Package(id), Some(true)) = (owner, self.note(at).map(Note::is_manifest)) {
+            self.view.scope = Scope::Package(*id);
+        }
+        self.open_entry(at);
+    }
+
     /// The manifest of the package that the list shows.
     pub fn about(&self) -> Option<usize> {
         match self.view.scope {
@@ -411,40 +438,24 @@ impl Library {
         })
     }
 
-    /// The id of a row, which stays with its file.
-    pub fn row_id(&self, row: usize) -> Option<String> {
-        let at = self.found()?.note(row)?;
-        Some(row_id(&self.note(at)?.file()))
+    pub fn rows(&self) -> Option<Rows> {
+        Some(Rows {
+            found: Arc::clone(self.found()?),
+            load: self.loaded.as_ref()?.load.revision(),
+        })
     }
 
-    pub fn note_of_row(&self, id: &str) -> Option<usize> {
-        let (owner, path) = id.split_once('/')?;
-        let Ok(owner) = owner.parse() else {
-            return self.file_at(OwnerKey::Builtin, path);
-        };
-        self.file_at(OwnerKey::Package(owner), path)
-            .or_else(|| self.file_at(OwnerKey::Campaign(owner), path))
+    pub fn note_file(&self, at: usize) -> Option<EntryFile> {
+        entry_file(self.note(at)?)
     }
 
-    pub fn row_of(&self, id: &str) -> Option<usize> {
-        self.found()?.row_of(self.note_of_row(id)?)
-    }
-
-    pub fn row_file(&self, id: &str) -> Option<EntryFile> {
-        entry_file(self.note(self.note_of_row(id)?)?)
-    }
-
-    pub fn row_deletable(&self, id: &str) -> bool {
-        self.note_of_row(id)
-            .and_then(|at| self.note(at))
+    pub fn deletable(&self, at: usize) -> bool {
+        self.note(at)
             .is_some_and(|note| matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some())
     }
 
-    pub fn delete_row(&mut self, id: &str) {
-        if self.page_locked().is_none()
-            && self.row_deletable(id)
-            && let Some(at) = self.note_of_row(id)
-        {
+    pub fn delete_row(&mut self, at: usize) {
+        if self.page_locked().is_none() && self.deletable(at) {
             self.press(at);
             self.delete_entry();
         }

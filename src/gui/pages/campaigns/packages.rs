@@ -237,7 +237,7 @@ fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
                     }
                     root.app
                         .library
-                        .open_package_form(crate::library::model::PackageFocus::Folder);
+                        .open_package_form(crate::library::PackageFocus::Folder);
                     root.show_page(crate::Page::Library, cx);
                 })),
         );

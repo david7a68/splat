@@ -1631,7 +1631,7 @@ fn outcome_of(
             Sentence::outside(format!("{name}: {}", write.message()))
                 .unwrap_or(crate::sentence!("The manifest was written again.")),
         )
-        .undo(undo(Verb::Write, write.path()).locked_when(
+        .undo(undo(Verb::Write, &write.path).locked_when(
             locked,
             crate::sentence!("Save or discard package selections first."),
         ))

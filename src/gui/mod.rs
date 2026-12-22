@@ -962,7 +962,7 @@ impl SplatRoot {
         // Lookup in its tile is not closed by Escape: a tile stays.
         if app.lookup.place() == crate::lookup::Place::Panel
             && !view_takes_escape
-            && !(app.page == Page::Library && app.library.form_open())
+            && !(app.page == Page::Library && app.library.form != crate::library::Form::Closed)
         {
             app.lookup.close();
             cx.notify();

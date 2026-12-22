@@ -96,7 +96,7 @@ impl Item {
                 *page != Page::Encounters && *page == item.page()
             }
             (Self::World(a), Self::World(b)) => a.is(b),
-            (Self::Library(a), Self::Library(b)) => a.is(b),
+            (Self::Library(a), Self::Library(b)) => a.file == b.file,
             _ => self == other,
         }
     }
@@ -186,7 +186,7 @@ impl Places {
                 if here.is(&now)
                     || (here.campaign == now.campaign
                         && now.item.page() == Page::Library
-                        && matches!(&here.item, Item::Library(place) if place.preview())) =>
+                        && matches!(&here.item, Item::Library(place) if place.preview)) =>
             {
                 *here = now;
             }

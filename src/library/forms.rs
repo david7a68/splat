@@ -135,6 +135,14 @@ impl Library {
         }
     }
 
+    /// Put the form away. A changed form stays as a draft.
+    pub fn hide_new_entry(&mut self) {
+        self.form = Form::Closed;
+        if !self.new_entry.changed() {
+            self.new_entry = NewEntry::default();
+        }
+    }
+
     pub fn edit_new_entry(&mut self, edit: impl FnOnce(&mut NewEntry)) {
         edit(&mut self.new_entry);
         self.acts.changed(NEW_ENTRY);

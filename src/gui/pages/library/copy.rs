@@ -1,402 +1,329 @@
-//! The copy dialog (`copy_dialog::CopyDialog`)
-use crate::copy_dialog::{Approval, CopyDialog};
+//! The dialog that copies an entry to a campaign or a package.
+use crate::content_workspace::CopyPlan;
+use crate::copy_dialog::{Copied, CopyDialog, Destination, destinations};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
+    Window, div,
 };
+use uuid::Uuid;
+
+fn close(root: &mut SplatRoot) {
+    root.app.follow_copy_dialog(false);
+}
+
+/// Change the open dialog, then do what it asks of the app.
+fn act(root: &mut SplatRoot, act: impl FnOnce(&mut CopyDialog, &mut SplatRoot)) {
+    if let Some(mut dialog) = root.app.copy_dialog.take() {
+        act(&mut dialog, root);
+        root.app.copy_dialog = Some(dialog);
+        root.app.follow_copy_dialog(true);
+    }
+}
 
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    let (draft_key, draft) = root.app.encounters.library_destination().unzip();
-    let destinations = CopyDialog::destinations(&root.app.campaigns);
-    let Some(dialog) = root.app.copy_dialog.as_mut() else {
+    let Some(mut dialog) = root.app.copy_dialog.take() else {
         return div().into_any_element();
     };
-    dialog.draft = draft;
-    let blocked = dialog.prepare(&destinations, &root.ctx);
-    let folder = folder_combo(root, &destinations, window, cx);
-    let campaigns = &root.app.campaigns;
-    let Some(dialog) = root.app.copy_dialog.as_mut() else {
-        return div().into_any_element();
+    let title = match dialog.copied {
+        Some(_) => "Copied".to_owned(),
+        None => format!("Copy “{}” to…", dialog.source.entry.name),
     };
-    let title = if dialog.completed().is_some() {
-        "Copied".to_owned()
-    } else {
-        format!("Copy “{}” to…", dialog.source_name())
+    let frame = kit::Dialog::new("copy-entry", title).on_escape(kit::on_act(cx, close));
+    let frame = match &dialog.copied {
+        Some(copied) => done(root, copied, frame, cx),
+        None => review(root, &mut dialog, frame, window, cx),
     };
-    let mut frame = kit::Dialog::new("copy-entry", title).on_escape(kit::on_act(cx, |root| {
-        let ctx = root.ctx.clone();
-        root.app.follow_copy_dialog(&ctx, false);
-    }));
-    let discarded = root.app.copy_drafts.discard_result(dialog);
-    if let Some((message, path, add_to)) = dialog.completed() {
-        let mut result = div()
-            .id("copy-result")
-            .child(kit::Message::new(kit::Tone::Success, message.to_owned()));
-        if let Some(path) = path {
-            result = result.with_tooltip(path.display().to_string());
-        }
-        frame = frame.child(result);
-        if let Some(error) = dialog.add_error() {
-            frame = frame.child(kit::Message::new(kit::Tone::Error, error.to_owned()));
-        }
-        if let Some(campaign) = dialog.other_campaign() {
-            frame = frame.child(kit::body_text(format!(
-                "Open {campaign} to edit this copy."
-            )));
-            if let Some(path) = path {
-                frame = frame.child(kit::secondary_text(path.display().to_string()));
-            }
-        }
-        if let Some(error) = dialog.choice_error() {
-            frame = frame.child(
-                kit::Message::new(
-                    kit::Tone::Error,
-                    format!("Could not choose this copy for the campaign. {error}"),
-                )
-                .action(
-                    kit::Button::secondary("copy-retry-choice", "Try again")
-                        .name("Try again to choose for this campaign")
-                        .on_click(kit::clicked(cx, |root| {
-                            if let Some(dialog) = &mut root.app.copy_dialog {
-                                dialog.retry_choice(&root.app.campaigns);
-                            }
-                            follow(root);
-                        })),
-                ),
-            );
-        }
-        frame = frame
-            .action(
-                kit::Button::quiet("copy-close", "Close").on_click(kit::clicked(cx, |root| {
-                    let ctx = root.ctx.clone();
-                    root.app.follow_copy_dialog(&ctx, false);
-                })),
-            )
-            .action(
-                kit::Button::secondary("copy-another", "Copy again to…").on_click(kit::clicked(
-                    cx,
-                    |root| {
-                        if let Some(dialog) = &mut root.app.copy_dialog {
-                            dialog.copy_another(&root.app.campaigns, &root.ctx);
-                        }
-                    },
-                )),
-            );
-        if dialog.other_campaign().is_none() {
-            let edit = if add_to.is_some() {
-                kit::Button::secondary("copy-edit", "Edit the copy")
-            } else {
-                kit::Button::primary("copy-edit", "Edit the copy")
-            };
-            frame = frame.action(edit.on_click(kit::clicked(cx, |root| {
-                if let Some(dialog) = &mut root.app.copy_dialog {
-                    dialog.edit_the_copy();
-                }
-                let ctx = root.ctx.clone();
-                root.app.follow_copy_dialog(&ctx, false);
-            })));
-        }
-        if let (Some(draft), Some(key)) = (add_to, draft_key) {
-            frame = frame.action(
-                kit::Button::primary("copy-add-to-draft", format!("Add to {draft}")).on_click(
-                    kit::clicked(cx, move |root| {
-                        if let Some((id, name, destination)) = root
-                            .app
-                            .copy_dialog
-                            .as_mut()
-                            .and_then(|dialog| dialog.draft_creature(&root.app.campaigns))
-                            && super::add_to_draft(root, key, id, name, destination)
-                        {
-                            let ctx = root.ctx.clone();
-                            root.app.follow_copy_dialog(&ctx, false);
-                        }
-                    }),
-                ),
-            );
-        }
-        follow(root);
-        return frame.present(window, cx);
+    root.app.copy_dialog = Some(dialog);
+    frame.present(window, cx)
+}
+
+/// What the copy did, and where to go on.
+fn done(
+    root: &SplatRoot,
+    copied: &Copied,
+    mut frame: kit::Dialog,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Dialog {
+    let path = copied.path.display().to_string();
+    let error = |words: String| kit::Message::new(kit::Tone::Error, words);
+    frame = frame.child(div().id("copy-result").with_tooltip(path.clone()).child(
+        kit::Message::new(kit::Tone::Success, copied.message.clone()),
+    ));
+    if let Some(why) = &copied.add_error {
+        frame = frame.child(error(why.clone()));
     }
-    frame = frame.child(kit::body_text("This makes a separate copy you can change."));
-    frame = frame.child(kit::gap(XS));
-    let destination = dialog.selected(&destinations);
-    frame = frame.child(kit::field(
-        "Destination",
-        None,
-        None,
-        kit::Dropdown::keyed(
-            "copy-destination",
-            "Destination",
-            destinations.iter().map(|d| (d.key(), d.words())),
-            dialog.destination(),
-        )
-        .on_select(kit::on_edit(cx, |root, key: &(bool, uuid::Uuid)| {
-            if let Some(dialog) = &mut root.app.copy_dialog {
-                dialog.set_destination(Some(*key));
+    if let Some(campaign) = &copied.other_campaign {
+        frame = frame
+            .child(kit::body_text(format!(
+                "Open {campaign} to edit this copy."
+            )))
+            .child(kit::secondary_text(path));
+    }
+    if let Some(why) = &copied.choice_error {
+        let again = kit::Button::secondary("copy-retry-choice", "Try again")
+            .name("Try again to choose for this campaign")
+            .on_click(kit::clicked(cx, |root| {
+                act(root, |dialog, root| {
+                    dialog.retry_choice(&root.app.campaigns)
+                });
+            }));
+        let words = format!("Could not choose this copy for the campaign. {why}");
+        frame = frame.child(error(words).action(again));
+    }
+    let another = kit::clicked(cx, |root| {
+        act(root, |dialog, root| {
+            dialog.copy_another(&root.app.campaigns, &root.ctx);
+        });
+    });
+    frame = frame
+        .action(kit::Button::quiet("copy-close", "Close").on_click(kit::clicked(cx, close)))
+        .action(kit::Button::secondary("copy-another", "Copy again to…").on_click(another));
+    let draft = root.app.encounters.library_destination();
+    let draft = draft.filter(|_| copied.entry.kind == "creature" && copied.active.is_some());
+    if copied.other_campaign.is_none() {
+        let edit = kit::Button::primary_when(draft.is_none(), "copy-edit", "Edit the copy");
+        frame = frame.action(edit.on_click(kit::clicked(cx, |root| {
+            act(root, |dialog, _| {
+                let copied = dialog.copied.as_ref();
+                dialog.edit_copy = copied.map(|copied| copied.entry.clone());
+            });
+            close(root);
+        })));
+    }
+    if let Some((key, name)) = draft {
+        let add = kit::clicked(cx, move |root| {
+            let app = &mut root.app;
+            let creature = app
+                .copy_dialog
+                .as_mut()
+                .and_then(|dialog| dialog.draft_creature(&app.campaigns));
+            if let Some((id, name, place)) = creature
+                && super::add_to_draft(root, key, id, &name, &place)
+            {
+                close(root);
             }
-        })),
-    ));
-    let focus_name = dialog.take_focus_name();
-    let approval = dialog.approval();
-    let enter = approval.clone();
-    frame = frame.child(kit::field(
-        "Copy name",
-        None,
-        None,
-        kit::TextField::new("copy-name", dialog.name().to_owned())
-            .name("Copy name")
-            .focus_selected(focus_name)
-            .on_change(kit::on_edit(cx, |root, words: &str| {
-                if let Some(dialog) = &mut root.app.copy_dialog {
-                    dialog.set_name(words);
-                }
-            }))
-            .on_enter(kit::on_window_act(cx, move |root, _, cx| {
-                if let Some(approval) = &enter {
-                    create(root, approval);
-                    cx.notify();
-                }
-            })),
-    ));
-    if let Some(destination) = destination {
-        frame = frame.child(kit::field(
-            "Folder",
-            Some(gpui::SharedString::new_static(super::forms::FOLDER_HELP)),
-            None,
-            folder,
-        ));
-        if dialog.whole(destination) {
+        });
+        let add = kit::Button::primary("copy-add-to-draft", format!("Add to {name}")).on_click(add);
+        frame = frame.action(add);
+    }
+    frame
+}
+
+fn field(
+    id: &'static str,
+    value: String,
+    name: &'static str,
+    set: impl Fn(&mut CopyDialog, &str) + 'static,
+    cx: &mut Context<SplatRoot>,
+) -> kit::TextField {
+    kit::TextField::new(id, value)
+        .name(name)
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            act(root, |dialog, _| dialog.edit(|dialog| set(dialog, words)));
+        }))
+}
+
+/// The questions of a copy, and the review of what it writes.
+fn review(
+    root: &mut SplatRoot,
+    dialog: &mut CopyDialog,
+    mut frame: kit::Dialog,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Dialog {
+    let places = destinations(&root.app.campaigns);
+    let waits = dialog.prepare(&places, &root.ctx);
+    let to = dialog.selected(&places);
+    let choices = places.iter().map(|place| (place.key(), place.words()));
+    let choose = kit::Dropdown::keyed(
+        "copy-destination",
+        "Destination",
+        choices,
+        dialog.destination,
+    )
+    .on_select(kit::on_edit(cx, |root, key: &(bool, Uuid)| {
+        act(root, |dialog, _| {
+            dialog.edit(|dialog| dialog.destination = Some(*key));
+        });
+    }));
+    let create = |root: &mut SplatRoot| {
+        act(root, |dialog, root| dialog.create(&root.app.campaigns));
+    };
+    let set_name = |dialog: &mut CopyDialog, words: &str| words.clone_into(&mut dialog.name);
+    let name = field("copy-name", dialog.name.clone(), "Copy name", set_name, cx)
+        .focus_selected(std::mem::take(&mut dialog.focus_name))
+        .on_enter(kit::on_act(cx, create));
+    frame = frame
+        .child(kit::body_text("This makes a separate copy you can change."))
+        .child(kit::gap(XS))
+        .child(kit::field("Destination", None, None, choose))
+        .child(kit::field("Copy name", None, None, name));
+    if let Some(to) = to {
+        let folder = super::forms::folder_combo(
+            root,
+            "copy-folder",
+            &dialog.folder,
+            dialog.folder.to_lowercase(),
+            Some((to.path.clone(), None)),
+            |root, words| {
+                act(root, |dialog, _| {
+                    dialog.edit(|dialog| words.clone_into(&mut dialog.folder));
+                });
+            },
+            window,
+            cx,
+        );
+        let help = SharedString::new_static(super::forms::FOLDER_HELP);
+        frame = frame.child(kit::field("Folder", Some(help), None, folder));
+        if dialog.whole(to) {
             frame = frame.child(kit::help(
                 "The campaign already includes every entry in this package.",
             ));
-        } else if !destination.is_campaign() && campaigns.active_campaign().is_some() {
-            frame = frame.child(
-                kit::v_flex()
-                    .gap(XS)
-                    .child(
-                        kit::Checkbox::new("copy-used", "Choose for this campaign", dialog.used())
-                            .on_click(kit::clicked(cx, |root| {
-                                if let Some(dialog) = &mut root.app.copy_dialog {
-                                    dialog.toggle_used();
-                                }
-                            })),
-                    )
-                    .child(kit::help(
-                        "Adds the copy to this campaign’s package choices.",
-                    )),
-            );
+        } else if !to.campaign && root.app.campaigns.active_id().is_some() {
+            let toggle = kit::clicked(cx, |root| {
+                act(root, |dialog, _| {
+                    dialog.edit(|dialog| dialog.not_used = !dialog.not_used);
+                });
+            });
+            let used =
+                kit::Checkbox::new("copy-used", "Choose for this campaign", !dialog.not_used)
+                    .on_click(toggle);
+            let help = kit::help("Adds the copy to this campaign’s package choices.");
+            frame = frame.child(kit::v_flex().gap(XS).child(used).child(help));
         }
     }
-    if let Some(line) = discarded {
-        let message = kit::Message::new(line.tone, line.words.clone());
-        let undo = kit::Undo::new(
-            &kit::UndoScope::new("copy-entry"),
-            line.ticket_order(),
-            kit::Button::quiet("copy-undo-discard", "Undo discard"),
-            kit::on_window_act(cx, move |root, _, cx| {
-                if let Some(dialog) = &mut root.app.copy_dialog
-                    && let Some(ticket) = line.press_undo().and_then(|press| press.ticket)
-                {
-                    root.app.copy_drafts.undo_discard(dialog, ticket);
-                    cx.notify();
-                }
-            }),
-        );
-        frame = frame.child(message.action(undo));
+    if root.app.copy_drafts.can_undo_discard(dialog) {
+        let undo = kit::clicked(cx, |root| {
+            act(root, |dialog, root| {
+                root.app.copy_drafts.undo_discard(dialog)
+            });
+        });
+        let undo = kit::Button::quiet("copy-undo-discard", "Undo discard").on_click(undo);
+        let words = crate::design::outcome::discarded_draft("Copy draft").to_string();
+        frame = frame.child(kit::Message::new(kit::Tone::Success, words).action(undo));
     }
-    if dialog.changed() {
-        frame = frame.action(
-            kit::Button::destructive("copy-discard", "Discard draft").on_click(kit::clicked(
-                cx,
-                |root| {
-                    if let Some(dialog) = &mut root.app.copy_dialog {
-                        root.app.copy_drafts.discard(dialog);
-                    }
-                },
-            )),
-        );
+    let changed = dialog.changed();
+    if changed {
+        let discard = kit::clicked(cx, |root| {
+            act(root, |dialog, root| root.app.copy_drafts.discard(dialog));
+        });
+        frame = frame
+            .action(kit::Button::destructive("copy-discard", "Discard draft").on_click(discard));
     }
-    let label = if dialog.changed() {
-        "Keep draft"
-    } else {
-        "Cancel"
+    let cancel = if changed { "Keep draft" } else { "Cancel" };
+    let cancel = kit::Button::quiet("copy-cancel", cancel).on_click(kit::clicked(cx, close));
+    frame = frame.children(dialog.same_name_warning().map(kit::help));
+    let commit = |label: String, why: Option<String>| {
+        kit::Button::primary("copy-create", label)
+            .blocked(why)
+            .on_click(kit::clicked(cx, create))
     };
-    let cancel = kit::Button::quiet("copy-cancel", label).on_click(kit::clicked(cx, |root| {
-        let ctx = root.ctx.clone();
-        root.app.follow_copy_dialog(&ctx, false);
-    }));
-    if let Some(words) = crate::copy_dialog::same_name_warning(dialog) {
-        frame = frame.child(kit::help(words));
-    }
-    let Some((approval, destination)) = approval.zip(destination) else {
-        let reason = if let Some(error) = dialog.error() {
-            let mut failure = kit::Message::new(kit::Tone::Error, error.to_owned());
-            if let Some(url) = dialog
-                .dependency_folder()
-                .and_then(crate::design::outcome::file_url)
-            {
-                failure = failure.action(
-                    kit::link("copy-folder-link", "Show folder")
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                );
-            }
-            frame = frame.child(failure.action(
-                kit::Button::secondary("copy-retry", "Try again").on_click(kit::clicked(
-                    cx,
-                    |root| {
-                        if let Some(dialog) = &mut root.app.copy_dialog {
-                            dialog.retry(&root.app.campaigns, &root.ctx);
-                        }
-                    },
-                )),
-            ));
-            error
-        } else {
-            let reason = blocked.unwrap_or("Review the copy first.");
-            frame = frame.child(kit::secondary_text(reason));
-            reason
+    if let Some((plan, to)) = dialog.plan().zip(to) {
+        let label = match plan.shared.len() {
+            0 => "Copy".to_owned(),
+            more => format!("Copy {} entries", more + 1),
         };
-        return frame
+        let why = dialog.choice_block(to, &root.app.campaigns);
+        let commit = commit(label, why.map(str::to_owned));
+        return files(dialog, plan, to, frame, cx)
+            .children(why.map(kit::help))
             .action(cancel)
-            .action(kit::Button::primary("copy-create", "Copy").blocked(Some(reason.to_owned())))
-            .present(window, cx);
+            .action(commit);
+    }
+    let reason = waits.unwrap_or("Review the copy first.");
+    let commit = commit("Copy".into(), Some(dialog.error().unwrap_or(reason).into()));
+    frame = match dialog.error() {
+        None => frame.child(kit::secondary_text(reason)),
+        Some(error) => {
+            let again = kit::clicked(cx, |root| {
+                act(root, |dialog, root| {
+                    dialog.retry(&root.app.campaigns, &root.ctx)
+                });
+            });
+            let again = kit::Button::secondary("copy-retry", "Try again").on_click(again);
+            let mut failure = kit::Message::new(kit::Tone::Error, error.to_owned());
+            let folder = dialog.failed_folder();
+            if let Some(url) = folder.and_then(crate::design::outcome::file_url) {
+                let show = kit::link("copy-folder-link", "Show folder");
+                failure = failure.action(show.on_click(move |_, _, cx| cx.open_url(&url)));
+            }
+            frame.child(failure.action(again))
+        }
     };
-    let review = approval.review();
-    let plan = &review.plan;
+    frame.action(cancel).action(commit)
+}
+
+/// The files that the copy writes, and the entries that must be there.
+fn files(
+    dialog: &CopyDialog,
+    plan: &CopyPlan,
+    to: &Destination,
+    mut frame: kit::Dialog,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Dialog {
+    let c = colors();
+    let path = |relative: &str| kit::secondary_text(format!("Will create {}/{relative}", to.label));
+    let full = plan.root.join(&plan.relative);
     frame = frame.child(kit::rule()).child(
         div()
             .id("copy-path")
-            .with_tooltip(format!(
-                "Will create {}",
-                plan.root.join(&plan.relative).display()
-            ))
-            .child(kit::secondary_text(
-                destination.preview_path(&plan.relative),
-            )),
+            .with_tooltip(format!("Will create {}", full.display()))
+            .child(path(&plan.relative)),
     );
-    for (dependency, entry) in plan.shared.iter().zip(&review.shared_names) {
-        frame = frame.child(kit::secondary_text(if plan.shared.len() == 1 {
-            format!(
-                "Also copies {entry}, because {} links to it.",
-                dialog.source_name()
-            )
-        } else {
-            format!("Also copies {entry}, because a copied entry links to it.")
-        }));
-        frame = frame.child(kit::secondary_text(
-            destination.preview_path(&dependency.relative),
-        ));
-    }
-    if plan.dependencies.is_empty() {
-        frame = frame.child(kit::secondary_text("Copies no other entry."));
-    } else if review.show_requirements {
-        frame = frame.child(kit::group_heading(
-            &format!("Required entries: {}", plan.dependencies.len()),
-            0,
-            false,
-        ));
-        for name in &plan.dependencies {
-            frame = frame.child(kit::body_text(name.clone()));
-        }
-    }
-    let mut files = kit::Section::new("copy-files", "Review files and fields", dialog.review_files)
-        .on_toggle(kit::on_edit(cx, |root, show: &bool| {
-            if let Some(dialog) = &mut root.app.copy_dialog {
-                dialog.review_files = *show;
-            }
-        }));
-    if dialog.review_files {
-        for (path, text) in review.files() {
-            files = files
-                .child(kit::group_heading(path, 0, false))
-                .child(kit::text(Type::Mono, c.text, text.clone()));
-        }
-    }
-    frame = frame.child(files);
-    if !dialog.review_files
-        && !plan.dependencies.is_empty()
-        && let Some((_, body)) = crate::sessions::split_note(&plan.text)
-        && !body.trim().is_empty()
-    {
+    for shared in &plan.shared {
+        let because = match plan.shared.len() {
+            1 => format!("{} links to it", dialog.source.entry.name),
+            _ => "a copied entry links to it".to_owned(),
+        };
+        let words = format!("Also copies {}, because {because}.", shared.name);
         frame = frame
-            .child(kit::group_heading("Review Markdown", 0, false))
-            .child(
-                div()
-                    .id("copy-review")
-                    .p(S)
-                    .bg(c.well)
-                    .border(HAIRLINE_WIDTH)
-                    .border_color(c.field_border)
-                    .child(kit::text(Type::Mono, c.text, body.trim_start().to_owned())),
-            );
+            .child(kit::secondary_text(words))
+            .child(path(&shared.relative));
     }
-    let label = if plan.shared.is_empty() {
-        "Copy".to_owned()
-    } else {
-        format!("Copy {} entries", plan.shared.len() + 1)
-    };
-    let choice_block = dialog.choice_block(&destinations, campaigns);
-    if let Some(reason) = choice_block {
-        frame = frame.child(kit::help(reason));
+    let needed = &plan.dependencies;
+    if needed.is_empty() {
+        frame = frame.child(kit::secondary_text("Copies no other entry."));
+    } else if (needed.iter()).any(|name| plan.shared.iter().all(|file| file.name != *name)) {
+        let title = format!("Required entries: {}", needed.len());
+        frame = frame
+            .child(kit::group_heading(&title, 0, false))
+            .children(needed.iter().map(|name| kit::body_text(name.clone())));
     }
-    let commit = kit::Button::primary("copy-create", label)
-        .blocked(choice_block)
-        .on_click(kit::clicked(cx, move |root| create(root, &approval)));
-    frame.action(cancel).action(commit).present(window, cx)
-}
-
-fn create(root: &mut SplatRoot, approval: &Approval) {
-    if let Some(dialog) = &mut root.app.copy_dialog {
-        dialog.create(approval, &root.app.campaigns);
+    let open = dialog.review_files;
+    let mono = |text: &str| kit::text(Type::Mono, c.text, text.to_owned());
+    let mut section = kit::Section::new("copy-files", "Review files and fields", open).on_toggle(
+        kit::on_edit(cx, |root, show: &bool| {
+            act(root, |dialog, _| dialog.review_files = *show);
+        }),
+    );
+    if open {
+        let shared = plan.shared.iter().map(|file| (&file.relative, &file.text));
+        for (path, text) in std::iter::once((&plan.relative, &plan.text)).chain(shared) {
+            section = section
+                .child(kit::group_heading(path, 0, false))
+                .child(mono(text));
+        }
     }
-    follow(root);
-}
-
-fn follow(root: &mut SplatRoot) {
-    let ctx = root.ctx.clone();
-    root.app.follow_copy_dialog(&ctx, true);
-}
-
-fn folder_combo(
-    root: &mut SplatRoot,
-    destinations: &[crate::copy_dialog::Destination],
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let Some(dialog) = &root.app.copy_dialog else {
-        return div().into_any_element();
-    };
-    let Some(at) = dialog.selected(destinations).map(|d| d.path.clone()) else {
-        return div().into_any_element();
-    };
-    let folder = dialog.folder().to_owned();
-    super::forms::folder_combo(
-        root,
-        "copy-folder",
-        &folder,
-        move |_, kept| {
-            kept.is_none_or(|(kept, kind)| kept != at || !kind.is_empty())
-                .then(|| {
-                    (
-                        at.clone(),
-                        String::new(),
-                        crate::library::folder_choices(&at, None),
-                    )
-                })
-        },
-        |root, words| {
-            if let Some(dialog) = &mut root.app.copy_dialog {
-                dialog.set_folder(words);
-            }
-        },
-        window,
-        cx,
-    )
+    frame = frame.child(section);
+    let body = crate::sessions::split_note(&plan.text).map_or("", |(_, body)| body.trim());
+    if open || needed.is_empty() || body.is_empty() {
+        return frame;
+    }
+    let words = div()
+        .id("copy-review")
+        .p(S)
+        .bg(c.well)
+        .border(HAIRLINE_WIDTH)
+        .border_color(c.field_border)
+        .child(mono(body));
+    frame
+        .child(kit::group_heading("Review Markdown", 0, false))
+        .child(words)
 }

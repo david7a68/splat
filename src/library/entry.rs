@@ -57,6 +57,7 @@ impl DiskChange {
 
 /// The draft as the reader reads it.
 pub struct Parsed {
+    pub revision: Revision,
     pub entry: Result<Entry, String>,
     pub reading: Option<content::Reading>,
     /// A creature whose Actions have no words yet.
@@ -64,11 +65,12 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    fn new(path: &str, text: &str) -> Self {
+    fn new(path: &str, text: &str, revision: Revision) -> Self {
         let entry = Entry::parse(path, text);
         let read = entry.as_ref().ok();
         let creature = read.filter(|entry| entry.kind == "creature");
         Self {
+            revision,
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
             empty_actions: creature
                 .is_some_and(|entry| entry.body.trim_end().ends_with("## Actions")),
@@ -163,7 +165,7 @@ impl Library {
         let revision = self.draft.revision();
         let mut kept = self.parsed.borrow_mut();
         if kept.as_ref().is_none_or(|(seen, _)| *seen != revision) {
-            let parsed = Parsed::new(&note.path, &self.draft);
+            let parsed = Parsed::new(&note.path, &self.draft, revision);
             *kept = Some((revision, Arc::new(parsed)));
         }
         kept.as_ref().map(|(_, parsed)| Arc::clone(parsed))
@@ -176,12 +178,19 @@ impl Library {
             .draft_refusal(self.open?, &parsed.entry)
     }
 
+    /// Why the draft cannot be saved.
+    fn wrong(&self) -> Option<String> {
+        let refusal = self.refusal()?;
+        let (problem, _) = repair_problem(&self.open_note()?.path, &self.draft);
+        Some(problem.unwrap_or(refusal))
+    }
+
     pub fn save_state(&self) -> design::Save<'_> {
         let changed = self.dirty();
         let failed = self.failed.as_ref();
         design::Save {
             changed,
-            wrong: self.refusal().filter(|_| changed).map(Into::into),
+            wrong: self.wrong().filter(|_| changed).map(Into::into),
             waits: None,
             conflict: self.disk.is_some(),
             failed: failed.is_some_and(|(at, ..)| *at == self.draft.revision()),
@@ -461,6 +470,7 @@ impl Library {
             DiskChange::Changed(text) => Note::read(note.owner, &note.path, text),
             DiskChange::Moved { owner, path, text } => Note::read(owner, &path, text),
         };
+        self.source &= note.fault.is_none();
         self.draft.replace(note.text.to_string());
         self.rebase(at, note);
     }

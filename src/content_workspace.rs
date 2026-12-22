@@ -102,6 +102,9 @@ fn note_property(text: &str, property: &str) -> Option<String> {
 }
 
 pub const DELETED_MANIFEST: &str = "The package manifest was deleted. Entries are still available. Write it again, or restore it from a backup.";
+pub const UNREAD_FILE: &str =
+    "Splat cannot read this file. Fix it outside Splat, then choose Try again.";
+
 pub fn manifest_fault_tone(on_disk: bool) -> crate::design::Tone {
     if on_disk {
         crate::design::Tone::Error
@@ -579,6 +582,10 @@ pub struct ManifestWrite {
 impl ManifestWrite {
     pub fn act(&self) -> &FileAct<Option<String>, String> {
         self.write.act()
+    }
+
+    pub fn on_disk(&self) -> bool {
+        self.act().file_state().changed_file().is_none()
     }
 
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {

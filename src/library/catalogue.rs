@@ -468,6 +468,8 @@ pub struct Repair {
 /// The notes of all sources. A note keeps its position until the next load.
 #[derive(Default)]
 pub struct Loaded {
+    /// Tells this load from the others.
+    pub load: design::memo::Revised<()>,
     pub notes: Vec<Note>,
     pub owners: Vec<Owner>,
     pub uses: Option<HashSet<Uuid>>,

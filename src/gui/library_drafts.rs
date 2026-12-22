@@ -25,7 +25,7 @@ impl Splat {
             ));
         }
         for (source, label) in self.copy_drafts.paused(&self.campaigns) {
-            let id = format!("{scope:?}:{}", source.key());
+            let id = format!("{scope:?}:{source}");
             rows.push((
                 label,
                 CloseWork::local("Library", key::LIBRARY_COPY, id, move |root| {
@@ -66,7 +66,7 @@ impl SplatRoot {
             DraftId::Library(source.key()),
             source.label(&self.app.campaigns),
             reason.into(),
-            saved.words().to_owned(),
+            saved.words.clone(),
             move |root| {
                 if source.registered(&root.app.campaigns) != available
                     || !source.discard(
