@@ -595,7 +595,14 @@ fn release(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    drag_to(root, at, cx);
+    // A panel can open after the last frame: its cells are not where the pointer is.
+    let column = screen::column_width(super::room_width(root, window, cx).into(), GAP);
+    let gauge = root.pages.screen.arrange.gauge;
+    if gauge.is_some_and(|gauge| gauge.column == column) {
+        drag_to(root, at, cx);
+    } else {
+        root.pages.screen.arrange.drag = None;
+    }
     let Some(drag) = root.pages.screen.arrange.drag.take() else {
         return;
     };

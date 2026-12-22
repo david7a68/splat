@@ -10436,7 +10436,7 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
             );
             shell.press("alt-1");
             shell.press("ctrl-tab ctrl-tab");
-            shell.click("id:screen-table-stale-fight-open-fight");
+            shell.click("id:screen-table-11:stale-fight-fight-open-fight");
             assert_eq!(shell.page(), Page::Run);
         }
     }

@@ -603,6 +603,10 @@ pub(super) fn save(
     }
     match write(root, &field, &draft, kind) {
         Err(why) => {
+            // The form is not drawn while the file cannot be read.
+            if root.app.screen.screen().is_err() {
+                root.app.screen.acts.refuse(why.clone());
+            }
             if let Some(form) = &mut root.pages.screen.form {
                 form.refused = Some(Refused::Words(why));
             }

@@ -180,6 +180,9 @@ fn follow(root: &mut SplatRoot) {
         loaded.grids.retain(|id, _| screen.grid(id).is_some());
     }
     loaded.tiles.retain(|key, _| screen.tile(key).is_some());
+    for tile in loaded.tiles.values_mut() {
+        tile.tabs.search = None;
+    }
     let gone: Vec<_> = loaded
         .tabs
         .extract_if(|key, _| screen.tab(key).is_none())
@@ -242,17 +245,21 @@ fn on_grid<E: ?Sized + 'static>(
 fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
     match result {
         Ok(done) => {
-            let acts = &mut root.app.screen.acts;
-            let refusal = acts.newest_first().find(|act| Acts::is_refusal(act));
-            if let Some(id) = refusal.map(|act| act.id) {
-                acts.dismiss(id);
-            }
+            end_refusal(root);
             Some(done)
         }
         Err(why) => {
             root.app.screen.acts.refuse(why);
             None
         }
+    }
+}
+
+fn end_refusal(root: &mut SplatRoot) {
+    let acts = &mut root.app.screen.acts;
+    let refusal = acts.newest_first().find(|act| Acts::is_refusal(act));
+    if let Some(id) = refusal.map(|act| act.id) {
+        acts.dismiss(id);
     }
 }
 
@@ -278,6 +285,7 @@ fn show_grid(root: &mut SplatRoot, campaign: Uuid, grid: &str) {
 /// a tile asked or opened ends. Its editor, caret and scroll place stay.
 pub(crate) fn tiles_hidden(root: &mut SplatRoot) {
     root.pages.sessions.planner.notes_origin = None;
+    end_refusal(root);
     let state = &mut root.pages.screen;
     state.arrange.hint = None;
     state.arrange.drag = None;
@@ -917,7 +925,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     }
     let row = Density::Read.control() + S;
     // Older results open over the bottom of the grid. No tile moves.
-    let over = lines.len() > 2;
+    let over = lines.len() > 1;
     let content = kit::scroll::fitting_column_with(
         "screen-result-scroll",
         &root.pages.screen.result_scroll,

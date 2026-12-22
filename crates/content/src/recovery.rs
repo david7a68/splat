@@ -64,7 +64,6 @@ impl Kind {
     pub const PACKAGE_REVIEW: Self = Self(Cow::Borrowed("package-review"));
     pub const PARTY_SHEET_EDITS: Self = Self(Cow::Borrowed("party/sheet-edits"));
     pub const SCREEN_SETTINGS: Self = Self(Cow::Borrowed(key::SCREEN_SETTINGS));
-    pub const CANVAS: Self = Self(Cow::Borrowed("canvas"));
     pub const ENTRY_NAMES: Self = Self(Cow::Borrowed(key::ENTRY_NAMES));
     pub const SLASH_NPCS: Self = Self(Cow::Borrowed(key::SLASH_NPCS));
     pub const TRACKER_CHOICES: Self = Self(Cow::Borrowed(key::TRACKER_CHOICES));

@@ -257,7 +257,11 @@ pub(in crate::gui::pages::screen) fn form(
     }
     let help = "Choose up to nine actions. Move an action up or down to change its key.";
     let more = more_line(chosen.len());
-    let more = more.map(|more| kit::help(format!("{more} They stay in the file, after these.")));
+    let more = more.map(|more| {
+        kit::help(format!(
+            "{more} They stay in the file as they are, after these."
+        ))
+    });
     let none = boxes
         .is_empty()
         .then(|| kit::text(Type::Body, colors().muted, "No quick actions are in play."));

@@ -1241,6 +1241,7 @@ fn write_at(
     else {
         return false;
     };
+    super::super::end_refusal(root);
     let handle = editor(root, key, draft, &section.heading, window, cx);
     handle.follow(&snapshot, window, cx);
     match caret {
