@@ -145,6 +145,14 @@ fn a_save_changes_only_what_the_dm_changed() {
         edited_note(&rich, &saved, &passive).as_deref(),
         Ok(rich.replacen("value: 13 #", "value: 15 #", 1).as_str())
     );
+    // The closing line may lack its space. The DM's code block below is not data.
+    for words in ["", "\n```\npassive_perception: mine\n```\n"] {
+        let below = format!("{}{words}", rich.replacen("\n> ```\n", "\n>```\n", 1));
+        assert_eq!(
+            edited_note(&below, &saved, &passive).as_deref(),
+            Ok(below.replacen("value: 13 #", "value: 15 #", 1).as_str())
+        );
+    }
     // A passive the note does not have yet is added; one the DM cleared goes. The other
     // lines stay, in their order.
     let mut added = saved.clone();

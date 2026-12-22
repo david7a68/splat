@@ -1,29 +1,20 @@
-//! The campaign list's and form's acts and reads, free of any toolkit, for the GPUI pages
-//! (`src/gui/pages/settings/`, `src/gui/pages/campaigns/`).
-use super::{
-    AddAction, Campaigns, CopyTicket, Folder, FormKept, FormOwner, FormReason, folder_preview,
-};
-use crate::design::{CreateReasons as _, memo::Revised};
+use super::{AddAction, Campaigns, Folder, FormOwner, folder_preview};
 use crate::persistence::Campaign;
 use uuid::Uuid;
 
 impl Campaigns {
-    /// The settings could be read and may be saved.
     pub fn writable(&self) -> bool {
         self.writable
     }
 
-    /// Why the list's controls wait: the page's lock, else unreadable settings.
     pub fn list_lock<'a>(&self, blocked: Option<&'a str>) -> Option<&'a str> {
         blocked.or((!self.writable).then_some("Reload valid campaign settings first."))
     }
 
-    /// The manifest error of one campaign, said on its row.
     pub fn manifest_error(&self, id: Uuid) -> Option<&str> {
         self.manifest_errors.get(&id).map(String::as_str)
     }
 
-    /// The campaign whose details form is open.
     pub fn editing(&self) -> Option<Uuid> {
         match self.owner {
             FormOwner::Details(id) => Some(id),
@@ -48,30 +39,25 @@ impl Campaigns {
                     .any(|c| self.held_details.contains_key(&c.id)))
     }
 
-    /// Only the active campaign's details belong on Link and folder.
     pub fn editing_active(&self) -> bool {
         self.editing()
             .is_some_and(|id| Some(id) == self.active_id())
     }
 
-    /// The import form is open (for any remote campaign).
     pub fn import_open(&self) -> bool {
         matches!(self.owner, FormOwner::Import { .. })
     }
 
-    /// Resume this campaign's edits over its latest saved values. On Link and folder,
-    /// the name field takes the keyboard.
     pub fn start_edit(&mut self, campaign: &Campaign, focus: bool) {
         self.hold_form();
         self.owner = FormOwner::Details(campaign.id);
         self.focus_name = focus;
         let (name, path) = self.held_details.remove(&campaign.id).unwrap_or_default();
-        self.name = name.unwrap_or_else(|| campaign.name.clone());
-        self.path = path.unwrap_or_else(|| campaign.path.to_string_lossy().into_owned());
+        self.fields.suggested = false;
+        self.fields.name = name.unwrap_or_else(|| campaign.name.clone());
+        self.fields.path = path.unwrap_or_else(|| campaign.path.to_string_lossy().into_owned());
     }
 
-    /// `Remove from Splat`: Splat forgets the campaign; its folder stays. When it was open,
-    /// the first campaign left opens in its place. The result says so, with Undo.
     pub fn remove_from_splat(&mut self, id: Uuid) {
         let mut data = self.data.clone();
         let Some(at) = data.campaigns.iter().position(|c| c.id == id) else {
@@ -87,60 +73,51 @@ impl Campaigns {
         });
         let baseline = |campaigns: &Self| campaigns.store.as_ref()?.baseline().map(<[u8]>::to_vec);
         let before = baseline(self);
-        match self.persist(data) {
-            Ok(()) => {
-                if let (Some(before), Some(written)) = (before, baseline(self)) {
-                    let opened_label = opened.flatten().and_then(|id| self.campaign_label(id));
-                    self.results.record(FormKept::Removed(super::Removal {
-                        campaign,
-                        label,
-                        opened_label,
-                        at,
-                        opened,
-                        before,
-                        written,
-                    }));
-                }
+        if let Err(e) = self.persist(data) {
+            return self.list_result(Some(e));
+        }
+        if let (Some(before), Some(written)) = (before, baseline(self)) {
+            if opened.flatten().is_some() {
+                self.opened_after_removal = Some(id);
             }
-            Err(error) => self.list_result(Some(error)),
+            self.acts.done(
+                id,
+                format!("Removed “{label}”. Folder kept."),
+                format!("Undo remove {label}"),
+                move |page| page.register_again(&campaign, at, opened, &before, &written),
+            );
         }
     }
 
-    /// `Reload from disk`.
-    pub fn reload_from_disk(&mut self) {
-        self.reload();
-    }
-
-    /// `Open` on a row: the campaign becomes the active one.
     pub fn open_campaign(&mut self, id: Uuid) {
-        self.select(Some(id));
+        self.choose(Some(id));
     }
 
-    /// The form's name and folder as typed.
     pub fn form_words(&self) -> (&str, &str) {
-        (&self.name, &self.path)
+        (&self.fields.name, &self.fields.path)
     }
 
     pub fn set_form_name(&mut self, words: &str) {
         self.form_edited();
-        self.name = words.to_owned();
-        if matches!(self.owner, FormOwner::Local) && (self.path.is_empty() || self.suggested_path) {
+        self.fields.name = words.to_owned();
+        if matches!(self.owner, FormOwner::Local)
+            && (self.fields.path.is_empty() || self.fields.suggested)
+        {
             self.suggest_folder();
         }
     }
 
     pub fn set_form_path(&mut self, words: &str) {
-        if self.path == words && self.copy_ticket().is_some() {
+        if self.fields.path == words && self.copy_offer().is_some() {
             return;
         }
         self.end_copy_offer();
         self.form_edited();
-        self.path = words.to_owned();
+        self.fields.path = words.to_owned();
         self.folder = Folder::Unchecked;
-        self.suggested_path = false;
+        self.fields.suggested = false;
     }
 
-    /// Only opening an unlinked folder from an import also changes its link.
     pub fn open_link(&self) -> Option<&str> {
         match &self.owner {
             FormOwner::Import { name, .. }
@@ -159,31 +136,16 @@ impl Campaigns {
         }
     }
 
-    /// The name field asked for the keyboard (once).
     pub fn take_focus_name(&mut self) -> bool {
         std::mem::take(&mut self.focus_name)
     }
 
-    /// The details form holds the saved name and folder.
-    pub fn form_unchanged(&self) -> bool {
-        self.details_unchanged()
-    }
-
-    /// What the form's Add or Save waits for, in words.
-    pub fn form_reason_words(&self) -> Option<&'static str> {
-        self.form_reason(self.details_unchanged())
-            .map(FormReason::words)
-    }
-
-    /// `Will create /home/…/Salt Road`: the folder the add form makes, whole, while it does not
-    /// exist yet.
     pub fn form_preview(&self) -> Option<String> {
         (self.add_action() == AddAction::Add)
-            .then(|| folder_preview(&self.path))
+            .then(|| folder_preview(&self.fields.path))
             .flatten()
     }
 
-    /// `Browse…`: the folder the DM picks goes in the folder field.
     pub fn browse_folder(&mut self) -> bool {
         if let Some(path) = crate::hermetic::pick_folder() {
             self.set_form_path(&path.to_string_lossy());
@@ -192,74 +154,64 @@ impl Campaigns {
         false
     }
 
-    /// `Cancel`: the form closes; the add form's words come back after an edit.
     pub fn cancel_form(&mut self) {
         let local = matches!(self.owner, FormOwner::Local)
-            && (!self.name.is_empty() || !self.path.is_empty());
-        let cleared = local.then(|| {
-            Revised::new((
-                std::mem::take(&mut self.name),
-                std::mem::take(&mut self.path),
-                self.suggested_path,
-            ))
-        });
+            && (!self.fields.name.is_empty() || !self.fields.path.is_empty());
+        let previous = std::mem::take(&mut self.fields);
         self.clear_form();
         if local {
-            self.cleared = cleared;
+            self.clear.done(
+                "local",
+                "Cleared the campaign name and folder.",
+                "Undo clear",
+                move |c| {
+                    c.fields = previous.clone();
+                    c.focus_name = true;
+                    Ok(())
+                },
+            );
         }
     }
 
-    pub fn clear_ticket(&self) -> Option<crate::design::memo::Revision> {
-        self.cleared.as_ref().map(Revised::revision)
-    }
-
-    pub fn undo_clear(&mut self, ticket: crate::design::memo::Revision) {
-        if matches!(self.owner, FormOwner::Local)
-            && let Some(fields) = self.cleared.take_if(|fields| fields.revision() == ticket)
-        {
-            let (name, path, suggested) = (*fields).clone();
-            self.name = name;
-            self.path = path;
-            self.folder = Folder::Unchecked;
-            self.suggested_path = suggested;
-            self.focus_name = true;
-        }
-    }
-
-    /// `Discard` in the details form: the saved name and folder come back, and the dropped draft
-    /// is a kept result with its Undo.
     pub fn discard_details(&mut self) {
         self.form_error = None;
-        if let Some(saved) = self
-            .data
-            .campaigns
-            .iter()
-            .find(|c| Some(c.id) == self.editing())
-        {
-            self.results.record(FormKept::Discarded {
-                campaign: saved.id,
-                name: self.name.clone(),
-                path: self.path.clone(),
-            });
-            self.name = saved.name.clone();
-            self.path = saved.path.to_string_lossy().into_owned();
-        }
+        let Some(id) = self.editing() else {
+            return;
+        };
+        let Some(saved) = self.all().iter().find(|c| c.id == id) else {
+            return;
+        };
+        let clean = super::Fields {
+            name: saved.name.clone(),
+            path: saved.path.to_string_lossy().into_owned(),
+            suggested: false,
+        };
+        let draft = std::mem::replace(&mut self.fields, clean);
+        self.details.done(
+            id,
+            "Discarded the campaign details draft.",
+            "Undo discard of Campaign details",
+            move |page| {
+                if page.editing() != Some(id) {
+                    return Err("Open the campaign details first.".into());
+                }
+                page.fields = draft.clone();
+                Ok(())
+            },
+        );
     }
 
     fn form_edited(&mut self) {
-        if self.copy_ticket().is_none() {
+        if self.copy_offer().is_none() {
             self.form_error = None;
         }
         match self.owner {
-            FormOwner::Details(id) => self
-                .results
-                .owner_changed(&super::FormResult::Discarded(id)),
-            FormOwner::Local => self.cleared = None,
+            FormOwner::Details(id) => self.details.changed(id),
+            FormOwner::Local => self.clear.clear(),
             FormOwner::Import { .. } => {}
         }
     }
 
-    /// A successful “Open and link” returns the prior local campaign for Undo.
     pub fn commit_form(&mut self) -> Option<Campaign> {
         match self.save_form() {
             Ok(link) => link,
@@ -270,7 +222,6 @@ impl Campaigns {
         }
     }
 
-    /// Whether the add form is open, as the page that draws it says (`form_open`).
     pub fn set_form_open(&mut self, open: bool) {
         if !open {
             self.end_copy_offer();
@@ -278,15 +229,13 @@ impl Campaigns {
         self.form_open = open;
     }
 
-    /// The list's or the form's error.
     pub fn error(&self) -> Option<&str> {
         self.folder_error().or(self.error.as_deref())
     }
 
-    /// `Add as a new campaign`, from the inline error or footer.
-    pub fn register_copy_now(&mut self, ticket: CopyTicket) {
-        if let Err(crate::design::results::ByTicket::Failed(error)) =
-            self.register_campaign_copy(ticket)
+    pub fn register_copy_now(&mut self, offer: crate::design::memo::Revision) {
+        if self.copy_offer() == Some(offer)
+            && let Err(error) = self.write_campaign_copy()
         {
             self.form_error = Some(error);
         }

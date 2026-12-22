@@ -8,7 +8,7 @@ use splat_content_ui::requests;
 use splat_content_ui::{
     campaigns, content_actions, content_workspace, design, library, persistence, world,
 };
-use splat_design::{choice, sentence, state_context};
+use splat_design::state_context;
 
 #[path = "../../campaign_content.rs"]
 pub mod campaign_content;

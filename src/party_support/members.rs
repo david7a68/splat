@@ -6,7 +6,7 @@ use crate::content::{Entry, formats};
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
-use splat_campaign::file_batch::{Action, Print, Written, remove_seen, write};
+use splat_campaign::file_batch::{Print, remove_seen, write};
 use splat_content::recovery;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -742,8 +742,8 @@ impl ByHand {
             return self.acts.refuse(two_notes(&name));
         }
         let bytes = match remove_seen(&path, &Print::of(member.text.as_bytes())) {
-            Written::Done(bytes) => bytes.into_undo(),
-            refused => return self.acts.refuse(refused.words(&path).unwrap_or_default()),
+            Ok(bytes) => bytes,
+            Err(why) => return self.acts.refuse(why.words(&path)),
         };
         if self.form.as_ref().and_then(Draft::id) == Some(id) {
             self.form = None;
@@ -759,10 +759,7 @@ impl ByHand {
             }
             let written = write(&path, None, &bytes);
             hand.reload();
-            match written {
-                Written::Refused(why) => Err(why.explain(&path, Action::RestoreTrash)),
-                written => written.words(&path).map_or(Ok(()), Err),
-            }
+            written.map_err(|why| why.words(&path))
         });
     }
 

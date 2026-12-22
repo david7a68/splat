@@ -1,5 +1,3 @@
-//! The built-in World types and a searchable list of the campaign’s own types.
-//! A form only changes a field. A direct creation previews the file and checks it first.
 use super::{Button, MenuButton, MenuItem, Picker, TextField, menu, picker};
 use crate::gui::{SplatRoot, icons, theme::Density};
 use crate::lookup::ContentIndex;
@@ -10,7 +8,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// A proposed parent may be left empty. Only an unambiguous location may be assigned.
 pub enum Place<'a> {
     Id(Option<Uuid>),
     Suggested(Option<&'a world::SuggestedPlace>),

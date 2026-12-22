@@ -1361,10 +1361,9 @@ fn a_party_made_by_hand() {
         for note in [path, copy] {
             assert_eq!(std::fs::read_to_string(root.join(note)).unwrap(), original);
         }
-        assert!(matches!(
-            splat_campaign::file_batch::remove_read(&root.join(copy), original.as_bytes()),
-            splat_campaign::file_batch::Written::Done(_)
-        ));
+        assert!(
+            splat_campaign::file_batch::remove_read(&root.join(copy), original.as_bytes()).is_ok()
+        );
         shell.synced_change_of(path, original.as_bytes(), |root| {
             root.app.party.by_hand.members().len() == 1
         });

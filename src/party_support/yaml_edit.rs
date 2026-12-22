@@ -1,5 +1,6 @@
 //! Changes to single values of a note's YAML. Every other byte of the note stays.
 use super::{Entry, Mapping, Value};
+use splat::content::DataFence;
 use std::ops::Range;
 
 /// A path of keys (`0` is the first row of a list), and its new value (`None` removes it).
@@ -88,18 +89,11 @@ fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
 }
 
 fn data<'a>(text: &'a str, root: &str) -> Option<(Range<usize>, Vec<Line<'a>>, bool)> {
-    let fence = |name: &str| {
-        let at = text.find(&format!("<!-- splat:yaml path={name} -->"))?;
-        let open = at + text[at..].find("```yaml")?;
-        let start = open + text[open..].find('\n')? + 1;
-        let close = |end| text[start..].find(end);
-        let stop = close("\n```").or_else(|| close("\n> ```"))?;
-        Some(start..start + stop + 1)
-    };
+    let fence = |name| Some(DataFence::find(text, name).ok()??.lines);
     if let Some(span) = fence(root) {
         return Some((span.clone(), lines(text, span), true));
     }
-    let properties = text.strip_prefix("---\n").and_then(|t| t.find("\n---"));
+    let properties = text.strip_prefix("---\n").and_then(|t| t.find("\n---\n"));
     let spans = [properties.map(|end| 4..end + 5), fence("splat_payload")];
     let mut spans = spans.into_iter().flatten();
     spans.find_map(|span| {

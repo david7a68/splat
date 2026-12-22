@@ -319,7 +319,7 @@ impl Place {
             Item::Event(id) => app
                 .timeline
                 .position(id)
-                .map(|at| app.timeline.events()[at].label(app.timeline.shape().days()[at])),
+                .map(|at| app.timeline.events()[at].label(app.timeline.shape().days[at])),
             Item::Sheet(id) => app.sheet_title(id).map(str::to_owned),
             Item::Encounter(id) => app.encounters.encounter_name(*id).map(str::to_owned),
             Item::Run(_) => app.encounters.run().map(|run| run.name.clone()),

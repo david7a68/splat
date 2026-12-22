@@ -9,8 +9,8 @@
 //! the rows' heights for the scenes' fold (`Sessions::note_fold_measure`), and the rows' width
 //! for a planned fight's line, which keeps the party's size while the row has room for it.
 use super::{footer, with_plan};
-use crate::gui::pages::timeline::detail::{EventLine, event_field};
 use crate::gui::pages::timeline::notes;
+use crate::gui::pages::timeline::{self, detail::event_field};
 use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rests::{AskedIn, Rest, Who};
@@ -286,12 +286,21 @@ pub(super) fn render(
     let rests = played.map(|id| {
         crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
     });
-    let rests = rests
-        .into_iter()
-        .flatten()
-        .map(|(_, line)| line)
-        .collect::<Vec<_>>();
-    let footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    let rests = rests.into_iter().flatten().map(|(_, line)| line);
+    let rests = rests.collect::<Vec<_>>();
+    let mut footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    footer.extend(timeline::file_messages(root, cx));
+    let session = root.app.sessions.selected();
+    let mine = root.app.timeline.acts_in(session).map(|act| act.id);
+    let mine: Vec<_> = mine.collect();
+    let shown = |act: &crate::design::acts::Act<_>| mine.contains(&act.id);
+    footer.extend(timeline::acts(
+        root,
+        "plan-timeline-acts",
+        &plan_scope(),
+        shown,
+        cx,
+    ));
     let scroll = root.pages.sessions.plan.scroll.clone();
     // A new session is for prep: the keyboard starts at the Add strip's Fight.
     let fight_focus = root
@@ -427,7 +436,7 @@ fn body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut travel = travel_block(root, window, cx);
+    let mut travel = travel_block(root, cx);
     let mut fight = fight_block(root, measures.width, window, cx);
     let probes = measures.probes;
     let split = (!measures.beside && root.app.sessions.gv_event_open()).then(|| {
@@ -1342,11 +1351,7 @@ fn event_row(
 /// The open journey's checks block (`travel_block`): **How long** with its range or help, then
 /// the Timeline's checks view in the plan's hands (`timeline::checks::Host::Plan`). `None`
 /// when the open row is not a journey.
-fn travel_block(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<(String, AnyElement)> {
+fn travel_block(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<(String, AnyElement)> {
     use crate::gui::pages::timeline::checks::{Host, render_in};
     let index = root.app.lookup.index();
     let view = with_plan(root, |sessions, _, book, plan| {
@@ -1357,8 +1362,10 @@ fn travel_block(
         .map(|index| index.loot_sources().tables.clone())
         .unwrap_or_default();
     let length = event_field(
-        root.app.timeline.of_event(&view.id),
-        EventLine::Duration(view.length.clone()),
+        &view.id,
+        "How long",
+        |event| &mut event.duration,
+        view.length.clone(),
         cx,
     )
     .focus(view.focus_length);
@@ -1366,10 +1373,7 @@ fn travel_block(
         root,
         Host::Plan,
         &view.id,
-        view.index,
-        (&view.length, view.start),
         (&tables, &|name: &str| view.plan.get(name)),
-        window,
         cx,
     );
     let element = kit::v_flex()
@@ -1405,23 +1409,12 @@ fn event_details(
         } else {
             column.children(checks)
         };
-        let place = event_field(
-            root.app.timeline.of_event(event),
-            EventLine::Place(details.place),
-            cx,
-        );
+        let place = event_field(event, "Where", |event| &mut event.place, details.place, cx);
         column = column.child(kit::field("Where", None, None, place));
     } else {
-        // No checks hides the table, but its Undo stays on the open event.
-        use crate::gui::pages::timeline::checks::{Host, result_message, setup_hint};
-        column = column.children(setup_hint(root, event)).children(
-            checks.or_else(|| result_message(root, Host::Plan, event, &plan_scope(), cx)),
-        );
-        let title = event_field(
-            root.app.timeline.of_event(event),
-            EventLine::Title(details.title),
-            cx,
-        );
+        let hint = timeline::checks::setup_hint(root, event);
+        column = column.children(hint).children(checks);
+        let title = event_field(event, "Title", |event| &mut event.title, details.title, cx);
         column = column
             .child(kit::field("Title", None, None, title))
             .child(notes::field(

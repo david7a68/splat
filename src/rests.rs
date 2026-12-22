@@ -1,6 +1,6 @@
 //! Rests taken in play, from the DM screen's party tile and the plan of the session in play. The
 //! party's rest goes on the Timeline and to each linked sheet; one player's goes to their sheet.
-use crate::design::results::Ticket;
+use crate::design::ResultOrder;
 use crate::state_context::StateContext;
 use crate::timeline::Kind;
 use splat_campaign::and_list;
@@ -121,7 +121,7 @@ impl Ask {
                 words += &format!(" Skip {} on D&D Beyond.", and_list(&skipped));
             }
             if self.rest == Rest::Long {
-                words = format!("{words} {}", crate::timeline::page::REST_RESTORES_WORDS);
+                words = format!("{words} {}", crate::timeline::REST_RESTORES_WORDS);
             }
         }
         if self.rest == Rest::Short {
@@ -144,14 +144,14 @@ struct Rested {
     session: Option<Uuid>,
     rest: Rest,
     who: Who,
-    event: Option<(Ticket, String)>,
+    event: Option<ResultOrder>,
     sheets: Vec<(Target, Option<Result<(), String>>)>,
 }
 
 #[derive(Default)]
 pub(crate) struct Said {
     pub(crate) words: Option<String>,
-    pub(crate) undo: Option<String>,
+    pub(crate) undo: Option<(ResultOrder, String)>,
     pub(crate) fault: Option<String>,
 }
 
@@ -210,18 +210,15 @@ impl crate::Splat {
         let sending = names(Option::is_none);
         let took = names(|answer| matches!(answer, Some(Ok(()))));
         let rest = done.rest.word();
-        let stands = done
-            .event
-            .as_ref()
-            .and_then(|(ticket, words)| Some((words, self.timeline.added_by(ticket)?)));
+        let stands = done.event.and_then(|id| self.timeline.act(id));
         let mut words = Vec::new();
         let mut undo = None;
-        if let Some((event, refused)) = &stands
+        if let Some(act) = stands
             && matches!(asked_in, AskedIn::Tile { .. })
         {
-            words.extend(refused.as_ref().map(|why| why.words().as_str().to_owned()));
-            words.push(event.to_string());
-            undo = Some(format!("Undo add {}", done.rest.title()));
+            words.extend(act.refused.clone());
+            words.push(act.words.clone());
+            undo = act.undo.clone().map(|label| (act.id, label));
             if done.rest == Rest::Short && done.sheets.is_empty() {
                 words.push("No Hit Dice spent.".into());
             }
@@ -257,13 +254,8 @@ impl crate::Splat {
     }
 
     pub(crate) fn undo_rest(&mut self) {
-        let event = self
-            .rests
-            .done
-            .as_ref()
-            .and_then(|done| done.event.as_ref());
-        if let Some((ticket, _)) = event {
-            self.timeline.undo(ticket);
+        if let Some(event) = self.rests.done.as_ref().and_then(|done| done.event) {
+            self.timeline.undo(event);
         }
     }
 
@@ -451,22 +443,18 @@ impl crate::Splat {
         });
     }
 
-    fn add_rest_event(&mut self, rest: Rest) -> Option<(Ticket, String)> {
+    fn add_rest_event(&mut self, rest: Rest) -> Option<ResultOrder> {
         let played = self.sessions.gv_played()?;
         let book = &mut self.timeline;
         let id = match rest {
             Rest::Long => book.add_long_rest(played),
             Rest::Short => book.add(rest.kind(), Some(played)),
         };
-        if let Some(event) = book.event_mut(&id) {
-            event.title = event.kind.word().to_owned();
-        }
-        let ticket = book.record_added(&id)?;
-        self.sessions.complete_rest(played, rest.title());
+        book.edit_event(&id, |event| event.title = event.kind.word().to_owned());
         let to = self.sessions.added_to_name(Some(played));
-        let restores = (rest == Rest::Long).then(Vec::new);
-        let words = crate::timeline::page::added_message(rest.title(), to.as_deref(), restores);
-        Some((ticket, words))
+        let act = book.record_added(&id, to.as_deref(), &self.encounters.saved_runs())?;
+        self.sessions.complete_rest(played, rest.title());
+        Some(act)
     }
 
     pub(crate) fn follow_rests(&mut self) {

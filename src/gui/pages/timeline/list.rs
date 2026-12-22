@@ -1,62 +1,47 @@
-//! The Timeline's list of events: one row for each event that
-//! passes the filters, in story order, in a virtual list, so a long timeline costs a frame no more
-//! than a short one. Each row has the spine and the kind's icon, the title (a day's in capitals),
-//! and its second line in `Small` with each status part in its own colour; an open fight's result
-//! is a link back to its run.
+//! The list of events: one row each, drawn only while it is on screen.
+use super::pickers::session_words;
 use crate::gui::kit::list_place::Scroller as _;
-use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{
-    ListView, RowTint, RowWords, SessionGroup, long_rest_status, short_session,
-};
-use crate::timeline::{Kind, kind_icon, time_of_day};
+use crate::timeline::page::{matching_passage, row_words, short_session};
+use crate::timeline::{Event, Kind, kind_icon, time_of_day};
 use gpui::{
-    AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
-    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div,
-    prelude::*, px,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollStrategy,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::*, px,
 };
+use std::{ops::Range, sync::Arc};
 
-/// A row's height, and the gap under it.
-const ROW: gpui::Pixels = px(44.0);
-const ROW_GAP: gpui::Pixels = px(6.0);
-/// The row's icon column: the spine sits at its centre, `SPINE` from the row's left.
-const ICON_COLUMN: gpui::Pixels = px(16.0);
+const ROW: Pixels = px(44.0);
+const ROW_GAP: Pixels = px(6.0);
+/// The room a row needs to show its notes beside its facts.
+const NOTES_FROM: Pixels = px(600.);
 
-/// A short ledger ends at its last row, so its messages stay with the ledger.
-pub(super) fn height(rows: usize) -> Option<gpui::Pixels> {
-    (rows != 0).then_some(kit::KeyList::height_for_rows(ROW + ROW_GAP, rows))
+fn view(root: &mut SplatRoot) -> Arc<Vec<usize>> {
+    root.app.timeline_page.view(&root.app.timeline)
 }
 
-/// Keep the session in the page header when its first row has scrolled away.
-/// Never change a row's own words just because it moved through the viewport.
-pub(super) fn top_session(root: &mut SplatRoot) -> Option<String> {
-    let view = root.app.timeline_page.view(&root.app.timeline);
-    let row = root.pages.timeline.first_whole.get();
-    let SessionGroup::Same(id) = view.session_group(root.app.timeline.events(), row) else {
-        return None;
-    };
-    super::pickers::session_words(root, id)
-        .map(|label| format!("At top · {}", short_session(&label)))
+fn row_of(root: &mut SplatRoot, id: &str) -> Option<usize> {
+    let at = root.app.timeline.position(id)?;
+    view(root).binary_search(&at).ok()
 }
 
-/// The open event's row in `view`, when the filters show it.
-pub(super) fn open_row(app: &crate::Splat, view: &ListView) -> Option<usize> {
-    let open = app.timeline_page.selected.as_deref()?;
-    let at = app.timeline.position(open)?;
-    view.rows.binary_search(&at).ok()
+pub(super) fn open_row(root: &mut SplatRoot) -> Option<usize> {
+    let open = root.app.timeline_page.selected.clone()?;
+    row_of(root, &open)
 }
 
-/// Search and the list start from the same visible row.
+fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
+    let at = *view(root).get(row)?;
+    Some(root.app.timeline.events().get(at)?.id.clone())
+}
+
 pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
-    let view = root.app.timeline_page.view(&root.app.timeline);
+    let count = view(root).len();
     let list = &root.pages.timeline.list;
-    let count = view.rows.len();
     let page = list.page(ROW + ROW_GAP, 10);
     let first = list.scroll().top(Some(count)).map_or(0, |(row, _)| row);
-    let start = open_row(&root.app, &view)
-        .filter(|row| (first..first + page).contains(row))
-        .unwrap_or(first);
-    let open = event_id(root, start);
+    let open = open_row(root).filter(|row| (first..first + page).contains(row));
+    let start = event_id(root, open.unwrap_or(first));
     kit::Keys::new(
         count,
         page,
@@ -68,263 +53,111 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
             }
         },
     )
-    .start_at(open)
+    .start_at(start)
     .rows(index, commands)
 }
 
-/// The list, or `No events match` when the filters hide every event.
+fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
+    let view = view(root);
+    let events = root.app.timeline.events();
+    let id = |&at: &usize| Some(SharedString::from(events.get(at)?.id.clone()));
+    let index = &mut root.pages.timeline.index;
+    index.of(&view, |rows| rows.iter().map(id).collect())
+}
+
 pub(crate) fn render(
     root: &mut SplatRoot,
-    width: gpui::Pixels,
+    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let view = root.app.timeline_page.view(&root.app.timeline);
-    let state = &mut root.pages.timeline;
-    let filters = root.app.timeline_page.list_filters().clone();
-    let key = kit::PlaceKey::new("timeline-list", root.app.campaigns.active_id()).view(&filters);
-    if let Some((previous, rows)) = &state.last_list
-        && previous != &filters
-    {
-        let top = state
-            .list
-            .scroll()
-            .top(Some(rows.rows.len()))
-            .and_then(|(row, _)| rows.rows.get(row))
-            .copied();
-        state.list.reset();
-        let selected = open_row(&root.app, &view).map(|row| view.rows[row]);
-        // A matching open event leads. Otherwise return to this view's saved
-        // row and offset. Only a new view needs the nearest event.
-        if root.app.timeline_page.scroll_to.is_none()
-            && (selected.is_some() || root.pages.lists.place(&key).is_none())
-        {
-            root.app.timeline_page.scroll_to = selected
-                .or_else(|| {
-                    top.and_then(|at| {
-                        let row = view.rows.partition_point(|index| *index < at);
-                        [row.checked_sub(1), Some(row)]
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|index| view.rows.get(index))
-                            .min_by_key(|index| index.abs_diff(at))
-                            .copied()
-                    })
-                })
-                .or_else(|| view.rows.last().copied());
-        }
-    }
-    state.last_list = Some((filters, view.clone()));
-    if view.rows.is_empty() {
-        // An unreadable file has its own message, and no filter caused it.
+    let rows = view(root);
+    if rows.is_empty() {
+        root.pages.timeline.last_list = None;
         if root.app.timeline.unreadable().is_some() {
             return div().into_any_element();
         }
+        let all = kit::Link::new("timeline-show-all", "Show all events").on_click(kit::clicked(
+            cx,
+            |root| {
+                root.app.timeline_page.filters = Default::default();
+            },
+        ));
         return kit::empty_state(
             icons::TIMELINE,
             crate::design::no_matches!(heading "events"),
             "Clear the search and filters to see the whole timeline.",
-            Some(
-                kit::Link::new("timeline-show-all", "Show all events").on_click(kit::clicked(
-                    cx,
-                    |root| {
-                        root.app.timeline_page.show_all();
-                    },
-                )),
-            ),
+            Some(all),
         )
         .into_any_element();
     }
-    // The list's place in the window, by the event at its top; then the page's own move.
-    {
-        let events = root.app.timeline.events();
-        root.pages.lists.keep(
-            &key,
-            root.pages.timeline.list.scroll(),
-            view.rows.len(),
-            |row| {
-                let event = events.get(*view.rows.get(row)?)?;
-                Some(kit::RowKey::of(&event.id))
-            },
-        );
-    }
-    // Reveal the event itself. Its neighbour can already be visible when a new
-    // event lies just below the list. Keep one preceding row for context.
-    if let Some(target) = root.app.timeline_page.scroll_to.take()
-        && let Ok(row) = view.rows.binary_search(&target)
-    {
-        root.pages
-            .timeline
-            .list
-            .scroll()
-            .scroll_to_item_with_offset(row, ScrollStrategy::Top, 1);
-    }
-    let clock = (width >= PANEL_MIN_WIDTH && view.now.is_some()).then(|| root.app.timeline.shape());
+    follow_place(root, &rows);
+    let clock = width >= PANEL_MIN_WIDTH;
     let keys = keys(root);
     let row_keys = keys.clone();
-    let list = keys.fill(
-        "timeline-list",
-        "Events",
-        root,
-        cx.processor(move |root, range: std::ops::Range<usize>, _window, cx| {
-            let view = root.app.timeline_page.view(&root.app.timeline);
-            range
-                .filter_map(|row| {
-                    let index = *view.rows.get(row)?;
-                    let event = root.app.timeline.events().get(index)?;
-                    let session = event
-                        .own_session()
-                        .and_then(|id| super::pickers::session_words(root, id));
-                    let session = if let Some(later) = event.sessions().nth(1).flatten() {
-                        let last = root
-                            .app
-                            .timeline_page
-                            .list_filters()
-                            .session
-                            .and_then(crate::timeline::page::Session::id)
-                            .filter(|id| Some(*id) != event.own_session() && event.is_in(Some(*id)))
-                            .unwrap_or(later);
-                        let next = super::pickers::session_words(root, last);
-                        Some(format!(
-                            "Started in {} · Continued in {}",
-                            session
-                                .as_deref()
-                                .map(short_session)
-                                .unwrap_or("No session"),
-                            next.as_deref()
-                                .map(short_session)
-                                .unwrap_or("a missing session")
-                        ))
-                    } else {
-                        session.as_deref().map(short_session).map(str::to_owned)
-                    };
-                    let group = view.session_group(root.app.timeline.events(), row);
-                    let words = root.app.timeline_page.row_words(
-                        &root.app.timeline,
-                        event,
-                        view.days[index],
-                        group.label(session.as_deref()),
-                        view.flagged.get(&event.id).copied(),
-                        root.app.timeline_page.road(&event.id),
-                    );
-                    let selected =
-                        root.app.timeline_page.selected.as_deref() == Some(event.id.as_str());
-                    // The one answer the event's title and save word read too (issue #1155).
-                    let unsaved = root.app.timeline.event_unsaved(&event.id);
-                    Some(row_element(
-                        event.id.clone(),
-                        event.kind,
-                        clock.as_ref().and_then(|shape| shape.starts()[index]),
-                        words,
-                        (selected, unsaved),
-                        preview(
-                            &event.notes,
-                            root.app
-                                .timeline_page
-                                .hit(index, event)
-                                .map(|(_, line)| line),
-                            width >= px(600.),
-                        ),
-                        !selected && super::copied(root, &event.id),
-                        (&row_keys, row),
-                        cx,
-                    ))
-                })
-                .collect::<Vec<_>>()
-        }),
-        cx,
-    );
-    let first = root.pages.timeline.first_whole.clone();
-    let scroll = root.pages.timeline.list.scroll().clone();
-    let count = view.rows.len();
-    div()
-        .relative()
-        .size_full()
-        .child(list)
-        .child(kit::on_prepaint(move |_, window, _| {
-            let row = scroll
-                .top(Some(count))
-                .map_or(0, |(row, cut)| row + usize::from(cut > 0.));
-            super::keep_measured(&first, row, window);
-        }))
-        .into_any_element()
-}
-
-/// Keep a note hit in view even if the list has no room for ordinary previews.
-fn preview(notes: &str, hit: Option<&str>, wide: bool) -> Option<String> {
-    let line = match hit {
-        Some(passage) => passage,
-        None if wide => notes.lines().next()?.trim(),
-        None => return None,
+    let draw = move |root: &mut SplatRoot, range: Range<usize>, _: &mut _, cx: &mut Context<_>| {
+        let rows = view(root);
+        let row = |row| {
+            Some(row_element(
+                root,
+                *rows.get(row)?,
+                (&row_keys, row),
+                clock,
+                width,
+                cx,
+            ))
+        };
+        range.filter_map(row).collect::<Vec<_>>()
     };
-    let line = line
-        .split_once(' ')
-        .and_then(|(marker, words)| {
-            (matches!(marker, "-" | "*" | "+")
-                || (marker.len() <= 6 && marker.bytes().all(|byte| byte == b'#'))
-                || marker.strip_suffix(['.', ')']).is_some_and(|digits| {
-                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-                }))
-            .then_some(words.trim_start())
-        })
-        .unwrap_or(line);
-    Some(crate::sessions::plain_links(line))
+    let list = keys.fill("timeline-list", "Events", root, cx.processor(draw), cx);
+    div().size_full().child(list).into_any_element()
 }
 
-/// The id of the event on row `row` of the list.
-fn event_id(root: &mut SplatRoot, row: usize) -> Option<String> {
-    let view = root.app.timeline_page.view(&root.app.timeline);
-    let index = *view.rows.get(row)?;
-    Some(root.app.timeline.events().get(index)?.id.clone())
-}
-
-/// The list's rows by their events, for the list as the filters show it now: built again only
-/// when that view is built again (a change to the timeline or its filters).
-fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
-    let view = root.app.timeline_page.view(&root.app.timeline);
+/// Keep the reader's place when the events or the filters change.
+fn follow_place(root: &mut SplatRoot, rows: &[usize]) {
+    let filters = root.app.timeline_page.filters.clone();
+    let campaign = root.app.campaigns.active_id();
+    let key = kit::PlaceKey::new("timeline-list", campaign).view(&filters);
+    let last = root.pages.timeline.last_list.take();
+    if let Some((_, top)) = last.filter(|(old, _)| *old != filters) {
+        root.pages.timeline.list.reset();
+        let open = open_row(root).map(|row| rows[row]);
+        let new = root.pages.lists.place(&key).is_none();
+        if root.app.timeline_page.scroll_to.is_none() && (open.is_some() || new) {
+            let near = rows.partition_point(|at| *at < top).min(rows.len() - 1);
+            root.app.timeline_page.scroll_to = open.or(Some(rows[near]));
+        }
+    }
     let events = root.app.timeline.events();
-    root.pages.timeline.index.of(&view, |view| {
-        view.rows
-            .iter()
-            .map(|&at| {
-                events
-                    .get(at)
-                    .map(|event| SharedString::from(event.id.clone()))
-            })
-            .collect()
-    })
+    let scroll = root.pages.timeline.list.scroll();
+    root.pages.lists.keep(&key, scroll, rows.len(), |row| {
+        Some(kit::RowKey::of(&events.get(*rows.get(row)?)?.id))
+    });
+    if let Some(target) = root.app.timeline_page.scroll_to.take()
+        && let Ok(row) = rows.binary_search(&target)
+    {
+        scroll.scroll_to_item_with_offset(row, ScrollStrategy::Top, 1);
+    }
+    let top = scroll.top(Some(rows.len())).map_or(0, |(row, _)| row);
+    let top = rows[top.min(rows.len() - 1)];
+    root.pages.timeline.last_list = Some((filters, top));
 }
 
-/// A row menu keeps the event it showed when it opened. The detail menu follows
-/// the open event even when filters hide it. Only a visible row leaves a gap.
 pub(super) fn delete_event(
     root: &mut SplatRoot,
-    owner: &crate::timeline::OfEvent,
-    from_row: Option<&crate::timeline::Event>,
+    id: &str,
     window: &mut gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let book = &root.app.timeline;
-    let page = &mut root.app.timeline_page;
-    let Some(at) = book.position(&owner.id) else {
-        return;
-    };
-    let event = &book.events()[at];
-    if book.file() != owner.file || (event.run.is_some() && event.run == book.open_id()) {
-        return;
+    let row = row_of(root, id);
+    let app = &mut root.app;
+    let notes = app.sessions.mentioning(id).iter();
+    let notes: Vec<_> = notes.map(|(_, label)| label.clone()).collect();
+    app.timeline.remove(id, &notes);
+    if app.timeline_page.selected.as_deref() == Some(id) {
+        app.timeline_page.select(None);
     }
-    let row = page.view(book).rows.binary_search(&at).ok();
-    match from_row {
-        Some(shown) if shown != event || row.is_none() => return,
-        None if page.selected.as_deref() != Some(owner.id.as_str()) => return,
-        _ => {}
-    }
-    super::detail::apply(
-        root,
-        &owner.id,
-        crate::timeline::page::DetailAct::Remove,
-        cx,
-    );
-    let count = root.app.timeline_page.view(&root.app.timeline).rows.len();
+    cx.notify();
+    let count = view(root).len();
     if count == 0 {
         root.pages.timeline.list.reset();
         return;
@@ -335,255 +168,173 @@ pub(super) fn delete_event(
     super::focus_list(root, window, cx);
 }
 
-/// What event `id` offers from its row's keys and its menu: the open event's Copy link and
-/// Remove, for any row. Nothing when the event is gone or the filters hide it.
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    let view = root.app.timeline_page.view(&root.app.timeline);
-    let book = &root.app.timeline;
-    let Some(index) = book
-        .position(id)
-        .filter(|at| view.rows.binary_search(at).is_ok())
-    else {
+    let Some(row) = row_of(root, id) else {
         return Vec::new();
     };
-    let event = &book.events()[index];
-    let link = crate::timeline::reference(event, view.days[index]);
+    let rows = view(root);
+    let (at, book) = (rows[row], &root.app.timeline);
+    let (events, event) = (book.events(), &book.events()[at]);
     let open_run = event.run.is_some() && event.run == book.open_id();
-    let removed = book.of_event(id);
-    let copied = removed.clone();
-    let shown = event.clone();
-    let count = book.events().len();
     let move_one = |up: bool, action, words| {
+        let next = if up { at.checked_sub(1) } else { Some(at + 1) };
+        let next = next.filter(|next| *next < events.len());
+        let hidden = next.is_some_and(|next| rows.binary_search(&next).is_err());
+        let hidden = hidden.then_some("The next event is hidden. Clear the filters first.");
+        let after = if up { at.checked_sub(2) } else { next };
+        let after = after.map(|after| events[after].id.clone());
         let id = id.to_owned();
-        let adjacent = if up {
-            index.checked_sub(1)
-        } else {
-            Some(index + 1)
-        };
-        let blocked = kit::key_list::move_blocked(up, adjacent.is_none_or(|at| at >= count));
         kit::RowCommand::keyed(action, words, move |root: &mut SplatRoot, _, cx| {
-            use crate::timeline::{Place, page::DetailAct};
-            let book = &root.app.timeline;
-            let visible = root.app.timeline_page.view(book);
-            if book.position(&id) != Some(index) || visible.rows.binary_search(&index).is_err() {
-                return;
-            }
-            if adjacent.is_some_and(|to| visible.rows.binary_search(&to).is_err()) {
-                root.pages.timeline.hidden_move = Some(super::HiddenMove {
-                    id: id.clone(),
-                    revision: book.revision(),
-                    filters: root.app.timeline_page.list_filters().clone(),
-                });
-                cx.notify();
-                return;
-            }
-            root.pages.timeline.hidden_move = None;
-            let place = if up && index == 1 {
-                Place::Start
-            } else {
-                let after = if up { index.checked_sub(2) } else { adjacent };
-                let Some(after) = after.and_then(|at| book.events().get(at)) else {
-                    return;
-                };
-                Place::After(after.id.clone())
-            };
-            super::detail::apply(root, &id, DetailAct::Place(place), cx);
+            super::detail::place(root, &id, after.as_deref(), cx);
         })
-        .blocked(blocked)
+        .blocked(kit::key_list::move_blocked(up, next.is_none()).or(hidden))
     };
+    let (copied, removed) = (id.to_owned(), id.to_owned());
     vec![
         kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
-            super::copy_label(event.kind),
-            move |root: &mut SplatRoot, window, cx| {
-                super::copy_link(root, &copied, &link, window, cx);
-            },
+            super::copy_words(false, event.kind),
+            move |root: &mut SplatRoot, window, cx| super::copy_event(root, &copied, window, cx),
         ),
         move_one(true, kit::RowAction::Earlier, "Move up"),
         move_one(false, kit::RowAction::Later, "Move down"),
         kit::RowCommand::keyed(
             kit::RowAction::Delete,
             "Delete event",
-            move |root: &mut SplatRoot, window, cx| {
-                delete_event(root, &removed, Some(&shown), window, cx);
-            },
+            move |root: &mut SplatRoot, window, cx| delete_event(root, &removed, window, cx),
         )
         .blocked(open_run.then_some("This fight is open. Close it first.")),
     ]
 }
 
-/// The second line's words from byte `from`, muted, with each status part in its own colour.
-fn second_line(words: &RowWords, from: usize) -> StyledText {
-    let c = colors();
-    let detail = words.detail.replace(['\n', '\r'], " ");
-    let mut runs = Vec::new();
-    let mut at = from.min(detail.len());
-    let run = |len: usize, color: Hsla| TextRun {
-        len,
-        font: Type::Small.font(),
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
+/// The first session of an event, and the last one of a fight that went on in another.
+fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
+    let name = |id| Some(short_session(&session_words(root, id)?).to_owned());
+    let first = event.session.and_then(name);
+    let Some(last) = event.sessions().skip(1).flatten().last() else {
+        return first;
     };
-    for (range, tint) in &words.spans {
-        let (start, end) = (
-            range.start.max(at).min(detail.len()),
-            range.end.min(detail.len()),
-        );
-        if start >= end {
-            continue;
-        }
-        if start > at {
-            runs.push(run(start - at, c.muted));
-        }
-        let color = match tint {
-            RowTint::Warning => c.result.warning,
-            RowTint::Ruling(restores) => {
-                crate::gui::theme::color(long_rest_status(*restores).color)
-            }
-        };
-        runs.push(run(end - start, color));
-        at = end;
-    }
-    if detail.len() > at {
-        runs.push(run(detail.len() - at, c.muted));
-    }
-    StyledText::new(SharedString::from(
-        detail[from.min(detail.len())..].to_owned(),
+    Some(format!(
+        "Started in {} · Continued in {}",
+        first.as_deref().unwrap_or("No session"),
+        name(last).as_deref().unwrap_or("a missing session")
     ))
-    .with_runs(runs)
 }
 
-/// One row: the spine and its kind's icon, the title (and a day heading's flag), the second
-/// line; a press opens the event.
-#[allow(clippy::too_many_arguments)]
+/// The line of the notes to show: the one that the search found, else the first if there is
+/// room.
+fn preview(root: &SplatRoot, event: &Event, wide: bool) -> Option<String> {
+    let search = root.app.timeline_page.filters.search.trim();
+    let hit = matching_passage(event, &search.to_lowercase()).map(|(_, line)| line);
+    let first = || event.notes.lines().next().map(str::to_owned);
+    let line = hit.or_else(|| first().filter(|_| wide))?;
+    let marks = |c: char| matches!(c, '-' | '*' | '+' | '#') || c.is_whitespace();
+    let line = crate::sessions::plain_links(line.trim_start_matches(marks));
+    (!line.is_empty()).then_some(line)
+}
+
 fn row_element(
-    id: String,
-    kind: Kind,
-    start: Option<u64>,
-    words: RowWords,
-    (selected, unsaved): (bool, bool),
-    preview: Option<String>,
-    copied: bool,
-    (keys, at): (&kit::Keys<SplatRoot>, usize),
+    root: &SplatRoot,
+    at: usize,
+    (keys, row): (&kit::Keys<SplatRoot>, usize),
+    clock: bool,
+    width: Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let day = kind == Kind::Day;
-    let spine = |grow: bool| {
-        div()
-            .w(HAIRLINE_WIDTH)
-            .when(grow, |line| line.flex_1())
-            .when(!day, |line| line.bg(c.rule))
-    };
+    let (book, page) = (&root.app.timeline, &root.app.timeline_page);
+    let event = &book.events()[at];
+    let (id, day) = (event.id.as_str(), event.kind == Kind::Day);
+    let session = session_label(root, event);
+    let words = row_words(book, &page.plan_names.saved_runs, at, session);
+    let selected = page.selected.as_deref() == Some(id);
+    let start = book.shape().starts[at].filter(|_| !day && clock);
+    let time = start.map(time_of_day);
+    let spine = |line: gpui::Div| line.w(HAIRLINE_WIDTH).when(!day, |line| line.bg(c.rule));
+    let icon_color = if day { c.text } else { c.muted };
     let icon = kit::v_flex()
         .items_center()
-        .w(ICON_COLUMN)
+        .w(px(16.0))
         .h_full()
         .flex_none()
-        .child(spine(true))
-        .child(kit::icon(
-            kind_icon(kind),
-            Type::Name,
-            if day { c.text } else { c.muted },
-        ))
-        .child(spine(true));
+        .child(spine(div().flex_1()))
+        .child(kit::icon(kind_icon(event.kind), Type::Name, icon_color))
+        .child(spine(div().flex_1()));
     let title = if day {
         kit::label(words.title.clone(), 0)
     } else {
-        div().child(kit::text::one_line(
-            if selected { Type::Strong } else { Type::Body },
-            c.text,
-            words.title.clone(),
-        ))
+        let face = if selected { Type::Strong } else { Type::Body };
+        div().child(kit::text::one_line(face, c.text, words.title.clone()))
     };
     let mut first = kit::h_flex().gap(S).min_w_0().child(title.min_w_0());
-    if let Some(flag) = &words.flag {
-        first = first.child(
-            kit::flex_row()
-                .flex_none()
-                .gap(XS)
-                .child(kit::icon(icons::WARN, Type::Small, c.result.warning))
-                .child(kit::secondary_text(flag.clone())),
+    if super::copied(root, id) {
+        first = first.child(kit::secondary_text(super::copy_words(true, event.kind)).flex_none());
+    }
+    let mut second = kit::h_flex()
+        .gap(S)
+        .min_w_0()
+        .ty(Type::Small)
+        .whitespace_nowrap()
+        .overflow_hidden();
+    let mut name = vec![words.title];
+    if let Some(open) = words.open {
+        name.push(open.clone());
+        let key = ElementId::Name(format!("timeline-run-{id}").into());
+        let link = kit::status_link(key, kit::Status::new(icons::RUN, open, c.text));
+        second = second.child(link.on_click(kit::clicked(cx, |root| {
+            root.app.timeline_page.wants_back_to_run = true;
+        })));
+    }
+    let mut runs = Vec::new();
+    for (at, (part, color)) in words.detail.iter().enumerate() {
+        let last = at + 1 == words.detail.len();
+        runs.push(TextRun {
+            len: part.len() + if last { 0 } else { " · ".len() },
+            font: Type::Small.font(),
+            color: crate::gui::theme::color(*color),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    }
+    let detail: Vec<_> = words.detail.into_iter().map(|(part, _)| part).collect();
+    let detail = detail.join(" · ").replace(['\n', '\r'], " ");
+    if !detail.is_empty() {
+        name.push(detail.clone());
+        let text = StyledText::new(detail).with_runs(runs);
+        second = second.child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(text),
         );
     }
-    if copied {
-        first = first.child(kit::secondary_text(super::copy_done(kind)).flex_none());
-    }
-    let mut text = kit::v_flex().flex_1().min_w_0().child(first);
-    if !words.detail.is_empty() {
-        if words.open && !words.summary.is_empty() {
-            // The open fight's result is a link back to its run; the words around it stay.
-            let (before, _) = words.detail.split_once(&words.summary).unwrap_or(("", ""));
-            let from = before.len() + words.summary.len();
-            text = text.child(
-                kit::h_flex()
-                    .min_w_0()
-                    .ty(Type::Small)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .child(kit::secondary_text(before.to_owned()))
-                    .child(
-                        kit::status_link(
-                            ElementId::Name(format!("timeline-run-{id}").into()),
-                            kit::Status::new(icons::RUN, words.summary.clone(), c.text),
-                        )
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.timeline_page.wants_back_to_run = true;
-                        })),
-                    )
-                    .child(second_line(&words, from)),
-            );
-        } else {
-            text = text.child(
-                div()
-                    .ty(Type::Small)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(second_line(&words, 0)),
-            );
-        }
-    }
-    let clock = start.filter(|_| !day).map(time_of_day);
-    let name = match &clock {
-        Some(time) => format!("{} · {time}", words.name),
-        None => words.name,
-    };
-    let row = kit::Row::new(ElementId::Name(format!("timeline-row-{id}").into()), name)
-        .bind(keys, at, cx.weak_entity())
+    name.extend(time.clone());
+    let time = time.map(|time| {
+        kit::secondary_text(time)
+            .number_align()
+            .flex_none()
+            .w(S * 5.0)
+    });
+    let key = ElementId::Name(format!("timeline-row-{id}").into());
+    let element = kit::Row::new(key, name.join(" · "))
+        .bind(keys, row, cx.weak_entity())
         .height(ROW)
         .selected(selected)
-        .unsaved(unsaved)
+        .unsaved(book.event_unsaved(id))
         .child(icon)
-        .children(clock.map(|time| {
-            kit::secondary_text(time)
-                .number_align()
-                .flex_none()
-                .w(S * 5.0)
-        }))
-        .child(text)
-        .children(preview.filter(|line| !line.is_empty()).map(|line| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(kit::text::one_line(Type::Small, c.muted, line))
+        .children(time)
+        .child(kit::v_flex().flex_1().min_w_0().child(first).child(second))
+        .children(preview(root, event, width >= NOTES_FROM).map(|line| {
+            let line = kit::text::one_line(Type::Small, c.muted, line);
+            div().flex_1().min_w_0().child(line)
         }));
-    let row = div().h(ROW + ROW_GAP).pb(ROW_GAP).child(row);
-    // A length the clock cannot count says why on hover, and how to write one.
-    if words.warning {
-        row.id(ElementId::Name(format!("timeline-row-hover-{id}").into()))
-            .tooltip(kit::tooltip::tip(
-                format!(
-                    "{}. {}",
-                    crate::timeline::TIME_NOT_COUNTED,
-                    crate::timeline::TIME_REPAIR
-                )
-                .into(),
-            ))
-            .into_any_element()
-    } else {
-        row.into_any_element()
-    }
+    let hover = ElementId::Name(format!("timeline-row-hover-{id}").into());
+    let element = div().id(hover).h(ROW + ROW_GAP).pb(ROW_GAP).child(element);
+    element
+        .when(event.time_not_read(), |row| {
+            row.tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into()))
+        })
+        .into_any_element()
 }

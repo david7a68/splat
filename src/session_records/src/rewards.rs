@@ -11,11 +11,9 @@ pub struct Holder {
     pub key: String,
     pub name: String,
     pub lines: Vec<String>,
-    /// The encounter, or a creature at 0 HP.
     pub open: bool,
 }
 
-/// Where one line's results are kept.
 pub fn place(holder: &str, line: usize) -> String {
     format!("{holder}#{line}")
 }

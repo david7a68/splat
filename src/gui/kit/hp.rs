@@ -1,6 +1,3 @@
-//! HP at a glance (`design::hp_readout`, `hp_bar`, `hp_word`): `26/33` with the current HP in its
-//! state's colour and the maximum muted, a thin bar with temporary HP as a segment above it, and
-//! the state's word (Bloodied, 0 HP) so colour is never the only sign.
 use crate::design::{HpState, hp_state};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, h_flex};
@@ -8,12 +5,10 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, TypeExt, XS, colors};
 use gpui::{Div, Hsla, ParentElement, Pixels, SharedString, Styled, div, px, relative};
 
-/// Give weight to missing HP. A full bar and an unknown maximum need no emphasis.
 pub fn emphasize(state: HpState) -> bool {
     matches!(state, HpState::Damaged | HpState::Bloodied | HpState::Zero)
 }
 
-/// Use the same face for measuring and drawing HP in the party list, sheet and bar.
 pub fn current_type(hp: Option<i64>, max: Option<i64>) -> Type {
     if emphasize(hp_state(hp, max)) {
         Type::Strong
@@ -22,12 +17,10 @@ pub fn current_type(hp: Option<i64>, max: Option<i64>) -> Type {
     }
 }
 
-/// The colour of HP in a state (`design::hp_color`).
 pub fn hp_color(state: HpState) -> Hsla {
     colors().hp.for_state(state)
 }
 
-/// The current HP's colour in a readout (healthy HP is plain text).
 pub fn current_color(state: HpState) -> Hsla {
     let c = colors();
     match state {
@@ -39,16 +32,12 @@ pub fn current_color(state: HpState) -> Hsla {
     }
 }
 
-/// `26/33`: emphasize lost HP and mute the maximum. The maximum keeps a slot three digits wide,
-/// so the slash holds its place from row to row.
 pub fn readout(hp: Option<i64>, max: Option<i64>, max_role: Type) -> Div {
     let max_text = max.map_or_else(|| "?".to_owned(), |max| max.to_string());
     let slot = max_role.size_px() * 0.62 * (3.max(max_text.len()) as f32 + 1.0);
     readout_in_slot(hp, max, max_role, slot)
 }
 
-/// [`readout`] with the maximum's slot as the caller measured it, for a line fitted by measured
-/// widths (the party bar), where the estimate would leave room unused.
 pub fn readout_in_slot(hp: Option<i64>, max: Option<i64>, max_role: Type, slot: Pixels) -> Div {
     let c = colors();
     let state = hp_state(hp, max);
@@ -71,7 +60,6 @@ pub fn readout_in_slot(hp: Option<i64>, max: Option<i64>, max_role: Type, slot: 
         )
 }
 
-/// A thin HP bar `width` wide, with temporary HP as a segment above its start.
 pub fn bar(hp: Option<i64>, max: Option<i64>, temp: i64, width: Pixels) -> Div {
     let c = colors();
     let mut track = div()
@@ -111,7 +99,6 @@ pub fn bar(hp: Option<i64>, max: Option<i64>, temp: i64, width: Pixels) -> Div {
     track
 }
 
-/// The state's icon, word and colour, when it needs a word (`design::hp_word`).
 pub fn word(hp: Option<i64>, max: Option<i64>) -> Option<(&'static str, &'static str, Hsla)> {
     let c = colors();
     match hp_state(hp, max) {
@@ -122,7 +109,6 @@ pub fn word(hp: Option<i64>, max: Option<i64>) -> Option<(&'static str, &'static
     }
 }
 
-/// Temporary HP beside a readout: the shield and its number.
 pub fn temp(temp: i64, role: Type) -> Div {
     let c = colors();
     h_flex()

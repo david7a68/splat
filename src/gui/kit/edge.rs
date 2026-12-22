@@ -1,17 +1,3 @@
-//! A side column the DM can drag wider or narrower (`design::Column`): the rail, and the panel
-//! beside a page (Lookup, the session's notes). Until the DM drags it, a column has its natural
-//! width, which can follow the window. After that it has the DM's width, here and after a
-//! restart, and the page beside it takes what is left.
-//!
-//! The DM's widths, by column id (`navigation`, `lookup`, `library_sections`, …), live in one
-//! GPUI global (`ColumnWidths`), so a column deep in a page
-//! needs no path back to the root. The root restores them at the start and saves them with
-//! `ui_state` when they change. `kit::ListDetail` keeps its splitters' widths there too
-//! (`ListSize::new`).
-//!
-//! The splitter on the column's inner edge drags it; with the keyboard on it, Left and Right move
-//! the edge by `L` and Home gives back the natural width; so does a double-click on it
-//! (`EdgeColumn::reset`).
 use crate::gui::theme::{FOCUS_WIDTH, L, SPLITTER_WIDTH, colors};
 use gpui::{
     AnyElement, App, CursorStyle, ElementId, FocusHandle, Global, InteractiveElement, IntoElement,
@@ -21,48 +7,36 @@ use gpui::{
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
-/// What a drag leaves for the page beside a column, unless the column says more
-/// (`design::column::PAGE_KEEPS`).
 const PAGE_KEEPS: Pixels = px(320.0);
 
-/// The widths the DM dragged columns to, by column id.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct ColumnWidths(pub BTreeMap<String, f32>);
 
 impl Global for ColumnWidths {}
 
-/// Restore the widths this computer remembers (the root, once at the start).
 pub fn restore_column_widths(mut widths: BTreeMap<String, f32>, cx: &mut App) {
     // The session draft now fills the space between its neighbours.
     widths.remove("session_note_frame");
-    // The left-panel views other than Canvas share the list splitter. Keep a previous
-    // comparison width if the DM never resized the list.
     if let Some(width) = widths.remove("session_comparison") {
         widths.entry(SESSIONS.key().to_owned()).or_insert(width);
     }
-    // Lookup, Trackers and Notes take turns in one column. Keep its Lookup width,
-    // or the old Notes width when that was the only one the DM dragged.
     if let Some(width) = widths.remove("session_notes") {
         widths.entry(LOOKUP.key().to_owned()).or_insert(width);
     }
     cx.set_global(ColumnWidths(widths));
 }
 
-/// Every width the DM chose, for `ui_state`.
 pub fn column_widths(cx: &App) -> BTreeMap<String, f32> {
     cx.try_global::<ColumnWidths>()
         .map(|widths| widths.0.clone())
         .unwrap_or_default()
 }
 
-/// The width the DM dragged this column to, if they did (`design::column_width`).
 pub fn column_width(key: &str, cx: &App) -> Option<f32> {
     cx.try_global::<ColumnWidths>()
         .and_then(|widths| widths.0.get(key).copied())
 }
 
-/// Keep the DM's width of a column (`None` forgets it: the column goes back to its natural
-/// width).
 pub fn set_column_width(key: &str, width: Option<f32>, cx: &mut App) {
     let widths = &mut cx.default_global::<ColumnWidths>().0;
     match width {
@@ -75,8 +49,6 @@ pub fn set_column_width(key: &str, width: Option<f32>, cx: &mut App) {
     }
 }
 
-/// The stable key in ui_state and the words in the splitter's name travel
-/// together. Only a column registered here can persist a width.
 #[derive(Clone, Copy)]
 pub struct ColumnId {
     pub(super) key: &'static str,
@@ -110,31 +82,17 @@ pub const LOG: ColumnId = ColumnId::new("run_ended_log", "fight panel");
 pub const ADD: ColumnId = ColumnId::new("encounter_add", "creature search");
 pub const ENCOUNTERS: ColumnId = ColumnId::new("encounters_list_panel", "encounters");
 
-/// Which edge of the window or page the column stands at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
-    /// At the left; the splitter is on its right edge (the rail).
     Left,
-    /// At the right; the splitter is on its left edge (Lookup, the notes panel).
     Right,
 }
 
-/// The drag of one column's splitter.
 struct EdgeDrag {
-    key: &'static str,
-    // The neighbouring column can shrink as this one grows. Measure the entire
-    // drag from the same edge so that movement is not counted a second time.
+    key: ElementId,
     start: std::cell::OnceCell<gpui::Bounds<Pixels>>,
 }
 
-/// A side column with a splitter on its inner edge.
-///
-/// ```ignore
-/// let column = kit::EdgeColumn::new(kit::edge::LOOKUP, Side::Right, natural, PANEL_MIN_WIDTH..=PANEL_DRAG_MAX_WIDTH)
-///     .page_keeps(PANEL_LEAVES_PAGE);
-/// let width = column.width(room, cx);
-/// column.render(room, panel, window, cx)
-/// ```
 #[derive(Clone)]
 pub struct EdgeColumn {
     key: &'static str,
@@ -143,11 +101,10 @@ pub struct EdgeColumn {
     range: RangeInclusive<Pixels>,
     page_keeps: Pixels,
     name: SharedString,
+    local: Option<gpui::Entity<Option<f32>>>,
 }
 
 impl EdgeColumn {
-    /// The column `key` (the id that `ui_state` keeps), its natural width and the range a drag
-    /// keeps it in.
     pub fn new(
         column: ColumnId,
         side: Side,
@@ -161,16 +118,12 @@ impl EdgeColumn {
             range,
             page_keeps: PAGE_KEEPS,
             name: SharedString::new_static(column.words),
+            local: None,
         }
     }
 
-    /// For a page that needs more than the usual room beside this column.
-    pub fn page_keeps(mut self, width: Pixels) -> Self {
-        self.page_keeps = width;
-        self
-    }
+    properties! { page_keeps(Pixels), }
 
-    /// The narrowest and widest the column can be in `room` (`Column::bounds`).
     fn bounds(&self, room: Pixels) -> (Pixels, Pixels) {
         let min = (*self.range.start()).min(self.natural);
         let max = (*self.range.end())
@@ -179,10 +132,31 @@ impl EdgeColumn {
         (min, max)
     }
 
-    /// The width this column draws at in `room` (the room of its side of the window, the column
-    /// included): the DM's width when they dragged it, else its natural width, inside its range.
+    pub(super) fn panel(
+        name: String,
+        key: Option<ColumnId>,
+        side: Side,
+        natural: Pixels,
+        range: std::ops::Range<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let natural = natural.clamp(range.start, range.end);
+        let id = key.unwrap_or(ColumnId::new("temporary-panel", "side panel"));
+        let mut panel = Self::new(id, side, natural, range.start..=range.end);
+        if key.is_none() {
+            panel.local =
+                Some(window.use_keyed_state(ElementId::Name(name.into()), cx, |_, _| None));
+        }
+        panel
+    }
+
     pub fn width(&self, room: Pixels, cx: &App) -> Pixels {
-        self.fit(column_width(self.key, cx).map_or(self.natural, px), room)
+        let saved = match &self.local {
+            Some(width) => *width.read(cx),
+            None => column_width(self.key, cx),
+        };
+        self.fit(saved.map_or(self.natural, px), room)
     }
 
     fn fit(&self, wanted: Pixels, room: Pixels) -> Pixels {
@@ -193,19 +167,20 @@ impl EdgeColumn {
     fn resize(&self, wanted: Pixels, room: Pixels, window: &mut Window, cx: &mut App) {
         let width = self.fit(wanted, room);
         if width != self.width(room, cx) {
-            set_column_width(self.key, Some(width.into()), cx);
-            window.refresh();
+            let save = (width != self.natural.round()).then(|| width.into());
+            self.store(save, window, cx);
         }
     }
 
-    /// The natural width again: the DM's width is forgotten. Home on the splitter and a
-    /// double-click on it both come here.
-    fn reset(&self, window: &mut Window, cx: &mut App) {
-        set_column_width(self.key, None, cx);
+    fn store(&self, width: Option<f32>, window: &mut Window, cx: &mut App) {
+        if let Some(local) = &self.local {
+            local.update(cx, |saved, _| *saved = width);
+        } else {
+            set_column_width(self.key, width, cx);
+        }
         window.refresh();
     }
 
-    /// The column at its width in `room`, holding `content`, with its splitter on the inner edge.
     pub fn render(
         self,
         room: Pixels,
@@ -214,26 +189,26 @@ impl EdgeColumn {
         cx: &mut App,
     ) -> AnyElement {
         let width = self.width(room, cx);
-        let id = ElementId::Name(format!("column-{}", self.key).into());
-        let focus = window
-            .use_keyed_state(
-                ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter-focus".into()),
-                cx,
-                |_, cx| cx.focus_handle().tab_stop(true),
-            )
-            .read(cx)
-            .clone();
-        let handle = splitter(&self, id.clone(), &focus, room, window);
+        let id = self.local.as_ref().map_or_else(
+            || ElementId::Name(format!("column-{}", self.key).into()),
+            |width| ElementId::from(("panel", width.entity_id())),
+        );
+        let focus = super::focus::own_stop(&id, window, cx);
+        let handle = splitter(&self, id.clone(), &focus, room, window).into_any_element();
+        let (before, after) = match self.side {
+            Side::Left => (None, Some(handle)),
+            Side::Right => (Some(handle), None),
+        };
         let column = self.clone();
         div()
-            .id(id)
+            .id(id.clone())
             .relative()
             .flex_none()
             .h_full()
             .w(width)
             .on_drag_move::<EdgeDrag>(move |event, window, cx| {
                 let drag = event.drag(cx);
-                if drag.key != column.key {
+                if drag.key != id {
                     return;
                 }
                 let start = drag.start.get_or_init(|| event.bounds);
@@ -245,19 +220,17 @@ impl EdgeColumn {
                 column.resize(wanted, room, window, cx);
             })
             .child(super::layer::room_start(px(0.0)))
-            // The column is a pane for F6 (`kit::pane_step::column`).
+            .children(before)
             .child(super::pane_step::column(
                 format!("column-{}", self.key),
                 content,
             ))
-            .child(handle)
+            .children(after)
             .child(super::layer::room_end())
             .into_any_element()
     }
 }
 
-/// The splitter: a band `SPLITTER_WIDTH` wide over the column's inner edge. It shows the focus
-/// colour while the keyboard is on it.
 fn splitter(
     column: &EdgeColumn,
     id: ElementId,
@@ -267,15 +240,12 @@ fn splitter(
 ) -> impl IntoElement {
     let c = colors();
     let focused = focus.is_focused(window);
-    let key = column.key;
+    let key = id.clone();
     let keys = column.clone();
     let press = column.clone();
-    let band_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "splitter".into());
+    let outside = id.clone();
     let band = div()
-        .id(ElementId::NamedChild(
-            std::sync::Arc::new(id),
-            "splitter".into(),
-        ))
+        .id((id.clone(), "splitter"))
         .absolute()
         .top_0()
         .h_full()
@@ -291,21 +261,27 @@ fn splitter(
         .cursor(CursorStyle::ResizeLeftRight)
         .track_focus(focus)
         .child(super::pane_step::not_first(focus))
-        // A press on the band gives it the keyboard before an element drawn over its outer half
-        // takes the press (the shell's page area beside the rail's splitter holds a focus handle
-        // and is drawn after the rail). The drag still starts: it does not wait on this.
-        .capture_any_mouse_down({
-            let focus = focus.clone();
-            move |_, window, cx| {
-                window.focus(&focus, cx);
-                window.prevent_default();
+        .on_mouse_down_out(move |_, window, cx| {
+            let last = &mut super::layer::of(window, cx).splitter;
+            if last.as_ref() == Some(&outside) {
+                *last = None;
             }
         })
-        // A double-click on it gives back the natural width, as Home does.
-        .child(super::covering_canvas(double_press_layer(
-            band_id,
-            std::rc::Rc::new(move |window: &mut Window, cx: &mut App| press.reset(window, cx)),
-        )))
+        .capture_any_mouse_down({
+            let focus = focus.clone();
+            move |event, window, cx| {
+                window.focus(&focus, cx);
+                window.prevent_default();
+                let last = &mut super::layer::of(window, cx).splitter;
+                let now = (event.button == gpui::MouseButton::Left).then(|| id.clone());
+                let reset_width = event.click_count == 2 && now.is_some() && *last == now;
+                *last = now;
+                if reset_width {
+                    let reset = press.clone();
+                    window.defer(cx, move |window, cx| reset.store(None, window, cx));
+                }
+            }
+        })
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
@@ -326,7 +302,7 @@ fn splitter(
                 ("right", Side::Left) | ("left", Side::Right) => L,
                 ("left", Side::Left) | ("right", Side::Right) => -L,
                 ("home", _) => {
-                    keys.reset(window, cx);
+                    keys.store(None, window, cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -339,71 +315,14 @@ fn splitter(
             div()
                 .h_full()
                 .w(FOCUS_WIDTH)
+                .bg(c.hairline)
                 .when(focused, |line| {
                     super::target(
                         line.bg(c.focus),
                         format!("Resize {} column (focused)", column.name),
                     )
                 })
-                .hover(|line| line.bg(c.rule)),
+                .when(!focused, |line| line.hover(|line| line.bg(c.rule))),
         );
     super::target(band, format!("Resize {} column", column.name))
-}
-
-/// The splitter that took the last left press, by its id: a double-click counts only when both
-/// of its presses were on one splitter.
-#[derive(Default)]
-struct PressedSplitter(Option<ElementId>);
-
-impl Global for PressedSplitter {}
-
-/// One left or other press seen by splitter `id` (`over`: the press is on it). Whether it is the
-/// second press of a double-click whose first press was on this splitter too. A press anywhere
-/// else forgets this splitter, so a press beside it and a quick press on it are no double-click.
-fn second_press(id: &ElementId, over: bool, event: &gpui::MouseDownEvent, cx: &mut App) -> bool {
-    let last = &mut cx.default_global::<PressedSplitter>().0;
-    if !over {
-        if last.as_ref() == Some(id) {
-            *last = None;
-        }
-        return false;
-    }
-    if event.button != gpui::MouseButton::Left {
-        *last = None;
-        return false;
-    }
-    let double = event.click_count == 2 && last.as_ref() == Some(id);
-    *last = Some(id.clone());
-    double
-}
-
-/// A splitter's way back to its natural width (`EdgeColumn::reset`, `panes::reset_column`).
-pub(super) type Reset = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// Watch the window's presses for splitter `id` laid out at `hitbox`: the second press of a
-/// double-click on it calls `reset`, after the whole press (a drag's handle has its press
-/// first). Every splitter kind resets through this, so none counts a click on another place.
-pub(super) fn watch_double_press(
-    id: ElementId,
-    hitbox: gpui::Hitbox,
-    reset: Reset,
-    window: &mut Window,
-) {
-    window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
-        if phase != gpui::DispatchPhase::Capture {
-            return;
-        }
-        if second_press(&id, hitbox.is_hovered(window), event, cx) {
-            let reset = reset.clone();
-            window.defer(cx, move |window, cx| reset(window, cx));
-        }
-    });
-}
-
-/// An element over a splitter's band that watches presses for it (`watch_double_press`).
-fn double_press_layer(id: ElementId, reset: Reset) -> gpui::Canvas<gpui::Hitbox> {
-    gpui::canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-        move |_, hitbox, window, _| watch_double_press(id, hitbox, reset, window),
-    )
 }

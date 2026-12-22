@@ -751,10 +751,7 @@ impl CopyDialog {
                 .filter(|d| d.path.join(&saved.entry.path) == saved.path)
                 .ok_or("The destination package changed.")?;
             package.check()?;
-            notes
-                .act()
-                .file_state()
-                .verify(splat_campaign::file_batch::Action::ChooseCopy)?;
+            notes.act().verify()?;
             campaigns
                 .choose_in_campaign(active.id, package.id, Some(saved.entry.id))
                 .map(|choice| (active, choice))

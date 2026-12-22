@@ -1,4 +1,3 @@
-//! The campaign row owns the choice of folder, even when another campaign is active.
 use crate::{
     gui::{
         SplatRoot, icons,
@@ -15,39 +14,29 @@ use std::{
     time::SystemTime,
 };
 use uuid::Uuid;
-
 const DEFAULT_AGE: usize = 2;
+
 fn page_size(window: &gpui::Window) -> usize {
-    // Leave room for the title, age, action and folder headings, including long paths.
     let row = Type::Small.line_px() + XS;
     let available = window.viewport_size().height - row * 19.0;
     ((available / row) as usize).max(5)
 }
+type Totals = HashMap<Uuid, Counts>;
 
-/// One background scan per visit to the campaign list. Dropping the receiver
-/// on reload or a change of registration also discards any late answer.
 pub(super) struct Scan {
     campaigns: Vec<Campaign>,
-    counts: HashMap<Uuid, Counts>,
-    state: Progress,
-}
-
-enum Progress {
-    Reading(Receiver<HashMap<Uuid, Counts>>),
-    Ready,
-    Stale,
+    counts: Totals,
+    job: Option<Receiver<Totals>>,
 }
 
 pub(super) fn rescan(root: &mut SplatRoot) {
-    if let Some(scan) = &mut root.pages.settings.scan {
-        scan.state = Progress::Stale;
-    }
+    root.pages.settings.scan = None;
 }
 
 pub(super) fn poll(root: &mut SplatRoot, menu_open: bool) {
     let state = &mut root.pages.settings;
-    if let Some(cleanup) = &mut state.archives {
-        cleanup.poll();
+    if let Some(dialog) = &mut state.archives {
+        dialog.poll();
     }
     let campaigns = root.app.campaigns.all();
     if root.app.page != crate::Page::Settings
@@ -55,54 +44,37 @@ pub(super) fn poll(root: &mut SplatRoot, menu_open: bool) {
         || campaigns.is_empty()
     {
         if let Some(scan) = &mut state.scan {
-            scan.state = Progress::Stale;
+            scan.campaigns.clear();
         }
         return;
     }
-    let scan = state.scan.get_or_insert_with(|| Scan {
-        campaigns: Vec::new(),
-        counts: HashMap::new(),
-        state: Progress::Stale,
-    });
-    if scan.campaigns != campaigns {
-        let folders: HashMap<_, _> = campaigns.iter().map(|c| (c.id, &c.path)).collect();
-        for old in &scan.campaigns {
-            if folders.get(&old.id).copied() != Some(&old.path) {
-                scan.counts.remove(&old.id);
-            }
-        }
-        scan.campaigns = campaigns.to_vec();
-        scan.state = Progress::Stale;
-    }
-    if matches!(scan.state, Progress::Stale) {
+    if state.scan.as_ref().is_none_or(|s| s.campaigns != campaigns) {
         let list = campaigns.to_vec();
         let job = root.ctx.background(move || {
             let now = SystemTime::now();
             list.iter()
-                .filter_map(|campaign| {
-                    Counts::read(campaign, now)
-                        .ok()
-                        .map(|counts| (campaign.id, counts))
-                })
+                .filter_map(|c| Some((c.id, Counts::read(c, now).ok()?)))
                 .collect()
         });
-        scan.state = Progress::Reading(job);
+        state.scan = Some(Scan {
+            campaigns: campaigns.to_vec(),
+            counts: state.scan.take().map(|s| s.counts).unwrap_or_default(),
+            job: Some(job),
+        });
     }
-    // Don't remove a cleanup command while the menu has the keyboard.
-    if !menu_open && let Progress::Reading(job) = &scan.state {
+    if !menu_open
+        && let Some(scan) = &mut state.scan
+        && let Some(job) = &scan.job
+    {
         match job.try_recv() {
-            Ok(counts) => {
-                scan.counts = counts;
-                scan.state = Progress::Ready;
-            }
-            Err(TryRecvError::Disconnected) => scan.state = Progress::Ready,
-            Err(TryRecvError::Empty) => {}
+            Ok(answer) => scan.counts = answer,
+            Err(TryRecvError::Disconnected) => {}
+            Err(TryRecvError::Empty) => return,
         }
+        scan.job = None;
     }
 }
 
-/// Prefer the default threshold. When only more recent copies qualify, show
-/// the oldest available threshold and open the preview at that same age.
 pub(super) fn notice(root: &SplatRoot, id: Uuid) -> Option<(String, usize)> {
     let counts = root.pages.settings.scan.as_ref()?.counts.get(&id)?;
     let age = (0..=DEFAULT_AGE).rev().find(|&i| counts.matches[i] > 0)?;
@@ -119,13 +91,11 @@ pub(super) fn notice(root: &SplatRoot, id: Uuid) -> Option<(String, usize)> {
 
 pub(super) struct Cleanup {
     campaign: Campaign,
-    /// The largest age group from the scan when the dialog opened.
     capacity: usize,
     age: usize,
     page: usize,
     step: Step,
 }
-
 enum Step {
     Reading(Receiver<Result<Preview, String>>),
     Review(Preview),
@@ -134,33 +104,27 @@ enum Step {
 }
 
 pub(super) fn open(root: &mut SplatRoot, id: Uuid, age: Option<usize>) {
-    if root
-        .app
-        .campaigns
-        .list_lock(root.app.blocked_switch())
-        .is_some()
-    {
+    if super::campaign_list::list_lock(root).is_some() {
         return;
     }
-    if let Some(campaign) = root.app.campaigns.all().iter().find(|c| c.id == id) {
-        let age = age
-            .or_else(|| notice(root, id).map(|(_, age)| age))
-            .unwrap_or(DEFAULT_AGE);
-        let capacity = root
-            .pages
-            .settings
-            .scan
-            .as_ref()
-            .and_then(|scan| scan.counts.get(&id))
-            .map_or(usize::MAX, |counts| counts.matches[0]);
-        root.pages.settings.archives = Some(Cleanup {
-            campaign: campaign.clone(),
-            capacity,
-            age,
-            page: 0,
-            step: Step::read(campaign, age, &root.ctx),
-        });
-    }
+    let Some(c) = root.app.campaigns.all().iter().find(|c| c.id == id) else {
+        return;
+    };
+    let age = age.unwrap_or(DEFAULT_AGE);
+    let capacity = root
+        .pages
+        .settings
+        .scan
+        .as_ref()
+        .and_then(|s| s.counts.get(&id))
+        .map_or(usize::MAX, |n| n.matches[0]);
+    root.pages.settings.archives = Some(Cleanup {
+        campaign: c.clone(),
+        capacity,
+        age,
+        page: 0,
+        step: Step::read(c, age, &root.ctx),
+    });
 }
 
 impl Step {
@@ -173,29 +137,26 @@ impl Step {
 }
 
 impl Cleanup {
-    pub(super) fn poll(&mut self) {
+    fn poll(&mut self) {
         let next = match &self.step {
-            Step::Reading(job) => job.try_recv().map(|answer| answer.map(Step::Review)),
+            Step::Reading(job) => job.try_recv().map(|value| value.map(Step::Review)),
             Step::Deleting(job) => job.try_recv().map(|report| Ok(Step::Done(report))),
             _ => return,
         };
-        let error = match next {
-            Ok(Ok(step)) => {
-                self.step = step;
-                return;
-            }
+        self.step = match next {
+            Ok(Ok(step)) => step,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
-                "The archive clean-up stopped. Check the campaign folder.".into()
-            }
-            Ok(Err(error)) => error,
+            Ok(Err(error)) => failed(error),
+            _ => failed("The archive clean-up stopped. Check the campaign folder.".into()),
         };
-        self.step = Step::Done(Report {
-            trashed: 0,
-            deleted: 0,
-            faults: vec![error],
-        });
     }
+}
+
+fn failed(error: String) -> Step {
+    Step::Done(Report {
+        faults: vec![error],
+        ..Default::default()
+    })
 }
 
 fn close(root: &mut SplatRoot) {
@@ -224,11 +185,7 @@ fn delete(root: &mut SplatRoot) {
         .iter()
         .any(|c| c.id == campaign.id && c.path == campaign.path)
     {
-        cleanup.step = Step::Done(Report {
-            trashed: 0,
-            deleted: 0,
-            faults: vec!["The campaign changed. Preview the archives again.".into()],
-        });
+        cleanup.step = failed("The campaign changed. Preview the archives again.".into());
         return;
     }
     let campaign = campaign.clone();
@@ -263,122 +220,10 @@ pub(super) fn dialog(
     let name = root
         .app
         .campaigns
-        .labeled_campaigns()
-        .find(|(c, _)| c.id == cleanup.campaign.id)
-        .map_or_else(|| cleanup.campaign.name.clone(), |(_, label)| label);
-    let per_page = page_size(window);
+        .campaign_label(cleanup.campaign.id)
+        .unwrap_or_else(|| cleanup.campaign.name.clone());
+    let per = page_size(window);
     let frame = match &cleanup.step {
-        Step::Reading(_) | Step::Review(_) => {
-            let id = cleanup.campaign.id;
-            let ages = Segmented::new(
-                "archive-age-days",
-                AGES.map(|days| format!("{days} days")),
-                cleanup.age,
-            )
-            .on_select(cx.listener(move |root, age: &usize, _, cx| {
-                show_age(root, id, *age);
-                cx.notify();
-            }));
-            // Keep the dialog and selector mounted across background reads.
-            let capacity = cleanup.capacity.clamp(5, per_page);
-            // Leave room for folder headings, age controls, summary and warning.
-            let body = (Type::Small.line_px() + XS) * (capacity + 10) as f32;
-            let frame = Dialog::new("archive-preview", format!("Clean up archives in {name}"))
-                .stable_review(body)
-                .child(kit::secondary_text(
-                    cleanup.campaign.path.display().to_string(),
-                ))
-                .child(kit::secondary_text(
-                    "Archives are spare copies. They may contain edits missing from your notes.",
-                ))
-                .child(
-                    kit::h_flex()
-                        .gap(S)
-                        .child(kit::secondary_text("Older than"))
-                        .child(ages),
-                )
-                .action(
-                    super::Keep::Archives
-                        .button("archives-cancel")
-                        .on_click(kit::clicked(cx, close)),
-                );
-            let Step::Review(preview) = &cleanup.step else {
-                return Some(
-                    rows(
-                        frame,
-                        "Checking archives…".into(),
-                        0,
-                        per_page,
-                        None,
-                        &[],
-                        cx,
-                    )
-                    .on_escape(kit::on_act(cx, close))
-                    .present(window, cx),
-                );
-            };
-            let total = preview.count();
-            let summary = format!("{} older than {} days.", count(total), AGES[cleanup.age]);
-            let mut frame = rows(
-                frame,
-                summary,
-                cleanup.page,
-                per_page,
-                Some(preview),
-                &preview.faults,
-                cx,
-            );
-            if total > 0 {
-                let all = if total == 1 {
-                    "this archive".into()
-                } else {
-                    format!("all {}", count(total))
-                };
-                let (warning, label) = if preview.permanent == 0 {
-                    (
-                        format!("This moves {all} to the Trash. Splat can’t undo this."),
-                        "Move to Trash",
-                    )
-                } else if preview.permanent == total {
-                    (
-                        format!("This disk has no Trash. Splat will delete {all} for good."),
-                        "Delete for good",
-                    )
-                } else {
-                    (
-                        format!(
-                            "Splat will delete {} for good and move {} to the Trash. Splat can’t undo this.",
-                            count(preview.permanent),
-                            count(total - preview.permanent)
-                        ),
-                        "Delete archives",
-                    )
-                };
-                frame = frame
-                    .child(kit::gap(XS))
-                    .child(Message::new(Tone::Warning, warning))
-                    .action(
-                        Button::destructive("archives-delete", label)
-                            .on_click(kit::clicked(cx, delete)),
-                    );
-            } else if let Some((suggestion, age)) = notice(root, id)
-                && age < cleanup.age
-            {
-                frame = frame.child(
-                    kit::wrapping_row()
-                        .gap(S)
-                        .child(kit::secondary_text(format!("{suggestion}.")))
-                        .child(
-                            Button::quiet(
-                                "archives-show-younger",
-                                format!("Show {} days", AGES[age]),
-                            )
-                            .on_click(kit::clicked(cx, move |root| show_age(root, id, age))),
-                        ),
-                );
-            }
-            frame
-        }
         Step::Deleting(_) => {
             return Some(
                 Dialog::new("archives-deleting", format!("Deleting archives in {name}…"))
@@ -386,12 +231,12 @@ pub(super) fn dialog(
             );
         }
         Step::Done(report) => {
-            let frame = Dialog::new("archive-result", format!("Archives in {name}")).action(
-                Button::secondary("archives-cancel", "Close").on_click(kit::clicked(cx, close)),
-            );
+            let close =
+                Button::secondary("archives-cancel", "Close").on_click(kit::clicked(cx, close));
+            let frame = Dialog::new("archive-result", format!("Archives in {name}")).action(close);
             let permanent = report.deleted - report.trashed;
             let summary = match (report.trashed, permanent) {
-                (0, 0) => "No archives removed.".to_owned(),
+                (0, 0) => "No archives removed.".to_string(),
                 (0, n) => format!("Deleted {} for good.", count(n)),
                 (n, 0) => format!("Moved {} to the Trash.", count(n)),
                 (n, m) => format!(
@@ -403,22 +248,98 @@ pub(super) fn dialog(
             if report.faults.is_empty() {
                 frame.child(Message::new(Tone::Success, summary))
             } else {
-                rows(
+                rows(frame, summary, cleanup.page, per, None, &report.faults, cx)
+            }
+        }
+        _ => {
+            let id = cleanup.campaign.id;
+            let ages = Segmented::new(
+                "archive-age-days",
+                AGES.map(|d| format!("{d} days")),
+                cleanup.age,
+            )
+            .on_select(kit::on_edit(cx, move |r, &age| show_age(r, id, age)));
+            let body = (Type::Small.line_px() + XS) * (cleanup.capacity.clamp(5, per) + 10) as f32;
+            let selector = kit::h_flex()
+                .gap(S)
+                .child(kit::secondary_text("Older than"))
+                .child(ages);
+            let keep = Button::secondary("archives-cancel", "Keep the archives")
+                .on_click(kit::clicked(cx, close));
+            let frame = Dialog::new("archive-preview", format!("Clean up archives in {name}"))
+                .stable_review(body)
+                .child(kit::secondary_text(
+                    cleanup.campaign.path.display().to_string(),
+                ))
+                .child(kit::secondary_text(
+                    "Archives are spare copies. They may contain edits missing from your notes.",
+                ))
+                .child(selector)
+                .action(keep);
+            if let Step::Review(preview) = &cleanup.step {
+                let total = preview.count();
+                let summary = format!("{} older than {} days.", count(total), AGES[cleanup.age]);
+                let mut frame = rows(
                     frame,
                     summary,
                     cleanup.page,
-                    per_page,
-                    None,
-                    &report.faults,
+                    per,
+                    Some(preview),
+                    &preview.faults,
                     cx,
-                )
+                );
+                if total > 0 {
+                    let all = if total == 1 {
+                        "this archive".into()
+                    } else {
+                        format!("all {}", count(total))
+                    };
+                    let (warning, label) = match preview.permanent {
+                        0 => (
+                            format!("This moves {all} to the Trash. Splat can’t undo this."),
+                            "Move to Trash",
+                        ),
+                        n if n == total => (
+                            format!("This disk has no Trash. Splat will delete {all} for good."),
+                            "Delete for good",
+                        ),
+                        n => (
+                            format!(
+                                "Splat will delete {} for good and move {} to the Trash. Splat can’t undo this.",
+                                count(n),
+                                count(total - n)
+                            ),
+                            "Delete archives",
+                        ),
+                    };
+                    let confirm = Button::destructive("archives-delete", label)
+                        .on_click(kit::clicked(cx, delete));
+                    frame = frame
+                        .child(kit::gap(XS))
+                        .child(Message::new(Tone::Warning, warning))
+                        .action(confirm);
+                } else if let Some((suggestion, age)) = notice(root, id)
+                    && age < cleanup.age
+                {
+                    let show =
+                        Button::quiet("archives-show-younger", format!("Show {} days", AGES[age]))
+                            .on_click(kit::clicked(cx, move |r| show_age(r, id, age)));
+                    frame = frame.child(
+                        kit::wrapping_row()
+                            .gap(S)
+                            .child(kit::secondary_text(suggestion))
+                            .child(show),
+                    );
+                }
+                frame
+            } else {
+                frame.child(kit::secondary_text("Checking archives…"))
             }
         }
     };
     Some(frame.on_escape(kit::on_act(cx, close)).present(window, cx))
 }
 
-/// Bound the work of each frame, and make every file and fault reachable by keyboard.
 fn rows(
     mut frame: Dialog,
     summary: String,
@@ -456,8 +377,6 @@ fn rows(
     frame = frame.child(heading);
     let mut list = kit::v_flex().flex_none().gap(XS);
     if total > 0 && (preview.is_some() || total > per_page) {
-        // Reserve one line per file and one for the folder, even on a short last page.
-        // Wrapped names and additional folders can still take the space they need.
         list = list.min_h((Type::Small.line_px() + XS) * (per_page.min(total.max(5)) + 1) as f32);
     }
     let mut previous = None;

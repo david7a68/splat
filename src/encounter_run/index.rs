@@ -259,7 +259,7 @@ impl Files {
                             .fight
                             .storage()
                             .and_then(|store| store.baseline())
-                            .map(|bytes| crate::file_batch::BytesPrint::of(bytes)),
+                            .map(|bytes| crate::file_batch::Print::of(bytes)),
                     },
                 );
                 self.labels.insert(path.clone());

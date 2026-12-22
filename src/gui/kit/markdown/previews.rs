@@ -1,5 +1,4 @@
-//! Read-only content in an editable note. Each preview replaces whole blocks at
-//! their original source bytes. Its text never enters the draft or its history.
+//! Read-only content that a page shows in place of whole blocks of an editable note.
 use crate::design::memo::Revised;
 use crate::lookup::NoteFile;
 use gpui::{App, SharedString, Window};
@@ -8,7 +7,6 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A host supplies previews in source order, with no overlap.
 pub(crate) struct Preview {
     pub range: Range<usize>,
     pub content: PreviewContent,
@@ -26,12 +24,12 @@ pub(crate) enum PreviewContent {
     },
 }
 
-/// The page keeps the same list until the words or their context change.
 #[derive(Clone)]
 pub(crate) struct Previews {
     revision: BodyRevision,
     items: Revised<Arc<[Preview]>>,
     input: Option<usize>,
+    /// The words before it are in the page's own header.
     pub(crate) body_start: usize,
 }
 
@@ -40,8 +38,6 @@ impl PartialEq for Previews {
         self.revision == other.revision
             && self.body_start == other.body_start
             && self.items.revision() == other.items.revision()
-            // A quiet frame compares two offsets. Moving to another block
-            // changes the parse only when it opens or closes a prompt.
             && (self.input == other.input || self.open_section() == other.open_section())
     }
 }
@@ -56,21 +52,16 @@ impl Previews {
         }
     }
 
-    /// The host already shows a matching template header. Keep its source
-    /// bytes addressable while both editor modes start at the body.
     pub(crate) fn after_header(mut self, start: usize) -> Self {
         self.body_start = start;
         self
     }
 
     pub(super) fn with_input(mut self, start: Option<usize>, len: usize) -> Self {
-        // The last blank line after Enter can start at the very end of the note.
         self.input = start.map(|at| at.min(len.saturating_sub(1)));
         self
     }
 
-    /// Keep the heading above the input while the DM starts a new paragraph.
-    /// Any later headings in a selection are already in the input itself.
     fn open_section(&self) -> Option<usize> {
         let at = self.input?;
         let next = self.items.partition_point(|item| item.range.end <= at);
@@ -81,9 +72,8 @@ impl Previews {
 
     pub(super) fn items(&self) -> impl Iterator<Item = &Preview> {
         let open = self.open_section();
-        self.items
-            .iter()
-            .filter(move |item| Some(item.range.start) != open)
+        let items = self.items.iter();
+        items.filter(move |item| Some(item.range.start) != open)
     }
 }
 
@@ -99,13 +89,10 @@ pub(crate) struct Visual {
 }
 
 impl Visual {
-    /// Marked text keeps the editor's revision. An outside change during
-    /// composition or an edit waiting for the draft can leave the page at
-    /// another revision, with previews for different words.
+    /// The page can have previews for older words.
     pub(crate) fn at(mut self, revision: Option<BodyRevision>) -> Self {
-        self.previews = self
-            .previews
-            .filter(|items| Some(items.revision) == revision);
+        let fresh = |items: &Previews| Some(items.revision) == revision;
+        self.previews = self.previews.filter(fresh);
         self
     }
 }

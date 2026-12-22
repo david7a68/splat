@@ -590,7 +590,7 @@ impl Output {
     /// `text` at the file's path (`None`: no file there), as `base` allows.
     fn put(&mut self, text: Option<&str>) {
         use splat_campaign::file_batch::{
-            OwnFile, Refusal, Written, discard_seen, remove_read, replace_seen, write,
+            Refusal, Seen, discard, remove_read, replace_seen, write,
         };
         let after = text.map(str::as_bytes);
         let written = match &self.base {
@@ -606,20 +606,20 @@ impl Output {
             Base::Wrote(bytes) => match after {
                 Some(after) => write(&self.path, Some(bytes), after),
                 // A result Splat wrote and makes again: no person typed in it.
-                None => remove_read(&self.path, bytes).forget_own(OwnFile::Generated),
+                None => remove_read(&self.path, bytes).map(drop),
             },
             Base::Agreed(print, bin) => match after {
                 Some(bytes) => replace_seen(&self.path, print, bytes),
                 // The DM's file (a review edited by hand) goes to the Trash, or for good as
                 // the dialog said.
-                None => discard_seen(&self.path, print, bin),
+                None => discard(&self.path, Seen::Print(print), bin).map(drop),
             },
         };
         self.base = match written {
-            Written::Done(()) => after.map_or(Base::Absent, |bytes| Base::Wrote(bytes.to_vec())),
-            Written::Refused(Refusal::Changed) => Base::Kept(Kept::Changed),
-            Written::Refused(Refusal::Exists) => Base::Kept(Kept::There),
-            outcome => Base::Kept(Kept::Fault(outcome.words(&self.path).unwrap_or_default())),
+            Ok(()) => after.map_or(Base::Absent, |bytes| Base::Wrote(bytes.to_vec())),
+            Err(Refusal::Changed) => Base::Kept(Kept::Changed),
+            Err(Refusal::Exists) => Base::Kept(Kept::There),
+            Err(why) => Base::Kept(Kept::Fault(why.words(&self.path))),
         };
         self.held_back = matches!(self.base, Base::Kept(_));
     }
@@ -634,10 +634,14 @@ impl Output {
         }
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         Some(match why {
-            Kept::There => splat_campaign::file_batch::Refusal::Exists
-                .explain(&self.path, splat_campaign::file_batch::Action::KeepEdit),
-            Kept::Changed => splat_campaign::file_batch::Refusal::Changed
-                .explain(&self.path, splat_campaign::file_batch::Action::KeepEdit),
+            Kept::There => format!(
+                "{} Process again to replace it.",
+                splat_campaign::file_batch::Refusal::Exists.words(&self.path)
+            ),
+            Kept::Changed => format!(
+                "{} Process again to replace it.",
+                splat_campaign::file_batch::Refusal::Changed.words(&self.path)
+            ),
             Kept::Fault(words) => format!("{words} Splat left {name} as it is."),
         })
     }
@@ -667,8 +671,7 @@ impl Outputs {
         if replace.is_none() && !matches!(summary.base, Base::Absent) {
             return Err(match &summary.base {
                 Base::Kept(Kept::Fault(words)) => words.clone(),
-                _ => splat_campaign::file_batch::Refusal::Exists
-                    .explain(&summary.path, splat_campaign::file_batch::Action::KeepEdit),
+                _ => splat_campaign::file_batch::Refusal::Exists.words(&summary.path),
             });
         }
         Ok(Self {
@@ -759,12 +762,11 @@ impl Transcript {
             self.body
         );
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Action, Written, write};
+        use splat_campaign::file_batch::write;
         match write(path, baseline, text.as_bytes()) {
             // The next part must still find these bytes before writing.
-            Written::Done(()) => Ok(text.into_bytes()),
-            Written::Refused(reason) => Err(reason.explain(path, Action::Process)),
-            outcome => Err(outcome.words(path).unwrap_or_default()),
+            Ok(()) => Ok(text.into_bytes()),
+            Err(reason) => Err(reason.words(path)),
         }
     }
 
@@ -1997,7 +1999,7 @@ mod tests {
         });
         assert_eq!(
             result,
-            Err("night.summary.md changed on disk, so Splat kept your edit. Process again to replace it.".to_owned())
+            Err("night.summary.md changed on disk. No outside edit was replaced. Process again to replace it.".to_owned())
         );
         assert_eq!(read(summary_path(&again.recording)), corrected);
         assert!(read(review_path(&again.recording)).contains("- Restored two."));
@@ -2020,9 +2022,7 @@ mod tests {
         );
         let held = held.unwrap_err();
         assert!(
-            held.contains(
-                "night.summary.md is there already, so Splat kept it. Process again to replace it."
-            ),
+            held.contains("night.summary.md already exists. No file was replaced."),
             "{held}"
         );
         assert!(read(cleaned_path(&resumed.recording)).contains("Cleaned again."));
@@ -2060,7 +2060,7 @@ mod tests {
         );
         assert!(
             held.contains(
-                "night.summary.md changed on disk, so Splat kept your edit. Process again to replace it."
+                "night.summary.md changed on disk. No outside edit was replaced. Process again to replace it."
             ) && held.contains("Splat left night.review.md as it is."),
             "{held}"
         );
@@ -2339,7 +2339,9 @@ mod tests {
         for prompt in [default_clean_prompt(), default_review_prompt()] {
             assert!(prompt.contains("<!-- splat:event kind="));
             for kind in crate::timeline::Kind::ALL {
-                assert!(prompt.contains(&format!("- {}:", kind.wire())), "{kind:?}");
+                let word = serde_json::to_value(kind).unwrap();
+                let word = format!("- {}:", word.as_str().unwrap());
+                assert!(prompt.contains(&word), "{kind:?}");
             }
         }
         // A marker the prompt shows must be one the app reads.

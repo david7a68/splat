@@ -936,6 +936,21 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_at_the_end_of_a_list_holds_for_each_type_in_it() {
+        let entry = entry(
+            "| Resistances | Cold; Bludgeoning, Piercing, and Slashing from nonmagical attacks |",
+        );
+        let limits: Vec<_> = defences(&entry)
+            .into_iter()
+            .map(|defence| (defence.kind, defence.limit))
+            .collect();
+        let limit = || Some("from nonmagical attacks".to_owned());
+        assert_eq!(limits[0], ("Cold", None));
+        assert_eq!(limits[1], ("Bludgeoning", limit()));
+        assert_eq!(limits[3], ("Slashing", limit()));
+    }
+
+    #[test]
     fn a_filter_needs_one_chosen_value_of_each_fact() {
         let facets = aboleth();
         let mut filter = Filter::default();

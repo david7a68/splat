@@ -309,7 +309,7 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     let edited = format!("my own text\n{published}");
     assert!(matches!(
         splat_campaign::file_batch::write(&path, Some(published.as_bytes()), edited.as_bytes()),
-        splat_campaign::file_batch::Written::Done(())
+        Ok(())
     ));
     reader.save(record.clone(), SheetRead::Refresh);
     reader.wait_for_load();
