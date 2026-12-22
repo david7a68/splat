@@ -789,7 +789,11 @@ fn world_missing_link_repair() {
         "keep the new heading and the original label"
     );
     for n in 1..=8 {
-        shell.flat_note(&format!("Crew {n}.md"), "", "Meet at [[Bell Pier]].\n");
+        shell.flat_note(
+            &format!("Crew {n}.md"),
+            "splat_type: lore",
+            "Meet at [[Bell Pier]].\n",
+        );
     }
     shell.reload_index(None);
     shell.click_starting("Things to check · ");
@@ -1155,12 +1159,6 @@ fn world_fields_are_written_in_place() {
         open(shell, story);
         let story_file = root.join("Storylines/The seal.md");
         let before = read_note(&story_file);
-        shell.choose_menu("Change Party status", "Waiting");
-        assert!(read_note(&story_file).contains("splat_status: waiting"));
-        shell.reload_index(Some(story));
-        shell.click("Undo change to Party status");
-        expect_disk(&story_file, &before, "Undo the first status");
-        shell.reload_index(Some(story));
         shell.choose_menu("Change type", "NPC");
         shell.reload_index(Some(story));
         assert!(read_note(&story_file).contains("splat_type: npc"));

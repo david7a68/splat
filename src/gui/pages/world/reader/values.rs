@@ -115,33 +115,25 @@ pub(super) fn values(
             InlineField::Status => stories::is_story(item),
             field => *field == InlineField::Visibility,
         });
-        let press = |button: kit::Button, cx: &mut Context<SplatRoot>| match menu {
-            Some(field) if blocked.is_none() => {
-                usual_words(host, item, field, button, cx).into_any_element()
-            }
-            _ => {
-                let button = button.blocked(blocked.clone());
-                button.on_click(change(cx)).into_any_element()
-            }
-        };
-        let here = match key {
-            "status" | "when" | "until" | "creature" => true,
-            "home" | "part_of" => kind == WorldType::NPC,
-            "in" => kind != WorldType::STORYLINE,
-            _ => false,
-        };
         // A value from Add field has its row while its menu is open.
         let opened = |field| kit::menu::is_open(&usual_id(host, field), window, cx);
-        let opened = !here && menu.is_some_and(opened);
+        let opened = menu.is_some_and(opened);
         if writable && unset && !opened && !(creating && picking == Some(key)) {
             picker_last |= picking == Some(key);
+            let here = match key {
+                "status" | "when" | "until" | "creature" => true,
+                "home" | "part_of" => kind == WorldType::NPC,
+                "in" => kind != WorldType::STORYLINE,
+                _ => false,
+            };
             if here {
                 let action = if key == "part_of" { "Group" } else { label };
                 let button = kit::Button::quiet(change_id(host, key), action)
                     .name(format!("Change {label}"))
+                    .blocked(blocked)
                     .icon(icons::ADD)
                     .density(theme::Density::Read);
-                quick.push(press(button, cx));
+                quick.push(button.on_click(change(cx)).into_any_element());
             } else {
                 let item = kit::MenuItem::new(label).blocked(blocked);
                 fields.push(match menu {
@@ -155,7 +147,13 @@ pub(super) fn values(
         }
         let button =
             kit::Button::quiet(change_id(host, key), "Change").name(format!("Change {label}"));
-        let button = writable.then(|| press(button, cx));
+        let button = writable.then(|| match menu.filter(|_| blocked.is_none()) {
+            Some(field) => usual_words(host, item, field, button, cx).into_any_element(),
+            None => button
+                .blocked(blocked)
+                .on_click(change(cx))
+                .into_any_element(),
+        });
         column = column.child(value_row(label, value, width, button));
         if key == "in" && several {
             column = column.child(place_chooser(host, id, index, width, cx));
