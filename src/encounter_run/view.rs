@@ -181,11 +181,24 @@ impl Run {
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
             && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
+            && !self.typed_for_one()
             && self.is_target(row)
     }
 
+    /// What the DM types for the one target of a save is what it loses.
+    fn typed_for_one(&self) -> bool {
+        self.dock.typed && self.save_caster().is_some() && self.page.also.is_empty()
+    }
+
+    pub(super) fn share(&self, row: usize) -> Share {
+        let share = self.dock.shares.get(&row).copied();
+        share
+            .filter(|_| !self.typed_for_one())
+            .unwrap_or(Share::Full)
+    }
+
     pub fn takes_half(&self, row: usize) -> bool {
-        self.dock.shares.get(&row) == Some(&Share::Half)
+        self.share(row) == Share::Half
     }
 
     pub fn enter(&mut self) {
@@ -332,11 +345,11 @@ impl Run {
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        match self.dock.shares.get(&row) {
-            Some(Share::Half) => amount / 2,
-            Some(Share::Zero) => 0,
-            Some(Share::Defended(amount)) => *amount,
-            Some(Share::Full) | None => amount,
+        match self.share(row) {
+            Share::Half => amount / 2,
+            Share::Zero => 0,
+            Share::Defended(amount) => amount,
+            Share::Full => amount,
         }
     }
 

@@ -118,7 +118,7 @@ pub(super) struct Dock {
     pub shares: BTreeMap<usize, Share>,
     pub badges: BTreeMap<usize, Badge>,
     pub amount: String,
-    typed: bool,
+    pub typed: bool,
     pub refused: Option<(String, String)>,
     /// The row's key and the damage that a doubtful attack deals if it hits.
     pub offer: Option<(String, i64)>,
@@ -1467,9 +1467,9 @@ impl Run {
                     Some(false) => "Failed · ",
                     None => "",
                 };
-                let why = match self.dock.shares.get(&row) {
-                    Some(Share::Defended(_)) => " (defence)",
-                    Some(Share::Half) => " (half)",
+                let why = match self.share(row) {
+                    Share::Defended(_) => " (defence)",
+                    Share::Half => " (half)",
                     _ => "",
                 };
                 (row, format!("{made}{share} damage{why}"))
@@ -2055,6 +2055,15 @@ mod tests {
                 "Saved · 7 damage (half)".into()
             )
         );
+        // What the DM types for the only target is what it loses.
+        run.target(1, None);
+        assert_eq!(run.badge_of(2), "Saved · 15 damage");
+        assert!(!run.takes_half(2) && !run.can_toggle_half(2));
+        run.enter();
+        assert_eq!(run.logged("15 damage to Guard 3"), 1);
+        run.undo();
+        run.row_choice(1, RowChoice::Save(false));
+        assert_eq!(run.badge_of(2), "Saved · 7 damage (half)");
         // A refused step and a note apply no amount.
         assert!(run.apply(Command::Damage(99, 1)).is_err());
         run.play(Command::Note(ACTOR, "Out of breath.".into()));
