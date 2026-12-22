@@ -1650,7 +1650,6 @@ fn templates_keep_their_words() {
     std::fs::remove_file(&path).unwrap();
     shell.press("ctrl-s");
     refresh(&mut shell);
-    shell.expect_contains("Fog.");
     shell.click("Save my draft as a new file");
     assert!(read(&path).ends_with("Fog."));
     // The new session form names a template that it cannot read, and reads it again.

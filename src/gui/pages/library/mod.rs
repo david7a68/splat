@@ -148,10 +148,7 @@ fn add_to_draft(root: &mut SplatRoot, key: Uuid, id: Uuid, name: &str, place: &s
         .added
         .done("", words, format!("Undo add {name}"), move |root| {
             let page = &mut root.app.encounters;
-            crate::design::acts::undo(page, |page| &mut page.row_acts, row);
-            let refused = page.row_acts.newest_first().find(|act| act.id == row);
-            let refused = refused.and_then(|act| act.refused.clone());
-            refused.map_or(Ok(()), Err)
+            crate::design::acts::undo(page, |page| &mut page.row_acts, row).map_or(Ok(()), Err)
         });
     state.added.offer("Open draft", |root: &mut SplatRoot| {
         root.app.page = Page::Encounters;

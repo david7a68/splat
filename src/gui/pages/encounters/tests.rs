@@ -624,6 +624,10 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert_eq!(left.len() + 2, saved.len(), "{left:?}");
     shell.click("1 older result");
     shell.capture("encounter-build__14b-two-encounters-removed__1200x800");
+    // × puts the newest result with the older ones, where its Undo stays.
+    shell.click("Dismiss this message");
+    shell.expect_target("2 older results", "× keeps the Undo");
+    shell.expect_no_target("Dismiss this message", "an older result keeps its Undo");
     shell.click("Undo delete encounter Ashfall Crossing");
     let back = shell.read_app(|app| app.encounters.saved_names());
     assert!(back.contains(&"Ashfall Crossing".into()) && back.len() + 1 == saved.len());

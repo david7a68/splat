@@ -525,12 +525,14 @@ impl ByHand {
 
     pub fn sync(&mut self, campaign: Option<(Uuid, PathBuf)>) {
         if campaign != self.root {
+            self.acts.campaign(campaign.as_ref().map(|(id, _)| *id));
             self.root = campaign;
             self.selected = None;
             self.form = None;
-            self.acts.clear();
             self.reload();
         }
+        let open = self.form.as_ref().map(Draft::key);
+        self.acts.open(open.unwrap_or_default());
     }
 
     pub fn reload(&mut self) {

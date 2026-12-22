@@ -246,8 +246,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         let message = kit::Message::new(kit::Tone::Info, words).action(open);
         footer.push(message.into_any_element());
     }
-    let own = Sessions::act_here;
-    footer.extend(super::acts(root, "session-plan-acts", &scope, own, cx));
+    footer.extend(super::acts(root, "session-plan-acts", &scope, cx));
     if root.app.sessions.group_session == session {
         footer.extend(kit::acts(
             "plan-group-discard",
@@ -259,18 +258,10 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> 
         ));
     }
     footer.extend(timeline::file_messages(root, cx));
-    let mine: Vec<_> = root
-        .app
-        .timeline
-        .acts_in(session)
-        .map(|act| act.id)
-        .collect();
-    let shown = |act: &crate::design::acts::Act<_>| mine.contains(&act.id);
     footer.extend(timeline::acts(
-        root,
         "plan-timeline-acts",
         &scope,
-        shown,
+        root.app.timeline.acts_in(session),
         cx,
     ));
     footer

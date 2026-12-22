@@ -1,5 +1,6 @@
 //! What an act left behind: its words and its Undo, one per object, kept in memory.
 use super::ResultOrder;
+use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -13,28 +14,69 @@ pub struct Act<W: ?Sized> {
     /// Later acts have larger ids, across all stores: Ctrl+Z takes the largest.
     pub id: ResultOrder,
     pub object: String,
-    /// The note whose page shows it, for a page with one note open.
-    pub owner: Option<Uuid>,
+    /// The page that shows it, by its object. A new refusal has none until `Acts::open`.
+    owner: Option<String>,
     pub words: String,
     /// The Undo's whole label, `Undo delete Ash Wolf`.
     pub undo: Option<String>,
     /// Why the last press of Undo did nothing.
     pub refused: Option<String>,
+    /// The DM closed it. Its Undo stays under the older results.
+    pub dismissed: bool,
     /// More buttons beside Undo, by label.
     pub offers: Vec<(String, OfferFn<W>)>,
     run: Option<UndoFn<W>>,
 }
 
 /// The results of acts on the objects of `W`. A new act on an object replaces its result.
-pub struct Acts<W: ?Sized>(Vec<Act<W>>);
+pub struct Acts<W: ?Sized> {
+    here: Vec<Act<W>>,
+    campaign: Option<Uuid>,
+    /// The results of the campaigns that were open before.
+    others: HashMap<Option<Uuid>, Vec<Act<W>>>,
+    open: String,
+}
 
 impl<W: ?Sized> Default for Acts<W> {
     fn default() -> Self {
-        Self(Vec::new())
+        Self {
+            here: Vec::new(),
+            campaign: None,
+            others: HashMap::new(),
+            open: String::new(),
+        }
     }
 }
 
 impl<W: ?Sized> Acts<W> {
+    /// This campaign is open now. Its results come back, and those of the last one wait.
+    pub fn campaign(&mut self, id: Option<Uuid>) {
+        if id != self.campaign {
+            self.take_refusal();
+            let back = self.others.remove(&id).unwrap_or_default();
+            let left = std::mem::replace(&mut self.here, back);
+            self.others
+                .insert(std::mem::replace(&mut self.campaign, id), left);
+        }
+    }
+
+    /// The page shows `owner` now; called each frame. A new refusal belongs to it, and the
+    /// refusal of what was open before ends.
+    pub fn open(&mut self, owner: impl ToString) {
+        let last = std::mem::replace(&mut self.open, owner.to_string());
+        let open = &self.open;
+        self.here.retain_mut(|act| {
+            let owner = act.owner.get_or_insert_with(|| open.clone());
+            act.object != REFUSED || owner == open || *owner != last
+        });
+    }
+
+    /// The results and the refusal of the objects that a page shows, newest first.
+    pub fn shown(&self, on_page: impl Fn(&str) -> bool) -> impl Iterator<Item = &Act<W>> {
+        self.newest_first()
+            .filter(move |act| act.owner.as_deref().is_none_or(&on_page))
+    }
+
     /// A result with no Undo.
     pub fn say(&mut self, object: impl ToString, words: impl Into<String>) {
         self.push(object.to_string(), words.into(), None, None);
@@ -66,34 +108,35 @@ impl<W: ?Sized> Acts<W> {
     ) {
         self.changed(&object);
         self.changed(REFUSED);
-        self.0.push(Act {
+        self.here.push(Act {
             id: ResultOrder::issue(),
+            owner: (object != REFUSED).then(|| object.clone()),
             object,
-            owner: None,
             words,
             undo,
             refused: None,
+            dismissed: false,
             offers: Vec::new(),
             run,
         });
     }
 
-    /// An act that did nothing, and why. It ends at the next act, and leaves every result and
-    /// its Undo as they are.
+    /// An act that did nothing, and why. It ends at the next act or when the page opens another
+    /// object, and leaves every result and its Undo as they are.
     pub fn refuse(&mut self, why: impl Into<String>) {
         self.say(REFUSED, why);
     }
 
-    /// The newest result is of the page of `owner`.
-    pub fn owned_by(&mut self, owner: Uuid) {
-        if let Some(newest) = self.0.last_mut() {
-            newest.owner = Some(owner);
+    /// The newest result or refusal shows on the page of `owner`, not of its own object.
+    pub fn owned_by(&mut self, owner: impl ToString) {
+        if let Some(newest) = self.here.last_mut() {
+            newest.owner = Some(owner.to_string());
         }
     }
 
     /// One more button on the newest result.
     pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
-        if let Some(newest) = self.0.last() {
+        if let Some(newest) = self.here.last() {
             self.offer_on(newest.object.clone(), label, run);
         }
     }
@@ -106,7 +149,7 @@ impl<W: ?Sized> Acts<W> {
         run: impl Fn(&mut W) + 'static,
     ) {
         let (object, label) = (object.to_string(), label.into());
-        if let Some(act) = self.0.iter_mut().find(|act| act.object == object) {
+        if let Some(act) = self.here.iter_mut().find(|act| act.object == object) {
             act.offers.retain(|(other, _)| *other != label);
             act.offers.push((label, Rc::new(run)));
         }
@@ -115,51 +158,71 @@ impl<W: ?Sized> Acts<W> {
     /// The object changed by other means: its result ends.
     pub fn changed(&mut self, object: impl ToString) {
         let object = object.to_string();
-        self.0.retain(|act| act.object != object);
+        self.here.retain(|act| act.object != object);
     }
 
     pub fn is_refusal(act: &Act<W>) -> bool {
         act.object == REFUSED
     }
 
-    pub fn dismiss(&mut self, id: ResultOrder) {
-        self.0.retain(|act| act.id != id);
+    pub fn refusal(&self) -> Option<&str> {
+        self.of(REFUSED).map(|act| act.words.as_str())
     }
 
+    pub fn take_refusal(&mut self) -> Option<String> {
+        let why = self.refusal().map(str::to_owned);
+        self.changed(REFUSED);
+        why
+    }
+
+    /// The DM closes a line. One with an Undo goes under the older results.
+    pub fn dismiss(&mut self, id: ResultOrder) {
+        self.here.retain_mut(|act| {
+            act.dismissed |= act.id == id;
+            act.id != id || act.undo.is_some()
+        });
+    }
+
+    /// Every object of the open campaign changed by other means.
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.here.clear();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.here.is_empty()
     }
 
     pub fn newest_first(&self) -> impl Iterator<Item = &Act<W>> {
-        self.0.iter().rev()
+        self.here.iter().rev()
     }
 
     pub fn of(&self, object: impl ToString) -> Option<&Act<W>> {
         let object = object.to_string();
-        self.0.iter().find(|act| act.object == object)
+        self.here.iter().find(|act| act.object == object)
     }
 }
 
-/// Press the Undo of act `id`. A refused Undo keeps the result and says why.
-pub fn undo<W: ?Sized>(world: &mut W, acts: impl Fn(&mut W) -> &mut Acts<W>, id: ResultOrder) {
-    let run = acts(world)
-        .0
-        .iter()
-        .find(|act| act.id == id)
-        .and_then(|act| act.run.clone());
-    let Some(run) = run else { return };
-    match run(world) {
-        Ok(()) => acts(world).dismiss(id),
-        Err(why) => {
-            if let Some(act) = acts(world).0.iter_mut().find(|act| act.id == id) {
-                act.refused = Some(why);
-            }
+/// Press the Undo of act `id`. The answer is why it did nothing: the result keeps it, or the
+/// page shows it when the result ended in the attempt.
+pub fn undo<W: ?Sized>(
+    world: &mut W,
+    acts: impl Fn(&mut W) -> &mut Acts<W>,
+    id: ResultOrder,
+) -> Option<String> {
+    let act = acts(world).here.iter().find(|act| act.id == id)?;
+    let (run, owner) = (act.run.clone()?, act.owner.clone());
+    let why = run(world).err();
+    let acts = acts(world);
+    match (&why, acts.here.iter_mut().find(|act| act.id == id)) {
+        (None, _) => acts.here.retain(|act| act.id != id),
+        (Some(why), Some(act)) => act.refused = Some(why.clone()),
+        (Some(why), None) => {
+            acts.refuse(why);
+            let refusal = acts.here.last_mut()?;
+            (refusal.id, refusal.owner) = (id, owner);
         }
     }
+    why
 }
 
 #[cfg(test)]
@@ -220,5 +283,43 @@ mod tests {
         assert_eq!(world.acts.newest_first().count(), 1);
         world.acts.changed("Bell");
         assert!(world.acts.is_empty());
+
+        // The results of a campaign wait while another is open.
+        let [first, second] = [1, 2].map(|id| Some(Uuid::from_u128(id)));
+        world.acts.campaign(first);
+        remove(&mut world, "Ash");
+        let ash = world.acts.of("Ash").unwrap().id;
+        world.acts.refuse("Ash needs a name.");
+        world.acts.campaign(second);
+        assert!(world.acts.is_empty());
+        world.acts.campaign(first);
+        assert_eq!(world.acts.refusal(), None, "a refusal ends with the visit");
+        // × ends plain words. It leaves an Undo with the older results.
+        world.acts.say("Bell", "Bell rang.");
+        for id in [world.acts.of("Bell").unwrap().id, ash] {
+            world.acts.dismiss(id);
+        }
+        let left: Vec<_> = world.acts.newest_first().collect();
+        assert!(left.len() == 1 && left[0].id == ash && left[0].dismissed);
+        let why = undo(&mut world, |world| &mut world.acts, ash);
+        assert_eq!((why, world.names.as_slice()), (None, &["Ash"][..]));
+
+        // The result ended in the attempt: the page of the object says why.
+        world.acts.done("Bell", "Bell rang.", "Undo", |world| {
+            world.acts.clear();
+            Err("Bell changed.".into())
+        });
+        let bell = world.acts.of("Bell").unwrap().id;
+        undo(&mut world, |world| &mut world.acts, bell);
+        let on = |world: &World, page: &str| world.acts.shown(|owner| owner == page).count();
+        assert_eq!(world.acts.refusal(), Some("Bell changed."));
+        assert_eq!((on(&world, "Bell"), on(&world, "Ash")), (1, 0));
+        // A refusal belongs to what is open, and ends when the page opens another object.
+        world.acts.open("Ash");
+        world.acts.refuse("Ash needs a name.");
+        world.acts.open("Ash");
+        assert_eq!((on(&world, "Bell"), on(&world, "Ash")), (0, 1));
+        world.acts.open("Bell");
+        assert_eq!(world.acts.refusal(), None);
     }
 }

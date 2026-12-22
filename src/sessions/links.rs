@@ -213,9 +213,10 @@ impl Sessions {
             }
         }
         if let Some(file) = waits {
-            return self.acts.refuse(format!(
+            self.acts.refuse(format!(
                 "No links changed. {file} changed or needs a choice first; resolve it and try again."
             ));
+            return self.acts.owned_by(event_key(event));
         }
         let (mut written, mut failed) = (Vec::<(Uuid, NoteUndo)>::new(), None);
         for id in linked {
@@ -241,6 +242,7 @@ impl Sessions {
         if written.is_empty() {
             if let Some(failed) = failed {
                 self.acts.refuse(format!("No links changed. {failed}"));
+                self.acts.owned_by(event_key(event));
             }
             return;
         }

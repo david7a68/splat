@@ -121,13 +121,7 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
     let list = keys.fill("template-list", "Templates", root, cx.processor(draw), cx);
     let scope = kit::UndoScope::new("template-list");
     let footer = match alone {
-        true => super::acts(
-            root,
-            "template-list-acts",
-            &scope,
-            Sessions::template_act,
-            cx,
-        ),
+        true => super::acts(root, "template-list-acts", &scope, cx),
         false => Vec::new(),
     };
     let back = kit::Button::quiet("templates-back", "Sessions")
@@ -215,7 +209,7 @@ fn editor(
     } else {
         kit::Pane::form("template", &scope)
     };
-    let footer = super::acts(root, "template-acts", &scope, Sessions::template_act, cx);
+    let footer = super::acts(root, "template-acts", &scope, cx);
     pane.messages(footer).into_any_element()
 }
 

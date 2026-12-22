@@ -1051,9 +1051,7 @@ impl CampaignContent {
     pub fn tick(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> bool {
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
-        if self.active.as_ref().is_some_and(|open| Some(open.id) != id) {
-            self.acts.clear();
-        }
+        self.acts.campaign(id);
         if self.review.campaign != id && !self.applying() {
             self.review = Review {
                 campaign: id,

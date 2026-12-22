@@ -33,7 +33,6 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     fs,
-    mem::take,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -105,15 +104,11 @@ pub struct Reading {
     pub file: FileId,
 }
 
-type Left = HashMap<String, Option<Vec<u8>>>;
-
 #[derive(Default)]
 pub struct Library {
     pub acts: Acts<World>,
     /// What the acts left in their files.
-    left: Left,
-    /// The results of the other campaigns, for when the DM comes back.
-    parked: HashMap<Option<Uuid>, (Acts<World>, Left)>,
+    left: HashMap<String, Option<Vec<u8>>>,
     pub loaded: Option<Loaded>,
     pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
     load_key: Option<LoadKey>,
@@ -304,10 +299,8 @@ impl Library {
         let key = load_key(campaigns);
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
         if self.campaign != key.0 {
-            let shown = (take(&mut self.acts), take(&mut self.left));
-            self.parked.insert(self.campaign, shown);
             self.campaign = key.0;
-            (self.acts, self.left) = self.parked.remove(&key.0).unwrap_or_default();
+            self.acts.campaign(key.0);
             if !self.dirty() {
                 self.set_loaded(None);
             }
@@ -342,6 +335,8 @@ impl Library {
         if self.pending.is_none() && !self.stale && !changed {
             self.open_wanted(campaigns.active_id());
         }
+        self.acts
+            .open(format!("{:?} {:?}", self.form, self.open_file()));
         self.find_rows();
     }
 
@@ -367,7 +362,9 @@ impl Library {
         }
         self.left.retain(|object, bytes| {
             // The Undo of a delete holds the only copy of the words.
-            let same = bytes.is_none() || fs::read(object).ok() == *bytes;
+            let same = bytes.is_none()
+                || self.acts.of(object).is_none()
+                || fs::read(object).ok() == *bytes;
             if !same {
                 self.acts.changed(object);
             }
