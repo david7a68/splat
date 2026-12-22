@@ -92,6 +92,31 @@ fn keys_change_only_what_they_say() {
         (Strong, "D&«amp»;D", None),
         (Strong, "«Gate\n---»", None),
         (Strong, "«word\n\n#   \n»", Some("**«word**\n\n#   \n»")),
+        // Words that the Reader hides, or shows as they are written, take no marks.
+        (Strong, "[the ford](ferry.md \"«High» road\")", None),
+        (Strong, "[a]\n\n[a]: ferry.md \"«High» road\"", None),
+        (Strong, "[a]\n\n[a]: ferry.md \"‸High road\"", None),
+        (Strong, "[a]\n\n[a]: b\n\n[a]: c \"«High» road\"", None),
+        (Strong, "«Ash\n\n[a]: b \"High» road\"\n\n[a]", None),
+        (Strong, "«Ash\n[a]: b\n\n[a]: b \"High» road\"\n\n[a]", None),
+        (Strong, "[a]\n\n[a]: b\n\n[a]: c \"‸High road\"", None),
+        (Strong, "A %%hidden «word» here%% end", None),
+        (Emphasis, "A %%hidden ‸word%% end", None),
+        (Emphasis, "«A %%hidden» word%% end", None),
+        (
+            Emphasis,
+            "«A %%hidden%% word»",
+            Some("*«A %%hidden%% word»*"),
+        ),
+        (Strong, "> [!«note»] Title", None),
+        (Strong, "> «[!note] Title»", None),
+        (Strong, "> [!no‸te] Title", None),
+        (Strong, "> [!note] «Title»", None),
+        (
+            Strong,
+            "> [!note] Title\n> «The» bell",
+            Some("> [!note] Title\n> **«The»** bell"),
+        ),
     ];
     let faults: Vec<_> = cases
         .iter()
