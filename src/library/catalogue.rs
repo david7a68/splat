@@ -862,16 +862,14 @@ impl Loaded {
         };
         let repair = |set: Vec<usize>, what: String, remaining: String, keeps: bool| {
             let users = self.encounters_of(&set);
-            let kept_by = crate::world::KeptBy::Encounters(&users);
             let copies = set.iter().filter_map(|&at| {
                 let note = &self.notes[at];
                 Some((DuplicateCopy::library(note)?, note.text.clone()))
             });
             Repair {
                 label: format!("Make {what}"),
-                help: (!users.is_empty()).then(|| {
-                    crate::world::duplicate_consequence(kept_by, &remaining, keeps).to_string()
-                }),
+                help: (!users.is_empty())
+                    .then(|| crate::world::duplicate_consequence(&users, &remaining, keeps)),
                 copies: copies.collect(),
             }
         };

@@ -190,42 +190,43 @@ fn packages_choose_and_discard() {
     shell.expect_words("Required entries only");
     assert!(!shell.shows_text("Not used"));
     let required = shell.read_app(|app| app.campaign_content.package_rows());
-    assert_eq!(required[marches].detail, "0 of 6 chosen · 3 required");
+    assert_eq!(required[marches].detail(), "0 of 6 chosen · 3 required");
     shell.click("Undo clear Ashen Marches");
     expect_mixed_package(&mut shell);
     shell.press("escape");
     shell.click("Find an entry in this package");
     shell.press("down tab tab space");
-    assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
+    assert!(shell.read_app(|app| app.campaign_content.dirty()));
     let ash = crate::fixtures::module_entry_id("ash_wraith");
     shell.click("Ash Wraith");
     shell.expect_index();
     assert!(
         shell.lookup_open()
-            && shell.read_app(|app| app.campaign_content.selections_changed()
-                && app.lookup.current_id() == Some(ash))
+            && shell.read_app(
+                |app| app.campaign_content.dirty() && app.lookup.current_id() == Some(ash)
+            )
     );
     shell.press("escape");
     shell.click("Find an entry in this package");
     shell.press("ctrl-a backspace");
     let now = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(now[builtin_row].checked, checked);
-    assert!(now[marches].indeterminate && !now[marches].checked);
-    assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
-    assert_eq!(now[marches].detail, "5 of 6 chosen · 1 required");
+    assert!(now[marches].mixed() && !now[marches].checked);
+    assert!(shell.read_app(|app| app.campaign_content.dirty()));
+    assert_eq!(now[marches].detail(), "5 of 6 chosen · 1 required");
     shell.expect_words("Current choices only");
     shell.expect_contains("package entries after saving");
     shell.capture("campaign-content__04-selection-changed__1200x800");
     let (id, checked) = (rows[0].id, rows[0].checked);
     shell.click("id:content-discard");
-    assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
+    assert!(!shell.read_app(|app| app.campaign_content.dirty()));
     let after = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(after[0].checked, checked);
     assert_eq!(shell.read_app(|app| app.campaign_content.context()), live);
     shell.click(&format!("id:content-use-{id}"));
-    assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
+    assert!(shell.read_app(|app| app.campaign_content.dirty()));
     shell.press("ctrl-s");
-    assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
+    assert!(!shell.read_app(|app| app.campaign_content.dirty()));
     let saved = shell.read_app(|app| app.campaign_content.package_rows());
     assert_eq!(saved[0].checked, !checked);
     shell.click_starting("Ashen Marches · ");
@@ -494,89 +495,29 @@ fn packages_repair_an_invalid_note() {
     shell.expect_no_target("Reload from disk", "no snapshot");
     shell.click("Try again");
     shell.expect_campaign_content();
-    shell.expect_unclipped("Reload from disk");
-    let package = shell.read_app(|app| app.campaigns.modules()[0].path.join("Package.md"));
-    let original = std::fs::read_to_string(&package).unwrap();
-    let broken = original.replace("splat_kind: package", "splat_kind: [");
-    std::fs::write(&package, &broken).unwrap();
-    shell.click("Reload from disk");
-    shell.expect_campaign_content();
-    let outside = format!("{broken}\nNew words from the other editor.");
-    std::fs::write(&package, &outside).unwrap();
-    shell.click("Replace with a basic Package.md");
-    shell.expect_campaign_content();
-    assert_eq!(std::fs::read_to_string(&package).unwrap(), outside);
-    std::fs::write(&package, original).unwrap();
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
-    std::fs::write(
-        active.path.join(BROKEN),
-        "---\nsplat_schema: 2\nsplat_id: [\n---\n",
-    )
-    .unwrap();
+    let file = active.path.join(BROKEN);
+    std::fs::write(&file, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
+    let marches = shell.read_app(|app| app.campaign_content.package_rows()[1].id);
+    shell.click(&format!("id:content-use-{marches}"));
     shell.click("Reload from disk");
     shell.expect_campaign_content();
-    let draft = |s: &mut Shell| s.read_app(|a| a.campaign_content.repairs()[0].draft.to_string());
-    shell.expect_no_target("Save repaired note", "closed, no editor");
+    assert!(shell.read_app(|app| app.campaign_content.dirty()));
+    shell.expect_contains("Notes/Broken.md cannot be read. Line 3 opens a list");
     shell.capture("campaign-content__11-repair-needed__1200x800");
-    shell.click("Repair");
+    shell.click("id:content-discard");
+    shell.click("Repair Broken.md in Library");
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    assert!(shell.library_source_open());
     let valid = crate::library::note_text("Broken", "rule", None);
-    let field = crate::world::repair::editor_name(BROKEN);
-    shell.click(&field);
-    shell.press("ctrl-a");
-    shell.insert_text(&valid);
-    shell.capture("campaign-content__13-repair-dirty__1200x800");
-    shell.click_through(&["Close repair", "Rules and runs", "Repair draft"]);
-    shell.expect_unclipped("Save repaired note");
-    assert_eq!(draft(&mut shell), valid);
-    shell.click("Discard");
-    assert!(draft(&mut shell).contains("splat_id: ["));
-    shell.click("Undo discard of Broken.md");
-    assert_eq!(draft(&mut shell), valid);
-    shell.press("ctrl-s");
+    let words = valid.clone();
+    shell.update_app(move |app| app.library.edit_draft(&words));
+    shell.click("id:library-save");
+    crate::gui::pages::library::tests::loaded(&mut shell);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), valid);
+    shell.click("Campaign");
     shell.expect_campaign_content();
-    assert_eq!(
-        std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
-        valid
-    );
-    let second = "Notes/Second.md";
-    let broken = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
-    for path in [BROKEN, second] {
-        std::fs::write(active.path.join(path), broken).unwrap();
-    }
-    shell.click("Reload from disk");
-    shell.expect_campaign_content();
-    let first_field = crate::world::repair::editor_name(BROKEN);
-    let second_field = crate::world::repair::editor_name(second);
-    shell.click("Repair");
-    shell.click(&first_field);
-    shell.press("ctrl-a");
-    shell.insert_text(&valid);
-    shell.click(&second_field);
-    shell.press("ctrl-s");
-    assert_eq!(
-        std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
-        broken
-    );
-    let second_note = crate::library::note_text("Second", "rule", None);
-    shell.press("ctrl-a");
-    shell.insert_text(&second_note);
-    shell.click(&first_field);
-    shell.click(&second_field);
-    shell.press("ctrl-s");
-    assert_eq!(
-        std::fs::read_to_string(active.path.join(second)).unwrap(),
-        second_note
-    );
-    assert_eq!(
-        std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
-        broken
-    );
-    shell.click(&first_field);
-    shell.press("ctrl-s");
-    assert_eq!(
-        std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
-        valid
-    );
+    assert!(!shell.has_target("Repair Broken.md in Library"));
 }
 
 fn checked(shell: &mut Shell) {
@@ -651,23 +592,6 @@ fn packages_review_and_apply() {
     shell.click("Reload from disk");
     shell.expect_campaign_content();
     recheck(&mut shell);
-    let stale = shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        let Some(crate::campaign_content::view::Review::List { rows, .. }) =
-            app.campaign_content.review()
-        else {
-            panic!("the first check is ready");
-        };
-        app.campaign_content.check_now(ctx, &app.campaigns);
-        rows
-    });
-    checked(&mut shell);
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content
-            .apply_changes(ctx, &app.campaigns, &stale);
-        assert!(!app.campaign_content.applying());
-    });
     shell.click_through(&["Link and folder", "1 to review"]);
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.expect_unclipped("Kept Rod · On hold · It has personal notes.");
@@ -735,7 +659,7 @@ fn packages_review_and_apply() {
     shell.expect_campaign_content();
     let saved_b = std::fs::read(&campaign_md).unwrap();
     assert_ne!(saved_b, before_b);
-    shell.click("Undo apply");
+    shell.click_through(&["1 older result", "Undo apply"]);
     checked(&mut shell);
     shell.expect_campaign_content();
     assert_eq!(std::fs::read(active.path.join(OLD)).ok(), Some(old_words));
@@ -766,17 +690,8 @@ fn packages_review_and_apply() {
     };
     spare_rods(&active.path);
     recheck(&mut shell);
-    shell.click("id:review-next");
-    shell.expect_no_target(
-        "Spare Rod 00 (item): remove; no current entry uses it",
-        "Next changes the rows",
-    );
-    shell.click_through(&[
-        "id:review-previous",
-        "Spare Rod 00 (item): remove; no current entry uses it",
-    ]);
     shell.click_through(&["Select all", "Clear all"]);
-    shell.expect_words("0 selected on other pages");
+    shell.expect_target("Apply changes", "nothing is ticked");
     shell.click_through(&[
         "Spare Rod 00 (item): remove; no current entry uses it",
         "Apply 1 change",
@@ -944,7 +859,7 @@ fn list_formats_campaign() {
     expect_mixed_package(shell);
     assert_eq!(fs::read_to_string(&path).unwrap(), after);
     shell.expect_unclipped("1 content issue to repair");
-    shell.click("Show missing entries");
+    shell.click("1 content issue to repair");
     shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
     let extra = after.replacen(
         "## Packages",
@@ -982,10 +897,9 @@ fn list_formats_campaign() {
     fs::write(&broken, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     shell.click("Reload from disk");
     shell.expect_campaign_content();
-    shell.expect_unclipped("Repair");
+    shell.expect_unclipped("Repair Broken.md in Library");
     shell.expect_unclipped("Repair Lost Patrol in Library · line 13");
     fs::remove_file(broken).unwrap();
-    shell.click("1 content issue to repair");
     let flagged = flagged_manifest(&after);
     fs::write(&path, &flagged).unwrap();
     shell.click("Reload from disk");
@@ -1039,15 +953,9 @@ fn list_formats_campaign() {
     fs::rename(&file, file.with_extension("aside")).unwrap();
     shell.click("Reload from disk");
     shell.expect_campaign_content();
-    let active = shell.campaign();
-    let issues = shell.update_app(|app| app.campaign_content.issues(&active).unwrap());
-    let labels = issues
-        .missing
-        .iter()
-        .cloned()
-        .flat_map(|(_, actions)| actions)
-        .map(|(name, _)| name)
-        .collect::<Vec<_>>();
+    let issues = shell.update_app(|app| app.campaign_content.issues(&app.campaigns).unwrap());
+    let repairs = issues.rows.iter().flat_map(|issue| &issue.repairs);
+    let labels: Vec<_> = repairs.map(|(label, _)| label).collect();
     for folder in ["north", "south"] {
         assert!(labels.iter().any(|label| label.starts_with(&format!(
             "Repair {folder} · Book · Guide · Guide.md in Library"

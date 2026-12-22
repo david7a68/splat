@@ -1,6 +1,6 @@
 use crate::{
-    content_workspace::CampaignDocument,
-    design::{self, memo::Revised},
+    content_workspace::{CampaignDocument, ManifestWrite, PackageCopy},
+    design,
     persistence::{Campaign, FolderKind, Module, Store, UserData},
 };
 use std::{
@@ -9,36 +9,45 @@ use std::{
     sync::mpsc,
 };
 use uuid::Uuid;
-#[derive(Clone, Default)]
+
+#[derive(Clone, Default, PartialEq)]
 struct Fields {
     name: String,
     path: String,
     suggested: bool,
 }
-type DetailEdits = (Option<String>, Option<String>);
+
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 enum FormOwner {
+    #[default]
     Local,
     Details(Uuid),
-    Import { id: String, name: String },
+    Import {
+        id: String,
+        name: String,
+    },
 }
+
+#[derive(Default)]
 enum Folder {
+    #[default]
     Unchecked,
     Checking(mpsc::Receiver<Result<Option<Campaign>, String>>),
-    Failed(String),
     New,
     Open(Campaign),
-    Copy(Revised<Campaign>),
+    /// The campaign is in Splat with another folder: this one can become a new campaign.
+    Copy(Campaign),
 }
 
 impl Folder {
     fn campaign(&self) -> Option<&Campaign> {
         match self {
-            Self::Open(campaign) => Some(campaign),
-            Self::Copy(campaign) => Some(campaign),
+            Self::Open(campaign) | Self::Copy(campaign) => Some(campaign),
             _ => None,
         }
     }
 }
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AddAction {
     Check,
@@ -60,35 +69,34 @@ impl AddAction {
     }
 }
 
+#[derive(Default)]
 pub struct Campaigns {
     store: Option<Store>,
     data: UserData,
-    module_positions: Revised<HashMap<Uuid, usize>>,
+    /// The settings file was read, so a save keeps what it holds.
+    pub writable: bool,
     error: Option<String>,
     form_error: Option<String>,
-    switch_error: Option<String>,
-    manifest_errors: std::collections::BTreeMap<Uuid, String>,
-    selection_draft: Option<Uuid>,
-    held_manifests: std::cell::RefCell<std::collections::BTreeMap<Uuid, (String, String)>>,
-    writable: bool,
+    pub switch_error: Option<String>,
+    manifest_errors: HashMap<Uuid, String>,
+    /// The path and words of each manifest as Splat last read them.
+    held_manifests: std::cell::RefCell<HashMap<Uuid, (String, String)>>,
+    /// The campaign whose package choices are not saved.
+    pub selection_draft: Option<Uuid>,
     owner: FormOwner,
-    held_details: std::collections::BTreeMap<Uuid, DetailEdits>,
-    focus_name: bool,
-    form_open: bool,
-    local: Fields,
     fields: Fields,
-    pub clear: design::Acts<Self>,
+    /// The unfinished forms that are not on screen.
+    held: HashMap<FormOwner, Fields>,
+    folder: Folder,
+    pub focus_name: bool,
+    pub form_open: bool,
     pub acts: design::Acts<Self>,
+    pub forms: design::Acts<Self>,
     pub links: design::Acts<Self>,
     pub packages: design::Acts<Self>,
     pub package_refresh: Option<PathBuf>,
-    pub manifests: HashMap<Uuid, std::rc::Rc<crate::content_workspace::ManifestWrite>>,
-    pub details: design::Acts<Self>,
-    pub opened_after_removal: Option<Uuid>,
-    pub added: Option<(Uuid, String)>,
-    copies: HashMap<Uuid, std::rc::Rc<crate::content_workspace::PackageCopy>>,
-    imports: HashMap<String, Fields>,
-    folder: Folder,
+    /// The campaign that the form opened, until another one is open.
+    pub added: Option<Uuid>,
 }
 
 pub fn folder_labels<'a>(
@@ -114,118 +122,272 @@ pub fn folder_labels<'a>(
         )
 }
 
-fn index_modules(modules: &[Module]) -> Revised<HashMap<Uuid, usize>> {
-    Revised::new(
-        modules
-            .iter()
-            .enumerate()
-            .map(|(at, module)| (module.id, at))
-            .collect(),
-    )
-}
-pub(crate) const NO_CAMPAIGN_COPY: &str = "Campaign.md is missing, and Splat has no copy. You can write a new one with the default packages.";
-
-impl Default for Campaigns {
-    fn default() -> Self {
-        let mut result = Self::new(None);
-        match Store::user() {
-            Ok(store) => {
-                result.store = Some(store);
-                result.reload_from_disk();
-            }
-            Err(error) => result.error = Some(error),
-        }
-        result
-    }
-}
-
 impl Campaigns {
-    pub fn labeled_packages(&self) -> impl Iterator<Item = (&Module, String)> {
-        let packages = self.modules();
-        packages.iter().zip(folder_labels(
-            packages.iter().map(|m| (m.name.as_str(), m.path.as_path())),
-        ))
+    pub fn user() -> Self {
+        match Store::user() {
+            Ok(store) => Self::open(store),
+            Err(error) => Self {
+                error: Some(error),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn open(store: Store) -> Self {
+        let mut campaigns = Self {
+            store: Some(store),
+            ..Default::default()
+        };
+        campaigns.reload_from_disk();
+        campaigns
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn at(path: PathBuf) -> Self {
+        Self::open(Store::at(path))
+    }
+
+    pub fn all(&self) -> &[Campaign] {
+        &self.data.campaigns
+    }
+
+    pub fn campaign(&self, id: Uuid) -> Option<&Campaign> {
+        self.all().iter().find(|c| c.id == id)
+    }
+
+    pub fn active_id(&self) -> Option<Uuid> {
+        self.data.active_campaign_id.filter(|_| self.writable)
+    }
+
+    pub fn active_campaign(&self) -> Option<Campaign> {
+        self.campaign(self.active_id()?).cloned()
     }
 
     pub fn labeled_campaigns(&self) -> impl Iterator<Item = (&Campaign, String)> {
-        let campaigns = self.all();
-        campaigns.iter().zip(folder_labels(
-            campaigns
-                .iter()
-                .map(|c| (c.name.as_str(), c.path.as_path())),
+        let folders = self.all().iter();
+        self.all().iter().zip(folder_labels(
+            folders.map(|c| (c.name.as_str(), c.path.as_path())),
         ))
     }
 
-    fn new(store: Option<Store>) -> Self {
-        let data = UserData::default();
-        Self {
-            store,
-            module_positions: index_modules(&data.modules),
-            data,
-            error: None,
-            form_error: None,
-            switch_error: None,
-            manifest_errors: Default::default(),
-            held_manifests: Default::default(),
-            selection_draft: Default::default(),
-            writable: false,
-            owner: FormOwner::Local,
-            held_details: Default::default(),
-            focus_name: false,
-            form_open: false,
-            local: Fields::default(),
-            fields: Fields::default(),
-            clear: Default::default(),
-            acts: Default::default(),
-            details: Default::default(),
-            links: Default::default(),
-            packages: Default::default(),
-            package_refresh: None,
-            manifests: Default::default(),
-            opened_after_removal: None,
-            added: None,
-            copies: Default::default(),
-            imports: Default::default(),
-            folder: Folder::New,
+    pub fn campaign_label(&self, id: Uuid) -> Option<String> {
+        let mut labels = self.labeled_campaigns();
+        labels.find(|(c, _)| c.id == id).map(|(_, label)| label)
+    }
+
+    pub fn labeled_packages(&self) -> impl Iterator<Item = (&Module, String)> {
+        let folders = self.modules().iter();
+        self.modules().iter().zip(folder_labels(
+            folders.map(|m| (m.name.as_str(), m.path.as_path())),
+        ))
+    }
+
+    pub fn switcher_label(&self) -> &str {
+        let open = self.data.active_campaign_id;
+        match open.and_then(|id| self.campaign(id)) {
+            Some(campaign) => &campaign.name,
+            None if self.all().is_empty() => "No campaign",
+            None => "Open a campaign",
         }
     }
 
-    fn hold_form(&mut self) {
-        self.end_copy_offer();
-        self.form_error = None;
-        self.folder = Folder::New;
-        match &self.owner {
-            FormOwner::Import { id, .. } => {
-                self.imports
-                    .insert(id.clone(), std::mem::take(&mut self.fields));
-            }
-            FormOwner::Details(id) => {
-                if let Some((name, path)) = self.details_edits() {
-                    let fields = (name.map(str::to_owned), path.map(str::to_owned));
-                    self.held_details.insert(*id, fields);
-                }
-            }
-            FormOwner::Local => self.local = std::mem::take(&mut self.fields),
+    /// Why the list cannot change: `blocked`, or settings that Splat could not read.
+    pub fn lock<'a>(&self, blocked: Option<&'a str>) -> Option<&'a str> {
+        let unread =
+            (!self.writable).then_some("Reload valid campaign settings in Settings first.");
+        unread.or(blocked)
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.form_error.as_deref().or(self.error.as_deref())
+    }
+
+    pub fn manifest_error(&self, id: Uuid) -> Option<&str> {
+        self.manifest_errors.get(&id).map(String::as_str)
+    }
+
+    pub fn editing(&self) -> Option<Uuid> {
+        match self.owner {
+            FormOwner::Details(id) => Some(id),
+            _ => None,
         }
+    }
+
+    pub fn editing_active(&self) -> bool {
+        self.editing()
+            .is_some_and(|id| Some(id) == self.active_id())
+    }
+
+    pub fn import_id(&self) -> Option<&str> {
+        match &self.owner {
+            FormOwner::Import { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn import_open(&self) -> bool {
+        self.import_id().is_some()
+    }
+
+    pub fn details_action(&self, id: Uuid) -> &'static str {
+        if self.held.contains_key(&FormOwner::Details(id)) {
+            "Resume details"
+        } else {
+            "Edit details"
+        }
+    }
+
+    pub fn details_pending(&self) -> bool {
+        self.editing().is_some() && !self.form_unchanged()
+            || self.held.keys().any(
+                |owner| matches!(owner, FormOwner::Details(id) if self.campaign(*id).is_some()),
+            )
+    }
+
+    /// Hold the words of the open form, and show the form of `owner` with the words it had.
+    fn show_form(&mut self, owner: FormOwner) {
+        let edited = self.edited();
+        let mut fields = std::mem::take(&mut self.fields);
+        if let Some((name, path)) = edited {
+            // An empty field follows the saved value when the form comes back.
+            if !name {
+                fields.name.clear();
+            }
+            if !path {
+                fields.path.clear();
+            }
+        }
+        let old = std::mem::replace(&mut self.owner, owner);
+        if !(fields.name.is_empty() && fields.path.is_empty()) {
+            self.held.insert(old, fields);
+        }
+        self.fields = self.held.remove(&self.owner).unwrap_or_default();
+        self.folder = Folder::Unchecked;
+        self.form_error = None;
     }
 
     pub fn begin_import(&mut self, id: &str, name: &str) {
-        self.hold_form();
-        self.owner = FormOwner::Import {
-            id: id.into(),
-            name: name.into(),
-        };
+        let (id, name) = (id.to_owned(), name.to_owned());
+        self.show_form(FormOwner::Import {
+            id,
+            name: name.clone(),
+        });
         self.focus_name = true;
-        if let Some(words) = self.imports.remove(id) {
-            self.fields = words;
-            self.folder = Folder::Unchecked;
+        if self.fields == Fields::default() {
+            self.fields.name = name;
+            self.suggest_folder();
+        }
+    }
+
+    pub fn start_edit(&mut self, campaign: &Campaign, focus: bool) {
+        self.show_form(FormOwner::Details(campaign.id));
+        self.focus_name = focus;
+        if self.fields.name.is_empty() {
+            self.fields.name.clone_from(&campaign.name);
+        }
+        if self.fields.path.is_empty() {
+            self.fields.path = campaign.path.to_string_lossy().into_owned();
+        }
+    }
+
+    pub fn focus_add(&mut self) {
+        if self.owner != FormOwner::Local {
+            self.show_form(FormOwner::Local);
+        }
+        self.form_open = true;
+        self.focus_name = true;
+    }
+
+    pub(crate) fn pause_import(&mut self) {
+        if self.import_open() {
+            self.show_form(FormOwner::Local);
+        }
+    }
+
+    fn close_form(&mut self) {
+        self.fields = Fields::default();
+        self.show_form(FormOwner::Local);
+    }
+
+    pub fn cancel_form(&mut self) {
+        let words = std::mem::take(&mut self.fields);
+        if self.owner == FormOwner::Local && words != Fields::default() {
+            self.forms.done(
+                "local",
+                "Cleared the campaign name and folder.",
+                "Undo clear",
+                move |page| {
+                    page.fields = words.clone();
+                    page.focus_name = true;
+                    Ok(())
+                },
+            );
+        }
+        self.close_form();
+    }
+
+    pub fn discard_details(&mut self) {
+        let Some(id) = self.editing() else { return };
+        let Some(saved) = self.campaign(id).cloned() else {
+            return;
+        };
+        let draft = std::mem::take(&mut self.fields);
+        self.start_edit(&saved, false);
+        self.forms.done(
+            id,
+            "Discarded the campaign details draft.",
+            "Undo discard of Campaign details",
+            move |page| {
+                if page.editing() != Some(id) {
+                    return Err("Open the campaign details first.".into());
+                }
+                page.fields = draft.clone();
+                Ok(())
+            },
+        );
+    }
+
+    pub fn form_words(&self) -> (&str, &str) {
+        (&self.fields.name, &self.fields.path)
+    }
+
+    fn form_edited(&mut self) {
+        match self.owner {
+            FormOwner::Details(id) => self.forms.changed(id),
+            FormOwner::Local => self.forms.changed("local"),
+            FormOwner::Import { .. } => {}
+        }
+    }
+
+    pub fn set_form_name(&mut self, words: &str) {
+        self.form_edited();
+        if !self.copy_offer() {
+            self.form_error = None;
+        }
+        self.fields.name = words.to_owned();
+        if self.owner == FormOwner::Local && (self.fields.path.is_empty() || self.fields.suggested)
+        {
+            self.suggest_folder();
+        }
+    }
+
+    pub fn set_form_path(&mut self, words: &str) {
+        if self.fields.path == words {
             return;
         }
-        self.fields = Fields {
-            name: name.into(),
-            ..Default::default()
-        };
-        self.suggest_folder();
+        self.form_edited();
+        self.form_error = None;
+        self.fields.path = words.to_owned();
+        self.fields.suggested = false;
+        self.folder = Folder::Unchecked;
+    }
+
+    pub fn browse_folder(&mut self) -> bool {
+        let picked = crate::hermetic::pick_folder();
+        if let Some(path) = &picked {
+            self.set_form_path(&path.to_string_lossy());
+        }
+        picked.is_some()
     }
 
     fn suggest_folder(&mut self) {
@@ -236,10 +398,8 @@ impl Campaigns {
             }
             return;
         }
-        let parent = self
-            .data
-            .campaigns
-            .first()
+        let first = self.all().first();
+        let parent = first
             .and_then(|campaign| campaign.path.parent())
             .map(PathBuf::from)
             .or_else(|| crate::hermetic::documents().map(|documents| documents.join("Splat")));
@@ -260,7 +420,6 @@ impl Campaigns {
     pub fn add_action(&self) -> AddAction {
         match self.folder {
             Folder::Checking(_) => AddAction::Checking,
-            Folder::Failed(_) => AddAction::Check,
             Folder::Unchecked
                 if !self.fields.suggested && Path::new(self.fields.path.trim()).is_absolute() =>
             {
@@ -268,7 +427,7 @@ impl Campaigns {
             }
             Folder::Open(_) if self.open_link().is_some() => AddAction::Link,
             Folder::Open(_) | Folder::Copy(_) => AddAction::Open,
-            _ => AddAction::Add,
+            Folder::Unchecked | Folder::New => AddAction::Add,
         }
     }
 
@@ -285,130 +444,166 @@ impl Campaigns {
             discover_folder(&path)
         }));
     }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn checking_folder(&self) -> bool {
         matches!(self.folder, Folder::Checking(_))
     }
 
-    pub fn poll_folder(&mut self) {
-        if let Folder::Checking(job) = &self.folder {
-            match job.try_recv() {
-                Ok(result) => self.folder_checked(result),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.folder_checked(Err("The folder check stopped. Try again.".into()))
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-    }
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_folder(&mut self) {
         if let Folder::Checking(job) = &self.folder {
-            self.folder_checked(job.recv().unwrap());
+            let result = job.recv().unwrap();
+            self.folder_checked(result);
+        }
+    }
+
+    pub fn poll_folder(&mut self) {
+        let Folder::Checking(job) = &self.folder else {
+            return;
+        };
+        match job.try_recv() {
+            Ok(result) => self.folder_checked(result),
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.folder_checked(Err("The folder check stopped. Try again.".into()));
+            }
         }
     }
 
     fn folder_checked(&mut self, result: Result<Option<Campaign>, String>) {
-        self.folder = match result {
-            Ok(Some(campaign)) if self.conflicting_link(&campaign) => {
-                Folder::Failed(OTHER_LINK.into())
+        self.fields.suggested = false;
+        self.folder = Folder::Unchecked;
+        match result {
+            Ok(Some(campaign)) if self.linked_elsewhere(&campaign) => {
+                self.form_error = Some(OTHER_LINK.into());
             }
-            Ok(Some(campaign)) => Folder::Open(campaign),
-            Ok(None) => Folder::New,
-            Err(error) => Folder::Failed(error),
-        };
-    }
-
-    fn conflicting_link(&self, campaign: &Campaign) -> bool {
-        matches!(&self.owner, FormOwner::Import { id, .. }
-            if campaign.dndbeyond_campaign_id.is_some() && !links_to(campaign, id))
-    }
-
-    fn folder_error(&self) -> Option<&str> {
-        match &self.folder {
-            Folder::Failed(error) => Some(error),
-            _ => self.form_error.as_deref(),
+            Ok(Some(campaign)) => self.folder = Folder::Open(campaign),
+            Ok(None) => self.folder = Folder::New,
+            Err(error) => self.form_error = Some(error),
         }
     }
 
-    fn end_copy_offer(&mut self) {
-        if let Folder::Copy(source) = &self.folder {
-            self.folder = Folder::Open((**source).clone());
-            self.form_error = None;
-        }
+    /// The form imports one D&D Beyond campaign, and `campaign` is linked to another.
+    fn linked_elsewhere(&self, campaign: &Campaign) -> bool {
+        self.import_id()
+            .is_some_and(|id| campaign.dndbeyond_campaign_id.is_some() && !links_to(campaign, id))
     }
 
-    fn list_result(&mut self, error: Option<String>) {
-        self.end_copy_offer();
-        self.error = error;
-    }
-
-    pub fn copy_offer(&self) -> Option<design::memo::Revision> {
-        match &self.folder {
-            Folder::Copy(source) => Some(source.revision()),
+    /// The D&D Beyond campaign that opening the checked folder links it to.
+    pub fn open_link(&self) -> Option<&str> {
+        match &self.owner {
+            FormOwner::Import { name, .. }
+                if self.folder.campaign()?.dndbeyond_campaign_id.is_none() =>
+            {
+                Some(name)
+            }
             _ => None,
         }
     }
 
+    pub fn existing_name(&self) -> Option<&str> {
+        match &self.folder {
+            Folder::Open(campaign) => Some(&campaign.name),
+            _ => None,
+        }
+    }
+
+    pub fn copy_offer(&self) -> bool {
+        matches!(self.folder, Folder::Copy(_))
+    }
+
+    /// The folder that Add makes.
+    pub fn form_preview(&self) -> Option<&str> {
+        let path = self.fields.path.trim();
+        let new = Path::new(path).is_absolute() && !Path::new(path).exists();
+        (new && self.add_action() == AddAction::Add).then_some(path)
+    }
+
+    /// Which details differ from the saved ones: the name, the folder.
+    fn edited(&self) -> Option<(bool, bool)> {
+        let saved = self.campaign(self.editing()?)?;
+        Some((
+            self.fields.name.trim() != saved.name,
+            Path::new(self.fields.path.trim()) != saved.path,
+        ))
+    }
+
+    pub fn form_unchanged(&self) -> bool {
+        self.edited() == Some((false, false))
+    }
+
+    pub fn form_reason_words(&self) -> Option<&'static str> {
+        let path = self.fields.path.trim();
+        let unnamed = self.fields.name.trim().is_empty();
+        if !path.is_empty() && !Path::new(path).is_absolute() {
+            return Some("Enter the full folder path or choose a folder.");
+        }
+        if self.editing().is_none() {
+            match self.add_action() {
+                AddAction::Checking => return Some("Wait for the folder check."),
+                AddAction::Add if unnamed && path.is_empty() => {
+                    return Some("Type a name to start a campaign, or browse to open one.");
+                }
+                AddAction::Add => {}
+                _ => return None,
+            }
+        }
+        if unnamed {
+            Some("Enter a campaign name first.")
+        } else {
+            path.is_empty().then_some("Choose a folder first.")
+        }
+    }
+
+    /// Read the folder again, and stop if it changed since the check.
     fn checked_folder(&mut self) -> Result<(PathBuf, Option<Campaign>), String> {
         let path = PathBuf::from(self.fields.path.trim())
             .canonicalize()
             .map_err(|_| "Choose an existing campaign folder.")?;
-        let found = discover_folder(&path).inspect_err(|e| {
-            if self.editing().is_none() {
-                self.folder = Folder::Failed(e.clone());
-            }
-        })?;
-        if self.editing().is_none() && found.as_ref() != self.folder.campaign() {
-            self.folder_checked(Ok(found));
-            self.fields.suggested = false;
-            return Err("This campaign changed. Check the folder and name again.".into());
+        let found = discover_folder(&path);
+        if self.editing().is_none()
+            && found.as_ref().ok().map(Option::as_ref) != Some(self.folder.campaign())
+        {
+            self.folder_checked(found);
+            return Err(self.form_error.take().unwrap_or_else(|| {
+                "This campaign changed. Check the folder and name again.".into()
+            }));
         }
-        Ok((path, found))
+        Ok((path, found?))
     }
 
-    pub(crate) fn pause_import(&mut self) {
-        if self.import_open() {
-            self.hold_form();
-            self.clear_form();
-        }
-    }
-
-    pub fn cancel_import(&mut self) {
-        if self.import_open() {
-            self.clear_form();
-        }
+    /// Save the form. Answers the campaign as it was when the save also linked it.
+    pub fn commit_form(&mut self) -> Option<Campaign> {
+        self.form_error = None;
+        self.save_form().unwrap_or_else(|error| {
+            self.form_error = Some(error);
+            None
+        })
     }
 
     fn save_form(&mut self) -> Result<Option<Campaign>, String> {
-        self.end_copy_offer();
-        let adding = self.editing().is_none();
-        if adding && self.folder.campaign().is_none() {
+        let editing = self.editing();
+        if editing.is_none() && self.folder.campaign().is_none() {
             make_folder(self.fields.path.trim(), &self.data)?;
         }
         let (path, found) = self.checked_folder()?;
-        let linking = found
-            .as_ref()
-            .filter(|_| self.open_link().is_some())
-            .cloned();
+        let linking = found.clone().filter(|_| self.open_link().is_some());
         let name = self.fields.name.trim();
-        let mut campaign = match (self.editing(), found) {
+        let mut campaign = match (editing, found) {
             (Some(_), None) => {
                 return Err("Choose the folder containing this campaign’s manifest.".into());
             }
             (Some(id), Some(c)) if id != c.id => {
                 return Err("This folder belongs to another campaign.".into());
             }
-            (Some(_), Some(mut c)) => {
-                if self.details_edits().is_some_and(|(n, _)| n.is_some()) {
-                    c.name = name.into();
-                }
-                c
-            }
-            (None, Some(c)) => c,
+            (_, Some(c)) => c,
             (None, None) => Campaign::local(Uuid::new_v4(), name, path),
         };
-        if self.conflicting_link(&campaign) {
+        if self.edited().is_some_and(|(renamed, _)| renamed) {
+            campaign.name = name.into();
+        }
+        if self.linked_elsewhere(&campaign) {
             return Err(OTHER_LINK.into());
         }
         if let FormOwner::Import { id, name } = &self.owner {
@@ -416,118 +611,388 @@ impl Campaigns {
             campaign.dndbeyond_campaign_name = Some(name.clone());
         }
         let mut data = self.data.clone();
-        let existing = data.campaigns.iter_mut().find(|c| c.id == campaign.id);
-        let reopening = existing.is_some();
-        if let Some(old) = existing {
+        let id = campaign.id;
+        if let Some(old) = data.campaigns.iter_mut().find(|c| c.id == id) {
             if old
                 .path
                 .canonicalize()
-                .ok()
-                .is_some_and(|path| path != campaign.path)
+                .is_ok_and(|path| path != campaign.path)
             {
                 if let Folder::Open(source) = &self.folder {
-                    self.folder = Folder::Copy(Revised::new(source.clone()));
+                    self.folder = Folder::Copy(source.clone());
                 }
                 return Err(format!(
                     "This campaign is already in Splat. Adding the copy in {} changes its heading, gives its notes new IDs, updates references and removes its D&D Beyond link. The original stays as it is.",
                     campaign.path.display()
                 ));
             }
-            *old = campaign.clone();
+            *old = campaign;
         } else {
-            data.campaigns.push(campaign.clone());
+            data.campaigns.push(campaign);
         }
-        if adding {
-            data.active_campaign_id = Some(campaign.id);
+        if editing.is_none() {
+            data.active_campaign_id = Some(id);
         }
         self.persist(data)?;
-        self.clear_form();
-        if adding {
+        self.close_form();
+        if editing.is_none() {
             self.form_open = false;
-            if linking.is_none() {
-                let verb = if reopening { "Opened" } else { "Added" };
-                let name = self.campaign_label(campaign.id).unwrap_or(campaign.name);
-                self.added = Some((campaign.id, format!("{verb} “{name}”.")));
-            }
+            self.added = linking.is_none().then_some(id);
         }
         Ok(linking)
     }
 
-    pub(crate) fn check_copy_folder(&self, root: &Path) -> Result<(), String> {
-        self.data
-            .check_folders(Some((root, FolderKind::Campaign)))?;
-        self.check_settings(&self.data)
-    }
-
-    fn require_writable(&self) -> Result<(), String> {
-        if self.writable {
-            Ok(())
-        } else {
-            Err("Reload valid campaign settings before saving.".into())
-        }
-    }
-
-    fn check_settings(&self, data: &UserData) -> Result<(), String> {
-        self.require_writable()?;
-        self.store
-            .as_ref()
-            .ok_or("Settings are unavailable.")?
-            .check_save(data)
+    /// Give the checked folder a new identity, and open it as a campaign of its own.
+    pub fn register_copy(&mut self) {
+        self.form_error = self.write_campaign_copy().err();
     }
 
     fn write_campaign_copy(&mut self) -> Result<(), String> {
-        if self.fields.name.trim().is_empty() {
-            return Err("Check the copied folder and name first.".into());
+        let (path, _) = self.checked_folder()?;
+        if !self.copy_offer() {
+            return Err("Check the copied folder first.".into());
         }
-        let (path, found) = self.checked_folder()?;
-        let found = found.ok_or("Choose a copied campaign folder first.")?;
-        if !self
-            .all()
-            .iter()
-            .any(|c| c.id == found.id && c.path != path)
-        {
-            return Err("This folder is not a copy of a campaign in Splat.".into());
-        }
-        let copy =
-            crate::content_workspace::PackageCopy::write_campaign(self, &path, &self.fields.name)?;
+        self.data
+            .check_folders(Some((&path, FolderKind::Campaign)))?;
+        self.check_settings(&self.data)?;
+        let copy = PackageCopy::write_campaign(&path, &self.fields.name)?;
         let campaign = CampaignDocument::discover(&path)?.ok_or("Campaign.md is missing.")?;
         let id = campaign.id;
-        let mut after = self.data.clone();
-        let before = after.active_campaign_id.replace(id);
-        after.campaigns.push(campaign);
-        if let Err(error) = self.persist(after) {
+        let mut data = self.data.clone();
+        let before = data.active_campaign_id.replace(id);
+        data.campaigns.push(campaign);
+        if let Err(error) = self.persist(data) {
             return Err(copy.roll_back(error));
         }
-        let name = self
-            .campaign_label(id)
-            .unwrap_or_else(|| self.fields.name.clone());
-        self.clear_form();
+        self.close_form();
         self.form_open = false;
-        self.added = Some((id, String::new()));
-        let copy = std::rc::Rc::new(copy);
-        self.copies.insert(id, copy.clone());
+        self.added = Some(id);
+        let name = self.campaign_label(id).unwrap_or_default();
         self.acts.done(
             id,
-            copy_registered(&name),
+            format!(
+                "Added “{name}” as a new campaign (a copy of a folder Splat knows). Its D&D Beyond link is off."
+            ),
             "Undo add campaign",
             move |page| {
-                let data = page.undo_copy_files(&copy, id, before)?;
-                page.saved(data);
-                Ok(())
+                let mut data = page.data.clone();
+                data.campaigns.retain(|campaign| campaign.id != id);
+                if data.active_campaign_id == Some(id) {
+                    data.active_campaign_id = before.filter(|id| page.campaign(*id).is_some());
+                }
+                page.check_settings(&data)?;
+                copy.undo()?;
+                page.save_settings(data)
             },
         );
-        self.error = None;
         Ok(())
     }
 
-    pub fn campaign_label(&self, id: Uuid) -> Option<String> {
-        self.labeled_campaigns()
-            .find(|(c, _)| c.id == id)
-            .map(|(_, label)| label)
+    pub fn remove_from_splat(&mut self, id: Uuid) {
+        let mut data = self.data.clone();
+        let Some(at) = data.campaigns.iter().position(|c| c.id == id) else {
+            return;
+        };
+        let mut words = format!(
+            "Removed “{}”. Folder kept.",
+            self.campaign_label(id).unwrap_or_default()
+        );
+        let campaign = data.campaigns.remove(at);
+        let next = data.campaigns.first().map(|c| c.id);
+        let was_open = data.active_campaign_id == Some(id);
+        if was_open {
+            data.active_campaign_id = next;
+        }
+        if let Err(error) = self.persist(data) {
+            self.error = Some(error);
+            return;
+        }
+        if let Some(name) = next
+            .filter(|_| was_open)
+            .and_then(|id| self.campaign_label(id))
+        {
+            words += &format!(" Opened “{name}”.");
+        }
+        let label = format!("Undo remove {}", campaign.name);
+        self.acts.done(id, words, label, move |page| {
+            let mut data = page.data.clone();
+            let in_splat = |c: &Campaign| c.id == id || c.path == campaign.path;
+            if data.campaigns.iter().any(in_splat) {
+                return Err(format!("{} is in Splat again.", campaign.name));
+            }
+            let restored = CampaignDocument::load(&campaign)
+                .map_err(|error| format!("Undo cannot put {} back: {error}", campaign.name))?;
+            let at = at.min(data.campaigns.len());
+            data.campaigns.insert(at, restored.campaign);
+            if was_open && data.active_campaign_id == next {
+                data.active_campaign_id = Some(id);
+            }
+            page.save_settings(data)
+        });
     }
 
-    pub fn all(&self) -> &[Campaign] {
-        &self.data.campaigns
+    pub fn choose(&mut self, id: Option<Uuid>) {
+        let mut data = self.data.clone();
+        data.active_campaign_id = id;
+        let Err(error) = self.persist(data) else {
+            return;
+        };
+        let label = |id: Option<Uuid>| id.and_then(|id| self.campaign_label(id));
+        let tried = label(id).map_or("Could not close the campaign.".into(), |name| {
+            format!("Could not open “{name}”.")
+        });
+        let kept = label(self.active_id())
+            .map_or(String::new(), |name| format!(" “{name}” is still open."));
+        self.switch_error = Some(format!("{tried}{kept} {error}"));
+    }
+
+    fn check_settings(&self, data: &UserData) -> Result<(), String> {
+        if !self.writable {
+            return Err("Reload valid campaign settings before saving.".into());
+        }
+        let store = self.store.as_ref().ok_or("Settings are unavailable.")?;
+        store.check_save(data)
+    }
+
+    pub fn reload_from_disk(&mut self) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        self.form_error = None;
+        self.folder = Folder::Unchecked;
+        let loaded = store.load().and_then(|mut data| {
+            self.read_manifests(&mut data);
+            data.validate()?;
+            Ok(data)
+        });
+        self.writable = loaded.is_ok();
+        match loaded {
+            Ok(data) => {
+                if let Some(id) = self.editing()
+                    && let Some(saved) = data.campaigns.iter().find(|c| c.id == id)
+                {
+                    self.start_edit(saved, false);
+                }
+                self.replace_data(data);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn read_manifests(&mut self, data: &mut UserData) {
+        self.manifest_errors.clear();
+        for campaign in &mut data.campaigns {
+            match CampaignDocument::load(campaign) {
+                Ok(document) => {
+                    self.remember_campaign_document(&document);
+                    *campaign = document.campaign;
+                }
+                Err(error) => {
+                    let error = format!("{}: {error}", campaign.path.display());
+                    self.manifest_errors.insert(campaign.id, error);
+                    *campaign =
+                        crate::persistence::registration(campaign.id, campaign.path.clone());
+                }
+            }
+        }
+    }
+
+    pub fn remember_campaign_document(&self, document: &CampaignDocument) {
+        self.held_manifests.borrow_mut().insert(
+            document.campaign.id,
+            (document.path.clone(), document.text.clone()),
+        );
+    }
+
+    /// Write the settings, and each manifest whose campaign changed, as one save.
+    fn persist(&mut self, data: UserData) -> Result<(), String> {
+        self.check_settings(&data)?;
+        let mut changes = Vec::new();
+        for campaign in &data.campaigns {
+            let previous = self.campaign(campaign.id);
+            if previous != Some(campaign) {
+                self.check_selection_draft(campaign.id)?;
+                let change = CampaignDocument::metadata_change(campaign, previous)?;
+                if change.before != change.after {
+                    changes.push(change);
+                }
+            }
+        }
+        if self.data.same_settings(&data) {
+            crate::file_batch::apply(&changes)?;
+        } else if let Some(store) = &mut self.store {
+            store.save_with(&data, changes)?;
+        }
+        self.saved(data);
+        Ok(())
+    }
+
+    /// Write the settings alone: every manifest is as the DM wants it.
+    fn save_settings(&mut self, data: UserData) -> Result<(), String> {
+        self.check_settings(&data)?;
+        if let Some(store) = &mut self.store {
+            store.save_with(&data, Vec::new())?;
+        }
+        self.saved(data);
+        Ok(())
+    }
+
+    fn saved(&mut self, data: UserData) {
+        let mut read = data.clone();
+        self.read_manifests(&mut read);
+        self.replace_data(if read.validate().is_ok() { read } else { data });
+        self.error = None;
+    }
+
+    fn replace_data(&mut self, data: UserData) {
+        self.switch_error = None;
+        if self.data.active_campaign_id != data.active_campaign_id {
+            self.added = None;
+            if let Some(id) = self.data.active_campaign_id {
+                self.packages.changed(id);
+            }
+        }
+        let old = std::mem::replace(&mut self.data, data);
+        let ids = old.campaigns.iter().chain(&self.data.campaigns);
+        for id in ids.map(|c| c.id).collect::<std::collections::HashSet<_>>() {
+            let before = old.campaigns.iter().find(|c| c.id == id);
+            let after = self.data.campaigns.iter().find(|c| c.id == id);
+            if before != after {
+                self.acts.changed(id);
+                self.forms.changed(id);
+            }
+            let link = |c: Option<&Campaign>| c.map(|c| c.dndbeyond_campaign_id.clone());
+            if link(before) != link(after) {
+                self.links.changed(id);
+            }
+        }
+        if self.editing().is_some_and(|id| self.campaign(id).is_none()) {
+            self.show_form(FormOwner::Local);
+        }
+    }
+
+    fn check_manifest_target(&self, campaign: &Campaign) -> Result<(), String> {
+        if self.active_campaign().as_ref() != Some(campaign) {
+            return Err("The campaign changed. Check the folder again.".into());
+        }
+        self.check_settings(&self.data)
+    }
+
+    pub fn holds_manifest(&self, id: Uuid) -> bool {
+        self.held_manifests.borrow().contains_key(&id)
+    }
+
+    /// Write a missing Campaign.md: the words Splat last read, or a new one.
+    pub fn write_campaign_again(&mut self, campaign: &Campaign) -> Result<ManifestWrite, String> {
+        self.check_manifest_target(campaign)?;
+        if CampaignDocument::discover(&campaign.path)?.is_some() {
+            return Err("The campaign already has a manifest. Reload before writing.".into());
+        }
+        let held = self.held_manifests.get_mut().get(&campaign.id).cloned();
+        let (path, text) = match held {
+            Some(held) => held,
+            None => {
+                let document = CampaignDocument::new(campaign)?;
+                (document.path, document.text)
+            }
+        };
+        let entry = splat::content::Entry::parse(&path, &text)?;
+        let restored = crate::content_workspace::campaign_metadata(&entry, &campaign.path)?;
+        if restored.id != campaign.id {
+            return Err("The saved manifest belongs to another campaign.".into());
+        }
+        if let Some(id) = &restored.dndbeyond_campaign_id
+            && self
+                .linked_campaign(id)
+                .is_some_and(|other| other.id != campaign.id)
+        {
+            return Err(OTHER_LINK.into());
+        }
+        let write = ManifestWrite::restore_campaign(campaign, &path, &text)?;
+        self.reload_from_disk();
+        Ok(write)
+    }
+
+    pub fn undo_campaign_write(
+        &mut self,
+        campaign: &Campaign,
+        write: &ManifestWrite,
+    ) -> Result<(), String> {
+        self.check_manifest_target(campaign)?;
+        write.undo()?;
+        self.reload_from_disk();
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_for_test(&mut self, campaign: &Campaign) {
+        let mut data = self.data.clone();
+        if self.campaign(campaign.id).is_none() {
+            data.campaigns.push(campaign.clone());
+        }
+        data.active_campaign_id = Some(campaign.id);
+        self.persist(data).unwrap();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn link(&mut self, remote: Option<String>) -> Result<(), String> {
+        let id = self.active_id().ok_or("Select a local campaign.")?;
+        self.write_link(id, remote, None)
+    }
+
+    pub(crate) fn write_link(
+        &mut self,
+        id: Uuid,
+        remote: Option<String>,
+        name: Option<String>,
+    ) -> Result<(), String> {
+        let mut data = self.data.clone();
+        let c = data
+            .campaigns
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or("That campaign is no longer in Splat.")?;
+        c.dndbeyond_campaign_id = remote;
+        c.dndbeyond_campaign_name = name;
+        self.persist(data)
+    }
+
+    pub(crate) fn cache_remote_name(
+        &mut self,
+        id: Uuid,
+        remote: &str,
+        name: &str,
+    ) -> Result<(), String> {
+        if self.check_selection_draft(id).is_ok()
+            && self
+                .linked_campaign(remote)
+                .is_some_and(|c| c.id == id && c.dndbeyond_campaign_name.as_deref() != Some(name))
+        {
+            self.write_link(id, Some(remote.into()), Some(name.into()))?;
+        }
+        Ok(())
+    }
+
+    pub fn linked_campaign(&self, remote_id: &str) -> Option<&Campaign> {
+        self.all().iter().find(|c| links_to(c, remote_id))
+    }
+
+    pub fn modules(&self) -> &[Module] {
+        &self.data.modules
+    }
+
+    pub fn registered_module(&self, id: Uuid) -> Option<&Module> {
+        self.modules().iter().find(|module| module.id == id)
+    }
+
+    pub fn unregistered_modules(&self) -> &[Module] {
+        &self.data.unregistered_modules
+    }
+
+    pub fn unregistered_module(&self, id: Uuid) -> Option<&Module> {
+        let mut known = self.unregistered_modules().iter();
+        known.find(|module| module.id == id)
     }
 
     pub fn package_folder(&self, name: &str) -> Result<PathBuf, String> {
@@ -543,101 +1008,23 @@ impl Campaigns {
             .join(name))
     }
 
-    pub fn modules(&self) -> &[Module] {
-        &self.data.modules
-    }
-
-    pub fn module_positions(&self) -> &Revised<HashMap<Uuid, usize>> {
-        &self.module_positions
-    }
-
-    fn replace_data(&mut self, data: UserData) {
-        self.switch_error = None;
-        if self.data.active_campaign_id != data.active_campaign_id {
-            if let Some(id) = self.data.active_campaign_id {
-                self.packages.changed(id);
-                self.manifests.remove(&id);
-            }
-            self.opened_after_removal = None;
-            if let Some((_, words)) = &mut self.added {
-                *words = "Current campaign.".into();
-            }
-        }
-        let old = self.data.by_id();
-        let new = data.by_id();
-        for id in old.keys().chain(new.keys()) {
-            if old.get(id) != new.get(id) {
-                self.acts.changed(id);
-                self.copies.remove(id);
-                if old
-                    .get(id)
-                    .zip(new.get(id))
-                    .is_none_or(|(a, b)| a.dndbeyond_campaign_id != b.dndbeyond_campaign_id)
-                {
-                    self.links.changed(id);
-                }
-                if old
-                    .get(id)
-                    .zip(new.get(id))
-                    .is_none_or(|(a, b)| a.name != b.name || a.path != b.path)
-                {
-                    self.details.changed(id);
-                }
-                if !new.contains_key(id)
-                    && self.added.as_ref().is_some_and(|(owner, _)| owner == id)
-                {
-                    self.added = None;
-                }
-            }
-        }
-        if let Some(id) = self.editing()
-            && !new.contains_key(&id)
-        {
-            self.hold_form();
-            self.clear_form();
-        }
-        if self.data.modules != data.modules {
-            self.module_positions = index_modules(&data.modules);
-        }
-        self.data = data;
-    }
-
-    pub fn active_id(&self) -> Option<Uuid> {
-        self.data.active_campaign_id.filter(|_| self.writable)
-    }
-
-    pub fn registered_module(&self, id: Uuid) -> Option<&Module> {
-        self.data.modules.get(*self.module_positions.get(&id)?)
-    }
-
-    pub fn unregistered_modules(&self) -> &[Module] {
-        &self.data.unregistered_modules
-    }
-
-    pub fn unregistered_module(&self, id: Uuid) -> Option<&Module> {
-        self.data
-            .unregistered_modules
-            .iter()
-            .find(|module| module.id == id)
-    }
-
-    pub fn set_selection_draft(&mut self, owner: Option<Uuid>) {
-        self.selection_draft = owner;
-    }
-
     pub fn selection_block(&self) -> Option<&'static str> {
-        self.active_id().and_then(|id| self.selection_block_for(id))
-    }
-
-    fn selection_block_for(&self, owner: Uuid) -> Option<&'static str> {
-        self.selection_draft
-            .filter(|id| *id == owner)
-            .map(|_| "Save or discard your changes in Campaign → Packages first.")
+        let draft = self
+            .selection_draft
+            .filter(|id| Some(*id) == self.active_id());
+        draft.map(|_| SELECTION_DRAFT)
     }
 
     pub fn check_choice(&self) -> Result<(), String> {
-        self.selection_block()
-            .map_or(Ok(()), |reason| Err(reason.to_owned()))
+        self.selection_block().map_or(Ok(()), |why| Err(why.into()))
+    }
+
+    /// Unsaved package choices hold the manifest of their campaign.
+    fn check_selection_draft(&self, campaign: Uuid) -> Result<(), String> {
+        if self.selection_draft == Some(campaign) {
+            return Err(SELECTION_DRAFT.into());
+        }
+        Ok(())
     }
 
     pub fn register_module(&mut self, module: Module) -> Result<(), String> {
@@ -710,21 +1097,6 @@ impl Campaigns {
         module.name = name;
         self.persist(data)
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn at(path: PathBuf) -> Self {
-        let mut campaigns = Self::new(Some(Store::at(path)));
-        campaigns.reload_from_disk();
-        campaigns
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn open_for_test(&mut self, campaign: &Campaign) {
-        let mut data = self.data.clone();
-        if !data.campaigns.iter().any(|known| known.id == campaign.id) {
-            data.campaigns.push(campaign.clone());
-        }
-        data.active_campaign_id = Some(campaign.id);
-        self.persist(data).unwrap();
-    }
 
     pub fn unregister_module(&mut self, module: &Module) -> Result<(), String> {
         let id = module.id;
@@ -744,9 +1116,7 @@ impl Campaigns {
                 }
             }
             if changed {
-                if let Some(reason) = self.selection_block_for(campaign.id) {
-                    return Err(reason.into());
-                }
+                self.check_selection_draft(campaign.id)?;
                 document.save()?;
             }
         }
@@ -756,505 +1126,10 @@ impl Campaigns {
         data.modules.retain(|m| m.id != id);
         self.persist(data)
     }
-
-    pub fn reload_from_disk(&mut self) {
-        self.form_error = None;
-        self.folder = Folder::Unchecked;
-        let Some(store) = &mut self.store else {
-            return;
-        };
-        let loaded = store.load().and_then(|mut data| {
-            self.manifest_errors.clear();
-            for campaign in &mut data.campaigns {
-                self.read_registration(campaign);
-            }
-            data.validate()?;
-            Ok(data)
-        });
-        let data = match loaded {
-            Ok(data) => data,
-            Err(error) => {
-                self.list_result(Some(error));
-                self.writable = false;
-                return;
-            }
-        };
-        if let Some(id) = self.editing()
-            && let Some(saved) = data.campaigns.iter().find(|c| c.id == id)
-        {
-            self.start_edit(saved, false);
-        }
-        self.replace_data(data);
-        self.end_superseded();
-        self.show_manifest_errors();
-        self.writable = true;
-    }
-
-    fn read_registration(&mut self, campaign: &mut Campaign) {
-        match CampaignDocument::load(campaign) {
-            Ok(document) => {
-                *campaign = document.campaign;
-                self.manifest_errors.remove(&campaign.id);
-                self.held_manifests
-                    .get_mut()
-                    .insert(campaign.id, (document.path, document.text));
-            }
-            Err(error) => {
-                self.manifest_errors
-                    .insert(campaign.id, format!("{}: {error}", campaign.path.display()));
-                *campaign = crate::persistence::registration(campaign.id, campaign.path.clone());
-            }
-        }
-    }
-
-    fn show_manifest_errors(&mut self) {
-        let error = (!self.manifest_errors.is_empty()).then(|| {
-            self.manifest_errors
-                .values()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n")
-        });
-        self.list_result(error);
-    }
-
-    fn persist(&mut self, data: UserData) -> Result<(), String> {
-        self.check_settings(&data)?;
-        let existing = self.data.by_id();
-        let mut changes = Vec::new();
-        for campaign in &data.campaigns {
-            let previous = existing.get(&campaign.id).copied();
-            if previous != Some(campaign) {
-                if let Some(reason) = self.selection_block_for(campaign.id) {
-                    return Err(reason.into());
-                }
-                let change = CampaignDocument::metadata_change(campaign, previous)?;
-                if change.before != change.after {
-                    changes.push(change);
-                }
-            }
-        }
-        if self.data.same_settings(&data) {
-            crate::file_batch::apply(&changes)?;
-        } else {
-            self.store
-                .as_mut()
-                .ok_or("Settings are unavailable.")?
-                .save_with(&data, changes)?;
-        }
-        self.saved(data);
-        Ok(())
-    }
-
-    fn saved(&mut self, data: UserData) {
-        self.replace_data(data);
-        self.hold_manifests();
-        self.list_result(None);
-    }
-
-    fn hold_manifests(&mut self) {
-        for campaign in &self.data.campaigns {
-            if let Ok(document) = CampaignDocument::load(campaign) {
-                self.manifest_errors.remove(&campaign.id);
-                self.remember_campaign_document(&document);
-            }
-        }
-    }
-
-    pub fn remember_campaign_document(&self, document: &CampaignDocument) {
-        self.held_manifests.borrow_mut().insert(
-            document.campaign.id,
-            (document.path.clone(), document.text.clone()),
-        );
-    }
-
-    pub fn campaign_write_preview(&self, campaign: &Campaign) -> (String, &'static str) {
-        let held = self.held_manifests.borrow();
-        let Some(entry) = held
-            .get(&campaign.id)
-            .and_then(|(p, t)| splat::content::Entry::parse(p, t).ok())
-        else {
-            return (NO_CAMPAIGN_COPY.into(), "Write a new Campaign.md");
-        };
-        let size = |key: &str| match entry.fields.get(key) {
-            Some(serde_yaml_ng::Value::Mapping(m)) => m.len(),
-            Some(serde_yaml_ng::Value::Sequence(s)) => s.len(),
-            _ => 0,
-        };
-        let counts = [
-            design::count(size("splat_packages"), "package", "packages"),
-            design::count(size("splat_rule_choices"), "rule", "rules"),
-        ];
-        let text = counts
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let kept = if text.is_empty() {
-            "no package or rule selections"
-        } else {
-            &text
-        };
-        (
-            format!("Campaign.md is missing. Splat still has the copy it last read: {kept}."),
-            "Write Campaign.md again",
-        )
-    }
-
-    fn check_manifest_target(&self, campaign: &Campaign) -> Result<(), String> {
-        if self.active_campaign().as_ref() != Some(campaign) {
-            return Err("The campaign changed. Check the folder again.".into());
-        }
-        self.check_settings(&self.data)
-    }
-
-    fn refresh_manifest(&mut self, id: Uuid) {
-        let mut data = self.data.clone();
-        let Some(campaign) = data.campaigns.iter_mut().find(|c| c.id == id) else {
-            return;
-        };
-        self.read_registration(campaign);
-        if self.editing() == Some(id) {
-            self.start_edit(campaign, false);
-        }
-        self.replace_data(data);
-        self.show_manifest_errors();
-    }
-
-    pub fn write_campaign_again(
-        &mut self,
-        campaign: &Campaign,
-    ) -> Result<crate::content_workspace::ManifestWrite, String> {
-        self.check_manifest_target(campaign)?;
-        if CampaignDocument::discover(&campaign.path)?.is_some() {
-            return Err("The campaign already has a manifest. Reload before writing.".into());
-        }
-        let (path, text) = match self.held_manifests.get_mut().get(&campaign.id) {
-            Some(held) => held.clone(),
-            None => {
-                let document = CampaignDocument::new(campaign)?;
-                (document.path, document.text)
-            }
-        };
-        let entry = splat::content::Entry::parse(&path, &text)?;
-        let restored = crate::content_workspace::campaign_metadata(&entry, &campaign.path)?;
-        if restored.id != campaign.id {
-            return Err("The saved manifest belongs to another campaign.".into());
-        }
-        if let Some(id) = &restored.dndbeyond_campaign_id
-            && self
-                .linked_campaign(id)
-                .is_some_and(|other| other.id != campaign.id)
-        {
-            return Err(OTHER_LINK.into());
-        }
-        let write =
-            crate::content_workspace::ManifestWrite::restore_campaign(campaign, &path, &text)?;
-        self.refresh_manifest(campaign.id);
-        Ok(write)
-    }
-
-    pub fn undo_campaign_write(
-        &mut self,
-        campaign: &Campaign,
-        write: &crate::content_workspace::ManifestWrite,
-    ) -> Result<(), String> {
-        self.check_manifest_target(campaign)?;
-        if write.root != campaign.path {
-            return Err("The campaign folder changed. Reload before undoing.".into());
-        }
-        write.undo()?;
-        self.refresh_manifest(campaign.id);
-        Ok(())
-    }
-
-    pub fn link(&mut self, remote: Option<String>) -> Result<(), String> {
-        let campaign = self.active_campaign().ok_or("Select a local campaign.")?;
-        if campaign.dndbeyond_campaign_id == remote {
-            return Ok(());
-        }
-        self.write_link(campaign.id, remote, None)
-    }
-
-    pub(crate) fn write_link(
-        &mut self,
-        id: Uuid,
-        remote: Option<String>,
-        name: Option<String>,
-    ) -> Result<(), String> {
-        let mut data = self.data.clone();
-        let c = data
-            .campaigns
-            .iter_mut()
-            .find(|c| c.id == id)
-            .ok_or("That campaign is no longer in Splat.")?;
-        c.dndbeyond_campaign_id = remote;
-        c.dndbeyond_campaign_name = name;
-        self.persist(data)
-    }
-
-    pub(crate) fn cache_remote_name(
-        &mut self,
-        id: Uuid,
-        remote: &str,
-        name: &str,
-    ) -> Result<(), String> {
-        if self.selection_block_for(id).is_none()
-            && self
-                .linked_campaign(remote)
-                .is_some_and(|c| c.id == id && c.dndbeyond_campaign_name.as_deref() != Some(name))
-        {
-            self.write_link(id, Some(remote.into()), Some(name.into()))?;
-        }
-        Ok(())
-    }
-
-    pub fn linked_campaign(&self, remote_id: &str) -> Option<&Campaign> {
-        self.all().iter().find(|c| links_to(c, remote_id))
-    }
-
-    pub fn linked_labels(&self) -> HashMap<u64, (Uuid, String)> {
-        self.labeled_campaigns()
-            .filter_map(|(campaign, label)| {
-                let remote = campaign.dndbeyond_campaign_id.as_deref()?.parse().ok()?;
-                Some((remote, (campaign.id, label)))
-            })
-            .collect()
-    }
-
-    fn clear_form(&mut self) {
-        self.end_copy_offer();
-        self.form_error = None;
-        if matches!(self.owner, FormOwner::Local) {
-            self.clear.clear();
-        }
-        self.owner = FormOwner::Local;
-        self.fields = std::mem::take(&mut self.local);
-        self.folder = Folder::Unchecked;
-    }
-
-    pub fn active_campaign(&self) -> Option<Campaign> {
-        let id = self.active_id()?;
-        self.data.campaigns.iter().find(|c| c.id == id).cloned()
-    }
-
-    pub fn switcher_label(&self) -> &str {
-        let current = self.data.active_campaign_id;
-        self.data
-            .campaigns
-            .iter()
-            .find(|p| Some(p.id) == current)
-            .map(|p| p.name.as_str())
-            .unwrap_or(if self.data.campaigns.is_empty() {
-                "No campaign"
-            } else {
-                "Open a campaign"
-            })
-    }
-
-    pub fn switcher_lock<'a>(&self, blocked: Option<&'a str>) -> Option<&'a str> {
-        if self.writable {
-            blocked
-        } else {
-            Some("Reload valid campaign settings in Settings first.")
-        }
-    }
-
-    pub fn switch_error(&self) -> Option<&str> {
-        self.switch_error.as_deref()
-    }
-
-    pub fn choose(&mut self, id: Option<Uuid>) {
-        let mut data = self.data.clone();
-        data.active_campaign_id = id;
-        if let Err(error) = self.persist(data) {
-            let tried = id.and_then(|id| self.campaign_label(id)).map_or_else(
-                || "Could not close the campaign.".to_owned(),
-                |name| format!("Could not open “{name}”."),
-            );
-            let kept = self
-                .active_id()
-                .and_then(|id| self.campaign_label(id))
-                .map_or_else(
-                    || "No campaign is open.".to_owned(),
-                    |name| format!("“{name}” is still open."),
-                );
-            self.switch_error = Some(format!("{tried} {kept} {error}"));
-        }
-    }
-
-    pub fn link_lock(blocked: Option<&str>) -> Option<&str> {
-        blocked.map(|reason| match reason {
-            PAUSE_TO_SWITCH => {
-                "Pause the fight to change the folder, the session folder or the link."
-            }
-            CLOSE_TO_SWITCH => {
-                "Close the fight to change the folder, the session folder or the link."
-            }
-            _ => reason,
-        })
-    }
-
-    pub fn end_superseded(&mut self) {
-        self.manifests.retain(|id, write| {
-            if !write.on_disk() {
-                self.packages.changed(id);
-            }
-            self.packages.of(id).is_some()
-        });
-        self.copies.retain(|id, copy| {
-            if !copy.on_disk() {
-                self.acts.changed(id);
-                return false;
-            }
-            self.acts.of(id).is_some()
-        });
-    }
-
-    fn register_again(
-        &mut self,
-        campaign: &Campaign,
-        at: usize,
-        opened: Option<Option<Uuid>>,
-        before: &[u8],
-        written: &[u8],
-    ) -> Result<(), String> {
-        if self
-            .all()
-            .iter()
-            .any(|c| c.id == campaign.id || c.path == campaign.path)
-        {
-            return Err(format!("{} is in Splat again.", campaign.name));
-        }
-        if !campaign.path.is_dir() {
-            return Err(format!(
-                "The folder of {} is gone, so Undo cannot put it back. Add the campaign again from its new folder.",
-                campaign.name
-            ));
-        }
-        let restored = CampaignDocument::load(campaign)
-            .map_err(|error| format!("Undo cannot put {} back: {error}", campaign.name))?;
-        self.require_writable()?;
-        let mut data = self.data.clone();
-        data.campaigns
-            .insert(at.min(data.campaigns.len()), restored.campaign);
-        if opened.is_some_and(|opened| opened == data.active_campaign_id) {
-            data.active_campaign_id = Some(campaign.id);
-        }
-        let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
-        if store.baseline() == Some(written) {
-            data.validate()?;
-            store.put_back(written, before)?;
-        } else {
-            store.save_with(&data, Vec::new())?;
-        }
-        self.saved(data);
-        Ok(())
-    }
-
-    fn undo_copy_files(
-        &mut self,
-        copy: &crate::content_workspace::PackageCopy,
-        id: Uuid,
-        active: Option<Uuid>,
-    ) -> Result<UserData, String> {
-        let mut data = self.data.clone();
-        data.campaigns.retain(|campaign| campaign.id != id);
-        if data.active_campaign_id == Some(id) {
-            data.active_campaign_id =
-                active.filter(|active| data.campaigns.iter().any(|c| c.id == *active));
-        }
-        self.require_writable()?;
-        let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
-        store.check_save(&data)?;
-        copy.undo()?;
-        store.save_with(&data, Vec::new())?;
-        Ok(data)
-    }
-
-    pub fn import_available(&self, account: &crate::dndbeyond::DndBeyond) -> bool {
-        self.import_id().is_none_or(|id| {
-            account.remotes().any(|remote| remote.id == id) && self.linked_campaign(id).is_none()
-        })
-    }
-
-    pub fn import_id(&self) -> Option<&str> {
-        match &self.owner {
-            FormOwner::Import { id, .. } => Some(id),
-            _ => None,
-        }
-    }
-
-    pub fn importing(&self, remote: &str) -> bool {
-        self.import_id() == Some(remote)
-    }
-
-    pub fn follow_added(&mut self, id: Uuid) -> bool {
-        if self.active_id() == Some(id)
-            && let Some((owner, words)) = &mut self.added
-            && *owner == id
-        {
-            words.clear();
-            return true;
-        }
-        false
-    }
-
-    pub fn focus_add(&mut self) {
-        if !matches!(self.owner, FormOwner::Local) {
-            self.hold_form();
-            self.clear_form();
-        }
-        self.form_open = true;
-        self.focus_name = true;
-    }
-
-    pub fn form_open(&self) -> bool {
-        self.editing().is_some() || self.form_open
-    }
-
-    fn details_edits(&self) -> Option<(Option<&str>, Option<&str>)> {
-        let id = self.editing()?;
-        let saved = self.data.campaigns.iter().find(|c| c.id == id)?;
-        let name = (self.fields.name.trim() != saved.name).then_some(self.fields.name.as_str());
-        let path =
-            (Path::new(self.fields.path.trim()) != saved.path).then_some(self.fields.path.as_str());
-        (name.is_some() || path.is_some()).then_some((name, path))
-    }
-
-    pub fn form_unchanged(&self) -> bool {
-        self.editing().is_some() && self.details_edits().is_none()
-    }
-
-    pub fn form_reason_words(&self) -> Option<&'static str> {
-        if !self.fields.path.trim().is_empty() && !Path::new(self.fields.path.trim()).is_absolute()
-        {
-            return Some("Enter the full folder path or choose a folder.");
-        }
-        if self.editing().is_none() {
-            match self.add_action() {
-                AddAction::Checking => return Some("Wait for the folder check."),
-                AddAction::Check | AddAction::Open | AddAction::Link => return None,
-                AddAction::Add => {}
-            }
-        }
-        match (
-            self.fields.name.trim().is_empty(),
-            self.fields.path.trim().is_empty(),
-        ) {
-            (true, true) if self.all().is_empty() && !self.import_open() => {
-                Some("Type a name to start a campaign, or browse to open one.")
-            }
-            (true, true) => Some("Enter a campaign name and a folder first."),
-            (true, false) => Some("Enter a campaign name first."),
-            (false, true) => Some("Choose a folder first."),
-            (false, false) if self.form_unchanged() => Some("No changes to save."),
-            (false, false) => None,
-        }
-    }
 }
-pub const CLOSE_TO_SWITCH: &str = "Close the fight to change campaigns.";
-pub const PAUSE_TO_SWITCH: &str = "Pause the fight to change campaigns.";
+
+const SELECTION_DRAFT: &str = "Save or discard your changes in Campaign → Packages first.";
+const OTHER_LINK: &str = "This folder is linked to another D&D Beyond campaign.";
 pub const FOLDER_HELP: &str = "Notes, encounters and runs go here. An Obsidian vault folder works.";
 
 fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
@@ -1267,7 +1142,6 @@ fn links_to(campaign: &Campaign, remote_id: &str) -> bool {
         .and_then(|id| id.parse::<u64>().ok())
         == Some(remote)
 }
-const OTHER_LINK: &str = "This folder is linked to another D&D Beyond campaign.";
 
 fn discover_folder(path: &Path) -> Result<Option<Campaign>, String> {
     let root = path
@@ -1277,12 +1151,6 @@ fn discover_folder(path: &Path) -> Result<Option<Campaign>, String> {
         return Err("Choose a campaign folder inside a drive.".into());
     }
     CampaignDocument::discover(&root)
-}
-
-fn folder_preview(path: &str) -> Option<String> {
-    let path = Path::new(path.trim());
-    (path.is_absolute() && path.file_name().is_some() && !path.exists())
-        .then(|| path.display().to_string())
 }
 
 fn make_folder(path: &str, data: &UserData) -> Result<(), String> {
@@ -1297,13 +1165,6 @@ fn make_folder(path: &str, data: &UserData) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(splat_content::file_fault::on_make_folder(path))
 }
 
-pub fn copy_registered(name: &str) -> String {
-    format!(
-        "Added “{name}” as a new campaign (a copy of a folder Splat knows). Its D&D Beyond link is off."
-    )
-}
-#[path = "campaigns/view.rs"]
-mod view;
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -1336,12 +1197,23 @@ mod tests {
         campaigns.reload_from_disk();
         assert_eq!(campaigns.all().len(), 2);
         assert_eq!(campaigns.active_campaign(), Some(healthy.clone()));
-        assert!(format!("{:?}", campaigns.error).contains("Campaign.md"));
+        let broken = campaigns.all()[0].id;
+        assert!(
+            campaigns
+                .manifest_error(broken)
+                .unwrap()
+                .contains("Campaign.md")
+        );
         std::fs::write(&path, &valid).unwrap();
         std::fs::write(path.with_file_name("Campaign copy.md"), &valid).unwrap();
         let reopened = Campaigns::at(settings);
         assert_eq!(reopened.active_campaign(), Some(healthy));
-        assert!(format!("{:?}", reopened.error).contains("Campaign copy.md"));
+        assert!(
+            reopened
+                .manifest_error(broken)
+                .unwrap()
+                .contains("Campaign copy.md")
+        );
     }
     #[test]
     fn deleted_campaign_manifest_needs_explicit_repair_and_keeps_held_choices() {
@@ -1364,15 +1236,13 @@ mod tests {
         campaigns.reload_from_disk();
         assert!(!path.exists());
         assert!(CampaignDocument::load(&campaign).is_err());
-        assert!(format!("{:?}", campaigns.error).contains("Campaign.md is missing"));
-        let (preview, action) = campaigns.campaign_write_preview(&campaign);
-        assert!(preview.contains("Splat still has the copy it last read: 1 package."));
-        assert_eq!(action, "Write Campaign.md again");
-        let fresh = Campaigns::at(temp.path().join("new-settings.json"));
-        assert_eq!(
-            fresh.campaign_write_preview(&campaign),
-            (NO_CAMPAIGN_COPY.into(), "Write a new Campaign.md")
+        assert!(
+            campaigns
+                .manifest_error(campaign.id)
+                .unwrap()
+                .contains("Campaign.md is missing")
         );
+        assert!(campaigns.holds_manifest(campaign.id));
         let missing = campaigns.active_campaign().unwrap();
         assert_eq!(missing.dndbeyond_campaign_id, None);
         assert!(campaigns.write_campaign_again(&campaign).is_err());
