@@ -142,7 +142,7 @@ impl Snapshot {
             let notes = notes.into_iter().map(|(rank, at)| (rank, Hit::Written(at)));
             let mut found: Vec<_> = entries.chain(notes).collect();
             found.sort_by_key(|(rank, _)| *rank);
-            index.with_headings(&found, &query)
+            index.with_headings(found, &query)
         };
         let named = |hit: &&Hit| {
             matches!(hit, Hit::Entry(at) if index.items[*at].in_world()
@@ -292,30 +292,28 @@ impl ContentIndex {
         notes
     }
 
-    /// The headings that match come before their note, and after every exact name.
-    fn with_headings(&self, found: &[(Rank, Hit)], query: &str) -> Vec<Hit> {
+    /// A heading ranks as a name, after the entries with a name that fits as well.
+    fn with_headings(&self, found: Vec<(Rank, Hit)>, query: &str) -> Vec<Hit> {
         let typed = Typed::new(query);
-        let exact = found.partition_point(|(rank, _)| *rank == Rank::typed(0));
-        let shown = |hit: &Hit| match hit {
-            Hit::Entry(at) => self.items[*at].searched(),
-            _ => true,
-        };
-        let names = found[..exact].iter().map(|(_, hit)| *hit);
-        let mut hits: Vec<Hit> = names.filter(shown).collect();
-        for (row, &(_, hit)) in found.iter().enumerate() {
-            if let Hit::Entry(at) = hit {
-                for (n, (heading, _)) in self.items[at].headings().iter().enumerate() {
-                    let rank = typed.name(&heading.to_lowercase());
-                    if rank.is_some_and(|rank| !rank.typo) {
-                        hits.push(Hit::Heading(at, n));
-                    }
+        let mut hits = Vec::new();
+        for (rank, hit) in found {
+            let Hit::Entry(at) = hit else {
+                hits.push((rank, false, hit));
+                continue;
+            };
+            let item = &self.items[at];
+            for (n, (heading, _)) in item.headings().iter().enumerate() {
+                let rank = typed.name(&heading.to_lowercase());
+                if let Some(rank) = rank.filter(|rank| !rank.typo) {
+                    hits.push((rank, true, Hit::Heading(at, n)));
                 }
             }
-            if row >= exact && shown(&hit) {
-                hits.push(hit);
+            if item.searched() {
+                hits.push((rank, false, hit));
             }
         }
-        hits
+        hits.sort_by_key(|&(rank, heading, _)| (rank, heading));
+        hits.into_iter().map(|(.., hit)| hit).collect()
     }
 
     pub(crate) fn names_exactly(&self, query: &str) -> bool {

@@ -467,7 +467,16 @@ impl Item {
         self.outline.get_or_init(|| {
             use crate::note_draft::headings::{LinkHeading, headings};
             let body = world::edit::editor_body(&self.entry.body, &self.entry.name);
-            let words: Vec<_> = headings(body).iter().map(|h| h.words.clone()).collect();
+            let mut words: Vec<_> = headings(body).iter().map(|h| h.words.clone()).collect();
+            if self.is_note() {
+                // Also a heading in a quote, which has no section of its own.
+                let shown = crate::note_editor::comments::without_comments(body);
+                for quoted in world::headings(&shown) {
+                    if !words.contains(&quoted) {
+                        words.push(quoted);
+                    }
+                }
+            }
             let mut counts = HashMap::new();
             for words in &words {
                 *counts.entry(LinkHeading::heading(words)).or_insert(0) += 1;

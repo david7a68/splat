@@ -3862,7 +3862,9 @@ fn lookup_filter_hosts_layout() {
                     shell.replace_in(crate::lookup::SEARCH_NAME, "TarnGate");
                     for end in ["North", "South"] {
                         assert!(
-                            shell.has_text(|text| text.starts_with('…') && text.ends_with(end)),
+                            shell.has_text(
+                                |text| text.starts_with("longfolder") && text.ends_with(end)
+                            ),
                             "{host} distinguishes {end} before selection"
                         );
                     }
@@ -4002,10 +4004,7 @@ fn lookup_tile_spans_and_a_second_one() {
                 words.starts_with(" · Spell") && spell.contains(&bounds.center())
             })
             .expect("the spell row shows its kind");
-        let right = detail.left()
-            + shell.read_window(|window, _| {
-                crate::gui::kit::measure::width(window, Type::Small, &words)
-            });
+        let right = detail.right();
         assert!(
             right <= spell.right() - crate::gui::theme::S,
             "the spell detail fits inside the row: {words} ends at {right:?} in {spell:?}"

@@ -467,9 +467,10 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
     if !rest.is_empty() {
         line = line.child(kit::secondary_text(format!(" · {rest}")).truncate());
     }
-    let excerpt = row
-        .line
-        .map(|line| kit::marked(Type::Small, c.muted, line, &row.terms));
+    let excerpt = row.line.map(|line| match row.folder {
+        true => kit::text::path_line(Type::Small, c.muted, line),
+        false => kit::marked(Type::Small, c.muted, line, &row.terms),
+    });
     Some(
         Row::new(
             ("lookup-result", at),

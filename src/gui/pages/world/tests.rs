@@ -4894,6 +4894,7 @@ fn plain_note_folds_and_embeds() {
         if host == "Lookup" {
             shell.click("Timeline");
             look_up(shell, "Vault");
+            shell.press("enter");
         }
         assert!(
             !drawn(shell, code),

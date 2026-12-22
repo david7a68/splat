@@ -114,6 +114,8 @@ pub struct ResultRow {
     pub title: String,
     pub detail: String,
     pub line: Option<String>,
+    /// The line is a folder, and its end tells two notes apart.
+    pub folder: bool,
     pub terms: Vec<String>,
     pub selected: bool,
     pub file: Option<EntryFile>,
@@ -1300,6 +1302,7 @@ impl Lookup {
             title: String::new(),
             detail: String::new(),
             line: found.excerpt(row).map(|(words, _)| words),
+            folder: false,
             terms: found.terms.clone(),
             selected: Some(row) == self.here.highlight,
             file: None,
@@ -1313,6 +1316,7 @@ impl Lookup {
                 shown.file = index.entry_file(at);
                 if let Some(folder) = index.shared_folder(at) {
                     shown.line = Some(folder.to_owned());
+                    shown.folder = true;
                 }
                 if found.ambiguous && item.in_world() && !item.duplicate_identity {
                     shown.detail = format!("{} · {}", item.entry.path, shown.detail);

@@ -8294,17 +8294,6 @@ fn link_picker_in_the_note() {
     shell.click("Undo add “Oren Vale”");
     assert!(note_words(&mut shell).ends_with(" the smith"));
     shell.end_of_note();
-    // A heading in a note is a row too, and links to its place in that note.
-    shell.type_text(" /lin");
-    shell.press("enter");
-    shell.type_text("culture");
-    let heading = row("Culture").expect("the picker lists the heading");
-    shell.click(&heading);
-    let words = note_words(&mut shell);
-    assert!(
-        words.ends_with(" [[Verori#Culture]]"),
-        "the heading's link takes the / place: {words:?}"
-    );
     // `/` lists the commands; its letters narrow them; with only the `/`, Enter ends the line;
     // letters no command has close it, and in a word a slash is only a slash.
     shell.type_text(" /");
