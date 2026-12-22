@@ -636,7 +636,7 @@ impl Encounters {
         let own = self.open.draft.iter().filter(|draft| draft.dirty());
         let groups = self.all_groups().filter(|group| group.dirty());
         own.map(|draft| words(&draft.doc))
-            .chain(groups.map(|group| words(group)))
+            .chain(groups.map(words))
             .collect()
     }
 }

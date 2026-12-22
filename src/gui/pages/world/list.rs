@@ -281,6 +281,7 @@ fn rows(root: &mut SplatRoot, index: &ContentIndex, key: &Key) -> Vec<Flat> {
 /// Makes the rows again after a change, and keeps the heights of the rows that stay.
 fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key, place: &kit::PlaceKey) {
     let made = rows(root, index, &key);
+    root.pages.lists.rebuilt(place);
     let cache = &mut root.pages.world.list;
     let old = &cache.rows.all;
     let same = |(a, b): &(&Flat, &Flat)| a.same(b);
@@ -294,7 +295,6 @@ fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key, place: &kit::Pla
     let ids = if top == old.len() && top == made.len() {
         cache.rows.ids.clone()
     } else {
-        root.pages.lists.rebuilt(place);
         Rc::new(kit::RowIndex::new(made.iter().map(Flat::id)))
     };
     let before = cache.key.as_ref().filter(|old| old.search == key.search);

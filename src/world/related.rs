@@ -187,13 +187,16 @@ pub struct PageFacts {
     pub detail: String,
 }
 
+/// The short words of a line, and its place.
+type Said = (String, SourceLine);
+
 /// The notes of one kind that link to a note or name it, each with the lines that do.
 pub struct FromGroup {
     pub mentions: bool,
     pub title: String,
     pub count: usize,
     pub open: bool,
-    pub pages: Vec<(usize, String, Vec<(String, SourceLine)>)>,
+    pub pages: Vec<(usize, String, Vec<Said>)>,
 }
 
 pub struct PlayedLine {

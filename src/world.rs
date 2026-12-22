@@ -529,8 +529,7 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
 
 pub fn first_image(body: &str) -> Option<String> {
     let comments = crate::note_editor::comments::Commented::of(body);
-    let events = crate::note_editor::parse(body).into_iter();
-    let mut images = events.filter_map(|(event, range)| match event {
+    let mut images = crate::note_editor::parse(body).filter_map(|(event, range)| match event {
         Event::Start(Tag::Image {
             link_type,
             dest_url,

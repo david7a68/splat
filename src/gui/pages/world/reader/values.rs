@@ -206,7 +206,7 @@ fn usual_words(
     let mut menu = kit::MenuButton::new(host.id(("world-usual", field as u64)), button);
     let story = field == InlineField::Status;
     let words = match story {
-        true => &stories::STAGES[..],
+        true => stories::STAGES,
         false => &crate::world::VISIBILITY[..],
     };
     for &word in words {
