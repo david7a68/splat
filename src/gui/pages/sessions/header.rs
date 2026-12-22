@@ -181,7 +181,6 @@ impl Inputs {
         let widths = |compact: bool, live: bool| {
             let head = XS + kit::IconButton::SIZE + XS + new_button(compact).width(window);
             let templates = templates_button(compact);
-            let lead = kit::title::HeaderWidths::lead(&templates);
             let mut tools = templates.width(window);
             if self.party == Some(false) || (!live && self.party.is_none()) {
                 tools += gap + party_button(compact).width(window);
@@ -207,7 +206,7 @@ impl Inputs {
             kit::title::HeaderWidths {
                 heading: title + head,
                 minimum: number + head,
-                lead,
+                lead: crate::gui::theme::L,
                 tools,
                 last,
             }

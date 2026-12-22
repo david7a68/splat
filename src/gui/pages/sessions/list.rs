@@ -46,10 +46,12 @@ fn keys(
         },
     )
     .start_at(open)
-    .row_menus(
+    .rows(
         move |_| std::rc::Rc::clone(&index),
-        |id| id.parse::<uuid::Uuid>().ok(),
         |root, id| {
+            let Ok(id) = id.parse::<uuid::Uuid>() else {
+                return Vec::new();
+            };
             let delete = root.app.sessions.delete_label(id);
             let sessions = &root.app.sessions;
             let blocked = sessions

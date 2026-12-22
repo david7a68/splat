@@ -273,7 +273,7 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
                         .child(crate::design::fraction("", words(p.max_hp))),
                 )
                 .when(p.temporary_hp > 0, |line| {
-                    line.child(kit::hp::temp(p.temporary_hp, Type::Small).ml(theme::XS))
+                    line.child(kit::hp::temp(p.temporary_hp).ml(theme::XS))
                 }),
         )
         .child(bar)

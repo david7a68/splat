@@ -219,10 +219,11 @@ impl KeyList {
         }
     }
 
-    pub fn focus_handle(&mut self, cx: &App, tab_stop: bool) -> FocusHandle {
-        self.focus
-            .get_or_insert_with(|| cx.focus_handle().tab_stop(tab_stop))
-            .clone()
+    pub fn focus_handle(&mut self, cx: &App) -> FocusHandle {
+        let focus = self
+            .focus
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
+        focus.clone()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -544,9 +545,7 @@ impl KeptIndex {
 
 struct Rows<V> {
     index: Box<dyn Fn(&mut V) -> Rc<dyn RowIds>>,
-    commands: Box<dyn Fn(&mut V, &SharedString) -> Vec<RowCommand<V>>>,
-    /// Whether a row shows a menu button.
-    trigger: Option<Box<dyn Fn(&SharedString) -> bool>>,
+    commands: Box<dyn Fn(&mut V, &str) -> Vec<RowCommand<V>>>,
 }
 
 pub struct Keys<V> {
@@ -556,6 +555,8 @@ pub struct Keys<V> {
     count: usize,
     page: usize,
     rows: Option<Rc<Rows<V>>>,
+    /// The objects whose rows show a menu button.
+    menus: Option<Rc<dyn Fn(&str) -> bool>>,
     start: Option<SharedString>,
     live: Option<(usize, RowAct<V>)>,
     tree: Option<Rc<Tree<V>>>,
@@ -570,6 +571,7 @@ impl<V> Clone for Keys<V> {
             count: self.count,
             page: self.page,
             rows: self.rows.clone(),
+            menus: self.menus.clone(),
             start: self.start.clone(),
             live: self.live.clone(),
             tree: self.tree.clone(),
@@ -583,8 +585,7 @@ fn menu_id(list: &ElementId, id: &str) -> ElementId {
 
 impl<V: 'static> Keys<V> {
     pub fn listed(&self) -> super::list::Listed {
-        let menu = |rows: &Rc<Rows<V>>| rows.trigger.is_some();
-        super::list::Listed::in_list(self.tree.is_some(), self.rows.as_ref().is_some_and(menu))
+        super::list::Listed::in_list(self.tree.is_some(), self.menus.is_some())
     }
 
     pub fn new(
@@ -600,6 +601,7 @@ impl<V: 'static> Keys<V> {
             count,
             page,
             rows: None,
+            menus: None,
             start: None,
             live: None,
             tree: None,
@@ -614,56 +616,31 @@ impl<V: 'static> Keys<V> {
         self
     }
 
+    /// Rows without commands: each keeps its object.
     pub fn indexed<I: RowIds + 'static>(self, index: impl Fn(&mut V) -> Rc<I> + 'static) -> Self {
-        self.rows_with_controls(index, |_, _| Vec::new())
-    }
-
-    pub fn rows_with_controls<I: RowIds + 'static>(
-        self,
-        index: impl Fn(&mut V) -> Rc<I> + 'static,
-        commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
-    ) -> Self {
-        self.bind(index, None, move |view, id| commands(view, id))
+        self.rows(index, |_, _| Vec::new()).no_menus()
     }
 
     pub fn rows<I: RowIds + 'static>(
-        self,
+        mut self,
         index: impl Fn(&mut V) -> Rc<I> + 'static,
         commands: impl Fn(&mut V, &str) -> Vec<RowCommand<V>> + 'static,
     ) -> Self {
-        self.row_menus(
-            index,
-            |id| Some(id.clone()),
-            move |view, id| commands(view, &id),
-        )
-    }
-
-    pub fn row_menus<I: RowIds + 'static, T: 'static>(
-        self,
-        index: impl Fn(&mut V) -> Rc<I> + 'static,
-        target: impl Fn(&SharedString) -> Option<T> + 'static,
-        commands: impl Fn(&mut V, T) -> Vec<RowCommand<V>> + 'static,
-    ) -> Self {
-        let target = Rc::new(target);
-        let shown = target.clone();
-        self.bind(
-            index,
-            Some(Box::new(move |id| shown(id).is_some())),
-            move |view, id| target(id).map_or_else(Vec::new, |target| commands(view, target)),
-        )
-    }
-
-    fn bind<I: RowIds + 'static>(
-        mut self,
-        index: impl Fn(&mut V) -> Rc<I> + 'static,
-        trigger: Option<Box<dyn Fn(&SharedString) -> bool>>,
-        commands: impl Fn(&mut V, &SharedString) -> Vec<RowCommand<V>> + 'static,
-    ) -> Self {
         self.rows = Some(Rc::new(Rows {
             index: Box::new(move |view| index(view) as Rc<dyn RowIds>),
-            trigger,
             commands: Box::new(commands),
         }));
+        self.menus_on(|_| true)
+    }
+
+    pub fn menus_on(mut self, shows: impl Fn(&str) -> bool + 'static) -> Self {
+        self.menus = Some(Rc::new(shows));
+        self
+    }
+
+    /// The rows draw their own controls: only a right click or a key opens a row's menu.
+    pub fn no_menus(mut self) -> Self {
+        self.menus = None;
         self
     }
 
@@ -745,7 +722,7 @@ impl<V: 'static> Keys<V> {
     }
 
     pub fn act(&self, view: &mut V, row: usize, window: &mut Window, cx: &mut Context<V>) {
-        let focus = (self.owner)(view).focus_handle(cx, true);
+        let focus = (self.owner)(view).focus_handle(cx);
         window.focus(&focus, cx);
         self.act_on(view, row, window, cx);
     }
@@ -803,40 +780,28 @@ impl<V: 'static> Keys<V> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> bool {
-        let Some(rows) = self.rows.clone() else {
-            return false;
-        };
-        let Some(id) = id.or_else(|| (self.owner)(view).active_id.clone()) else {
+        let id = id.or_else(|| (self.owner)(view).active_id.clone());
+        let (Some(rows), Some(id)) = (self.rows.clone(), id) else {
             return false;
         };
         let Some(row) = (rows.index)(view).row_of(&id) else {
             return false;
         };
-        let commands = (rows.commands)(view, &id);
-        if key == Menu {
-            if commands.is_empty() {
-                return false;
+        let mut commands = (rows.commands)(view, &id).into_iter();
+        if key != Menu {
+            let command = commands.find(|command| command.key == Some(key));
+            if let Some(command) = command.as_ref().filter(|command| command.blocked.is_none()) {
+                (command.act)(view, window, cx);
             }
-            self.set_active(view, row);
-            let list = (self.owner)(view);
-            let Some(list_id) = list.id.clone() else {
-                return false;
-            };
-            let items = commands
-                .into_iter()
-                .map(|command| command.into_item(&id, cx))
-                .collect();
-            super::menu::open_row(menu_id(&list_id, &id), items, window, cx);
-            return true;
+            return command.is_some();
         }
-        let Some(command) = commands
-            .into_iter()
-            .find(|command| command.key == Some(key))
-        else {
+        let items: Vec<_> = commands.map(|command| command.into_item(&id, cx)).collect();
+        if items.is_empty() {
             return false;
-        };
-        if command.blocked.is_none() {
-            (command.act)(view, window, cx);
+        }
+        self.set_active(view, row);
+        if let Some(list) = &(self.owner)(view).id {
+            super::menu::open_row(menu_id(list, &id), items, window, cx);
         }
         true
     }
@@ -851,7 +816,7 @@ impl<V: 'static> Keys<V> {
             let list = (keys.owner)(view);
             if from_field {
                 list.field = window.focused(cx);
-            } else if !list.focus_handle(cx, true).is_focused(window) {
+            } else if !list.focus_handle(cx).is_focused(window) {
                 return;
             }
             if keys.on_key(view, &event.keystroke, from_field, window, cx) {
@@ -868,7 +833,7 @@ impl<V: 'static> Keys<V> {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> bool {
-        let focus = (self.owner)(view).focus_handle(cx, true);
+        let focus = (self.owner)(view).focus_handle(cx);
         window.focus(&focus, cx);
         let taken = self.on_key(view, keystroke, false, window, cx);
         if taken {
@@ -960,7 +925,7 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         list.id = Some(list_id.clone());
         let entity = cx.entity().downgrade();
-        let focus = list.focus_handle(cx, true);
+        let focus = list.focus_handle(cx);
         let field = list.field.clone();
         let copied = list.copied_row().map(str::to_owned);
         let active = list.active(self.count);
@@ -985,16 +950,13 @@ impl<V: 'static> Keys<V> {
                     });
                 }
             };
-            let show = keys.rows.as_ref().and_then(|rows| rows.trigger.as_ref());
             let mut end = super::h_flex().absolute().top_0().right_0().h_full();
             if receipt {
                 let copied = super::secondary_text("Copied").px(crate::gui::theme::XS);
                 end = end.child(copied.rounded(RADIUS_CONTROL).bg(c.raised));
             }
-            if let Some(id) = object
-                .as_ref()
-                .filter(|id| show.is_some_and(|show| show(id)))
-            {
+            let shows = |id: &&SharedString| keys.menus.as_ref().is_some_and(|shows| shows(id));
+            if let Some(id) = object.as_ref().filter(shows) {
                 let menu = gesture(id, Menu);
                 let mid = menu_id(&list_id, id);
                 let expanded = super::menu::is_open(&mid, window, cx);

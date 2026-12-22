@@ -38,8 +38,8 @@ macro_rules! properties {
             self
         }
     };
-    (in press: $($name:ident $(($($arg:tt)+))?,)+) => {
-        $($crate::gui::kit::properties!(@set [] [press] $name $(($($arg)+))?);)+
+    (in $part:ident: $($name:ident $(($($arg:tt)+))?,)+) => {
+        $($crate::gui::kit::properties!(@set [] [$part] $name $(($($arg)+))?);)+
     };
     ($($(#[$doc:meta])* $name:ident $(($($arg:tt)+))?,)+) => {
         $($crate::gui::kit::properties!(@set [$(#[$doc])*] [] $name $(($($arg)+))?);)+
@@ -138,7 +138,7 @@ pub(crate) use markdown::TileProse;
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, raised};
 pub use message::{Message, Tone};
-pub use nav::{NavItem, NavToggle};
+pub use nav::NavItem;
 pub use note_editor::{
     Attached, EditAnswer, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor, NoteHandle,
     NoteKey, NoteLink, NoteLinks, NoteRead,
@@ -154,7 +154,7 @@ pub use status::{Status, searching, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
 pub use text::{
-    Heading, body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
+    body_text, gap, group_heading, heading, icon, label, marked, rule, ruled_heading,
     secondary_text, text,
 };
 pub use title::{page_header, page_header_with};

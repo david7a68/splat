@@ -180,7 +180,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         }));
     let reason = ready.as_ref().err().copied();
     let buttons = if old {
-        kit::button::inline_form_actions(cancel, commit.blocked(reason))
+        kit::button::inline_form_actions(cancel, commit.blocked(reason)).flex_none()
     } else {
         let no_folder = "Choose a session folder first.".to_owned();
         let place = ready.map_err(str::to_owned);

@@ -114,7 +114,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
     let editor = kit::Pane::editor(
         "g-editor",
         &kit::UndoScope::new("g-editor"),
-        kit::heading(kit::Heading::Panel(&note.0), true),
+        kit::heading(theme::Type::Heading, note.0.clone(), true),
         source,
     );
     const LIST: kit::edge::ColumnId = kit::edge::ColumnId::new("gallery_list", "gallery sessions");

@@ -147,8 +147,7 @@ fn comparison(
 ) -> kit::Dialog {
     use crate::gui::theme::{DIALOG_INSET, READER_MEASURE};
     let height = (window.viewport_size().height - DIALOG_INSET * 2.) * 0.65;
-    let sides = kit::DraftComparison::new("recording-diff", mine.clone(), file.clone())
-        .headings("Your draft", "In the file");
+    let sides = kit::DraftComparison::new("recording-diff", mine.clone(), file.clone());
     let choice = |press| kit::clicked(cx, move |root| file_choice(root, press));
     let close = Button::secondary("close-comparison", "Close");
     let keep = Button::secondary("comparison-keep", "Keep mine");

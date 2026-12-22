@@ -797,8 +797,9 @@ impl SplatRoot {
                 pages::settings::campaign_list::reload(self, cx),
             ),
         };
-        let header = vec![pages::settings::preferences(cx).into()];
-        let header = kit::title::with_reload("Settings", None, header, reload);
+        let mut actions = vec![pages::settings::preferences(cx).into()];
+        actions.extend(reload.map(Into::into));
+        let header = kit::page_header("Settings", None, actions);
         let tabs = SettingsTab::ALL.map(PageTab::Settings);
         tabbed(
             "settings-tabs",
@@ -857,7 +858,8 @@ impl SplatRoot {
             ),
             CampaignTab::Link => (pages::campaigns::render_link(self, window, cx), None),
         };
-        let header = kit::title::with_reload("Campaign", None, actions, reload);
+        actions.extend(reload.map(Into::into));
+        let header = kit::page_header("Campaign", None, actions);
         let tabs = CampaignTab::ALL.map(PageTab::Campaign);
         tabbed(
             "campaign-tabs",

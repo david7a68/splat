@@ -278,7 +278,7 @@ impl Draw {
                     kit::ruled_heading(title.clone(), *first).into_any_element()
                 } else {
                     let top = *first || fold.is_some();
-                    kit::heading(kit::Heading::Section(title), top).into_any_element()
+                    kit::heading(Type::Section, title.to_owned(), top).into_any_element()
                 };
                 let heading = match fold {
                     Some(fold) => {

@@ -181,7 +181,7 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         .flex_none()
         .child(kit::secondary_text(heading).truncate())
         .child(input)
-        .child(kit::button::inline_form_actions(back, ok));
+        .child(kit::button::inline_form_actions(back, ok).flex_none());
     Some(form.into_any_element())
 }
 

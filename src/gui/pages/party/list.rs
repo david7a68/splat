@@ -42,8 +42,8 @@ impl Ribbon {
     }
 
     #[cfg(test)]
-    pub(super) fn focus_handle(&mut self, cx: &gpui::App, tab_stop: bool) -> gpui::FocusHandle {
-        self.keys.focus_handle(cx, tab_stop)
+    pub(super) fn focus_handle(&mut self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.keys.focus_handle(cx)
     }
 }
 
@@ -103,7 +103,7 @@ pub(super) fn list(
         },
     )
     .start_at(chosen.clone())
-    .row_menus(move |_| menus.clone(), |id| id.parse().ok(), commands);
+    .rows(move |_| menus.clone(), commands);
     let selected_row = chosen.as_deref().and_then(|id| index.row_of(id));
     if changed && let Some(at) = selected_row {
         keys.set_active(root, at);
@@ -186,7 +186,10 @@ fn inventory(
     kit::target(button, "id:party-shared").into_any_element()
 }
 
-fn commands(root: &mut SplatRoot, id: Uuid) -> Vec<kit::RowCommand<SplatRoot>> {
+fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
+    let Ok(id) = id.parse::<Uuid>() else {
+        return Vec::new();
+    };
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
         .dirty_for(id)
@@ -347,7 +350,7 @@ impl<'a> Member<'a> {
         let hp = kit::h_flex()
             .gap(XS)
             .flex_none()
-            .child(kit::hp::readout(g.hp, g.max_hp, Type::Small))
+            .child(kit::hp::readout(g.hp, g.max_hp))
             .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
         let short = g.temp == 0 && conditions.is_empty() && room >= px(140.);
         let named = short || room >= px(190.) || g.hp == Some(0);
@@ -432,7 +435,11 @@ impl<'a> Member<'a> {
             .child(button)
             .child(edge)
             .when(focused, |row| {
-                row.child(kit::tooltip::focus_tip(words, format!("{id}-words")))
+                row.child(kit::tooltip::anchored_named(
+                    "member-tip",
+                    words,
+                    format!("{id}-words"),
+                ))
             })
             .into_any_element()
     }

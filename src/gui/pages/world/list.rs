@@ -629,10 +629,12 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             cx.notify();
         },
     )
-    .row_menus(
+    .rows(
         |root: &mut SplatRoot| root.pages.world.list.rows.clone(),
-        |id| id.parse::<Uuid>().ok(),
         |root: &mut SplatRoot, id| {
+            let Ok(id) = id.parse::<Uuid>() else {
+                return Vec::new();
+            };
             if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
                 return Vec::new();
             }
@@ -651,6 +653,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             rows
         },
     )
+    .menus_on(|id| id.parse::<Uuid>().is_ok())
 }
 
 fn draw(

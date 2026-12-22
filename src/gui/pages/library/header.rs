@@ -131,17 +131,15 @@ pub(super) fn render(
         actions.reverse();
     }
     actions.extend(issues(root, index, cx).map(Into::into));
-    let reload = kit::title::Reload::new(
-        "library-reload",
-        "Read entries and packages from disk again",
-        locked.map(str::to_owned),
-        kit::clicked(cx, |root| {
-            root.app.library.reload(&root.ctx, &root.app.campaigns);
-        }),
-    );
+    let reload = kit::clicked(cx, |root| {
+        root.app.library.reload(&root.ctx, &root.app.campaigns);
+    });
+    let hint = "Read entries and packages from disk again";
+    let reload = kit::title::reload("library-reload", hint, reload);
+    actions.push(reload.blocked(locked.map(str::to_owned)).into());
     let context = (total > 0 && width >= f32::from(READER_MEASURE))
         .then(|| crate::design::count(total, "entry", "entries").into());
-    let column = kit::title::with_reload("Library", context, actions, Some(reload));
+    let column = kit::page_header("Library", context, actions);
     if !no_campaign {
         return column.into_any_element();
     }

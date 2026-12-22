@@ -1,4 +1,3 @@
-use crate::gui::kit;
 use crate::gui::theme::{self, Density, Type, colors};
 use gpui::{
     App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -31,8 +30,8 @@ impl gpui::Render for Ghost {
             .bg(c.raised)
             .border(theme::HAIRLINE_WIDTH)
             .border_color(c.rule)
-            .child(kit::icon(self.icon, Type::Body, c.text))
-            .child(kit::text::one_line(Type::Strong, c.text, self.name.clone()))
+            .child(super::icon(self.icon, Type::Body, c.text))
+            .child(super::text(Type::Strong, c.text, self.name.clone()).truncate())
     }
 }
 
@@ -60,16 +59,8 @@ where
 {
     element.on_drag(payload, move |drag, _, window, cx| {
         start(drag, window, cx);
-        cx.new(|_| NoGhost)
+        cx.new(|_| gpui::Empty)
     })
-}
-
-struct NoGhost;
-
-impl gpui::Render for NoGhost {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
 }
 
 pub type Entry = crate::lookup::EntryFile;

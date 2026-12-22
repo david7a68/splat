@@ -206,13 +206,15 @@ pub(super) fn pane(
             });
         }
         let rows = index.clone();
-        keys = keys.rows_with_controls(
-            move |_| index.clone(),
-            move |root, id| {
-                rows.row_of(id)
-                    .map_or_else(Vec::new, |at| commands(root, at))
-            },
-        );
+        keys = keys
+            .rows(
+                move |_| index.clone(),
+                move |root, id| {
+                    rows.row_of(id)
+                        .map_or_else(Vec::new, |at| commands(root, at))
+                },
+            )
+            .no_menus();
     }
     let mut pane = kit::v_flex()
         .size_full()

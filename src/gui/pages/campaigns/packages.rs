@@ -42,7 +42,7 @@ pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::title::Reload>) {
+) -> (AnyElement, Option<kit::Button>) {
     let app = &mut root.app;
     let drafts = app.recovery.drafts_mut();
     let packages = &mut app.campaign_content;
@@ -114,8 +114,7 @@ pub(crate) fn render(
         .into_any_element();
     let reload = save.map(|_| {
         let hint = "Read this campaign’s package choices and entries from disk again";
-        let reload = kit::clicked(cx, reload);
-        kit::title::Reload::new("content-reload", hint, None::<SharedString>, reload)
+        kit::title::reload("content-reload", hint, kit::clicked(cx, reload))
     });
     (body, reload)
 }
@@ -210,8 +209,11 @@ fn review(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     if total == 0 {
         return None;
     }
-    let title = kit::Heading::Section("Campaign package: changes to review");
-    let mut section = kit::v_flex().gap(XS).pb(S).child(kit::heading(title, true));
+    let title = "Campaign package: changes to review";
+    let mut section = kit::v_flex()
+        .gap(XS)
+        .pb(S)
+        .child(kit::heading(Type::Section, title, true));
     if available > 0 {
         section = section.child(kit::help(APPLY_HINT));
     }
@@ -371,10 +373,12 @@ fn lists(
     .start_at(Some(
         open.map_or_else(|| NEEDED_ROW.into(), |id| id.to_string()),
     ))
-    .row_menus(
+    .rows(
         move |_| Rc::clone(&index),
-        |id| id.parse::<Uuid>().ok(),
         |root, id| {
+            let Ok(id) = id.parse::<Uuid>() else {
+                return Vec::new();
+            };
             let rows = root.app.campaign_content.package_rows();
             let row = rows.into_iter().find(|row| row.id == id);
             let command = |row: PackageRow| {
@@ -389,7 +393,8 @@ fn lists(
             };
             row.map(command).into_iter().collect()
         },
-    );
+    )
+    .menus_on(|id| id != NEEDED_ROW);
     let height = Density::Glance.row() + XS;
     let mut items = Vec::new();
     for (at, row) in rows.iter().enumerate() {
@@ -592,10 +597,12 @@ fn entries(
             }
         });
     }
-    let keys = keys.row_menus(
+    let keys = keys.rows(
         move |_| index.clone(),
-        |id| id.parse().ok(),
         move |root, entry| {
+            let Ok(entry) = entry.parse() else {
+                return Vec::new();
+            };
             if package.is_some() {
                 let beside = kit::RowAction::Beside;
                 return vec![kit::RowCommand::keyed(

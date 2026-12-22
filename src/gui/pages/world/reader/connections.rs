@@ -160,7 +160,7 @@ fn heading(first: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::h_flex()
         .gap(theme::S)
         .when(!first, |row| row.pt(theme::L))
-        .child(kit::heading(kit::Heading::Panel("Connections"), true).pb(px(0.0)))
+        .child(kit::heading(theme::Type::Heading, "Connections", true).pb(px(0.0)))
         .child(hide)
 }
 

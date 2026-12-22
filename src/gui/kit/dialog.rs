@@ -9,13 +9,11 @@ use std::rc::Rc;
 
 pub fn escape_open_dialog(window: &mut Window, cx: &mut App) -> bool {
     let escape = super::layer::get(window, cx).and_then(|layers| layers.dialog.clone());
-    match escape {
-        Some(escape) => {
-            window.defer(cx, move |window, cx| escape(window, cx));
-            true
-        }
-        None => false,
+    let open = escape.is_some();
+    if let Some(escape) = escape {
+        window.defer(cx, move |window, cx| escape(window, cx));
     }
+    open
 }
 
 pub fn open_layer(window: &Window, cx: &mut App, escape: super::OnAct) {
@@ -30,7 +28,7 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
 pub struct Dialog {
     id: ElementId,
     title: SharedString,
-    width: gpui::Pixels,
+    wide: gpui::Pixels,
     review_height: Option<gpui::Pixels>,
     body: Vec<AnyElement>,
     choices: super::message::Choices<super::Button>,
@@ -44,7 +42,7 @@ impl Dialog {
         Self {
             id: id.into(),
             title: title.into(),
-            width: FORM_WIDTH,
+            wide: FORM_WIDTH,
             review_height: None,
             body: Vec::new(),
             choices: super::message::Choices::new(),
@@ -63,26 +61,19 @@ impl Dialog {
         self.into_any_element()
     }
 
-    pub fn wide(mut self, width: gpui::Pixels) -> Self {
-        self.width = width;
-        self
-    }
-
-    pub(crate) fn stable_review(mut self, height: gpui::Pixels) -> Self {
-        self.review_height = Some(height);
-        self
-    }
-
     pub fn action(mut self, action: super::Button) -> Self {
         self.choices.push(action, std::convert::identity);
         self
     }
 
-    properties! { initial_focus(FocusHandle), }
-
-    event_handler!(on_save());
-
-    event_handler!(on_escape());
+    properties! {
+        wide(gpui::Pixels),
+        /// The body keeps this height whatever it shows.
+        review_height(gpui::Pixels),
+        initial_focus(FocusHandle),
+        on_save(fn()),
+        on_escape(fn()),
+    }
 }
 
 impl ParentElement for Dialog {
@@ -91,69 +82,40 @@ impl ParentElement for Dialog {
     }
 }
 
-struct Keyboard {
-    focus: FocusHandle,
-    safe: FocusHandle,
-    taken: bool,
-}
-
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let keyboard = window.use_keyed_state(self.id.clone(), cx, |_, cx| Keyboard {
-            focus: cx.focus_handle(),
-            safe: cx.focus_handle(),
-            taken: false,
-        });
-        let focus = keyboard.read(cx).focus.clone();
-        let safe = keyboard.read(cx).safe.clone();
+        let child = |name: &'static str| ElementId::from((self.id.clone(), name));
+        let focus = super::focus::own_handle(&self.id, window, cx);
+        let safe = super::focus::own_handle(&child("safe"), window, cx);
+        let opened = window.use_keyed_state(child("opened"), cx, |_, _| false);
         // Give the keyboard to the first safe action.
         let mut choices = self.choices;
         let safe_at = choices.safe.iter().position(|action| !action.is_primary());
-        choices.safe = choices
-            .safe
-            .into_iter()
-            .enumerate()
-            .map(|(at, action)| {
-                if Some(at) == safe_at {
-                    action.focus_handle(&safe)
-                } else {
-                    action
-                }
-            })
-            .collect();
-        if !keyboard.read(cx).taken {
-            keyboard.update(cx, |keyboard, _| keyboard.taken = true);
-            let first = self.initial_focus.as_ref().unwrap_or(if safe_at.is_some() {
-                &safe
-            } else {
-                &focus
-            });
-            window.focus(first, cx);
+        if let Some(at) = safe_at {
+            let action = choices.safe.remove(at).focus_handle(&safe);
+            choices.safe.insert(at, action);
+        }
+        if !*opened.read(cx) {
+            opened.update(cx, |opened, _| *opened = true);
+            let first = safe_at.map_or(&focus, |_| &safe);
+            window.focus(self.initial_focus.as_ref().unwrap_or(first), cx);
         }
         let viewport = window.viewport_size();
-        let width = (viewport.width - DIALOG_INSET * 2.0).min(self.width);
-        let body_id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "body".into());
-        super::layer::of(window, cx).dialog = Some(
-            self.on_escape
-                .clone()
-                .unwrap_or_else(|| std::rc::Rc::new(|_: &mut Window, _: &mut App| {})),
-        );
+        let width = (viewport.width - DIALOG_INSET * 2.0).min(self.wide);
+        let escape = self.on_escape.unwrap_or_else(|| Rc::new(|_, _| {}));
+        open_layer(window, cx, escape);
         let line = choices
             .row()
             .flex_none()
             .pt(S)
             .when(self.review_height.is_none(), |line| line.justify_end());
         let body = super::v_flex().gap(XS).children(self.body);
-        let body = super::scroll_column(body_id, body).reading();
+        let body = super::scroll_column(child("body"), body).reading();
+        let frame = div().min_h_0().flex_shrink(1.);
         let body = match self.review_height {
-            Some(height) => div().h(height).min_h_0().flex_shrink(1.).child(body),
-            None => div()
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .flex_shrink(1.)
-                .child(body.fit()),
+            Some(height) => frame.h(height).child(body),
+            None => frame.flex().flex_col().child(body.fit()),
         };
         let frame = super::menu::raised()
             .id(self.id.clone())
@@ -172,18 +134,9 @@ impl RenderOnce for Dialog {
             .child(super::text::text(Type::Section, c.text, self.title.clone()))
             .child(body)
             .child(line)
-            .focus_trap(
-                ElementId::NamedChild(
-                    std::sync::Arc::new(self.id.clone()),
-                    SharedString::new_static("trap"),
-                ),
-                &focus,
-            );
+            .focus_trap(child("trap"), &focus);
         let backdrop = div()
-            .id(ElementId::NamedChild(
-                std::sync::Arc::new(self.id),
-                SharedString::new_static("backdrop"),
-            ))
+            .id(child("backdrop"))
             .w(viewport.width)
             .h(viewport.height)
             .bg(c.backdrop)

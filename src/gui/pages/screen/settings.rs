@@ -490,7 +490,7 @@ fn headings(
         selected.unwrap_or(0)
     });
     let reason = headings.blocked(&headings.names[active]);
-    let focus = list.focus_handle(cx, true);
+    let focus = list.focus_handle(cx);
     let keys = headings.clone();
     let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
         let taken = picker(root).and_then(|list| {

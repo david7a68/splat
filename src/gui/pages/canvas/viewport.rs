@@ -548,7 +548,9 @@ fn overview_card(
         hint.push_str(&format!("\n{} → {to}", edge.label));
     }
     let focus = kit::focus::own_stop(&named("overview", id), window, cx);
-    let tip = || kit::tooltip::focus_tip(hint.clone().into(), format!("Links from {title}"));
+    let tip = || {
+        kit::tooltip::anchored_named("canvas-links", hint.clone(), format!("Links from {title}"))
+    };
     let tip = focus.is_focused(window).then(tip);
     let (to, revision) = (id.clone(), layout.revision);
     let jump = frame

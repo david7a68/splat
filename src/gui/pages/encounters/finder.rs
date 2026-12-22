@@ -271,10 +271,11 @@ fn result_keys(roster: Roster, count: usize) -> kit::Keys<SplatRoot> {
             }
         },
     )
-    .rows_with_controls(
+    .rows(
         move |root: &mut SplatRoot| index(root, roster),
         move |root: &mut SplatRoot, id| commands(root, roster, id),
     )
+    .no_menus()
 }
 
 fn found(root: &mut SplatRoot, roster: Roster) -> Arc<Found> {

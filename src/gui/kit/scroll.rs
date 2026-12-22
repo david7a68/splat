@@ -180,10 +180,8 @@ pub(crate) fn plane(
     } else {
         px(0.0)
     };
-    let viewport = div()
-        .absolute()
-        .top_0()
-        .left_0()
+    let cover = || div().absolute().inset_0();
+    let viewport = cover()
         .right(SCROLL_BAR_WIDTH)
         .bottom(bottom)
         .child(before_x)
@@ -208,34 +206,12 @@ pub(crate) fn plane(
         .relative()
         .size_full()
         .child(viewport)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .bottom(bottom)
-                .vertical_scrollbar(handle),
-        )
+        .child(cover().bottom(bottom).vertical_scrollbar(handle))
         .when(horizontal, |frame| {
-            frame.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right(SCROLL_BAR_WIDTH)
-                    .bottom_0()
-                    .child(
-                        div()
-                            .id("plane-pan-hint")
-                            .absolute()
-                            .bottom_0()
-                            .w_full()
-                            .h(SCROLL_BAR_WIDTH)
-                            .with_tooltip(pan_hint),
-                    )
-                    .horizontal_scrollbar(handle),
-            )
+            let hint = div().id("plane-pan-hint").absolute().bottom_0();
+            let hint = hint.w_full().h(SCROLL_BAR_WIDTH).with_tooltip(pan_hint);
+            let bar = cover().right(SCROLL_BAR_WIDTH).child(hint);
+            frame.child(bar.horizontal_scrollbar(handle))
         })
 }
 
@@ -312,8 +288,8 @@ pub(crate) fn pan_by(handle: &ScrollHandle, by: gpui::Point<Pixels>, window: &mu
     let next = handle.offset() + by;
     let limit = handle.max_offset();
     let clamped = gpui::point(
-        next.x.clamp(-limit.x, px(0.0)),
-        next.y.clamp(-limit.y, px(0.0)),
+        next.x.clamp(-limit.x, px(0.)),
+        next.y.clamp(-limit.y, px(0.)),
     );
     if handle.offset() != clamped {
         handle.set_offset(clamped);
@@ -334,16 +310,13 @@ fn takes_asks_with_margin(
     margin: Pixels,
 ) -> (impl IntoElement, impl IntoElement) {
     let aside = std::rc::Rc::new(std::cell::Cell::new(None));
-    let before = {
-        let aside = aside.clone();
-        let handle = handle.clone();
-        super::on_prepaint(move |_, window, cx| {
-            if axis == gpui::Axis::Vertical {
-                grid_column(&handle, window, cx);
-            }
-            aside.set(window.take_autoscroll());
-        })
-    };
+    let (column, outer) = (handle.clone(), aside.clone());
+    let before = super::on_prepaint(move |_, window, cx| {
+        if axis == gpui::Axis::Vertical {
+            grid_column(&column, window, cx);
+        }
+        outer.set(window.take_autoscroll());
+    });
     let handle = handle.clone();
     let after = super::on_prepaint(move |_, window, cx| {
         use super::reveal::Align;
@@ -356,25 +329,13 @@ fn takes_asks_with_margin(
         if page.is_none() && !window.last_input_was_keyboard() {
             return;
         }
-        let moved = show(
-            &handle,
-            target.dilate(margin),
-            page.unwrap_or(Align::Least),
-            axis,
-            window,
-        );
+        let align = page.unwrap_or(Align::Least);
+        let moved = show(&handle, target.dilate(margin), align, axis, window);
         let target = Bounds::new(target.origin + moved, target.size);
-        if let Some(align) = page {
-            super::reveal::ask(
-                target,
-                if moved == gpui::Point::default() {
-                    align
-                } else {
-                    Align::Least
-                },
-                window,
-                cx,
-            )
+        if page.is_some() {
+            let still = moved == gpui::Point::default();
+            let align = if still { align } else { Align::Least };
+            super::reveal::ask(target, align, window, cx)
         } else {
             window.request_autoscroll(target);
         }

@@ -110,11 +110,12 @@ impl Button {
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
     ) -> Self {
-        if primary {
-            Self::primary(id, label)
+        let kind = if primary {
+            Kind::Primary
         } else {
-            Self::secondary(id, label)
-        }
+            Kind::Secondary
+        };
+        Self::make(kind, id, label)
     }
 
     pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
@@ -212,29 +213,22 @@ impl Button {
     }
 
     pub fn width(&self, window: &gpui::Window) -> Pixels {
-        let key = self.key.as_ref().map_or(px(0.), |(key, _)| {
-            S + super::measure::width(window, Type::Small, key)
-        });
-        let after = self.icon_after.map_or(px(0.), |icon| {
-            XS + super::measure::icon_width(window, Type::Body, icon)
-        });
-        let width = |words| super::measure::width(window, self.font(), words);
-        let mut words = width(&self.label);
-        if let Some(reserve) = &self.reserve_label {
-            words = words.max(width(reserve));
-        }
-        self.measured_width(words + key + after)
-    }
-
-    fn measured_width(&self, words: Pixels) -> Pixels {
-        let icon = self.icon.map_or(px(0.), |_| ICON_SLOT);
+        use super::measure::{icon_width, width};
+        let words = [Some(&self.label), self.reserve_label.as_ref()].into_iter();
+        let words = words
+            .flatten()
+            .map(|words| width(window, self.font(), words));
+        let key = self.key.as_ref();
+        let key = key.map(|(key, _)| S + width(window, Type::Small, key));
+        let after = self.icon_after;
+        let after = after.map(|icon| XS + icon_width(window, Type::Body, icon));
+        let icon = self.icon.map(|_| ICON_SLOT);
+        let edged = self.reserve_label.is_some() || self.outside_border();
+        let edges = edged.then_some(HAIRLINE_WIDTH * 2.);
+        let around = [key, after, icon, edges].into_iter().flatten();
         let sides = self.padding() * if self.start == Start::Flush { 1. } else { 2. };
-        let edges = if self.reserve_label.is_some() || self.outside_border() {
-            HAIRLINE_WIDTH * 2.
-        } else {
-            px(0.)
-        };
-        (sides + icon + words + edges).max(self.height)
+        let whole = words.fold(px(0.), Pixels::max) + sides;
+        around.fold(whole, |sum, part| sum + part).max(self.height)
     }
 
     fn outside_border(&self) -> bool {
@@ -242,10 +236,10 @@ impl Button {
     }
 
     pub(super) fn hang(&self) -> Pixels {
-        if self.start != Start::Hanging {
-            return px(0.0);
+        match self.start {
+            Start::Hanging => self.lead_in(),
+            _ => px(0.0),
         }
-        self.lead_in()
     }
 
     fn lead_in(&self) -> Pixels {
@@ -433,12 +427,14 @@ impl RenderOnce for Button {
         let (name, hint) = (&self.press.name, &mut self.press.hint);
         if self.glyph {
             hint.get_or_insert_with(|| name.clone());
-        } else if self.fit && enabled && hint.is_none() {
-            // The button can cut its label.
-            button = button.tooltip(tip(self.label.clone()));
-        }
-        if !self.glyph && *name != self.label {
-            button = target_as(button, self.label.clone(), Some(gpui::Role::Button));
+        } else {
+            if self.fit && enabled && hint.is_none() {
+                // The button can cut its label.
+                button = button.tooltip(tip(self.label.clone()));
+            }
+            if *name != self.label {
+                button = target_as(button, self.label.clone(), Some(gpui::Role::Button));
+            }
         }
         if primary {
             #[cfg(test)]
@@ -469,24 +465,19 @@ pub fn create_actions(
     destination: Result<String, String>,
 ) -> gpui::Div {
     use super::WithTooltip as _;
-    let (line, create) = match destination {
-        Ok(path) => {
-            let id =
-                ElementId::NamedChild(std::sync::Arc::new(create.press.id.clone()), "path".into());
-            let words = format!("Will create {path}");
-            let preview = super::text::path_line(Type::Small, colors().muted, words.clone())
-                .id(id)
-                .with_tooltip(words);
-            (preview.into_any_element(), create)
-        }
-        Err(reason) => (
-            super::secondary_text(reason.clone()).into_any_element(),
-            create.blocked(Some(reason)),
-        ),
+    let words = match &destination {
+        Ok(path) => format!("Will create {path}"),
+        Err(reason) => reason.clone(),
     };
+    let line = match destination {
+        Ok(_) => super::text::path_line(Type::Small, colors().muted, words.clone()),
+        Err(_) => super::secondary_text(words.clone()),
+    };
+    let line = line.id((create.press.id.clone(), "path"));
+    let create = create.blocked(destination.err());
     super::v_flex()
         .gap(S)
-        .child(line)
+        .child(line.with_tooltip(words))
         .child(form_actions(cancel, create))
 }
 
@@ -496,18 +487,14 @@ pub fn inset_toolbar(first: Button) -> gpui::Div {
 }
 
 pub fn form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
-    form_choices(cancel.at_text_edge(), commit)
+    inline_form_actions(cancel.at_text_edge(), commit)
 }
 
-fn form_choices(cancel: impl MessageAction, commit: Button) -> gpui::Div {
+pub fn inline_form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
     let mut choices = Choices::new();
     choices.push(cancel, |button| button.into_any_element());
     choices.push(commit, |button| button.fit().into_any_element());
     choices.row()
-}
-
-pub fn inline_form_actions(cancel: Button, commit: Button) -> gpui::Div {
-    form_choices(cancel, commit).flex_none()
 }
 
 pub fn form_with_hint(

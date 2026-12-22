@@ -1,9 +1,8 @@
 use super::{button::element_name, target};
 use crate::gui::kit::v_flex;
-use crate::gui::theme::TypeFace;
 use crate::gui::theme::{
-    CONTROL_HEIGHT, FOCUS_WIDTH, HAIRLINE_WIDTH, L, RADIUS_CONTROL, READER_MEASURE, S, Type,
-    TypeExt, XS, colors,
+    CONTROL_HEIGHT, HAIRLINE_WIDTH, L, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, TypeFace,
+    XS, colors,
 };
 use gpui::Focusable as _;
 use gpui::{
@@ -97,17 +96,17 @@ pub struct TextField {
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
     on_focused: Option<super::OnAct>,
-    focus: Option<FocusAt>,
+    focus: bool,
+    /// The field takes the keyboard with all its words selected.
+    focus_selected: bool,
     text_type: Option<Type>,
     search: bool,
     tight: bool,
     clear: Option<(ElementId, &'static str)>,
     on_clear: Option<super::OnAct>,
     trailing: Option<AnyElement>,
-    list_keys: Option<ListKeys>,
+    list_keys: Option<Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>>,
 }
-
-type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct SearchEdit {
@@ -181,7 +180,8 @@ impl TextField {
             on_escape: None,
             on_blur: None,
             on_focused: None,
-            focus: None,
+            focus: false,
+            focus_selected: false,
             text_type: None,
             search: false,
             tight: false,
@@ -214,11 +214,26 @@ impl TextField {
         }
     }
 
-    event_handler!(list_keys(&gpui::KeyDownEvent));
-
     properties! {
         search,
         tight,
+        masked,
+        name(text),
+        warning(Option<SharedString>),
+        disabled(bool),
+        focus(bool),
+        focus_selected(bool),
+        width(gpui::Pixels),
+        text_type(Type),
+        placeholder(impl Into<SharedString>),
+        list_keys(fn(&gpui::KeyDownEvent)),
+        /// An act of the page's own in place of an empty field, which Clear then always offers.
+        on_clear(fn()),
+        on_change(fn(&str)),
+        on_enter(fn()),
+        on_escape(fn()),
+        on_focused(fn()),
+        on_blur(fn()),
     }
 
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
@@ -241,59 +256,6 @@ impl TextField {
         self.clear = Some((id.into(), name));
         self
     }
-
-    // An act of the page's own in place of an empty field, which Clear then always offers.
-    event_handler!(on_clear());
-
-    properties! { placeholder(impl Into<SharedString>), }
-
-    properties! {
-        name(text),
-        masked,
-        disabled(bool),
-    }
-
-    properties! { width(gpui::Pixels), }
-
-    pub(super) fn warning(mut self, warning: Option<SharedString>) -> Self {
-        self.warning = warning;
-        self
-    }
-
-    pub fn on_change(mut self, change: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Rc::new(change));
-        self
-    }
-
-    event_handler!(on_enter());
-
-    event_handler!(on_escape());
-
-    event_handler!(on_focused());
-
-    event_handler!(on_blur());
-
-    pub fn focus(mut self, focus: bool) -> Self {
-        if focus {
-            self.focus = Some(FocusAt::End);
-        }
-        self
-    }
-
-    properties! { text_type(Type), }
-
-    pub fn focus_selected(mut self, focus: bool) -> Self {
-        if focus {
-            self.focus = Some(FocusAt::All);
-        }
-        self
-    }
-}
-
-#[derive(Clone, Copy)]
-enum FocusAt {
-    End,
-    All,
 }
 
 pub(crate) fn clears_on_escape(window: &Window) -> bool {
@@ -322,11 +284,11 @@ impl RenderOnce for TextField {
                 input.set_placeholder(self.placeholder.clone(), window, cx);
             }
         });
-        if let Some(at) = self.focus {
+        if self.focus || self.focus_selected {
             input.update(cx, |input, cx| input.focus(window, cx));
-            if matches!(at, FocusAt::All) {
-                window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
-            }
+        }
+        if self.focus_selected {
+            window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
         let keyboard = input.read(cx).focus_handle(cx);
         let focused = keyboard.is_focused(window);
@@ -358,11 +320,8 @@ impl RenderOnce for TextField {
             .ty(ty)
             .text_color(colors().text)
             .when(self.search, |frame| {
-                frame.child(
-                    super::icon(crate::gui::icons::SEARCH, ty, colors().muted)
-                        .flex_none()
-                        .pr(S),
-                )
+                let icon = super::icon(crate::gui::icons::SEARCH, ty, colors().muted);
+                frame.child(icon.flex_none().pr(S))
             });
         let mut escape = self.on_escape;
         let clear = self.clear.or_else(|| {
@@ -493,27 +452,21 @@ impl EditorHandle {
         self.select(at..at, cx);
     }
 
-    pub fn select(&self, range: std::ops::Range<usize>, cx: &mut App) {
-        self.1
-            .update(cx, |input, cx| input.set_selected_range(range, cx));
+    pub fn select(&self, range: Range<usize>, cx: &mut App) {
+        self.select_with_direction(range, false, cx);
     }
 
     #[cfg(test)]
-    pub fn selection(&self, cx: &App) -> std::ops::Range<usize> {
-        self.1.read(cx).selected_range()
+    pub fn selection(&self, cx: &App) -> Range<usize> {
+        self.selected(cx).0
     }
 
-    pub fn selected(&self, cx: &App) -> (std::ops::Range<usize>, bool) {
+    pub fn selected(&self, cx: &App) -> (Range<usize>, bool) {
         let input = self.1.read(cx);
         (input.selected_range(), input.is_selection_reversed())
     }
 
-    pub fn select_with_direction(
-        &self,
-        range: std::ops::Range<usize>,
-        reversed: bool,
-        cx: &mut App,
-    ) {
+    pub fn select_with_direction(&self, range: Range<usize>, reversed: bool, cx: &mut App) {
         self.1.update(cx, |input, cx| {
             input.set_selected_range_with_direction(range, reversed, cx);
         });
@@ -598,7 +551,18 @@ impl TextEditor {
         self
     }
 
-    properties! { indent(bool), }
+    properties! {
+        indent(bool),
+        read_only(bool),
+        focus(bool),
+        mono,
+        fill,
+        name(text),
+        rows(usize),
+        text_type(Type),
+        placeholder(impl Into<SharedString>),
+        on_change(fn(&str)),
+    }
 
     pub fn follow_links(mut self, from: Option<crate::lookup::NoteFile>) -> Self {
         self.links.get_or_insert_default().from = from;
@@ -610,25 +574,10 @@ impl TextEditor {
         self
     }
 
-    properties! { read_only(bool), }
-
     pub fn handle(mut self, handle: &EditorHandle) -> Self {
         self.handle = Some(handle.clone());
         self
     }
-
-    properties! { text_type(Type), }
-
-    properties! { focus(bool), placeholder(impl Into<SharedString>), }
-
-    properties! {
-        name(text),
-        rows(usize),
-        mono,
-        fill,
-    }
-
-    event_handler!(on_change(&str));
 }
 
 impl RenderOnce for TextEditor {
@@ -662,32 +611,28 @@ impl RenderOnce for TextEditor {
         let plain = if self.mono { Type::Mono } else { Type::Body };
         let ty = self.text_type.unwrap_or(plain);
         let name = self.name.unwrap_or_else(|| self.placeholder.clone());
-        let mut frame = frame(focused, ty.line_px() * self.rows as f32, self.fill)
+        let height = ty.line_px() * self.rows as f32;
+        let area = Textarea::new(&input)
+            .appearance(false)
+            .readonly(self.read_only)
+            .aria_label(name.clone());
+        let area = match (&self.wrapped_line, self.fill) {
+            (Some(_), _) => area,
+            (None, true) => area.h_full(),
+            _ => area.h(height + gpui_component::Size::default().input_py() * 2.0),
+        };
+        let area = area
+            .font(ty.font())
+            .text_size(ty.size_px())
+            .line_height(ty.line_px());
+        let mut frame = frame(focused, height, self.fill)
             .ty(ty)
             .text_color(colors().text)
             .items_start()
             .w_full()
-            .child({
-                let area = Textarea::new(&input)
-                    .appearance(false)
-                    .readonly(self.read_only)
-                    .aria_label(name.clone());
-                let area = if self.wrapped_line.is_some() {
-                    area
-                } else if self.fill {
-                    area.h_full()
-                } else {
-                    area.h(ty.line_px() * self.rows as f32
-                        + gpui_component::Size::default().input_py() * 2.0)
-                };
-                area.font(ty.font())
-                    .text_size(ty.size_px())
-                    .line_height(ty.line_px())
-            });
-        frame = frame.child(caret_mark(input.clone()));
-        if self.fill {
-            frame = frame.h_full().min_h_0();
-        }
+            .child(area)
+            .child(caret_mark(input.clone()))
+            .when(self.fill, |frame| frame.h_full().min_h_0());
         if let Some(enter) = self.wrapped_line {
             let field = input.clone();
             frame =
@@ -775,9 +720,11 @@ pub(super) fn link_press(
     cx: &mut App,
 ) -> Option<(usize, super::markdown::LinkTarget)> {
     let keys = event.modifiers;
-    (keys.secondary(cx) && !keys.shift && !keys.alt)
-        .then(|| link_at_point(input, whole, event.position, window, cx))
-        .flatten()
+    if !keys.secondary(cx) || keys.shift || keys.alt {
+        return None;
+    }
+    let byte = character_at_point(input, event.position, window, cx)?;
+    Some((byte, whole(byte, cx)?))
 }
 
 pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
@@ -802,17 +749,6 @@ fn field_link_at(input: &Entity<TextareaState>, from: Option<crate::lookup::Note
     Rc::new(move |byte, cx| {
         super::markdown_source::link_at(&input.read(cx).value(), byte, from.as_ref(), cx)
     })
-}
-
-fn link_at_point(
-    input: &Entity<TextareaState>,
-    whole: &LinkAt,
-    position: gpui::Point<gpui::Pixels>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<(usize, super::markdown::LinkTarget)> {
-    let byte = character_at_point(input, position, window, cx)?;
-    Some((byte, whole(byte, cx)?))
 }
 
 pub(super) fn character_at_point(
@@ -854,13 +790,10 @@ pub(super) fn follow_link(
             }
         }
         LinkTarget::Note(note) => {
-            match &links.on_note {
-                Some(on_note) => on_note(&note, window, cx),
-                None => {
-                    if let Some(host) = cx.try_global::<super::markdown::Host>() {
-                        crate::markdown_view::send_note_link(&host.0, note, links.from.clone());
-                    }
-                }
+            if let Some(on_note) = &links.on_note {
+                on_note(&note, window, cx);
+            } else if let Some(host) = cx.try_global::<super::markdown::Host>() {
+                crate::markdown_view::send_note_link(&host.0, note, links.from.clone());
             }
             window.refresh();
         }
@@ -941,21 +874,11 @@ pub(super) fn section_rules(
         };
         let color = colors().rule;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            for end in rules.iter() {
-                let Some(line) = input.range_to_bounds(&(*end..*end)) else {
-                    continue;
-                };
-                let y = line.bottom() + RULE_GAP;
-                if y < bounds.top() || y > bounds.bottom() {
-                    continue;
-                }
-                window.paint_quad(gpui::fill(
-                    gpui::Bounds::new(
-                        gpui::point(text.left(), y),
-                        gpui::size(text.size.width, HAIRLINE_WIDTH),
-                    ),
-                    color,
-                ));
+            let lines = rules.iter();
+            for line in lines.filter_map(|&end| input.range_to_bounds(&(end..end))) {
+                let at = gpui::point(text.left(), line.bottom() + RULE_GAP);
+                let rule = gpui::Bounds::new(at, gpui::size(text.size.width, HAIRLINE_WIDTH));
+                window.paint_quad(gpui::fill(rule, color));
             }
         });
     })
@@ -1038,17 +961,8 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels, fill: bool) -> Div {
         .border_color(gpui::transparent_black())
         .when(!fill, |frame| frame.bg(c.well).border_color(c.field_border))
         .when(focused, |frame| {
-            frame.child(
-                div()
-                    .absolute()
-                    .top(-HAIRLINE_WIDTH)
-                    .bottom(-HAIRLINE_WIDTH)
-                    .left(-HAIRLINE_WIDTH)
-                    .right(-HAIRLINE_WIDTH)
-                    .rounded(RADIUS_CONTROL)
-                    .border(FOCUS_WIDTH)
-                    .border_color(c.focus),
-            )
+            let ring = super::focus::stroke(c.focus).size_auto();
+            frame.child(ring.inset(-HAIRLINE_WIDTH))
         })
 }
 
@@ -1092,7 +1006,7 @@ fn field_block(
         })
         .when_some(help, |block, words| block.child(self::help(words)))
         .when_some(error, |block, words| {
-            block.child(super::message::Message::new(super::message::Tone::Error, words).small())
+            block.child(super::Message::new(super::Tone::Error, words).small())
         })
 }
 

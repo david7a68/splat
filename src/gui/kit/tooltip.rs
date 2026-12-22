@@ -36,8 +36,9 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
+/// A tip that shows without the pointer.
 pub fn anchored(id: impl Into<gpui::ElementId>, words: SharedString) -> gpui::Div {
-    anchored_tip(id.into(), words, None)
+    anchored_named(id, words, "")
 }
 
 pub fn anchored_named(
@@ -45,15 +46,11 @@ pub fn anchored_named(
     words: impl Into<SharedString>,
     name: impl Into<SharedString>,
 ) -> gpui::Div {
-    anchored_tip(id.into(), words.into(), Some(name.into()))
-}
-
-fn anchored_tip(id: gpui::ElementId, words: SharedString, name: Option<SharedString>) -> gpui::Div {
-    super::layer::passive(&id, move |width, _| {
-        tip_box(words)
-            .max_w(width.min(TOOLTIP_WIDTH))
-            .whitespace_normal()
-            .when_some(name, super::target)
+    let (words, name) = (words.into(), name.into());
+    super::layer::passive(&id.into(), move |width, _| {
+        let tip = tip_box(words).max_w(width.min(TOOLTIP_WIDTH));
+        let tip = tip.whitespace_normal();
+        tip.when(!name.is_empty(), |tip| super::target(tip, name))
             .into_any_element()
     })
 }
@@ -80,19 +77,6 @@ pub(super) fn line_tip(
         })
         .into()
     }
-}
-
-pub fn focus_tip(words: SharedString, name: impl Into<SharedString>) -> gpui::Div {
-    let name = name.into();
-    super::layer::passive(&"focused-row-hint".into(), move |width, _| {
-        super::target(
-            tip_box(words)
-                .max_w(width.min(TOOLTIP_WIDTH))
-                .whitespace_normal(),
-            name,
-        )
-        .into_any_element()
-    })
 }
 
 pub trait WithTooltip: StatefulInteractiveElement + Sized {

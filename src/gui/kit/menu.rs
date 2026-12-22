@@ -898,7 +898,7 @@ pub struct Dropdown<K: PartialEq + 'static> {
     chosen: Option<K>,
     extra: Vec<MenuItem>,
     remedies: Vec<MenuItem>,
-    groups: Vec<usize>,
+    group_at: Option<usize>,
     locks: Vec<(K, SharedString)>,
     on_select: Option<super::OnSelect<K>>,
 }
@@ -939,7 +939,7 @@ impl<K: PartialEq + 'static> Dropdown<K> {
             chosen,
             extra: Vec::new(),
             remedies: Vec::new(),
-            groups: Vec::new(),
+            group_at: None,
             locks: Vec::new(),
             on_select: None,
         }
@@ -950,14 +950,9 @@ impl<K: PartialEq + 'static> Dropdown<K> {
         self
     }
 
-    pub fn one_line(mut self) -> Self {
-        self.frame.one_line = true;
-        self
-    }
-
-    pub fn group_at(mut self, index: usize) -> Self {
-        self.groups.push(index);
-        self
+    properties! { in frame:
+        one_line, placeholder(impl Into<SharedString>), blocked(reason), width(Pixels),
+        focus(bool), density(Density),
     }
 
     /// The trigger's own words for one choice.
@@ -973,37 +968,11 @@ impl<K: PartialEq + 'static> Dropdown<K> {
         self
     }
 
-    pub fn placeholder(mut self, words: impl Into<SharedString>) -> Self {
-        self.frame.placeholder = words.into();
-        self
+    properties! {
+        remedies(Vec<MenuItem>),
+        /// A rule lies before this choice.
+        group_at(usize),
     }
-
-    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.frame.blocked = reason.map(Into::into);
-        self
-    }
-
-    pub fn width(mut self, width: Pixels) -> Self {
-        self.frame.width = Some(width);
-        self
-    }
-
-    pub fn lock_when_blocked(mut self) -> Self {
-        self.frame.locked_look = true;
-        self
-    }
-
-    pub fn focus(mut self, focus: bool) -> Self {
-        self.frame.focus = focus;
-        self
-    }
-
-    pub fn density(mut self, density: Density) -> Self {
-        self.frame.density = density;
-        self
-    }
-
-    properties! { remedies(Vec<MenuItem>), }
 
     pub fn command(mut self, item: MenuItem) -> Self {
         self.extra.push(item);
@@ -1030,7 +999,6 @@ pub(super) struct ChoiceFrame {
     pub blocked: Option<SharedString>,
     pub width: Option<Pixels>,
     pub density: Density,
-    pub locked_look: bool,
     pub focus: bool,
     pub one_line: bool,
     pub shortcut: Option<SharedString>,
@@ -1055,7 +1023,6 @@ impl ChoiceFrame {
             blocked: None,
             width: None,
             density: Density::Read,
-            locked_look: false,
             focus: false,
             one_line: false,
             shortcut: None,
@@ -1079,7 +1046,6 @@ impl ChoiceFrame {
             Some(words) => (words, c.text),
             None => (self.placeholder.clone(), c.faint),
         };
-        let locked = !enabled && self.locked_look;
         let value = div()
             .when(!title, |text| text.flex_1())
             .min_w_0()
@@ -1095,12 +1061,12 @@ impl ChoiceFrame {
                 value.child(words.clone())
             }
         };
-        let glyph = if locked {
-            icons::READ_ONLY
-        } else {
+        let glyph = if enabled {
             icons::DOWN
+        } else {
+            icons::READ_ONLY
         };
-        let glyph_ink = if locked || title { c.muted } else { c.text };
+        let muted = title || !enabled;
         let trigger = trigger(super::h_flex().id((self.id.clone(), "trigger")), open)
             .w_full()
             .gap(if title { S } else { XS })
@@ -1117,15 +1083,15 @@ impl ChoiceFrame {
             .when_some(self.words, |trigger, words| trigger.aria_value(words))
             .aria_placeholder(self.placeholder)
             .child(target(value, format!("{} value", self.name)))
-            .child(super::icon(glyph, Type::Body, glyph_ink))
-            .when(!enabled && !locked, |trigger| {
-                trigger.opacity(super::button::DISABLED_OPACITY)
-            })
+            .child(super::icon(
+                glyph,
+                Type::Body,
+                if muted { c.muted } else { c.text },
+            ))
             .when(enabled, |trigger| trigger.hover(|s| s.bg(c.hover)));
-        let trigger = if locked {
-            target(trigger, format!("{} (locked)", self.name))
-        } else {
-            trigger
+        let trigger = match enabled {
+            true => trigger,
+            false => target(trigger, format!("{} (locked)", self.name)),
         };
         let hint = match (self.blocked, self.shortcut) {
             (Some(reason), _) if clipped => Some(format!("{words} · {reason}").into()),
@@ -1169,7 +1135,7 @@ impl<K: PartialEq + 'static> RenderOnce for Dropdown<K> {
                 *twin += 1;
                 let mut item = MenuItem::keyed(format!("{words}-{twin}"), words)
                     .checked(self.chosen.as_ref() == Some(&key));
-                item.rule_before = index > 0 && self.groups.contains(&index);
+                item.rule_before = index > 0 && self.group_at == Some(index);
                 let lock = self.locks.iter().find(|(locked, _)| *locked == key);
                 item.blocked = lock.map(|(_, reason)| reason.clone());
                 item.on_click(move |_, window, cx| {

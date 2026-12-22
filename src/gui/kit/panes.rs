@@ -12,21 +12,6 @@ use gpui::{
 pub use results::{footer_width, message_footer};
 use std::ops::Range;
 
-#[derive(Default)]
-enum BodyScroll {
-    Fixed,
-    #[default]
-    Column,
-    Tracked(ScrollHandle),
-    Ruled(ScrollHandle),
-}
-
-enum Padding {
-    Flush,
-    Sides,
-    All,
-}
-
 #[derive(IntoElement)]
 pub struct Pane {
     id: ElementId,
@@ -34,9 +19,14 @@ pub struct Pane {
     body: Vec<AnyElement>,
     review: Option<super::Section>,
     footer: Vec<AnyElement>,
-    scroll: BodyScroll,
+    /// The body fills the pane and does not scroll.
+    fixed: bool,
+    /// The place that the page keeps. The keyboard can then stop on the body and scroll it.
+    scroll: Option<ScrollHandle>,
+    ruled: bool,
     fit: bool,
-    padding: Padding,
+    /// At the sides, and at the top and the foot.
+    padding: (Pixels, Pixels),
     find: Option<(super::FindHandle, Option<SharedString>)>,
     scope: Option<super::UndoScope>,
 }
@@ -49,9 +39,11 @@ impl Pane {
             body: Vec::new(),
             review: None,
             footer: Vec::new(),
-            scroll: BodyScroll::default(),
+            fixed: false,
+            scroll: None,
+            ruled: false,
             fit: false,
-            padding: Padding::Sides,
+            padding: (M, Pixels::ZERO),
             find: None,
             scope: None,
         }
@@ -76,16 +68,16 @@ impl Pane {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    properties! { fit, }
+    properties! { fit, fixed, review(super::Section), }
 
     pub fn scroll(mut self, handle: &ScrollHandle) -> Self {
-        self.scroll = BodyScroll::Tracked(handle.clone());
+        self.scroll = Some(handle.clone());
         self
     }
 
     pub fn scroll_ruled(mut self, handle: &ScrollHandle) -> Self {
-        self.scroll = BodyScroll::Ruled(handle.clone());
-        self
+        self.ruled = true;
+        self.scroll(handle)
     }
 
     pub fn header(mut self, header: impl IntoElement) -> Self {
@@ -108,15 +100,8 @@ impl Pane {
         self
     }
 
-    properties! { review(super::Section), }
-
     pub fn messages(mut self, messages: Vec<AnyElement>) -> Self {
         self.footer.extend(messages);
-        self
-    }
-
-    pub fn fixed(mut self) -> Self {
-        self.scroll = BodyScroll::Fixed;
         self
     }
 
@@ -125,17 +110,12 @@ impl Pane {
     }
 
     pub fn inset(mut self) -> Self {
-        self.padding = Padding::All;
-        self
-    }
-
-    pub fn padded(mut self) -> Self {
-        self.padding = Padding::Sides;
+        self.padding = (M, M);
         self
     }
 
     pub fn flush(mut self) -> Self {
-        self.padding = Padding::Flush;
+        self.padding = (Pixels::ZERO, Pixels::ZERO);
         self
     }
 }
@@ -147,37 +127,26 @@ impl ParentElement for Pane {
 }
 
 impl RenderOnce for Pane {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let body = v_flex().w_full().children(self.body);
-        let body_id = (self.id.clone(), "body").into();
+        let body_id = ElementId::from((self.id.clone(), "body"));
         let mut lines = self.footer;
         if let Some(section) = self.review {
             lines.insert(0, section.into_any_element());
         }
-        let handle = match &self.scroll {
-            BodyScroll::Fixed => None,
-            BodyScroll::Column => Some(super::scroll::offset(&body_id, window, cx)),
-            BodyScroll::Tracked(handle) | BodyScroll::Ruled(handle) => Some(handle.clone()),
-        };
-        let lane = if handle.is_some() {
-            crate::gui::theme::SCROLL_BAR_WIDTH
+        let compact = self.fit || !self.fixed && !lines.is_empty();
+        let mut lane = Pixels::ZERO;
+        let body = if self.fixed {
+            body.size_full().into_any_element()
         } else {
-            Pixels::ZERO
-        };
-        let fit = !lines.is_empty() && handle.is_some();
-        let compact = fit || self.fit;
-        let body = match &handle {
-            None => body.size_full().into_any_element(),
-            Some(handle) => {
-                let column = super::scroll_column(body_id, body).tracked(handle);
-                let column = column.ruled(matches!(self.scroll, BodyScroll::Ruled(_)));
-                let column = if compact { column.fit() } else { column };
-                match self.scroll {
-                    BodyScroll::Column => column,
-                    _ => column.reading(),
-                }
-                .into_any_element()
+            lane = crate::gui::theme::SCROLL_BAR_WIDTH;
+            let mut column = super::scroll_column(body_id, body).ruled(self.ruled);
+            if let Some(handle) = &self.scroll {
+                column = column.tracked(handle).reading();
             }
+            column
+                .when(compact, super::scroll::ScrollColumn::fit)
+                .into_any_element()
         };
         let (find, bar, reader) = match self.find {
             None => (None, None, None),
@@ -196,12 +165,10 @@ impl RenderOnce for Pane {
             Some(scope) => scope.surface(pane),
             None => super::pane_step::stop(self.id.to_string(), pane),
         };
-        let pane = match self.padding {
-            Padding::Flush => pane,
-            Padding::Sides => pane.px(M),
-            Padding::All => pane.p(M),
-        };
-        pane.flex()
+        let (sides, ends) = self.padding;
+        pane.px(sides)
+            .py(ends)
+            .flex()
             .flex_col()
             .relative()
             .w_full()
@@ -209,8 +176,7 @@ impl RenderOnce for Pane {
             .min_h_0()
             .when_some(reader, |pane, focus| pane.track_focus(&focus))
             .when_some(find, |pane, find| {
-                pane.relative()
-                    .on_action(find.on_find())
+                pane.on_action(find.on_find())
                     .on_action(find.on_replace())
                     .child(find.region())
             })
@@ -307,11 +273,10 @@ impl ListDetail {
     ) -> Self {
         let detail = div().pr(Self::LIST_GUTTER).child(detail);
         let aside = div().pl(Self::DETAIL_GUTTER).child(aside);
-        let columns = Self {
-            id: id.into(),
-            columns: Vec::new(),
-        };
-        columns.column(None, detail).column(Some(size), aside)
+        let id = id.into();
+        let columns = Vec::new();
+        let page = Self { id, columns }.column(None, detail);
+        page.column(Some(size), aside)
     }
 
     fn column(mut self, size: Option<ListSize>, content: gpui::Div) -> Self {

@@ -553,7 +553,7 @@ fn recording_keys_and_conflicts() {
     shell.update_and_notify(|root| root.app.processing.simulate_prompt_conflict(&mine, &theirs));
     shell.click("Compare changes");
     shell.expect_unclipped("Your draft");
-    shell.expect_unclipped("In the file");
+    shell.expect_unclipped("In the file now");
     shell.expect_unclipped("id:comparison-keep");
     shell.expect_unclipped("id:comparison-use");
     assert!(shell.shows_text("Leave pauses in.") && shell.shows_text("Remove pauses."));

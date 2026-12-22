@@ -314,17 +314,28 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
     let kind = super::secondary_text(facts.kind.clone());
     if let Some(spell) = &facts.spell {
         let preview = match &shown.to {
-            Subject::Spell { preview, .. } => Some(preview),
-            Subject::Link(_) => None,
+            Subject::Spell { preview, .. } => preview.clone(),
+            Subject::Link(_) => super::spell::Preview::read(None),
         };
-        let action = preview.map_or(super::spell::Action::Read, |p| p.action);
+        let hint = Some(preview.hint).filter(|hint| !hint.is_empty());
+        let above = super::v_flex()
+            .children(
+                preview
+                    .roll
+                    .map(|roll| super::text(Type::Strong, c.text, roll)),
+            )
+            .children(hint.map(super::secondary_text));
         let heading = super::wrapping_row().gap_x(S).child(name).child(kind);
-        let mode = super::spell::Mode::Preview(preview);
         let content = super::v_flex()
             .w_full()
             .gap(S)
-            .child(heading.child(super::secondary_text(action.label())))
-            .child(super::spell::compact("spell-card-text", spell, mode))
+            .child(heading.child(super::secondary_text(preview.press)))
+            .child(super::spell::compact(
+                "spell-card-text",
+                spell,
+                Some(above.into_any_element()),
+                false,
+            ))
             .children(edit);
         let content = super::scroll_column("spell-card-scroll", content).fit();
         let card = short
@@ -338,25 +349,22 @@ fn card_box(shown: Shown, widest: Pixels, tallest: Pixels, editable: bool) -> gp
         return div().relative().child(body).child(card);
     }
     let values = facts.facts();
-    let lines: Vec<String> = if facts.kind == "Creature" {
+    let lines = if facts.kind == "Creature" {
         let words = |(label, value): &(String, String)| match label.as_str() {
             "Speed" => value.clone(),
             label => format!("{label} {value}"),
         };
-        let line = values.iter().map(words).collect::<Vec<_>>().join(" · ");
-        Some(line)
-            .filter(|line| !line.is_empty())
-            .into_iter()
-            .collect()
+        vec![values.iter().map(words).collect::<Vec<_>>().join(" · ")]
     } else {
         let words = |(label, value): &(String, String)| super::fact::words(label, [value.as_str()]);
         values.iter().map(words).collect()
     };
-    let line = Some(&facts.line).filter(|line| !line.is_empty());
+    let lines = lines.into_iter().filter(|line| !line.is_empty());
+    let last = super::text::one_line(Type::Small, c.text, facts.line.clone());
     short
         .child(name)
         .child(kind)
-        .children(lines.into_iter().map(small))
-        .children(line.map(|line| super::text::one_line(Type::Small, c.text, line.clone())))
+        .children(lines.map(small))
+        .children((!facts.line.is_empty()).then_some(last))
         .children(edit)
 }

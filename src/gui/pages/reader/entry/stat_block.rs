@@ -4,7 +4,7 @@ use super::parts::{self, detail_row, heavy_rule, identity, item, stat_detail};
 use super::{Out, combat};
 use crate::design::signed;
 use crate::gui::kit;
-use crate::gui::kit::action_tile::{self, Press};
+use crate::gui::kit::action_tile;
 use crate::gui::theme::{L, S, Type, TypeExt, XL, XS, colors};
 use crate::library::creature::{self, ABILITIES, ABILITY_CELLS, DETAILS, SAVE_CELL, stat, value};
 use crate::library::spells::{self, Resolved, SpellLine, SpellTile};
@@ -180,19 +180,16 @@ fn draw_tiles(out: &mut Out<'_>, tiles: &Actions) {
     let mut row = kit::flex_row().flex_wrap().gap(S);
     for (at, (view, (_, chip))) in views.into_iter().flatten().zip(tiles).enumerate() {
         let keys = out.keyboard(&format!("{id}-tile-{at}"));
-        let press = Press {
+        let name = view.name.clone();
+        let roll = action_tile::Roll {
+            view,
             link: chip.link.clone(),
             occurrence: chip.spell_occurrence,
+            ctx: out.ctx.as_ref(),
+            source: &out.text.rolls,
         };
-        let name = view.name.clone();
-        let tile = action_tile::tile(
-            parts::child(&id, format!("tile-{at}")),
-            view,
-            press,
-            out.ctx.as_ref(),
-            &out.text.rolls,
-            action_tile::Layout::Row(out.view.find.as_ref()),
-        );
+        let tile_id = parts::child(&id, format!("tile-{at}"));
+        let tile = action_tile::tile(tile_id, roll, out.view.find.as_ref());
         row = row.child(tile.tracked(keys.focus.clone(), |tile| keys.on(tile, &name)));
     }
     let chips: Vec<&Chip> = tiles.iter().map(|(_, chip)| chip).collect();
@@ -281,12 +278,12 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
                 roll.detail.push_str(&format!(" · {fact}"));
                 roll.label.push_str(&format!(" · {fact}"));
             }
-            effects.push(action_tile::SpellRoll {
+            effects.push(action_tile::Roll {
                 view: roll,
                 link: effect.link.clone(),
                 occurrence: effect.spell_occurrence,
-                ctx,
-                source: out.text.rolls.clone(),
+                ctx: Some(ctx),
+                source: &out.text.rolls,
             });
             chips.push(effect);
         }
@@ -296,7 +293,7 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
         };
         let open = out.opener(spell.open);
         let mut stops = 0;
-        row = row.child(action_tile::spell_for(
+        row = row.child(action_tile::spell(
             parts::child(&id, format!("spell-{at}")),
             view,
             action_tile::SpellHost::Reader(out.view.find.as_ref()),
@@ -367,10 +364,11 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         link.clone(),
         out.text.rolls.clone(),
     )
-    .in_cell(&keyboard.focus, out.ctx.as_ref())
+    .tracked(&keyboard.focus, keyboard.ring, out.ctx.as_ref())
+    .justify_end()
     .w(px(width))
     .h(ABILITY_ROW);
-    kit::target(keyboard.on(number, &name), name).into_any_element()
+    keyboard.on(number, &name).into_any_element()
 }
 
 fn ability_row(out: &Out<'_>, entry: &Entry, ability: &str) -> AnyElement {

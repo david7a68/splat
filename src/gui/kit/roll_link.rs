@@ -133,16 +133,10 @@ pub(crate) fn bind(
     owner: ElementId,
     ask: rolls::Ask,
     keyboard: Option<gpui::FocusHandle>,
-    ctx: Option<&StateContext>,
+    inspired: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let element = element.on_click(press(ask.clone(), keyboard.clone()));
-    modes(
-        element.relative(),
-        owner,
-        ask,
-        keyboard,
-        ctx.is_some_and(rolls::inspired),
-    )
+    modes(element.relative(), owner, ask, keyboard, inspired)
 }
 
 pub(crate) fn press(
@@ -214,20 +208,11 @@ pub struct RollNumber {
     id: ElementId,
     words: SharedString,
     ty: Type,
-    layout: Layout,
+    /// The number is at the end of a row: its label, its detail and the width of its column.
+    row: Option<(gpui::AnyElement, SharedString, gpui::Pixels)>,
     link: RollLink,
     entry: crate::rolls::RollSource,
     roller: Option<usize>,
-}
-
-enum Layout {
-    Number,
-    Score(SharedString),
-    Row {
-        label: gpui::AnyElement,
-        detail: SharedString,
-        column: gpui::Pixels,
-    },
 }
 
 impl RollNumber {
@@ -243,15 +228,10 @@ impl RollNumber {
             words: words.into(),
             ty,
             link,
-            layout: Layout::Number,
+            row: None,
             entry,
             roller: None,
         }
-    }
-
-    pub fn score(mut self, words: impl Into<SharedString>) -> Self {
-        self.layout = Layout::Score(words.into());
-        self
     }
 
     pub fn row(
@@ -260,62 +240,34 @@ impl RollNumber {
         detail: impl Into<SharedString>,
         column: gpui::Pixels,
     ) -> Self {
-        self.layout = Layout::Row {
-            label: label.into_any_element(),
-            detail: detail.into(),
-            column,
-        };
+        self.row = Some((label.into_any_element(), detail.into(), column));
         self
     }
 
     properties! { roller(Option<usize>), }
 
-    pub(crate) fn in_reader(
+    /// The number in a document that has its own stops. `ring`: the keyboard is on it.
+    pub(crate) fn tracked(
         self,
         keyboard: &gpui::FocusHandle,
-        focused: bool,
+        ring: bool,
         ctx: Option<&StateContext>,
     ) -> gpui::Stateful<gpui::Div> {
-        let id = super::button::element_name(&self.id);
-        let words = self.words.clone();
-        let (element, hint) = self
-            .roller(ctx.and_then(crate::rolls::roller))
-            .control(keyboard, ctx);
-        let element = element
-            .h(Density::Read.control())
-            .min_w(Density::Read.control())
-            .px(S);
-        let element = super::button::with_hint(element, hint.into(), focused);
-        target(super::named_target(element, gpui::Role::Button, words), id)
-    }
-
-    pub(crate) fn in_cell(
-        self,
-        keyboard: &gpui::FocusHandle,
-        ctx: Option<&StateContext>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let (element, hint) = self
-            .roller(ctx.and_then(rolls::roller))
-            .control(keyboard, ctx);
-        element
-            .justify_end()
-            .role(gpui::Role::Button)
-            .aria_label(hint.clone())
-            .with_tooltip(hint)
+        self.roller(ctx.and_then(rolls::roller))
+            .control(keyboard, ring, ctx)
     }
 
     fn control(
         self,
         keyboard: &gpui::FocusHandle,
+        ring: bool,
         ctx: Option<&StateContext>,
-    ) -> (gpui::Stateful<gpui::Div>, String) {
+    ) -> gpui::Stateful<gpui::Div> {
         let c = colors();
-        let answer = if self.entry.sheet_id().is_some() && self.roller.is_none() {
-            None
-        } else {
-            result(ctx, keyboard)
-        };
-        let mut hint = crate::rolls::hint(&self.link);
+        let on_sheet = self.entry.sheet_id().is_some() && self.roller.is_none();
+        let answer = result(ctx.filter(|_| !on_sheet), keyboard);
+        let mut hint = rolls::hint(&self.link);
+        let name = format!("{} {}", rolls::link_label(&self.link), self.words);
         let ask = rolls::Ask {
             intent: rolls::Intent::Number,
             roller: self.roller,
@@ -325,34 +277,21 @@ impl RollNumber {
         #[cfg(test)]
         let shown = super::shown_text(shown, &self.words);
         let number = roll_label(shown);
-        let row = matches!(self.layout, Layout::Row { .. });
-        let body = match self.layout {
-            Layout::Score(score) => {
-                hint = format!("{score}. {hint}");
-                super::fact::roll_tile(&score, number)
-            }
-            Layout::Row {
-                label,
-                detail,
-                column,
-            } => {
+        let row = self.row.is_some();
+        let body = match self.row {
+            None => number,
+            Some((label, detail, column)) => {
                 if !detail.is_empty() {
                     hint = format!("{detail}. {hint}");
                 }
+                let slot = super::h_flex().w(column).flex_none().justify_center();
                 super::h_flex()
                     .w_full()
                     .child(div().flex_1().min_w_0().whitespace_normal().child(label))
-                    .child(
-                        super::h_flex()
-                            .w(column)
-                            .flex_none()
-                            .justify_center()
-                            .child(number),
-                    )
+                    .child(slot.child(number))
             }
-            Layout::Number => number,
         };
-        let owner = self.id.clone();
+        let (id, known) = (self.id.clone(), super::button::element_name(&self.id));
         let element = super::h_flex()
             .id(self.id)
             .flex_none()
@@ -371,8 +310,15 @@ impl RollNumber {
             .whitespace_nowrap()
             .child(body)
             .relative()
-            .children(answer);
-        (bind(element, owner, ask, Some(keyboard.clone()), ctx), hint)
+            .role(gpui::Role::Button)
+            .aria_label(hint.clone());
+        let element = match answer {
+            Some(answer) => element.child(answer),
+            None => super::button::with_hint(element, hint.into(), ring),
+        };
+        let inspired = ctx.is_some_and(rolls::inspired);
+        let element = bind(element, id, ask, Some(keyboard.clone()), inspired);
+        target(target(element, name), known)
     }
 }
 
@@ -386,18 +332,10 @@ pub(super) fn roll_label(shown: impl IntoElement) -> gpui::Div {
 impl RenderOnce for RollNumber {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let keyboard = focus::own_stop(&self.id, window, cx);
-        let name = format!("{} {}", crate::rolls::link_label(&self.link), self.words);
-        let (element, hint) = self.control(&keyboard, cx.try_global::<Host>().map(|host| &host.0));
-        let element = element
-            .role(gpui::Role::Button)
-            .aria_label(SharedString::from(hint.clone()))
-            .with_tooltip(hint);
-        focus::tab_stop(
-            target(element, name),
-            &keyboard,
-            focus::Ring::Border,
-            window,
-            cx,
-        )
+        let shown = super::link_card::keyboard_on(&keyboard, window);
+        let ctx = cx.try_global::<Host>().map(|host| &host.0);
+        let element = self.control(&keyboard, shown, ctx);
+        let ring = focus::Ring::Border;
+        focus::tab_stop(element, &keyboard, ring, window, cx)
     }
 }

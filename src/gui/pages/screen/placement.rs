@@ -293,7 +293,7 @@ pub(crate) fn open(
         rows: Rows::default(),
         at: 0,
         origin: window.focused(cx),
-        focus: kit::KeyList::default().focus_handle(cx, true),
+        focus: kit::KeyList::default().focus_handle(cx),
         error: None,
         scroll: Default::default(),
         reveal: Default::default(),

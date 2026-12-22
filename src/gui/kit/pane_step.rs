@@ -4,7 +4,6 @@ use gpui::{
 };
 use std::collections::HashMap;
 
-const STOP: &str = "PaneStop";
 const STOP_ID: &str = "pane-stop";
 
 const WALK: usize = 4096;
@@ -88,7 +87,6 @@ fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) ->
 
 pub fn stop<E: InteractiveElement>(name: impl Into<SharedString>, element: E) -> E {
     let mut context = KeyContext::default();
-    context.add(STOP);
     context.set(STOP_ID, name.into());
     element.key_context(context)
 }
@@ -106,12 +104,7 @@ pub(super) fn between<E: InteractiveElement>(control: E) -> E {
 
 fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
     window.context_stack().iter().rev().find_map(|context| {
-        super::undo_key::scope_named(context).or_else(|| {
-            context
-                .contains(STOP)
-                .then(|| context.get(STOP_ID).cloned())
-                .flatten()
-        })
+        super::undo_key::scope_named(context).or_else(|| context.get(STOP_ID).cloned())
     })
 }
 

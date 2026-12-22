@@ -159,12 +159,12 @@ fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> gpui::Stateful<
     let keyboard = out.keyboard(id);
     let source = out.text.rolls.clone();
     let id = out.child(id.to_owned());
-    let number = kit::RollNumber::new(id, label.to_owned(), Type::Body, link, source).in_reader(
-        &keyboard.focus,
-        keyboard.ring,
-        out.ctx.as_ref(),
-    );
-    keyboard.on(number, label)
+    let number = kit::RollNumber::new(id, label.to_owned(), Type::Body, link, source)
+        .tracked(&keyboard.focus, keyboard.ring, out.ctx.as_ref())
+        .h(Density::Read.control())
+        .min_w(Density::Read.control())
+        .px(S);
+    kit::target(keyboard.on(number, label), label.to_owned())
 }
 
 pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
@@ -320,7 +320,6 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &stat_block::Actions) {
         paragraph(out, &chip.text.clone().into());
         let source = &out.text.rolls;
         let ask = rolls::Ask::action(Some(&ctx), source, chip.link.clone(), chip.spell_occurrence);
-        let style = kit::action_tile::appearance(view.armed);
         let row = kit::h_flex()
             .id(id.clone())
             .w_full()
@@ -330,11 +329,11 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &stat_block::Actions) {
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
             .when(view.armed, kit::selected_look)
-            .child(kit::icon(view.icon, Type::Body, style.icon))
-            .child(kit::text(style.title, c.text, name.clone()))
+            .child(kit::icon(view.icon, Type::Body, c.accent))
+            .child(kit::action_tile::title(view.armed, name.clone()))
             .children(view.keys.map(kit::secondary_text))
             .with_tooltip(format!("{}\n{}", chip.text, view.tip.join("\n")));
-        let row = kit::roll_link::bind(row, id.clone(), ask, None, Some(&ctx));
+        let row = kit::roll_link::bind(row, id.clone(), ask, None, rolls::inspired(&ctx));
         let row = out.keyboard(&id.to_string()).on(row, &name);
         out.push(kit::named_target(row, gpui::Role::Button, name.clone()));
         let Some(card) = &out.view.combat else { return };
@@ -586,7 +585,8 @@ fn expanded_spell(
         .child(kit::spell::compact(
             out.child(format!("{id}-description")),
             &spell.display,
-            kit::spell::Mode::Combat(actions),
+            actions,
+            true,
         ))
         .child(out.link(
             format!("{id}-lookup"),

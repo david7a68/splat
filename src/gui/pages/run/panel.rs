@@ -458,7 +458,6 @@ fn tile_list(
         let (detail, facts) = (rolls::tile_detail(&chip.link), rolls::tile_facts(&chip));
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at)).into());
-        let style = kit::action_tile::appearance(marked);
         let ask = chip_ask(&chip, index, &name);
         let icon = if marked {
             icons::ARMED
@@ -466,10 +465,10 @@ fn tile_list(
             rolls::icon(&chip.link)
         };
         let label = rolls::link_label(&chip.link).to_owned();
-        let words = kit::text::one_line(style.title, c.text, label.clone());
+        let words = kit::action_tile::title(marked, label.clone());
         let title = kit::h_flex()
             .gap(theme::XS)
-            .child(kit::icon(icon, Type::Body, style.icon))
+            .child(kit::icon(icon, Type::Body, c.accent))
             .child(words.flex_1().min_w_0())
             .when(at < 9, |line| {
                 line.child(kit::text(Type::Small, c.faint, format!("Ctrl+{}", at + 1)))
@@ -482,17 +481,16 @@ fn tile_list(
             .flex_col()
             .gap(px(2.0))
             .p(theme::S)
-            .map(|tile| style.frame(tile))
+            .map(|tile| kit::action_tile::frame(tile, marked))
             .child(title)
             .child(kit::secondary_text(detail.clone()))
-            .children(facts.map(kit::secondary_text))
-            .on_click(kit::roll_link::press(ask.clone(), None));
+            .children(facts.map(kit::secondary_text));
         let inspired = run.can_buy_advantage(index);
-        let tile = kit::roll_link::modes(tile.relative(), id.clone(), ask, None, inspired);
+        let tile = kit::roll_link::bind(tile, id.clone(), ask, None, inspired);
         let tile = kit::target(tile, chip.label.clone());
         column = if let Some(display) = spell(at) {
             let preview = kit::spell::Preview {
-                action: kit::spell::Action::Target,
+                press: kit::spell::CHOOSE_TARGET,
                 roll: Some(detail),
                 hint: rolls::with_mode_hint(&chip.link, String::new()),
             };
@@ -505,7 +503,7 @@ fn tile_list(
             ))
         } else {
             let tile = tile.with_tooltip(rolls::with_mode_hint(&chip.link, chip.text));
-            column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge))
+            column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Border))
         };
     }
     (count, column.into_any_element())

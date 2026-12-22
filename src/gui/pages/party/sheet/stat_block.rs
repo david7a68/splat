@@ -155,12 +155,14 @@ impl<'a> Sheet<'a> {
         let id = id(self.key(&format!("attack-{}", attack.place)));
         let (chip, view) = (attack.chip, attack.view);
         if chip.can_preview() {
-            let press = action_tile::Press {
+            let roll = action_tile::Roll {
+                view,
                 link: chip.link,
                 occurrence: chip.spell_occurrence,
+                ctx: Some(&self.root.ctx),
+                source: &RollSource::sheet(self.record),
             };
-            let source = RollSource::sheet(self.record);
-            return action_tile::compact(id, view, press, &self.root.ctx, &source);
+            return action_tile::tile(id, roll, None).into_any_element();
         }
         let words = kit::v_flex()
             .id(id)
@@ -333,15 +335,16 @@ impl<'a> Sheet<'a> {
         let Spell { key, facts, .. } = spell;
         let name = &spell.entry.name;
         let mut view = plain::spell_tile(name, &facts, spell.display);
+        let source = RollSource::sheet(self.record);
         let roll = spell.attack.and_then(|attack| {
             let (chip, tile) = (attack.chip, attack.view);
             if chip.can_preview() && !self.run {
-                return Some(action_tile::SpellRoll {
+                return Some(action_tile::Roll {
                     view: tile,
                     link: chip.link,
                     occurrence: chip.spell_occurrence,
-                    ctx: &self.root.ctx,
-                    source: RollSource::sheet(self.record),
+                    ctx: Some(&self.root.ctx),
+                    source: &source,
                 });
             }
             let numbers = tile.plain_detail();
@@ -368,7 +371,8 @@ impl<'a> Sheet<'a> {
                 }
             }
         };
-        action_tile::spell(id(key), view, open, kit::clicked(cx, show), roll)
+        let host = action_tile::SpellHost::Sheet(open);
+        action_tile::spell(id(key), view, host, kit::clicked(cx, show), roll, |t, _| t)
             .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
     }
 
@@ -399,8 +403,7 @@ impl<'a> Sheet<'a> {
             .on_click(kit::clicked(cx, move |root| {
                 root.pages.party.spell.remove(&owner);
             }));
-        let mode = kit::spell::Mode::Reference;
-        let text = kit::spell::compact(part("description"), &spell.display, mode);
+        let text = kit::spell::compact(part("description"), &spell.display, None, false);
         let words = kit::v_flex()
             .gap(XS)
             .child(kit::markdown::select::entry(part("text"), None))

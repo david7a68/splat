@@ -19,26 +19,18 @@ pub fn restore_column_widths(widths: BTreeMap<String, f32>, cx: &mut App) {
 }
 
 pub fn column_widths(cx: &App) -> BTreeMap<String, f32> {
-    cx.try_global::<ColumnWidths>()
-        .map(|widths| widths.0.clone())
-        .unwrap_or_default()
+    let widths = cx.try_global::<ColumnWidths>();
+    widths.cloned().unwrap_or_default().0
 }
 
 pub fn column_width(key: &str, cx: &App) -> Option<f32> {
-    cx.try_global::<ColumnWidths>()
-        .and_then(|widths| widths.0.get(key).copied())
+    cx.try_global::<ColumnWidths>()?.0.get(key).copied()
 }
 
 pub fn set_column_width(key: &str, width: Option<f32>, cx: &mut App) {
     let widths = &mut cx.default_global::<ColumnWidths>().0;
-    match width {
-        Some(width) => {
-            widths.insert(key.to_owned(), width);
-        }
-        None => {
-            widths.remove(key);
-        }
-    }
+    widths.remove(key);
+    widths.extend(width.map(|width| (key.to_owned(), width)));
 }
 
 #[derive(Clone, Copy)]
@@ -201,20 +193,22 @@ fn splitter(
 ) -> impl IntoElement {
     let c = colors();
     let focused = focus.is_focused(window);
-    let key = id.clone();
-    let keys = column.clone();
-    let reset = column.clone();
+    let name = format!("Resize {} column", column.name);
+    let line = div().h_full().w(FOCUS_WIDTH);
+    let drag = EdgeDrag {
+        key: id.clone(),
+        start: Default::default(),
+    };
+    let (keys, reset) = (column.clone(), column.clone());
     let band = super::pane_step::between(div())
         .id((id.clone(), "splitter"))
         .absolute()
         .top_0()
         .h_full()
         .w(SPLITTER_WIDTH)
-        .when(column.side == Side::Left, |band| {
-            band.right(-(SPLITTER_WIDTH / 2.0))
-        })
-        .when(column.side == Side::Right, |band| {
-            band.left(-(SPLITTER_WIDTH / 2.0))
+        .map(|band| match column.side {
+            Side::Left => band.right(-SPLITTER_WIDTH / 2.0),
+            Side::Right => band.left(-SPLITTER_WIDTH / 2.0),
         })
         .flex()
         .justify_center()
@@ -232,46 +226,31 @@ fn splitter(
             }
         })
         .role(Role::Splitter)
-        .aria_label(SharedString::from(format!("Resize {} column", column.name)))
+        .aria_label(SharedString::from(name.clone()))
         .aria_description(super::panes::KEY_HELP)
         .tooltip(super::tooltip::tip(super::panes::KEY_HELP.into()))
-        .map(|band| {
-            let drag = EdgeDrag {
-                key,
-                start: Default::default(),
-            };
-            super::drag::in_place(band, drag, |_, _, _| {})
-        })
+        .map(|band| super::drag::in_place(band, drag, |_, _, _| {}))
         .on_key_down(move |event, window, cx| {
-            let pressed = event.keystroke.key.as_str();
             if event.keystroke.modifiers.modified() {
                 return;
             }
-            let step = match (pressed, keys.side) {
-                ("right", Side::Left) | ("left", Side::Right) => L,
-                ("left", Side::Left) | ("right", Side::Right) => -L,
-                ("home", _) => {
-                    keys.store(None, window, cx);
-                    cx.stop_propagation();
-                    return;
+            let grows = match keys.side {
+                Side::Left => "right",
+                Side::Right => "left",
+            };
+            match event.keystroke.key.as_str() {
+                "home" => keys.store(None, window, cx),
+                key @ ("left" | "right") => {
+                    let step = if key == grows { L } else { -L };
+                    keys.resize(keys.width(room, cx) + step, room, window, cx);
                 }
                 _ => return,
-            };
-            keys.resize(keys.width(room, cx) + step, room, window, cx);
+            }
             cx.stop_propagation();
         })
-        .child(
-            div()
-                .h_full()
-                .w(FOCUS_WIDTH)
-                .bg(c.hairline)
-                .when(focused, |line| {
-                    super::target(
-                        line.bg(c.focus),
-                        format!("Resize {} column (focused)", column.name),
-                    )
-                })
-                .when(!focused, |line| line.hover(|line| line.bg(c.rule))),
-        );
-    super::target(band, format!("Resize {} column", column.name))
+        .child(match focused {
+            true => super::target(line.bg(c.focus), format!("{name} (focused)")),
+            false => line.bg(c.hairline).hover(|line| line.bg(c.rule)),
+        });
+    super::target(band, name)
 }
