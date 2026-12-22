@@ -203,20 +203,6 @@ mod tests {
     #[test]
     fn a_fold_stays_with_its_words_and_opens_when_they_change() {
         let note = "Intro.\n\n## Clues\n\nA ford.\n\n### Detail\n\nRopes.\n\n## End\n\nDusk.\n";
-        let clues = |words: &str| words.find("## Clues").unwrap();
-        let folded = |after: &dyn Fn(&mut NoteBody)| {
-            let mut body = NoteBody::new(note);
-            let mut folds = NoteFolds::default();
-            folds.follow(&body.snapshot());
-            assert!(folds.fold(&body.snapshot(), clues(note)));
-            assert!(!folds.fold(&body.snapshot(), clues(note)), "folded already");
-            after(&mut body);
-            folds.follow(&body.snapshot());
-            let words = body.to_string();
-            let lines = folds.folds().iter().map(|fold| &words[fold.line.clone()]);
-            assert!(lines.clone().all(|line| line == "## Clues"));
-            lines.count() == 1
-        };
         for (old, new, stays) in [
             ("Intro.", "Intro, longer.", true),
             ("Dusk.", "Dawn.", true),
@@ -226,8 +212,20 @@ mod tests {
             ("## End", "### End", false),
         ] {
             let new = note.replace(old, new);
-            assert_eq!(folded(&|body| body.act(&new)), stays, "act: {new}");
-            assert_eq!(folded(&|body| body.loaded(&new)), stays, "file: {new}");
+            for write in [NoteBody::act, NoteBody::loaded] {
+                let mut body = NoteBody::new(note);
+                let mut folds = NoteFolds::default();
+                folds.follow(&body.snapshot());
+                assert!(folds.fold(&body.snapshot(), note.find("## Clues").unwrap()));
+                write(&mut body, &new);
+                folds.follow(&body.snapshot());
+                let lines = folds.folds().iter().map(|fold| &new[fold.line.clone()]);
+                assert_eq!(
+                    lines.collect::<Vec<_>>(),
+                    &["## Clues"][..stays.into()],
+                    "{new}"
+                );
+            }
         }
     }
 
@@ -235,22 +233,21 @@ mod tests {
     fn a_view_hides_the_outermost_fold_and_opens_what_a_selection_reaches() {
         let note = "# A\n\none\n\n## B\n\ntwo\n\n# C\n\nthree\n";
         let now = NoteBody::new(note).snapshot();
-        let at = |words: &str| note.find(words).unwrap();
+        let (one, b, two) = (5, 10, 16);
         let mut folds = NoteFolds::default();
         folds.follow(&now);
-        assert!(folds.fold(&now, at("## B")) && folds.fold(&now, at("# A")));
+        assert!(folds.fold(&now, b) && folds.fold(&now, 0) && !folds.fold(&now, 0));
         let all = 0..note.len();
         let hidden = |folds: &NoteFolds, window: &Range<usize>, reveal| {
             let hidden = folds.hidden_except(window, reveal).into_iter();
             hidden.map(|fold| fold.line.start).collect::<Vec<_>>()
         };
         assert_eq!(hidden(&folds, &all, None), [0]);
-        assert_eq!(hidden(&folds, &all, Some(at("one"))), [at("## B")]);
-        assert_eq!(hidden(&folds, &(4..note.len()), None), [at("## B")]);
+        assert_eq!(hidden(&folds, &all, Some(one)), [b]);
+        assert_eq!(hidden(&folds, &(4..note.len()), None), [b]);
         assert!(!folds.open_at(3..3, note.len(), &all), "the heading's end");
-        assert!(folds.open_points(vec![at("one")], note.len(), &all));
-        assert_eq!(hidden(&folds, &all, None), [at("## B")]);
-        assert!(folds.open_at(at("two")..at("two"), note.len(), &all));
-        assert!(folds.folds().is_empty());
+        assert!(folds.open_points(vec![one], note.len(), &all));
+        assert_eq!(hidden(&folds, &all, None), [b]);
+        assert!(folds.open_at(two..two, note.len(), &all) && folds.folds().is_empty());
     }
 }

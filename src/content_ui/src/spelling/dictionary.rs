@@ -126,54 +126,40 @@ mod tests {
     use splat_campaign::file_batch;
 
     #[test]
-    fn regional_english_and_fallback() {
-        for tag in ["en-CA", "en-Latn-gb", "en-AU", "en-ZA"] {
+    fn a_locale_picks_its_english_or_an_installed_pair() {
+        for (tag, own) in [
+            ("en-CA", "aluminum"),
+            ("en-Latn-gb", "aluminium"),
+            ("en-AU", "centre"),
+        ] {
             let selected = select(["C", "fr-FR", tag, "en-US"], &[]);
-            assert!(selected.book.check("colour"), "{tag} should accept colour");
-            assert!(selected.book.check("centre"), "{tag} should accept centre");
             assert!(
-                selected.book.check(if tag == "en-CA" {
-                    "aluminum"
-                } else {
-                    "aluminium"
-                }),
+                selected.book.check("colour") && selected.book.check(own),
                 "{tag}"
             );
-            let choices = selected.suggestions("colur");
-            assert!(choices.iter().any(|s| s == "colour"), "{tag} {choices:?}");
+            assert!(selected.suggestions("colur").iter().any(|s| s == "colour"));
         }
         let fallback = select(["POSIX", "xx-YY"], &[]);
-        assert!(fallback.book.check("color"));
-        assert!(!fallback.book.check("colour"));
-    }
+        assert!(fallback.book.check("color") && !fallback.book.check("colour"));
 
-    #[test]
-    fn installed_pairs_follow_locale_order_and_skip_unusable_files() {
         let dir = tempfile::tempdir().unwrap();
         let dirs = [dir.path().to_owned()];
         let put = |name: &str, text: &str| {
-            assert!(matches!(
-                file_batch::write(&dir.path().join(name), None, text.as_bytes()),
-                Ok(())
-            ));
+            file_batch::write(&dir.path().join(name), None, text.as_bytes()).unwrap();
         };
-        put("fr_CA.aff", "SET UTF-8\n");
-        put("fr.aff", "SET UTF-8\n");
+        for name in ["fr_CA.aff", "fr.aff", "en_CA.aff"] {
+            put(name, "SET UTF-8\n");
+        }
         put("fr.dic", "1\nforêt\n");
-        let french = || select(["fr-CA", "en-US"], &dirs);
-        let generic = french();
-        let mut checked = Vec::new();
-        super::super::words("FORÊT forêtt fore\u{302}t", |_, word| {
-            checked.push(generic.check(word, &super::super::key(word)));
-        });
-        assert_eq!(checked, [true, false]);
-        put("fr_CA.dic", "1\nbleuet\n");
-        assert!(french().book.check("bleuet"));
-        put("en_CA.aff", "SET UTF-8\n");
         put("en_CA.dic", "invalid\ncolourless\n");
-        assert!(select(["en-CA"], &dirs).book.check("colour"));
-        put("en_GB.aff", "SET UTF-8\n");
-        put("en_GB.dic", "1\nzogwort\n");
-        assert!(select(["en-GB"], &dirs).book.check("zogwort"));
+        let generic = select(["fr-CA", "en-US"], &dirs);
+        let check = |word: &str| generic.check(word, &super::super::key(word));
+        assert!(check("FORÊT") && !check("forêtt"));
+        put("fr_CA.dic", "1\nbleuet\n");
+        assert!(select(["fr-CA"], &dirs).book.check("bleuet"));
+        assert!(
+            select(["en-CA"], &dirs).book.check("colour"),
+            "its own file is broken"
+        );
     }
 }

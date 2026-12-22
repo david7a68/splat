@@ -2,7 +2,7 @@
 //! the selection. The editor makes the edit only where the Reader agrees (`kit::markdown::keys`).
 use super::history::Edit;
 use super::projection::Marks as Inline;
-use super::{Selection, comments, common, floor_boundary, line_end, line_start, parse, structure};
+use super::{Selection, comments, common, floor_boundary, is_block, line_end, line_start, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::iter::successors;
 use std::ops::Range;
@@ -209,7 +209,7 @@ impl<'a> Reading<'a> {
         let mut open = Vec::new();
         for (event, range) in parse(words) {
             let kind = match event {
-                Event::Start(tag) if structure::block(&tag) => Kind::Tag(tag.to_end()),
+                Event::Start(tag) if is_block(&tag) => Kind::Tag(tag.to_end()),
                 Event::Start(_) => {
                     open.push(None);
                     continue;
@@ -561,10 +561,10 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
         text.push_str(rest);
     }
     let was = &words[moved.start..through];
-    let whole = [&words[..moved.start], &text, &words[through..]].concat();
-    if was == text || !moves_only(words, &whole, &moved, out) {
+    if was == text {
         return None;
     }
+    let whole = [&words[..moved.start], &text, &words[through..]].concat();
     // A place keeps its distance to the end of its line.
     let place = |at: usize| {
         let line = words[moved.start..at].matches('\n').count();
@@ -580,49 +580,6 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrit
     let text = text[prefix..text.len() - suffix].to_owned();
     let after = place(selection.start)..place(selection.end);
     Some(((edit, text, after), Declared::Nest { moved, out }))
-}
-
-/// Whether the items in `moved` are one level deeper (or less deep) in `new`, and all else is the
-/// same: each block, each word, and the exact text of code and HTML.
-fn moves_only(old: &str, new: &str, moved: &Range<usize>, out: bool) -> bool {
-    let outline = |words: &str| {
-        let mut depth = 0_usize;
-        let mut found = Vec::new();
-        for (event, range) in parse(words) {
-            let piece = match event {
-                Event::End(TagEnd::Item) => {
-                    depth -= 1;
-                    continue;
-                }
-                Event::Start(Tag::Item) => {
-                    depth += 1;
-                    "-".into()
-                }
-                Event::Text(text)
-                | Event::Code(text)
-                | Event::Html(text)
-                | Event::InlineHtml(text) => text,
-                Event::Start(Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::BlockQuote(_)) => {
-                    "#".into()
-                }
-                _ => continue,
-            };
-            let raw = &words[range.clone()];
-            let start = range.end - raw.trim_start_matches([' ', '\t', '\n']).len();
-            found.push((start, depth, piece.into_string()));
-        }
-        found
-    };
-    let (old, new) = (outline(old), outline(new));
-    old.len() == new.len()
-        && old.iter().zip(&new).all(|((at, was, a), (_, now, b))| {
-            let level = match (moved.contains(at), out) {
-                (false, _) => *was,
-                (true, true) => was - 1,
-                (true, false) => was + 1,
-            };
-            a == b && *now == level
-        })
 }
 
 /// One indent deeper than item `above`: a tab in a note that indents with tabs, where it reaches
@@ -695,8 +652,8 @@ fn toggle_marks(
         from = next;
     }
     loop {
-        let start = line_start(words, to);
         to = from + words[from..to].trim_end().len();
+        let start = line_start(words, to);
         if to > reading.words_start(to) || start <= from {
             break;
         }

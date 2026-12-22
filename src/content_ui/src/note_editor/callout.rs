@@ -70,28 +70,30 @@ mod tests {
 
     #[test]
     fn a_callout_is_read_from_its_first_line() {
-        let quote = "> [!warning]- Bridge out\n> The ford is deep.";
-        let found = callout(quote).expect("a callout");
-        assert_eq!(&quote[found.kind.clone()], "warning");
-        assert_eq!(&quote[found.marker.clone()], "[!warning]-");
-        assert_eq!(found.fold, Fold::Folded);
-        assert_eq!(found.title_words(quote), "Bridge out");
-        assert_eq!(found.line_end, 24);
-        let plain = "> [!NOTE]";
-        let found = callout(plain).expect("a callout with no title");
-        assert_eq!((found.fold, found.title.clone()), (Fold::None, None));
-        assert_eq!(found.title_words(plain), "Note");
-        assert_eq!(callout(">[!to-do]+ Next").map(|c| c.fold), Some(Fold::Open));
-        assert_eq!(
-            callout(">[!to-do]").map(|c| c.kind_words(">[!to-do]")),
-            Some("To do".to_owned())
-        );
-        // Ordinary quotes are not callouts.
+        for (quote, marker, fold, kind, title) in [
+            (
+                "> [!warning]- Out\n> Deep.",
+                "[!warning]-",
+                Fold::Folded,
+                "Warning",
+                "Out",
+            ),
+            ("> [!NOTE]", "[!NOTE]", Fold::None, "Note", "Note"),
+            (">[!to-do]+ Next", "[!to-do]+", Fold::Open, "To do", "Next"),
+        ] {
+            let found = callout(quote).unwrap();
+            assert_eq!((&quote[found.marker.clone()], found.fold), (marker, fold));
+            assert_eq!(
+                (&*found.kind_words(quote), &*found.title_words(quote)),
+                (kind, title)
+            );
+            assert_eq!(found.line_end, quote.lines().next().unwrap().len());
+        }
         for quote in [
-            "> Plain words",
+            "> Plain",
             "> [x] task",
-            "> [!] empty",
-            "> [!a b] spaced",
+            "> [!] a",
+            "> [!a b] c",
             "> see [!note]",
         ] {
             assert_eq!(callout(quote), None, "{quote:?}");

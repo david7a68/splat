@@ -1,4 +1,5 @@
 //! The templates in the session folder's `Templates`, and the names filled in them: `{{title}}`,
+//! `{{date}}`, `{{date:<format>}}`, `{{time}}` and the caller's own. Other names stay as written.
 use crate::world::properties::Properties;
 use jiff::{civil, fmt::strtime::BrokenDownTime};
 use serde_yaml_ng::{Mapping, Value};
@@ -84,6 +85,7 @@ impl<'a> Values<'a> {
 }
 
 fn format(words: &str, day: Option<Date>, time: Option<civil::Time>) -> Option<String> {
+    // The longest first, so `MMMM` is not read as `MM` twice.
     const TOKENS: [(&str, &str); 19] = [
         ("YYYY", "%Y"),
         ("MMMM", "%B"),
@@ -139,6 +141,7 @@ fn format(words: &str, day: Option<Date>, time: Option<civil::Time>) -> Option<S
     Some(out)
 }
 
+/// Adapt only the default heading at the start of the body, before filling any names.
 pub fn fill_world(mut template: String, title: &str, stamp: &str) -> String {
     let body = crate::session_notes::split_note(&template)
         .map_or(template.as_str(), |(_, body)| body)
@@ -194,6 +197,7 @@ pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, Stri
         format!(" {name}")
     };
     if let Properties::Read(fields) = Properties::read(Some(front)) {
+        // A copy of a note holds its identity: the new note would be a second copy of it.
         let mut held = splat::content::IDENTITY_FIELDS.to_vec();
         held.retain(|field| fields.contains_key(*field));
         if !held.is_empty() {
@@ -218,52 +222,35 @@ pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, Stri
 mod tests {
     use super::*;
 
-    fn values<'a>(own: &'a [(&'a str, String)]) -> Values<'a> {
-        Values {
-            own,
-            ..Values::now("Rook", "2026-11-01 19-05")
-        }
-    }
-
     #[test]
-    fn names_and_formats_fill_and_an_unknown_one_stays() {
+    fn a_template_fills_its_names_and_keeps_its_properties() {
         let own = [("number", "12".to_owned())];
-        assert_eq!(
-            fill(
-                "# {{title}} {{number}}\n{{date}} {{time}} {{date:dddd, MMMM Do YYYY}} {{date:[Week of] D/M/YY h:mm A}} {{unknown}} {{tp.date}} {{date:x}} {{",
-                &values(&own),
-            ),
-            "# Rook 12\n2026-11-01 19:05 Sunday, November 1st 2026 Week of 1/11/26 7:05 PM {{unknown}} {{tp.date}} x {{"
-        );
-        let session = Values {
+        let rook = Values {
+            own: &own,
+            ..Values::now("Rook", "2026-11-01 19-05")
+        };
+        // A date field that is no date keeps its words, and a format of it stays as written.
+        let summer = Values {
             date_words: "Midsummer",
             date: None,
             time: None,
-            ..values(&own)
+            ..rook
         };
+        let template = "# {{title}} {{number}}\n{{date}} {{time}} {{date:dddd, MMMM Do YYYY}} {{date:[Week of] D/M/YY h:mm A}} {{unknown}} {{tp.date}} {{date:x}} {{";
         assert_eq!(
-            fill("{{date}} {{date:YYYY}} {{time}}", &session),
-            "Midsummer {{date:YYYY}} {{time}}"
+            fill(template, &rook),
+            "# Rook 12\n2026-11-01 19:05 Sunday, November 1st 2026 Week of 1/11/26 7:05 PM {{unknown}} {{tp.date}} x {{"
         );
-    }
-
-    #[test]
-    fn a_templates_own_properties_stay_and_splats_are_added() {
+        let filled = fill("{{date}} {{date:YYYY}} {{time}}", &summer);
+        assert_eq!(filled, "Midsummer {{date:YYYY}} {{time}}");
         let mut own = Mapping::new();
         own.insert("splat_name".into(), "Rook".into());
-        let made = note_from("---\ntags: [npc] # mine\n---\n# Rook\n", &own, "NPC").unwrap();
-        assert_eq!(
-            made,
-            "---\ntags: [npc] # mine\nsplat_name: Rook\n---\n# Rook\n"
-        );
-        assert_eq!(
-            note_from("# Rook\n", &own, "NPC").unwrap(),
-            "---\nsplat_name: Rook\n---\n# Rook\n"
-        );
-        let fault = note_from("---\ntags: [npc\n---\n# Rook\n", &own, "NPC").unwrap_err();
-        assert!(
-            fault.starts_with("The template NPC has properties"),
-            "{fault}"
-        );
+        let made = |template: &str| note_from(template, &own, "NPC");
+        let name = "splat_name: Rook\n---\n# Rook\n";
+        let with = made("---\ntags: [npc] # mine\n---\n# Rook\n").unwrap();
+        assert_eq!(with, format!("---\ntags: [npc] # mine\n{name}"));
+        assert_eq!(made("# Rook\n").unwrap(), format!("---\n{name}"));
+        let fault = made("---\ntags: [npc\n---\n# Rook\n").unwrap_err();
+        assert!(fault.starts_with("The template NPC has properties"));
     }
 }
