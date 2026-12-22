@@ -1,9 +1,11 @@
-use crate::CombatFolder;
 use crate::gui::kit::{self, Button, HeadingNote, HeadingRow, Link, Pane, TextField, ValueBlock};
 use crate::gui::pages::encounters::settings as forms;
 use crate::gui::pages::settings::{self, campaign_list};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
+use crate::persistence::Campaign;
+use crate::sessions::page::FolderAct;
+use crate::{CombatFolder, SettingsForm};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
 
 fn scope() -> kit::UndoScope {
@@ -15,78 +17,57 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
-    let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_campaign_edit());
+    let lock = root.app.blocked_campaign_edit();
     let Some(campaign) = root.app.campaigns.active_campaign() else {
-        return kit::text(
-            Type::Body,
-            c.muted,
-            "Select a campaign, or add one in Settings.",
-        )
-        .into_any_element();
+        return kit::secondary_text("Select a campaign, or add one in Settings.")
+            .into_any_element();
     };
     let identity = if root.app.campaigns.editing_active() {
         ValueBlock::new(HeadingRow::new("Details"), true)
             .field(campaign_list::details_form(root, cx))
-            .end()
     } else {
         let edited = campaign.clone();
-        let heading = HeadingRow::new("Campaign folder")
-            .note(HeadingNote::Status(campaign_list::folder_status(
-                &campaign.path,
-            )))
-            .action(
-                Button::quiet(
-                    "link-edit-details",
-                    root.app.campaigns.details_action(campaign.id),
-                )
-                .opens_form()
-                .blocked(lock)
-                .on_click(kit::clicked(cx, move |r| {
-                    r.app.campaigns.start_edit(&edited, true)
-                })),
-            );
-        ValueBlock::new(heading, true)
-            .field(
-                kit::v_flex()
-                    .gap(XS)
-                    .child(kit::text(Type::Heading, c.text, campaign.name.clone()))
-                    .child(kit::body_text(campaign.path.display().to_string())),
-            )
-            .end()
-    };
-    let open = root.pages.campaigns.details_open;
-    let mut details = kit::QuietSection::new("link-technical", "Technical details")
-        .open(open)
-        .on_toggle(kit::on_edit(cx, |root, open: &bool| {
-            root.pages.campaigns.details_open = *open;
+        let edit = Button::quiet(
+            "link-edit-details",
+            root.app.campaigns.details_action(campaign.id),
+        )
+        .opens_form()
+        .blocked(lock)
+        .on_click(kit::clicked(cx, move |r| {
+            r.app.campaigns.start_edit(&edited, true)
         }));
-    if open {
-        details = details
-            .child(kit::body_text(format!("ID: {}", campaign.id)))
-            .child(kit::help("Settings are stored in the campaign manifest."));
-    }
+        let status = campaign_list::folder_status(&campaign.path);
+        let heading = HeadingRow::new("Campaign folder")
+            .note(HeadingNote::Status(status))
+            .action(edit);
+        ValueBlock::new(heading, true).field(
+            kit::v_flex()
+                .gap(XS)
+                .child(kit::text(
+                    Type::Heading,
+                    colors().text,
+                    campaign.name.clone(),
+                ))
+                .child(kit::body_text(campaign.path.display().to_string())),
+        )
+    };
+    let details = kit::QuietSection::new("link-technical", "Technical details")
+        .child(kit::body_text(format!("ID: {}", campaign.id)))
+        .child(kit::help("Settings are stored in the campaign manifest."));
     let overview = kit::v_flex()
-        .child(identity)
-        .child(dndbeyond(
-            root,
-            campaign.dndbeyond_campaign_id.as_deref(),
-            lock,
-            cx,
-        ))
+        .child(identity.end())
+        .child(dndbeyond(root, &campaign, lock, cx))
         .child(kit::gap(S))
-        .child(folder(root, &campaign, None, cx));
+        .child(folder(root, &campaign, None, lock, cx));
     root.app
         .encounters
         .run_settings_prepare(&root.ctx, &root.app.campaigns);
-    let mut folders = kit::v_flex();
-    for kind in CombatFolder::ALL {
-        folders = folders.child(folder(root, &campaign, Some(kind), cx));
-    }
+    let folders = CombatFolder::ALL.map(|kind| folder(root, &campaign, Some(kind), lock, cx));
+    let folders = kit::v_flex().children(folders);
     let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(overview, folders);
     let scope = scope();
     Pane::form("campaign-link", &scope)
-        .children(campaign_list::blocked_reason(lock))
+        .children(lock.map(kit::secondary_text))
         .child(groups)
         .child(kit::gap(S))
         .child(details)
@@ -95,47 +76,35 @@ pub(crate) fn render(
         .into_any_element()
 }
 
+/// The session folder (`kind` is none), or one of the three combat folders.
 fn folder(
     root: &mut SplatRoot,
-    active: &crate::persistence::Campaign,
+    active: &Campaign,
     kind: Option<CombatFolder>,
+    lock: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    use crate::SettingsForm;
     let form = kind.map_or(SettingsForm::SessionFolder, SettingsForm::CombatFolder);
     let title = kind.map_or("Session folder", |k| k.label());
-    let block = ValueBlock::new(
-        HeadingRow::new(title),
-        kind.is_none() || kind == Some(CombatFolder::Runs),
-    );
-    let lock = crate::campaigns::Campaigns::link_lock(root.app.blocked_campaign_edit());
+    let label = title.to_lowercase();
+    let first = kind.is_none() || kind == Some(CombatFolder::Runs);
+    let block = ValueBlock::new(HeadingRow::new(title), first);
     let crate::Splat {
         encounters,
         sessions,
         timeline,
         ..
     } = &mut root.app;
-    let (row, text, disabled, focus, messages) = if let Some(k) = kind {
-        let Some(row) = encounters.folder_row(k, active) else {
-            return block
-                .field(kit::status(&kit::Status::new(
-                    icons::BUSY,
-                    "Loading…",
-                    colors().connection.busy,
-                )))
-                .end()
-                .into_any_element();
-        };
-        let results = match k {
-            CombatFolder::Runs => "run_folder-results",
-            CombatFolder::Encounters => "encounter_folder-results",
-            CombatFolder::Groups => "group_folder-results",
+    let (save, text, disabled, focus, messages) = if let Some(k) = kind {
+        let Some(save) = encounters.folder_save(k, active) else {
+            let busy = kit::Status::new(icons::BUSY, "Loading…", colors().connection.busy);
+            return block.field(kit::status(&busy)).end().into_any_element();
         };
         let mut lines = forms::notes(form.id(), encounters.folder_notes(k, active), cx);
         let acts = encounters.settings_results(Some(k));
-        lines.extend(forms::acts(results, &scope(), acts, cx));
+        lines.extend(forms::acts(form.id(), &scope(), acts, cx));
         (
-            Err(row.state),
+            save,
             encounters.folder(k).unwrap_or_default().to_owned(),
             encounters.folder_locked(k),
             k == CombatFolder::Runs && encounters.take_run_folder_focus(),
@@ -143,17 +112,11 @@ fn folder(
         )
     } else {
         let save = sessions.folder_save(timeline, lock);
-        let bar = kit::SaveBar::new(form.id(), "Save session folder", &save);
-        let question = sessions.folder_question();
-        let question = question.filter(|_| lock.is_none());
+        let question = sessions.folder_question().filter(|_| lock.is_none());
         let text = sessions.folder_text().to_owned();
-        (
-            Ok(bar),
-            text,
-            lock.is_some(),
-            std::mem::take(&mut root.pages.campaigns.focus_session_folder),
-            session_messages(root, question, cx),
-        )
+        let focus = std::mem::take(&mut root.pages.campaigns.focus_session_folder);
+        let messages = session_messages(root, question, cx);
+        (save, text, lock.is_some(), focus, messages)
     };
     let help = match kind {
         None => {
@@ -173,74 +136,47 @@ fn folder(
         Some(k) => r.app.encounters.set_folder(k, words),
         None => r.app.sessions.set_folder_text(words),
     };
-    let label = title.to_lowercase();
     let id = match kind {
         None => "session_folder".into(),
-        Some(k) => format!(
-            "{}-{}",
-            k.label().to_lowercase().replace(' ', "_"),
-            active.id
-        ),
+        Some(_) => format!("{}-{}", label.replace(' ', "_"), active.id),
     };
+    let base = active.path.clone();
+    let browse = kit::clicked(cx, move |r| {
+        if let Some(path) = crate::hermetic::pick_folder_from(Some(&base)) {
+            let relative = path.strip_prefix(&base).ok();
+            let relative = relative.filter(|p| !p.as_os_str().is_empty());
+            edit(r, &relative.unwrap_or(&path).to_string_lossy());
+        }
+    });
     let field = TextField::new(gpui::ElementId::Name(id.into()), text)
         .name(title)
         .disabled(disabled)
         .focus(focus)
-        .on_change(kit::on_edit(cx, edit));
-    let base = active.path.clone();
-    let browse = kit::clicked(cx, move |r| {
-        if let Some(path) = crate::hermetic::pick_folder_from(Some(&base)) {
-            let relative = path
-                .strip_prefix(&base)
-                .ok()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(&path);
-            edit(r, &relative.to_string_lossy());
-        }
-    });
-    let input = field.with_browse(
-        gpui::ElementId::Name(format!("browse-{label}").into()),
-        |b| {
-            b.name(format!("Browse for {label}"))
-                .density(Density::Read)
-                .blocked(
-                    disabled.then_some("Finish the current action before changing this folder."),
-                )
-                .on_click(browse)
-        },
-    );
+        .on_change(kit::on_edit(cx, edit))
+        .with_browse(
+            gpui::ElementId::Name(format!("browse-{label}").into()),
+            |b| {
+                b.name(format!("Browse for {label}"))
+                    .density(Density::Read)
+                    .blocked(
+                        disabled
+                            .then_some("Finish the current action before changing this folder."),
+                    )
+                    .on_click(browse)
+            },
+        );
     let owner = active.clone();
-    let on_save = kit::clicked(cx, move |r| {
-        let app = &mut r.app;
-        match kind {
-            None => app
-                .sessions
-                .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save),
-            Some(k) => app.encounters.save_folder(k, &owner),
-        }
-    });
-    let on_discard = kit::clicked(cx, move |r| match kind {
-        None => r.app.sessions.discard_folder(),
-        Some(k) => r.app.encounters.discard_folder(k),
-    });
-    let has_key = campaign_list::campaign_save(root) == Some(form);
-    let save = match row {
-        Ok(bar) => {
-            let bar = bar.key(has_key).on_save(on_save);
-            let bar = match disabled {
-                true => bar,
-                false => bar.on_discard(on_discard),
-            };
-            bar.into_any_element()
-        }
-        Err(state) => kit::SaveRow::new(form, format!("Save {label}"), &state)
-            .shared_key(has_key)
-            .discard_locked(disabled)
-            .on_save(on_save)
-            .on_discard(on_discard)
-            .into_any_element(),
-    };
-    let field = kit::v_flex().gap(XS).child(input).child(kit::help(help));
+    let save = kit::SaveBar::new(form.id(), format!("Save {label}"), &save)
+        .key(campaign_list::campaign_save(root) == Some(form))
+        .on_save(kit::clicked(cx, move |r| match kind {
+            None => (r.app.sessions).folder_act(&r.app.timeline, FolderAct::Save),
+            Some(k) => r.app.encounters.save_folder(k, &owner),
+        }))
+        .on_discard(kit::clicked(cx, move |r| match kind {
+            None => r.app.sessions.discard_folder(),
+            Some(k) => r.app.encounters.discard_folder(k),
+        }));
+    let field = kit::v_flex().gap(XS).child(field).child(kit::help(help));
     kit::v_flex()
         .id(gpui::ElementId::Name(
             format!("folder-{}-{}", active.id, form.id()).into(),
@@ -258,7 +194,6 @@ fn session_messages(
     question: Option<String>,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    use crate::sessions::page::FolderAct;
     let act = |id: &'static str, label: &'static str, act| {
         kit::Button::secondary(id, label)
             .density(Density::Read)
@@ -298,85 +233,113 @@ fn session_messages(
 
 fn dndbeyond(
     root: &mut SplatRoot,
-    linked: Option<&str>,
+    campaign: &Campaign,
     lock: Option<&'static str>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let (_, session) = root.app.settings.campaign_session();
-    {
-        let SplatRoot { app, ctx, .. } = root;
-        app.dndbeyond
-            .link_in_view(session.clone(), &app.campaigns, ctx);
-    }
-    let ddb = &root.app.dndbeyond;
+    let ddb = &mut root.app.dndbeyond;
+    ddb.refresh_first(session.as_ref(), &root.ctx);
+    let linked = campaign.dndbeyond_campaign_id.as_deref();
+    let connected = session.is_some();
     let state = if ddb.refreshing() {
         kit::Status::new(icons::BUSY, "Refreshing…", c.connection.busy)
-    } else if session.is_none() {
-        kit::Status::new(icons::OFFLINE, "Not connected", c.connection.offline)
-    } else {
+    } else if connected {
         kit::Status::new(icons::ONLINE, "Connected", c.connection.connected)
+    } else {
+        kit::Status::new(icons::OFFLINE, "Not connected", c.connection.offline)
     };
-    let refresh_lock = ddb.link_refresh_lock(lock, session.is_some());
-    let refresh_session = session.clone();
+    let refresh = Button::quiet("ddb-refresh-list", "Refresh list")
+        .icon(icons::REFRESH)
+        .blocked(
+            lock.or((!connected).then_some("Connect to D&D Beyond in Settings first."))
+                .or(ddb.refreshing().then_some("Already refreshing.")),
+        )
+        .on_click(kit::clicked(cx, move |root| {
+            if let Some(session) = session.clone() {
+                root.app.dndbeyond.refresh(session, &root.ctx);
+            }
+        }));
     let heading = HeadingRow::new("D&D Beyond")
         .note(HeadingNote::Status(state))
-        .action(
-            Button::quiet("ddb-refresh-list", "Refresh list")
-                .icon(icons::REFRESH)
-                .blocked(refresh_lock)
-                .on_click(kit::clicked(cx, move |root| {
-                    if let Some(session) = refresh_session.clone() {
-                        let SplatRoot { app, ctx, .. } = root;
-                        app.dndbeyond.refresh_link(session, &app.campaigns, ctx);
-                    }
-                })),
-        );
+        .action(refresh);
     let mut block = kit::v_flex().gap(XS);
-    if session.is_none() {
+    if !connected {
+        let connect = if linked.is_some() {
+            "Showing the saved name. Connect in"
+        } else {
+            "Connect in"
+        };
+        let settings = Link::new("link-open-settings", "Settings").small();
         block = block.child(
             kit::wrapping_row()
                 .gap(XS)
-                .child(kit::secondary_text(if linked.is_some() {
-                    "Showing the saved name. Connect in"
-                } else {
-                    "Connect in"
-                }))
-                .child(
-                    Link::new("link-open-settings", "Settings")
-                        .small()
-                        .on_click(cx.listener(|root, _, _, cx| {
-                            root.app.settings_tab = crate::SettingsTab::default();
-                            root.app.settings.focus_sign_in();
-                            root.show_page(crate::Page::Settings, cx);
-                        })),
-                )
+                .child(kit::secondary_text(connect))
+                .child(settings.on_click(cx.listener(|root, _, _, cx| {
+                    root.app.settings_tab = crate::SettingsTab::Account;
+                    root.app.settings.focus_sign_in();
+                    root.show_page(crate::Page::Settings, cx);
+                })))
                 .child(kit::secondary_text("to refresh the list.")),
         );
     }
-    block = block.children(campaign_list::link_dropdown(root, lock, cx));
+    block = block.child(link_choice(root, campaign, lock, cx));
+    let ddb = &root.app.dndbeyond;
     if let Some(id) = linked {
-        let mut facts = kit::wrapping_row().gap(S);
-        if let Some(remote) = root.app.dndbeyond.remotes().find(|remote| remote.id == id) {
-            if let Some(dm) = remote.dm {
-                facts = facts.child(kit::body_text(format!("DM: {dm}")));
-            }
-            if let Some(count) = remote.players {
-                facts = facts.child(kit::body_text(format!("Players: {count}")));
-            }
-        }
+        let remote = ddb.remote(id);
+        let dm = remote.and_then(|remote| Some(format!("DM: {}", remote.dm.as_ref()?)));
+        let players = remote.and_then(|remote| Some(format!("Players: {}", remote.players?)));
         let url = format!("https://www.dndbeyond.com/campaigns/{id}");
-        facts = facts.child(
-            Link::new("ddb-open-campaign", "Open D&D Beyond campaign")
-                .on_click(move |_, _, cx| cx.open_url(&url)),
+        block = block.child(
+            kit::wrapping_row()
+                .gap(S)
+                .children(dm.into_iter().chain(players).map(kit::body_text))
+                .child(
+                    Link::new("ddb-open-campaign", "Open D&D Beyond campaign")
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                ),
         );
-        block = block.child(facts);
     }
-    if root.app.dndbeyond.loaded() && root.app.dndbeyond.remotes().next().is_none() {
+    if ddb.loaded && ddb.remotes.is_empty() {
         block = block.child(kit::body_text("This account has no campaigns."));
     }
     ValueBlock::new(heading, false)
         .field(block)
         .end()
         .into_any_element()
+}
+
+fn link_choice(
+    root: &SplatRoot,
+    campaign: &Campaign,
+    lock: Option<&'static str>,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
+    let choices = root.app.dndbeyond.link_choices(&root.app.campaigns);
+    let options = choices
+        .iter()
+        .map(|(id, name, _)| (id.clone(), name.clone()));
+    let mut dropdown = kit::Dropdown::keyed(
+        campaign_list::id("ddb_link", campaign.id),
+        "D&D Beyond campaign link",
+        options,
+        Some(campaign.dndbeyond_campaign_id.clone()),
+    );
+    for (key, _, reason) in choices {
+        if let Some(reason) = reason {
+            dropdown = dropdown.blocked_choice(key, reason);
+        }
+    }
+    let owner = campaign.id;
+    let select = kit::on_edit(cx, move |root, id: &Option<String>| {
+        let app = &mut root.app;
+        if app.campaigns.active_id() == Some(owner) && app.blocked_campaign_edit().is_none() {
+            app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
+        }
+    });
+    kit::v_flex()
+        .gap(XS)
+        .child(dropdown.blocked(lock).on_select(select))
+        .child(kit::help("Applies at once. Each change has Undo."))
 }

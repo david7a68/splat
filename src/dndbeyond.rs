@@ -1,5 +1,9 @@
 use crate::state_context::StateContext;
-use crate::{auth::Session, campaigns::Campaigns};
+use crate::{
+    auth::{Login, Session},
+    campaigns::Campaigns,
+    persistence::Campaign,
+};
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::Deserialize;
 use std::{
@@ -11,13 +15,14 @@ use std::{
 const URL: &str = "https://www.dndbeyond.com/api/campaign/stt/user-campaigns";
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
 #[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteCampaign {
+pub struct Remote {
     #[serde(deserialize_with = "campaign_id")]
-    id: String,
-    name: String,
-    dm_username: Option<String>,
-    player_count: Option<u64>,
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "dmUsername")]
+    pub dm: Option<String>,
+    #[serde(rename = "playerCount")]
+    pub players: Option<u64>,
 }
 
 pub fn campaign_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -32,11 +37,11 @@ pub fn campaign_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
     Ok(id.to_string())
 }
 
-fn parse(bytes: &[u8]) -> Result<Vec<RemoteCampaign>, String> {
+fn parse(bytes: &[u8]) -> Result<Vec<Remote>, String> {
     #[derive(Deserialize)]
     struct Envelope {
         status: String,
-        data: Option<Vec<RemoteCampaign>>,
+        data: Option<Vec<Remote>>,
     }
     let response: Envelope = serde_json::from_slice(bytes)
         .map_err(|_| "D&D Beyond returned an unexpected campaign response. The site may be blocking the request.".to_owned())?;
@@ -56,27 +61,18 @@ fn parse(bytes: &[u8]) -> Result<Vec<RemoteCampaign>, String> {
     Ok(campaigns)
 }
 
-fn fetch(session: Session) -> Result<Vec<RemoteCampaign>, String> {
+fn fetch(session: Session) -> Result<Vec<Remote>, String> {
     if cfg!(any(test, feature = "test-support")) {
+        let remote = |id: &str, name: &str, players| Remote {
+            id: id.into(),
+            name: name.into(),
+            dm: (id == "9002").then(|| "A DM".into()),
+            players: Some(players),
+        };
         return Ok(vec![
-            RemoteCampaign {
-                id: "7700001".into(),
-                name: "The Emberfall Marches".into(),
-                dm_username: None,
-                player_count: Some(5),
-            },
-            RemoteCampaign {
-                id: "7700002".into(),
-                name: "Quiet Harbor".into(),
-                dm_username: None,
-                player_count: Some(4),
-            },
-            RemoteCampaign {
-                id: "9002".into(),
-                name: "Salt Road".into(),
-                dm_username: Some("A DM".into()),
-                player_count: Some(4),
-            },
+            remote("7700001", "The Emberfall Marches", 5),
+            remote("7700002", "Quiet Harbor", 4),
+            remote("9002", "Salt Road", 4),
         ]);
     }
     let client = Client::builder()
@@ -110,63 +106,44 @@ fn fetch(session: Session) -> Result<Vec<RemoteCampaign>, String> {
 #[derive(Default)]
 pub struct DndBeyond {
     account: (u64, bool),
-    campaigns: Vec<RemoteCampaign>,
-    pending: Option<Receiver<Result<Vec<RemoteCampaign>, String>>>,
-    loaded: bool,
+    pub remotes: Vec<Remote>,
+    pub loaded: bool,
     pub error: Option<String>,
-    visible_last_frame: bool,
-    requested_visible_link: Option<(uuid::Uuid, String)>,
-    pending_link: Option<(uuid::Uuid, String)>,
+    pending: Option<Receiver<Result<Vec<Remote>, String>>>,
 }
+
+/// One choice of a campaign's link: its ID, its label and why the DM cannot take it.
+pub type LinkChoice = (Option<String>, String, Option<String>);
 
 impl DndBeyond {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn listed_for_test(list: &[(&str, &str)]) -> Self {
+        let remote = |(id, name): &(&str, &str)| Remote {
+            id: (*id).into(),
+            name: (*name).into(),
+            dm: None,
+            players: None,
+        };
         Self {
             account: (0, true),
-            campaigns: list
-                .iter()
-                .map(|(id, name)| RemoteCampaign {
-                    id: (*id).into(),
-                    name: (*name).into(),
-                    dm_username: None,
-                    player_count: None,
-                })
-                .collect(),
+            remotes: list.iter().map(remote).collect(),
             loaded: true,
             ..Default::default()
         }
     }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn reply_for_test(&mut self, list: &[(&str, &str)]) {
         let (tx, rx) = mpsc::channel();
-        tx.send(Ok(Self::listed_for_test(list).campaigns)).unwrap();
+        tx.send(Ok(Self::listed_for_test(list).remotes)).unwrap();
         self.pending = Some(rx);
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn busy(&self) -> bool {
-        self.pending.is_some()
-    }
 
-    pub fn begin_frame(&mut self) {
-        if !self.visible_last_frame {
-            self.requested_visible_link = None;
-        }
-        self.visible_last_frame = false;
-    }
-
-    pub fn poll(
-        &mut self,
-        _ctx: &StateContext,
-        epoch: u64,
-        login: Option<&crate::auth::Login>,
-        local: &mut Campaigns,
-    ) {
-        let connected = login.is_some();
-
-        if self.account != (epoch, connected) {
+    pub fn poll(&mut self, epoch: u64, login: Option<&Login>, local: &mut Campaigns) {
+        let account = (epoch, login.is_some());
+        if self.account != account {
             *self = Self {
-                account: (epoch, connected),
+                account,
                 ..Default::default()
             };
             local.pause_import();
@@ -181,38 +158,131 @@ impl DndBeyond {
                 }
             };
             self.pending = None;
-            let link = self.pending_link.take();
-            self.error = result
-                .and_then(|campaigns| {
-                    self.campaigns = campaigns;
-                    self.loaded = true;
-                    if let Some((id, remote)) = link {
-                        let found = self.campaigns.iter().find(|c| c.id == remote).ok_or(
-                            "The linked campaign was not returned. Keeping its cached name.",
-                        )?;
-                        local.cache_remote_name(id, &remote, &found.name)?;
-                    }
-                    Ok(())
-                })
-                .err();
+            let read = result.and_then(|remotes| {
+                self.remotes = remotes;
+                self.loaded = true;
+                self.save_linked_name(local)
+            });
+            self.error = read.err();
         }
-        if !local.import_available(self) {
+        if let Some(id) = local.import_id()
+            && (self.remote(id).is_none() || local.linked_campaign(id).is_some())
+        {
             local.pause_import();
         }
     }
 
-    fn fetch(&mut self, session: Session, ctx: &StateContext, link: Option<(uuid::Uuid, String)>) {
-        if self.account != (session.epoch(), true) {
+    /// The open campaign shows the name of its link while Splat is offline.
+    fn save_linked_name(&self, local: &mut Campaigns) -> Result<(), String> {
+        let open = local.active_campaign();
+        let linked =
+            open.and_then(|c| Some((c.id, self.remote(c.dndbeyond_campaign_id.as_ref()?)?)));
+        linked.map_or(Ok(()), |(id, remote)| {
+            local.cache_remote_name(id, &remote.id, &remote.name)
+        })
+    }
+
+    pub fn refresh(&mut self, session: Session, ctx: &StateContext) {
+        if self.account == (session.epoch(), true) {
+            self.error = None;
+            self.pending = Some(ctx.background(move || fetch(session)));
+        }
+    }
+
+    pub fn refresh_first(&mut self, session: Option<&Session>, ctx: &StateContext) {
+        if let Some(session) = session
+            && !self.loaded
+            && self.error.is_none()
+            && !self.refreshing()
+        {
+            self.refresh(session.clone(), ctx);
+        }
+    }
+
+    pub fn refreshing(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn remote(&self, id: &str) -> Option<&Remote> {
+        self.remotes.iter().find(|remote| remote.id == id)
+    }
+
+    /// The name, and what tells it from the other campaigns with that name.
+    pub fn label(&self, remote: &Remote) -> String {
+        let same = self.remotes.iter().filter(|r| r.name == remote.name);
+        if same.clone().count() == 1 {
+            return remote.name.clone();
+        }
+        match remote.dm.as_ref().filter(|dm| !dm.trim().is_empty()) {
+            Some(dm) if same.filter(|r| r.dm == remote.dm).count() == 1 => {
+                format!("{} · DM {dm}", remote.name)
+            }
+            _ => format!("{} · #{}", remote.name, remote.id),
+        }
+    }
+
+    pub fn link_choices(&self, local: &Campaigns) -> Vec<LinkChoice> {
+        let Some(campaign) = local.active_campaign() else {
+            return Vec::new();
+        };
+        let mut choices = vec![(None, "Not linked".to_owned(), None)];
+        if let Some(id) = &campaign.dndbeyond_campaign_id
+            && self.remote(id).is_none()
+        {
+            let name = campaign.dndbeyond_campaign_name.clone();
+            let name = name.unwrap_or_else(|| format!("Campaign {id}"));
+            choices.push((Some(id.clone()), name, None));
+        }
+        choices.extend(self.remotes.iter().map(|remote| {
+            let other = local.linked_campaign(&remote.id);
+            let other = other.filter(|other| other.id != campaign.id);
+            let lock = other.and_then(|other| local.campaign_label(other.id));
+            let lock = lock.map(|name| format!("Already linked to “{name}”. Open it in Settings."));
+            (Some(remote.id.clone()), self.label(remote), lock)
+        }));
+        choices
+    }
+
+    pub fn choose_link(&mut self, local: &mut Campaigns, selected: Option<String>) {
+        let Some(campaign) = local.active_campaign() else {
+            return;
+        };
+        if selected == campaign.dndbeyond_campaign_id {
             return;
         }
-        self.pending_link = link;
-        self.requested_visible_link = self.pending_link.clone();
+        let name = selected.as_deref().and_then(|id| self.remote(id));
+        let name = name.map(|remote| remote.name.clone());
+        match local.write_link(campaign.id, selected, name) {
+            Ok(()) => self.record_link(local, campaign),
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// The open campaign has a new link. Undo puts back the link that it had in `before`.
+    pub fn record_link(&mut self, local: &mut Campaigns, before: Campaign) {
         self.error = None;
-        self.pending = Some(ctx.background(move || fetch(session)));
+        let saved = local
+            .campaign(before.id)
+            .map(|c| c.dndbeyond_campaign_id.clone());
+        local.links.done(
+            before.id,
+            "Campaign link saved.",
+            "Undo link campaign",
+            move |page| {
+                let now = page.campaign(before.id);
+                if now.map(|c| c.dndbeyond_campaign_id.clone()) != saved {
+                    return Err("The campaign link changed. Reload before undoing.".into());
+                }
+                let (link, name) = (
+                    &before.dndbeyond_campaign_id,
+                    &before.dndbeyond_campaign_name,
+                );
+                page.write_link(before.id, link.clone(), name.clone())
+            },
+        );
     }
 }
-#[path = "dndbeyond/view.rs"]
-pub mod view;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,15 +291,15 @@ mod tests {
         let campaigns = parse(br#"{"status":"success","data":[{"id":12,"name":"One","dmUsername":"DM","playerCount":3},{"id":"34","name":"Two"}]}"#).unwrap();
         assert_eq!(campaigns[0].id, "12");
         assert_eq!(campaigns[1].id, "34");
-        assert_eq!(campaigns[0].player_count, Some(3));
+        assert_eq!(campaigns[0].players, Some(3));
         let mut list = DndBeyond::listed_for_test(&[
             ("1", "Road"),
             ("2", "Road"),
             ("3", "Road"),
             ("4", "Gate"),
         ]);
-        list.campaigns[0].dm_username = Some("Lee".into());
-        let labels: Vec<_> = list.labeled_remotes().map(|(_, label)| label).collect();
+        list.remotes[0].dm = Some("Lee".into());
+        let labels: Vec<_> = list.remotes.iter().map(|r| list.label(r)).collect();
         assert_eq!(labels, ["Road · DM Lee", "Road · #2", "Road · #3", "Gate"]);
     }
     #[test]
@@ -255,7 +325,7 @@ mod tests {
             pending: Some(rx),
             ..Default::default()
         };
-        campaigns.poll(&StateContext::new(), 1, None, &mut Campaigns::default());
+        campaigns.poll(1, None, &mut Campaigns::default());
         assert!(tx.send(Ok(Vec::new())).is_err());
         let ctx = StateContext::new();
         let mut local = Campaigns::default();
@@ -263,10 +333,10 @@ mod tests {
             2,
             crate::auth::Credentials::for_test(Duration::from_secs(60), Duration::from_secs(90)),
         );
-        campaigns.poll(&ctx, 2, Some(&login), &mut local);
+        campaigns.poll(2, Some(&login), &mut local);
         let (new, rx) = mpsc::channel();
         campaigns.pending = Some(rx);
-        campaigns.refresh_list(
+        campaigns.refresh(
             Session::for_test(Duration::from_secs(60), Duration::from_secs(90)),
             &ctx,
         );
@@ -275,7 +345,7 @@ mod tests {
             Duration::ZERO,
             Duration::ZERO,
         ));
-        campaigns.poll(&ctx, 2, Some(&login), &mut local);
-        assert!(campaigns.loaded());
+        campaigns.poll(2, Some(&login), &mut local);
+        assert!(campaigns.loaded);
     }
 }

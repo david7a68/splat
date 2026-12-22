@@ -1578,12 +1578,6 @@ Read the row for your class level. A slot is spent when you cast a spell of that
     }
 }
 
-fn duplicate_entry() -> crate::design::outcome::Sentence {
-    crate::design::outcome::Fault::cause(&crate::world::DuplicateIdentity(
-        crate::world::IdentityNoun::Entry,
-    ))
-}
-
 fn shown(shell: &mut Shell, words: &str) -> bool {
     shell.has_text(|text| text.contains(words))
 }
@@ -1680,8 +1674,11 @@ fn package_about() {
     std::fs::write(&path, &broken).unwrap();
     shell.click("Reload from disk");
     shell.expect_campaign_content();
+    let open = "Open Emberfall Watch in Library";
+    shell.click(open);
+    loaded(&mut shell);
     shell.click("Replace with a basic Package.md");
-    shell.expect_campaign_content();
+    loaded(&mut shell);
     shell.expect_target("Undo write Package.md", "missing action");
     assert_ne!(read(&path), broken);
     assert_eq!(
@@ -1689,12 +1686,15 @@ fn package_about() {
         "Emberfall Watch"
     );
     assert!(
-        shell.has_text(|text| text.starts_with("Emberfall Watch: Package.md was written again.")),
-        "the campaign lays out the write's result"
+        shell.has_text(|text| text.starts_with("Package.md was written again.")),
+        "the page lays out the write's result"
     );
-    shell.capture("package-about__06-manifest-replaced-in-campaign__1200x800");
-    shell.click("Undo write Package.md");
+    shell.click("Campaign");
     shell.expect_campaign_content();
+    assert!(!shell.has_target(open));
+    shell.press("alt-left");
+    shell.click("Undo write Package.md");
+    loaded(&mut shell);
     assert_eq!(read(&path), broken);
 }
 
@@ -1996,7 +1996,7 @@ fn package_duplicate_id() {
     let separate_copy = "Make Cinder Wolf copy.md a separate entry";
     let separate_original = "Make Cinder Wolf.md a separate entry";
     assert!(
-        reader_shows(&mut shell, duplicate_entry().as_str())
+        reader_shows(&mut shell, "These two files claim to be the same entry.")
             && shell.bounds(separate_copy).is_some()
             && shell.bounds(separate_original).is_some(),
         "the copy's reader lays out the duplicate warning and both choices: {:?}",

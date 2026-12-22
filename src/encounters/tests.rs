@@ -1501,10 +1501,7 @@ fn settings_are_the_edited_fields_over_the_file() {
         desk.write("Campaign.md", &text);
         desk.read();
     };
-    let can_save = |desk: &mut Desk, kind| {
-        let row = desk.page.folder_row(kind, &active).unwrap();
-        row.state.can_save()
-    };
+    let can_save = |desk: &mut Desk, kind| desk.page.folder_save(kind, &active).unwrap().can_save();
     // A bad folder in the file stops only itself, and can be repaired.
     set(&mut desk, "splat_run_folder: ../Runs\n");
     assert_eq!(desk.page.folder(CombatFolder::Runs), Some("../Runs"));

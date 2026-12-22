@@ -649,13 +649,14 @@ impl Sessions {
         }
     }
 
-    /// What the save row of the session folder shows. `locked`: why the campaign cannot change now.
-    pub fn folder_save(&mut self, book: &Book, locked: Option<&'static str>) -> design::Save<'_> {
+    /// What the folder's save row shows. An unchanged folder does not say why Save waits.
+    pub fn folder_save<'a>(&mut self, book: &Book, locked: Option<&'a str>) -> design::Save<'a> {
         let changed = self.folder_unsaved();
         let waits = locked.or(self.folder_wait(book)).or_else(|| {
             let asks = self.folder_question().is_some();
             asks.then_some("Choose below to move the files or not.")
         });
+        let waits = waits.filter(|_| changed);
         design::Save {
             changed,
             waits: waits.map(Into::into),

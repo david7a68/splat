@@ -1458,7 +1458,7 @@ impl Lookup {
         let name = card.npc.name.clone();
         self.acts.done(
             "npc",
-            format!("Discarded the draft of “{name}”."),
+            design::discarded_draft(&name),
             format!("Undo discard of {name}"),
             move |lookup| {
                 lookup.keep_generated(card.clone());

@@ -24,7 +24,6 @@ pub mod key {
     pub const LOOKUP_READER: &str = "lookup-reader";
     pub const LOOT: &str = "loot";
     pub const PACKAGE_CHOICES: &str = "package-choices";
-    pub const PACKAGE_REPAIRS: &str = "package-repairs";
     pub const PACKAGE_REVIEW: &str = "package-review";
     pub const PARTY_CHARACTER: &str = "party/character";
     pub const PARTY_SHEET_EDITS: &str = "party/sheet-edits";
