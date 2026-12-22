@@ -1143,7 +1143,11 @@ impl ContentIndex {
         let path = |at: usize| self.items[at].entry.path.as_str();
         let folder = |at: usize| path(at).rsplit_once('/').map_or("", |(folder, _)| folder);
         let named = self.tables.by_lower.get(&self.items[at].lower)?;
-        let folders: Vec<&str> = named.iter().filter(|at| own(at)).map(|&at| folder(at)).collect();
+        let folders: Vec<&str> = named
+            .iter()
+            .filter(|at| own(at))
+            .map(|&at| folder(at))
+            .collect();
         if !own(&at) || folders.len() < 2 {
             return None;
         }
@@ -1734,13 +1738,9 @@ impl ContentIndex {
         let present: HashSet<usize> = locations.iter().copied().collect();
         let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
         for &at in locations {
-            let parent = self
-                .parents
-                .get(&at)
-                .copied()
-                .filter(|parent| {
-                    present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
-                });
+            let parent = self.parents.get(&at).copied().filter(|parent| {
+                present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
+            });
             children.entry(parent).or_default().push(at);
         }
         let mut rows = Vec::with_capacity(locations.len());

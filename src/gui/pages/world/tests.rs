@@ -4225,10 +4225,8 @@ fn world_note_duplicated_offers_each_repair() {
         let (row, resolved) = shell.read(move |root| {
             let lookup = &root.app.lookup;
             let index = lookup.index().expect("the index");
-            let position: usize = lookup
-                .result_id(at)
-                .and_then(|id| id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok())
-                .expect("an entry");
+            let file = lookup.result_row(at).unwrap().file.unwrap();
+            let position = index.at_entry_file(&file).unwrap();
             let row = index.items[position].entry.path.clone();
             let resolved = match index.resolve_link(&target, None) {
                 crate::world::Go::Item(at, _) => Some(index.items[at].entry.path.clone()),
@@ -7479,14 +7477,15 @@ fn the_second_heading_survives_refresh_and_open() {
     shell.click("Lookup");
     shell.insert_text("Nightwatch");
     let row = shell.read_app(|app| {
-        app.lookup
-            .result_rows()
-            .iter()
-            .position(|row| row.detail.starts_with("Section 2"))
+        (0..app.lookup.result_count())
+            .position(|row| {
+                let row = app.lookup.result_row(row).unwrap();
+                row.detail.starts_with("Section 2")
+            })
             .expect("second section labelled")
     });
     assert!(
-        shell.read_app(|app| app.lookup.result_file(row).is_none()),
+        shell.read_app(|app| app.lookup.result_row(row).unwrap().file.is_none()),
         "a repeated heading has no copyable link"
     );
     shell.click(&format!("id:lookup-result-{row}"));

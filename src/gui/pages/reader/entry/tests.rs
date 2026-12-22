@@ -18,6 +18,7 @@ use splat::content::Entry;
 use splat::content::dice_text::{D20, RollLink};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A built-in entry from the 2024 definitions (`definitions/<kind>/<file>.md`).
 fn builtin(path: &str) -> Entry {
@@ -65,11 +66,11 @@ fn show_entries(
             owner: "Built-in".into(),
             folder: Some(crate::lookup::Folder::Builtin),
         };
-        let links: Rc<dyn Links> = root
+        let links: Arc<dyn Links> = root
             .app
             .lookup
             .index()
-            .map_or_else(|| Rc::new(NoLinks) as Rc<dyn Links>, index_links);
+            .map_or_else(|| Arc::new(NoLinks) as Arc<dyn Links>, index_links);
         let opened = opened.clone();
         div()
             .size_full()
@@ -107,7 +108,7 @@ fn show_entries(
                                 owner: "Built-in".into(),
                                 folder: Some(crate::lookup::Folder::Builtin),
                             },
-                            Rc::new(NoLinks),
+                            Arc::new(NoLinks),
                         )
                     })),
             ))
@@ -701,7 +702,7 @@ fn the_reader_hides_storage_and_machine_lines() {
                         owner: "Campaign".into(),
                         folder: Some(crate::lookup::Folder::Campaign),
                     },
-                    Rc::new(NoLinks),
+                    Arc::new(NoLinks),
                 )))
                 .into_any_element()
         });

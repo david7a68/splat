@@ -1684,7 +1684,7 @@ fn a_journeys_checks() {
                 .iter()
                 .any(|&at| app.timeline.events()[at].id == journey);
             let lookup = (0..app.lookup.result_count())
-                .any(|row| app.lookup.result_event(row) == Some(&journey));
+                .any(|row| app.lookup.result_row(row).unwrap().event.as_ref() == Some(&journey));
             (timeline, lookup)
         });
         shell.update_and_notify(|root| root.app.lookup.close());
@@ -1724,7 +1724,7 @@ fn a_journeys_checks() {
     shell.settle();
     let matched = shell.read_app(|app| {
         (0..app.lookup.result_count())
-            .find(|&row| app.lookup.result_event(row) == Some(&journey))
+            .find(|&row| app.lookup.result_row(row).unwrap().event.as_ref() == Some(&journey))
             .unwrap()
     });
     shell.click(&format!("id:lookup-result-{matched}"));

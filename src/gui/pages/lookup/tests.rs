@@ -71,8 +71,7 @@ fn search_open_and_back() {
         "creation stays folded while reading a match",
     );
     let (at, title) = shell.read_app(|app| {
-        app.lookup
-            .result_rows()
+        rows(&app.lookup)
             .into_iter()
             .enumerate()
             .find_map(|(at, row)| row.line.is_none().then_some((at, row.title)))
@@ -173,7 +172,7 @@ fn search_open_and_back() {
         let lookup = &app.lookup;
         (
             lookup.highlighted().expect("the arrow chose a result"),
-            lookup.result_rows().len(),
+            rows(lookup).len(),
         )
     });
     assert!(
@@ -183,13 +182,9 @@ fn search_open_and_back() {
     // The active result's menu (Shift+F10 from the field): Copy link copies its `[[link]]`.
     let link = shell.read_app(move |app| {
         let lookup = &app.lookup;
-        let id = lookup.result_id(chosen).expect("the active row");
-        let position: usize = id
-            .strip_prefix("Entry(")
-            .and_then(|id| id.strip_suffix(')'))
-            .and_then(|position| position.parse().ok())
-            .expect("an entry");
-        lookup.index().expect("the index").link_to(position)
+        let file = lookup.result_row(chosen).unwrap().file.unwrap();
+        let index = lookup.index().unwrap();
+        index.link_to(index.at_entry_file(&file).unwrap())
     });
     shell.press("shift-f10");
     shell.expect_bounds("Copy link", "the result's menu is open");
@@ -290,7 +285,7 @@ fn search_open_and_back() {
     // With no words, Lookup lists the entries this window opened last, newest first, each
     // place once: the one Clear took off the screen leads. A press opens one again.
     let recent = shell.read_app(|app| app.lookup.recent());
-    let titles: Vec<&str> = recent.iter().map(|row| row.title.as_str()).collect();
+    let titles: Vec<&str> = recent.iter().map(|row| row.1.as_str()).collect();
     assert_eq!(
         titles.first().copied(),
         goblin.as_deref(),
@@ -301,15 +296,15 @@ fn search_open_and_back() {
             && recent
                 .iter()
                 .enumerate()
-                .all(|(at, row)| recent[..at].iter().all(|other| other.recent != row.recent)),
+                .all(|(at, row)| recent[..at].iter().all(|other| other.0 != row.0)),
         "a few recent entries, each place once: {titles:?}"
     );
     // Two entries of one title (Fire Bolt, opened from two packages) both stay, and each drawn
     // row says what tells it apart.
     let shared: Vec<String> = recent
         .iter()
-        .filter(|row| titles.iter().filter(|title| **title == row.title).count() > 1)
-        .map(|row| format!("{} · {}", row.title, row.detail))
+        .filter(|row| titles.iter().filter(|title| **title == row.1).count() > 1)
+        .map(|row| format!("{} · {}", row.1, row.2))
         .collect();
     assert!(
         shared.len() >= 2
@@ -324,7 +319,7 @@ fn search_open_and_back() {
     shell.click("id:lookup-recent-1");
     assert_eq!(
         shell.lookup_entry_name(),
-        Some(recent[1].title.clone()),
+        Some(recent[1].1.clone()),
         "a recent entry opens"
     );
     shell.expect_no_target("id:lookup-recent-0", "the reader folds Recent");
@@ -339,7 +334,7 @@ fn search_open_and_back() {
     shell.click("Clear");
     let recent = shell.read_app(|app| app.lookup.recent());
     shell.click("id:lookup-recent-0");
-    assert_eq!(shell.lookup_entry_name(), Some(recent[0].title.clone()));
+    assert_eq!(shell.lookup_entry_name(), Some(recent[0].1.clone()));
     shell.capture("run-lookup__01a-before-mouse-back__1200x800");
     let lookup_hint = |shell: &mut Shell, expected: &str| {
         let back = shell.expect_unclipped("id:lookup-back");
@@ -374,7 +369,7 @@ fn search_open_and_back() {
     shell.expect_unclipped("Close Lookup");
     assert_eq!(
         shell.lookup_entry_name(),
-        Some(recent[1].title.clone()),
+        Some(recent[1].1.clone()),
         "Back after a recent entry goes to the one before it"
     );
     mouse(&mut shell, Forward);
@@ -382,7 +377,7 @@ fn search_open_and_back() {
     shell.capture("run-lookup__01c-mouse-forward__1200x800");
     assert_eq!(
         shell.lookup_entry_name(),
-        Some(recent[0].title.clone()),
+        Some(recent[0].1.clone()),
         "Forward returns to the recent entry"
     );
     // Back to an empty reader for Generate NPC.
@@ -511,7 +506,7 @@ fn search_open_and_back() {
     shell.click_through(&["id:lookup-new-1", "Clear"]);
     shell.update_app(|app| app.lookup.show_card());
     assert!(
-        shell.read_app(|app| app.lookup.create_error.is_none()),
+        shell.read_app(|app| app.lookup.here.create_error.is_none()),
         "the location refusal belongs to its search"
     );
     // A new location made while the NPC is held keeps it: only Save, Discard or a new roll
@@ -687,9 +682,7 @@ fn escape_in_the_field_closes() {
     shell.expect_index();
     shell.type_text("firelit");
     assert_eq!(
-        shell.read_app(|app| app
-            .lookup
-            .result_rows()
+        shell.read_app(|app| rows(&app.lookup)
             .iter()
             .filter(|row| row.title.starts_with("Firelit"))
             .count()),
@@ -718,9 +711,9 @@ fn escape_in_the_field_closes() {
     let chosen = 12;
     shell.update_and_notify(|root| {
         let lookup = &mut root.app.lookup;
-        lookup.results().open(lookup, chosen);
+        lookup.open_result(lookup.results(), chosen);
     });
-    let reference = shell.read_app(|app| app.lookup.result_id(chosen).expect("a match"));
+    let reference = shell.read_app(|app| app.lookup.result_row(chosen).unwrap().file);
     shell.press("escape ctrl-k");
     let selected = |shell: &mut Shell| {
         shell.read(|root| {
@@ -730,16 +723,12 @@ fn escape_in_the_field_closes() {
                 .lookup
                 .result_keys
                 .active(lookup.result_count())?;
-            lookup
-                .result_row(row)?
-                .selected
-                .then(|| lookup.result_id(row))
-                .flatten()
+            lookup.result_row(row).filter(|row| row.selected)?.file
         })
     };
     assert_eq!(
-        selected(&mut shell).as_ref(),
-        Some(&reference),
+        selected(&mut shell),
+        reference,
         "reopen on the selected row"
     );
     shell.expect_unclipped(&format!("id:lookup-result-{chosen}"));
@@ -755,13 +744,9 @@ fn escape_in_the_field_closes() {
     let anchor = shell.expect_unclipped("id:lookup-result-51");
     shell.reload_index(None);
     assert_eq!(shell.expect_unclipped("id:lookup-result-51"), anchor);
-    assert_eq!(selected(&mut shell).as_ref(), Some(&reference));
+    assert_eq!(selected(&mut shell), reference);
     shell.press("enter");
-    assert_eq!(
-        selected(&mut shell),
-        Some(reference),
-        "Enter keeps the reference"
-    );
+    assert_eq!(selected(&mut shell), reference, "Enter keeps the reference");
     shell.press("escape");
     assert!(!shell.lookup_open());
     // The review's walk-through: two Timeline events found by one word, at the Mill. One moves
@@ -1000,12 +985,15 @@ fn lookup_card_layout() {
             assert_eq!(shell.expect_unclipped("Close Lookup"), close);
             shell.click_through(&["Clear entry", "Generate NPC"]);
             shell.update_and_notify(|root| {
-                root.app.lookup.set_generated_name(&"Quillback ".repeat(14));
+                let name = "Quillback ".repeat(14);
+                root.app
+                    .lookup
+                    .edit_generated(|card| card.npc.rename(&name));
                 for part in 0..3 {
-                    root.app.lookup.set_generated_attribute(
-                        part,
-                        &"The ferryman wears brass spectacles. ".repeat(6),
-                    );
+                    let words = "The ferryman wears brass spectacles. ".repeat(6);
+                    root.app
+                        .lookup
+                        .edit_generated(|card| card.npc.edit_attribute(part, &words));
                 }
             });
             shell.click("Reroll look");
@@ -1112,7 +1100,7 @@ fn nothing_found_offers_new_entries() {
     );
     shell.click("id:lookup-new-1");
     assert!(
-        shell.read_app(|app| app.lookup.create_error.is_some()),
+        shell.read_app(|app| app.lookup.here.create_error.is_some()),
         "a missing parent blocks the named creation"
     );
     std::fs::write(pier, words).unwrap();
@@ -1120,7 +1108,7 @@ fn nothing_found_offers_new_entries() {
     shell.type_in("Place for new note", "Qorvax Pier");
     shell.press("enter");
     assert!(
-        shell.read_app(|app| app.lookup.create_error.is_none()),
+        shell.read_app(|app| app.lookup.here.create_error.is_none()),
         "a replacement ends the named refusal"
     );
     shell.click("Create by type");
@@ -1224,7 +1212,7 @@ fn nothing_found_offers_new_entries() {
     shell.capture("lookup-new__05-clear-place__960x1080");
     shell.click("Clear place");
     assert!(
-        shell.read_app(|app| app.lookup.create_error.is_none()),
+        shell.read_app(|app| app.lookup.here.create_error.is_none()),
         "clearing the place clears the refusal"
     );
     std::fs::write(&location, data).unwrap();
@@ -1265,7 +1253,9 @@ fn nothing_found_offers_new_entries() {
             .unwrap();
         root.undo_creation(id, press.ticket, cx);
         root.app.lookup.generate();
-        root.app.lookup.set_generated_name("Boatman");
+        root.app
+            .lookup
+            .edit_generated(|card| card.npc.rename("Boatman"));
     });
     shell.settle();
     assert_eq!(
@@ -1842,4 +1832,9 @@ fn campaign_pair(shell: &mut Shell) -> (uuid::Uuid, uuid::Uuid) {
             .expect("a second campaign");
         (home, other)
     })
+}
+
+fn rows(lookup: &crate::lookup::Lookup) -> Vec<crate::lookup::panel_view::ResultRow> {
+    let rows = 0..lookup.result_count();
+    rows.map(|row| lookup.result_row(row).unwrap()).collect()
 }

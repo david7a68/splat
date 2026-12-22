@@ -267,10 +267,7 @@ impl ContentIndex {
                 } else if Some(e.owner) == builtin {
                     (catalogue.package_label(e.owner), Folder::Builtin)
                 } else {
-                    (
-                        catalogue.package_label(e.owner),
-                        Folder::Package(e.owner),
-                    )
+                    (catalogue.package_label(e.owner), Folder::Package(e.owner))
                 };
                 entry_item(entry, owner, folder, duplicate, &session_names)
             })

@@ -5923,13 +5923,11 @@ fn an_npc_is_found_and_added_by_its_name() {
                 let lookup = &root.app.lookup;
                 let index = lookup.index()?;
                 (0..lookup.result_count()).find(|&at| {
-                    lookup.result_row(at).is_some_and(|row| match row.to {
-                        Some(crate::lookup::card::Destination::Object { id, .. }) => {
-                            index.items.iter().any(|item| {
-                                item.entry.id == id && wanted(&row.title, &item.entry.kind)
-                            })
-                        }
-                        _ => false,
+                    lookup.result_row(at).is_some_and(|row| {
+                        let id = row.file.as_ref().map(|file| file.id);
+                        index.items.iter().any(|item| {
+                            Some(item.entry.id) == id && wanted(&row.title, &item.entry.kind)
+                        })
                     })
                 })
             });

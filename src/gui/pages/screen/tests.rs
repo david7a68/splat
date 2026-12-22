@@ -3835,9 +3835,9 @@ fn lookup_filter_hosts_layout() {
                     crate::gui::kit::key_list::take_visits();
                     shell.update_and_notify(|root| {
                         let lookup = &mut root.app.lookup;
-                        lookup.show_all_results();
+                        lookup.here.show_all = true;
                         let last = lookup.result_count() - 1;
-                        lookup.results().preview(lookup, last);
+                        lookup.preview_result(lookup.results(), last);
                     });
                     let old = shell.read_app(|app| app.lookup.results());
                     shell.reload_index(None);
@@ -3848,7 +3848,7 @@ fn lookup_filter_hosts_layout() {
                         "{host} keeps the last result after refresh"
                     );
                     assert!(
-                        !shell.update_app(|app| old.open(&mut app.lookup, 0)),
+                        !shell.update_app(|app| app.lookup.open_result(old, 0)),
                         "{host} rejects stale result actions"
                     );
                     assert!(
@@ -3870,7 +3870,7 @@ fn lookup_filter_hosts_layout() {
                     shell.press("down");
                     let chosen = shell.read_app(|app| {
                         let row = app.lookup.highlighted().unwrap();
-                        app.lookup.result_file(row).unwrap().path
+                        app.lookup.result_row(row).unwrap().file.unwrap().path
                     });
                     shell.press("shift-f10 enter");
                     let link = shell.clipboard_text().unwrap();

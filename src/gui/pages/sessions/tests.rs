@@ -7664,7 +7664,7 @@ fn notes_panel_beside_another_page() {
         found = shell.read(|root| {
             let lookup = &root.app.lookup;
             (0..lookup.result_count()).find_map(|at| {
-                let file = lookup.result_file(at)?;
+                let file = lookup.result_row(at)?.file?;
                 (file.heading.as_deref() == Some("Floodgate")).then_some((at, file))
             })
         });
@@ -7692,7 +7692,7 @@ fn notes_panel_beside_another_page() {
             .read_app(|app| {
                 let lookup = &app.lookup;
                 (0..lookup.result_count()).find_map(|at| {
-                    let file = lookup.result_file(at)?;
+                    let file = lookup.result_row(at)?.file?;
                     (file.path == path
                         && file.heading.as_deref() == Some("Watchpost")
                         && lookup.result_row(at)?.detail.contains(path))
