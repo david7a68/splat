@@ -27,7 +27,7 @@ use crate::design::memo::Revised;
 use crate::encounter_settings::{Grouping, GroupingWords, Initiative};
 pub(crate) use command::keyed;
 pub use command::{Command, TableStep, mode_label};
-use command::{Joins, arrival_name, roll_block_first};
+use command::{Joins, roll_block_first};
 use save::{Fault, Step, Storage};
 #[cfg(test)]
 use splat_campaign::encounter_run::Changes;
