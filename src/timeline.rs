@@ -20,7 +20,7 @@ pub use splat_campaign::timeline::*;
 use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
@@ -132,8 +132,11 @@ pub struct Book {
     pub acts: Acts<Book>,
     /// Each event as its last act left it: a removed one is still known here.
     acted: HashMap<String, Event>,
-    other_acts: HashMap<PathBuf, (Acts<Book>, HashMap<String, Event>)>,
+    /// The Timelines that were open before, with their acts.
+    shelved: HashMap<PathBuf, Book>,
     pub undone: Option<String>,
+    /// The session note to open, from a result.
+    pub wants_session: Option<Uuid>,
     path: Option<PathBuf>,
     events: Vec<Event>,
     story: Story,
@@ -325,6 +328,10 @@ impl Shape {
         shape
     }
 
+    pub fn day_now(&self) -> Option<u64> {
+        self.now.map(|now| day_number(Some(now)))
+    }
+
     pub fn of_session(&self, session: Option<Uuid>) -> &[usize] {
         self.sessions.get(&session).map_or(&[], Vec::as_slice)
     }
@@ -351,20 +358,26 @@ impl Book {
             self.error.get_or_insert_with(|| words.to_owned());
             return;
         }
-        let mut other_acts = std::mem::take(&mut self.other_acts);
-        if let Some(path) = self.path.take() {
-            let acts = std::mem::take(&mut self.acts);
-            other_acts.insert(path, (acts, std::mem::take(&mut self.acted)));
+        let mut old = std::mem::take(self);
+        let mut shelved = std::mem::take(&mut old.shelved);
+        let (session_links, any) = (std::mem::take(&mut old.session_links), old.any.clone());
+        if let Some(path) = old.path.clone() {
+            let kept = Self {
+                draft_editor: Default::default(),
+                drafted: None,
+                draft: None,
+                open_fight: None,
+                ..old
+            };
+            shelved.insert(path, kept);
         }
-        let acts = path.as_ref().and_then(|path| other_acts.remove(path));
-        let (acts, acted) = acts.unwrap_or_default();
+        let back = path.as_ref().and_then(|path| shelved.remove(path));
         *self = Self {
             path,
-            acts,
-            acted,
-            other_acts,
-            session_links: std::mem::take(&mut self.session_links),
-            ..Default::default()
+            shelved,
+            session_links,
+            any,
+            ..back.unwrap_or_default()
         };
         self.read_now();
     }
@@ -383,7 +396,8 @@ impl Book {
         let copy = |file: io::Result<fs::DirEntry>| {
             let file = file.ok()?;
             let name = file.file_name().to_string_lossy().to_lowercase();
-            let named = name != "timeline.md" && name.contains("timeline") && name.ends_with(".md");
+            let named =
+                file.file_name() != FILE && name.contains("timeline") && name.ends_with(".md");
             let text = fs::read_to_string(named.then(|| file.path())?).ok()?;
             let mut lines = text.lines();
             lines
@@ -471,7 +485,9 @@ impl Book {
     }
 
     fn load(&mut self, read: io::Result<Vec<u8>>, stamp: Option<Stamp>) {
-        self.acts.changed(WHOLE_FILE);
+        if self.baseline.as_ref() != read.as_ref().ok() {
+            self.acts.changed(WHOLE_FILE);
+        }
         self.edits = Edits::Saved;
         self.error = None;
         self.checked = stamp;
@@ -685,26 +701,11 @@ impl Book {
         Ok((self.text().into(), disk.into()))
     }
 
-    pub fn overwrite(&mut self, draft: &str, disk: Arc<str>) {
-        if !self.conflict() || self.text() != draft {
-            return;
+    /// Write the draft over the file that the DM compared it with, after the DM confirmed it.
+    pub fn overwrite(&mut self, draft: &str, disk: &str) {
+        if self.conflict() && self.text() == draft {
+            self.write(Some(disk.as_bytes().to_vec()), draft.to_owned());
         }
-        let mine = (self.story.clone(), self.events.clone());
-        self.write(Some(disk.as_bytes().to_vec()), draft.to_owned());
-        if self.unsaved() {
-            return;
-        }
-        let words = "Replaced Timeline.md with your draft.";
-        let undo = move |book: &mut Self| {
-            let path = book.path.clone().unwrap_or_default();
-            file_batch::write(&path, book.baseline.as_deref(), disk.as_bytes())
-                .map_err(|why| why.words(&path))?;
-            book.load(Ok(disk.as_bytes().to_vec()), None);
-            book.hold(mine.0.clone(), mine.1.clone());
-            Ok(())
-        };
-        self.acts
-            .done(WHOLE_FILE, words, "Undo replace Timeline.md", undo);
     }
 
     pub fn use_disk(&mut self) {
@@ -843,9 +844,14 @@ impl Book {
         self.shape.revision()
     }
 
-    /// The places whose words changed since `shape_revision` was new, oldest first.
+    /// The place of each edit of words since `shape_revision` was new, oldest first.
     pub fn words_edited(&self) -> &[usize] {
         &self.words_edited
+    }
+
+    /// The places that changed after the first `seen` edits.
+    pub fn edited_since(&self, seen: usize) -> BTreeSet<usize> {
+        self.words_edited[seen..].iter().copied().collect()
     }
 
     fn made_shape(&self) -> &Arc<Shape> {
@@ -870,6 +876,13 @@ impl Book {
         let of_run = self.made_shape().runs.get(&run);
         let of_run = of_run.map_or(&[][..], Vec::as_slice);
         of_run.iter().map(|&at| (at, &self.events[at]))
+    }
+
+    /// Where the party stands in `session`: its last long rest that counts, and the fights since.
+    pub fn party_state(&self, session: Option<Uuid>) -> PartyState {
+        let shape = self.made_shape();
+        let own = session.map_or(&[][..], |_| shape.of_session(session));
+        party_state(own.iter().map(|&at| (&self.events[at], shape.days[at])))
     }
 
     pub fn event_names_made(&self) -> Option<Arc<EventNames>> {
@@ -1024,6 +1037,10 @@ impl Book {
         other.place.clone_from(&before.place);
         other.notes.clone_from(&before.notes);
         other.result.clone_from(&before.result);
+        let time = |event: &Event| (event.minutes(), read_duration(event.duration.trim()));
+        if time(after) == time(&before) {
+            other.duration.clone_from(&before.duration);
+        }
         if other != before {
             self.touch();
             return true;
@@ -1032,9 +1049,7 @@ impl Book {
             self.names.forget();
         }
         self.any.revise(Self::next);
-        if self.words_edited.last() != Some(&at) {
-            self.words_edited.push(at);
-        }
+        self.words_edited.push(at);
         self.story.edit(at, after, &self.session_links);
         self.acts.changed(id);
         self.noted_edit();
@@ -1280,18 +1295,24 @@ impl Book {
         }
         self.touch();
         let (now, id) = (self.before(to), id.to_owned());
+        // Whether the event is after the one that it goes back to.
+        let side =
+            |book: &Self, old: &Option<String>, at| Some(book.position(old.as_deref()?)? < at);
+        let left = side(self, &before, to);
         let way = if to < from { "up" } else { "down" };
         let words = format!("Moved “{label}” {way}.");
         let event = self.events[to].clone();
         self.done(event, words, format!("move {label}"), move |book| {
-            let at = book.position(&id).filter(|&at| book.before(at) == now);
+            let same = |at: &usize| book.before(*at) == now && side(book, &before, *at) == left;
+            let at = book.position(&id).filter(same);
             let at = at.ok_or("The order of the events changed since, so nothing was undone.")?;
             book.move_to(at, before.as_deref()).map(drop)
         });
         Ok(())
     }
 
-    pub fn remove(&mut self, id: &str, notes: &[String]) {
+    /// `notes`: the session notes that link to the event.
+    pub fn remove(&mut self, id: &str, notes: &[(Uuid, String)]) {
         let Some(at) = self.position(id) else {
             return;
         };
@@ -1307,11 +1328,13 @@ impl Book {
             "" => format!("Deleted “{label}”."),
             facts => format!("Deleted “{label}” ({facts})."),
         };
+        let (offered, more) = notes.split_at(notes.len().min(3));
         if !notes.is_empty() {
-            words.push_str(&format!(
-                " These notes still link to it: {}.",
-                notes.join(", ")
-            ));
+            words.push_str(" Notes still link to it.");
+        }
+        if !more.is_empty() {
+            let more: Vec<_> = more.iter().map(|(_, label)| label.as_str()).collect();
+            words.push_str(&format!(" Also: {}.", more.join(", ")));
         }
         self.done(event, words, format!("delete {label}"), move |book| {
             let event = &removed.piece.event;
@@ -1325,6 +1348,11 @@ impl Book {
             book.events.insert(at, event.clone());
             Ok(())
         });
+        for &(note, ref label) in offered {
+            self.acts.offer(format!("Open “{label}”"), move |book| {
+                book.wants_session = Some(note);
+            });
+        }
     }
 }
 
@@ -1529,6 +1557,13 @@ mod tests {
         book.act(act)?.refused.clone()
     }
 
+    /// Open another campaign, and come back.
+    fn visit(book: &mut Book, campaign: &Campaign, other: &Campaign) {
+        book.open(Some(other.0.path()));
+        assert!(book.acts.is_empty(), "a result belongs to its file");
+        book.open(Some(campaign.0.path()));
+    }
+
     /// What a restart finds of the unsaved words.
     fn restart(campaign: &Campaign, book: &mut Book, drafts: &mut Drafts) {
         book.recover(drafts);
@@ -1576,7 +1611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conflict_keeps_both_versions_until_the_dm_chooses_and_each_choice_has_an_undo() {
+    fn a_conflict_keeps_both_versions_until_the_dm_chooses() {
         let campaign = Campaign::new(Some(STORY));
         let mut book = campaign.book();
         let disk = campaign.replace("**Mill**", "**Windmill**");
@@ -1592,27 +1627,25 @@ mod tests {
         assert!(book.conflict(), "a restart finds the draft");
         assert_eq!(book.compared().unwrap(), (draft.clone(), shown.clone()));
         let later = campaign.replace("**Windmill**", "**Old mill**");
-        book.overwrite(&draft, shown);
+        book.overwrite(&draft, &shown);
         assert_eq!(campaign.read(), later, "not the file that was compared");
         assert!(book.conflict());
 
-        let (draft, shown) = book.compared().unwrap();
-        book.overwrite(&draft, shown);
-        assert_eq!(campaign.read(), *draft);
-        assert!(!book.unsaved());
-        assert_eq!(undo(&mut book, WHOLE_FILE), None);
-        assert_eq!(campaign.read(), later, "the replaced file is back");
-        assert!(book.conflict() && get(&book, "t-ferry").notes == "The bell rings.");
-
+        let draft = book.compared().unwrap().0;
         book.use_disk();
         assert_eq!(get(&book, "t-mill").title, "Old mill");
         assert!(!book.unsaved());
+        visit(&mut book, &campaign, &Campaign::new(Some(STORY)));
         assert_eq!(undo(&mut book, WHOLE_FILE), None);
         assert_eq!(*book.compared().unwrap().0, *draft);
         assert_eq!(campaign.read(), later, "Undo writes nothing");
         campaign.write("not a timeline");
         book.use_disk();
         assert!(book.conflict(), "the draft is not lost for a broken file");
+        let (draft, shown) = book.compared().unwrap();
+        book.overwrite(&draft, &shown);
+        assert_eq!(campaign.read(), *draft);
+        assert!(!book.unsaved());
     }
 
     #[test]
@@ -1759,18 +1792,20 @@ mod tests {
     #[test]
     fn a_second_timeline_file_is_named_and_kept() {
         let campaign = Campaign::new(Some(STORY));
-        let copy = campaign.0.path().join("Timeline (conflict).md");
         let mut book = campaign.book();
-        for text in [STORY, "# A note", STORY] {
-            fs::write(&copy, text).unwrap();
-            splat_design::frame_clock::advance(Duration::from_secs(5));
-            book.poll(&StateContext::new());
-            let shown = book.duplicate.as_deref();
-            assert_eq!(shown, (text == STORY).then_some(copy.as_path()));
+        for name in ["Timeline (conflict).md", "timeline.md"] {
+            let copy = campaign.0.path().join(name);
+            for text in [STORY, "# A note", STORY] {
+                fs::write(&copy, text).unwrap();
+                splat_design::frame_clock::advance(Duration::from_secs(5));
+                book.poll(&StateContext::new());
+                let shown = book.duplicate.as_deref();
+                assert_eq!(shown, (text == STORY).then_some(copy.as_path()));
+            }
+            assert!(!book.missing_copy(&copy) && copy.exists());
+            fs::remove_file(&copy).unwrap();
+            assert!(book.missing_copy(&copy) && book.duplicate.is_none());
         }
-        assert!(!book.missing_copy(&copy) && copy.exists());
-        fs::remove_file(&copy).unwrap();
-        assert!(book.missing_copy(&copy) && book.duplicate.is_none());
     }
 
     #[test]
@@ -1834,7 +1869,7 @@ mod tests {
             let shape = book.shape();
             assert_eq!(sessions.map(|s| !shape.of_session(s).is_empty()), expected);
             assert_eq!(
-                sessions.map(|s| !party_state(&book.events, s).fights.is_empty()),
+                sessions.map(|s| !book.party_state(s).fights.is_empty()),
                 expected
             );
         };
@@ -1853,14 +1888,14 @@ mod tests {
         };
         book.record_run(&shrine, sessions[2], true);
         let order = |book: &Book| -> Vec<Uuid> {
-            let state = party_state(&book.events, sessions[2]);
+            let state = book.party_state(sessions[2]);
             state.fights.iter().map(|fight| fight.0).collect()
         };
         assert_eq!(order(&book), [run.id, shrine.id]);
         book.record_run(&run, sessions[2], true);
         assert_eq!(order(&book), [shrine.id, run.id], "the last played is last");
         let rest = book.add_long_rest(session);
-        assert!(party_state(&book.events, sessions[2]).rested && order(&book).is_empty());
+        assert!(book.party_state(sessions[2]).rested && order(&book).is_empty());
         book.set_restores(&rest, false);
         assert_eq!(order(&book), [shrine.id, run.id]);
         assert_eq!(undo(&mut book, &rest), None);
@@ -2005,6 +2040,19 @@ mod tests {
             assert_eq!(day_numbers(&events), days);
             assert_eq!(clock_and_now(&events).1, Some(now));
         }
+        let mut book = Book::default();
+        let [rest, road] = [LongRest, Travel].map(|kind| book.add(kind, None));
+        for (id, length, moves) in [
+            (&rest, "x", true),
+            (&road, "3", false),
+            (&road, "3 day", true),
+            (&road, "3 days", false),
+            (&road, "30 days", true),
+        ] {
+            let before = book.shape_revision();
+            book.edit_event(id, |event| event.duration = length.into());
+            assert_eq!(book.shape_revision() != before, moves, "{length}");
+        }
         assert_eq!(clock_words(DAY - 1), "Day 1, 23:59");
         assert_eq!(clock_words(DAY), "Day 2, 00:00");
         for (kind, length, warns) in [
@@ -2044,10 +2092,11 @@ mod tests {
         assert!(!book.unsaved(), "a refused move changes nothing");
 
         // Each act on A, then an edit of B, a sync of C, and the Undo of A.
+        let copy = Campaign::new(Some(STORY));
         type Act = fn(&mut Book);
         let acts: [Act; 4] = [
             |book| book.place("t-fight", Some("t-mill")).unwrap(),
-            |book| book.remove("t-fight", &["Session 2".into()]),
+            |book| book.remove("t-fight", &[]),
             |book| book.set_kind("t-fight", Kind::Event),
             |book| book.set_session("t-fight", Some(Uuid::from_u128(4))),
         ];
@@ -2060,6 +2109,7 @@ mod tests {
             book.edit_event("t-ferry", |event| event.notes = "The bell rings.".into());
             book.save();
             campaign.replace("**Mill**", "**Windmill**");
+            visit(&mut book, &campaign, &copy);
             assert_eq!(undo(&mut book, "t-fight"), None);
             assert_eq!(book.undone.take().as_deref(), Some("t-fight"));
             book.save();
@@ -2088,6 +2138,41 @@ mod tests {
         assert_eq!(undo(&mut book, "t-ferry"), None);
         assert_eq!(undo(&mut book, "t-fight"), None);
         assert_eq!(ids(&book), ["t-day", "t-fight", "t-ferry", "t-mill"]);
+
+        // A move names the event that it goes after. A delete names none.
+        for (acts, undone, refuses, after) in [
+            (
+                &[("ferry", None), ("fight", None), ("mill", None)][..],
+                "ferry",
+                false,
+                "day ferry",
+            ),
+            (
+                &[("fight", Some("mill")), ("day", Some("fight"))],
+                "fight",
+                true,
+                "ferry mill fight day",
+            ),
+            (
+                &[("fight", Some("mill")), ("day", Some("ferry"))],
+                "fight",
+                false,
+                "ferry day fight mill",
+            ),
+        ] {
+            campaign.write(STORY);
+            let mut book = campaign.book();
+            for (id, after) in acts {
+                let id = format!("t-{id}");
+                match after.map(|after| format!("t-{after}")) {
+                    Some(after) => book.place(&id, Some(&after)).unwrap(),
+                    None => book.remove(&id, &[]),
+                }
+            }
+            let refused = undo(&mut book, &format!("t-{undone}"));
+            assert_eq!(refused.is_some(), refuses, "{refused:?}");
+            assert_eq!(ids(&book).join(" ").replace("t-", ""), after);
+        }
 
         let (one, two) = (Some(Uuid::from_u128(1)), Some(Uuid::from_u128(2)));
         let mut book = Book::default();
@@ -2122,12 +2207,18 @@ mod tests {
 
         campaign.write(STORY);
         let mut book = campaign.book();
-        book.remove("t-mill", &["Session 2".into(), "Session 3".into()]);
-        let words = &book.acts.of("t-mill").unwrap().words;
+        let notes = [1, 2, 3, 4, 5].map(|at| (Uuid::from_u128(at), format!("Session {at}")));
+        book.remove("t-mill", &notes);
+        let act = book.acts.of("t-mill").unwrap();
+        let (words, offers) = (&act.words, act.offers.clone());
         assert!(
-            words.ends_with("still link to it: Session 2, Session 3."),
+            words.ends_with("Notes still link to it. Also: Session 4, Session 5."),
             "{words}"
         );
+        assert_eq!(offers.len(), 3);
+        assert_eq!(offers[1].0, "Open “Session 2”");
+        offers[1].1(&mut book);
+        assert_eq!(book.wants_session.take(), Some(notes[1].0));
         book.save();
         campaign.write(STORY);
         undo(&mut book, "t-mill");

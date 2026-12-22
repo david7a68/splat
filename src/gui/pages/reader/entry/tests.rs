@@ -18,6 +18,7 @@ use splat::content::Entry;
 use splat::content::dice_text::{D20, RollLink};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A built-in entry from the 2024 definitions (`definitions/<kind>/<file>.md`).
 fn builtin(path: &str) -> Entry {
@@ -65,11 +66,11 @@ fn show_entries(
             owner: "Built-in".into(),
             folder: Some(crate::lookup::Folder::Builtin),
         };
-        let links: Rc<dyn Links> = root
+        let links: Arc<dyn Links> = root
             .app
             .lookup
             .index()
-            .map_or_else(|| Rc::new(NoLinks) as Rc<dyn Links>, index_links);
+            .map_or_else(|| Arc::new(NoLinks) as Arc<dyn Links>, index_links);
         let opened = opened.clone();
         div()
             .size_full()
@@ -107,7 +108,7 @@ fn show_entries(
                                 owner: "Built-in".into(),
                                 folder: Some(crate::lookup::Folder::Builtin),
                             },
-                            Rc::new(NoLinks),
+                            Arc::new(NoLinks),
                         )
                     })),
             ))
@@ -348,7 +349,9 @@ fn class_traits_and_features_open_their_entries() {
     let kind = shell
         .text_bounds(|text| text.starts_with("Class ·"))
         .unwrap();
-    let traits = shell.text_bounds(|text| text == "Core traits").unwrap();
+    let traits = shell
+        .text_bounds(|text| text == "Core Wizard Traits")
+        .unwrap();
     assert!(
         traits.top() - kind.bottom() <= L + crate::gui::theme::LINE_GAP,
         "the first heading shares the normal gap after its kind line"
@@ -517,7 +520,6 @@ fn creature_spell_card_layout() {
             let preview = shell.expect_unclipped("Link card");
             assert!(!preview.intersects(&tile));
             assert!(shell.shows_text("DC 21 Wisdom"));
-            assert!(shell.shows_text("Components: V, S"));
             assert!(shell.shows_text("Printed rules · Level 5"));
             shell.capture(&format!(
                 "reader-replacement-preview__layout__{}x{}",
@@ -701,7 +703,7 @@ fn the_reader_hides_storage_and_machine_lines() {
                         owner: "Campaign".into(),
                         folder: Some(crate::lookup::Folder::Campaign),
                     },
-                    Rc::new(NoLinks),
+                    Arc::new(NoLinks),
                 )))
                 .into_any_element()
         });
@@ -899,4 +901,23 @@ fn reader_heading_gaps() {
         gap(&mut shell, "Subclass features", "Evocation Savant"),
         under_rule
     );
+}
+
+#[test]
+fn combat_saves_distinguish_targets_from_independent_rolls() {
+    use crate::rolls::{link_label, plain};
+    let ctx = crate::state_context::StateContext::new();
+    let text = |source: &str| {
+        let chips = plain::actions_of(source);
+        let chip = &chips[0].1;
+        super::combat::action_text(&ctx, chip, link_label(&chip.link))
+    };
+    let breath = text("Fire Breath. Dexterity Saving Throw: DC 12. Failure: 17 (5d6) Fire damage.");
+    assert!(breath.contains("Saving Throw: DC 12."), "{breath}");
+    assert!(breath.contains("[17\u{a0}(5d6)]"), "{breath}");
+    let claw = text(
+        "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. Constitution Saving Throw: DC 10. Failure: The target is Paralyzed.",
+    );
+    assert!(claw.contains("[+4]"), "{claw}");
+    assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
 }

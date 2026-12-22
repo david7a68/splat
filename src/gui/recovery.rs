@@ -67,8 +67,8 @@ impl SplatRoot {
             app.library.release_forms();
         }
         let ready = (
-            app.library.loaded() && !app.library.loading(),
-            app.encounters.loaded(),
+            app.library.loaded.is_some() && !app.library.loading(),
+            app.encounters.is_read(),
         );
         let loaded = std::mem::replace(&mut app.recovery.ready, ready) != ready;
         let now = frame_clock::now();

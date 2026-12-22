@@ -337,7 +337,7 @@ impl Splat {
         pages.editor_drafts.recover(drafts);
         self.campaign_content.recover(drafts);
         self.encounters.recover_settings(drafts);
-        pages.encounters.recover(&mut self.encounters, drafts);
+        self.encounters.recover(drafts);
         if let Some(run) = self.encounters.run_mut() {
             run.recover(drafts);
         }
@@ -379,7 +379,7 @@ impl Splat {
         };
         let package = self.library.package_draft().then(|| {
             let open = form(|library| {
-                if !library.forms().0 {
+                if library.form != crate::library::Form::Packages {
                     library.toggle_package_form();
                 }
             });
@@ -450,8 +450,7 @@ impl Splat {
                 && (sessions.holds_files()
                     || self.timeline.unsaved()
                     || self.encounters.settings_unsaved()
-                    || self.encounters.edited_folder().is_some()
-                    || self.encounters.has_staged());
+                    || self.encounters.edited_folder().is_some());
         changed.then_some("Save or discard your changes to change campaigns.")
     }
 

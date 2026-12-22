@@ -108,7 +108,6 @@ pub(crate) fn render_page(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    root.pages.encounters.begin_frame();
     match root.app.page {
         Page::Screen => screen::render(root, window, cx),
         Page::Run => run::render(root, window, cx),

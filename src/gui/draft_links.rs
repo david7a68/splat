@@ -237,7 +237,7 @@ impl Splat {
         });
         let copies = self.copy_drafts.paused(&self.campaigns);
         let copies = copies.into_iter().map(|(source, label)| {
-            let id = format!("{scope:?}:{}", source.key());
+            let id = format!("{scope:?}:{source}");
             let open = move |root: &mut SplatRoot| {
                 let app = &mut root.app;
                 let file = app.recovery.active_or_global();
@@ -280,7 +280,7 @@ impl SplatRoot {
             super::DraftId::Library(source.key()),
             source.label(&self.app.campaigns),
             reason.into(),
-            saved.words().to_owned(),
+            saved.words.clone(),
             move |root| {
                 let drafts = &mut root.app.recovery.active_or_global_mut()?.drafts;
                 if source.registered(&root.app.campaigns) != available

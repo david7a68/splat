@@ -689,7 +689,7 @@ impl SplatRoot {
         } else if place == Place::Tile && app.lookup.cancel_accept() {
         } else if place == Place::Panel
             && !edits
-            && !(app.page == Page::Library && app.library.form_open())
+            && !(app.page == Page::Library && app.library.form != crate::library::Form::Closed)
         {
             app.lookup.close();
         } else {

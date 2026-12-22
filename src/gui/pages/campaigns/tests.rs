@@ -357,11 +357,9 @@ fn fallback_party_numbers_survive_a_restart() {
     shell.capture("fallback-party__01-rejected__1200x800");
     shell.click("Save run settings");
     assert!(text() == original);
-    shell.click(toggle);
     shell = shell.reopen("fallback-party");
     shell.click_through(&["Campaign", "Rules and runs"]);
     run_settings_read(&mut shell);
-    shell.click(toggle);
     shell.click_through(&["Discard", "Undo discard of Run settings"]);
     shell.click("Characters");
     shell.press("ctrl-a ctrl-c");

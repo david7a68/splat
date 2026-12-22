@@ -326,7 +326,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         })
         .collect();
     let history = index.history_of(item.entry.id);
-    listed.extend(history);
+    listed.extend(&history);
     facts.history = history
         .iter()
         .map(|&at| (date_words(&index.items[at].entry), page_facts(index, at)))
