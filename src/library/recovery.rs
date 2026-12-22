@@ -1,25 +1,27 @@
-//! Local edits retain the file they started from.
+//! The unsaved words that stay through a close or a crash.
 use super::*;
 use serde::{Deserialize, Serialize};
 use splat_content::recovery::{Drafts, Kind};
 
+/// The state that the last checkpoint wrote.
 #[derive(PartialEq)]
-pub(super) struct SourceStamp {
+pub(super) struct Stamp {
     file: FileId,
-    unique_id: Option<Uuid>,
-    baseline: design::memo::Revision,
-    draft: design::text_draft::DraftKey,
+    baseline: SharedText,
+    draft: Revision,
 }
 
+/// A draft over the file that it started from.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
-pub struct Source<T = String> {
+pub struct Source {
     file: FileId,
     unique_id: Option<Uuid>,
-    baseline: T,
+    baseline: String,
     manifest_gone: bool,
-    words: T,
+    pub words: String,
 }
 
+/// A draft that waits for its package.
 #[derive(Clone)]
 pub struct WaitingSource {
     slot: usize,
@@ -48,7 +50,7 @@ impl WaitingSource {
                 .labeled_packages()
                 .find(|(module, _)| module.id == id)
                 .map(|(_, label)| label)
-                .or_else(|| campaigns.unregistered_module(id).map(|m| m.name.clone()))
+                .or_else(|| Some(campaigns.unregistered_module(id)?.name.clone()))
                 .unwrap_or_else(|| id.to_string()),
             OwnerKey::Campaign(_) => "Campaign".to_owned(),
             OwnerKey::Builtin => "Built-in".to_owned(),
@@ -58,52 +60,42 @@ impl WaitingSource {
 
     pub fn read(&self, drafts: &Drafts) -> Option<Source> {
         let source: Source = drafts.pending_source(self.slot)?;
-        (drafts.campaign() == self.campaign
+        let same = drafts.campaign() == self.campaign
             && source.file == self.file
-            && source.unique_id == self.id)
-            .then_some(source)
+            && source.unique_id == self.id;
+        same.then_some(source)
     }
 
-    pub fn discard(&self, drafts: &mut Drafts, reviewed: &Source) -> bool {
-        if drafts.campaign() != self.campaign
-            || reviewed.file != self.file
-            || reviewed.unique_id != self.id
-        {
+    /// Drop the draft, if it still is the one that the DM saw.
+    pub fn discard(&self, drafts: &mut Drafts, seen: &Source) -> bool {
+        if self.read(drafts).as_ref() != Some(seen) {
             return false;
         }
-        let editor = splat_content::recovery::Editor::default();
-        let (claim, current) = drafts.claim::<Source>(&editor, Kind::source(self.slot));
-        if current.as_ref() != Some(reviewed) || !claim.can_write(drafts) {
-            return false;
+        let (claim, _) = drafts.claim::<Source>(&Editor::default(), Kind::source(self.slot));
+        let ours = claim.can_write(drafts);
+        if ours {
+            claim.resolved(drafts);
         }
-        claim.resolved(drafts);
-        true
+        ours
     }
 
+    /// No other draft is for this entry.
     pub fn vacant(&self, drafts: &Drafts, library: &Library) -> bool {
+        let open = library.open_note().filter(|_| library.dirty());
+        let same_id = |id: Option<Uuid>| self.id.is_some() && self.id == id;
         drafts.campaign() == self.campaign
-            && !library.unsaved_selection().is_some_and(|(loaded, at)| {
-                let note = &loaded.notes[at];
-                Loaded::file_key(note) == self.file
-                    || self
-                        .id
-                        .is_some_and(|id| note.entry.as_ref().is_some_and(|e| e.id == id))
+            && !open.is_some_and(|note| {
+                note.file() == self.file || same_id(note.entry.as_ref().map(|entry| entry.id))
             })
             && !Library::waiting_sources(drafts)
-                .any(|other| other.file == self.file || self.id.is_some() && self.id == other.id)
-    }
-}
-
-impl Source {
-    pub fn words(&self) -> &str {
-        &self.words
+                .any(|other| other.file == self.file || same_id(other.id))
     }
 }
 
 impl Library {
     pub fn waiting_sources(drafts: &Drafts) -> impl Iterator<Item = WaitingSource> + '_ {
         drafts.sources().into_iter().filter_map(|slot| {
-            let saved: Source<&str> = drafts.pending_source(slot)?;
+            let saved: Source = drafts.pending_source(slot)?;
             Some(WaitingSource {
                 slot,
                 campaign: drafts.campaign(),
@@ -119,72 +111,66 @@ impl Library {
         self.new_entry = NewEntry::default();
     }
 
+    /// The open draft, with the file that it started from.
+    pub(super) fn unsaved_source(&self) -> Option<Source> {
+        let (at, note) = (self.open?, self.open_note().filter(|_| self.dirty())?);
+        let loaded = self.loaded.as_ref()?;
+        let id = note.entry.as_ref().map(|entry| entry.id);
+        Some(Source {
+            file: note.file(),
+            unique_id: id.filter(|&id| loaded.only_entry(id) == Some(at)),
+            baseline: note.text.to_string(),
+            manifest_gone: note.manifest_gone,
+            words: self.draft.as_str().to_owned(),
+        })
+    }
+
+    /// Take back the unsaved words after a start, and write down those of now.
     pub fn recover(&mut self, drafts: &mut Drafts, campaigns: &Campaigns) {
-        let (forms, forms_work) = drafts.claim(&self.draft_editor, Kind::LIBRARY_FORMS);
-        if let Some((form, entry, package)) = forms_work {
-            self.form = form;
-            self.new_entry = entry;
-            self.package = package;
+        let (forms, saved) = drafts.claim(&self.draft_editor, Kind::LIBRARY_FORMS);
+        if let Some((form, entry, package)) = saved {
+            (self.form, self.new_entry, self.package) = (form, entry, package);
         }
         if self.new_entry.changed() && self.new_entry.destination.is_none() {
-            self.new_entry.destination = self.new_place_now(campaigns).map(|owner| owner.key());
+            self.new_entry.destination = self.new_owner(campaigns).map(|owner| owner.key());
         }
-        forms.changes(drafts, self.form_dirty(), || {
+        let dirty = self.entry_draft() || self.package_draft();
+        forms.changes(drafts, dirty, || {
             (self.form, &self.new_entry, &self.package)
         });
 
-        if self.loaded.is_none()
-            || self.pending.is_some()
-            || self
-                .load_key
-                .as_ref()
-                .is_some_and(|key| key.0 != campaigns.active_id())
-        {
+        let key = self.load_key.as_ref();
+        if self.loaded.is_none() || key.is_some_and(|key| key.0 != campaigns.active_id()) {
             return;
         }
         let sources = drafts.sources();
-        let claim = sources
+        let mut claim = sources
             .iter()
-            .find_map(|&slot| drafts.open(&self.draft_editor, Kind::source(slot)))
-            .or_else(|| {
-                if self.dirty()
-                    || self
-                        .load_key
-                        .as_ref()
-                        .is_some_and(|key| *key != load_key(campaigns))
-                {
-                    return None;
-                }
-                sources.iter().find_map(|&slot| {
-                    let (claim, saved) =
-                        drafts.claim::<Source>(&self.draft_editor, Kind::source(slot));
-                    self.restore_source(saved?)?;
-                    Some(claim)
-                })
+            .find_map(|&slot| drafts.open(&self.draft_editor, Kind::source(slot)));
+        let ready = self.pending.is_none() && !self.stale && *key.unwrap() == load_key(campaigns);
+        if claim.is_none() && ready && !self.dirty() {
+            claim = sources.iter().find_map(|&slot| {
+                let (claim, saved) = drafts.claim(&self.draft_editor, Kind::source(slot));
+                self.restore_source(saved?)?;
+                Some(claim)
             });
-        let Some((loaded, at)) = self.unsaved_selection() else {
+        }
+        let (Some(note), true) = (self.open_note(), self.dirty()) else {
             if let Some(claim) = claim {
                 claim.resolved(drafts);
             }
             self.checkpoint = None;
             return;
         };
-        let note = &loaded.notes[at];
-        let stamp = SourceStamp {
-            file: Loaded::file_key(note),
-            unique_id: note
-                .entry
-                .as_ref()
-                .map(|e| e.id)
-                .filter(|&id| loaded.only_entry(id) == Some(at)),
-            baseline: note.text.revision(),
-            draft: self.draft.key(),
+        let stamp = Stamp {
+            file: note.file(),
+            baseline: note.text.clone(),
+            draft: self.draft.revision(),
         };
         if self.checkpoint.as_ref() == Some(&stamp)
             && let Some(claim) = claim
         {
-            claim.unchanged(drafts);
-            return;
+            return claim.unchanged(drafts);
         }
         let claim = claim.unwrap_or_else(|| {
             let slot = drafts.free_source();
@@ -192,86 +178,71 @@ impl Library {
                 .claim::<Source>(&self.draft_editor, Kind::source(slot))
                 .0
         });
-        claim.update(
-            drafts,
-            Source {
-                file: stamp.file.clone(),
-                unique_id: stamp.unique_id,
-                baseline: note.text.to_string(),
-                manifest_gone: note.manifest_gone,
-                words: self.draft.as_str().to_owned(),
-            },
-        );
+        if let Some(source) = self.unsaved_source() {
+            claim.update(drafts, source);
+        }
         self.checkpoint = Some(stamp);
     }
 
-    fn restore_source(&mut self, source: Source) -> Option<()> {
+    /// Put a draft back over its file as the file is now. A file that changed meanwhile asks the
+    /// DM. Nothing when the place of the file is not known.
+    pub(super) fn restore_source(&mut self, source: Source) -> Option<()> {
         let loaded = self.loaded.as_mut()?;
         let (key, mut path) = source.file;
         let at = loaded.file(key, &path).or_else(|| {
             let moved = loaded.only_entry(source.unique_id?)?;
-            if loaded.notes[moved].owner.key() != key
-                && !loaded.owners.iter().any(|owner| owner.key() == key)
-            {
-                return None;
-            }
-            path.clone_from(&loaded.notes[moved].path);
+            let note = &loaded.notes[moved];
+            let known = loaded.owners.iter().any(|owner| owner.key() == key);
+            (note.owner.key() == key || known).then(|| path.clone_from(&note.path))?;
             Some(moved)
         });
-        let current = at.map(|i| &loaded.notes[i]);
-        let owner = current
-            .map(|note| &note.owner)
-            .or_else(|| loaded.owners.iter().find(|owner| owner.key() == key))?;
+        let now = at.map(|at| loaded.notes[at].clone());
+        let owner = match &now {
+            Some(note) => note.owner.clone(),
+            None => loaded
+                .owners
+                .iter()
+                .find(|owner| owner.key() == key)?
+                .clone(),
+        };
         if !owner.editable() {
             return None;
         }
-        if current.is_some_and(|note| {
-            note.fault.is_none() && !note.manifest_gone && note.text.as_str() == source.words
-        }) {
-            return Some(());
-        }
-        let change = match current {
+        let disk = match now {
             Some(Note {
                 fault: Some(fault), ..
-            }) => Some(DiskChange::Unreadable(fault.clone())),
+            }) => Some(DiskChange::Unreadable(fault)),
+            Some(note) if !note.manifest_gone && *note.text == *source.words => return Some(()),
             Some(note)
-                if note.manifest_gone == source.manifest_gone
-                    && note.text.as_str() == source.baseline =>
+                if note.manifest_gone == source.manifest_gone && *note.text == *source.baseline =>
             {
                 None
             }
-            Some(note) if !note.manifest_gone => {
-                Some(DiskChange::Changed(note.text.as_str().into()))
-            }
+            Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
             _ => Some(DiskChange::Missing),
         };
-        let at = if change.is_some() {
-            let parsed = Entry::parse(&path, &source.baseline);
-            let original = Note {
-                entry: parsed.as_ref().ok().cloned(),
-                error: parsed.err(),
-                owner: owner.clone(),
-                path,
-                text: design::memo::Revised::new(source.baseline.into()),
-                fault: None,
-                manifest_gone: source.manifest_gone,
-            };
-            loaded
-                .apply(match at {
-                    Some(at) => NoteChange::Edit(at, original),
-                    None => NoteChange::Add(original),
-                })
-                .note()?
-        } else {
-            at?
+        let at = match at {
+            Some(at) if disk.is_none() => at,
+            at => {
+                let mut original = Note::read(owner.clone(), &path, source.baseline);
+                original.manifest_gone = source.manifest_gone;
+                match at {
+                    Some(at) => {
+                        loaded.set(at, original);
+                        at
+                    }
+                    None => loaded.push(original),
+                }
+            }
         };
-        if let OwnerKey::Package(id) = loaded.notes[at].owner.key() {
-            self.scope = Scope::Package(id);
+        if let Some(package) = owner.package_id() {
+            self.view.scope = Scope::Package(package);
         }
+        self.open = None;
         self.open_entry(at);
         self.source = true;
-        self.disk_change = change;
-        self.edit_draft(&source.words);
+        self.disk = disk;
+        self.draft.replace(source.words);
         Some(())
     }
 }

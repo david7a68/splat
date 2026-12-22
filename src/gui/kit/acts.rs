@@ -20,7 +20,7 @@ use gpui::{
 
 /// The refusal of the last act if it did nothing, the newest result, then the older ones under
 /// one closed section.
-pub fn acts<'a, W: 'static>(
+pub fn acts<'a, W: ?Sized + 'static>(
     id: &'static str,
     scope: &UndoScope,
     acts: impl IntoIterator<Item = &'a Act<W>>,
@@ -32,7 +32,7 @@ pub fn acts<'a, W: 'static>(
 }
 
 /// `acts` whose Undo runs only while `allow` says so, for an Undo that can leave the campaign.
-pub fn guarded<'a, W: 'static>(
+pub fn guarded<'a, W: ?Sized + 'static>(
     id: &'static str,
     scope: &UndoScope,
     acts: impl IntoIterator<Item = &'a Act<W>>,

@@ -869,7 +869,7 @@ impl Campaigns {
             .map(|_| "Save or discard your changes in Campaign → Packages first.")
     }
 
-    pub(crate) fn check_choice(&self) -> Result<(), String> {
+    pub fn check_choice(&self) -> Result<(), String> {
         self.selection_block()
             .map_or(Ok(()), |reason| Err(reason.to_owned()))
     }

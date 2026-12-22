@@ -1,0 +1,657 @@
+//! The form of a new entry, and the form of the packages.
+use super::*;
+use crate::content_workspace::{CampaignDocument, EntryUse, PackageCopy, PackageSelection};
+use splat_content_ui::file_act::save_entry;
+use std::rc::Rc;
+
+const NO_NAME: &str = "Type a name first.";
+const NEW_ENTRY: &str = "new entry";
+const NEW_PACKAGE: &str = "new package";
+const REGISTRATION_CHANGED: &str = "The package registration changed. Check its folder again.";
+
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NewEntry {
+    pub name: String,
+    pub kind: String,
+    pub folder: String,
+    #[serde(default)]
+    pub folder_changed: bool,
+    pub destination: Option<OwnerKey>,
+    pub not_used: bool,
+}
+
+impl NewEntry {
+    pub fn changed(&self) -> bool {
+        !self.name.is_empty() || (!self.folder.is_empty() && self.custom_folder())
+    }
+
+    pub fn custom_folder(&self) -> bool {
+        self.folder_changed || (!self.kind.is_empty() && self.folder != kind_folder(&self.kind))
+    }
+
+    pub fn set_kind(&mut self, kind: &str) {
+        if !self.custom_folder() {
+            self.folder = kind_folder(kind).into();
+        }
+        self.kind = kind.to_owned();
+    }
+
+    pub fn set_folder(&mut self, words: &str) {
+        self.folder = words.to_owned();
+        self.folder_changed = true;
+    }
+
+    pub fn path(&self) -> String {
+        let name = self.name.trim();
+        match self.folder.trim().trim_end_matches('/') {
+            "" => format!("{name}.md"),
+            folder => format!("{folder}/{name}.md"),
+        }
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Packages {
+    /// The folder to add.
+    pub path: String,
+    #[serde(flatten)]
+    pub creation: NewPackage,
+    /// The folder to add is a copy of this registered package.
+    pub copy: Option<Module>,
+    pub copy_name: String,
+    pub naming: bool,
+    pub copy_not_used: bool,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct NewPackage {
+    pub name: String,
+    pub folder: Option<PathBuf>,
+    pub folder_changed: bool,
+    pub not_used: bool,
+}
+
+impl NewPackage {
+    pub fn changed(&self) -> bool {
+        !self.name.is_empty() || self.folder_changed || self.not_used
+    }
+
+    fn namespace(&self) -> String {
+        let name = self.name.trim().to_lowercase();
+        let safe = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+        name.chars().map(safe).collect()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum PackageFocus {
+    Folder,
+    Name,
+}
+
+fn package_object(id: Uuid) -> String {
+    format!("package {id}")
+}
+
+/// The campaigns whose package list names the package.
+fn campaigns_that_choose(package: &Module, campaigns: &Campaigns) -> Vec<String> {
+    let chooses = |selection: &PackageSelection| {
+        let reference = &selection.package;
+        match reference.id {
+            Some(id) => id == package.id,
+            None => reference
+                .link
+                .as_ref()
+                .is_some_and(|link| link.contains(&package.name)),
+        }
+    };
+    let documents = campaigns.all().iter().filter_map(|campaign| {
+        let document = CampaignDocument::load(campaign).ok()?;
+        Some((campaign.name.clone(), document.selections))
+    });
+    documents
+        .filter(|(_, selections)| selections.iter().any(chooses))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+impl Library {
+    pub fn entry_draft(&self) -> bool {
+        self.new_entry.changed()
+    }
+
+    pub fn package_draft(&self) -> bool {
+        !self.package.path.is_empty() || self.package.creation.changed()
+    }
+
+    // A new entry.
+
+    pub fn open_new_entry(&mut self) {
+        self.use_reader();
+        self.form = Form::Entry;
+        self.focus_new_name = true;
+        if self.new_entry.kind.is_empty() {
+            self.new_entry.set_kind("creature");
+        }
+    }
+
+    pub fn edit_new_entry(&mut self, edit: impl FnOnce(&mut NewEntry)) {
+        edit(&mut self.new_entry);
+        self.acts.changed(NEW_ENTRY);
+    }
+
+    /// The folder that gets the new entry: the chosen one, or else the one that the page shows.
+    pub fn new_owner(&self, campaigns: &Campaigns) -> Option<Owner> {
+        let campaign = campaigns.active_campaign();
+        let package = |id| campaigns.registered_module(id).cloned().map(Owner::Package);
+        match (self.new_entry.destination, self.view.scope) {
+            (Some(OwnerKey::Campaign(id)), _) => {
+                campaign.filter(|open| open.id == id).map(Owner::Campaign)
+            }
+            (Some(OwnerKey::Package(id)), _) => package(id),
+            (Some(OwnerKey::Builtin), _) => None,
+            (None, Scope::Package(id)) if package(id).is_some() => package(id),
+            (None, _) => campaign
+                .map(Owner::Campaign)
+                .or_else(|| campaigns.modules().first().cloned().map(Owner::Package)),
+        }
+    }
+
+    pub fn new_places(campaigns: &Campaigns) -> Vec<(OwnerKey, String)> {
+        let campaign = campaigns.active_id().into_iter();
+        let campaign = campaign.map(|id| (OwnerKey::Campaign(id), "Campaign".to_owned()));
+        let packages = campaigns.labeled_packages();
+        campaign
+            .chain(packages.map(|(package, label)| {
+                (OwnerKey::Package(package.id), format!("Package · {label}"))
+            }))
+            .collect()
+    }
+
+    /// The campaign uses each entry of this package.
+    pub fn whole_package(&self, owner: Option<&Owner>) -> bool {
+        let package = owner.and_then(Owner::package_id);
+        let loaded = package.zip(self.loaded.as_ref());
+        loaded.is_some_and(|(id, loaded)| loaded.whole.contains(&id))
+    }
+
+    pub fn edit_blocker(&self) -> Option<String> {
+        let name = self.open_name().filter(|_| self.dirty())?;
+        Some(format!("Save or discard “{name}” first."))
+    }
+
+    /// Why New entry waits.
+    pub fn new_entry_blocked(&self, campaigns: &Campaigns) -> Option<&'static str> {
+        self.page_locked().or_else(|| {
+            let no_package = campaigns.modules().is_empty();
+            match campaigns.active_campaign() {
+                None if no_package && campaigns.all().is_empty() => {
+                    Some("Add a campaign or a package to create entries.")
+                }
+                None if no_package => Some("Open a campaign or add a package to create entries."),
+                _ => None,
+            }
+        })
+    }
+
+    pub fn create_blocked(&self, campaigns: &Campaigns) -> Option<String> {
+        if let Some(why) = self.edit_blocker() {
+            return Some(why);
+        }
+        let Some(owner) = self.new_owner(campaigns) else {
+            return Some("Choose a destination first.".into());
+        };
+        if self.new_entry.name.trim().is_empty() {
+            return Some(NO_NAME.into());
+        }
+        let loaded = self.loaded.as_ref()?;
+        let used = !self.new_entry.not_used;
+        let blocked = loaded.whole.blocked(owner.key(), used, campaigns);
+        blocked.map(str::to_owned)
+    }
+
+    /// Close the form. The words of a changed form stay behind an Undo.
+    pub fn close_new_entry(&mut self) {
+        self.form = Form::Closed;
+        let draft = std::mem::take(&mut self.new_entry);
+        if !draft.changed() {
+            return;
+        }
+        let name = match draft.name.trim() {
+            "" => "New entry".to_owned(),
+            name => name.to_owned(),
+        };
+        self.acts.done(
+            NEW_ENTRY,
+            design::outcome::discarded_draft(&name).to_string(),
+            format!("Undo discard of {name}"),
+            move |desk: &mut World| {
+                let (library, _) = desk.library();
+                if library.new_entry.changed() {
+                    return Err("The form holds another new entry.".into());
+                }
+                library.new_entry = draft.clone();
+                library.open_new_entry();
+                Ok(())
+            },
+        );
+    }
+
+    pub fn create_entry(&mut self, campaigns: &Campaigns) {
+        if let Err(why) = self.create(campaigns) {
+            self.acts.refuse(why);
+        }
+    }
+
+    fn create(&mut self, campaigns: &Campaigns) -> Result<(), String> {
+        if let Some(why) = self.create_blocked(campaigns) {
+            return Err(why);
+        }
+        let (Some(owner), Some(loaded)) = (self.new_owner(campaigns), &self.loaded) else {
+            return Ok(());
+        };
+        let Some(root) = owner.root().map(Path::to_owned) else {
+            return Ok(());
+        };
+        let name = self.new_entry.name.trim();
+        if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
+            return Err("Use a name without path separators or line breaks.".into());
+        }
+        let text = note_text(name, &self.new_entry.kind, None);
+        let path = self.new_entry.path();
+        let used = !self.new_entry.not_used;
+        #[allow(clippy::disallowed_methods, reason = "create an entry in a free file")]
+        let created = loaded.whole.create(owner.key(), used, campaigns, || {
+            save_entry(&root, &path, None, &text)
+        });
+        let ((entry, wrote), usage) = match created {
+            Ok(created) => created,
+            Err(why) => {
+                // The package can have another choice than the one that was loaded.
+                self.stale |= self.whole_package(Some(&owner));
+                return Err(why);
+            }
+        };
+        let mut made = Made::new(wrote.into_act(), &root, campaigns);
+        let mut words = format!("Created “{}”.", entry.name);
+        let active = matches!(usage, EntryUse::Active(..));
+        match usage {
+            EntryUse::Active(_, Some(choice)) => made = made.with_choice(choice),
+            EntryUse::ChoiceFailed(_, why) => {
+                words = format!("{words} Splat could not use it in this campaign. {why}");
+            }
+            _ => {}
+        }
+        let (file, label) = (root.join(&path), format!("Undo create {}", entry.name));
+        self.made(entry::file_object(&file), made, words, label);
+        self.wrote(root);
+        let creature = self.new_entry.kind == "creature";
+        self.new_entry = NewEntry::default();
+        self.form = Form::Closed;
+        let Some(loaded) = &mut self.loaded else {
+            return Ok(());
+        };
+        if active && let (Some(uses), Some(chosen)) = (&mut loaded.uses, &mut loaded.chosen) {
+            uses.insert(entry.id);
+            chosen.insert(entry.id);
+        }
+        let at = loaded.push(Note::from_entry(entry, text, owner));
+        if !loaded.in_scope(at, self.view.scope) {
+            self.view.scope = Scope::All;
+        }
+        self.view.search.clear();
+        self.view.section = Section::All;
+        self.show(at, OpenedBy::Link);
+        self.reveal = Some(Reveal::Row);
+        self.source = true;
+        self.focus = Some(if creature {
+            Focus::ArmorClass
+        } else {
+            Focus::Body
+        });
+        Ok(())
+    }
+
+    // Packages.
+
+    pub fn open_package_form(&mut self, focus: PackageFocus) {
+        self.form = Form::Packages;
+        self.focus_package = Some(focus);
+    }
+
+    pub fn toggle_package_form(&mut self) {
+        if self.form == Form::Packages {
+            self.form = Form::Closed;
+        } else if self.page_locked().is_none() {
+            self.open_package_form(PackageFocus::Name);
+        }
+    }
+
+    pub fn set_package_path(&mut self, words: &str) {
+        if self.package.path != words {
+            self.package.path = words.to_owned();
+            self.package.copy = None;
+            self.package.naming = false;
+        }
+    }
+
+    pub fn edit_new_package(&mut self, edit: impl FnOnce(&mut NewPackage)) {
+        edit(&mut self.package.creation);
+        self.acts.changed(NEW_PACKAGE);
+    }
+
+    pub fn add_blocked(&self) -> Option<&'static str> {
+        self.page_locked().or_else(|| {
+            if self.package.copy.is_some() {
+                return Some("Register it as a new package to add it.");
+            }
+            let empty = self.package.path.trim().is_empty();
+            empty.then_some("Choose a folder first.")
+        })
+    }
+
+    pub fn register_blocked(&self, campaigns: &Campaigns) -> Option<&'static str> {
+        self.page_locked().or_else(|| {
+            if self.package.copy_name.trim().is_empty() {
+                return Some(NO_NAME);
+            }
+            campaigns
+                .selection_block()
+                .filter(|_| !self.package.copy_not_used)
+        })
+    }
+
+    pub fn package_parent(&self, campaigns: &Campaigns) -> PathBuf {
+        let form = self.package.creation.folder.clone();
+        let parent = |path: &Path| path.parent().map(Path::to_path_buf);
+        let last = || parent(&campaigns.modules().last()?.path);
+        form.or_else(last)
+            .or_else(|| parent(&campaigns.package_folder("new_package").ok()?))
+            .unwrap_or_default()
+    }
+
+    /// The folder of the new package, and why it cannot be made.
+    pub fn new_package(&self, campaigns: &Campaigns) -> (PathBuf, Option<&'static str>) {
+        let form = &self.package.creation;
+        let namespace = form.namespace();
+        let folder = self.package_parent(campaigns).join(&namespace);
+        let blocked = self.page_locked().or_else(|| {
+            if form.name.trim().is_empty() {
+                return Some(NO_NAME);
+            }
+            package_path_problem(&folder, &form.name, &namespace)
+                .or_else(|| campaigns.selection_block().filter(|_| !form.not_used))
+        });
+        (folder, blocked)
+    }
+
+    pub fn discard_package(&mut self) {
+        let draft = std::mem::take(&mut self.package.creation);
+        if !draft.changed() {
+            return;
+        }
+        self.acts.done(
+            NEW_PACKAGE,
+            design::outcome::discarded_draft("New package").to_string(),
+            "Undo discard of New package",
+            move |desk: &mut World| {
+                let (library, _) = desk.library();
+                if library.package.creation.changed() {
+                    return Err("The form holds another new package.".into());
+                }
+                library.package.creation = draft.clone();
+                if library.page_locked().is_none() && !library.package.naming {
+                    library.open_package_form(PackageFocus::Name);
+                }
+                Ok(())
+            },
+        );
+    }
+
+    pub fn create_package(&mut self, campaigns: &mut Campaigns) {
+        let (root, blocked) = self.new_package(campaigns);
+        if blocked.is_some() {
+            return;
+        }
+        let form = &self.package.creation;
+        let created =
+            campaigns.create_package(&root, &form.name, &form.namespace(), !form.not_used);
+        match created {
+            Err(why) => self.acts.refuse(why),
+            Ok((module, not_chosen)) => {
+                if let Some(why) = not_chosen {
+                    let (name, path) = (&module.name, root.display());
+                    let words = format!(
+                        "Created and registered “{name}” in {path}. Choose it in Campaign → Packages. {why}"
+                    );
+                    self.acts.say(package_object(module.id), words);
+                }
+                self.wrote(root);
+                let campaign = campaigns.active_campaign().map(|campaign| campaign.path);
+                self.content_changed.folders.extend(campaign);
+                self.view.scope = Scope::Package(module.id);
+                self.package.creation = NewPackage::default();
+                if self.package.path.is_empty() {
+                    self.open_new_entry();
+                }
+            }
+        }
+    }
+
+    pub fn add_package_folder(&mut self, campaigns: &mut Campaigns) {
+        if self.add_blocked().is_none()
+            && let Err(why) = self.add_folder(campaigns)
+        {
+            self.acts.refuse(why);
+        }
+    }
+
+    fn add_folder(&mut self, campaigns: &mut Campaigns) -> Result<(), String> {
+        let module = local_module(Path::new(self.package.path.trim()))?;
+        let known = campaigns.registered_module(module.id);
+        if let Some(original) = known.filter(|known| known.path != module.path) {
+            self.package.copy_name = format!("{} copy", original.name);
+            self.package.naming = false;
+            let campaign = campaigns.active_campaign();
+            let document = campaign.and_then(|open| CampaignDocument::load(&open).ok());
+            self.package.copy_not_used = document.is_some_and(|document| {
+                let mut chosen = document.selections.iter();
+                chosen.any(|selection| selection.package.id == Some(module.id))
+            });
+            self.package.copy = Some(module);
+            return Ok(());
+        }
+        let id = module.id;
+        campaigns.register_module(module)?;
+        self.view.scope = Scope::Package(id);
+        self.package_registered();
+        Ok(())
+    }
+
+    fn package_registered(&mut self) {
+        self.stale = true;
+        let creation = std::mem::take(&mut self.package.creation);
+        if !creation.changed() {
+            self.form = Form::Closed;
+        }
+        self.package = Packages {
+            creation,
+            ..Packages::default()
+        };
+    }
+
+    pub fn register_copied_package(&mut self, campaigns: &mut Campaigns) {
+        if self.register_blocked(campaigns).is_none()
+            && let Err(why) = self.register_copy(campaigns)
+        {
+            self.acts.refuse(why);
+        }
+    }
+
+    /// Give a copied folder its own ids, register it, and choose it for the campaign.
+    fn register_copy(&mut self, campaigns: &mut Campaigns) -> Result<(), String> {
+        let source = self
+            .package
+            .copy
+            .as_ref()
+            .ok_or("Choose the copied folder first.")?;
+        let source = source.path.clone();
+        let campaign = campaigns.active_campaign();
+        let mut document = None;
+        if let Some(open) = campaign.as_ref().filter(|_| !self.package.copy_not_used) {
+            document = Some(CampaignDocument::load(
+                &campaigns.choice_campaign(open.id)?,
+            )?);
+        }
+        let copy = PackageCopy::register(campaigns, &source, &self.package.copy_name)?;
+        let module = copy.module.clone();
+        let mut written = None;
+        if let Some(mut document) = document {
+            let before = document.text.clone();
+            let whole = PackageSelection::all(Some(module.name.clone()), module.id);
+            document.selections.push(whole);
+            if let Err(why) = document.save() {
+                let left = campaigns
+                    .unregister_module(&module)
+                    .err()
+                    .unwrap_or_default();
+                return Err(copy.roll_back(format!("Could not use the copy: {why}. {left}")));
+            }
+            // As the Undo writes it: the text now, then the text before.
+            written = Some((document.campaign.path, document.path, document.text, before));
+        }
+        let choice = match (&campaign, &written) {
+            (None, _) => "",
+            (_, Some(_)) => ", with every entry chosen for this campaign",
+            (_, None) => ", with no entries chosen for this campaign",
+        };
+        self.package_registered();
+        self.view.scope = Scope::All;
+        self.wrote(source.clone());
+        self.content_changed
+            .folders
+            .extend(campaign.as_ref().map(|open| open.path.clone()));
+        let copy = Rc::new(copy);
+        let undone = Rc::clone(&copy);
+        let here = campaign.as_ref().map(|open| (open.id, open.path.clone()));
+        self.did(
+            package_object(module.id),
+            format!("Registered “{}”{choice}.", module.name),
+            "Undo package registration".into(),
+            move |library, campaigns| {
+                let module = &undone.module;
+                match &here {
+                    Some((id, path)) => campaigns.original_campaign(*id, path)?,
+                    None if campaigns.active_id().is_none() => {}
+                    None => return Err("The campaign changed. Nothing was undone.".into()),
+                }
+                if campaigns.registered_module(module.id) != Some(module) {
+                    return Err(REGISTRATION_CHANGED.into());
+                }
+                let open = campaigns.active_campaign().filter(|_| written.is_some());
+                let mut users = campaigns_that_choose(module, campaigns);
+                users.retain(|name| open.as_ref().is_none_or(|open| open.name != *name));
+                if let Some(name) = users.first() {
+                    return Err(format!(
+                        "{name} uses this package. Remove it from {name} first, then undo."
+                    ));
+                }
+                if written.is_some() {
+                    campaigns.check_choice()?;
+                }
+                let edits = undone.undo_with(written.clone().into_iter().collect())?;
+                if let Err(why) = campaigns.unregister_module(module) {
+                    return Err(match edits.undo() {
+                        Ok(()) => why,
+                        Err(left) => format!("{why} Could not restore the copy: {left}"),
+                    });
+                }
+                library.wrote(module.path.clone());
+                let folder = here.as_ref().map(|(_, path)| path.clone());
+                library.content_changed.folders.extend(folder);
+                Ok(())
+            },
+        );
+        if campaign.is_some() {
+            self.acts
+                .offer("Use the copy in encounters", move |desk: &mut World| {
+                    let (library, campaigns) = desk.library();
+                    if let Err(why) = library.use_copy(&copy, campaigns) {
+                        library.acts.refuse(why);
+                    }
+                });
+        }
+        Ok(())
+    }
+
+    /// The encounters of the campaign take their creatures from the copy.
+    fn use_copy(&mut self, copy: &PackageCopy, campaigns: &Campaigns) -> Result<(), String> {
+        self.may_undo()?;
+        let campaign = campaigns
+            .active_campaign()
+            .ok_or("Open a campaign first.")?;
+        if campaigns.registered_module(copy.module.id) != Some(&copy.module) {
+            return Err(REGISTRATION_CHANGED.into());
+        }
+        let edits = copy.use_in_rosters(&campaign)?;
+        self.wrote(campaign.path.clone());
+        self.did(
+            package_object(copy.module.id),
+            "Encounters now use the copy.".into(),
+            "Undo source change".into(),
+            move |library, campaigns| {
+                campaigns.original_campaign(campaign.id, &campaign.path)?;
+                edits.undo()?;
+                library.wrote(campaign.path.clone());
+                Ok(())
+            },
+        );
+        Ok(())
+    }
+
+    pub fn unregister(&mut self, module: &Module, campaigns: &mut Campaigns) {
+        if self.page_locked().is_some() {
+            return;
+        }
+        let mut labels = campaigns.labeled_packages();
+        let label = labels.find(|(known, _)| known.id == module.id);
+        let label = label.map_or_else(|| module.name.clone(), |(_, label)| label);
+        drop(labels);
+        let users = campaigns_that_choose(module, campaigns);
+        if let Err(why) = campaigns.unregister_module(module) {
+            return self.acts.refuse(why);
+        }
+        let mut words = format!(
+            "Unregistered “{label}”. Its files stay in {}.",
+            module.path.display()
+        );
+        if !users.is_empty() {
+            let users = name_list(&users);
+            words.push_str(&format!(
+                " {users} chose it, and cannot use its entries now."
+            ));
+        }
+        self.view.scope = Scope::default();
+        self.stale = true;
+        let module = module.clone();
+        self.acts.done(
+            package_object(module.id),
+            words,
+            format!("Undo unregister {label}"),
+            move |desk: &mut World| {
+                let (library, campaigns) = desk.library();
+                if campaigns.registered_module(module.id).is_some()
+                    || campaigns.unregistered_module(module.id) != Some(&module)
+                {
+                    return Err("The package registration changed. Nothing was undone.".into());
+                }
+                if local_module(&module.path)?.id != module.id {
+                    return Err("That folder now holds a different package.".into());
+                }
+                campaigns.register_module(module.clone())?;
+                library.stale = true;
+                Ok(())
+            },
+        );
+    }
+}
