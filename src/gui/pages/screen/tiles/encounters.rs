@@ -3,7 +3,7 @@ use super::super::tile::{self, MenuChoice, Room, RowAct, RowButton, RowContent, 
 use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
 use crate::encounter_run::{JoinRefused, RunGroup, RunTarget};
 use crate::gui::pages::sessions::{plan_act, with_plan};
-use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, XS, colors};
+use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, TypeExt as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::TabKey;
 use crate::sessions::page::gpui_facade::{

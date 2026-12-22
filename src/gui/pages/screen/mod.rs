@@ -6,7 +6,7 @@ use crate::screen::{self, Grid, Kind, Place, Rect, RowHeight, ShownGrid, TabKey,
 use crate::screen::{Title, View, resolved::Resolved};
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels,
-    ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div, px,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -37,7 +37,6 @@ pub(crate) struct TabState {
     pub(crate) focus: FocusHandle,
     pub(crate) body: ScrollHandle,
     pub(crate) find: kit::FindHandle,
-    pub(crate) rows: UniformListScrollHandle,
     pub(crate) row_focus: tile::RowFocus,
     pub(crate) kind: tiles::Kept,
 }
@@ -89,8 +88,6 @@ pub struct State {
     pub(crate) arrange: arrange::State,
     pub(crate) offered: tiles::Offered,
     pub(crate) composing: Option<tiles::Composing>,
-    #[cfg(test)]
-    pub(crate) test_rows: tiles::test_rows::Kept,
 }
 
 impl State {
@@ -117,7 +114,6 @@ impl State {
             focus,
             body: ScrollHandle::new(),
             find: Default::default(),
-            rows: UniformListScrollHandle::new(),
             row_focus: Default::default(),
             kind: Default::default(),
         })

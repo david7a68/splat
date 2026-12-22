@@ -139,11 +139,6 @@ mod outside {
     use super::Shell;
     use crate::gui::SplatRoot;
 
-    /// The harness's leave to change the DM screen's file as a sync or an editor would
-    /// (`screen::ScreenFile::outside_write`). Its field is private to this module, which holds
-    /// only the two ways a test lands a change of `DM screen.json`.
-    pub(crate) struct OutsideWriter(());
-
     impl Shell {
         /// An outside change of the active campaign's `DM screen.json` (a sync, an editor), the one
         /// way a test lands one: `bytes` go into the file; the DM screen's follower is brought to the
@@ -160,8 +155,7 @@ mod outside {
                     screen.revision(),
                 )
             });
-            file.outside_write(&OutsideWriter(()), bytes)
-                .expect("the DM screen file");
+            splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
             // No settle here: a frame drawn now would read the file before the poll does.
             let root = self.root.clone();
             let (asked, waker) = self
@@ -189,12 +183,10 @@ mod outside {
         /// into the file and nothing reads them yet, as a sync that lands between the page's looks.
         /// The page holds the bytes it read until a commit or an Undo finds the change, or the window
         /// comes back. Call it inside one update with the act that must meet the change, so no frame
-        /// and no look reads the file first. Only this and [`Self::outside_change`] write the file
-        /// ([`OutsideWriter`]).
+        /// and no look reads the file first.
         pub(crate) fn unread_screen_change(root: &SplatRoot, bytes: &[u8]) {
             let file = root.app.screen.file().expect("a campaign is open");
-            file.outside_write(&OutsideWriter(()), bytes)
-                .expect("the DM screen file");
+            splat_campaign::file_batch::outside::write(&file, bytes).expect("the DM screen file");
         }
     }
 }

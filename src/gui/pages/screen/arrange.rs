@@ -31,7 +31,7 @@ pub(super) fn addable() -> [Kind; 9] {
 
 /// A tile that the pointer moves or resizes: where it was, and where it would go.
 pub(super) struct Drag {
-    key: TileKey,
+    pub(super) key: TileKey,
     from: Place,
     to: Place,
     resize: bool,
@@ -227,7 +227,7 @@ pub(super) fn band(
         .well(well)
         .step(i64::from(screen::RowHeight::STEP))
         .on_enter_or_leave(kit::on_edit(cx, |root, value: &i64| {
-            root.app.screen_kept.row_height = Some(screen::RowHeight::new(*value));
+            root.app.screen_kept.row_height = Some(screen::RowHeight::new(*value).get());
         }));
     let narrow = grid_width < theme::LIST_MEASURE;
     let automatic = if narrow { "Auto" } else { "Automatic" };
@@ -636,6 +636,17 @@ fn grab(
     })
 }
 
+fn on_settings(
+    tab: &TabKey,
+    kind: SettingsKind,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let field = Field::tab(tab, kind);
+    on_grid(cx, &tab.tile.grid, true, move |root, window, cx| {
+        settings::open(root, field.clone(), false, window, cx);
+    })
+}
+
 fn element(what: &str, key: &TileKey) -> SharedString {
     format!("screen-{what}-{}-{}", key.grid, key.tile).into()
 }
@@ -719,12 +730,6 @@ pub(super) fn tile_actions(
         actions.push(tabs::add_menu(key, tile, grid.has_lookup(), true, cx));
     }
     let settings = active.and_then(|(tab, kind)| Some((tab, SettingsKind::of(kind)?, kind.title())));
-    let open = |tab: &TabKey, kind, cx: &mut Context<SplatRoot>| {
-        let field = Field::tab(tab, kind);
-        on_grid(cx, &key.grid, true, move |root, window, cx| {
-            settings::open(root, field.clone(), false, window, cx);
-        })
-    };
     if grid.tiles.len() > 1 || active.is_some() {
         let id = element("swap", key);
         let button = format!("Tile actions for “{title}”");
@@ -743,7 +748,7 @@ pub(super) fn tile_actions(
         }
         if let Some((tab, kind, _)) = settings.as_ref().filter(|_| compact) {
             let item = kit::MenuItem::new(kind.action());
-            menu = menu.item(item.on_click(open(tab, *kind, cx)));
+            menu = menu.item(item.on_click(on_settings(tab, *kind, cx)));
         }
         actions.push(menu.undo_in(super::page_scope()).into_any_element());
     }
@@ -753,7 +758,7 @@ pub(super) fn tile_actions(
             SettingsKind::QuickActions => kind.action().to_owned(),
         };
         let button = kit::IconButton::new(element("settings", key), icons::SETTINGS, name);
-        actions.push(button.on_click(open(tab, kind, cx)).into_any_element());
+        actions.push(button.on_click(on_settings(tab, kind, cx)).into_any_element());
     }
     let removed = key.clone();
     let name = format!("Remove tile “{title}”");

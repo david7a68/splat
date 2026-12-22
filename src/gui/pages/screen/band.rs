@@ -1,5 +1,5 @@
 //! The band under the grid: the grids' names, and the page's own buttons.
-use crate::gui::theme::{self, Density, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{self, Kind, ShownGrid};
 use gpui::{

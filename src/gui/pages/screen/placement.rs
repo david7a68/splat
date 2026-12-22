@@ -82,7 +82,8 @@ impl Zone {
 
 fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
     let mut out = Vec::new();
-    let screen::Spec { least, default, .. } = kind.spec();
+    let spec = kind.spec();
+    let (least, default) = (spec.least, spec.default);
     for tile in grid.reading_order() {
         let Place { col, row, span } = tile.place;
         let Span { cols, rows } = span;
@@ -504,10 +505,10 @@ fn map(
             .bg(if chosen { c.hover } else { c.raised });
         let mut mark = |icon| kit::icon(icon, Type::Body, c.text);
         target = match zone.side {
-            Side::Left => target.left_0().inset_y_0().w(edge).child(mark(icons::PREVIOUS)),
-            Side::Right => target.right_0().inset_y_0().w(edge).child(mark(icons::NEXT)),
-            Side::Top => target.top_0().inset_x(edge).h(edge).child(mark(icons::UP)),
-            Side::Bottom => target.bottom_0().inset_x(edge).h(edge).child(mark(icons::DOWN)),
+            Side::Left => target.left_0().top_0().bottom_0().w(edge).child(mark(icons::PREVIOUS)),
+            Side::Right => target.right_0().top_0().bottom_0().w(edge).child(mark(icons::NEXT)),
+            Side::Top => target.top_0().left(edge).right(edge).h(edge).child(mark(icons::UP)),
+            Side::Bottom => target.bottom_0().left(edge).right(edge).h(edge).child(mark(icons::DOWN)),
             Side::Tab | Side::Free => {
                 let inset = |side| match tile {
                     Some(tile) if splits(&tile.id, side) => edge,
@@ -516,8 +517,10 @@ fn map(
                 let label = tile.map(|tile| titles[&tile.id].to_string());
                 let label = label.unwrap_or_else(|| picker.free_place(zone.place));
                 target
-                    .inset_x(inset(Side::Left))
-                    .inset_y(inset(Side::Top))
+                    .left(inset(Side::Left))
+                    .right(inset(Side::Right))
+                    .top(inset(Side::Top))
+                    .bottom(inset(Side::Bottom))
                     .child(kit::text::one_line(Type::Small, c.text, label))
             }
         };
@@ -637,7 +640,7 @@ pub(crate) fn dialog(
     let words = format!("Pin “{}” to", picker.kind.title());
     let words = kit::text::one_line(Type::Strong, colors().text, words);
     let help = "Arrows move. Page Up and Page Down step through places.";
-    let refresh = (selection == Err(CHANGED)).then(|| {
+    let refresh = (selection.err() == Some(CHANGED)).then(|| {
         let kind = picker.kind.clone();
         let refresh = kit::Button::secondary("pin-refresh", "Refresh map");
         refresh.on_click(cx.listener(move |root, _, window, cx| {

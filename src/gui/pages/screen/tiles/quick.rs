@@ -154,7 +154,7 @@ pub(in crate::gui::pages::screen) fn form(
 ) -> AnyElement {
     let actions = &root.app.trackers.quick_actions;
     let mut boxes: Vec<(ActionRef, String, Option<String>)> = Vec::new();
-    for action in actions {
+    for action in actions.iter() {
         let words = action.reference.button_words(action.asks);
         let words = format!("{words} · {}", action.tracker);
         boxes.push((action.reference.clone(), words, action.effects.clone()));

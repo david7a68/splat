@@ -3,7 +3,7 @@ use super::super::tile::{self, Body, Room, View};
 use super::super::{arrange, tabs};
 use crate::gui::pages::lookup::panel::{Host, history_button, open_action, open_action_width};
 use crate::gui::pages::{lookup, trackers};
-use crate::gui::theme::{Density, L, Type, XS, colors};
+use crate::gui::theme::{Density, L, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::history::Step;
 use crate::lookup::panel_view::{Showing, search_hint};

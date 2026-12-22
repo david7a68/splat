@@ -97,7 +97,8 @@ impl Layout {
         let full = Columns::of(&rows, steps[0]).width(steps[0]) + least;
         let rests = rests.filter(|rests| full <= whole - rests);
         let room = whole - rests.unwrap_or_default();
-        let lines = |lines: f32| Density::Scan.row() * lines * rows.len() as f32 <= height;
+        let count = rows.len() as f32;
+        let lines = |lines: f32| Density::Scan.row() * lines * count <= height;
         let mut fitting = steps.into_iter().filter_map(|step| {
             let columns = Columns::of(&rows, step);
             (columns.width(step) + reserve <= room).then_some((step, columns))

@@ -1,6 +1,6 @@
 //! One tile: its title line, its body and its rows. Each kind gives a [`View`].
 use super::{acts_on, tabs, tiles};
-use crate::gui::theme::{self, Density, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, Rect, ShownGrid, Target, Tile, TileKey, Title};
 use gpui::{
@@ -39,6 +39,12 @@ impl View {
     pub fn empty(words: impl Into<String>, action: Option<AnyElement>) -> Self {
         let words = words.into();
         Self::body(Body::Empty { words, action })
+    }
+
+    /// The title line shows a mark with these words.
+    pub fn warned(mut self, words: impl Into<String>) -> Self {
+        self.warning = Some(words.into());
+        self
     }
 
     pub fn missing(words: impl Into<String>, next: Option<&str>) -> Self {

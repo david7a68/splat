@@ -107,6 +107,7 @@ pub enum View {
 }
 
 /// The grid that the page shows, and the names of all grids.
+#[derive(Clone)]
 pub struct ShownGrid {
     pub campaign: Uuid,
     pub at: usize,

@@ -1,7 +1,7 @@
 //! The tracker notices that are due now, each with its own Done and Dismiss.
 use super::super::tile::{self, Aside, MenuChoice, Room, RowAct, RowButton, RowContent, View};
 use crate::gui::pages::trackers::{self, measure};
-use crate::gui::theme::{Density, L, S, Type, XS, colors};
+use crate::gui::theme::{Density, L, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{AskedIn, DueRow};
@@ -49,7 +49,7 @@ impl Layout {
         let spare = room.body_height - layout.height();
         layout.summary = !due.checks.is_empty() && spare >= Type::Small.line_px();
         let spare = (room.body_height - layout.height()).max(px(0.));
-        let lines = 1 + (spare / Type::Body.line_px()) as usize;
+        let lines = 1 + f32::from(spare / f32::from(Type::Body.line_px())) as usize;
         layout.lines = measure::lines(window, Type::Body, &due.words, free).min(lines);
         layout
     }

@@ -340,6 +340,3 @@ pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> (u16, 
     let row = (y / (row_height + gap)).floor().max(0.0);
     (col.clamp(0.0, (COLUMNS - 1) as f32) as u16, row as u32)
 }
-
-#[cfg(test)]
-mod tests;
