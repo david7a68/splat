@@ -1521,7 +1521,7 @@ impl Splat {
 
 fn refused_join(run: &encounter_run::Run, reason: String) -> String {
     match run.save_problem() {
-        Some(problem) if problem != reason => {
+        Some(problem) if !reason.contains(&problem) => {
             format!("{reason} The fight is not saved. {problem}")
         }
         _ => reason,

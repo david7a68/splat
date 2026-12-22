@@ -753,7 +753,10 @@ fn an_npc_joins_after_a_refused_save() {
     std::fs::write(&run, b"outside").unwrap();
     shell.press("enter");
     shell.settle();
-    shell.expect_contains("changed on disk");
+    let why = "The run file changed on disk. Choose how to keep this run first.";
+    shell.expect_words(&format!(
+        "Bridge Warden was not added to Bridge Ambush. {why}"
+    ));
     shell.capture("world-add-to-fight__01-refused-in-lookup__1200x800");
     let note = shell.campaign().path.join(path);
     let linked = std::fs::read_to_string(&note).unwrap();

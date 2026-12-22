@@ -114,6 +114,8 @@ pub(super) fn page_acts(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let scope = &super::detail_scope();
+    let shown = open.unwrap_or_default();
+    root.app.sessions.thread_acts.open(shown);
     let page = &root.app.world_page;
     let acts = page.acts.shown(|owner| page.shows_act(owner));
     let mut lines = kit::acts(

@@ -3205,6 +3205,13 @@ fn a_thread_draft_belongs_to_its_note() {
     show(&mut shell, ira);
     shell.expect_contains("Unfinished thread for Session 1");
     shell.click("Add thread…");
+    shell.replace_in("Thread", "The ring is missing.");
+    shell.click("Save thread");
+    let refused = "Include a link to this note in the thread.";
+    shell.expect_words(refused);
+    show(&mut shell, esen);
+    show(&mut shell, ira);
+    assert!(!shell.shows_text(refused), "a refusal ends with its visit");
     let later = "[[Ira]] sails at dawn.";
     shell.replace_in("Thread", later);
     shell.click("Save thread");
