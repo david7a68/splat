@@ -304,22 +304,21 @@ impl<'a> Sheet<'a> {
                 .child(kit::text(Type::Heading, colors().text, label))
                 .children(group.slots);
             let none = group.spells.is_empty();
-            let mut text = None;
-            let tiles = group.spells.into_iter().map(|spell| {
+            let mut tiles = kit::flex_row().flex_wrap().gap(XS);
+            for spell in group.spells {
                 let open = selected == Some(&spell.key);
-                if open {
-                    text = Some(self.spell_text(&spell, cx));
+                let text = open.then(|| self.spell_text(&spell, cx));
+                tiles = tiles.child(self.spell_tile(spell, open, cx));
+                if self.run {
+                    tiles = tiles.children(text.map(|text| div().w_full().child(text)));
+                } else {
+                    reader = reader.or(text);
                 }
-                self.spell_tile(spell, open, cx)
-            });
-            let tiles = kit::flex_row().flex_wrap().gap(XS).children(tiles);
-            if !self.run {
-                reader = reader.or(text.take());
             }
             let tiles = tiles.children(none.then(|| kit::secondary_text("No listed spells")));
             let marker = kit::target(marker, name);
             let group = kit::v_flex().gap(XS).child(marker).child(tiles);
-            list = list.child(group.children(text));
+            list = list.child(group);
         }
         let column = kit::v_flex()
             .gap(XS)
