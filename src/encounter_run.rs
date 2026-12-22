@@ -2877,7 +2877,16 @@ mod tests {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             (seed >> 32) as usize % count
         };
-        let stands = |run: &Run| (run.state().order.clone(), run.current());
+        let stands = |run: &Run| {
+            let state = run.state();
+            // Only the row that acts can wait for its place.
+            let others = state
+                .order
+                .iter()
+                .filter(|row| Some(**row) != run.current());
+            assert!(others.is_sorted_by_key(|row| -run.row(*row).initiative.unwrap()));
+            (state.order.clone(), run.current())
+        };
         let mut undone = 0;
         for walk in 0..200 {
             let (mut run, _, max) = matched_with_sheet(4);
@@ -2895,6 +2904,7 @@ mod tests {
                     }
                     2 => {
                         run.undo();
+                        stands(&run);
                         continue;
                     }
                     3 if rows < 8 => {
@@ -2922,22 +2932,23 @@ mod tests {
                 assert_eq!(stands(&run), after, "{trace:?}");
                 undone += 1;
             }
+            while run.step_count() > 0 {
+                run.undo();
+                stands(&run);
+            }
         }
         assert!(undone > 1_000);
-        // The totals of the ended steps stay. The row that waited for the end of its turn waits on.
+        // The totals of the ended steps stay, and the turn goes back over them.
         let (mut run, _, max) = matched_with_sheet(4);
         next_turns(&mut run, 1);
-        run.play(Command::Damage(2, 1));
-        run.play(Command::Initiative(1, Some(25)));
+        run.play(Command::Damage(1, 1));
+        run.play(Command::Initiative(2, Some(25)));
         run.play(Command::Initiative(0, Some(12)));
         read_sheet(&mut run, max, 5);
         assert_eq!(step_labels(&run).len(), 2, "{:?}", step_labels(&run));
         run.undo();
         run.undo();
-        assert_eq!(
-            (stands(&run), run.row(1).initiative),
-            ((vec![0, 1, 2], Some(0)), Some(25))
-        );
+        assert_eq!(stands(&run), (vec![2, 1, 0], Some(0)));
         // The fight goes back to Setup before a total does: nobody acts without one.
         let mut setup = super::tests::run();
         linked(&mut setup, 0, "11");

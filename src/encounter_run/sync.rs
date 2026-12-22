@@ -375,7 +375,10 @@ impl Run {
         self.steps.retain(|step| {
             let ends = phase || orders && step.orders() || step.is_under(&rows, turn);
             if ends {
-                orders |= step.orders();
+                if step.orders() {
+                    // A row that waits for the end of its turn keeps that turn.
+                    (orders, turn) = (true, turn.or(step.waits));
+                }
                 rows.extend(step.rows.keys());
                 if let Some((changed, row)) = step.turned() {
                     (turn, phase) = (turn.or(row), phase || changed);

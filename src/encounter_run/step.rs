@@ -16,6 +16,8 @@ pub(super) struct Step {
     pub log: (usize, Vec<String>),
     /// The rest, with no rows and no Log. Only what differs is the act's.
     pub rest: [State; 2],
+    /// The row that waits, after the act, for the end of its turn to move.
+    pub waits: Option<usize>,
 }
 
 fn turn(state: &State) -> (Phase, u64, Option<usize>) {
@@ -25,6 +27,7 @@ fn turn(state: &State) -> (Phase, u64, Option<usize>) {
 
 impl Step {
     pub fn between(mut before: State, mut after: State) -> Self {
+        let waits = after.moves_after_turn();
         let mut was = std::mem::take(&mut before.participants).into_iter();
         let rows = std::mem::take(&mut after.participants).into_iter();
         let rows = rows.map(|now| [was.next(), Some(now)]).enumerate();
@@ -33,6 +36,7 @@ impl Step {
             rows: rows.filter(|(_, [was, now])| was != now).collect(),
             log: (log, std::mem::take(&mut after.log).split_off(log)),
             rest: [before, after],
+            waits,
             ..Self::default()
         }
     }
