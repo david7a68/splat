@@ -225,16 +225,6 @@ impl Checks {
         &self.wanted
     }
 
-    pub(crate) fn requesters(&self, key: &str) -> impl Iterator<Item = usize> + '_ {
-        let path = key.strip_suffix(".md").unwrap_or(key);
-        let root = (!path.contains('/')).then(|| format!("./{path}"));
-        self.requests
-            .get(path)
-            .into_iter()
-            .chain(root.as_ref().and_then(|name| self.requests.get(name)))
-            .flat_map(|requests| requests.keys().copied())
-    }
-
     pub fn example(&self, page: usize, name: &str) -> Option<usize> {
         self.sources
             .get(&page)?
@@ -284,12 +274,17 @@ thread_local! {
     pub(crate) static REQUESTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub fn run(index: &ContentIndex) -> Checks {
+pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
     let mut checks = Checks::default();
+    let read = |checks: &mut Checks, at: usize| {
+        let same = kept.filter(|(_, pages)| !pages.contains(&at));
+        let same = same.and_then(|(before, _)| before.sources.get(&at).cloned());
+        same.unwrap_or_else(|| checks.read(index, at))
+    };
     let mut names: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     for &at in index.world_pages() {
         let item = &index.items[at];
-        let words = checks.read(index, at);
+        let words = read(&mut checks, at);
         checks.add_words(at, words);
         if !entry(index, item) {
             continue;
@@ -320,7 +315,7 @@ pub fn run(index: &ContentIndex) -> Checks {
     }
     for (at, item) in index.items.iter().enumerate() {
         if item.note_role() == Some(super::Role::Session) {
-            let words = checks.read(index, at);
+            let words = read(&mut checks, at);
             checks.add_words(at, words);
         }
     }
@@ -457,37 +452,6 @@ impl Checks {
             self.alone.insert(at);
         } else {
             self.alone.remove(&at);
-        }
-    }
-
-    pub(crate) fn connection_changed(&mut self, index: &ContentIndex, at: usize, linked: bool) {
-        if linked {
-            self.related.insert(at);
-        } else {
-            self.related.remove(&at);
-        }
-        self.check_alone(index, at);
-    }
-
-    pub(crate) fn name_changed(
-        &mut self,
-        index: &ContentIndex,
-        name: String,
-        candidates: impl Iterator<Item = usize>,
-    ) {
-        let pages: Vec<_> = candidates
-            .filter(|&at| {
-                let item = &index.items[at];
-                entry(index, item)
-                    && std::iter::once(item.entry.name.as_str())
-                        .chain(super::aliases(&item.entry))
-                        .any(|words| words.to_lowercase() == name)
-            })
-            .collect();
-        if pages.len() > 1 {
-            self.shared_names.insert(name, pages);
-        } else {
-            self.shared_names.remove(&name);
         }
     }
 
@@ -704,7 +668,7 @@ mod tests {
         }
         let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let checks = run(&index);
+        let checks = run(&index, None);
         let name = |page: &usize| index.items[*page].entry.name.as_str();
         let names = |pages: &[usize]| pages.iter().map(name).collect::<Vec<_>>();
 
@@ -881,9 +845,9 @@ mod tests {
         std::fs::write(&path, &markdown).unwrap();
         let updated = index.followed(&[file.to_owned()].into()).unwrap();
         assert_eq!(
-            updated
-                .world_checks()
-                .requesters("places/old ford")
+            updated.world_checks().requests["places/old ford"]
+                .keys()
+                .copied()
                 .collect::<Vec<_>>(),
             [page]
         );

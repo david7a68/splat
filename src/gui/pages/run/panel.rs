@@ -673,7 +673,7 @@ fn sheet(
     record: &splat::character::EntitySnapshot,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    use crate::gui::pages::party::sheet::{Reader, page_body};
+    use crate::gui::pages::party::sheet::{self, RunRow, page_body};
     let p = &run.state().participants[index];
     let live = splat_party::party::LiveValues {
         hp: p.hp(),
@@ -770,22 +770,13 @@ fn sheet(
             })),
         )
         .when(page != 2, |column| column.child(kit::rule()));
-    if page == 2 {
-        column = column
-            .child(crate::gui::pages::party::sheet::SpellHost::Run.field(root, record, false, cx));
-    }
-    let reader = Reader {
-        key: "run",
-        entries: crate::gui::pages::party::sheet::entries(root, record, page),
-        search: String::new(),
-        roller: Some(index),
-        actions: (page == 1).then(|| {
-            let spells = crate::gui::pages::party::sheet::entries(root, record, 2);
-            tile_list(run, index, &spells)
-        }),
+    let row = RunRow {
+        index,
+        live: &live,
+        actions: (page == 1).then(|| tile_list(run, index, &sheet::entries(root, record, 2))),
     };
     column
-        .child(page_body(root, record, page, Some(&live), reader, cx))
+        .child(page_body(root, record, page, Some(row), cx))
         .into_any_element()
 }
 
@@ -816,7 +807,7 @@ fn tile_list(
         }
     }
     for (at, chip) in chips.into_iter().enumerate() {
-        let (detail, facts) = rolls::tile_words(&chip);
+        let (detail, facts) = (rolls::tile_detail(&chip.link), rolls::tile_facts(&chip));
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
         let style = kit::action_tile::appearance(marked);

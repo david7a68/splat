@@ -50,18 +50,19 @@ impl State {
 struct Matches {
     index: Arc<ContentIndex>,
     query: Revision,
-    rows: crate::lookup::FileRows,
+    rows: Vec<usize>,
 }
 
 impl kit::RowIds for Matches {
     fn id(&self, row: usize) -> Option<gpui::SharedString> {
-        self.rows.path(&self.index, row).map(Into::into)
+        let at = *self.rows.get(row)?;
+        Some(self.index.items[at].entry.path.clone().into())
     }
 
     fn row_of(&self, path: &str) -> Option<usize> {
         let campaign = self.index.campaign.as_ref()?.id;
         let at = self.index.campaign_file(campaign, path)?;
-        self.rows.position(&self.index, at)
+        self.rows.iter().position(|&row| row == at)
     }
 }
 
@@ -75,7 +76,7 @@ fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
     if state.search().query.revision() != matches.query {
         return;
     }
-    let entry = &matches.index.items[matches.rows.at(row)].entry;
+    let entry = &matches.index.items[matches.rows[row]].entry;
     let now = super::super::world::world(root).filter(|(_, now)| {
         now.campaign == matches.index.campaign && now.generation() == matches.index.generation()
     });
@@ -139,7 +140,7 @@ pub(super) fn render(
         },
     )
     .indexed(move |_| paths.clone());
-    let clear = matches.rows.unique(&index);
+    let clear = index.unique_first(&matches.rows, name.trim());
     if changed {
         keys.suggest(root, clear.then_some(0), true);
     }
@@ -191,7 +192,7 @@ pub(super) fn render(
             let active = rows.active(root);
             let mut drawn = Vec::new();
             for row in range {
-                let item = &index.items[matches.rows.at(row)];
+                let item = &index.items[matches.rows[row]];
                 let found = found_row(root, item, &name, active == Some(row));
                 drawn.push(found.bind(&rows, row, cx.weak_entity()));
             }

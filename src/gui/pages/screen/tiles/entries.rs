@@ -54,7 +54,6 @@ impl Search {
             let asked = words.trim().to_lowercase();
             if !asked.is_empty() {
                 for at in index.pin_candidates(&asked) {
-                    let at = index.entry_of(at);
                     let id = index.items[at].entry.id;
                     if rows.iter().all(|row| index.items[*row].entry.id != id) {
                         rows.push(at);
@@ -243,7 +242,7 @@ pub(super) fn view(room: &mut Room, pin: &Pin) -> View {
 }
 
 pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElement {
-    let item = &index.items[index.entry_of(at)];
+    let item = &index.items[at];
     let mut column = kit::v_flex().w_full().gap(XS);
     if let Some(crate::lookup::card::Card::Object(card)) = index.card(&index.result_destination(at))
     {
@@ -466,7 +465,7 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
     };
     let found = match &to {
         Named::Entry(link) => link.place_in(&index),
-        Named::Note(Destination::Object { id, path, .. }) => index.place(*id, path),
+        Named::Note(Destination::Object { id, path, .. }) => index.at_file(*id, path),
         Named::Note(_) => None,
         Named::Bold(words) => match index.resolve_link(words, None) {
             crate::world::Go::Item(at, _) => Some(at),
@@ -481,7 +480,7 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
     }
     lookup_for_link(root, key, window, cx, |root| match to {
         Named::Entry(_) => {
-            if let Some(at) = found.map(|at| index.entry_of(at)) {
+            if let Some(at) = found {
                 root.app.lookup.open_id(index.items[at].entry.id);
             }
         }

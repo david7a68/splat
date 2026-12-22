@@ -147,7 +147,7 @@ fn seen(
     fresh: Option<&ContentIndex>,
 ) -> Result<HashMap<PathBuf, Stamp>, String> {
     let mut files = match fresh {
-        Some(index) => index.campaign_stamps(root).ok_or(CHANGED)?,
+        Some(index) => index.campaign_stamps(root),
         None => HashMap::new(),
     };
     let mut add = |path, stamp| {

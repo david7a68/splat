@@ -896,7 +896,7 @@ impl Shell {
     }
 
     pub(crate) fn library_source_open(&mut self) -> bool {
-        self.read_app(|app| app.library.source_open())
+        self.read_app(|app| app.library.source)
     }
 
     pub(crate) fn encounter_dirty(&mut self) -> bool {
@@ -920,7 +920,7 @@ impl Shell {
     }
 
     pub(crate) fn library_search(&mut self) -> String {
-        self.read_app(|app| app.library.search_text().to_owned())
+        self.read_app(|app| app.library.view.search.clone())
     }
 
     pub(crate) fn selected_session(&mut self) -> Option<uuid::Uuid> {

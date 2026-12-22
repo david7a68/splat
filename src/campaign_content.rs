@@ -999,21 +999,19 @@ impl CampaignContent {
             Some(label) => format!("{label}: {}", write.message()),
         };
         campaigns.manifests.insert(id, write.clone());
-        campaigns.packages.done(
-            id,
-            words,
-            format!("Undo write {}", write.path()),
-            move |c| {
+        campaigns
+            .packages
+            .done(id, words, format!("Undo write {}", write.path), move |c| {
                 let path = if let Some(active) = &active {
                     c.undo_campaign_write(active, &write)?;
                     active.path.clone()
                 } else {
-                    write.undo()?
+                    write.undo()?;
+                    write.root.clone()
                 };
                 c.package_refresh = Some(path);
                 Ok(())
-            },
-        );
+            });
         self.refresh_pending = true;
         self.answer = None;
     }

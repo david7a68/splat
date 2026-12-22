@@ -445,7 +445,7 @@ impl Reader {
     fn shown(&self) -> Option<(Campaign, Arc<ContentIndex>, usize)> {
         let (id, path) = self.showing.as_ref()?;
         let index = self.index.clone()?;
-        let at = index.place(*id, path)?;
+        let at = index.at_file(*id, path)?;
         Some((self.campaign.clone()?, index, at))
     }
 
@@ -1020,7 +1020,7 @@ impl Reader {
         }
         let mut table = match act {
             TableAct::Log(roll) => {
-                self.open_log(campaign.id, item.entry.id, &item.entry.name, roll.words());
+                self.open_log(campaign.id, item.entry.id, &item.entry.name, &roll);
                 return;
             }
             TableAct::Mark(table) => table,
@@ -1949,7 +1949,7 @@ impl Reader {
         match to {
             Destination::Pending(link) => self.follow_to(index, &link.resolve(index)),
             Destination::Object { id, path, heading } => {
-                self.go(index.place(*id, path)?, heading.clone())
+                self.go(index.at_file(*id, path)?, heading.clone())
             }
             Destination::Several {
                 files,
@@ -2004,7 +2004,7 @@ impl Reader {
     ) {
         let positions = files
             .iter()
-            .filter_map(|file| index.place(file.id(), file.path()))
+            .filter_map(|file| index.at_file(file.id(), file.path()))
             .collect();
         self.choose_link(index, positions, words, heading);
     }

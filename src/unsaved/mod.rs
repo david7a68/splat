@@ -300,7 +300,7 @@ fn register(editor: Editor) -> Registration {
                     forms.at(Forms::Library).push((
                         CloseWork::new("Library", Draft(key::LIBRARY_FORMS), |root| {
                             root.app.page = Page::Library;
-                            if !root.app.library.forms().0 {
+                            if root.app.library.form != crate::library::Form::Packages {
                                 root.app.library.toggle_package_form();
                             }
                         }),
@@ -696,13 +696,9 @@ fn register(editor: Editor) -> Registration {
             files: None,
             switch: None,
             reader: None,
-            recover: checkpoint!(Campaign(|app, pages, d, _| pages
-                .encounters
-                .recover(&mut app.encounters, d))),
+            recover: checkpoint!(Campaign(|app, _, d, _| app.encounters.recover(d))),
             flush: None,
-            lock: |app, switching| {
-                changes(app.encounters.draft_dirty() || switching && app.encounters.has_staged())
-            },
+            lock: |app, _| changes(app.encounters.draft_dirty()),
             forms: |_, _, _| {},
             close: |app, rows| {
                 let name = app.encounters.draft_name().unwrap_or_default();

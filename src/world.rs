@@ -1491,10 +1491,6 @@ impl NoteFaults {
 
     pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
         let Some(&row) = self.rows.get(&at) else {
-            if let Some(fault) = NoteFault::of(at, index) {
-                self.by_position.insert(at, fault);
-                self.order(index);
-            }
             return;
         };
         match NoteFault::of(at, index) {
@@ -1507,37 +1503,6 @@ impl NoteFaults {
                 self.by_position.remove(&at);
             }
         }
-    }
-
-    pub(crate) fn follow(
-        &mut self,
-        index: &ContentIndex,
-        pages: &std::collections::BTreeSet<usize>,
-    ) {
-        self.notes = index.world_pages().len();
-        for &at in pages {
-            if index.world_facets_of(at).is_none() {
-                continue;
-            }
-            if let Some(fault) = NoteFault::of(at, index) {
-                self.by_position.insert(at, fault);
-            } else {
-                self.by_position.remove(&at);
-            }
-        }
-        self.order(index);
-    }
-
-    fn order(&mut self, index: &ContentIndex) {
-        let order = index.fault_order(self.by_position.keys().copied());
-        self.listed = order.iter().copied().enumerate().collect();
-        self.rows = std::sync::Arc::new(
-            order
-                .into_iter()
-                .enumerate()
-                .map(|(row, at)| (at, row))
-                .collect(),
-        );
     }
 
     pub fn of_note(&self, at: usize) -> Option<&NoteFault> {

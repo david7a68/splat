@@ -502,7 +502,9 @@ pub struct Story {
 #[derive(Clone, Debug)]
 pub struct Removed {
     pub piece: Piece,
-    neighbours: [Option<String>; 2],
+    /// The events before it, the nearest first, and the one after it.
+    before: Vec<String>,
+    next: Option<String>,
     around: [String; 2],
     joined: String,
 }
@@ -614,33 +616,34 @@ impl Story {
     /// Take out event `at` and one blank line with it. The words around it join. `added`: this
     /// undoes an `insert`, so the blank line is always its own.
     pub fn remove(&mut self, at: usize, added: bool) -> Removed {
-        let id = |at: usize| Some(self.pieces.get(at)?.event.id.clone());
-        let neighbours = [at.checked_sub(1).and_then(id), id(at + 1)];
+        let id = |piece: &Piece| piece.event.id.clone();
+        let before = self.pieces[..at].iter().rev().map(id).take(100).collect();
+        let next = self.pieces.get(at + 1).map(id);
         let piece = self.pieces.remove(at);
         let after = self.gaps.remove(at + 1);
         let gap = &mut self.gaps[at];
         let around = [gap.clone(), after.clone()];
         let blank = gap == "\n" || gap.ends_with("\n\n");
-        if blank && (added || after.is_empty() || after.starts_with('\n')) {
+        let last = after.is_empty() && at == self.pieces.len();
+        if blank && (added || last || after.starts_with('\n')) {
             gap.pop();
         }
         gap.push_str(&after);
         Removed {
             piece,
-            neighbours,
+            before,
+            next,
             around,
             joined: gap.clone(),
         }
     }
 
-    /// Put a removed event back at its place, and answer the place.
+    /// Put a removed event back after the nearest event that stood before it, and answer the
+    /// place.
     pub fn put_back(&mut self, removed: &Removed) -> usize {
-        let [before, after] = &removed.neighbours;
-        let find = |id: &Option<String>| {
-            let id = id.as_ref()?;
-            self.pieces.iter().position(|piece| piece.event.id == *id)
-        };
-        let places = [find(before).map(|at| at + 1), find(after)];
+        let find = |id: &String| self.pieces.iter().position(|piece| piece.event.id == *id);
+        let before = removed.before.iter().find_map(find).map(|at| at + 1);
+        let places = [before, removed.next.as_ref().and_then(find)];
         let mut places = places.into_iter().flatten().peekable();
         let first = places.peek().copied().unwrap_or(0);
         let exact = |at: &usize| self.gaps[*at] == removed.joined;
@@ -825,6 +828,28 @@ mod tests {
         let mut story = read(&outside, None).story;
         story.put_back(&rest);
         assert!(words(&story).contains("New words.\n- Long rest ^t-rest\n"));
+    }
+
+    #[test]
+    fn a_delete_takes_one_blank_line_and_only_its_own() {
+        for (text, left) in [
+            (
+                "Prose.\n\n- Travel ^t-road\n- Event ^t-a\n",
+                "Prose.\n\n- Event ^t-a\n",
+            ),
+            (
+                "- Event ^t-a\n\n- Travel ^t-road\n\nProse.\n",
+                "- Event ^t-a\n\nProse.\n",
+            ),
+            ("- Event ^t-a\n\n- Travel ^t-road\n", "- Event ^t-a\n"),
+        ] {
+            let mut story = read(text, None).story;
+            let road = |piece: &Piece| piece.event.id == "t-road";
+            let removed = story.remove(story.pieces.iter().position(road).unwrap(), false);
+            assert_eq!(story.text(&[1; 2]), left);
+            story.put_back(&removed);
+            assert_eq!(story.text(&[1; 2]), text);
+        }
     }
 
     #[test]

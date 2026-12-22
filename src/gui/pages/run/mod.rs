@@ -382,7 +382,6 @@ fn arrivals_prepare(
     }) else {
         return Vec::new();
     };
-    run.keep_offered_lines();
     run.keep_arrival_offer();
     let _ = run.arrival_words();
     if run.arrival_now() == Some(crate::encounter_run::Arrival::Creature) {

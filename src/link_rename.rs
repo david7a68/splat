@@ -113,14 +113,6 @@ fn parts(text: &str) -> (usize, &str, &str) {
     (text.len() - words.len(), front, body)
 }
 
-pub(crate) fn targets(text: &str) -> impl Iterator<Item = String> {
-    let (_, front, body) = parts(text);
-    [front, body]
-        .into_iter()
-        .filter(|part| part.contains("[["))
-        .flat_map(crate::world::links_in)
-}
-
 fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     use crate::world::{properties::Properties, rename_links_with};
     let text = &*splat_content::normalise_line_endings(text);
