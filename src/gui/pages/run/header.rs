@@ -5,8 +5,8 @@ use crate::encounter_run::{NOBODY_PRESENT, Panel, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, Window, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
+    div, px,
 };
 use theme::{Density, Type, TypeExt, colors};
 

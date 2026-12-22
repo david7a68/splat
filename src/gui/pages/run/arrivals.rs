@@ -444,10 +444,10 @@ fn creature_form(
     }
     let label_width = super::measure::width(window, Type::Small, "Initiative").ceil();
     let mut field = |id: &'static str,
-                 (label, name): (&'static str, &'static str),
-                 hint: &str,
-                 edit: fn(&mut AdHoc) -> &mut String,
-                 value: &str| {
+                     (label, name): (&'static str, &'static str),
+                     hint: &str,
+                     edit: fn(&mut AdHoc) -> &mut String,
+                     value: &str| {
         let width = super::measure::width(window, Type::Body, hint) + px(34.0);
         let field = kit::TextField::new(id, value.to_owned())
             .placeholder(hint.to_owned())

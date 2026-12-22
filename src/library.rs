@@ -2409,8 +2409,7 @@ impl Library {
                 }
             }
             // The editor's own presses act in `editor_pane`.
-            LibraryPress::UndoFight
-            | LibraryPress::UpdateLinks
+            LibraryPress::UpdateLinks
             | LibraryPress::FixHeading
             | LibraryPress::UseVital(..)
             | LibraryPress::Repair

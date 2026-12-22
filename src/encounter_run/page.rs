@@ -1,34 +1,29 @@
-//! What the window shows of the run: the selection, the targets, the panel and the keyboard's place.
+//! What the run page shows, and what it asks the app for.
 use super::{FocusTarget, Panel, Phase, RowFocus};
 use crate::lookup::EntryFile;
 use std::collections::BTreeSet;
 
+/// Where the DM is on the page: the rows, the open panel and the fields.
+#[derive(Default)]
 pub struct RunPage {
-    /// The row Ctrl+Up or Ctrl+Down reached, by key. Any selection ends it.
     pub keyboard_row: Option<String>,
     pub focus: Option<FocusTarget>,
     pub started_by_click: bool,
     pub selected: usize,
-    /// The selection came with the turn, not from the DM.
     pub follows_turn: bool,
-    /// The row Correct shows when it is not the selected one.
     pub record: Option<usize>,
-    /// More targets for one amount, beside the selected row.
     pub also: BTreeSet<usize>,
     pub halved: BTreeSet<usize>,
     pub panel: Panel,
     pub effect_open: Option<String>,
     pub scroll: bool,
     pub live_initiative: Option<usize>,
-    /// Lookup or Notes takes the panel's place.
     pub hide_panel: bool,
-    /// The Log and Prep have their own column.
     pub reading_column: bool,
     pub lookup_open: bool,
     pub notes_open: bool,
     pub sheet_page: usize,
     pub group_search: String,
-    // Requests that the app takes after the frame.
     pub wants_unend: bool,
     pub wants_lookup: Option<EntryFile>,
     pub wants_side_closed: bool,
@@ -41,35 +36,13 @@ pub struct RunPage {
 impl RunPage {
     pub(super) fn new(phase: &Phase) -> Self {
         Self {
-            keyboard_row: None,
             focus: match phase {
                 Phase::Setup => Some(FocusTarget::FirstMissing),
                 Phase::Running => Some(FocusTarget::Amount),
                 Phase::Ended { .. } => None,
             },
-            started_by_click: false,
-            selected: 0,
-            follows_turn: false,
-            record: None,
-            also: BTreeSet::new(),
-            halved: BTreeSet::new(),
             panel: Panel::Encounter,
-            effect_open: None,
-            scroll: false,
-            live_initiative: None,
-            hide_panel: false,
-            reading_column: false,
-            lookup_open: false,
-            notes_open: false,
-            sheet_page: 0,
-            group_search: String::new(),
-            wants_unend: false,
-            wants_lookup: None,
-            wants_side_closed: false,
-            wants_sign_in: false,
-            wants_packages: false,
-            wants_new_group: false,
-            wants_group_editor: None,
+            ..Self::default()
         }
     }
 
@@ -103,7 +76,6 @@ impl RunPage {
         self.make_room();
     }
 
-    /// Bring back the card where the fight-wide view took its place.
     pub fn reveal_card(&mut self) {
         if self.panel == Panel::Groups
             || (!self.reading_column && matches!(self.panel, Panel::Encounter | Panel::Log))
@@ -171,7 +143,6 @@ impl RunPage {
         }
     }
 
-    /// False when it is the only target.
     pub(super) fn remove_target(&mut self, row: usize) -> bool {
         if self.selected == row {
             let Some(next) = self.also.pop_first() else {
@@ -185,7 +156,6 @@ impl RunPage {
         true
     }
 
-    /// Drop the targets past the last row. False when none is left.
     pub(super) fn keep_targets(&mut self, rows: usize) -> bool {
         self.also.retain(|row| *row < rows);
         self.halved.retain(|row| *row < rows);

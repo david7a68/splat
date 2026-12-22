@@ -9,7 +9,6 @@ use gpui::{Context, IntoElement, Window};
 
 mod due;
 mod encounters;
-pub(super) use encounters::result as encounter_result;
 pub(super) mod entries;
 pub(super) mod lookup;
 pub(super) mod party;

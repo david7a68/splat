@@ -25,8 +25,6 @@
 //!   the empty state makes nothing.
 use super::super::tile::{self, Body, Room, RowContent, RowControls, RowList, RowParts, View};
 use crate::design::memo::{Memo, Revised, Revision};
-use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
-use crate::encounter_run::JoinRefused;
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, XS, colors};
@@ -302,8 +300,7 @@ fn outcome(root: &mut SplatRoot, key: &TabKey, act: &Act, held: Option<&str>) ->
         Act::Join(_, group) => match root.app.encounters.run_mut() {
             Some(run) => match run.join_from_plan(group.clone()) {
                 Ok(()) => Outcome::Here,
-                Err(JoinRefused::Typed(refusal)) => Outcome::NotDone(refusal.into()),
-                Err(JoinRefused::Words(words)) => Outcome::NotDone(FreeWords::of(words).into()),
+                Err(words) => Outcome::NotDone(FreeWords::of(words).into()),
             },
             None => Outcome::NotDone(FreeWords::of("No fight is open.").into()),
         },
@@ -557,15 +554,4 @@ fn one_line(words: gpui::Div) -> AnyElement {
         .whitespace_nowrap()
         .text_ellipsis()
         .into_any_element()
-}
-
-/// The run owns this result and its ticket even after the originating tab leaves the grid.
-pub(in crate::gui::pages::screen) fn result<'f>(
-    root: &SplatRoot,
-    frame: &'f PaneFrame,
-) -> Option<KeptLine<'f, ()>> {
-    let (shown, name) = root.app.encounters.run()?.plan_join_result()?;
-    let words = crate::sentence!("Added “{}” to the fight.", name);
-    let step = UndoStep::act(format!("add {name}"));
-    Some(shown.outcome(frame, |_| Said::new(words).undo(step.pressed_as(())).into()))
 }

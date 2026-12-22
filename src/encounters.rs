@@ -6609,18 +6609,16 @@ impl Encounters {
     /// were read (a run closed or let its file go, a save deleted or put back, a recovery
     /// copy), they are read again now. A quiet frame compares two counts.
     fn follow_run_folder(&mut self) {
-        let copied = self.run.as_mut().and_then(|run| {
-            run.copied.take().filter(|seen| seen.holds())?;
-            run.path().map(std::path::Path::to_owned)
-        });
-        if (copied.is_some()
+        let copied = self.run.as_mut().and_then(|run| run.copied.take());
+        let copied = copied.is_some_and(|seen| seen.holds());
+        if (copied
             || self
                 .snapshot
                 .as_ref()
                 .is_some_and(|snapshot| !snapshot.runs_seen.holds()))
             && let Some(active) = self.active.clone()
         {
-            self.read_run_list(&active, copied.as_deref());
+            self.read_run_list(&active, copied);
         }
     }
     /// Read the campaign again now: a row must not show a new creature as unavailable.
@@ -6939,9 +6937,8 @@ impl Encounters {
         // A setup nobody touched holds nothing. It would only be a line to remove later.
         let fault = run.remove_untouched_setup(pending_forms);
         // Release the live file before the list notes its change count.
-        let closed = run.path().map(std::path::Path::to_owned);
         drop(run);
-        self.read_run_list(active, closed.as_deref());
+        self.read_run_list(active, true);
         if let Some(error) = fault {
             self.fail(error);
         }
@@ -6971,10 +6968,10 @@ impl Encounters {
         self.reload_snapshot(active, modules);
     }
     pub fn read_runs_again(&mut self, active: &Campaign) {
-        self.read_run_list(active, None);
+        self.read_run_list(active, false);
     }
 
-    fn read_run_list(&mut self, active: &Campaign, written: Option<&std::path::Path>) {
+    fn read_run_list(&mut self, active: &Campaign, written: bool) {
         let Some(mut s) = self.snapshot.take() else {
             return;
         };
@@ -6990,14 +6987,8 @@ impl Encounters {
             .map_err(crate::encounter_run::RunFolderFault::Setting)
             .and_then(|dir| {
                 let mut files = s.run_index.files();
-                match written {
-                    Some(path) => files.after_write(&dir, active.id, path).map(Some),
-                    None => files.changes(
-                        &dir,
-                        active.id,
-                        s.runs_unread.is_some() || s.runs.is_empty(),
-                    ),
-                }
+                let whole = written || s.runs_unread.is_some() || s.runs.is_empty();
+                files.changes(&dir, active.id, whole)
             });
         if let Some(read) = read.transpose() {
             let missing = matches!(read, Err(crate::encounter_run::RunFolderFault::Missing(_)));

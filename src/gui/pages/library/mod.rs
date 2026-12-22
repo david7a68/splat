@@ -29,8 +29,6 @@ use std::sync::Arc;
 pub struct State {
     /// A creature just added from this page, belonging to this open draft only.
     added: Option<Addition>,
-    /// Only the creature's own reader shows the run's most recent add.
-    fight_addition: Option<reader::FightAddition>,
     /// The entry list's keys (`kit::KeyList`): its scroll, which a link's reveal and a trail
     /// step move, and the row Up and Down gave the keyboard to (the keyboard moves row to row
     /// and the row shows whole).

@@ -62,10 +62,7 @@ pub(super) fn render(
             let now = -f32::from(handle.offset().y);
             // The first row in view starts at the view's top.
             let least = ((bottom - view) / plan.height).ceil() * plan.height;
-            let wanted = now
-                .max(least)
-                .min(top)
-                .clamp(0.0, (total - view).max(0.0));
+            let wanted = now.max(least).min(top).clamp(0.0, (total - view).max(0.0));
             if (wanted - now).abs() > 0.5 {
                 handle.set_offset(gpui::point(px(0.0), px(-wanted)));
             }

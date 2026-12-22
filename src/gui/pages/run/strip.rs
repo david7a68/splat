@@ -1,6 +1,6 @@
 //! The run strip above every other page while a run is open.
 use super::measure;
-use crate::encounter_run::{NOBODY_PRESENT, Phase, Run};
+use crate::encounter_run::{NEXT_STEP, NOBODY_PRESENT, Phase, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, party};
 use gpui::{
@@ -41,7 +41,7 @@ pub(crate) fn render_strip(
     let refusal = run
         .undo_refused()
         .filter(|_| running)
-        .map(|refusal| format!("Not undone: {}", refusal.words()));
+        .map(|why| format!("Not undone: {why}"));
     let line = |ty, color, words: String| kit::text::one_line(ty, color, words);
     let scope = kit::UndoScope::new("run-strip");
     let name = line(Type::Heading, c.text, strip.name.clone());
@@ -109,14 +109,14 @@ pub(crate) fn render_strip(
         ))
     });
     // The strip takes back only what the strip does.
-    let undo = (running && run.newest_is_next_turn()).then(|| {
+    let undo = (running && run.last_step() == Some(NEXT_STEP)).then(|| {
         let label = run.undo_label();
         let button = kit::Button::secondary("run-strip-undo", "Undo turn")
             .density(Density::Read)
             .name(label.clone())
             .hint(label);
         let press = super::on_run_plain(cx, |run| {
-            if run.newest_is_next_turn() {
+            if run.last_step() == Some(NEXT_STEP) {
                 run.undo();
             }
         });

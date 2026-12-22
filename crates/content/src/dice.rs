@@ -236,7 +236,7 @@ impl Term {
 
 /// SplitMix64 v1, with rejection sampling for unbiased die faces. Tests can supply
 /// explicit faces; those are validated against the requested die and never loop.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Random {
     state: u64,
     controlled: Option<std::collections::VecDeque<u32>>,

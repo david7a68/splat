@@ -972,8 +972,9 @@ pub(crate) fn render(
     };
     let trackers = tracker_results(root, cx);
     embed(root, trackers);
+    let added = encounter_result(root, cx);
+    embed(root, added);
     let mut lines = std::mem::take(&mut root.pages.screen.embedded_results);
-    lines.extend(encounter_result(root, window, cx));
     lines.extend(tiles);
     let results = footer(root, lines, window, cx);
     let dialog =
@@ -1355,44 +1356,20 @@ pub(crate) fn embedded_results<A: Clone + 'static>(
     }
 }
 
-/// The shared footer reads the run's result and sends Undo to the run by ticket.
-fn encounter_result(
-    root: &mut SplatRoot,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<tile::PageLine> {
-    use crate::design::outcome::{Messages, PaneFrame};
-
-    let frame = PaneFrame::new();
-    let Some(line) = tiles::encounter_result(root, &frame) else {
-        return Vec::new();
-    };
-    let mut messages = Messages::new();
-    messages.kept(line);
-    if let Some(refusal) = root
-        .app
-        .encounters
-        .run()
-        .and_then(crate::encounter_run::Run::undo_refused)
-    {
-        messages.outcome(crate::design::outcome::Notice::warning(refusal.words()));
-    }
-    result_elements(
-        root,
-        window,
-        cx,
+/// The result of a group that joined the fight from its tile.
+fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+    let added = root.app.encounters.run().map(|run| &run.added);
+    kit::acts::guarded(
         "screen-encounter-result",
         &page_scope(),
-        messages.into_plain(),
-        kit::messages::handler(cx, |root, press, _, cx| {
-            if root.app.page == crate::Page::Screen
-                && let Some(ticket) = press.ticket
-                && let Some(run) = root.app.encounters.run_mut()
-            {
-                let _ = run.undo_plan_join(ticket);
-                cx.notify();
-            }
-        }),
+        added.and_then(|added| added.of("plan")),
+        cx,
+        |root| {
+            let run = root.app.encounters.run_mut();
+            run.expect("the fight that shows its result")
+        },
+        |run| &mut run.added,
+        |root| root.app.encounters.run().is_some(),
     )
 }
 

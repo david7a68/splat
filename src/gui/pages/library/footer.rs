@@ -41,11 +41,6 @@ pub(super) fn render_named(
         scope,
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {
-            if press.id == LibraryPress::UndoFight {
-                super::reader::undo_fight(root, press.ticket);
-                cx.notify();
-                return;
-            }
             press_line(root, press);
             cx.notify();
         }),

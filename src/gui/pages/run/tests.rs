@@ -2763,8 +2763,7 @@ fn run_sync_conflict() {
         "the count is fully visible inside the reminder button"
     );
     assert!(
-        reminders.left() > conflict.right()
-            && reminders.right() < undo.left(),
+        reminders.left() > conflict.right() && reminders.right() < undo.left(),
         "the whole count {reminders:?} stands between the conflict {conflict:?} and Undo {undo:?}"
     );
     // The same panel at 960x640.
@@ -3342,12 +3341,7 @@ fn run_arrivals_add_tie_and_drag() {
     shell.type_text("7");
     assert_eq!(
         shell.read_run(|run| {
-            let picked = run
-                .arrival_offer
-                .picks
-                .iter()
-                .copied()
-                .collect::<Vec<_>>();
+            let picked = run.arrival_offer.picks.iter().copied().collect::<Vec<_>>();
             (picked, run.group_totals.get(&second).cloned())
         }),
         (vec![second], Some("7".to_owned())),
@@ -3707,7 +3701,9 @@ fn run_effects_on_rows() {
         "Escape clears Other effect's words"
     );
     // Escape in the initiative field cancels its draft. Elsewhere the draft stays.
-    let open_total = |shell: &mut Shell| shell.read_run(|run| run.page.live_initiative.filter(|open| *open == at));
+    let open_total = |shell: &mut Shell| {
+        shell.read_run(|run| run.page.live_initiative.filter(|open| *open == at))
+    };
     shell.screen_reader();
     shell.accessible("Button", "Change initiative for Ember Cultist");
     shell.click("Change initiative for Ember Cultist");

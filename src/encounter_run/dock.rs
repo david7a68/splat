@@ -1,9 +1,7 @@
-//! What the run's dock reads (the GPUI dock is `gui::pages::run::dock`): the last roll beside
-//! the dice field, and the words while several rows are targets.
-use super::{Command, FocusTarget, Run, rolling::Move};
+//! Amount: what the DM types, and what it does to the targets.
+use super::{Command, FocusTarget, Panel, Recharged, Run};
 
-/// Only the most recent standalone roll can be offered again. An actor's
-/// result is never the result of an expression typed by the DM.
+/// The last roll without a target.
 #[derive(Clone, Debug)]
 pub(super) enum StandaloneRoll {
     Dice(crate::rolls::Rolled),
@@ -13,7 +11,6 @@ pub(super) enum StandaloneRoll {
     },
 }
 
-/// A participant's draft and the reason the last attempt to add it failed.
 #[derive(Clone, Debug, Default)]
 pub struct EffectField {
     pub words: String,
@@ -27,31 +24,22 @@ impl EffectField {
     }
 }
 
-/// What the DM typed in Amount, read once (`Amount::read`). A leading sign is the verb.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Amount {
-    /// A number or a sum (`12`, `3+4`): the key or button pressed says the verb.
     Plain(i64),
-    /// `+5`: heal 5.
     Heal(i64),
-    /// `-7` or `−7`: deal 7 damage.
     Damage(i64),
-    /// `=20`: set current HP to 20.
     SetHp(i64),
 }
 
-/// What the DM pressed to use Amount.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
-    /// Enter: damage, or what the sign says.
     Enter,
     Damage,
-    /// Shift+Enter and the Heal button have one meaning.
     Heal,
     TempHp,
 }
 
-/// What the run does with an amount on each target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Damage,
@@ -60,13 +48,9 @@ pub enum Act {
     SetHp,
 }
 
-/// What Amount reads as, said when it reads as nothing.
 pub const AMOUNT_HELP: &str = "Try 7, 3+4, +5 to heal, or =20 to set HP.";
 
 impl Amount {
-    /// The one reader of Amount's words: a whole number, or whole numbers joined by `+`, after
-    /// an optional `+`, `-` (or a true minus) or `=`. Spaces may stand around the parts, never
-    /// inside a number. Anything else is refused with the reason, so no other number is used.
     pub fn read(text: &str) -> Result<Self, String> {
         let words = text.trim();
         if words.is_empty() {
@@ -81,7 +65,6 @@ impl Amount {
         {
             (Self::Damage, rest)
         } else if let Some(rest) = words.strip_prefix('=') {
-            // `=20` is one number, not a sum.
             if rest.contains('+') {
                 return Err(unread());
             }
@@ -90,23 +73,15 @@ impl Amount {
             (Self::Plain, words)
         };
         let mut total: i64 = 0;
-        for part in rest.split('+') {
-            let part = part.trim();
-            let digits = !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
-            total = match digits
-                .then(|| part.parse::<i64>().ok())
-                .flatten()
-                .and_then(|value| total.checked_add(value))
-            {
-                Some(total) => total,
-                None => return Err(unread()),
-            };
+        for part in rest.split('+').map(str::trim) {
+            let digits = part.chars().all(|c| c.is_ascii_digit());
+            let value = part.parse::<i64>().ok().filter(|_| digits);
+            let sum = value.and_then(|value| total.checked_add(value));
+            total = sum.ok_or_else(unread)?;
         }
         Ok(make(total))
     }
 
-    /// What a press does with this amount: a sign is the verb, and a press that says another
-    /// verb is refused, so a heal is never damage.
     pub fn act(self, press: Press) -> Result<(Act, i64), String> {
         match (self, press) {
             (Self::Plain(n), Press::Enter | Press::Damage) => Ok((Act::Damage, n)),
@@ -127,7 +102,6 @@ impl Amount {
         }
     }
 
-    /// The damage Enter deals with this amount, if Enter deals damage.
     pub fn damage(self) -> Option<i64> {
         match self.act(Press::Enter) {
             Ok((Act::Damage, n)) => Some(n),
@@ -137,131 +111,105 @@ impl Amount {
 }
 
 impl Act {
-    /// This act by this amount on one row.
     pub(super) fn command(self, run: &Run, index: usize, amount: i64) -> Command {
         match self {
             Self::Damage => Command::Damage(index, run.damage_share(index, amount)),
             Self::Heal => Command::Heal(index, amount),
             Self::TempHp => Command::TempHp(index, amount),
-            Self::SetHp => Command::Health(index, Some(amount), run.fight.rows()[index].max_hp),
+            Self::SetHp => Command::Health(index, Some(amount), run.rows()[index].max_hp),
         }
     }
 }
 
 impl Run {
-    /// Use Amount with this press, on the selected row and every other target, as one step;
-    /// then Amount clears and the keyboard goes back to it. Words that do not read, or a
-    /// press their sign refuses, stay in Amount with the reason under them. Empty Amount
-    /// does nothing.
     pub fn use_amount(&mut self, press: Press) {
         if self.dock.amount.trim().is_empty() {
             return;
         }
-        match Amount::read(&self.dock.amount).and_then(|amount| amount.act(press)) {
-            Err(reason) => {
-                self.dock.step(Move::Refuse(reason));
-                self.page.focus = Some(FocusTarget::Amount);
-            }
-            Ok(_) if self.targets().is_empty() => {
-                self.dock
-                    .step(Move::Refuse("Choose a target first.".into()));
-                self.page.focus = Some(FocusTarget::Amount);
-            }
-            Ok((act, amount)) => {
-                if act == Act::Damage
-                    && let Some(reason) = self.pending_save()
-                {
-                    self.dock.step(Move::Refuse(reason));
-                    self.page.focus = Some(FocusTarget::Amount);
-                    return;
-                }
-                let command = self.amount_command(amount, act);
-                if let Err(reason) = self.apply_amount(command) {
-                    self.dock.step(Move::Refuse(reason));
-                    self.page.focus = Some(FocusTarget::Amount);
-                    return;
-                }
-                self.dock.step(Move::Applied);
-                self.clear_targets();
-                self.follow_with_keyboard();
-            }
+        if let Err(reason) = self.spend_amount(press) {
+            self.dock.refused = Some((self.dock.amount.clone(), reason));
+            self.page.focus = Some(FocusTarget::Amount);
+            return;
         }
+        self.dock.refused = None;
+        self.dock.amount.clear();
+        self.clear_targets();
+        self.follow_with_keyboard();
     }
 
-    /// Why the words in Amount were refused, while Amount still holds them.
+    fn spend_amount(&mut self, press: Press) -> Result<(), String> {
+        let (act, amount) = Amount::read(&self.dock.amount)?.act(press)?;
+        if self.targets().is_empty() {
+            return Err("Choose a target first.".into());
+        }
+        if let Some(reason) = self.pending_save().filter(|_| act == Act::Damage) {
+            return Err(reason);
+        }
+        self.apply_amount(self.amount_command(amount, act))
+    }
+
     pub fn amount_refusal(&self) -> Option<&str> {
-        self.dock
-            .amount_refused
-            .as_ref()
-            .filter(|(words, _)| *words == self.dock.amount)
-            .map(|(_, reason)| reason.as_str())
+        let (words, reason) = self.dock.refused.as_ref()?;
+        (*words == self.dock.amount).then_some(reason)
     }
 
-    /// Only the reference card and its compact version already show the armed
-    /// action. The other panels need the full instruction beside Amount.
-    pub fn target_hint(&self, panel: super::Panel) -> Option<String> {
-        let set = self.dock.amount.trim_start().starts_with('=');
+    pub fn target_hint(&self, panel: Panel) -> Option<String> {
+        let words = self.dock.amount.trim_start();
+        let set = words.starts_with('=');
         if self.page.also.is_empty() {
             let row = self.page.selected;
-            if (self.armed().is_none() || panel != super::Panel::Reference)
-                && self.takes_half(row)
-                && let Some(amount) = Amount::read(&self.dock.amount)
-                    .ok()
-                    .and_then(Amount::damage)
+            let damage = Amount::read(words).ok().and_then(Amount::damage);
+            if let Some(amount) = damage.filter(|_| self.takes_half(row))
+                && (self.armed().is_none() || panel != Panel::Reference)
             {
-                let name = self.fight.rows()[row].shown_name();
-                return Some(format!(
-                    "Enter deals {} damage to {name}.",
-                    self.damage_share(row, amount)
-                ));
+                let (name, share) = (
+                    self.rows()[row].shown_name(),
+                    self.damage_share(row, amount),
+                );
+                return Some(format!("Enter deals {share} damage to {name}."));
             }
             return set.then(|| "Enter sets current HP.".to_owned());
         }
         let count = self.page.also.len() + 1;
+        let share = if self.page.lookup_open {
+            "Click a mark for half or full damage."
+        } else {
+            "H halves one share."
+        };
         Some(if set {
             format!("Enter sets current HP on {count} targets.")
-        } else if self.dock.amount.trim_start().starts_with('+') {
+        } else if words.starts_with('+') {
             format!("Enter heals {count} targets.")
+        } else if panel == Panel::Reference && self.save_caster().is_some() {
+            share.to_owned()
         } else {
-            let share = if self.page.lookup_open {
-                "Click a mark for half or full damage."
-            } else {
-                "H halves one share."
-            };
-            if panel == super::Panel::Reference && self.save_caster().is_some() {
-                share.to_owned()
-            } else {
-                format!("{count} targets. Enter deals damage. {share}")
-            }
+            format!("{count} targets. Enter deals damage. {share}")
         })
     }
 
-    /// The dice field's last roll: its total and its Log line.
-    /// The last roll beside the dice, as its total, its hover and its accessible name: a
-    /// recharge's while its act is the newest (X4), named by its participant and effect; else
-    /// the dice field's.
+    /// A roll that no participant owns: its total, its line and its short words.
     pub fn dock_roll(&self) -> Option<(i64, String, String)> {
-        match (self.recharge_result(), &self.standalone) {
-            (Some(recharged), _) => Some((
-                recharged.die,
-                recharged.words.clone(),
-                recharged.name.clone(),
-            )),
-            (None, Some(StandaloneRoll::Dice(rolled))) => Some((
-                rolled.total,
-                rolled.line(),
-                format!("Rolled {}", rolled.total),
-            )),
-            _ => None,
+        if let Some(Recharged {
+            die, name, words, ..
+        }) = self.recharge_result()
+        {
+            return Some((*die, words.clone(), name.clone()));
         }
+        let Some(StandaloneRoll::Dice(rolled)) = &self.standalone else {
+            return None;
+        };
+        Some((
+            rolled.total,
+            rolled.line(),
+            format!("Rolled {}", rolled.total),
+        ))
     }
 
     pub fn card_roll(&self) -> Option<&crate::rolls::Rolled> {
         let StandaloneRoll::Card { key, roll } = self.standalone.as_ref()? else {
             return None;
         };
-        let actor = self.fight.rows().get(self.panel_row())?;
-        (&actor.key == key).then_some(roll)
+        (self.rows().get(self.panel_row())?.key == *key).then_some(roll)
     }
 }
 
@@ -328,13 +276,13 @@ mod tests {
         let start = hp(&run, 0).unwrap();
         run.fixture_row(0).temporary_hp = 0;
         run.page.select_row(0);
-        run.dock.step(Move::Amount("-5".into()));
+        run.dock.amount = "-5".into();
         run.use_amount(Press::Enter);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(run.dock.amount, "");
         // =8 sets HP on each target, as one step of Undo; the other row stays.
         run.page.add_target(1);
-        run.dock.step(Move::Amount("=8".into()));
+        run.dock.amount = "=8".into();
         run.use_amount(Press::Enter);
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(8), Some(8)));
         assert_eq!(hp(&run, 2), Some(start));
@@ -343,7 +291,7 @@ mod tests {
         assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(start - 5), Some(start)));
         // A refused press changes nothing and keeps the words; the reason lasts while they do.
         let steps = run.step_count();
-        run.dock.step(Move::Amount("+3".into()));
+        run.dock.amount = "+3".into();
         run.use_amount(Press::Damage);
         assert_eq!(run.step_count(), steps);
         assert_eq!(run.dock.amount, "+3");
@@ -351,7 +299,7 @@ mod tests {
             run.amount_refusal()
                 .is_some_and(|reason| reason.starts_with("+3 heals"))
         );
-        run.dock.step(Move::Amount("+".into()));
+        run.dock.amount = "+".into();
         assert_eq!(run.amount_refusal(), None);
 
         // Select after typing, then include a target whose maximum refuses the edit.
@@ -407,7 +355,7 @@ mod tests {
             run.select(0);
             run.edit_amount("9".into());
             run.toggle_target(1);
-            let key = run.fight.rows()[1].key.clone();
+            let key = run.rows()[1].key.clone();
             run.toggle_half(&key);
             run.toggle_target(0);
             let lone = match run.amount_command(9, Act::Damage) {

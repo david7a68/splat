@@ -1,26 +1,20 @@
-//! The run list and Pause share each file's last read. An editor or sync
-//! tool can replace any file, so check metadata at the action. Never use
-//! this cache to authorize a write, Delete, or Undo.
-use super::{RunFile, RunFolder, RunFolderFault, UnreadRunFile};
+//! The saved runs of a campaign, read again only where their files changed.
+use super::{RunFile, RunFolder, RunFolderFault, UnreadCause, UnreadRunFile};
+use crate::file_batch::BytesPrint;
+use splat_campaign::encounter_run::party_hp;
 use splat_session_records::{saved_runs::Observation, stamp::Stamp};
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::SystemTime,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 use uuid::Uuid;
 
-/// One owner for the loaded campaign. The live fight borrows the same index
-/// for close order and recovery copies. Nothing holds the lock during a write.
 #[derive(Default, Clone)]
-pub(crate) struct RunIndex(Arc<std::sync::Mutex<Files>>);
+pub(crate) struct RunIndex(Arc<Mutex<Files>>);
 
 impl RunIndex {
-    pub(crate) fn files(&self) -> std::sync::MutexGuard<'_, Files> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    pub(crate) fn files(&self) -> MutexGuard<'_, Files> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -28,67 +22,18 @@ impl RunIndex {
 pub(crate) struct Files {
     changed: bool,
     owner: Option<(Uuid, PathBuf)>,
-    folder_checked: bool,
     listing: RunFolder,
-    paths: HashSet<PathBuf>,
-    rows: HashMap<PathBuf, Row>,
-    identities: HashMap<Uuid, Claims>,
-    // Several edits in a scan can change the same warning. Publish only
-    // the final state of each affected identity.
-    warnings: HashSet<Uuid>,
-    labels: HashSet<PathBuf>,
-    #[cfg(test)]
-    reads: usize,
-}
-
-#[derive(Default)]
-struct Claims {
     paths: BTreeSet<PathBuf>,
-    copies: usize,
-    duplicate: Option<String>,
-    changed_on_disk: bool,
-}
-
-impl Claims {
-    // A third claimant can change without changing which two paths the
-    // warning names. A second recovery copy leaves the same warning too.
-    fn update_warning(&mut self) -> bool {
-        let mut paths = self.paths.iter();
-        let duplicate = paths
-            .next()
-            .zip(paths.next())
-            .map(|(a, b)| format!("Duplicate identity: {}, {} · ", a.display(), b.display()));
-        let changed = self.duplicate != duplicate || self.changed_on_disk != (self.copies != 0);
-        self.duplicate = duplicate;
-        self.changed_on_disk = self.copies != 0;
-        changed
-    }
+    rows: BTreeMap<PathBuf, Row>,
 }
 
 struct Row {
     id: Uuid,
+    source: Uuid,
     copy: u64,
     original: Option<Uuid>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static WORK: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
-}
-
-/// Folder scans, file stats, body attempts and ordered row insertions on this thread.
-#[cfg(any(test, feature = "test-support"))]
-pub fn folder_work() -> [usize; 4] {
-    WORK.get()
-}
-
-fn count(_at: usize) {
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        let mut work = WORK.get();
-        work[_at] += 1;
-        WORK.set(work);
-    }
+    /// Its label in the list starts with a warning.
+    marked: bool,
 }
 
 impl Files {
@@ -98,199 +43,101 @@ impl Files {
         campaign: Uuid,
         now: SystemTime,
     ) -> Result<(), RunFolderFault> {
-        self.scan(directory, campaign, now, None).map(|_| ())
-    }
-
-    fn scan(
-        &mut self,
-        directory: &Path,
-        campaign: Uuid,
-        now: SystemTime,
-        copy_for: Option<Uuid>,
-    ) -> Result<u64, RunFolderFault> {
-        self.folder_checked = false;
-        count(0);
         let entries = RunFolderFault::read(directory)?;
-        if !self.owns(directory, campaign) {
+        let owner = Some((campaign, directory.to_owned()));
+        if self.owner != owner {
             *self = Self {
-                owner: Some((campaign, directory.to_owned())),
+                owner,
                 changed: true,
-                ..Default::default()
+                ..Self::default()
             };
         }
-        let mut present = HashSet::with_capacity(self.paths.len());
-        let mut copy = 0;
+        let mut present = BTreeSet::new();
         for file in entries {
-            let path = match file {
-                Ok(file) => file.path(),
-                Err(error) => {
-                    self.paths.extend(present);
-                    return Err(RunFolderFault::unreadable(directory, &error));
-                }
-            };
-            if !path.extension().is_some_and(|ext| ext == "json") {
-                continue;
+            let file = file.map_err(|error| RunFolderFault::unreadable(directory, &error))?;
+            let path = file.path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                self.update(&path, campaign, now);
+                self.paths.insert(path.clone());
+                present.insert(path);
             }
-            self.update(&path, campaign, now);
-            if let Some(row) = self.rows.get(&path)
-                && row.copy > copy
-                && copy_for.is_some_and(|source| {
-                    self.listing
-                        .runs
-                        .at(&path)
-                        .is_some_and(|run| run.source == source)
-                })
-            {
-                copy = row.copy;
-            }
-            self.paths.remove(&path);
-            present.insert(path);
         }
-        // Anything left was not seen. A failed scan above keeps both sets.
         for path in std::mem::replace(&mut self.paths, present) {
-            self.remove(&path);
+            if !self.paths.contains(&path) {
+                self.remove(&path);
+            }
         }
-        Ok(copy)
+        Ok(())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.owner.is_none()
     }
 
-    fn owns(&self, directory: &Path, campaign: Uuid) -> bool {
-        self.owner
-            .as_ref()
-            .is_some_and(|(id, path)| *id == campaign && path == directory)
-    }
-
     fn remove(&mut self, path: &Path) {
-        self.changed |= self.listing.unread.remove(path).is_some();
         self.listing.runs.forget(path);
-        if let Some(row) = self.rows.remove(path) {
-            self.changed = true;
-            self.warnings.insert(row.id);
-            if let Some(claims) = self.identities.get_mut(&row.id) {
-                claims.paths.remove(path);
-            }
-            if let Some(original) = row.original
-                && let Some(claims) = self.identities.get_mut(&original)
-            {
-                claims.copies -= 1;
-                self.warnings.insert(original);
-            }
-        }
-    }
-
-    fn unread(&mut self, campaign: Uuid, stamp: Option<Stamp>, file: UnreadRunFile) {
-        let path = file.path.to_path_buf();
-        self.listing.runs.observe(
-            path.clone(),
-            Observation {
-                campaign,
-                stamp,
-                id: None,
-                party: Default::default(),
-                print: None,
-            },
-        );
-        self.listing.unread.insert(path, file);
-        self.changed = true;
+        self.changed |= self.listing.unread.remove(path).is_some();
+        self.changed |= self.rows.remove(path).is_some();
     }
 
     fn update(&mut self, path: &Path, campaign: Uuid, now: SystemTime) {
-        count(1);
         let meta = std::fs::symlink_metadata(path);
-        if meta.as_ref().is_ok_and(|meta| !meta.is_file()) {
-            if self
-                .listing
-                .unread
-                .get(path)
-                .is_some_and(|file| file.cause == super::UnreadCause::NotAFile)
-            {
-                return;
-            }
-            self.remove(path);
-            let file = UnreadRunFile::new(
-                path,
-                super::UnreadCause::NotAFile,
-                "This is not a regular file.",
-            );
-            self.unread(campaign, None, file);
-            return;
-        }
-        if meta
-            .as_ref()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
-            self.remove(path);
-            return;
+        let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        if meta.as_ref().is_err_and(gone) {
+            return self.remove(path);
         }
         let meta = meta.ok();
-        let stamp = meta.as_ref().map(Stamp::of);
-        let kept = self
-            .listing
-            .runs
-            .observed_file(path)
-            .and_then(|file| file.stamp);
-        if stamp.is_some() && kept == stamp {
+        let not_a_file = meta.as_ref().is_some_and(|meta| !meta.is_file());
+        let stamp = meta.as_ref().map(Stamp::of).filter(|_| !not_a_file);
+        let runs = &self.listing.runs;
+        let kept = runs.observed_file(path).and_then(|file| file.stamp);
+        let unread = self.listing.unread.get(path).map(|file| file.cause);
+        if (stamp.is_some() && kept == stamp)
+            || (not_a_file && unread == Some(UnreadCause::NotAFile))
+        {
             return;
         }
         self.remove(path);
         self.changed = true;
-        count(2);
-        #[cfg(test)]
-        {
-            self.reads += 1;
-        }
-        let stamp = stamp.filter(|stamp| stamp.settled(now));
-        match RunFile::read(path, campaign) {
+        let mut seen = Observation {
+            campaign,
+            stamp: stamp.filter(|stamp| stamp.settled(now)),
+            id: None,
+            party: Default::default(),
+            print: None,
+        };
+        let file = if not_a_file {
+            let detail = "This is not a regular file.";
+            RunFile::Unread(UnreadRunFile::new(path, UnreadCause::NotAFile, detail))
+        } else {
+            RunFile::read(path, campaign)
+        };
+        match file {
             RunFile::Read(run) => {
-                let path = path.to_owned();
                 let saved_at = meta.as_ref().and_then(crate::hermetic::modified_time);
-                let info = run.info(path.clone(), saved_at, true);
-                self.listing.runs.observe(
-                    path.clone(),
-                    Observation {
-                        campaign,
-                        stamp,
-                        id: Some(run.id),
-                        party: splat_campaign::encounter_run::party_hp(run.state()),
-                        print: run
-                            .fight
-                            .storage()
-                            .and_then(|store| store.baseline())
-                            .map(|bytes| crate::file_batch::BytesPrint::of(bytes)),
-                    },
-                );
-                self.labels.insert(path.clone());
-                self.identities
-                    .entry(run.id)
-                    .or_default()
-                    .paths
-                    .insert(path.clone());
-                self.warnings.insert(run.id);
-                if let Some(original) = run.recovery.copied_from {
-                    self.identities.entry(original).or_default().copies += 1;
-                    self.warnings.insert(original);
-                }
+                seen.id = Some(run.id);
+                seen.party = party_hp(run.state());
+                let bytes = run.storage.as_ref().and_then(|file| file.bytes());
+                seen.print = bytes.map(|bytes| BytesPrint::of(bytes));
                 let row = Row {
                     id: run.id,
+                    source: run.source,
                     copy: run.recovery.copy_number,
                     original: run.recovery.copied_from,
+                    marked: false,
                 };
-                self.rows.insert(path, row);
-                count(3);
+                self.rows.insert(path.to_owned(), row);
+                let info = run.info(path.to_owned(), saved_at, true);
                 self.listing.runs.insert(info, run.recovery.closed_order);
             }
             RunFile::Unread(file) => {
-                let stamp = if file.cause == super::UnreadCause::Open {
-                    None
-                } else {
-                    stamp
-                };
-                self.unread(campaign, stamp, file);
+                if file.cause == UnreadCause::Open {
+                    seen.stamp = None;
+                }
+                self.listing.unread.insert(path.to_owned(), file);
             }
         }
+        self.listing.runs.observe(path.to_owned(), seen);
     }
 
     pub(super) fn latest(
@@ -299,7 +146,6 @@ impl Files {
         campaign: Uuid,
     ) -> Result<u64, RunFolderFault> {
         self.refresh(directory, campaign, SystemTime::now())?;
-        self.folder_checked = true;
         Ok(self.listing.runs.latest())
     }
 
@@ -309,9 +155,9 @@ impl Files {
         campaign: Uuid,
         encounter: Uuid,
     ) -> Result<u64, RunFolderFault> {
-        let copy = self.scan(directory, campaign, SystemTime::now(), Some(encounter))?;
-        self.folder_checked = true;
-        Ok(copy.saturating_add(1))
+        self.refresh(directory, campaign, SystemTime::now())?;
+        let rows = self.rows.values().filter(|row| row.source == encounter);
+        Ok(rows.map(|row| row.copy).max().unwrap_or(0) + 1)
     }
 
     pub(crate) fn list(
@@ -320,25 +166,6 @@ impl Files {
         campaign: Uuid,
     ) -> Result<RunFolder, RunFolderFault> {
         self.refresh(directory, campaign, SystemTime::now())?;
-        Ok(self.folder())
-    }
-
-    /// Pause or Copy just checked the folder for the latest order or copy number.
-    /// Only its own save stands between that scan and this publication.
-    pub(crate) fn after_write(
-        &mut self,
-        directory: &Path,
-        campaign: Uuid,
-        path: &Path,
-    ) -> Result<RunFolder, RunFolderFault> {
-        if !std::mem::take(&mut self.folder_checked)
-            || !self.owns(directory, campaign)
-            || path.parent() != Some(directory)
-        {
-            return self.list(directory, campaign);
-        }
-        self.paths.insert(path.to_owned());
-        self.update(path, campaign, SystemTime::now());
         Ok(self.folder())
     }
 
@@ -352,41 +179,43 @@ impl Files {
         Ok((recover || self.changed).then(|| self.folder()))
     }
 
+    /// The list, with a warning on each run that shares its identity or that a copy replaced.
     fn folder(&mut self) -> RunFolder {
-        self.changed = false;
-        for id in std::mem::take(&mut self.warnings) {
-            let Some(claims) = self.identities.get_mut(&id) else {
-                continue;
+        if !std::mem::take(&mut self.changed) {
+            return self.listing.clone();
+        }
+        let mut twins: BTreeMap<Uuid, Vec<&Path>> = BTreeMap::new();
+        let mut copied = BTreeSet::new();
+        for (path, row) in &self.rows {
+            twins.entry(row.id).or_default().push(path);
+            copied.extend(row.original);
+        }
+        let mut marks = Vec::new();
+        for (path, row) in &self.rows {
+            let duplicate = match twins[&row.id].as_slice() {
+                [a, b, ..] => {
+                    format!("Duplicate identity: {}, {} · ", a.display(), b.display())
+                }
+                _ => String::new(),
             };
-            if claims.paths.is_empty() && claims.copies == 0 {
-                self.identities.remove(&id);
-            } else if claims.update_warning() {
-                self.labels.extend(claims.paths.iter().cloned());
+            let copied = copied.contains(&row.id);
+            if row.marked || copied || !duplicate.is_empty() {
+                marks.push((path.clone(), duplicate, copied));
             }
         }
-        for path in std::mem::take(&mut self.labels) {
-            let Some(row) = self.rows.get(&path) else {
+        for (path, duplicate, copied) in marks {
+            let Some(row) = self.rows.get_mut(&path) else {
                 continue;
             };
-            let claims = &self.identities[&row.id];
+            row.marked = copied || !duplicate.is_empty();
+            let copy = format!("Copy {} · ", row.copy);
             self.listing.runs.relabel(&path, |label| {
-                if claims.changed_on_disk {
-                    let offset = if row.copy == 0 {
-                        0
-                    } else {
-                        format!("Copy {} · ", row.copy).len()
-                    };
-                    label.insert_str(
-                        offset,
-                        &format!(
-                            "{} · ",
-                            crate::design::save_row::SaveWord::ChangedOnDisk.words()
-                        ),
-                    );
+                if copied {
+                    let changed = crate::design::save_row::SaveWord::ChangedOnDisk.words();
+                    let at = if row.copy == 0 { 0 } else { copy.len() };
+                    label.insert_str(at, &format!("{changed} · "));
                 }
-                if let Some(duplicate) = &claims.duplicate {
-                    label.insert_str(0, duplicate);
-                }
+                label.insert_str(0, &duplicate);
             });
         }
         self.listing.clone()

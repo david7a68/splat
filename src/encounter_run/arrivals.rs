@@ -1,6 +1,8 @@
-//! What Add to fight offers: the campaign's groups, and what the fight becomes with each.
+//! The groups that can join the fight, and what each does to its difficulty.
 use super::ad_hoc::ArrivalFocus;
-use super::{Command, FocusTarget, GroupingWords, PlannedGroups, Run, RunGroup, grouped_number};
+use super::{
+    Command, FocusTarget, Grouping, GroupingWords, PlannedGroups, Run, RunGroup, grouped_number,
+};
 use crate::design::{self, memo::Revision, reader::human_label};
 use crate::difficulty::{Unknown, creature_xp};
 use splat::content::overrides::Base;
@@ -12,21 +14,16 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub struct ArrivalOffer {
-    /// The groups' read, the encounter and the plan that the rows were made from.
-    made: Option<(Revision, Uuid, Revision)>,
-    /// The groups that the DM found by search, newest first.
+    made: Option<(Option<Uuid>, Uuid, Revision)>,
     pub picks: Vec<Uuid>,
-    /// Every offered group, for Find a group.
     pub choices: Arc<ChoiceList<Uuid>>,
     by_id: HashMap<Uuid, Arc<RunGroup>>,
     sections: Vec<(&'static str, Vec<Arc<RunGroup>>)>,
     pub serial: u64,
-    /// A plan row's group, asked for before the groups had loaded.
     pub requested: Option<Uuid>,
 }
 
 impl ArrivalOffer {
-    /// A group's name, with its folder when another group has the same name.
     pub fn label(&self, group: &RunGroup) -> String {
         let shared = self
             .choices
@@ -39,7 +36,6 @@ impl ArrivalOffer {
         }
     }
 
-    /// The groups that show as rows, each once, under their headings.
     pub fn sections(&self) -> &[(&'static str, Vec<Arc<RunGroup>>)] {
         &self.sections
     }
@@ -75,7 +71,6 @@ impl ArrivalOffer {
     }
 }
 
-/// What happens when an initiative field is empty.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BlankInitiative {
     Roll,
@@ -100,7 +95,6 @@ impl BlankInitiative {
         }
     }
 
-    /// The typed total, `None` to roll, or why there is neither.
     pub(super) fn total(self, text: &str) -> Result<Option<i64>, &'static str> {
         if text.trim().is_empty() {
             return match self {
@@ -118,13 +112,8 @@ impl BlankInitiative {
 }
 
 impl Run {
-    /// Make the offer again when the groups, the encounter or the plan changed.
     pub fn refresh_arrivals(&mut self) {
-        let inputs = (
-            self.groups_read.revision(),
-            self.source,
-            self.planned.revision(),
-        );
+        let inputs = (self.reads_from, self.source, self.planned.revision());
         let offer = &mut self.arrival_offer;
         if offer.made != Some(inputs) {
             offer.made = Some(inputs);
@@ -149,7 +138,6 @@ impl Run {
         }
     }
 
-    /// Show this group's row, with the keyboard in its total.
     pub fn pick_group(&mut self, id: Uuid) -> bool {
         let offer = &mut self.arrival_offer;
         if !offer.by_id.contains_key(&id) {
@@ -163,7 +151,10 @@ impl Run {
     }
 
     pub(super) fn blank_initiative(&self, side: &str, bonus: Option<i64>) -> BlankInitiative {
-        if self.fight.joins_side(side) {
+        let mut rows = self.rows().iter();
+        let joins = self.initiative.grouping == Grouping::BySide
+            && rows.any(|p| p.npc && p.side == side && p.initiative.is_some());
+        if joins {
             BlankInitiative::Side
         } else if bonus.is_some() {
             BlankInitiative::Roll
@@ -187,12 +178,10 @@ impl Run {
         total.map_err(str::to_owned)
     }
 
-    /// Why this group cannot join now.
     pub fn group_waits(&self, group: &RunGroup) -> Option<String> {
         self.group_total(group).err()
     }
 
-    /// Add, a drop on the list, and Enter in the total.
     pub fn add_group_from_panel(&mut self, id: Uuid) {
         let mut groups = self.groups.iter().flat_map(|groups| groups.iter());
         let Some(group) = groups.find(|group| group.id == id).cloned() else {
@@ -208,9 +197,10 @@ impl Run {
         }
     }
 
-    /// When the group last joined, and its members.
     pub fn group_summary(&self, group: &RunGroup) -> String {
-        let mut words = match self.fight.group_joined(group) {
+        let origins = self.rows().iter().filter_map(|p| p.added_from.as_ref());
+        let own = origins.filter(|from| from.group_id == group.id);
+        let mut words = match own.map(|from| from.round).max() {
             Some(0) => "Added in setup · ".to_owned(),
             Some(round) => format!("Added in round {round} · "),
             None => String::new(),
@@ -226,7 +216,6 @@ impl Run {
         words
     }
 
-    /// What the fight becomes when the group joins, and the whole of it for the hover.
     pub fn fight_after(&self, group: &RunGroup) -> (String, String) {
         let rating = self.weigh_with(group);
         let facts = group.facts(true);
@@ -250,7 +239,7 @@ impl Run {
                 grouped_number(*adds)
             ));
         }
-        let rule = self.fight.initiative().grouping.arrival_rule();
+        let rule = self.initiative.grouping.arrival_rule();
         for words in [group.notes.trim(), rule] {
             if !words.is_empty() {
                 hover.push_str(&format!(" {words}"));
@@ -262,13 +251,12 @@ impl Run {
         (line, hover)
     }
 
-    /// Weigh the present characters against the present creatures and the group's.
     fn weigh_with(&self, group: &RunGroup) -> Option<(crate::difficulty::Difficulty, u64)> {
         let scale = self.scale.as_ref()?;
-        let sides = &self.fight.state().sides;
+        let sides = &self.state.sides;
         let (mut party, mut foes) = (Vec::new(), Vec::new());
         let mut characters = false;
-        for p in self.fight.rows() {
+        for p in self.rows() {
             let role = sides.role(&p.side);
             if role == Role::Party
                 && let Some(level) = scale.level(&p.definition)
@@ -281,7 +269,6 @@ impl Run {
                 foes.push((creature_xp(&p.definition), p.name.clone()));
             }
         }
-        // The campaign's party stands in only for a fight that has no character at all.
         if characters && party.is_empty() {
             return None;
         }

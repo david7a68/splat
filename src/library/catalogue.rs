@@ -313,8 +313,6 @@ impl DuplicateEntry {
 pub enum LibraryPress {
     /// The Undo of a result in the Library's own store (`LibraryKept`): the ticket gives its kind.
     Undo,
-    /// This reader's Add to fight. The run checks the ticket for its latest step.
-    UndoFight,
     /// The link offer's `Update <n> links`: a kept offer line (`KeptOutcome::Offer`), so its
     /// press comes back with the offer's ticket.
     UpdateLinks,

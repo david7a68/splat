@@ -3,7 +3,6 @@
 //! title, the body's notices, the body) or Edit Markdown (the editor), or a changed file's
 //! choices and comparison; the pane's footer under it all.
 use super::{footer, forms};
-use crate::design::results::Kept as _;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::reader::entry::{EntryText, EntryView, LibraryWidth, Source};
 use crate::gui::theme::{Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS, colors};
@@ -68,17 +67,29 @@ pub(super) fn pane(
             &subtitle,
         )
     };
-    let Some((view, mut lines)) = view else {
+    let Some((view, lines)) = view else {
         return div()
             .size_full()
             .max_w(measure())
             .child(empty_reader(root, footer, cx))
             .into_any_element();
     };
-    if let Some(addition) = &root.pages.library.fight_addition {
-        lines.extend(addition.line(root));
-    }
-    let footer = footer::render(footer, &footer::reader_scope(), lines, cx);
+    let mut footer = footer::render(footer, &footer::reader_scope(), lines, cx);
+    let added = root.app.encounters.run().map(|run| &run.added);
+    footer.extend(kit::acts::guarded(
+        "library-fight-add",
+        &footer::reader_scope(),
+        added.and_then(|added| added.of(format!("{:?}", root.app.library.toolbar_owner()?))),
+        cx,
+        |root| {
+            root.app
+                .encounters
+                .run_mut()
+                .expect("the fight that shows its result")
+        },
+        |run| &mut run.added,
+        |root| root.app.encounters.run().is_some(),
+    ));
     entry(root, view, width, footer, index, window, cx)
 }
 
@@ -290,66 +301,10 @@ impl FightCommand {
             FightIntent::Add(_, add) => {
                 if let Some(reason) = app.add_from_reader(&index, add) {
                     app.library.report_error(reason);
-                } else if let Some(step) = app
-                    .encounters
-                    .run()
-                    .and_then(|run| run.newest_step_result())
-                {
-                    root.pages.library.fight_addition = Some(FightAddition {
-                        owner: self.owner.clone(),
-                        step: step.value().owner(),
-                        name: view.name,
-                    });
+                } else if let Some(run) = app.encounters.run_mut() {
+                    run.say_added(&format!("{:?}", self.owner), &view.name);
                 }
             }
-        }
-    }
-}
-
-/// A reference to the run's own result. Both the result and its Undo need
-/// the newest step, even when another action lands between paint and press.
-pub(super) struct FightAddition {
-    owner: ToolbarOwner,
-    step: crate::encounter_run::StepOwner,
-    name: String,
-}
-
-impl FightAddition {
-    fn line(
-        &self,
-        root: &SplatRoot,
-    ) -> Option<crate::library::model::FooterLine<crate::library::LibraryPress>> {
-        use crate::design::outcome::{PaneFrame, Said, UndoStep, Verb};
-        let shown = root
-            .app
-            .encounters
-            .run()?
-            .newest_step_result()
-            .filter(|step| current(root, &self.owner) && step.value().owner() == self.step)?;
-        let frame = PaneFrame::new();
-        let line = shown.outcome(&frame, |_| {
-            Said::new(crate::sentence!("Added “{}” to the fight.", self.name))
-                .undo(
-                    UndoStep::of(Verb::Add, self.name.clone())
-                        .pressed_as(crate::library::LibraryPress::UndoFight),
-                )
-                .into()
-        });
-        Some(line.into_plain())
-    }
-}
-
-pub(super) fn undo_fight(root: &mut SplatRoot, ticket: Option<crate::design::results::Ticket>) {
-    if let Some(addition) = &root.pages.library.fight_addition
-        && current(root, &addition.owner)
-        && let Some(run) = root.app.encounters.run_mut()
-    {
-        if ticket.is_some()
-            && run
-                .newest_step_result()
-                .is_some_and(|step| step.value().owner() == addition.step)
-        {
-            run.undo();
         }
     }
 }

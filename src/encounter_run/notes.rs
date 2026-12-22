@@ -1,7 +1,7 @@
-//! What the run says to the DM below its lists, with what the DM can do about it.
+//! The run page's messages, each with what the DM can do about it.
 use super::{
-    Arrival, Command, FaultKind, Fight, MemberFault, Phase, Run, RunGroup, SavedHp,
-    view::STAT_BLOCK_UNREAD,
+    Arrival, Command, Fault, FaultKind, MemberFault, Phase, Run, RunGroup, SavedHp, arrival_name,
+    roll_block_first, roll_block_name, view::STAT_BLOCK_UNREAD,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
@@ -16,13 +16,11 @@ pub struct Note {
 pub enum Fix {
     SaveAsNew,
     Replace,
-    /// End every message that is not about the file on disk.
     Dismiss,
     Packages,
     EditGroup(uuid::Uuid),
     UseSavedHp,
     UseSheets,
-    /// Settle a tie: the arrival's first row, and the row it moves before.
     Move(usize, usize),
     Read(crate::lookup::EntryFile),
 }
@@ -47,7 +45,6 @@ impl Note {
 }
 
 impl Run {
-    /// The messages under the roster, Setup's rows or the results.
     pub fn notes(&self) -> Vec<Note> {
         let mut notes = Vec::new();
         let disk = self.has_disk_conflict();
@@ -71,19 +68,21 @@ impl Run {
             }
             notes.push(note.dismiss());
         }
-        let refused = [
-            self.unend_refused.as_ref().map(|(_, _, refusal)| refusal),
-            self.undo_refused(),
-        ];
-        for refusal in refused.into_iter().flatten() {
-            if problem.as_ref() != Some(&refusal.reason().to_string()) {
-                notes.push(Note::new(Tone::Warning, refusal.words().to_string()).dismiss());
+        for words in [self.unend_refused, self.undo_refused()]
+            .into_iter()
+            .flatten()
+        {
+            if !problem
+                .as_ref()
+                .is_some_and(|problem| words.ends_with(problem))
+            {
+                notes.push(Note::new(Tone::Warning, words).dismiss());
             }
         }
         if let Some(rolled) = self.recharge_result() {
             notes.push(Note::new(Tone::Success, &rolled.words));
         }
-        if self.fight.state().phase != Phase::Setup {
+        if self.state.phase != Phase::Setup {
             return notes;
         }
         if let Some(words) = self.carry_missing() {
@@ -94,10 +93,7 @@ impl Run {
                 Note::new(Tone::Info, "Party HP is full after the long rest.")
                     .choice("Use the saved HP", Fix::UseSavedHp),
             ),
-            SavedHp::Used => notes.push(Note::new(
-                Tone::Success,
-                "Party HP set to the saved values.",
-            )),
+            SavedHp::Used => notes.push(Note::new(Tone::Success, super::SAVED_HP_USED)),
             SavedHp::None => {
                 if let Some((from, _)) = self.back_to_sheets() {
                     notes.push(
@@ -110,26 +106,25 @@ impl Run {
         notes
     }
 
-    /// Who the newest arrival brought and its total, with the move that settles a tie.
     pub fn arrival_note(&self) -> Option<Note> {
         let arrival = self.arrival_now()?;
-        let state = self.fight.state();
+        let state = &self.state;
         let said = |words: &str| Note::new(Tone::Success, words);
         let line = state.log.last()?;
         if arrival == Arrival::Moved {
             return Some(said(line));
         }
-        let start = self.fight.history().last()?.before.participants.len();
+        let start = self.steps.last()?.state.participants.len();
         let group = self.group_arrival_notice(start);
         let line = group.as_ref().unwrap_or(line);
-        let Some((first, before)) = self.fight.arrival_tie(start) else {
+        let Some((first, before)) = self.arrival_tie(start) else {
             return Some(said(line));
         };
-        let name = Fight::roll_block_name(state, &self.fight.rows()[before]);
-        let arrived = Fight::arrival_parts(state, first, &name).whole();
+        let name = roll_block_name(state, &self.rows()[before]);
+        let arrived = arrival_name(state, first, &name);
         let mut words = line.clone();
         if group.is_some()
-            && let Some(total) = self.fight.rows()[first].initiative
+            && let Some(total) = self.rows()[first].initiative
         {
             words.push_str(&format!(" Tied with {name} at {total}, placed after."));
         }
@@ -145,8 +140,23 @@ impl Run {
         ))
     }
 
+    /// The first new row from `start` on with the total of an older row, and that older row.
+    fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
+        let rows = self.rows();
+        rows.iter()
+            .enumerate()
+            .skip(start)
+            .find_map(|(first, arrival)| {
+                let total = Some(arrival.initiative?);
+                let mut order = self.state.order.iter().copied().rev();
+                let tied =
+                    |i: &usize| *i < start && rows[*i].present && rows[*i].initiative == total;
+                Some((first, roll_block_first(&self.state, order.find(tied)?)))
+            })
+    }
+
     fn group_arrival_notice(&self, start: usize) -> Option<String> {
-        let added = self.fight.rows().get(start..)?;
+        let added = self.rows().get(start..)?;
         let origin = added.first()?.added_from.as_ref()?;
         let who = if origin.group.is_empty() {
             let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
@@ -160,7 +170,6 @@ impl Run {
         Some(format!("{who} joined at\u{a0}{}.", totals.join(", ")))
     }
 
-    /// Why a group cannot join, each reason with its repair.
     pub fn group_faults(&self, group: &RunGroup) -> Vec<Note> {
         let own = group
             .own_problems()
@@ -184,9 +193,8 @@ impl Run {
             .collect()
     }
 
-    /// The stat block's file is no longer the copy that this fight took.
     pub fn snapshot_note(&self, index: usize) -> Option<Note> {
-        let copy = &self.fight.rows()[index].definition;
+        let copy = &self.rows()[index].definition;
         let content = self.content.as_ref()?;
         let at = content.position_of(&Reference::Id(copy.id));
         let current = at.map(|at| &content.items[at].entry);
@@ -209,13 +217,16 @@ impl Run {
 
     pub fn fix(&mut self, fix: Fix) {
         match fix {
-            Fix::SaveAsNew => drop(self.save_as_new_run()),
-            Fix::Replace => drop(self.keep_this_run()),
+            Fix::SaveAsNew => {
+                let _ = self.save_as_new_run();
+            }
+            Fix::Replace => {
+                let _ = self.keep_this_run();
+            }
             Fix::Dismiss => {
-                self.fight.save_step(super::SaveMove::Dismiss);
-                self.error = None;
-                self.unend_refused = None;
-                self.fight.set_undo_refusal(None);
+                self.fault
+                    .take_if(|fault| matches!(fault, Fault::Failed(_)));
+                (self.error, self.unend_refused, self.undo_refused) = (None, None, None);
             }
             Fix::Packages => self.page.wants_packages = true,
             Fix::EditGroup(id) => {
@@ -234,41 +245,38 @@ impl Run {
                     self.run_command(back);
                 }
             }
-            // The message can be older than the newest step by one press.
-            Fix::Move(..)
-                if self
-                    .arrival_note()
-                    .is_none_or(|note| !note.choices.iter().any(|(_, now)| *now == fix)) => {}
             Fix::Move(first, before) => {
-                self.run_command(Command::MoveArrivalBefore(first, before));
+                let note = self.arrival_note();
+                if note.is_some_and(|note| note.choices.iter().any(|(_, now)| *now == fix)) {
+                    self.run_command(Command::MoveArrivalBefore(first, before));
+                }
             }
             Fix::Read(file) => self.page.wants_lookup = Some(file),
         }
     }
 
-    /// What Start round 1 waits for.
     pub fn setup_blocked(&self) -> Option<String> {
         let typed = || {
             self.setup_inputs.iter().find_map(|(&index, value)| {
-                let row = self.fight.rows().get(index)?;
-                (row.present && Self::invalid_total(value))
-                    .then(|| format!("Enter a whole initiative total for {}.", row.shown_name()))
+                let row = self.rows().get(index).filter(|row| row.present)?;
+                let words = format!("Enter a whole initiative total for {}.", row.shown_name());
+                Self::invalid_total(value).then_some(words)
             })
         };
-        self.roster_blocked()
-            .map(str::to_owned)
+        let faults = !self.roster_faults.is_empty();
+        faults
+            .then(|| "Fix the unread row first.".to_owned())
             .or_else(typed)
-            .or_else(|| self.fight.state().not_ready())
+            .or_else(|| self.state.not_ready())
     }
 
-    /// What stays saved after a close.
     pub fn close_note(&self, pending_forms: bool) -> &'static str {
-        match self.fight.state().phase {
+        match self.state.phase {
             Phase::Setup if self.untouched_setup(pending_forms) => {
                 "Nothing was done, so no run is kept."
             }
             Phase::Setup => "The fight stays saved, in setup.",
-            Phase::Running if self.fight.syncs().values().any(|sync| sync.enabled) => {
+            Phase::Running if self.syncs.values().any(|sync| sync.enabled) => {
                 "The fight stays saved. Sync stops."
             }
             Phase::Running => "The fight stays saved. Resume it from Encounters.",

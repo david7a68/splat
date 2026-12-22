@@ -1,9 +1,10 @@
-//! What the run's page asks and does: the words of a row, the targets, the keyboard's row and the
-//! typed fields.
-use super::{Command, Fight, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
+//! What the run page and its keys do and say.
+use super::{Command, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
 use crate::combat_sync::SyncState;
 use crate::design::{self, Status, colors, icons};
 use crate::encounter_settings::Grouping;
+use std::collections::{BTreeSet, HashMap};
+
 pub const READ_ALOUD: &str = "Read-aloud and notes";
 pub const CONDITIONS_HELP: &str = "Bless 10 rounds counts down by itself.";
 pub const CONDITIONS_HINT: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
@@ -21,7 +22,6 @@ pub fn condition_toggle<'a>(
     }
 }
 
-/// The effects and unofficial conditions that have no toggle, by their place.
 pub fn other_effects(
     p: &Participant,
     name_of: impl Fn(&str) -> Option<String>,
@@ -40,7 +40,6 @@ pub fn other_effects(
         .collect()
 }
 
-/// A typed Exhaustion level replaces the one that the row has.
 fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
     let exhausted = p
         .conditions
@@ -54,7 +53,6 @@ fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command
     }
 }
 
-/// What Splat would send and D&D Beyond does not have yet.
 pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
     if sync.awaiting_action() {
         return "D&D Beyond has not confirmed this request. Check the sheet before trying again."
@@ -62,46 +60,41 @@ pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
     }
     let max = sync.max_hp().unwrap_or(0);
     let mut changed: Vec<String> = Vec::new();
-    let mut add = |words: String| {
-        if !changed.contains(&words) {
-            changed.push(words);
-        }
-    };
     for (key, value) in sync.values() {
         let sheet = sync.confirmed().and_then(|sheet| sheet.get(key));
         if sheet == Some(value) {
             continue;
         }
-        if key == "hp" {
-            let field = |value: Option<&serde_json::Value>, name: &str| {
-                value.and_then(|value| value[name].as_i64())
-            };
-            let removed = field(Some(value), "removedHitPoints");
-            if removed != field(sheet, "removedHitPoints") {
-                add(format!(
-                    "{} HP",
-                    crate::combat_sync::fraction((max - removed.unwrap_or(0)).max(0), max)
-                ));
-            }
-            let temporary = field(Some(value), "temporaryHitPoints");
-            if temporary != field(sheet, "temporaryHitPoints") {
-                add(format!("{} temporary HP", temporary.unwrap_or(0)));
-            }
-            continue;
-        }
         let words = match key.as_str() {
-            "death" => "death saves".to_owned(),
-            "conditions" => "conditions".to_owned(),
-            "slots" => "spell slots".to_owned(),
-            "pact" => "pact slots".to_owned(),
-            "inspiration" => "Heroic Inspiration".to_owned(),
-            "hp_bonus" => "the maximum HP modifier".to_owned(),
-            "currency" => "currency".to_owned(),
-            key if key.starts_with("item/") => "an item".to_owned(),
-            key if key.starts_with("creature/") => "companion HP".to_owned(),
-            _ => "a limited-use resource".to_owned(),
+            "hp" => {
+                let field = |value: Option<&serde_json::Value>, name: &str| {
+                    value.and_then(|value| value[name].as_i64())
+                };
+                let removed = field(Some(value), "removedHitPoints");
+                if removed != field(sheet, "removedHitPoints") {
+                    let hp = (max - removed.unwrap_or(0)).max(0);
+                    changed.push(format!("{} HP", crate::combat_sync::fraction(hp, max)));
+                }
+                let temporary = field(Some(value), "temporaryHitPoints");
+                if temporary != field(sheet, "temporaryHitPoints") {
+                    changed.push(format!("{} temporary HP", temporary.unwrap_or(0)));
+                }
+                continue;
+            }
+            "death" => "death saves",
+            "conditions" => "conditions",
+            "slots" => "spell slots",
+            "pact" => "pact slots",
+            "inspiration" => "Heroic Inspiration",
+            "hp_bonus" => "the maximum HP modifier",
+            "currency" => "currency",
+            key if key.starts_with("item/") => "an item",
+            key if key.starts_with("creature/") => "companion HP",
+            _ => "a limited-use resource",
         };
-        add(words);
+        if !changed.iter().any(|known| known == words) {
+            changed.push(words.to_owned());
+        }
     }
     let tail = "D&D Beyond yet. Splat tries again by itself.";
     match changed.as_slice() {
@@ -116,56 +109,24 @@ pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
 
 pub fn sync_status(state: SyncState) -> Status<'static> {
     let s = colors().sync;
-    match state {
-        SyncState::Off => Status {
-            icon: icons::SYNC_OFF,
-            word: "Sync off",
-            color: s.off,
-        },
-        SyncState::FirstRead => Status {
-            icon: icons::BUSY,
-            word: "Reading sheet…",
-            color: s.first_read,
-        },
-        SyncState::Matching => Status {
-            icon: icons::OK,
-            word: "Matched at last read",
-            color: s.matching,
-        },
-        SyncState::Pending => Status {
-            icon: icons::REFRESH,
-            word: "Sync pending",
-            color: s.pending,
-        },
-        SyncState::Conflict => Status {
-            icon: icons::WARN,
-            word: "Conflict",
-            color: s.conflict,
-        },
-        SyncState::ReadOnly => Status {
-            icon: icons::READ_ONLY,
-            word: "Sync read-only",
-            color: s.read_only,
-        },
-        SyncState::NotSent => Status {
-            icon: icons::WARN,
-            word: crate::combat_sync::UNSENT_SHEET_CHANGES,
-            color: colors().result.warning,
-        },
-        SyncState::Stopped => Status {
-            icon: icons::SYNC_OFF,
-            word: "Sync stopped",
-            color: colors().sync.pending,
-        },
-        SyncState::Error => Status {
-            icon: icons::ERROR,
-            word: "Sync error",
-            color: s.error,
-        },
-    }
+    let (icon, word, color) = match state {
+        SyncState::Off => (icons::SYNC_OFF, "Sync off", s.off),
+        SyncState::FirstRead => (icons::BUSY, "Reading sheet…", s.first_read),
+        SyncState::Matching => (icons::OK, "Matched at last read", s.matching),
+        SyncState::Pending => (icons::REFRESH, "Sync pending", s.pending),
+        SyncState::Conflict => (icons::WARN, "Conflict", s.conflict),
+        SyncState::ReadOnly => (icons::READ_ONLY, "Sync read-only", s.read_only),
+        SyncState::NotSent => (
+            icons::WARN,
+            crate::combat_sync::UNSENT_SHEET_CHANGES,
+            colors().result.warning,
+        ),
+        SyncState::Stopped => (icons::SYNC_OFF, "Sync stopped", s.pending),
+        SyncState::Error => (icons::ERROR, "Sync error", s.error),
+    };
+    Status { icon, word, color }
 }
 
-/// The key held on a click of a live row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowClick {
     Plain,
@@ -174,13 +135,10 @@ pub enum RowClick {
 }
 
 impl Run {
-    /// Raise or lower the Exhaustion of a row that has one.
     pub fn step_exhaustion(&mut self, index: usize, up: bool) {
-        let conditions = &self.fight.rows()[index].conditions;
-        let at = conditions
-            .iter()
-            .position(|c| c.name().starts_with("Exhaustion"));
-        let Some(at) = at else {
+        let conditions = &self.rows()[index].conditions;
+        let exhaustion = |c: &super::Condition| c.name().starts_with("Exhaustion");
+        let Some(at) = conditions.iter().position(exhaustion) else {
             return;
         };
         let level = exhaustion_level(conditions[at].name());
@@ -197,104 +155,80 @@ impl Run {
         self.try_command(command);
     }
 
-    /// Returns true when the command committed, so its caller can finish the field.
+    /// Do the command, and show why when it is refused.
     pub(super) fn try_command(&mut self, command: Command) -> bool {
-        let follow = command.starts_turn();
-        // A field that reports each key keeps the keyboard, or the next digit lands in the
-        // note. The roll goes on to the first empty field.
+        use Command as C;
+        let turn = matches!(command, C::Begin | C::Next | C::Continue);
         let keeps_keyboard = matches!(
             command,
-            Command::Initiative(..)
-                | Command::Health(..)
-                | Command::Bonus(..)
-                | Command::RollNpcs(_)
+            C::Initiative(..) | C::Health(..) | C::Bonus(..) | C::RollNpcs(_)
         );
-        // An added note ends its own row's words, and nothing else does.
         let noted = match &command {
-            Command::Note(index, _) => self.fight.rows().get(*index).map(|p| p.key.clone()),
+            C::Note(index, _) => self.rows().get(*index).map(|p| p.key.clone()),
             _ => None,
         };
-        let replace_setup = match &command {
-            Command::RollInitiative(index) => vec![*index],
-            Command::InitiativeBy(index, _) => {
-                super::start::creature_rows(self.fight.state(), *index)
-            }
-            Command::RollNpcs(_) => self
-                .fight
-                .rows()
-                .iter()
-                .enumerate()
-                .filter_map(|(index, p)| p.npc.then_some(index))
+        let rolled = match &command {
+            C::RollInitiative(index) => vec![*index],
+            C::InitiativeBy(index, _) => super::start::creature_rows(&self.state, *index),
+            C::RollNpcs(_) => (0..self.rows().len())
+                .filter(|&i| self.rows()[i].npc)
                 .collect(),
             _ => Vec::new(),
         };
-        match self.apply(command) {
-            Err(error) => {
-                // A refused arrival can also be the file's own problem. The save
-                // footer already shows it and owns its dismissal.
-                self.error = (self.save_problem().as_ref() != Some(&error)).then_some(error);
-                false
-            }
-            Ok(()) => {
-                for index in replace_setup {
-                    self.setup_inputs.remove(&index);
-                }
-                // Enter in a DM note starts the next note for the same participant.
-                if let Some(key) = noted {
-                    self.note_fields.remove(&key);
-                    self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
-                } else if follow || (self.page.lookup_open && !keeps_keyboard) {
-                    self.follow_with_keyboard();
-                }
-                true
-            }
+        if let Err(error) = self.apply(command) {
+            let said = self
+                .save_problem()
+                .is_some_and(|problem| error.ends_with(&problem));
+            self.error = (!said).then_some(error);
+            return false;
         }
+        for index in rolled {
+            self.setup_inputs.remove(&index);
+        }
+        if let Some(key) = noted {
+            self.note_fields.remove(&key);
+            self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
+        } else if turn || (self.page.lookup_open && !keeps_keyboard) {
+            self.follow_with_keyboard();
+        }
+        true
     }
 
     pub(super) fn clear_targets(&mut self) {
-        self.dock.step(super::rolling::Move::Withdraw);
+        self.dock.offer = None;
         self.page.clear_targets();
     }
 
-    /// The row the keyboard acts on: the one Ctrl+Up or Ctrl+Down reached, else the selected
-    /// row.
     pub fn key_row(&self) -> usize {
-        self.page
-            .keyboard_row
-            .as_deref()
-            .and_then(|key| self.fight.row_for_key(key))
+        let key = self.page.keyboard_row.as_deref();
+        key.and_then(|key| self.row_of(key))
             .unwrap_or(self.page.selected)
     }
 
-    /// The row Ctrl+Up or Ctrl+Down moved the keyboard to, when it is not the selected row:
-    /// the roster marks it.
     pub fn keyboard_mark(&self) -> Option<usize> {
         Some(self.key_row()).filter(|row| *row != self.page.selected)
     }
 
     fn set_key_row(&mut self, row: usize) {
-        self.page.keyboard_row = self.fight.rows().get(row).map(|p| p.key.clone());
+        self.page.keyboard_row = self.rows().get(row).map(|p| p.key.clone());
     }
 
-    /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
-    /// targets stay.
     pub fn step_key_row(&mut self, delta: isize) {
-        let order = &self.fight.state().order;
-        let Some(position) = order.iter().position(|i| *i == self.key_row()) else {
-            return;
-        };
-        let next = position
-            .saturating_add_signed(delta)
-            .min(order.len().saturating_sub(1));
-        self.set_key_row(order[next]);
-        self.page.scroll = true;
+        if let Some(row) = self.beside_in_order(self.key_row(), delta) {
+            self.set_key_row(row);
+            self.page.scroll = true;
+        }
     }
 
-    /// Space: the keyboard's row joins the targets of one amount, or leaves them.
+    fn beside_in_order(&self, row: usize, delta: isize) -> Option<usize> {
+        let order = &self.state.order;
+        let at = order.iter().position(|i| *i == row)?;
+        Some(order[at.saturating_add_signed(delta).min(order.len() - 1)])
+    }
+
     pub fn toggle_key_row_target(&mut self) {
         let row = self.key_row();
         if self.save_caster().is_some() {
-            // Just like a click, the first target replaces the caster and rolls its save.
             self.target(row, None);
             return;
         }
@@ -302,16 +236,14 @@ impl Run {
         self.set_key_row(row);
     }
 
-    /// H: the keyboard's row takes half or full damage again.
     pub fn toggle_key_row_half(&mut self) {
         let row = self.key_row();
         if self.can_toggle_half(row) {
-            let key = self.fight.rows()[row].key.clone();
+            let key = self.rows()[row].key.clone();
             self.toggle_half(&key);
         }
     }
 
-    /// Keep a surviving half mark available to switch back to full damage.
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
             && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
@@ -322,9 +254,6 @@ impl Run {
         self.page.halved.contains(&row)
     }
 
-    /// Plain Enter follows Amount's sign. With an action armed and Amount empty, the armed
-    /// action goes at the keyboard's row instead, once (a row that shows this action's result
-    /// already takes nothing more from Enter).
     pub fn enter(&mut self) {
         if self.dock.amount.trim().is_empty() && self.armed().is_some() {
             let row = self.key_row();
@@ -341,31 +270,26 @@ impl Run {
     }
 
     pub fn open_initiative(&mut self, index: usize) {
-        if index < self.fight.rows().len() {
+        if index < self.rows().len() {
             self.page.live_initiative = Some(index);
             self.focus_row(index, RowFocus::InlineTotal);
         }
     }
 
-    fn total_pending(words: &str, committed: Option<i64>) -> bool {
-        Self::invalid_total(words) || design::parse_signed(words) != committed
-    }
-
-    /// A total typed on the roster or in Correct, which is not the row's own yet.
     pub fn total_draft(&self, index: usize) -> Option<&str> {
-        let key = &self.fight.rows().get(index)?.key;
+        let key = &self.rows().get(index)?.key;
         self.totals.get(key).map(String::as_str)
     }
 
     pub fn total_text(&self, index: usize) -> String {
-        let kept = || self.fight.rows()[index].initiative.map(|n| n.to_string());
-        let draft = self.total_draft(index).map(str::to_owned);
-        draft.or_else(kept).unwrap_or_default()
+        let kept = || self.rows()[index].initiative.map(|n| n.to_string());
+        let typed = self.total_draft(index).map(str::to_owned);
+        typed.or_else(kept).unwrap_or_default()
     }
 
     pub fn edit_total(&mut self, index: usize, words: &str) {
-        let p = &self.fight.rows()[index];
-        if Self::total_pending(words, p.initiative) {
+        let p = &self.state.participants[index];
+        if Self::invalid_total(words) || design::parse_signed(words) != p.initiative {
             self.totals.insert(p.key.clone(), words.to_owned());
         } else {
             self.totals.remove(&p.key);
@@ -379,17 +303,17 @@ impl Run {
         }
         let total = design::parse_signed(&words);
         if total.is_some()
-            && total != self.fight.rows()[index].initiative
+            && total != self.rows()[index].initiative
             && !self.try_command(Command::Initiative(index, total))
         {
             return;
         }
-        self.totals.remove(&self.fight.rows()[index].key);
+        let key = self.rows()[index].key.clone();
+        self.totals.remove(&key);
         self.page.live_initiative = None;
         self.page.return_to_side();
     }
 
-    /// The field on row `index` lost the keyboard. A total that is no number stays in view.
     pub fn leave_total(&mut self, index: usize) {
         if self.page.live_initiative == Some(index) && !Self::invalid_total(&self.total_text(index))
         {
@@ -398,34 +322,28 @@ impl Run {
     }
 
     pub fn cancel_total(&mut self, index: usize) {
-        self.totals.remove(&self.fight.rows()[index].key);
+        let key = self.rows()[index].key.clone();
+        self.totals.remove(&key);
         self.page.live_initiative = None;
     }
 
-    /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
-    /// keyboard goes on to the first row still without a total.
     pub fn roll_npcs(&mut self, mode: Grouping) {
         if !self.try_command(Command::RollNpcs(mode)) {
             return;
         }
-        self.focus_missing(0..self.fight.rows().len());
+        self.focus_missing(0..self.rows().len());
     }
 
-    /// Enter advances to the next missing total, wrapping around the roster.
     pub fn initiative_entered(&mut self, index: usize) {
-        let count = self.fight.rows().len();
+        let count = self.rows().len();
         self.focus_missing((1..count).map(|step| (index + step) % count));
     }
 
     fn focus_missing(&mut self, mut rows: impl Iterator<Item = usize>) {
         let missing = rows.find(|i| {
-            let p = &self.fight.rows()[*i];
-            p.present
-                && (p.initiative.is_none()
-                    || self
-                        .setup_inputs
-                        .get(i)
-                        .is_some_and(|v| Self::invalid_total(v)))
+            let p = &self.rows()[*i];
+            let invalid = |words: &String| Self::invalid_total(words);
+            p.present && (p.initiative.is_none() || self.setup_inputs.get(i).is_some_and(invalid))
         });
         if let Some(index) = missing {
             self.focus_row(index, RowFocus::SetupTotal);
@@ -436,7 +354,6 @@ impl Run {
         }
     }
 
-    /// Add or take back one row, for one amount on several targets.
     pub fn toggle_target(&mut self, index: usize) {
         if self.is_target(index) {
             if !self.page.remove_target(index) {
@@ -445,18 +362,12 @@ impl Run {
         } else {
             self.page.add_target(index);
         }
-        self.dock.step(super::rolling::Move::Withdraw);
-        self.dock
-            .step(super::rolling::Move::TargetsChanged { fresh: false });
+        self.dock.offer = None;
+        self.dock.targets_changed(false);
         self.page.focus = Some(FocusTarget::Amount);
     }
 
-    /// A click on a live row, by the key held. With an action armed every click rolls against
-    /// the row (Shift with advantage, Ctrl with disadvantage) and adds no target; with none,
-    /// Ctrl+click adds or takes back a target and another click selects. One meaning per
-    /// state, so a Ctrl+click never does both.
     pub fn row_click(&mut self, index: usize, click: RowClick) {
-        // A click on another row can leave focus in the field.
         if let Some(open) = self.page.live_initiative.filter(|open| *open != index) {
             self.leave_total(open);
         }
@@ -474,7 +385,6 @@ impl Run {
         }
     }
 
-    /// What a click on this live row does now, for its hover (`row_click`).
     pub fn row_click_words(&self, index: usize) -> &'static str {
         match &self.armed() {
             Some(armed) if self.save_caster().is_some() => {
@@ -500,15 +410,14 @@ impl Run {
         }
     }
 
-    /// Give a target half or full damage again (its ½ mark, or H on its row).
     pub fn toggle_half(&mut self, key: &str) {
-        let Some(index) = self.fight.row_for_key(key) else {
+        let Some(index) = self.row_of(key) else {
             return;
         };
         if !self.can_toggle_half(index) {
             return;
         }
-        self.dock.step(super::rolling::Move::Withdraw);
+        self.dock.offer = None;
         let half = !self.takes_half(index);
         if self.save_caster().is_some() {
             self.set_share(index, half, super::rolling::Share::Full);
@@ -518,32 +427,23 @@ impl Run {
         self.page.focus = Some(FocusTarget::Amount);
     }
 
-    /// Before the first target is chosen the caster holds the card, but takes no damage.
     pub fn is_target(&self, row: usize) -> bool {
         (row == self.page.selected || self.page.also.contains(&row))
-            && (Some(row) != self.save_caster() || self.dock.saves.contains_key(&row))
+            && (Some(row) != self.save_caster() || self.has_save(row))
     }
 
-    /// The participants the preview, the roll and Amount all act on, in turn order.
     pub fn targets(&self) -> Vec<usize> {
-        self.fight
-            .state()
-            .order
-            .iter()
-            .copied()
-            .filter(|index| self.is_target(*index))
-            .collect()
+        let order = self.state.order.iter().copied();
+        order.filter(|index| self.is_target(*index)).collect()
     }
 
-    /// Only a lone save rolled here already has its share in Amount.
-    /// A typed total keeps its marks even when another target leaves.
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
         if let Some(fixed) = self.fixed_damage(row) {
             return fixed;
         }
         let exact = self.save_caster().is_some()
             && self.page.also.is_empty()
-            && self.dock.amount_source == super::rolling::AmountSource::Action;
+            && self.dock.source == super::rolling::AmountSource::Action;
         if self.takes_half(row) && !exact {
             amount / 2
         } else {
@@ -562,11 +462,9 @@ impl Run {
 
     pub fn select(&mut self, index: usize) {
         self.page.reveal_card();
-        self.selection_left_save();
+        self.dock.leave_save();
         if self.page.selected != index || !self.page.also.is_empty() || self.page.lookup_open {
-            self.dock.step(super::rolling::Move::TargetsChanged {
-                fresh: self.page.lookup_open,
-            });
+            self.dock.targets_changed(self.page.lookup_open);
         }
         self.clear_targets();
         if self.page.selected != index {
@@ -576,137 +474,88 @@ impl Run {
         self.page.focus = Some(FocusTarget::Amount);
     }
 
-    /// After a step, the keyboard goes to Amount, for the next number. Beside a panel, the
-    /// DM may be typing there, and a digit and Enter must never become damage. Only a click
-    /// on a row or on Amount itself takes the keyboard from a panel, for one number.
     pub fn follow_with_keyboard(&mut self) {
-        if self.page.lookup_open {
-            self.page.focus = Some(FocusTarget::Side);
+        self.page.focus = Some(if self.page.lookup_open {
+            FocusTarget::Side
         } else {
-            self.page.focus = Some(FocusTarget::Amount);
-        }
+            FocusTarget::Amount
+        });
     }
 
-    /// A footer's second step waits for an answer, and Escape belongs to it.
     pub fn footer_step_open(&self) -> bool {
         self.closing() || self.ending()
     }
 
     pub fn step_selection(&mut self, delta: isize) {
-        let order = &self.fight.state().order;
-        let Some(position) = order.iter().position(|i| *i == self.page.selected) else {
-            return;
-        };
-        let next = position
-            .saturating_add_signed(delta)
-            .min(order.len().saturating_sub(1));
-        self.select(order[next]);
-    }
-
-    pub fn empty_undo_reason(&self) -> &str {
-        if self.fight.undo_stopped() {
-            self.fight
-                .undo_boundary()
-                .unwrap_or("Nothing to undo since the sheets changed")
-        } else if self.reopened {
-            super::UNDO_NOT_KEPT
-        } else {
-            "Nothing to undo"
+        if let Some(row) = self.beside_in_order(self.page.selected, delta) {
+            self.select(row);
         }
     }
 
-    /// The sync state a row shows, if this participant has one.
     pub(super) fn sync_word(&self, index: usize) -> Option<SyncState> {
-        self.fight
-            .syncs()
-            .get(&index)
-            .map(crate::combat_sync::CombatSync::state)
+        self.syncs.get(&index).map(|sync| sync.state())
     }
 
     pub fn party_sync_off(&self) -> bool {
-        let mut linked = self
-            .fight
-            .rows()
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| super::remote_identity(p).is_some())
-            .peekable();
-        linked.peek().is_some()
-            && !self.keep_party_synced
-            && linked.all(|(index, _)| {
-                self.fight
-                    .syncs()
-                    .get(&index)
-                    .is_none_or(|sync| !sync.enabled)
-            })
+        let linked = self.linked_participants();
+        let on = |index: &usize| self.syncs.get(index).is_some_and(|sync| sync.enabled);
+        !linked.is_empty() && !self.keep_party_synced && !linked.iter().any(on)
     }
 
     pub fn row_sync_word(&self, index: usize) -> Option<SyncState> {
-        // A lost connection stops sync, and it starts again by itself: not the DM's Sync off.
         self.sync_word(index).filter(|state| {
             *state != SyncState::Stopped && !(*state == SyncState::Off && self.party_sync_off())
         })
     }
 
-    /// A row marked Conc with a concentration save due: its DC (`State::conc_check`). It
-    /// lasts until that save is recorded, its concentration ends or new damage gives a new
-    /// DC; the run file gains no field, and after a restart the row has no DC. Splat does
-    /// not roll it.
     pub fn conc_save_dc(&self, index: usize) -> Option<u32> {
-        self.fight.state().conc_check(index)
+        self.state.conc_check(index)
     }
 
-    /// What a long roster's line under it says (both views): how many rows are out of view
-    /// above and below, and what needs attention there. None when every row is in view.
+    /// What the rows above and below the shown ones need.
     pub fn overflow_words(&self, above: &[usize], below: &[usize]) -> Option<String> {
-        if above.is_empty() && below.is_empty() {
-            return None;
-        }
-        let side = |word: &str, rows: &[usize]| -> Option<String> {
-            if rows.is_empty() {
-                return None;
-            }
-            let count = |test: &dyn Fn(usize) -> bool| rows.iter().filter(|i| test(**i)).count();
-            let state =
-                |i: usize| design::hp_state(self.fight.rows()[i].hp(), self.fight.rows()[i].max_hp);
-            let syncs_in = |wanted: SyncState| {
-                count(&|i| {
-                    self.fight
-                        .syncs()
-                        .get(&i)
-                        .is_some_and(|sync| sync.state() == wanted)
-                })
-            };
+        let side = |word: &str, rows: &[usize]| {
             let mut text = format!("{} {word}", rows.len());
-            for (n, label) in [
-                (syncs_in(SyncState::Conflict), "Conflict"),
-                (
-                    syncs_in(SyncState::NotSent),
-                    sync_status(SyncState::NotSent).word,
-                ),
-                (syncs_in(SyncState::Error), "Sync error"),
-                (count(&|i| state(i) == design::HpState::Zero), "0 HP"),
-                (
-                    count(&|i| state(i) == design::HpState::Bloodied),
-                    "Bloodied",
-                ),
-            ] {
+            let mut add = |label: &str, test: &dyn Fn(usize) -> bool| {
+                let n = rows.iter().filter(|i| test(**i)).count();
                 if n > 0 {
                     text.push_str(&format!(", {n} {label}"));
                 }
+            };
+            let sync = |wanted| move |i: usize| self.sync_word(i) == Some(wanted);
+            let hp = |wanted| {
+                let row = |i: usize| &self.rows()[i];
+                move |i: usize| design::hp_state(row(i).hp(), row(i).max_hp) == wanted
+            };
+            add("Conflict", &sync(SyncState::Conflict));
+            add(
+                crate::combat_sync::UNSENT_SHEET_CHANGES,
+                &sync(SyncState::NotSent),
+            );
+            add("Sync error", &sync(SyncState::Error));
+            add("0 HP", &hp(design::HpState::Zero));
+            add("Bloodied", &hp(design::HpState::Bloodied));
+            if self.state.phase == Phase::Setup {
+                let missing =
+                    |i: usize| self.rows()[i].present && self.rows()[i].initiative.is_none();
+                let one = rows.iter().filter(|i| missing(**i)).count() == 1;
+                add(
+                    if one {
+                        "needs initiative"
+                    } else {
+                        "need initiative"
+                    },
+                    &missing,
+                );
+                let tied = self.tied_among(rows.iter().copied());
+                add("tied", &|i| tied.contains(&i));
             }
-            if self.fight.state().phase == Phase::Setup {
-                text.push_str(&self.setup_hidden_attention(rows));
-            }
-            Some(text)
+            text
         };
-        Some(
-            [side("above", above), side("below", below)]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · "),
-        )
+        let sides = [("above", above), ("below", below)].into_iter();
+        let sides = sides.filter(|(_, rows)| !rows.is_empty());
+        let words: Vec<_> = sides.map(|(word, rows)| side(word, rows)).collect();
+        (!words.is_empty()).then(|| words.join(" · "))
     }
 
     pub fn inspect_record(&mut self, row: usize, field: RowFocus) {
@@ -718,8 +567,6 @@ impl Run {
         self.conditions_for(self.page.selected);
     }
 
-    /// Condition controls act on the indicated participant. The HP targets
-    /// remain independent, including a pending save.
     pub fn conditions_for(&mut self, row: usize) {
         self.set_key_row(row);
         self.page.panel = Panel::Conditions;
@@ -727,39 +574,26 @@ impl Run {
         self.focus_row(row, RowFocus::Conditions);
     }
 
-    /// Both effect fields edit the same participant's draft.
     pub fn submit_effect(&mut self, key: &str, inline: bool) {
-        let Some(index) = self.fight.row_for_key(key) else {
-            return;
-        };
-        let Some(field) = self.effect_fields.get(key) else {
+        let Some((index, field)) = self.row_of(key).zip(self.effect_fields.get_mut(key)) else {
             return;
         };
         let typed = field.words.trim().to_owned();
+        let command = other_effect_command(&self.state.participants[index], index, typed.clone());
         if !typed.is_empty()
-            && let Err(reason) = self.apply(other_effect_command(
-                &self.fight.rows()[index],
-                index,
-                typed,
-            ))
+            && let Err(reason) = self.apply(command)
         {
-            let field = self.effect_fields.entry(key.to_owned()).or_default();
-            field.error = Some(reason);
-            self.focus_row(
-                index,
-                if inline {
-                    RowFocus::InlineEffect
-                } else {
-                    RowFocus::OtherEffect
-                },
-            );
-            return;
+            self.effect_fields.entry(key.to_owned()).or_default().error = Some(reason);
+            let inline = if inline {
+                RowFocus::InlineEffect
+            } else {
+                RowFocus::OtherEffect
+            };
+            return self.focus_row(index, inline);
         }
         self.effect_fields.remove(key);
-        if self.page.effect_open.as_deref() == Some(key) {
-            self.page.effect_open = None;
-        }
-        if self.fight.state().phase == Phase::Running {
+        self.page.effect_open.take_if(|open| open == key);
+        if self.state.phase == Phase::Running {
             self.follow_with_keyboard();
         }
     }
@@ -769,11 +603,11 @@ impl Run {
     }
 
     pub fn effect_for(&mut self, row: usize) {
-        if self.fight.state().phase != Phase::Running {
+        if self.state.phase != Phase::Running {
             return;
         }
         self.set_key_row(row);
-        let key = self.fight.rows()[row].key.clone();
+        let key = self.rows()[row].key.clone();
         self.effect_fields.entry(key.clone()).or_default();
         self.focus_row(row, RowFocus::InlineEffect);
         self.page.effect_open = Some(key);
@@ -785,7 +619,7 @@ impl Run {
 
     pub fn save_status_value(&self) -> Status<'static> {
         use crate::design::save_row::SaveWord;
-        if self.strip().not_saved {
+        if self.fault.is_some() {
             SaveWord::NotSaved.status()
         } else if !self.needs_save() {
             SaveWord::Saved.status()
@@ -794,54 +628,22 @@ impl Run {
         }
     }
 
-    /// The second step of closing. Returns true when the run has closed. The words follow
-    /// the save state: a run that cannot save must not say that it stays saved.
-    /// Why a close waits, as one exact sentence: `Settle 2 conflicts and 1 pending change
-    /// first.` The ended view and the close dialog both say it, so one block has one form.
     pub fn close_reason(&self) -> Option<String> {
-        self.close_block().map(|general| {
-            let conflicts = self.conflict_count();
-            let pending = self
-                .fight
-                .syncs()
-                .values()
-                .filter(|sync| sync.blocks_close() && sync.state() != SyncState::Conflict)
-                .count();
-            let mut parts = Vec::new();
-            if conflicts > 0 {
-                parts.push(design::count(conflicts, "conflict", "conflicts"));
-            }
-            if pending > 0 {
-                parts.push(design::count(pending, "pending change", "pending changes"));
-            }
-            if parts.is_empty() {
-                general.to_owned()
-            } else {
-                format!("Settle {} first.", parts.join(" and "))
-            }
-        })
-    }
-
-    pub fn unsaved_summary(&self) -> Vec<String> {
-        let saved_lines = self
-            .fight
-            .storage()
-            .and_then(|s| s.baseline())
-            .map_or(0, super::FileBytes::log_len);
-        let changes: Vec<_> = self
-            .fight
-            .history()
-            .iter()
-            .filter(|step| step.before.log.len() >= saved_lines)
-            .map(|step| {
-                Fight::change_with_result(self.fight.state(), &step.label, step.target.as_deref())
-            })
-            .collect();
-        if changes.is_empty() {
-            vec!["Everything since the last save.".to_owned()]
+        let general = self.close_block()?;
+        let conflict = |sync: &&crate::combat_sync::CombatSync| sync.state() == SyncState::Conflict;
+        let conflicts = self.syncs.values().filter(conflict).count();
+        let blocks = self.syncs.values().filter(|sync| sync.blocks_close());
+        let pending = blocks.filter(|sync| !conflict(sync)).count();
+        let parts = [
+            design::count(conflicts, "conflict", "conflicts"),
+            design::count(pending, "pending change", "pending changes"),
+        ];
+        let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+        Some(if parts.is_empty() {
+            general.to_owned()
         } else {
-            changes
-        }
+            format!("Settle {} first.", parts.join(" and "))
+        })
     }
 
     pub fn request_close(&mut self) -> bool {
@@ -853,10 +655,8 @@ impl Run {
         }
     }
 
-    /// Whether Close fight closes it at once, with nothing to ask the DM first: it is saved, and
-    /// no change waits to reach D&D Beyond.
     pub fn closes_without_asking(&self) -> bool {
-        !self.strip().not_saved
+        !self.fault.is_some()
             && self.stranded_names().is_empty()
             && self.unsent_only_here_names().is_empty()
             && self.close_block().is_none()
@@ -866,8 +666,6 @@ impl Run {
         self.try_close_run().is_ok()
     }
 
-    /// A caller opening another fight needs this attempt's answer even while the
-    /// run still has a command error of its own.
     pub(crate) fn try_close_run(&mut self) -> Result<(), String> {
         if let Some(reason) = self.close_block() {
             self.error = Some(reason.to_owned());
@@ -875,7 +673,7 @@ impl Run {
         }
         self.mark_closed();
         if let Err(error) = self.save() {
-            if self.fight.storage().is_none() {
+            if self.storage.is_none() {
                 self.error = Some(error.clone());
             }
             return Err(error);
@@ -886,62 +684,50 @@ impl Run {
         Ok(())
     }
 
+    /// Start or stop the party's sync. A stop that loses changes asks first.
     pub fn toggle_party_sync(&mut self) {
         let plan = self.party_sync_plan();
         if let PartySync::Stop(_) = plan {
-            let mut review =
-                crate::combat_sync::StopSync::review(self.fight.syncs().iter().filter_map(
-                    |(index, sync)| Some((self.fight.rows().get(*index)?.shown_name(), sync)),
-                ));
-            // Before a first read, HP and conditions may exist only on the
-            // participant. Use the same comparison as a saved run.
+            let syncs = self.syncs.iter();
+            let named = syncs
+                .filter_map(|(index, sync)| Some((self.rows().get(*index)?.shown_name(), sync)));
+            let mut review = crate::combat_sync::StopSync::review(named);
             for (index, player) in self.unsent_players() {
-                if self
-                    .fight
-                    .syncs()
-                    .get(&index)
-                    .is_none_or(|sync| !sync.ready() && !sync.pending_changes())
-                {
-                    review
-                        .get_or_insert_default()
-                        .changes
-                        .push(player.shown_name());
+                let sync = self.syncs.get(&index);
+                if sync.is_none_or(|sync| !sync.ready() && !sync.pending_changes()) {
+                    let review = review.get_or_insert_default();
+                    review.changes.push(player.shown_name());
                 }
             }
             if let Some(review) = review {
-                self.move_dialog(super::DialogMove::Stop(review));
-                return;
+                return self.open_dialog(super::Dialog::Stop(review));
             }
-            self.move_dialog(super::DialogMove::Answer);
         }
-        self.apply_party_sync(plan);
+        self.set_party_sync(plan);
     }
 
     pub fn answer_stop(&mut self, stop: bool) {
         if !matches!(self.dialog, super::Dialog::Stop(_)) {
             return;
         }
-        self.move_dialog(super::DialogMove::Answer);
+        self.dialog = super::Dialog::None;
+        self.dialog_moved();
         if stop {
-            self.apply_party_sync(PartySync::Stop(
-                self.fight.syncs().keys().copied().collect(),
-            ));
+            self.set_party_sync(PartySync::Stop(self.syncs.keys().copied().collect()));
         }
     }
 
-    fn apply_party_sync(&mut self, plan: PartySync) {
+    fn set_party_sync(&mut self, plan: PartySync) {
         self.keep_party_synced = matches!(plan, PartySync::Start(_));
         self.changed();
-        self.fight.apply_party_sync(plan, self.simulate_connection);
+        self.apply_party_sync(plan);
     }
 
-    /// The heal that Setup's field asks for, or why there is none.
     pub fn setup_heal(&self, key: &str) -> Result<(usize, i64), String> {
         let index = self
-            .fight
-            .row_for_key(key)
+            .row_of(key)
             .ok_or("This participant is no longer here.")?;
-        let p = &self.fight.rows()[index];
+        let p = &self.rows()[index];
         if p.hp().is_some() && p.hp() == p.max_hp {
             return Err("Already at full HP.".to_owned());
         }
@@ -964,7 +750,7 @@ impl Run {
     }
 
     pub fn set_tag(&mut self, key: &str) {
-        if let Some(index) = self.fight.row_for_key(key)
+        if let Some(index) = self.row_of(key)
             && let Some(words) = self.tag_fields.get(key).cloned()
             && self.try_command(Command::Tag(index, words))
         {
@@ -972,29 +758,23 @@ impl Run {
         }
     }
 
-    /// The current turn's reminders, from the effects with a time: all of them whole, their
-    /// count, and the whole words for the hover and the accessible name.
     pub fn turn_reminders(&self) -> Option<(String, String, String)> {
-        if self.fight.state().phase != Phase::Running {
+        if self.state.phase != Phase::Running {
             return None;
         }
-        let p = self.fight.rows().get(self.current()?)?;
+        let p = &self.rows()[self.current()?];
         let mut reminders: Vec<String> = p
             .conditions
             .iter()
             .filter_map(super::Condition::reminder)
             .collect();
-        // A count that this turn moves on another participant, such as the caster's spell on
-        // its target: `Ogre: Hold Person 3`.
-        for other in self.fight.rows().iter().filter(|o| o.key != p.key) {
-            reminders.extend(
-                other
-                    .conditions
-                    .iter()
-                    .filter(|c| c.clock().and_then(|clock| clock.by.as_deref()) == Some(&p.key))
-                    .filter_map(super::Condition::reminder)
-                    .map(|words| format!("{}: {words}", other.shown_name())),
-            );
+        for other in self.rows().iter().filter(|o| o.key != p.key) {
+            let on_turn = |c: &&super::Condition| {
+                c.clock().and_then(|clock| clock.by.as_deref()) == Some(&p.key)
+            };
+            let theirs = other.conditions.iter().filter(on_turn);
+            let theirs = theirs.filter_map(super::Condition::reminder);
+            reminders.extend(theirs.map(|words| format!("{}: {words}", other.shown_name())));
         }
         if reminders.is_empty() {
             return None;
@@ -1005,43 +785,51 @@ impl Run {
     }
 
     pub fn row_of(&self, key: &str) -> Option<usize> {
-        self.fight.row_for_key(key)
+        self.rows().iter().position(|p| p.key == key)
     }
 
     pub fn tied_rows(&self) -> Vec<usize> {
-        self.fight.tied_rows(self.state().order.iter().copied())
+        self.tied_among(self.state.order.iter().copied())
     }
 
-    pub(super) fn setup_hidden_attention(&self, rows: &[usize]) -> String {
-        let missing = rows
-            .iter()
-            .filter(|&&i| self.fight.rows()[i].present && self.fight.rows()[i].initiative.is_none())
-            .count();
-        let tied = self.fight.tied_rows(rows.iter().copied()).len();
-        let mut words = String::new();
-        if missing > 0 {
-            words.push_str(&format!(
-                ", {missing} {} initiative",
-                if missing == 1 { "needs" } else { "need" }
-            ));
+    /// The rows with a total that another roll also has.
+    fn tied_among(&self, rows: impl Iterator<Item = usize>) -> Vec<usize> {
+        if self.initiative.roster_ties {
+            return Vec::new();
         }
-        if tied > 0 {
-            words.push_str(&format!(", {}", design::count(tied, "tied", "tied")));
+        let mut rolls: HashMap<i64, BTreeSet<&str>> = HashMap::new();
+        let present = self.rows().iter().filter(|p| p.present);
+        for (total, p) in present.filter_map(|p| Some((p.initiative?, p))) {
+            let roll = p.shared_roll.as_ref().unwrap_or(&p.key);
+            rolls.entry(total).or_default().insert(roll);
         }
-        words
+        rows.filter(|&index| {
+            let p = &self.rows()[index];
+            p.present && p.initiative.is_some_and(|total| rolls[&total].len() > 1)
+        })
+        .collect()
     }
 
-    /// The places before and after the tied rows of one present row.
+    /// The tied rows before and after this one, where the DM can move it.
     pub fn setup_tie_directions_at(
         &self,
         index: usize,
         position: usize,
     ) -> Option<(usize, Option<usize>, Option<usize>)> {
-        self.fight.setup_tie_directions_at(index, position)
+        let p = &self.rows()[index];
+        if self.initiative.roster_ties || !p.present || p.initiative.is_none() {
+            return None;
+        }
+        let row = |at: &usize| &self.rows()[self.state.order[*at]];
+        let present = |at: &usize| row(at).present;
+        let tied = |at: &usize| row(at).initiative == p.initiative;
+        let up = (0..position).rev().find(present).filter(tied);
+        let mut after = position + 1..self.state.order.len();
+        let down = after.find(present).filter(tied);
+        (up.is_some() || down.is_some()).then_some((position, up, down))
     }
 }
 
-/// The level in `Exhaustion (2)`. Plain `Exhaustion` is the first.
 pub fn exhaustion_level(condition: &str) -> u8 {
     condition
         .trim()
@@ -1067,11 +855,8 @@ pub fn change_origin(p: &Participant) -> Option<String> {
         });
     }
     let has_name_row = p.changes.as_ref().is_some_and(|changes| {
-        changes
-            .overrides
-            .rows(&changes.base)
-            .iter()
-            .any(|row| row.label == "Name")
+        let rows = changes.overrides.rows(&changes.base);
+        rows.iter().any(|row| row.label == "Name")
     });
     if p.named_stat_block() && (p.npc_identity() || !has_name_row) {
         parts.push(format!("as {}", p.definition.name));
@@ -1095,27 +880,17 @@ pub fn ordinal(place: usize) -> String {
     format!("{place}{suffix}")
 }
 
-/// An error with these words is repaired in Campaign → Packages.
 pub(crate) const STAT_BLOCK_UNREAD: &str = "stat block could not be read";
 
 impl Run {
-    /// Only saved values can wait for the next sync. HP is one possible conflict.
     pub fn conflict_advice(&self, blocked: bool) -> Option<&'static str> {
-        let hp_only = self
-            .fight
-            .syncs()
-            .values()
-            .all(|sync| sync.hp_conflicts_only());
-        conflict_close_words(blocked, hp_only)
+        let hp_only = self.syncs.values().all(|sync| sync.hp_conflicts_only());
+        (!blocked).then_some(if hp_only {
+            "Choose which HP to keep, or close and choose next time."
+        } else {
+            "Choose which values to keep, or close and choose next time."
+        })
     }
-}
-
-fn conflict_close_words(blocked: bool, hp_only: bool) -> Option<&'static str> {
-    (!blocked).then_some(if hp_only {
-        "Choose which HP to keep, or close and choose next time."
-    } else {
-        "Choose which values to keep, or close and choose next time."
-    })
 }
 
 pub fn presence_action(present: bool) -> (&'static str, &'static str) {
@@ -1130,18 +905,15 @@ pub fn presence_action(present: bool) -> (&'static str, &'static str) {
 }
 
 pub fn death_save_words(successes: u8, failures: u8) -> String {
-    format!(
-        "{successes} {} · {failures} {}",
-        if successes == 1 {
-            "success"
-        } else {
-            "successes"
-        },
-        if failures == 1 { "failure" } else { "failures" }
-    )
+    let successes_word = if successes == 1 {
+        "success"
+    } else {
+        "successes"
+    };
+    let failures_word = if failures == 1 { "failure" } else { "failures" };
+    format!("{successes} {successes_word} · {failures} {failures_word}")
 }
 
-/// A run row and History mark concentration alike.
 pub fn concentration_mark() -> (String, crate::design::Color) {
     (
         format!("{} Conc", icons::CONCENTRATING),
@@ -1346,7 +1118,7 @@ mod tests {
     #[test]
     fn hidden_shared_roll_of_three_has_no_tie_warning() {
         let mut run = super::super::tests::run();
-        for p in &mut run.fight.fixture_state().participants[..3] {
+        for p in &mut run.fixture_state().participants[..3] {
             p.initiative = Some(17);
             p.shared_roll = Some("goblins".into());
         }
@@ -1388,7 +1160,7 @@ mod tests {
         run.fixture_row(2).initiative = Some(12);
         assert_eq!(run.tied_count(), 2);
         assert_eq!(run.setup_hidden_attention(&[0, 1]), ", 2 tied");
-        run.fight.fixture_initiative().roster_ties = true;
+        run.initiative.roster_ties = true;
         assert_eq!(run.setup_hidden_attention(&[0, 1]), "");
     }
 
@@ -1566,7 +1338,7 @@ mod tests {
         // the row.
         let mut run = super::super::tests::run();
         run.fixture_row(0).name = "2".into();
-        let (label, target) = run.fight.describe_named(&Command::Condition(
+        let (label, target) = run.describe_named(&Command::Condition(
             0,
             "Wis save DC 12 Against the Ancient Archmage on its turn".into(),
         ));
@@ -1597,7 +1369,7 @@ mod tests {
         let mut run = super::super::tests::run();
         while run.participant_count() < 6 {
             let first = run.row(0).clone();
-            run.fight.fixture_state().participants.push(first);
+            run.fixture_state().participants.push(first);
         }
         for index in 0..5 {
             super::super::tests::linked(&mut run, index, &index.to_string());
@@ -1622,8 +1394,7 @@ mod tests {
         // Only workers the DM stopped supply Off. When all are stopped, the header
         // carries their shared state once, as before.
         for index in 0..5 {
-            run.fight
-                .fixture_syncs()
+            run.syncs
                 .insert(index, crate::combat_sync::CombatSync::default());
         }
         assert!(run.party_sync_off());
@@ -1632,7 +1403,7 @@ mod tests {
             assert_eq!(run.row_sync_word(index), None);
         }
         assert_eq!(run.row_sync_word(5), None);
-        run.fight.fixture_syncs().insert(
+        run.syncs.insert(
             0,
             crate::combat_sync::CombatSync::simulated_conflict(1, 10, 1),
         );
@@ -1641,11 +1412,11 @@ mod tests {
         let mut stopped = crate::combat_sync::CombatSync::default();
         stopped.start();
         stopped.session_ended();
-        run.fight.fixture_syncs().insert(1, stopped);
+        run.syncs.insert(1, stopped);
         // A lost connection stopped it; sync starts again by itself, so the row is not Sync off.
         assert_eq!(run.row_sync_word(1), None);
         // Rows that wait for the connection, or a party kept in sync, are not Sync off either.
-        run.fight.fixture_syncs().clear();
+        run.syncs.clear();
         run.keep_party_synced();
         assert_eq!(run.row_sync_word(2), None);
         assert_eq!(run.row_sync_word(3), None);
@@ -1766,7 +1537,7 @@ mod tests {
             ("heroes", true, 0, 0, true),
         ] {
             let mut run = super::super::tests::run();
-            let p = &mut run.fight.fixture_state().participants[0];
+            let p = &mut run.fixture_state().participants[0];
             if linked {
                 let mut definition = (*p.definition).clone();
                 definition

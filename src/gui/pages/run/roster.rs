@@ -2,7 +2,7 @@
 use super::{measure, on_run, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::Time;
-use crate::encounter_run::rolling::RowMenu;
+use crate::encounter_run::rolling::{RowAction, RowMenu};
 use crate::encounter_run::view::{self, RowClick};
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
@@ -1201,39 +1201,32 @@ fn row_menu(
     let name = p.shown_name();
     let mut menu =
         kit::LayerMenu::new(id.clone()).height_limit(window.viewport_size().height * 0.75);
-    let sections = match run.row_menu(index) {
-        RowMenu::Question(question, choices) => {
-            let question = div()
-                .px(theme::S)
-                .py(theme::XS)
-                .max_w(px(320.0))
-                .child(kit::body_text(question));
-            menu = menu.top(question);
-            for (words, action) in choices {
-                let item = kit::MenuItem::keyed(format!("{key}:{words}"), words);
-                menu = menu.item(item.on_click(on_run(cx, move |run| action.press(run))));
-            }
-            return Some(menu.on_row().into_any_element());
-        }
-        RowMenu::Sections(sections) => sections,
-    };
+    let RowMenu { question, sections } = run.row_menu(index);
+    let asked = question.is_some();
+    if let Some(question) = question {
+        let block = div().px(theme::S).py(theme::XS).max_w(px(320.0));
+        menu = menu.top(block.child(kit::body_text(question)));
+    }
     // The heading of a counter already names the participant.
     let counters = sections
         .last()
         .and_then(|(_, items)| items.first())
-        .is_some_and(|(_, action)| action.is_counter());
+        .is_some_and(RowAction::is_counter);
     for (heading, items) in sections {
-        for (at, (words, action)) in items.into_iter().enumerate() {
-            let spoken = action.spoken(&name, &heading, &words);
+        for (at, action) in items.into_iter().enumerate() {
+            let words = action.words.clone();
             let mut item = kit::MenuItem::keyed(format!("{key}:{heading}:{at}:{words}"), words);
-            if let Some(spoken) = spoken {
+            if let Some(spoken) = action.spoken.clone() {
                 item = item.accessible_name(spoken);
             }
-            if at == 0 {
+            if at == 0 && !heading.is_empty() {
                 item = item.heading_before(heading.clone());
             }
             menu = menu.item(item.on_click(on_run(cx, move |run| action.press(run))));
         }
+    }
+    if asked {
+        return Some(menu.on_row().into_any_element());
     }
     let conditions = kit::MenuItem::new("Conditions");
     let conditions = if counters {

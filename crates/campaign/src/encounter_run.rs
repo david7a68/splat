@@ -635,11 +635,14 @@ pub struct Found {
     pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Phase {
+    #[default]
     Setup,
     Running,
-    Ended { outcome: String },
+    Ended {
+        outcome: String,
+    },
 }
 
 impl Phase {
@@ -654,7 +657,7 @@ impl Phase {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct State {
     pub participants: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Sides::is_empty")]

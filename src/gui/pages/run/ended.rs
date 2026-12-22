@@ -1,6 +1,6 @@
 //! A fight that ended: its final state and the loot, with sync, Prep and the Log beside them.
 use super::{header, on_run, panel, roster};
-use crate::encounter_run::loot::{Holder, LootLine, found_values, plain_roll_words};
+use crate::encounter_run::loot::{Holder, LootLine, found_values, plain_roll};
 use crate::encounter_run::{Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -175,7 +175,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
                 let dice = found.first().map_or("", |one| one.dice.as_str());
                 let mut source = Some(format!(
                     "{} · {} on {dice}",
-                    plain_roll_words(times, &key),
+                    plain_roll(times, &key),
                     found_values(found)
                 ));
                 if found.len() != 1 {
