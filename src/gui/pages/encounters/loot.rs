@@ -9,7 +9,6 @@ use splat_encounters_ui::loot_editor::{self, Catalogue, MAX_QTY, Mode, Reward, S
 use std::ops::Range;
 use std::sync::Arc;
 
-const COUNT: &str = "loot count";
 const QUICK_ITEMS: usize = 6;
 
 /// What the page shows of one list. A list has the key of its draft or of its row.
@@ -111,7 +110,6 @@ impl List {
         let mut lines = root.app.encounters.loot(&self.key);
         edit(&mut lines);
         let page = &mut root.app.encounters;
-        page.type_in(&self.key, COUNT, None);
         page.change_loot(&self.key, lines, words, undo);
         let state = self.state(root);
         (state.editing, state.reason) = (None, None);
@@ -283,27 +281,27 @@ fn row(
         Loot::Roll { times, key } => (*times, MAX_ROLLS, format!("Rolls on {key}, {name}")),
         Loot::Text(_) => (reward.count, MAX_QTY, format!("Quantity for {name}")),
     };
-    let prefix = format!("{at}:");
-    let typed = root.app.encounters.typed(&list.key, COUNT);
-    let typed = typed.and_then(|typed| typed.strip_prefix(&prefix));
     let target = list.clone();
-    let review = kit::on_edit(
-        cx,
-        move |root: &mut SplatRoot, number: &Result<i64, String>| {
-            let page = &mut root.app.encounters;
-            let wrong = number.as_ref().err().map(|words| format!("{at}:{words}"));
-            page.type_in(&target.key, COUNT, wrong);
-            let mut lines = page.loot(&target.key);
-            if let (Ok(number), Some(line)) = (number, lines.get_mut(at)) {
-                *line = with_count(line, *number as u32);
-                page.set_loot(&target.key, lines);
-            }
-        },
-    );
-    let stepper = kit::Stepper::new(id("count"), label, i64::from(count), 1..=i64::from(most))
+    // A count that is not finished stays with its line, not with its place.
+    let what = with_count(line, 1);
+    let lines = root.app.encounters.loot(&list.key);
+    let same = lines.iter().take(at);
+    let nth = same.filter(|line| with_count(line, 1) == what).count();
+    let own = what.clone();
+    let commit = kit::on_edit(cx, move |root: &mut SplatRoot, number: &i64| {
+        let page = &mut root.app.encounters;
+        let mut lines = page.loot(&target.key);
+        let mut mine = lines.iter_mut().filter(|line| with_count(line, 1) == own);
+        if let Some(line) = mine.nth(nth) {
+            *line = with_count(line, *number as u32);
+            page.set_loot(&target.key, lines);
+        }
+    });
+    let count_id = list.id(&format!("count:{nth}:{what}"));
+    let stepper = kit::Stepper::new(count_id, label, i64::from(count), 1..=i64::from(most))
         .well(kit::stepper::well_for(window, 3))
         .grouped()
-        .review(typed, review);
+        .on_enter_or_leave(commit);
     let mut row = kit::h_flex()
         .gap(S)
         .min_h(Density::Read.control())

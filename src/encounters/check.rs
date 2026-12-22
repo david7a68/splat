@@ -451,7 +451,7 @@ impl<M: Kind> Doc<M> {
             "loot" => "Finish or clear the pending loot first.".into(),
             "effect" => "Add or clear the pending effect first.".into(),
             "side" | "changed side" => "Finish or clear the side name first.".into(),
-            "count" | "loot count" => "Correct the count before saving.".into(),
+            "count" => "Correct the count before saving.".into(),
             "hp" => "Correct the starting HP before saving.".into(),
             "temporary_hp" => "Correct the temp HP before saving.".into(),
             _ => match STATS.iter().find(|stat| stat.key == field) {
