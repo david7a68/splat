@@ -83,8 +83,22 @@ impl<W> Acts<W> {
 
     /// One more button on the newest result.
     pub fn offer(&mut self, label: impl Into<String>, run: impl Fn(&mut W) + 'static) {
-        if let Some(act) = self.0.last_mut() {
-            act.offers.push((label.into(), Rc::new(run)));
+        if let Some(newest) = self.0.last() {
+            self.offer_on(newest.object.clone(), label, run);
+        }
+    }
+
+    /// One more button on the result of `object`. The same label again replaces it.
+    pub fn offer_on(
+        &mut self,
+        object: impl ToString,
+        label: impl Into<String>,
+        run: impl Fn(&mut W) + 'static,
+    ) {
+        let (object, label) = (object.to_string(), label.into());
+        if let Some(act) = self.0.iter_mut().find(|act| act.object == object) {
+            act.offers.retain(|(other, _)| *other != label);
+            act.offers.push((label, Rc::new(run)));
         }
     }
 
@@ -184,6 +198,11 @@ mod tests {
         world.acts.refuse("Bell needs a name.");
         assert!(Acts::is_refusal(world.acts.newest_first().next().unwrap()));
         assert!(world.acts.of("Bell").unwrap().undo.is_some());
+        for _ in 0..2 {
+            world.acts.offer_on("Bell", "Look", |_| {});
+        }
+        let offers = &world.acts.of("Bell").unwrap().offers;
+        assert_eq!(offers.len(), 1, "the same button once");
         undo(&mut world, |world| &mut world.acts, ash);
         assert_eq!(world.names, ["Ash"]);
         assert!(world.acts.of("Ash").is_none() && world.acts.of("Bell").is_some());

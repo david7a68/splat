@@ -115,7 +115,11 @@ impl RunGroup {
         FightAfter {
             side: &design::reader::human_label(&self.side),
             members: &self.count_label(),
-            worth: &worth.then(|| self.xp_label()).unwrap_or_default(),
+            worth: &if worth {
+                self.xp_label()
+            } else {
+                String::new()
+            },
         }
         .facts()
     }

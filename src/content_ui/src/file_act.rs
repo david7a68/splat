@@ -1,7 +1,7 @@
 //! Guarded writes of one note, and their Undo.
 use crate::design::outcome::{PaneFrame, Sentence, Undo, UndoStep, Verb};
 use crate::design::results::{Ends, Kept, Owner, Results, Shown};
-use crate::file_batch::{self, Action, FileAct, Written};
+use crate::file_batch::{self, FileAct, Written};
 use crate::library::{ReadOnly, note_path};
 use crate::note_draft::not_saved_because;
 use splat_content::content::Entry;
@@ -61,12 +61,11 @@ impl WriteUndo {
     }
 
     pub fn on_disk(&self) -> bool {
-        self.0.file_state().changed_file().is_none()
+        self.0.changed_file().is_none()
     }
 
     pub fn restore_session(&self) -> Result<(), String> {
-        restore(self, None, self.path())
-            .map_err(|error| error.explain(self.path(), Action::RestoreSession))
+        restore(self, None, self.path()).map_err(|error| error.words(self.path()))
     }
 }
 
@@ -84,15 +83,15 @@ impl Refusal {
         }
     }
 
-    pub(crate) fn explain(self, path: &Path, action: Action<'_>) -> String {
+    pub(crate) fn words(self, path: &Path) -> String {
         match self {
             Self::Reason(words) => words,
-            Self::Disk(error) => error.explain(path, action),
+            Self::Disk(error) => error.words(path),
         }
     }
 
     pub fn note_words(self, relative: &str) -> String {
-        self.explain(Path::new(relative), Action::Entry)
+        self.words(Path::new(relative))
     }
 }
 
@@ -108,14 +107,8 @@ pub(crate) fn writable(root: Option<&Path>, path: &Path) -> Result<(), Refusal> 
     }
 }
 
-fn completed<T>(path: &Path, outcome: Written<T>) -> Result<T, Refusal> {
-    match outcome {
-        Written::Done(value) => Ok(value),
-        Written::Refused(error) => Err(Refusal::Disk(error)),
-        Written::NotRestored { kept, error } => Err(Refusal::Reason(
-            file_batch::not_restored_words(path, &kept, &error),
-        )),
-    }
+fn completed<T>(outcome: Written<T>) -> Result<T, Refusal> {
+    outcome.map_err(Refusal::Disk)
 }
 
 /// Write `after` while the file holds `expected` (`None`: while there is no file).
@@ -127,7 +120,7 @@ pub fn write_guarded(
 ) -> Result<Wrote, Refusal> {
     writable(root, path)?;
     let act = FileAct::save(path, expected.map(str::to_owned), after);
-    Ok(Wrote(Arc::new(completed(path, act)?)))
+    Ok(Wrote(Arc::new(completed(act)?)))
 }
 
 pub(crate) fn replace(
@@ -137,14 +130,14 @@ pub(crate) fn replace(
     after: &str,
 ) -> Result<WriteUndo, Refusal> {
     writable(root, path)?;
-    let act = completed(path, FileAct::save(path, before.to_owned(), after))?;
+    let act = completed(FileAct::save(path, before.to_owned(), after))?;
     Ok(WriteUndo(Arc::new(act)))
 }
 
 pub fn restore(undo: &WriteUndo, root: Option<&Path>, path: &Path) -> Result<(), Refusal> {
     writable(root, path)?;
     let back = undo.0.restore_at(path).expect("one replacement");
-    completed(path, back)
+    completed(back)
 }
 
 pub fn restore_entry(undo: &WriteUndo, root: &Path, relative: &str) -> Result<(), String> {
@@ -155,13 +148,21 @@ pub fn restore_entry(undo: &WriteUndo, root: &Path, relative: &str) -> Result<()
 pub fn restore_files(act: &FileAct, root: &Path, relative: &str) -> Result<(), String> {
     writable(Some(root), &note_path(root, relative)?)
         .map_err(|error| error.note_words(relative))?;
-    act.undo_with(|_, _| Action::CopyInto(root))
+    act.undo()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a Session note's save owns its draft"
+)]
 pub fn replace_session(path: &Path, before: &str, after: &str) -> Result<WriteUndo, String> {
-    replace(None, path, before, after).map_err(|error| error.explain(path, Action::SeparateSession))
+    replace(None, path, before, after).map_err(|error| error.words(path))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a Library entry is not a World note"
+)]
 pub fn replace_entry(
     root: &Path,
     relative: &str,
@@ -280,6 +281,10 @@ where
     }
 }
 
+#[expect(
+    clippy::type_complexity,
+    reason = "goes when Sessions and World use Acts"
+)]
 pub fn named_separations<'a, S: 'a, T: Separated + 'a>(
     frame: &PaneFrame,
     store: &'a Results<SeparationOwner<S>, Separation<S, T>>,

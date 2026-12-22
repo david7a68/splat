@@ -3,8 +3,6 @@
 //! (`Party 4 · 1 bloodied`).
 use crate::design::{HpState, hp_state};
 
-/// One combatant as the side lines count it: its side, its HP and maximum, and whether it is in
-/// the fight now.
 pub struct Combatant<'a> {
     pub side: &'a str,
     pub hp: Option<i64>,
@@ -12,7 +10,6 @@ pub struct Combatant<'a> {
     pub present: bool,
 }
 
-/// The side lines of `combatants`: every side that has one in the fight now.
 pub fn side_lines<'a>(combatants: impl IntoIterator<Item = Combatant<'a>>) -> Vec<String> {
     let mut sides: Vec<(&str, usize, usize, usize)> = Vec::new();
     for combatant in combatants.into_iter().filter(|c| c.present) {
@@ -46,7 +43,6 @@ pub fn side_lines<'a>(combatants: impl IntoIterator<Item = Combatant<'a>>) -> Ve
         .collect()
 }
 
-/// The side lines of the open run.
 pub fn of_run(run: &crate::encounter_run::Run) -> Vec<String> {
     side_lines(run.state().participants.iter().map(|p| Combatant {
         side: &p.side,

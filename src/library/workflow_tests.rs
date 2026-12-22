@@ -113,11 +113,11 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     });
     let target = root.join(&paths[1]);
     let words = fs::read(&target).unwrap();
-    use splat_campaign::file_batch::{Written, write};
+    use splat_campaign::file_batch::write;
     let _ = write(&target, Some(b"stale"), &words);
     library = route(campaigns, library, &StateContext::new());
     let after_refusal = library.kept.marks();
-    let Written::Done(()) = write(&target, Some(&words), &words) else {
+    let Ok(()) = write(&target, Some(&words), &words) else {
         panic!("replace the fixture with the same bytes");
     };
     library = route(campaigns, library, &StateContext::new());
@@ -159,21 +159,18 @@ pub fn iter14_e_changed_files_end_every_undo_result(
         let [source, copy] = [0, 1].map(|index| root.join(&paths[index]));
         let copied = fs::read_to_string(&copy).unwrap();
         fs::remove_file(&copy).unwrap();
-        let act = FileAct::write_with(
-            vec![
-                Change {
-                    path: copy,
-                    before: None,
-                    after: copied,
-                },
-                Change {
-                    path: source,
-                    after: format!("{referring}\n[[Copied]]\n"),
-                    before: Some(referring.clone()),
-                },
-            ],
-            |_| splat_campaign::file_batch::Action::Write,
-        )
+        let act = FileAct::write(vec![
+            Change {
+                path: copy,
+                before: None,
+                after: copied,
+            },
+            Change {
+                path: source,
+                after: format!("{referring}\n[[Copied]]\n"),
+                before: Some(referring.clone()),
+            },
+        ])
         .unwrap();
         library.kept.push_copy(DependencyUndo {
             root: root.clone(),

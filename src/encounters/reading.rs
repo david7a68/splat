@@ -70,10 +70,7 @@ impl<'a> Inputs<'a> {
 /// sheet, a rule of the run settings, an NPC that fights) and the campaign's document (its
 /// packages, its run folder, its settings). A session note, a Timeline event, a plain World note,
 /// a recording or a run file (the run folder has a watch of its own) moves nothing for it.
-pub(super) static LISTED: Concern = Concern {
-    name: "encounters: notes the list reads",
-    test: listed,
-};
+pub(super) const LISTED: Concern = listed;
 
 fn listed(change: &Change<'_>) -> bool {
     [change.before, change.after]
@@ -125,11 +122,11 @@ impl Basis {
             campaign: inputs.campaign.clone(),
             modules: inputs.modules.to_vec(),
             seen: Seen::begin(
-                std::iter::once((inputs.campaign.path.as_path(), &LISTED)).chain(
+                std::iter::once((inputs.campaign.path.as_path(), LISTED)).chain(
                     inputs
                         .modules
                         .iter()
-                        .map(|module| (module.path.as_path(), &ANY)),
+                        .map(|module| (module.path.as_path(), ANY)),
                 ),
             ),
         }

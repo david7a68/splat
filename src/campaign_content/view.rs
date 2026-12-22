@@ -1,7 +1,6 @@
 use super::Proposal;
 use super::{
-    CampaignContent, FileAction, FileState, MISSING_CAMPAIGN, manifest_mark, manifest_on_disk,
-    needed_by, package_count,
+    CampaignContent, MISSING_CAMPAIGN, manifest_mark, manifest_on_disk, needed_by, package_count,
 };
 use crate::campaigns::Campaigns;
 use crate::content_workspace::{EntryRef, PackageSelection, Selection};
@@ -233,8 +232,8 @@ impl CampaignContent {
             "Discarded the Package selections draft.",
             "Undo discard of Package selections",
             move |page| {
-                FileState::read(&file, baseline.as_deref().map(str::as_bytes))
-                    .verify(FileAction::Write)?;
+                splat_content_ui::file_batch::holds(&file, baseline.as_deref().map(str::as_bytes))
+                    .map_err(|why| why.words(&file))?;
                 let s = page.current()?;
                 if s.document.changed() || s.document.campaign.path.join(&s.document.path) != file {
                     return Err("Package selections changed. Review them here.".into());
@@ -673,8 +672,9 @@ impl CampaignContent {
             format!("Undo discard of {name}"),
             move |page| {
                 let active = page.active.as_ref().ok_or("Select a campaign first.")?;
-                FileState::read(&active.path.join(&path), Some(baseline.as_bytes()))
-                    .verify(FileAction::Edit(&path))?;
+                let file = active.path.join(&path);
+                splat_content_ui::file_batch::holds(&file, Some(baseline.as_bytes()))
+                    .map_err(|why| why.words(&file))?;
                 let r = page
                     .repairs
                     .iter_mut()

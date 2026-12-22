@@ -4,7 +4,7 @@ use crate::{
     content_workspace::CampaignDocument,
     persistence::Campaign,
 };
-use splat_campaign::file_batch::{self, Identity, Print, Written, trash::Bin};
+use splat_campaign::file_batch::{self, Identity, Print, Seen, trash::Bin};
 use splat_content::file_fault::on_read;
 use std::{
     collections::HashMap,
@@ -251,12 +251,14 @@ impl Preview {
                     continue;
                 }
             }
-            let written = file_batch::discard_seen(path, &archive.print, &archive.bin);
-            if matches!(written, Written::Done(())) {
-                report.deleted += 1;
-                report.trashed += usize::from(archive.bin.is_trash());
+            let written = file_batch::discard(path, Seen::Print(&archive.print), &archive.bin);
+            match written {
+                Ok(_) => {
+                    report.deleted += 1;
+                    report.trashed += usize::from(archive.bin.is_trash());
+                }
+                Err(why) => report.faults.push(why.words(&relative)),
             }
-            report.faults.extend(written.words(&relative));
         }
         report
     }

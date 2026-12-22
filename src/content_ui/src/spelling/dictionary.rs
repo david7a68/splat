@@ -123,7 +123,7 @@ fn bundled(name: &str) -> Option<Dictionary> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use splat_campaign::file_batch::{self, Written};
+    use splat_campaign::file_batch;
 
     #[test]
     fn regional_english_and_fallback() {
@@ -154,7 +154,7 @@ mod tests {
         let put = |name: &str, text: &str| {
             assert!(matches!(
                 file_batch::write(&dir.path().join(name), None, text.as_bytes()),
-                Written::Done(())
+                Ok(())
             ));
         };
         put("fr_CA.aff", "SET UTF-8\n");

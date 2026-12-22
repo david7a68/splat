@@ -2423,9 +2423,7 @@ mod tests {
         // session's words as they were. The press, from a line one frame old, writes nothing;
         // the next frame offers none.
         let count = book.events().len();
-        book.event_mut(&elsewhere)
-            .unwrap()
-            .set_own_session(Some(tonight.id));
+        book.event_mut(&elsewhere).unwrap().session = Some(tonight.id);
         book.touch();
         assert_eq!(book.events().len(), count, "no event was added");
         let before_move = read();

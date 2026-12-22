@@ -15,7 +15,7 @@ use crate::trackers::view::{
     Asked, AskedIn, Asking, DueRow, HOUSE_RULE_HELP, MAKE_HOUSE_RULE, RULES_ROUTE, TrackerLine,
     line_actions, notice_id,
 };
-use crate::trackers::{Dated, Definition, Trackers};
+use crate::trackers::{Act, Dated, Definition, Notice, Trackers, clock_now};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -25,7 +25,6 @@ const HERE: AskedIn = AskedIn::Trackers;
 
 #[derive(Default)]
 pub struct State {
-    /// The notice that the next frame shows and focuses.
     jump: Option<NoticeRef>,
     more_folded: bool,
     find: String,
@@ -127,7 +126,6 @@ pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
     }
 }
 
-/// Ctrl+T: open Trackers, or go back.
 pub(crate) fn toggle(root: &mut SplatRoot) {
     if reveal(root, None) {
         root.app.lookup.toggle_trackers();
@@ -160,14 +158,32 @@ pub(crate) fn results(
     scope: &kit::UndoScope,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    kit::acts(
+    let app = &root.app;
+    // Another campaign's events wait for their Timeline.
+    let events = app.tracker_events.newest_first().filter(|act| {
+        let own = app.timeline.path().zip(act.object.split_once('\n'));
+        own.is_some_and(|(path, (file, event))| {
+            let there = act.refused.is_some() || app.timeline.position(event).is_some();
+            there && path.to_string_lossy() == file
+        })
+    });
+    let mut lines = kit::acts(
+        "tracker-events",
+        scope,
+        events,
+        cx,
+        |root| &mut root.app,
+        |app| &mut app.tracker_events,
+    );
+    lines.extend(kit::acts(
         "trackers-acts",
         scope,
-        root.app.trackers.acts.newest_first(),
+        app.trackers.acts.newest_first(),
         cx,
         |root| &mut root.app.trackers,
         |trackers| &mut trackers.acts,
-    )
+    ));
+    lines
 }
 
 /// The whole view. The DM screen's Lookup tile has its own sides, title and no Close.
@@ -577,7 +593,11 @@ fn due_row(
         let typed = trackers.typed_roll(&roll.key).to_owned();
         let submit = |automatic| {
             let (notice, roll) = (row.notice.clone(), roll.clone());
-            move |root: &mut SplatRoot| root.app.trackers.roll(&notice, &roll, automatic, &HERE)
+            move |root: &mut SplatRoot| {
+                let now = clock_now(&mut root.app.timeline);
+                let trackers = &mut root.app.trackers;
+                trackers.roll(&notice, &roll, automatic, &HERE, now)
+            }
         };
         let button = kit::Button::quiet(roll_id, kit::field::roll_label(&typed, &roll.label))
             .focus_handle(&focus)
@@ -633,7 +653,8 @@ fn due_row(
         .name(format!("Done: {}", row.short))
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
-            root.app.trackers.press_done(&notice, &ticks, &HERE)
+            let now = clock_now(&mut root.app.timeline);
+            root.app.trackers.press_done(&notice, &ticks, &HERE, now)
         }));
     let mut finish = kit::flex_row()
         .flex_none()
@@ -641,23 +662,25 @@ fn due_row(
         .gap(XS)
         .child(done)
         .children(jump.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
+    let end = |act: for<'a> fn(&'a Notice) -> Act<'a>| {
+        let notice = row.notice.clone();
+        move |root: &mut SplatRoot| {
+            let now = clock_now(&mut root.app.timeline);
+            root.app.trackers.end(&notice, act(&notice), &HERE, now)
+        }
+    };
     if !row.checks.is_empty() || row.dismiss_series.is_some() {
         let mut menu = kit::MenuButton::more(id("menu"), id("more"), &row.short);
         if !row.checks.is_empty() {
-            let notice = row.notice.clone();
             let dismiss = kit::MenuItem::new("Dismiss")
                 .detail("End this notice and apply no change.")
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.trackers.press_dismiss(&notice, &HERE)
-                }));
+                .on_click(kit::clicked(cx, end(|drawn| Act::Dismiss { drawn })));
             menu = menu.item(dismiss);
         }
         if let Some(label) = &row.dismiss_series {
-            let notice = row.notice.clone();
-            let all = kit::MenuItem::new(label.clone()).on_click(kit::clicked(cx, move |root| {
-                root.app.trackers.dismiss_all(&notice, &HERE)
-            }));
-            menu = menu.item(all);
+            let all = kit::MenuItem::new(label.clone());
+            let press = end(|drawn| Act::DismissAll { drawn });
+            menu = menu.item(all.on_click(kit::clicked(cx, press)));
         }
         finish = finish.child(menu);
     }
@@ -785,7 +808,6 @@ impl View<'_> {
         block
     }
 
-    /// The value is a button: a press opens its field in its place.
     fn value(
         &self,
         key: &str,

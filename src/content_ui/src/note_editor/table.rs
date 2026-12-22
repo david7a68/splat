@@ -585,7 +585,7 @@ mod tests {
         note.settle();
         assert_eq!(note.source(), original.replace("AB", r"A\|B"));
         assert_eq!(note.view().unwrap().selection.range(), 3..3);
-        let mut draft = crate::note_draft::NoteBody::new(&original);
+        let mut draft = crate::note_draft::NoteBody::new(original);
         let old = draft.revision();
         draft.edit(old, pipe);
         let mut erased = NoteModel::new(note.source());

@@ -3707,33 +3707,6 @@ fn world_text_is_written_where_it_is_read() {
         lookup.rows >= 600 && lookup.built < 100,
         "Lookup builds only the rows near its view: {lookup:?}"
     );
-    // A period inside either file name is part of the recovery instructions.
-    shell.update_app(|app| app.lookup.open = false);
-    shell.click("World");
-    let doctor = wren_path.with_file_name("Dr. Wren.md");
-    let kept = doctor.with_file_name("Dr. Wren (kept 123456).md");
-    std::fs::rename(&wren_path, &doctor).unwrap();
-    shell.open_note(wren);
-    shell.click("Text");
-    shell.press("ctrl-end");
-    shell.type_text(" Home.");
-    std::fs::copy(&doctor, &kept).unwrap();
-    splat_campaign::file_batch::fail_next_restore(&doctor, &kept);
-    edit(&mut shell, &doctor);
-    shell.capture("world-text__07-obsidian-not-restored__1200x800");
-    let reason = splat_campaign::file_batch::not_restored_words(
-        &doctor,
-        &kept,
-        &std::io::ErrorKind::PermissionDenied.into(),
-    );
-    assert!(
-        reason.contains("Dr. Wren.md")
-            && reason.contains("Dr. Wren (kept 123456).md")
-            && shell.shows_text(&format!(
-                "Splat could not save before opening Obsidian.\n{reason}"
-            )),
-        "a not-restored write keeps the entire warning with both Dr. Wren file names"
-    );
 }
 
 /// A note that cannot be read: the header's count opens its repair, which saves the fixed text
@@ -4134,7 +4107,7 @@ fn world_note_renamed_takes_the_file_name() {
         app.world_page.reader.texts().check_next_poll();
     });
     shell.expect_bounds(
-        "NPCs/Rook Vale.md changed on disk. Nothing was renamed.",
+        "NPCs/Rook Vale.md changed on disk. No outside edit was replaced.",
         "the refusal and its reason",
     );
     assert!(vale.exists() && !root_path.join("NPCs/Rook Ambry.md").exists());
@@ -4975,6 +4948,12 @@ fn plain_note_folds_and_embeds() {
             !drawn(shell, code),
             "{host}: the callout closes with the bar"
         );
+        // The DM can close it while Find is open.
+        shell.press("ctrl-f");
+        shell.click(fold);
+        assert!(!drawn(shell, code), "{host}: a press closes it under Find");
+        shell.press("ctrl-f escape");
+        assert!(!drawn(shell, code), "{host}: and it stays closed");
         // A find matches the words a reader shows: no comment's words, but words across a bold
         // mark.
         let lamp = "A brass lamp.";

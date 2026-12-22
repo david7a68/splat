@@ -18,7 +18,14 @@ pub enum MarkdownKey {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declared {
-    Lines,
+    /// Enter in a list item with words: a new item after it in the same list.
+    NewItem,
+    /// Enter on an empty item: the item goes.
+    ItemGone,
+    /// Enter on an empty nested item: it follows its parent item.
+    ItemOut,
+    /// Enter in a quote: a new line, or the end of the quote.
+    QuoteLine,
     /// The words `before` the edit are the words `after` it, with the key's style on or off.
     Style {
         before: Range<usize>,
@@ -27,7 +34,11 @@ pub enum Declared {
         on: bool,
     },
     Pair,
-    Nest,
+    /// Tab or Shift+Tab: the items in the bytes `moved` are one level deeper or further out.
+    Nest {
+        moved: Range<usize>,
+        out: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,11 +75,11 @@ pub(super) fn propose(
     }
     let reading = Reading::of(words);
     let ((range, text, after), declared) = match key {
-        MarkdownKey::Enter => (enter(&reading, selection)?, Declared::Lines),
+        MarkdownKey::Enter => enter(&reading, selection)?,
         MarkdownKey::Strong => toggle(&reading, selection, 2, cell.is_some())?,
         MarkdownKey::Emphasis => toggle(&reading, selection, 1, cell.is_some())?,
-        MarkdownKey::Nest => (nest(&reading, selection, false)?, Declared::Nest),
-        MarkdownKey::Unnest => (nest(&reading, selection, true)?, Declared::Nest),
+        MarkdownKey::Nest => nest(&reading, selection, false)?,
+        MarkdownKey::Unnest => nest(&reading, selection, true)?,
     };
     if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
         return None;
@@ -399,7 +410,7 @@ const fn or_space(blanks: &str) -> &str {
     if blanks.is_empty() { " " } else { blanks }
 }
 
-fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
+fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declared)> {
     let (words, nodes) = (reading.words, &reading.nodes);
     let Range { start, end } = reading.line(selection.start);
     if selection.end > end || reading.verbatim(&selection, false) {
@@ -423,7 +434,7 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
     let node = &nodes[holder];
     let empty = |range: Range<usize>| words[range].trim().is_empty();
     if later.is_none() && empty(marks.end..selection.start) && empty(selection.end..end) {
-        let text = if node.kind.quote() {
+        let (text, declared) = if node.kind.quote() {
             // Keep the item when the quote starts on its marker line.
             let mut outer = reading
                 .around(holder)
@@ -431,15 +442,16 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
             let keep = outer
                 .next()
                 .is_some_and(|i| nodes[i].kind == ITEM && nodes[i].start >= start);
-            words[start..if keep { node.start } else { start }].to_owned()
+            let kept = &words[start..if keep { node.start } else { start }];
+            (kept.to_owned(), Declared::QuoteLine)
         } else if let Some(parent) = reading.parent_item(holder) {
             let task = marks.task.map_or("", |task| &words[task]);
-            first_marks(parent)?.lead + task
+            (first_marks(parent)?.lead + task, Declared::ItemOut)
         } else {
-            String::new()
+            (String::new(), Declared::ItemGone)
         };
         let caret = start + text.len();
-        return Some((start..end, text, caret..caret));
+        return Some(((start..end, text, caret..caret), declared));
     }
     let task = marks.task.as_ref();
     let task = task.map(|task| format!("[ ]{}", or_space(&words[task.start + 3..task.end])));
@@ -457,7 +469,12 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<Rewrite> {
         (selection.start, next)
     };
     let caret = from + text.len();
-    Some((from..selection.end, text, caret..caret))
+    let declared = if node.kind == ITEM {
+        Declared::NewItem
+    } else {
+        Declared::QuoteLine
+    };
+    Some(((from..selection.end, text, caret..caret), declared))
 }
 
 pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
@@ -465,7 +482,7 @@ pub fn in_list_item(words: &str, selection: Range<usize>) -> bool {
     Reading::of(words).item_at(at).is_some()
 }
 
-fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<Rewrite> {
+fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<(Rewrite, Declared)> {
     let (words, nodes) = (reading.words, &reading.nodes);
     let chain =
         |at| successors(reading.item_at(at), |&i| reading.parent_item(i)).collect::<Vec<_>>();
@@ -561,7 +578,8 @@ fn nest(reading: &Reading, selection: Range<usize>, out: bool) -> Option<Rewrite
     let (prefix, suffix) = common(was, &text);
     let edit = moved.start + prefix..through - suffix;
     let text = text[prefix..text.len() - suffix].to_owned();
-    Some((edit, text, place(selection.start)..place(selection.end)))
+    let after = place(selection.start)..place(selection.end);
+    Some(((edit, text, after), Declared::Nest { moved, out }))
 }
 
 /// Whether the items in `moved` are one level deeper (or less deep) in `new`, and all else is the

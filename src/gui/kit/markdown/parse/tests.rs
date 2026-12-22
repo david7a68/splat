@@ -266,10 +266,11 @@ fn blocks_keep_headings_lists_quotes_tables_and_links() {
 fn callouts_fold_by_their_own_place() {
     let note =
         "> [!note]- Outer\n> Words.\n> > [!tip]+ Inner\n> > More.\n\n> [!faq]- Last\n> End.\n";
-    let folds = |flipped: usize, all_open, source| {
-        let flipped = |key: FoldKey| key.at == flipped;
+    let folds = |at: usize, all_open: bool, source| {
+        // The DM's press turns the callout from how the note, or Find, shows it.
+        let pressed = |key: FoldKey| (key.at == at).then_some(!all_open);
         let inputs = Inputs {
-            flipped: Some(&flipped),
+            pressed: Some(&pressed),
             all_open,
             source,
             ..Inputs::default()
@@ -293,6 +294,7 @@ fn callouts_fold_by_their_own_place() {
         folds(9, true, read),
         [(0, true, outer), (1, true, inner), (2, true, last)]
     );
+    assert_eq!(folds(0, true, read), [(0, false, outer), (2, true, last)]);
     assert_eq!(folds(9, false, Source::Visual), folds(9, false, read));
     // A closed callout covers the lines of its words: no blank row stands for them.
     let visual = super::prepare(note, &of(Source::Visual));

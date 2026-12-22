@@ -513,6 +513,7 @@ fn edit_plan(
 /// hold exactly the original values with the changes, or nothing is returned.
 mod in_place {
     use super::{Entry, Mapping, Value};
+    use splat::content::DataFence;
     use std::ops::Range;
 
     /// A step of a path into a field: a key of a mapping, or the first row of a list.
@@ -789,18 +790,8 @@ mod in_place {
         let Some(Step::Key(root)) = path.first() else {
             return Err(CANNOT.into());
         };
-        let fence = |marker: &str| -> Option<std::ops::Range<usize>> {
-            let at = text.find(marker)? + marker.len();
-            let open = text[at..].find("```yaml")? + at;
-            let start = text[open..].find('\n')? + open + 1;
-            let stop = text[start..]
-                .find("\n```")
-                .or_else(|| text[start..].find("\n> ```"))?
-                + start
-                + 1;
-            Some(start..stop)
-        };
-        if let Some(range) = fence(&format!("<!-- splat:yaml path={root} -->")) {
+        let fence = |path| Some(DataFence::find(text, path).ok()??.lines);
+        if let Some(range) = fence(root) {
             return Ok((lines(text, range), &path[1..]));
         }
         let top = |range: std::ops::Range<usize>| {
@@ -819,7 +810,7 @@ mod in_place {
         {
             return Ok((lines, path));
         }
-        fence("<!-- splat:yaml path=splat_payload -->")
+        fence("splat_payload")
             .and_then(top)
             .map(|lines| (lines, path))
             .ok_or_else(|| CANNOT.to_owned())
@@ -1357,11 +1348,12 @@ impl ByHand {
             // An incomplete listing proves nothing. A second copy still ends the result.
             self.read.files_of(id).is_empty()
                 && self.root.as_ref().is_some_and(|(_, root)| {
-                    splat_campaign::file_batch::FileState::read(
+                    splat_campaign::file_batch::holds(
                         &root.join(path.as_str()),
                         Some(text.as_bytes()),
                     )
-                    .changed_file()
+                    .is_err_and(|why| why.changed())
+                    .then_some(&root.join(path.as_str()))
                     .is_none()
                 })
         });
@@ -1648,7 +1640,7 @@ impl ByHand {
     /// its form has unsaved values (the row's Delete waits with [`SAVE_OR_DISCARD`]). A note
     /// that changed since Splat read it stays, and the reason shows.
     pub fn delete(&mut self, id: Uuid) {
-        use splat_campaign::file_batch::{Print, Written, remove_seen};
+        use splat_campaign::file_batch::{Print, remove_seen};
         let Some((_, root)) = self.root.clone() else {
             return;
         };
@@ -1674,25 +1666,25 @@ impl ByHand {
             return;
         };
         let path = root.join(&member.path);
-        let outcome = remove_seen(&path, &Print::of(member.text.as_bytes()));
-        if let Written::Done(bytes) = outcome {
-            self.deleted.record(Deleted {
-                id,
-                name: member.facts.name.clone(),
-                path,
-                bytes: bytes.into_undo(),
-            });
-            self.dropped.owner_changed(&FormOf::Member(id));
-            // The form and the selection have their own owners: the form closes only when it
-            // is this member's (a new character's form stays, with its typed values).
-            if self.form.as_ref().map(Draft::of) == Some(FormOf::Member(id)) {
-                self.form = None;
+        match remove_seen(&path, &Print::of(member.text.as_bytes())) {
+            Ok(bytes) => {
+                self.deleted.record(Deleted {
+                    id,
+                    name: member.facts.name.clone(),
+                    path,
+                    bytes,
+                });
+                self.dropped.owner_changed(&FormOf::Member(id));
+                // The form and the selection have their own owners: the form closes only when it
+                // is this member's (a new character's form stays, with its typed values).
+                if self.form.as_ref().map(Draft::of) == Some(FormOf::Member(id)) {
+                    self.form = None;
+                }
+                if self.selected == Some(id) {
+                    self.selected = None;
+                }
             }
-            if self.selected == Some(id) {
-                self.selected = None;
-            }
-        } else if let Some(words) = outcome.words(&path) {
-            self.delete_error = Some((id, words));
+            Err(why) => self.delete_error = Some((id, why.words(&root.join(&member.path)))),
         }
         self.reload();
     }
@@ -1712,7 +1704,7 @@ impl ByHand {
         use crate::design::results::{
             Cause, FailedAct, Fallback, File, Folder, Kind, Name, Recovery, Refusal, Step, Thing,
         };
-        use splat_campaign::file_batch::{Refusal as Refused, Written, write};
+        use splat_campaign::file_batch::{Refusal as Refused, write};
         self.delete_error = None;
         // Read the folder first: a note that holds the member's id again (a sync brought a
         // copy back) refuses the Undo, so no two notes hold one character.
@@ -1737,12 +1729,12 @@ impl ByHand {
                 return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
             }
             match write(&deleted.path, None, &deleted.bytes) {
-                Written::Done(()) => Ok(()),
-                Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
+                Ok(()) => Ok(()),
+                Err(Refused::Exists | Refused::Changed) => Err(refused(
                     Cause::Occupied(File::CharacterNote),
                     Step::MoveAside,
                 )),
-                Written::Refused(_) | Written::NotRestored { .. } => Err(refused(
+                Err(_) => Err(refused(
                     Cause::FolderNotWritable(Folder::Characters),
                     Step::FixOutside(Folder::Characters),
                 )),
@@ -1796,14 +1788,13 @@ impl ByHand {
             )]
             let wrote =
                 splat_content_ui::file_act::save_entry(&root, &path, baseline.as_deref(), &text);
-            match wrote {
-                Err(error) if error == crate::library::NOTE_CHANGED.as_str() => Err(match prompt {
+            // The folder read above knows more of a changed note than the refused write.
+            wrote
+                .map(|(entry, _)| entry.id)
+                .map_err(|error| match prompt {
                     Prompt::Changed(words) => words,
-                    // The note changed after the folder read.
-                    _ => format!("{path} changed. Check the note before discarding your edits."),
-                }),
-                other => other.map(|(entry, _)| entry.id),
-            }
+                    _ => error,
+                })
         });
         match written {
             Ok(id) => {
@@ -1966,6 +1957,14 @@ mod tests {
             edited_note(&rich, &saved, &passive).as_deref(),
             Ok(rich.replacen("value: 13 #", "value: 15 #", 1).as_str())
         );
+        // The closing line may lack its space. The DM's code block below is not data.
+        for words in ["", "\n```\npassive_perception: mine\n```\n"] {
+            let below = format!("{}{words}", rich.replacen("\n> ```\n", "\n>```\n", 1));
+            assert_eq!(
+                edited_note(&below, &saved, &passive).as_deref(),
+                Ok(below.replacen("value: 13 #", "value: 15 #", 1).as_str())
+            );
+        }
         // A passive the note does not have yet is added; one the DM cleared goes. The other
         // lines stay, in their order.
         let mut added = saved.clone();

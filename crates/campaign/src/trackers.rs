@@ -1,4 +1,3 @@
-//! House rules in play, and the acts that read or change their tracker ledger.
 pub mod ledger;
 mod record;
 pub use record::{Act, ActionRef, QuickRef, find_quick, roll_range};
@@ -11,24 +10,15 @@ use splat_content::dice::Dice;
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
-/// A `rule` entry with this implementation is a house rule note.
 pub const IMPLEMENTATION: &str = "splat:house_rules";
 
-/// The catalogue snapshot used to locate a campaign's rule notes.
 pub trait RuleSource {
     fn manifest(&self, campaign: &crate::campaign::Campaign) -> Result<String, String>;
-    /// The entry in the index and whether to reread its campaign file before using it.
     fn note(&self, id: Uuid) -> Option<(&crate::content::Entry, bool)>;
     fn loot_sources(&self) -> Arc<Sources>;
-    /// Which load of the index this is: different for each index the process loads, so a
-    /// reader can tell a new index from the one it holds (never by its address, which a freed
-    /// index can hand to the next one).
     fn generation(&self) -> u64;
 }
 
-// Definitions: the members of a house rule note.
-
-/// A tracker: a named number. Its history is in the ledger.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
@@ -49,7 +39,6 @@ pub struct Definition {
     pub marks: Vec<Mark>,
 }
 
-/// The first value: one number, or one for each `per` word.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(
     untagged,
@@ -66,7 +55,6 @@ impl Default for Start {
     }
 }
 
-/// A quick action keeps its effect in the same form that a button checks on press.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Quick {
     pub label: String,
@@ -74,14 +62,11 @@ pub struct Quick {
     pub does: Does,
 }
 
-/// One change of a quick action or a mark: this tracker, or another one.
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracker: Option<String>,
-    /// The line of a tracker with `per` that the change is for. With none, the line the act
-    /// was made on. A day mark names it, because a day has no line of its own.
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,7 +75,6 @@ pub struct Change {
     pub set: Option<i64>,
 }
 
-/// The effect saved in a tile and checked again before recording the action.
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(
     untagged,
@@ -124,7 +108,6 @@ impl Does {
         }
     }
 
-    /// A top-level add or set changes the line whose button was pressed.
     fn changes(&self) -> std::borrow::Cow<'_, [Change]> {
         let (add, set) = match self {
             Self::Add { add, .. } => (Some(add.clone()), None),
@@ -154,7 +137,6 @@ impl Quick {
     }
 }
 
-/// A number, a dice expression, `ask` or `-ask`.
 #[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Amount {
@@ -162,7 +144,6 @@ pub enum Amount {
     Words(String),
 }
 
-/// What an amount asks for at the click.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Add {
     Number(i64),
@@ -185,7 +166,6 @@ impl Amount {
     }
 }
 
-/// A value that raises a notice when a value rises past it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Mark {
@@ -197,7 +177,6 @@ pub struct Mark {
     pub changes: Vec<Change>,
 }
 
-/// A table that a notice rolls: by its key, or with the names it rolls for (`for:`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum MarkTable {
@@ -224,12 +203,9 @@ impl MarkTable {
     }
 }
 
-/// A mark on the campaign's day count: at one day, or every so many days from a day. It raises
-/// a notice as a mark at a value does, and never acts.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DayMark {
-    /// The row's name. With none, the first sentence of `say`.
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -246,7 +222,6 @@ pub struct DayMark {
 }
 
 impl DayMark {
-    /// The next occurrence strictly after today, without replaying earlier days.
     pub fn next_day(&self, today: u64) -> Option<u64> {
         match (self.at, self.every) {
             (Some(day), None) => (day > today).then_some(day),
@@ -260,15 +235,11 @@ impl DayMark {
         }
     }
 
-    /// The days it comes due on, up to `today`, oldest first. `at: 721` is the start of Day
-    /// 721. `every: 30, from: 2` is Day 32, Day 62 and so on; with no `from`, a schedule counts
-    /// from Day 1, the clock's first day.
     pub fn days_until(&self, today: u64) -> impl Iterator<Item = u64> + '_ {
         std::iter::successors(self.next_day(0), |day| self.next_day(*day))
             .take_while(move |day| *day <= today)
     }
 
-    /// The row's name for reading.
     pub fn title(&self) -> &str {
         self.name
             .as_deref()
@@ -284,7 +255,6 @@ impl DayMark {
     }
 }
 
-/// What a notice says and offers: a mark at a value's, or a day mark's.
 #[derive(Clone, Copy)]
 pub struct Says<'a> {
     pub say: &'a str,
@@ -302,13 +272,11 @@ impl Mark {
     }
 }
 
-/// The first sentence of a notice's words: its short name.
 fn first_sentence(say: &str) -> &str {
     say.split_once('.').map_or(say, |(first, _)| first).trim()
 }
 
 impl Definition {
-    /// The value before any entry, for this instance.
     pub fn start(&self, instance: Option<&str>) -> i64 {
         match &self.start {
             Start::Value(value) => *value,
@@ -316,7 +284,6 @@ impl Definition {
         }
     }
 
-    /// The instances: one line for each `per` word, or one line with no name.
     pub fn instances(&self) -> Vec<Option<&str>> {
         if self.per.is_empty() {
             vec![None]
@@ -325,7 +292,6 @@ impl Definition {
         }
     }
 
-    /// Does this tracker have a line for this instance? With `per`, a name of it; else none.
     fn has_line(&self, instance: Option<&str>) -> bool {
         match instance {
             None => self.per.is_empty(),
@@ -334,46 +300,30 @@ impl Definition {
     }
 }
 
-/// A tracker of a note in play, or why its definition cannot be used.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tracker {
     pub key: String,
     pub def: Result<Definition, String>,
-    /// The house rule note that defines it.
     pub note: Uuid,
 }
 
-/// A day mark of a note in play, or why its definition cannot be used.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dated {
     pub key: String,
     pub def: Result<DayMark, String>,
-    /// The house rule note that defines it.
     pub note: Uuid,
 }
 
-/// The house rule notes in play and what they define. Read again when the content changes.
 #[derive(Clone, Default)]
 pub struct Rules {
-    /// The notes in play that were found, by name.
     pub notes: Vec<String>,
-    /// House rules without a tracker or day mark, still reachable from Trackers.
     pub empty_notes: Vec<(Uuid, String)>,
-    /// Keep the name even when the definition cannot be parsed or validated.
     pub member_names: HashMap<(Uuid, String), (String, bool)>,
-    /// Every tracker of those notes, in the notes' order.
     pub trackers: Vec<Tracker>,
-    /// Every day mark of those notes, in the notes' order.
     pub day_marks: Vec<Dated>,
-    /// A note in play that cannot be used, with the reason, and the note when it is known: a note
-    /// in play whose file is gone or moved keeps its problem in its own reader.
     pub problems: Vec<(Option<Uuid>, String)>,
-    /// `Campaign.md` or a note in play that cannot be read, with the reason. It is no empty
-    /// list: no value shows and no act is made until the file can be read.
     pub unreadable: Option<String>,
-    /// Which file `unreadable` is about, for a refused act's next step.
     pub unreadable_file: Option<RulesFile>,
-    /// The campaign's marked tables.
     pub tables: Option<Arc<Sources>>,
 }
 
@@ -382,7 +332,6 @@ impl Rules {
         !self.notes.is_empty() || !self.problems.is_empty() || self.unreadable.is_some()
     }
 
-    /// The same notes, trackers and problems: what the view draws and an act reads.
     pub fn same_definitions(&self, other: &Rules) -> bool {
         (
             &self.notes,
@@ -417,12 +366,10 @@ impl Rules {
             .and_then(|mark| mark.def.as_ref().ok())
     }
 
-    /// A day mark's name for reading, or its key when the mark cannot be used.
     pub fn day_title<'a>(&'a self, key: &'a str) -> &'a str {
         self.day_mark(key).map_or(key, DayMark::title)
     }
 
-    /// A table's name for reading: its heading, never its key.
     pub fn table_name<'a>(&'a self, key: &'a str) -> &'a str {
         self.tables
             .as_ref()
@@ -431,7 +378,6 @@ impl Rules {
     }
 }
 
-/// `splat_in_play: [{id: …}]`.
 pub fn read_in_play(value: Option<&Value>) -> Result<Vec<Uuid>, String> {
     #[derive(Deserialize)]
     struct Reference {
@@ -445,13 +391,11 @@ pub fn read_in_play(value: Option<&Value>) -> Result<Vec<Uuid>, String> {
     }
 }
 
-/// Is this entry a house rule note?
 pub fn is_house_rule_note(entry: &crate::content::Entry) -> bool {
     entry.kind == "rule" && entry.fields.rule_implementation() == Some(IMPLEMENTATION)
 }
 
 impl Rules {
-    /// The rules when `file` cannot be read, with the reader's words.
     pub fn cannot_read(file: RulesFile, error: String) -> Self {
         Self {
             unreadable: Some(error),
@@ -475,8 +419,6 @@ fn members<'a>(
         .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value.clone())))
 }
 
-/// Read the notes in play, or why each cannot be used. Each member is checked alone, so a bad
-/// one is reported and the others still work.
 pub fn read_rules(
     tables: Arc<Sources>,
     notes: Vec<Result<crate::content::Entry, (Uuid, String)>>,
@@ -487,7 +429,6 @@ pub fn read_rules(
         ..Rules::default()
     };
     let mut owners: HashMap<String, Vec<String>> = HashMap::new();
-    // Reserve the keys from the last readable copy. Never use a stale definition.
     for entry in unreadable {
         for (key, _) in members(entry, "trackers").chain(members(entry, "day_marks")) {
             owners.entry(key).or_default().push(entry.name.clone());
@@ -543,7 +484,6 @@ pub fn read_rules(
             });
         }
     }
-    // A key names one member across the notes in play: a tracker or a day mark.
     let shared = |key: &str| {
         owners.get(key).filter(|o| o.len() > 1).map(|notes| {
             format!(
@@ -579,7 +519,6 @@ pub fn read_rules(
     rules
 }
 
-/// A table key resolves to a marked table of the campaign.
 fn check_table(rules: &Rules, key: &str) -> Result<(), String> {
     match &rules.tables {
         Some(tables) => tables.problem(key).map_or(Ok(()), Err),
@@ -587,8 +526,6 @@ fn check_table(rules: &Rules, key: &str) -> Result<(), String> {
     }
 }
 
-/// A change names a tracker in play and a line that tracker has, and one amount. `own` is the
-/// tracker the change belongs to; a day mark has none, so its changes name their tracker.
 fn check_change(
     rules: &Rules,
     own: Option<&Definition>,
@@ -645,7 +582,6 @@ fn check_change(
     }
 }
 
-/// A notice's tables and proposed changes resolve, and no proposed change asks.
 fn check_says(rules: &Rules, own: Option<&Definition>, says: Says<'_>) -> Result<(), String> {
     for t in says.tables {
         check_table(rules, t.key())?;
@@ -659,7 +595,6 @@ fn check_says(rules: &Rules, own: Option<&Definition>, says: Says<'_>) -> Result
     Ok(())
 }
 
-/// Every word of a definition resolves: trackers, tables, instances and amounts.
 pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String> {
     let mut lines = std::collections::HashSet::new();
     for line in &def.per {
@@ -700,8 +635,6 @@ pub fn validate_definition(def: &Definition, rules: &Rules) -> Result<(), String
     Ok(())
 }
 
-/// A day mark has `at` or `every`, a day of 1 or more, `from` only with `every`, and words that
-/// resolve.
 pub fn validate_day_mark(mark: &DayMark, rules: &Rules) -> Result<(), String> {
     match (mark.at, mark.every, mark.from) {
         (Some(0), None, _) | (None, Some(0), _) => {
@@ -714,16 +647,9 @@ pub fn validate_day_mark(mark: &DayMark, rules: &Rules) -> Result<(), String> {
     check_says(rules, None, mark.says())
 }
 
-// ---------------------------------------------------------------------------------------------
-// The replay: values and notices are worked out from the entries, never stored.
-
-/// The campaign's day count, as the Timeline holds it now: its one owner is `timeline::Book`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Today {
-    /// The day the story is on; 0 before the first `Day`.
     Day(u64),
-    /// `Timeline.md` cannot be read, with the Timeline's words. The day marks freeze: no day
-    /// notice is raised or cleared, and no act on one is recorded.
     NotRead(String),
 }
 
@@ -733,59 +659,39 @@ impl Default for Today {
     }
 }
 
-/// An open notice, with its rolls so far.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub id: NoticeRef,
-    /// The member that raised it: the tracker whose change crossed a mark, or the day mark.
     pub key: String,
     pub instance: Option<String>,
     pub rolls: Vec<TableRoll>,
-    /// A day mark's open days, oldest first: one row for them all, which acts on the first.
-    /// Empty for a mark at a value.
     pub days: Vec<u64>,
 }
 
-/// What the ledger says now, for the definitions in play.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     values: HashMap<(String, Option<String>), i64>,
-    /// The open notices, oldest first: the day marks' rows, then the marks at a value.
     pub due: Vec<Notice>,
-    /// The value of each change entry right after it.
     after: HashMap<String, i64>,
-    /// The marks each change entry crossed.
     raised: HashMap<String, Vec<i64>>,
-    /// The notices each change entry ended by taking the value back below their marks, by mark.
     lowered: HashMap<String, Vec<i64>>,
-    /// How many entries name each tracker that no note in play has, in the file's order. They
-    /// count for nothing, and the view names them.
     pub unknown: Vec<(String, usize)>,
-    /// The rule still exists but these ledger entries no longer have a line.
     pub missing_lines: std::collections::BTreeMap<(String, Option<String>), usize>,
-    /// One-time marks keep their outcome when the clock moves back.
     pub finished_days: HashMap<String, &'static str>,
-    /// Saved changes that would take their tracker outside the range of a whole number.
-    /// Keep the entry in the ledger and the last readable value in play.
     pub overflowed: Vec<String>,
-    /// Day marks with too many open notices for a single ledger action.
     pub too_many_days: std::collections::BTreeSet<String>,
-    /// Why the day count is not known while day marks are in play. Then no day notice shows.
     pub clock_not_read: Option<String>,
 }
 
 impl State {
-    /// The value just after this ledger entry.
     pub fn value_after(&self, entry: &str) -> Option<i64> {
         self.after.get(entry).copied()
     }
 
-    /// The marks this change took below their limits.
     pub fn lowered(&self, entry: &str) -> &[i64] {
         self.lowered.get(entry).map_or(&[], Vec::as_slice)
     }
 
-    /// The marks this ledger entry crossed.
     pub fn raised_by(&self, entry: &str) -> &[i64] {
         self.raised.get(entry).map_or(&[], Vec::as_slice)
     }
@@ -801,8 +707,6 @@ impl State {
         self.due.iter().find(|notice| notice.id == *id)
     }
 
-    /// Did a change raise this notice, open or ended? A day notice comes from the day count,
-    /// which no entry of the ledger moves.
     fn raised(&self, id: &NoticeRef) -> bool {
         match id {
             NoticeRef::Value { change, at } => self
@@ -814,16 +718,10 @@ impl State {
     }
 }
 
-/// The value is a plain sum: `start`, then every change in ledger order. A row for a tracker
-/// that is not in play is kept in the file and counts for nothing here. A day mark's notices
-/// are its days up to `today` that no entry ends; raising one writes nothing.
 pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
     let mut state = State::default();
-    // The entries about day notices: which days ended, and the rolls on each.
     let mut ended = std::collections::HashSet::new();
     let mut day_rolls: HashMap<NoticeRef, Vec<TableRoll>> = HashMap::new();
-    // Keep ledger order without shifting rows on every resolution. Only
-    // untouched marks of this line can end on a fall.
     let mut positions: HashMap<NoticeRef, usize> = HashMap::new();
     let mut unknown = HashMap::new();
     let mut count_unknown = |key: &str| {
@@ -835,9 +733,6 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
     };
     let mut pending: HashMap<_, Vec<(usize, i64)>> = HashMap::new();
     let mut closed = std::collections::HashSet::new();
-    // The notices at a value that an entry anywhere in the ledger names: a roll on one, its
-    // Done or its Dismiss. A fall never ends one of them, whatever act or edit put the fall
-    // before the entry.
     let acted_on: std::collections::HashSet<&NoticeRef> =
         ledger.changes.iter().filter_map(Entry::notice).collect();
     for entry in &ledger.changes {
@@ -974,8 +869,6 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
                 mark: key.to_owned(),
                 day,
             };
-            // Dismiss All writes a whole entry per open day. Allow a full campaign's
-            // worth of events in one action. Never present a partial list as all days.
             const MAX_OPEN_DAYS: usize = 30_000;
             let days: Vec<u64> = def
                 .days_until(today)
@@ -996,16 +889,12 @@ pub fn replay(rules: &Rules, ledger: &Ledger, today: &Today) -> State {
             })
         })
         .collect();
-    // Oldest first; marks due on one day keep their notes' order.
     dated.sort_by_key(|notice| notice.days.first().copied());
     dated.append(&mut state.due);
     state.due = dated;
     state
 }
 
-/// The notice the DM clicked, as the files on disk hold it now: the same change and mark, for
-/// the same tracker and name, or the same day of the same day mark. An outside edit that moved
-/// it, or a day count that went back, writes nothing.
 fn open_as_drawn<'a>(state: &'a State, drawn: &Notice) -> Result<&'a Notice, Refused> {
     if let (NoticeRef::Day { .. }, Some(_)) = (&drawn.id, &state.clock_not_read) {
         return Err(Refused::TimelineUnreadable);
@@ -1017,7 +906,6 @@ fn open_as_drawn<'a>(state: &'a State, drawn: &Notice) -> Result<&'a Notice, Ref
     Ok(open)
 }
 
-/// What a notice says and offers: its mark's, or its day mark's.
 pub fn mark_of<'a>(rules: &'a Rules, notice: &Notice) -> Option<Says<'a>> {
     match &notice.id {
         NoticeRef::Value { at, .. } => rules
@@ -1030,7 +918,6 @@ pub fn mark_of<'a>(rules: &'a Rules, notice: &Notice) -> Option<Says<'a>> {
     }
 }
 
-/// A notice's short name: the first sentence of its words, and the name it is for.
 pub fn short_name(rules: &Rules, tracker: &str, instance: Option<&str>, at: i64) -> String {
     let say = rules
         .def(tracker)
@@ -1043,13 +930,11 @@ pub fn short_name(rules: &Rules, tracker: &str, instance: Option<&str>, at: i64)
     }
 }
 
-/// A day notice's short name: the mark's name and the day it is for.
 pub fn day_name(rules: &Rules, mark: &str, day: u64) -> String {
     format!("{}, Day {day}", rules.day_title(mark))
 }
 
 impl Notice {
-    /// Its short name, as the row's actions and the result line say it.
     pub fn name(&self, rules: &Rules) -> String {
         match &self.id {
             NoticeRef::Value { at, .. } => {
@@ -1060,7 +945,6 @@ impl Notice {
     }
 }
 
-/// A tracker's name for reading, with the instance it changed.
 pub fn place_name(rules: &Rules, key: &str, instance: Option<&str>) -> String {
     let name = rules.def(key).map_or(key, |def| def.name.as_str());
     match instance {
@@ -1069,8 +953,6 @@ pub fn place_name(rules: &Rules, key: &str, instance: Option<&str>) -> String {
     }
 }
 
-/// The entries that one Undo removes: the newest entry of this session with the others of its
-/// press, and every entry about a notice that those changes raised.
 pub fn undo_target(ledger: &Ledger, session: Option<Uuid>) -> Vec<Entry> {
     ledger
         .changes
@@ -1080,10 +962,7 @@ pub fn undo_target(ledger: &Ledger, session: Option<Uuid>) -> Vec<Entry> {
         .map_or_else(Vec::new, |newest| with_dependents(ledger, newest))
 }
 
-/// The entries that leave with this one, by Undo or by `Remove`: the others of its press, and
-/// every entry about a notice that those changes raised, in the ledger's order.
 pub fn with_dependents(ledger: &Ledger, seed: &Entry) -> Vec<Entry> {
-    // Follow each press and each notice once, even for a long chain of changes.
     let mut by_press: HashMap<&str, Vec<&Entry>> = HashMap::new();
     let mut by_change: HashMap<&str, Vec<&Entry>> = HashMap::new();
     for entry in &ledger.changes {
@@ -1117,7 +996,6 @@ pub fn with_dependents(ledger: &Ledger, seed: &Entry) -> Vec<Entry> {
         .collect()
 }
 
-/// A single label can look up its change directly. Batch readers build one index.
 pub trait ChangeLookup {
     fn change(&self, id: &str) -> Option<&Entry>;
 }
@@ -1128,8 +1006,6 @@ impl ChangeLookup for Ledger {
     }
 }
 
-/// A notice's short name, from the ledger and the definitions alone: a day notice's mark and
-/// day, or the first sentence of a mark's words with the line of the change that raised it.
 pub fn notice_name(rules: &Rules, ledger: &impl ChangeLookup, notice: &NoticeRef) -> String {
     match notice {
         NoticeRef::Value { change, at } => {
@@ -1145,8 +1021,6 @@ pub fn notice_name(rules: &Rules, ledger: &impl ChangeLookup, notice: &NoticeRef
     }
 }
 
-/// The entry that names an act: the end of a notice, else a tracker change, else a roll. An
-/// Undo also takes the rolls on a notice that the act raised; they do not name it.
 pub fn head(entries: &[Entry]) -> Option<&Entry> {
     entries
         .iter()
@@ -1155,7 +1029,6 @@ pub fn head(entries: &[Entry]) -> Option<&Entry> {
         .or(entries.first())
 }
 
-/// The act's name: the action's own label, or the notice's.
 pub fn label(rules: &Rules, ledger: &impl ChangeLookup, entries: &[Entry]) -> String {
     let Some(entry) = head(entries) else {
         return String::new();
@@ -1183,8 +1056,6 @@ pub fn label(rules: &Rules, ledger: &impl ChangeLookup, entries: &[Entry]) -> St
     }
 }
 
-/// The title of the Major event that `Add to Timeline` makes: the act's label, with the line it
-/// changed, as the action's accessible name says it (`Take seal: Old Guard`).
 pub fn timeline_title(rules: &Rules, ledger: &Ledger, entries: &[Entry]) -> String {
     let label = label(rules, ledger, entries);
     match head(entries)
@@ -1196,8 +1067,6 @@ pub fn timeline_title(rules: &Rules, ledger: &Ledger, entries: &[Entry]) -> Stri
     }
 }
 
-/// The act whose entries about a notice would be left with nothing to name, when the ledger
-/// becomes `next`: a notice that a change raised in `ledger` and raises no more in `next`.
 pub fn orphaned(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) -> Option<String> {
     let (before, after) = (replay(rules, ledger, today), replay(rules, next, today));
     let orphan = next.changes.iter().find(|entry| {
@@ -1214,7 +1083,6 @@ pub fn orphaned(rules: &Rules, today: &Today, ledger: &Ledger, next: &Ledger) ->
     Some(label(rules, next, &press))
 }
 
-/// Build the Undo shown for this session against the ledger as it stands now.
 pub fn undo_op(
     rules: &Rules,
     today: &Today,
@@ -1233,68 +1101,48 @@ pub fn undo_op(
     Ok(op)
 }
 
-/// Why entries removed from a tracker history cannot go back.
 pub enum RestoreFault {
     Stale(Refused),
     Dependent(String),
 }
 
-/// Why a tracker act wrote nothing: a closed list of causes, with names but no words (ruling M7).
-/// The app writes every word, with the act it was (`design::results::Refusal`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// The tracker's `min` (ruling M13): no next step.
-    BelowMin { tracker: String, min: i64 },
-    /// Every name of the table was rolled (ruling M13): no next step.
+    BelowMin {
+        tracker: String,
+        min: i64,
+    },
     EveryNameRolled,
-    /// A fault in the tracker rules: the change names a line its tracker does not have. No line
-    /// when the action names none.
     NoLine {
         tracker: String,
         line: Option<String>,
     },
-    /// A fault in the tracker rules: no tracker in play has this key.
     UnknownTracker(String),
-    /// A fault in the tracker rules: a change of this tracker has no add or set.
     NoAmount(String),
-    /// A change of this tracker has an amount Splat cannot read.
     BadAmount(String),
-    /// No roll table has this key.
     UnknownTable(String),
-    /// This roll table cannot roll: its dice or rows have a fault.
     TableCannotRoll(String),
-    /// The dice rolled a total that no row of the table has.
-    NoRow { table: String, total: i64 },
-    /// An action that asks for a number got none.
+    NoRow {
+        table: String,
+        total: i64,
+    },
     NoNumber,
-    /// The thing the DM pressed changed since it was drawn.
     Changed(Part),
-    /// The notice the DM pressed is no longer due.
     NoLongerDue,
-    /// An entry, or the entry before it, is no longer in `Trackers.md`.
     Gone(Part),
-    /// `Trackers.md` changed on disk since the Undo was drawn.
     LedgerChanged,
-    /// A house rule note changed on disk since the view drew it.
     RulesChanged,
-    /// A file of the tracker rules cannot be read: `Campaign.md` or a house rule note in play.
     RulesUnreadable(RulesFile),
-    /// The day count cannot be read from the Timeline.
     TimelineUnreadable,
-    /// A later entry needs this one: its label.
     DependsOn(String),
 }
 
-/// A file the tracker rules are read from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RulesFile {
-    /// `Campaign.md`, which lists the house rule notes in play.
     Manifest,
-    /// A house rule note in play.
     HouseRuleNote,
 }
 
-/// The part of the files that a refused act was about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Notice,
@@ -1307,7 +1155,6 @@ pub enum Part {
     DayCount,
 }
 
-/// Put removed entries back only while their places and later acts still allow it.
 pub fn restore_op(
     rules: &Rules,
     today: &Today,

@@ -1,7 +1,3 @@
-//! `Trackers.md`, the ledger: one ordered list of acts in the campaign's root. This module is
-//! its one reader and its one writer. An act is applied to the file as it is on disk at the
-//! click, and saved with the shared atomic write and its outside-change check
-//! (`file_batch::apply`), so one act writes one file and never half of it.
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 use std::{
@@ -11,7 +7,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// The ledger's file name, in the campaign's root folder.
 pub const FILE: &str = "Trackers.md";
 const VERSION: u32 = 1;
 
@@ -19,7 +14,6 @@ fn version() -> u32 {
     VERSION
 }
 
-/// The whole file: a version, the acts in order, and one line of free text for a value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ledger {
     #[serde(default = "version")]
@@ -28,7 +22,6 @@ pub struct Ledger {
     pub changes: Vec<Entry>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: BTreeMap<String, String>,
-    /// Keys this version does not know stay in the file.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -44,7 +37,6 @@ impl Default for Ledger {
     }
 }
 
-/// A press may write several entries. Each entry records exactly one change or notice action.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Fields")]
 pub struct Entry {
@@ -87,7 +79,6 @@ pub struct ValueChange {
     pub row: Option<String>,
 }
 
-/// A change fits a signed 32-bit number. The sum of changes uses 64 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Delta {
@@ -130,7 +121,6 @@ impl Serialize for NoticeAct {
     }
 }
 
-/// The flat properties in Trackers.md. No partial or conflicting combination reaches replay.
 #[derive(Deserialize)]
 struct Fields {
     id: String,
@@ -242,9 +232,6 @@ impl TryFrom<Fields> for Entry {
     }
 }
 
-/// A notice's identity. A mark at a value: the change that crossed the mark, and the mark's
-/// value. A day mark: its key and the day it comes due on, so a notice is the same period
-/// whatever event moved the clock there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum NoticeRef {
@@ -253,7 +240,6 @@ pub enum NoticeRef {
 }
 
 impl NoticeRef {
-    /// The change that raised a notice at a value; a day notice has none.
     pub fn change(&self) -> Option<&str> {
         match self {
             Self::Value { change, .. } => Some(change),
@@ -262,7 +248,6 @@ impl NoticeRef {
     }
 }
 
-/// A quick action's dice (`"1d6: [4]"`), or a notice's roll on a table.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Roll {
@@ -355,7 +340,6 @@ impl Entry {
         )
     }
 
-    /// The entries of one act: those that share its `use`, or itself.
     pub fn same_press(&self, other: &Entry) -> bool {
         match (&self.press, &other.press) {
             (Some(a), Some(b)) => a == b,
@@ -364,31 +348,21 @@ impl Entry {
     }
 }
 
-/// A new entry ID: `c-` and eight hex digits.
 pub(super) fn new_id(prefix: &str, id: Uuid) -> String {
     let id = id.simple().to_string();
     format!("{prefix}-{}", &id[id.len() - 8..])
 }
 
-/// One act, as a change of the list on disk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    /// New entries at the end. An entry whose ID is already in the file is not added again.
     Append(Vec<Entry>),
-    /// These entries, exactly as they were read, leave the list.
     Remove(Vec<Entry>),
-    /// Entries that a `Remove` took go back, each after the entry it followed then, as that
-    /// entry was read (`None`: at the top), so the acts made since keep their places. Its order
-    /// is the list's.
     Restore(Placed),
 }
 
-/// Removed entries with the entry each one followed when it was removed.
 pub type Placed = Vec<(Option<Entry>, Entry)>;
 
 impl Ledger {
-    /// The file's text. A missing file is an empty ledger; a file that cannot be read is an
-    /// error, and nothing is ever written over it.
     pub fn parse(text: &str) -> Result<Self, String> {
         if text.trim().is_empty() {
             return Ok(Self::default());
@@ -406,14 +380,12 @@ impl Ledger {
         Ok(ledger)
     }
 
-    /// The text to write, with the body of `old` kept below the properties.
     pub fn render(&self, old: &str) -> Result<String, String> {
         let body = crate::note::split_note(old).map_or("", |(_, body)| body);
         let yaml = serde_yaml_ng::to_string(self).map_err(|error| error.to_string())?;
         Ok(format!("---\n{yaml}---\n{body}"))
     }
 
-    /// The place of an entry as read, or a refusal when its ID now holds different fields.
     pub fn position_as_read(
         &self,
         entry: &Entry,
@@ -426,7 +398,6 @@ impl Ledger {
         Ok(at)
     }
 
-    /// The list after `op`, or why it cannot be applied to this list.
     pub fn apply(&self, op: &Op) -> Result<Self, super::Refused> {
         use super::{Part, Refused};
         use std::collections::{HashMap, HashSet};
@@ -452,8 +423,6 @@ impl Ledger {
                 next.changes.retain(|entry| held.contains_key(&entry.id));
             }
             Op::Restore(placed) => {
-                // Splice in ledger order. Each entry may follow one restored just
-                // before it, or the same predecessor as another restored entry.
                 let mut held: HashMap<_, _> =
                     self.changes.iter().map(|old| (&old.id, old)).collect();
                 let mut links = HashMap::new();
@@ -494,7 +463,6 @@ impl Ledger {
     }
 }
 
-/// The YAML between the fences of a properties block.
 fn front_yaml(front: &str) -> &str {
     let inner = front
         .trim_start_matches('\u{feff}')
@@ -504,8 +472,6 @@ fn front_yaml(front: &str) -> &str {
     inner.rsplit_once("---").map_or(inner, |(yaml, _)| yaml)
 }
 
-/// The one rule of what a ledger is: its properties, as parsed, have `trackers_version`. A note
-/// of the DM's with this name is not a ledger, and is never written over.
 fn properties(front: &str) -> Result<Value, String> {
     let value: Value =
         serde_yaml_ng::from_str(front_yaml(front)).map_err(|error| error.to_string())?;
@@ -517,28 +483,21 @@ fn properties(front: &str) -> Result<Value, String> {
     Ok(value)
 }
 
-/// Is this file in a campaign's root the ledger? Its name, and the rule of `properties`.
 pub fn is_ledger(file_name: &str, front: Option<&str>) -> bool {
     file_name.eq_ignore_ascii_case(FILE) && front.is_some_and(|front| properties(front).is_ok())
 }
 
-/// Where the ledger of a campaign lives.
 pub fn path(campaign_root: &Path) -> PathBuf {
     campaign_root.join(FILE)
 }
 
-/// What a save could not do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fault {
-    /// The file on disk cannot be read. Nothing is written.
     NotRead(String),
-    /// The act does not fit the list on disk now. Nothing is written.
     Refused(super::Refused),
-    /// The write failed. Nothing is written, and nothing waits.
     NotSaved(String),
 }
 
-/// The file as it is on disk now: its bytes, or none when it does not exist.
 pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -547,7 +506,6 @@ pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// The ledger in these bytes.
 pub fn parse_bytes(bytes: Option<&[u8]>) -> Result<Ledger, String> {
     match bytes {
         None => Ok(Ledger::default()),
@@ -555,8 +513,6 @@ pub fn parse_bytes(bytes: Option<&[u8]>) -> Result<Ledger, String> {
     }
 }
 
-/// Read the file now, build the act from what it holds, and write the result as one atomic
-/// save. Returns the bytes now on disk and the list they hold.
 pub fn commit(
     path: &Path,
     build: impl FnOnce(&Ledger) -> Result<Op, super::Refused>,
@@ -573,15 +529,8 @@ pub fn commit(
         Ok(text) => text,
         Err(error) => return Err(Fault::NotSaved(error)),
     };
-    use crate::file_batch::{Written, write};
-    match write(path, before.as_deref(), text.as_bytes()) {
-        Written::Done(()) => {}
-        // Each act reads the file again (`read_bytes` above), so a refusal or a file kept
-        // beside needs no baseline here.
-        outcome @ (Written::Refused(_) | Written::NotRestored { .. }) => {
-            return Err(Fault::NotSaved(outcome.words(path).unwrap_or_default()));
-        }
-    }
+    let written = crate::file_batch::write(path, before.as_deref(), text.as_bytes());
+    written.map_err(|why| Fault::NotSaved(why.words(path)))?;
     Ok((text.into_bytes(), next, op))
 }
 
@@ -639,8 +588,6 @@ mod tests {
         let undone = once.apply(&Op::Remove(vec![entry.clone()])).unwrap();
         assert_eq!(undone, ledger);
         assert_eq!(undone.apply(&Op::Remove(vec![entry])).unwrap(), ledger);
-        // Remove's Undo puts entries back after the entry each followed, also after a newer
-        // act, and once only; it refuses when that entry or its own changed on disk.
         let second = ledger.changes[1].clone();
         let placed = vec![(Some(ledger.changes[0].clone()), second.clone())];
         let removed = once.apply(&Op::Remove(vec![second.clone()])).unwrap();
@@ -653,7 +600,6 @@ mod tests {
         gone = once.clone();
         edit(&mut gone.changes[1], 9);
         assert!(gone.apply(&Op::Restore(placed.clone())).is_err());
-        // The entry before it was edited on disk: the place it names is not the place read.
         let mut moved = removed.clone();
         edit(&mut moved.changes[0], 20);
         assert_eq!(
@@ -672,7 +618,6 @@ mod tests {
         let fault = commit(&path, |_| Ok(Op::Append(Vec::new()))).unwrap_err();
         assert!(matches!(fault, Fault::NotRead(_)), "{fault:?}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "---\nchanges: [\n---\n");
-        // A note of the DM's with the ledger's name.
         let note = "---\ntags: [race]\n---\n\n# Trackers\n";
         fs::write(&path, note).unwrap();
         assert!(matches!(

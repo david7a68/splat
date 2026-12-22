@@ -13,6 +13,12 @@ pub fn clock(book: &Book) -> Clock<'_> {
     }
 }
 
+/// The clock at a click: the Timeline follows its file first.
+pub fn clock_now(book: &mut Book) -> Clock<'_> {
+    book.read_if_changed();
+    clock(book)
+}
+
 pub(super) fn poll(
     trackers: &mut Trackers,
     index: Option<Arc<ContentIndex>>,

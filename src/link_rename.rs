@@ -2,7 +2,6 @@
 //! a file that changed or cannot be written is kept and named.
 use crate::design::results::FileEvent;
 use crate::file_act::{self, WriteUndo};
-use crate::file_batch;
 use std::path::{Path, PathBuf};
 
 pub struct Linking {
@@ -38,10 +37,13 @@ impl LinkReport {
     }
 }
 
+/// Whether a Markdown link in a note leads to the renamed file.
+type LeadsTo<'a> = &'a dyn Fn(&str, &str) -> bool;
+
 #[derive(Clone, Copy)]
 pub struct Renames<'a> {
     pub link: &'a dyn Fn(&str, &str) -> Option<String>,
-    pub markdown: Option<(&'a dyn Fn(&str, &str) -> bool, &'a str)>,
+    pub markdown: Option<(LeadsTo<'a>, &'a str)>,
 }
 
 pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(&str, &str) -> Option<String> + 'a {
@@ -220,7 +222,7 @@ pub(crate) fn write(
 ) -> Result<WriteUndo, String> {
     let file = crate::library::note_path(root, path)?;
     file_act::replace(Some(root), &file, before, after)
-        .map_err(|refusal| refusal.explain(Path::new(path), file_batch::Action::UpdateLinks))
+        .map_err(|refusal| refusal.words(Path::new(path)))
 }
 
 struct Written {

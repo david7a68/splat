@@ -158,6 +158,8 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     texts.save_pending();
     texts.fail_writes(campaign.id, retry, None);
     texts.fail_writes(campaign.id, changed, None);
+    let failing = &splat_content_ui::note_draft::FAILING_FILE;
+    failing.set(Some((path(ids[0]), 28)));
     splat_campaign::file_batch::outside::write(path(changed), "# Beacon\nOutside").unwrap();
     // Neither the timer nor a rename check should use the close retry.
     texts.save_pending();
@@ -174,6 +176,7 @@ fn each_window_has_one_world_store_before_and_after_routing() {
     });
     let conflict = texts.disk(campaign.id, changed);
     let written = texts.writes() - before;
+    failing.set(None);
     let expected_files = [
         "# Pier\n",
         "# Beacon\nOutside",

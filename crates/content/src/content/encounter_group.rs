@@ -189,6 +189,31 @@ mod tests {
     }
 
     #[test]
+    fn a_group_that_names_the_wrong_kind_of_note_is_reported() {
+        let mut group = note(
+            "{side: enemies, members: [{creature: {key: 'dnd2024:creatures/goblin_warrior'}}]}",
+        )
+        .unwrap();
+        let mut other = group.clone();
+        other.id = Uuid::new_v4();
+        let id = other.id.to_string();
+        let model = group.fields.get_mut("splat_encounter_group").unwrap();
+        model["encounter"]["id"] = id.clone().into();
+        model["members"][0]["creature"] =
+            serde_yaml_ng::from_str(&format!("{{id: {id}}}")).unwrap();
+        let errors = crate::content::validate(&[group, other]).errors;
+        for words in [
+            "must reference an encounter entry",
+            "must reference a creature entry",
+        ] {
+            assert!(
+                errors.iter().any(|e| e.message.contains(words)),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
     fn an_invalid_group_is_refused_in_words() {
         let id = Uuid::new_v4();
         for (group, words) in [

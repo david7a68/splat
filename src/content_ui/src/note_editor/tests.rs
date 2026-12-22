@@ -554,7 +554,8 @@ fn a_hold_keeps_the_seat_until_it_ends() {
     let seat = model.seat();
     model.hold(NoteByte(4), NoteByte(five + 2));
     assert_eq!((model.holding(), model.seat()), (true, seat));
-    assert_eq!(model.drawn_selection(), [8..five + 2]);
+    let drawn = model.drawn_selection();
+    assert_eq!((drawn.len(), &drawn[0]), (1, &(8..five + 2)));
     let part = select(4..8, false);
     assert_eq!(model.take_display("One two.", part, None), Taken::Same);
     let moved = model.take_display("One two.", Selection::caret(2), None);

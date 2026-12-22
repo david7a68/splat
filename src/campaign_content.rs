@@ -16,7 +16,6 @@ use crate::{
 };
 use splat::character::campaign_package::{self, Applied, Outcome, Proposal, Undone};
 use splat::content::uses::UseTarget;
-use splat_content_ui::file_batch::{Action as FileAction, FileState};
 use std::path::{Path, PathBuf};
 use std::{
     collections::BTreeSet,
@@ -743,9 +742,6 @@ impl CampaignContent {
                         "{user} needs {}, which the Undo would remove.",
                         file_name(&note)
                     ),
-                    Undone::NeedsRepair(words) => format!(
-                        "Undo did not work: {words} Review the affected notes before making another change."
-                    ),
                     Undone::Refused(words) => {
                         self.refresh_pending = false;
                         self.answer = Some(format!(
@@ -1087,9 +1083,7 @@ impl CampaignContent {
             let before = snapshot.manifest_bytes.get(&file).map(Vec::as_slice);
             if campaigns.registered_module(module.id) != Some(module)
                 || before.is_some() != exists
-                || FileState::read(&file, before)
-                    .verify(FileAction::Manifest(path))
-                    .is_err()
+                || splat_content_ui::file_batch::holds(&file, before).is_err()
             {
                 self.answer = Some(format!(
                     "{} changed or cannot be read. Reload before replacing it.",
