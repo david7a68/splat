@@ -295,10 +295,6 @@ impl LinkEdits {
             .map(|file| file.undo.written())
     }
 
-    pub fn written_paths(&self) -> impl Iterator<Item = &Path> {
-        self.written.iter().map(|file| file.undo.path())
-    }
-
     /// A file written again, or that holds other bytes on reload, leaves the Undo for good.
     /// True while the Undo still owns a file.
     pub fn check(&mut self, event: &FileEvent<'_>) -> bool {
