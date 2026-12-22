@@ -387,8 +387,8 @@ impl Encounters {
         let waits = held.or(creature).or(reading);
         let names = BTreeMap::new();
         let names = self.snapshot.as_ref().map_or(&names, |s| &s.known_names);
-        let unread = Entry::parse(&draft.path, &draft.source).ok();
-        let unread = unread.and_then(|entry| check::unread_roster(&entry, names));
+        let unread = draft.entry().ok();
+        let unread = unread.and_then(|entry| check::unread_roster(entry, names));
         let empty = draft.rows.is_empty().then_some("Add participants first.");
         let new = unread
             .or_else(|| draft.empty_group())
@@ -485,7 +485,7 @@ impl Encounters {
         if let Some(fault) = draft.fault(snapshot) {
             return Err(fault.words);
         }
-        let entry = Entry::parse(&draft.path, &draft.source)?;
+        let entry = draft.entry()?;
         let mut rows = Vec::new();
         let mut placed = 0;
         let mut automatic_hp = Vec::new();
@@ -512,7 +512,7 @@ impl Encounters {
         }
         let setup = serde_yaml_ng::to_string(&Plan::setup(&setup).map_err(|e| e.to_string())?);
         let setup = setup.map_err(|e| e.to_string())?;
-        let prose = list_formats::prose(&entry);
+        let prose = list_formats::prose(entry);
         let mut run = Run::new(
             entry.id,
             draft.name.clone(),

@@ -298,7 +298,7 @@ fn reference_id(words: &str) -> Option<Uuid> {
     Uuid::parse_str(backup.strip_suffix(" %%")?).ok()
 }
 
-/// A table row as cells, with a link as its identity when both texts mean one creature.
+/// A table row as cells. A link that Splat wrote equals the bare identity it writes for a lost note.
 fn row_keys(text: [&str; 2]) -> impl Fn(&str) -> Vec<String> {
     fn cells(row: &str) -> impl Iterator<Item = &str> {
         let row = row.strip_prefix('|').unwrap_or(row);
@@ -309,15 +309,12 @@ fn row_keys(text: [&str; 2]) -> impl Fn(&str) -> Vec<String> {
     let rows = text.into_iter().flat_map(str::lines);
     for words in rows.filter(|line| line.starts_with('|')).flat_map(cells) {
         if let Some(id) = reference_id(words) {
-            let shown = links.entry(id).or_insert(Some(words.to_owned()));
-            if shown.as_deref() != Some(words) {
-                *shown = None;
-            }
+            links.entry(id).or_insert_with(|| words.to_owned());
         }
     }
     move |row| {
         let key = |words: &str| match reference_id(words) {
-            Some(id) if links.get(&id).is_some_and(|w| w.as_deref() == Some(words)) => {
+            Some(id) if links.get(&id).is_some_and(|link| link == words) => {
                 format!("[[{id}]]")
             }
             _ => words.to_owned(),

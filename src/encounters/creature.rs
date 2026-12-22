@@ -159,8 +159,8 @@ impl CreatureDraft {
         note_id(&self.source)
     }
 
-    /// The note with the changed fields, and everything else as it was.
-    pub fn text(&self) -> Result<String, String> {
+    /// The changed stats, when the fields can be saved.
+    pub fn stats(&self) -> Result<Vec<(&'static str, i64)>, String> {
         let (now, was) = (&self.fields, &self.saved);
         if now.name.trim().is_empty() {
             return Err("Enter a name.".into());
@@ -180,10 +180,17 @@ impl CreatureDraft {
             stats.push(("initiative", initiative_of(&now.initiative)?));
         }
         let cr = now.cr.trim();
-        let new_cr = now.cr != was.cr;
-        if new_cr && !cr.is_empty() && content::stat_blocks::challenge_xp(cr).is_none() {
+        if now.cr != was.cr && !cr.is_empty() && content::stat_blocks::challenge_xp(cr).is_none() {
             return Err("CR must be a challenge rating, such as 2 or 1/4.".into());
         }
+        Ok(stats)
+    }
+
+    /// The note with the changed fields, and everything else as it was.
+    pub fn text(&self) -> Result<String, String> {
+        let stats = self.stats()?;
+        let (now, was, new) = (&self.fields, &self.saved, self.is_new());
+        let (cr, new_cr) = (now.cr.trim(), now.cr != was.cr);
         let text = if now.body == was.body {
             self.source.clone()
         } else {
@@ -299,6 +306,7 @@ impl Encounters {
 
     pub fn creature_disk(&self) -> Option<DiskView> {
         let form = self.creature.as_ref()?;
+        form.disk.change.as_ref()?;
         let what = ("creature", form.fields.name.as_str());
         form.disk.view(&form.text().unwrap_or_default(), what)
     }

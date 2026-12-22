@@ -2842,11 +2842,7 @@ fn first_ink(
 #[test]
 fn npc_in_encounter() {
     let mut shell = Shell::new("npc-in-encounter", Seed::Campaign);
-    crate::gui::pages::encounters::tests::add_rook_to_new_encounter(
-        &mut shell,
-        "Rook’s ambush",
-        false,
-    );
+    crate::gui::pages::encounters::tests::add_rook_to_new_encounter(&mut shell, "Rook’s ambush");
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty());
     let path = shell.read_app(|app| app.encounters.draft_path().unwrap().to_owned());
