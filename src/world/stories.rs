@@ -62,20 +62,18 @@ impl Reminder {
         line.reminder.as_deref() == Some(self.original.as_str())
     }
 
-    pub(super) fn unique(&self, file: &str) -> Option<Self> {
+    fn unique(&self, file: &str) -> Option<Self> {
         let mut same = read(file).into_iter().filter(|cue| self.same_prompt(cue));
         let cue = same.next()?;
         same.next().is_none().then_some(cue)
     }
 
     pub(super) fn record(&self, before: &str, outcome: &str) -> Result<String, String> {
-        if self.unique(before).as_ref() != Some(self) {
-            return Err(
-                "The reminder changed. Check the note before recording the outcome.".into(),
-            );
-        }
+        let cue = self
+            .unique(before)
+            .ok_or("The reminder changed. Check the note before recording the outcome.")?;
         let mut after = before.to_owned();
-        after.replace_range(self.range.clone(), "");
+        after.replace_range(cue.range, "");
         lines::add_log(&after, &self.entry(outcome))
     }
 

@@ -5,10 +5,8 @@ use crate::gui::theme::Density;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, GeneratedCard};
 use crate::persistence::Campaign;
-use crate::world::checks::{Checks, Findings, Found, ProblemPages, Requested};
-use crate::world::page::{AnswerDraft, CHECK_ROWS as ROWS, CardAct, Layout, NewForm, Pane, Tick};
-use crate::world::page::{View, WorldPage};
-use crate::world::{Passage, SuggestedPlace, WorldType};
+use crate::world::page::{CardAct, Layout, NewForm, Pane};
+use crate::world::{SuggestedPlace, WorldType};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
     px,
@@ -33,9 +31,11 @@ pub(super) fn render(
             );
         }
         Pane::Repair => repair(root, campaign, window, cx),
-        Pane::Unread => unread(root, campaign, cx),
         Pane::Creation => creation(root, index, window, cx),
-        Pane::Checks(view) => checks(root, campaign, index, view, cx),
+        Pane::Checks(view) => {
+            let footer = page_acts(root, None, cx);
+            super::checks::render(root, campaign, index, view, footer, cx)
+        }
         Pane::Note(at) => super::reader::render(root, campaign, index, at, window, cx),
         Pane::Empty => empty(root, cx),
     };
@@ -102,7 +102,7 @@ fn creation(
     let focus = page.take_focus_new_name();
     let shortcut = root.pages.save.on_page();
     let body = if let Some(form) = page.new_form() {
-        new_form(page, form, (focus, shortcut), index, window, cx)
+        new_form(form, (focus, shortcut), index, window, cx)
     } else if let Some(card) = page.card() {
         let copied = root.pages.world.marker.as_ref();
         let copied = copied.and_then(kit::Copied::owner).copied();
@@ -152,7 +152,6 @@ fn suggested_place(
 }
 
 fn new_form(
-    page: &WorldPage,
     form: &NewForm,
     (focus, shortcut): (bool, bool),
     index: &ContentIndex,
@@ -183,7 +182,7 @@ fn new_form(
     };
     let enter = |cx: &mut Context<SplatRoot>| {
         on_key(cx, move |root, campaign, index, _, _| {
-            root.app.world_page.create(id, campaign, index);
+            root.app.world_page.create(campaign, index);
         })
     };
     let escape = |cx: &mut Context<SplatRoot>| {
@@ -192,25 +191,17 @@ fn new_form(
     let create = kit::Button::primary("world-create", label)
         .key_when("Ctrl+S", shortcut)
         .on_click(act(cx, move |root, campaign, index, _, _| {
-            root.app.world_page.create(id, campaign, index);
+            root.app.world_page.create(campaign, index);
         }));
-    let cancel = if form.started() {
-        kit::Button::quiet("world-new-discard", "Discard draft")
-            .name("Discard new note")
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.world_page.discard_form(id);
-            }))
-    } else {
-        kit::Button::quiet("world-new-cancel", "Cancel")
-            .on_click(kit::clicked(cx, |root| root.app.world_page.close_form()))
-    };
+    let cancel = kit::Button::quiet("world-new-cancel", "Cancel")
+        .on_click(kit::clicked(cx, |root| root.app.world_page.close_form()));
     let field = |part: &str| SharedString::from(format!("world-new-{part}-{id}"));
     let name = kit::TextField::new(field("name"), form.name.clone())
         .name("Name")
         .focus(focus)
         .on_change(on_words(cx, move |root, words| {
             let page = &mut root.app.world_page;
-            page.edit_form(id, |form| words.clone_into(&mut form.name));
+            page.edit_form(|form| words.clone_into(&mut form.name));
         }))
         .on_enter(enter(cx))
         .on_escape(escape(cx));
@@ -221,26 +212,11 @@ fn new_form(
             kit::Heading::Panel(&format!("New {subject}")),
             true,
         ));
-    if plain {
-        column = column.children(page.other_forms().map(|other| {
-            let id = other.id;
-            let link = kit::Link::new(
-                SharedString::from(format!("world-continue-note-{id}")),
-                format!("Continue “{}”", other.label()),
-            );
-            kit::wrapping_row()
-                .gap(theme::S)
-                .child(kit::secondary_text("Draft kept"))
-                .child(link.wrap().on_click(kit::clicked(cx, move |root| {
-                    root.app.world_page.continue_form(id);
-                })))
-        }));
-    }
     column = column.child(kit::field("Name", None, None, name));
     if plain {
         let set = move |root: &mut SplatRoot, words: &str| {
             let page = &mut root.app.world_page;
-            page.edit_form(id, |form| words.clone_into(&mut form.note_type));
+            page.edit_form(|form| words.clone_into(&mut form.note_type));
         };
         let field = kit::TextField::new(field("type"), form.note_type.clone())
             .name("Type (optional)")
@@ -264,7 +240,7 @@ fn new_form(
     let place = (!kind.is_none()).then(|| {
         suggested_place(form.place.as_ref(), index, cx, move |root, place| {
             let page = &mut root.app.world_page;
-            page.edit_form(id, |form| form.place = place);
+            page.edit_form(|form| form.place = place);
         })
     });
     column
@@ -373,703 +349,23 @@ pub(crate) fn open_note(root: &mut SplatRoot, path: &str) {
     crate::markdown_view::send_note_link(&root.ctx, path.to_owned(), None);
 }
 
-pub(super) fn answer_button(
-    tick: Tick,
-    at: usize,
-    question: &str,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    kit::Button::quiet(("world-answer", at), "Answer…")
-        .name(format!("Answer {question}"))
-        .on_click(kit::clicked(cx, move |root| {
-            if root.app.world_page.start_answer(tick.clone()) {
-                root.pages.world.focus_answer = true;
-            }
-        }))
-}
-
-fn answer_editor(
-    draft: &AnswerDraft,
-    from_note: bool,
-    focus: bool,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    let (id, words) = (draft.id, &draft.tick.answer);
-    let save = move |root: &mut SplatRoot| root.app.world_page.save_answer(id, None);
-    let close = move |root: &mut SplatRoot| root.app.world_page.close_answer(id);
-    let field = SharedString::from(format!("world-decision-{id}"));
-    let field = kit::TextField::new(field, words.clone())
-        .name("Your answer")
-        .placeholder("What did you decide?")
-        .focus(focus)
-        .on_change(on_words(cx, move |root, words| {
-            root.app.world_page.edit_answer(id, words);
-        }))
-        .on_enter(kit::on_act(cx, save))
-        .on_escape(kit::on_act(cx, close));
-    let back = if from_note {
-        "Back to note"
-    } else {
-        "All questions"
-    };
-    let back = kit::Button::quiet("world-answer-list", back).on_click(kit::clicked(cx, close));
-    let discard = (!words.is_empty()).then(|| {
-        kit::Button::quiet("world-answer-discard", "Discard")
-            .name("Discard answer draft")
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.world_page.discard_answer(id);
-            }))
-    });
-    let moved = draft.moved.map(|at| {
-        let label = format!("Answer moved question on line {}", at + 1);
-        kit::Button::secondary("world-answer-reconnect", label)
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.world_page.save_answer(id, Some(at))
-            }))
-    });
-    let button = kit::Button::secondary("world-answer-save", "Save answer")
-        .blocked(words.trim().is_empty().then_some("Type an answer first."))
-        .on_click(kit::clicked(cx, save));
-    kit::v_flex()
-        .gap(theme::XS)
-        .on_action(cx.listener(move |root, _: &crate::gui::Save, _, cx| {
-            save(root);
-            cx.notify();
-        }))
-        .child(field)
-        .child(kit::button::line(
-            std::iter::once(back)
-                .chain(discard)
-                .chain(moved)
-                .chain([button]),
-        ))
-        .relative()
-        .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
-}
-
-pub(super) fn question_row(
-    page: &WorldPage,
-    index: &ContentIndex,
-    line: &Found,
-    at: usize,
-    words: impl IntoElement,
-    focus: &mut bool,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let tick = page.question(index, line);
-    let active = page.inline_answer(index, line);
-    let resolved = tick.as_ref().is_some_and(Tick::reopening);
-    let row = kit::flex_row();
-    #[cfg(test)]
-    let row = row.id(format!(
-        "world-question-{}-{at}",
-        index.items[line.page].entry.id
-    ));
-    let tick_box = tick.clone().map(|tick| {
-        let action = if resolved { "Reopen" } else { "Resolve" };
-        kit::Checkbox::new(("world-tick", at), "", resolved)
-            .name(format!("{action}: {}", line.words))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.world_page.decide(tick.clone());
-            }))
-    });
-    let answer = tick
-        .filter(|_| !resolved)
-        .map(|tick| answer_button(tick, at, &line.words, cx));
-    let resume = page.answer_for(index, line).filter(|_| active.is_none());
-    let resume = resume.map(|draft| {
-        let id = draft.id;
-        kit::Button::quiet(("world-resume-question", at), "Resume…")
-            .name(format!("Resume answer to {}", line.words))
-            .on_click(resume_answer(id, cx))
-    });
-    let row = row
-        .items_start()
-        .child(div().w(theme::XXL).flex_none().children(tick_box))
-        .child(div().min_w_0().child(words))
-        .children(answer)
-        .children(resume);
-    match active {
-        Some(draft) => kit::v_flex()
-            .child(row)
-            .child(answer_editor(draft, true, std::mem::take(focus), cx))
-            .into_any_element(),
-        None => row.into_any_element(),
-    }
-}
-
-fn resume_answer(
-    id: Uuid,
-    cx: &Context<SplatRoot>,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    kit::clicked(cx, move |root: &mut SplatRoot| {
-        if root.app.world_page.resume_answer(id) {
-            root.pages.world.focus_answer = true;
-        }
-    })
-}
-
-/// The matches of a search in the questions, kept until the notes or the words change.
-pub(super) struct QuestionMatches {
-    generation: u64,
-    resolved: bool,
-    query: String,
-    found: Findings,
-}
-
-fn secondary(words: impl Into<SharedString>) -> gpui::Div {
-    kit::secondary_text(words)
-}
-
-fn note_link(
-    id: impl Into<gpui::ElementId>,
-    index: &ContentIndex,
-    page: usize,
-    cx: &mut Context<SplatRoot>,
-) -> kit::Link {
-    let id_of = index.items[page].entry.id;
-    kit::Link::new(id, index.shown_name(page))
-        .wrap()
-        .on_click(act(cx, move |root, _, index, _, _| {
-            if let Some(page) = index.position(id_of) {
-                root.app.world_page.press_open(index, page, None);
-            }
-        }))
-}
-
-/// The found lines from note `start` on, under their notes. `preview` puts the summary of each
-/// note beside them.
-fn found_lines(
-    root: &SplatRoot,
-    index: &ContentIndex,
-    found: &Findings,
-    start: usize,
-    (questions, preview): (bool, bool),
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
-    let mut place = 0usize;
-    let mut notes = Vec::new();
-    for group in found.groups_from(start).take(ROWS) {
-        let page = group[0].page;
-        let id = index.items[page].entry.id;
-        let mut source = kit::v_flex().gap(theme::XS).min_w_0().flex_1();
-        for line in group {
-            let excerpt = line.source;
-            let link = kit::Link::new(("world-check-line", place), line.words.clone())
-                .wrap()
-                .on_click(act(cx, move |root, _, index, _, _| {
-                    if index.position(id).is_some() {
-                        let line = Passage::Excerpt(excerpt, None);
-                        root.app.world_page.open_passage(id, Some(line));
-                    }
-                }));
-            source = source.child(if questions {
-                let page = &root.app.world_page;
-                question_row(page, index, line, place, link, &mut false, cx)
-            } else {
-                link.into_any_element()
-            });
-            place += 1;
-        }
-        let from = kit::h_flex()
-            .when(questions, |line| line.pl(theme::XXL))
-            .child(secondary("In "))
-            .child(note_link(("world-check-in", page), index, page, cx).small())
-            .pb(theme::S);
-        let summary = index.items[page].summary();
-        let beside = preview && !summary.is_empty() && summary != group[0].words;
-        let beside = beside.then(|| {
-            let words: String = summary.chars().take(200).collect();
-            div().flex_1().min_w_0().child(secondary(words))
-        });
-        let row = kit::flex_row()
-            .items_start()
-            .gap(theme::L)
-            .child(source.child(from))
-            .children(beside);
-        notes.push(row.into_any_element());
-    }
-    notes
-}
-
-fn checks(
-    root: &mut SplatRoot,
-    campaign: &Campaign,
-    index: &ContentIndex,
-    view: View,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let footer = page_acts(root, None, cx);
-    let Some(checks) = root.app.world_page.checks().cloned() else {
-        return pane("world-checks", footer, div());
-    };
-    let page = &root.app.world_page;
-    if view == View::Answer
-        && let Some(draft) = page.answer()
-    {
-        let focus = std::mem::take(&mut root.pages.world.focus_answer);
-        let column = kit::v_flex()
-            .gap(theme::XS)
-            .max_w(theme::READER_MEASURE)
-            .child(title("Answer"))
-            .child(secondary(draft.tick.note_name.clone()))
-            .child(kit::body_text(draft.tick.question.clone()))
-            .child(answer_editor(draft, page.answering_from_note(), focus, cx));
-        return pane("world-answer", footer, column);
-    }
-    if matches!(view, View::Questions | View::Answer) {
-        let column = questions(root, index, &checks, cx);
-        return pane("world-questions", footer, column);
-    }
-    let column = problems(root, campaign, index, &checks, cx);
-    pane("world-problems", footer, column)
-}
-
-fn title(words: impl Into<SharedString>) -> gpui::Div {
-    kit::text(theme::Type::Display, theme::colors().text, words)
-}
-
-fn questions(
-    root: &mut SplatRoot,
-    index: &ContentIndex,
-    checks: &Checks,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    let resolved = root.app.world_page.at.resolved;
-    let query = root.app.world_page.at.question_search.clone();
-    let searching = !query.trim().is_empty();
-    let all = if resolved {
-        &checks.resolved
-    } else {
-        &checks.questions
-    };
-    let kept = root.pages.world.questions.take().filter(|kept| {
-        kept.generation == index.generation() && kept.resolved == resolved && kept.query == query
-    });
-    let kept = searching.then(|| {
-        kept.unwrap_or_else(|| QuestionMatches {
-            generation: index.generation(),
-            resolved,
-            found: all.matching(index, &query),
-            query: query.clone(),
-        })
-    });
-    let found = kept.as_ref().map_or(all, |kept| &kept.found);
-    let open_page = |page: &mut WorldPage| page.at.question_page = (0, 0);
-    let status = kit::Segmented::new(
-        "world-question-status",
-        [
-            format!("Open {}", checks.questions.len()),
-            format!("Resolved {}", checks.resolved.len()),
-        ],
-        usize::from(resolved),
-    )
-    .on_select(kit::on_edit(cx, move |root, at: &usize| {
-        root.app.world_page.at.resolved = *at == 1;
-        open_page(&mut root.app.world_page);
-    }));
-    let filter = kit::TextField::search_for(
-        "world-question-filter",
-        query,
-        "Filter questions",
-        "Find a question or its source…",
-        cx,
-        move |root: &mut SplatRoot, words| {
-            words.clone_into(&mut root.app.world_page.at.question_search);
-            open_page(&mut root.app.world_page);
-        },
-    );
-    let preview = root.pages.world.preview_questions;
-    let mut column = kit::v_flex()
-        .gap(theme::XS)
-        .max_w(if preview {
-            theme::READER_MEASURE * 2. + theme::L
-        } else {
-            theme::READER_MEASURE
-        })
-        .child(title("Questions"))
-        .child(status)
-        .child(div().max_w(theme::READER_MEASURE).child(filter))
-        .child(kit::gap(theme::S));
-    let page = &root.app.world_page;
-    let count = page.answer_count();
-    if count > 0 && (resolved || searching) {
-        let label = format!("All unfinished answers ({count})");
-        let all =
-            kit::Button::quiet("world-all-drafts", label).on_click(kit::clicked(cx, move |root| {
-                let page = &mut root.app.world_page;
-                page.at.resolved = false;
-                page.at.question_search.clear();
-                open_page(page);
-            }));
-        column = column.child(kit::button::line([all]));
-    } else if let Some(draft) = page.answer() {
-        let pager = page.answer_neighbours().map(|(previous, next)| {
-            kit::Pager::new("world-answer-drafts", previous, next)
-                .name("Unfinished answers")
-                .count(format!("{count} unfinished answers"))
-                .on_turn(kit::on_edit(cx, |root, id| {
-                    root.app.world_page.select_answer(*id);
-                }))
-        });
-        let resume = kit::Button::quiet("world-answer-resume", "Resume answer")
-            .on_click(resume_answer(draft.id, cx));
-        let owner = &draft.tick.note_name;
-        column = column
-            .children(pager)
-            .child(secondary(format!("Unfinished answer · {owner}")))
-            .child(kit::body_text(draft.tick.question.clone()))
-            .child(kit::button::line([resume]))
-            .child(kit::rule().mb(theme::S));
-    }
-    if found.is_empty() {
-        column = column.child(secondary(match (searching, resolved) {
-            (true, _) => "No questions match.",
-            (_, true) => "No resolved questions.",
-            (_, false) => "No open questions.",
-        }));
-    }
-    let (cursor, offset) = page.at.question_page;
-    let (previous, current, next) = found.page_starts(cursor, ROWS);
-    if previous.is_some() || next.is_some() {
-        let total = found.groups().len();
-        let start = match (previous, next) {
-            (None, _) => 0,
-            (_, None) => total - found.groups_from(current).take(ROWS).count(),
-            _ => offset,
-        };
-        column = column.child(counted(
-            ("world-questions", None),
-            previous,
-            next,
-            (start, total),
-            cx,
-            |page, at| page.at.question_page = at,
-        ));
-    }
-    column = column.children(found_lines(
-        root,
-        index,
-        found,
-        current,
-        (true, preview),
-        cx,
-    ));
-    root.pages.world.questions = kept;
-    column
-}
-
-/// A pager that counts the notes. The place it turns to is a key and the number of its note.
-fn counted<K: Clone + 'static>(
-    (id, name): (&'static str, Option<&'static str>),
-    previous: Option<K>,
-    next: Option<K>,
-    (start, total): (usize, usize),
-    cx: &Context<SplatRoot>,
-    turn: impl Fn(&mut WorldPage, (K, usize)) + 'static,
-) -> gpui::Div {
-    let end = (start + ROWS).min(total);
-    let previous = previous.map(|at| (at, start.saturating_sub(ROWS)));
-    let pager = kit::Pager::new(id, previous, next.map(|at| (at, start + ROWS)))
-        .count(format!("Notes {}–{end} of {total}", start + 1));
-    let pager = match name {
-        Some(name) => pager.name(name),
-        None => pager,
-    };
-    pager.on_turn(kit::on_edit(cx, move |root, at: &(K, usize)| {
-        turn(&mut root.app.world_page, at.clone());
-    }))
-}
-
-/// A section of things to check, with its pager.
-fn section<K: Clone + 'static>(
-    column: gpui::Div,
-    (title, help): (&'static str, &'static str),
-    (previous, next): (Option<K>, Option<K>),
-    cx: &Context<SplatRoot>,
-    turn: impl Fn(&mut ProblemPages, K) + 'static,
-) -> gpui::Div {
-    let pager = (previous.is_some() || next.is_some()).then(|| {
-        kit::Pager::new(title, previous, next)
-            .name(title)
-            .on_turn(kit::on_edit(cx, move |root, at: &K| {
-                turn(&mut root.app.world_page.problem_pages, at.clone());
-            }))
-    });
-    column
-        .child(kit::heading(kit::Heading::Section(title), false))
-        .child(secondary(help))
-        .children(pager)
-}
-
-/// The keys of the pages before and after the one that starts between `before` and `after`.
-fn turns<'a, K: Clone + 'a>(
-    before: impl Iterator<Item = &'a K>,
-    mut after: impl Iterator<Item = &'a K>,
-) -> (Option<K>, Option<K>) {
-    (before.take(ROWS).last().cloned(), after.nth(ROWS).cloned())
-}
-
-fn problems(
-    root: &SplatRoot,
-    campaign: &Campaign,
-    index: &ContentIndex,
-    checks: &Checks,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    let mut column = kit::v_flex()
-        .gap(theme::XS)
-        .max_w(theme::READER_MEASURE)
-        .child(title(crate::world::page::PROBLEMS_TITLE))
-        .child(secondary(crate::world::page::PROBLEMS_INTRO));
-    let cursors = &root.app.world_page.problem_pages;
-    let links = |cx: &mut Context<SplatRoot>, pages: &[usize]| {
-        let links = pages
-            .iter()
-            .map(|&page| note_link(("world-check-page", page), index, page, cx));
-        kit::wrapping_row().gap_x(theme::S).children(links)
-    };
-    if !checks.loose_dates.is_empty() {
-        let (previous, current, next) = checks.loose_dates.page_starts(cursors.dates, ROWS);
-        let words = (
-            "Dates outside events",
-            "A date in words belongs on an event’s note. An event has a date that Splat can put in order.",
-        );
-        column = section(column, words, (previous, next), cx, |pages, at| {
-            pages.dates = at;
-        });
-        let dates = &checks.loose_dates;
-        column = column.children(found_lines(root, index, dates, current, (false, false), cx));
-    }
-    let wanted = checks.requests();
-    if let Some((first, _)) = wanted.iter().next() {
-        let kept = cursors.requests.as_ref();
-        let kept = kept.filter(|(at, _)| wanted.get_next(at).is_some());
-        let (current, offset) = kept.map_or((first, 0), |(at, offset)| (at, *offset));
-        let from = || wanted.range(current.clone()..);
-        let before = wanted.range(..current.clone()).rev().map(|(key, _)| key);
-        let (previous, next) = turns(before, from().map(|(key, _)| key));
-        let start = match (&previous, &next) {
-            (None, _) => 0,
-            (_, None) => wanted.len() - from().take(ROWS).count(),
-            _ => offset,
-        };
-        let title = "Notes to write";
-        column = column
-            .child(kit::heading(kit::Heading::Section(title), false))
-            .child(secondary(
-                "These links have no note. The most requested note comes first.",
-            ));
-        if previous.is_some() || next.is_some() {
-            column = column.child(counted(
-                (title, Some(title)),
-                previous,
-                next,
-                (start, wanted.len()),
-                cx,
-                |page, at: (Requested, usize)| page.problem_pages.requests = Some(at),
-            ));
-        }
-        for (row, ((lines, name), sources)) in from().take(ROWS).enumerate() {
-            column = column.children(request(
-                root,
-                (campaign.id, index, checks),
-                (row, name, lines.0, sources),
-                cx,
-            ));
-        }
-    }
-    for (at, (title, help, found)) in [
-        (
-            "No summary",
-            "Start each of these with one paragraph that says what the subject is. Lists and Lookup show it.",
-            &checks.no_summary,
-        ),
-        (
-            "Nothing points here",
-            "These notes have no links to or from other notes. They have no place or group.",
-            &checks.alone,
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    .filter(|(_, (.., found))| !found.is_empty())
-    {
-        let cursor = cursors.notes[at];
-        let current = found.range(cursor..).next().map_or(0, |_| cursor);
-        let around = turns(found.range(..current).rev(), found.range(current..));
-        column = section(column, (title, help), around, cx, move |pages, to| {
-            pages.notes[at] = to;
-        });
-        let pages: Vec<_> = found.range(current..).take(ROWS).copied().collect();
-        column = column.child(links(cx, &pages));
-    }
-    for (at, (title, help, found)) in [
-        (
-            "One name on two notes",
-            "A link to this name can point to more than one note. Give each note a distinct name.",
-            &checks.shared_names,
-        ),
-        (
-            "Said twice",
-            "The same sentence is on each of these notes. Keep it on the note of its subject.",
-            &checks.repeated,
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    .filter(|(_, (.., found))| !found.is_empty())
-    {
-        let cursor = &cursors.phrases[at];
-        let current = found.get_next(cursor).map(|_| cursor.clone());
-        let current = current.unwrap_or_default();
-        let before = found.range(..current.clone()).rev().map(|(key, _)| key);
-        let after = found.range(current.clone()..).map(|(key, _)| key);
-        let around = turns(before, after);
-        column = section(column, (title, help), around, cx, move |pages, to| {
-            pages.phrases[at] = to;
-        });
-        for (said, on) in found.range(current..).take(ROWS) {
-            let words = kit::text(theme::Type::Small, theme::colors().text, said.clone());
-            let row = kit::wrapping_row().gap_x(theme::S).child(words);
-            column = column.child(row.child(links(cx, on)));
-        }
-    }
-    column
-}
-
-/// A link that has no note: its name, one line that uses it, and what the DM can do.
-fn request(
-    root: &SplatRoot,
-    (campaign, index, checks): (Uuid, &ContentIndex, &Checks),
-    (row, name, lines, sources): (usize, &str, usize, &[usize]),
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
-    let chosen = root.pages.world.request_source.as_ref();
-    let chosen =
-        chosen.filter(|(id, key, at)| *id == campaign && key == name && *at < sources.len());
-    let source_at = chosen.map_or(0, |(_, _, at)| *at);
-    let Some(&page) = sources.get(source_at) else {
-        return Vec::new();
-    };
-    let source = crate::lookup::NoteFile::of(&index.items[page].entry);
-    let (new, id) = (name.to_owned(), source.id());
-    let new = kit::Button::quiet(("world-write-missing", row), "New note…")
-        .name(format!("New note for {name}"))
-        .on_click(act(cx, move |root, _, index, _, _| {
-            let place = SuggestedPlace::of(index, id);
-            root.app.world_page.begin_named(&new, place);
-        }));
-    let head = kit::wrapping_row()
-        .gap_x(theme::S)
-        .child(kit::body_text(name.to_owned()))
-        .child(new)
-        .child(secondary(crate::design::count(lines, "line", "lines")));
-    let mut shown = vec![head.into_any_element()];
-    let example = checks.example(page, name);
-    if let Some(line) = example.and_then(|at| index.items[page].lines.get(at)) {
-        shown.push(secondary(line.words()).into_any_element());
-    }
-    let path = source.path().to_owned();
-    let request = super::LinkRequest {
-        campaign,
-        source,
-        name: name.to_owned(),
-    };
-    let repair = kit::Link::new(("world-fix-link", row), format!("Repair in {path}"))
-        .wrap()
-        .name(format!("Repair {name} in {path}"))
-        .on_click(act(cx, move |root, campaign, index, _, cx| {
-            repair_link(root, campaign, index, &request, cx);
-        }));
-    shown.push(repair.into_any_element());
-    if sources.len() > 1 {
-        let next = (source_at + 1 < sources.len()).then_some(source_at + 1);
-        let name = name.to_owned();
-        let pager = kit::Pager::new(("world-link-sources", row), source_at.checked_sub(1), next)
-            .name(format!("Sources for {name}"))
-            .count(format!("{} of {}", source_at + 1, sources.len()))
-            .on_turn(kit::on_edit(cx, move |root, &at| {
-                root.pages.world.request_source = Some((campaign, name.clone(), at));
-            }));
-        shown.push(pager.into_any_element());
-    }
-    shown
-}
-
-/// Opens the note with the broken link, and asks its editor to change that link.
-fn repair_link(
-    root: &mut SplatRoot,
-    campaign: &Campaign,
-    index: &ContentIndex,
-    request: &super::LinkRequest,
-    cx: &mut Context<SplatRoot>,
-) {
-    let source = &request.source;
-    let page = index.position(source.id());
-    let Some(page) = page.filter(|&page| index.items[page].entry.path == source.path()) else {
-        return;
-    };
-    if index.items[page].note_role() == Some(crate::world::Role::Session) {
-        let notes = root.app.sessions.gv_notes().iter();
-        let path = |path| crate::world::indexed_path(&campaign.path, path);
-        let mut notes = notes.filter(|note| path(&note.path) == source.path());
-        let Some(id) = notes.next().map(|note| note.id) else {
-            return;
-        };
-        root.app.sessions.open(id);
-        root.show_page(crate::Page::Sessions, cx);
-    } else {
-        root.app.world_page.press_open(index, page, None);
-    }
-    root.pages.world.link_request = Some(request.clone());
-}
-
 /// The name of a file, its folder, and `links` to open it.
 fn file_head(path: &str, links: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
     let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
-    let folder = (!folder.is_empty()).then(|| secondary(format!("{folder}/")));
+    let folder = (!folder.is_empty()).then(|| kit::secondary_text(format!("{folder}/")));
     kit::v_flex()
         .gap(theme::S)
-        .child(title(file.to_owned()))
+        .child(kit::text(
+            theme::Type::Display,
+            theme::colors().text,
+            file.to_owned(),
+        ))
         .child(
             kit::wrapping_row()
                 .gap(theme::S)
                 .children(folder)
                 .children(links),
         )
-}
-
-fn unread(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let footer = page_acts(root, None, cx);
-    let Some(unread) = root.app.world_page.unread() else {
-        return div().into_any_element();
-    };
-    let fault = &unread.fault;
-    let show = kit::OpenFile::Show(campaign.path.join(&*fault.path)).link("world-unread-show");
-    let button = |id: &'static str, label| kit::Button::secondary(id, label).density(Density::Read);
-    let words = format!(
-        "{} {}",
-        fault.pane_headline(),
-        fault.recovery_with_try_again()
-    );
-    let message = kit::Message::new(kit::Tone::Error, words)
-        .action(
-            button("world-unread-again", "Try again").on_click(kit::clicked(cx, |root| {
-                root.app.world_page.unread_again();
-            })),
-        )
-        .action(
-            button("world-unread-close", "Close note").on_click(kit::clicked(cx, |root| {
-                root.app.world_page.close_unread();
-            })),
-        );
-    let details = kit::QuietSection::new("world-unread-details", "Technical details")
-        .child(secondary(fault.system.clone()));
-    let column = file_head(&fault.path, [show.into_any_element()])
-        .child(div().max_w(theme::READER_MEASURE + px(40.0)).child(message))
-        .child(details);
-    pane("world-unread", footer, column)
 }
 
 fn repair(
