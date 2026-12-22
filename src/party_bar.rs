@@ -25,18 +25,29 @@ pub struct Glance {
     pub spell_dc: Option<i64>,
     pub conditions: Vec<Condition>,
     pub hp_from: HpFrom,
-    pub fight_name: Option<String>,
 }
 
 /// What supplies a member's HP, strongest first.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HpFrom {
     Fight,
-    /// A fight of the current session.
-    Tonight,
+    /// The fight of the current session with this name.
+    Tonight(String),
     LongRest,
     #[default]
     Sheet,
+}
+
+impl HpFrom {
+    /// The source, unless it is the sheet or the member's note.
+    pub fn words(&self) -> Option<&str> {
+        match self {
+            Self::Fight => Some("the open fight"),
+            Self::Tonight(name) => Some(name),
+            Self::LongRest => Some("the long rest"),
+            Self::Sheet => None,
+        }
+    }
 }
 
 /// Where the bar's HP comes from: `word` in full, and `short` where that does not fit.
@@ -109,12 +120,10 @@ impl Glance {
         )];
         hp.extend(design::hp_word(self.hp, self.max_hp).map(|(_, word, _)| word.to_owned()));
         hp.extend((self.temp > 0).then(|| format!("Temp HP {}", self.temp)));
-        hp.extend(match (self.hp_from, &self.fight_name) {
-            (_, Some(fight)) => Some(format!("after {fight}")),
-            (HpFrom::Fight, _) => Some("from the open fight".into()),
-            (HpFrom::Tonight, _) => Some("from the session’s fights".into()),
-            (HpFrom::LongRest, _) => Some("after the long rest".into()),
-            (HpFrom::Sheet, _) => (!self.by_hand).then(|| "from the sheet".into()),
+        hp.extend(match (&self.hp_from, self.hp_from.words()) {
+            (HpFrom::Fight, Some(fight)) => Some(format!("from {fight}")),
+            (_, Some(source)) => Some(format!("after {source}")),
+            _ => (!self.by_hand).then(|| "from the sheet".into()),
         });
         let dc = self.spell_dc.map(|dc| format!(" · Spell save DC {dc}"));
         let conditions: Vec<_> = self.conditions.iter().map(Condition::words).collect();

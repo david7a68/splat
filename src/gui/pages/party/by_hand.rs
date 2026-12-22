@@ -116,7 +116,7 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     if let Some(member) = member {
         let max = member.facts.max_hp;
         let now = party.current_hp(&root.pages.party.fight, member.id, max, max, 0);
-        if let (Some(source), Some(hp)) = (now.source, now.hp) {
+        if let (Some(source), Some(hp)) = (now.from.words(), now.hp) {
             kind += &format!(" · Current HP {hp}");
             if now.from == HpFrom::Fight {
                 kind += &format!(" from {source}");

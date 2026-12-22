@@ -41,9 +41,8 @@ pub struct State {
     /// The sheet's page (`SHEET_PAGES`, or `sheet::SYNC_PAGE`).
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
-    run_search: sheet::Search,
+    focus_search: std::cell::Cell<bool>,
     overview_scroll: gpui::ScrollHandle,
-    run_reader: Option<(Uuid, Uuid)>,
     /// The part to bring into view once.
     reveal: std::cell::Cell<Option<String>>,
     /// The sheet whose filter and editor are on screen.
@@ -56,11 +55,10 @@ pub struct State {
     pub(crate) open: HashSet<String>,
     /// The spell in each character's reader.
     spell: HashMap<Uuid, String>,
-    pub(crate) checked: Option<sheet::Checked>,
-    spells: std::cell::RefCell<Option<sheet::Spellbook>>,
+    technical: sheet::Kept<String, String>,
+    spells: sheet::Kept<(Uuid, String), splat_party::party::SheetEntry>,
     hovered_bar: Option<ElementId>,
     pub(crate) members: list::Ribbon,
-    filter: sheet::Filter,
     pub(crate) inventory: inventory::State,
 }
 
@@ -88,20 +86,11 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
         state.choose_dice = None;
     }
     state.reviewing &= here && party.unconfirmed();
-    let run = root.app.encounters.run();
-    let run =
-        run.filter(|run| run.page.sheet_page() == 2 && run.sheet_for == Some(run.panel_row()));
-    let run_reader = run.and_then(|run| Some((run.id(), run.sheet.as_ref()?.definition.splat_id)));
-    if state.run_reader != run_reader {
-        state.run_reader = run_reader;
-        state.run_search.clear();
-    }
     if state.reading != selected {
         state.reading = selected;
         state.reveal.take();
         state.overview_scroll = gpui::ScrollHandle::new();
-        state.search.clear();
-        state.filter = sheet::Filter::Closed;
+        state.search = None;
     }
 }
 

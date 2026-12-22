@@ -49,11 +49,27 @@ type Levels<'a> = BTreeMap<Option<u64>, Level<'a>>;
 struct Sheet<'a> {
     root: &'a SplatRoot,
     record: &'a EntitySnapshot,
-    search: &'a str,
+    place: &'a str,
+    /// Lowercase.
+    search: String,
     filter: Option<SpellFilter>,
+    run: bool,
 }
 
-impl Sheet<'_> {
+impl<'a> Sheet<'a> {
+    fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &'a str, run: bool) -> Self {
+        let (words, filter) = query(searched(root, place).unwrap_or_default());
+        let search = words.to_lowercase();
+        Self {
+            root,
+            record,
+            place,
+            search,
+            filter,
+            run,
+        }
+    }
+
     fn key(&self, kind: &str) -> String {
         format!("party-{}-{kind}", self.record.definition.splat_id)
     }
@@ -67,7 +83,7 @@ impl Sheet<'_> {
     }
 
     fn matches(&self, words: &str) -> bool {
-        self.search.is_empty() || words.to_lowercase().contains(self.search)
+        self.search.is_empty() || words.to_lowercase().contains(&self.search)
     }
 
     fn entry_matches(&self, entry: &SheetEntry) -> bool {
@@ -90,7 +106,7 @@ impl Sheet<'_> {
                 continue;
             };
             let attack = entry.attack.and_then(|i| attacks.get_mut(i)?.take());
-            let matched = entry.matching_fact(self.search);
+            let matched = entry.matching_fact(&self.search);
             let found = matched.is_some()
                 || self.entry_matches(entry)
                 || self.matches(&level_name(entry.level))
@@ -217,7 +233,7 @@ impl Sheet<'_> {
         let tiles =
             (!tiles.is_empty()).then(|| kit::flex_row().flex_wrap().gap(XS).children(tiles));
         let entries = entries.into_iter().filter(|_| filtered || open);
-        let descriptions = entries.map(|(key, entry)| self.description(key, &entry, cx));
+        let descriptions = entries.map(|(key, entry)| entry_row(self.root, key, &entry, cx));
         let column = kit::v_flex()
             .gap(XS)
             .child(header)
@@ -225,22 +241,6 @@ impl Sheet<'_> {
             .children(descriptions)
             .children((!filtered).then(|| self.common_actions(cx)));
         Some(kit::target(column, "Party actions"))
-    }
-
-    fn description(&self, key: String, entry: &SheetEntry, cx: &Context<SplatRoot>) -> AnyElement {
-        let open = self.open(&key);
-        let source = Some(&entry.meta).filter(|source| !source.is_empty());
-        let words = source.map_or_else(
-            || entry.name.clone(),
-            |source| format!("{} · {source}", entry.name),
-        );
-        let row = FoldHeading::new(id(key.clone()), words, open)
-            .child(kit::body_text(entry.name.clone()).flex_1().min_w_0())
-            .child(kit::secondary_text(entry.meta.clone()).min_w_0())
-            .on_toggle(toggle(key, cx));
-        let text = open.then(|| prose(None, entry.body.words()));
-        let text = text.map(|text| div().pl(ICON_SLOT).pb(S).child(text));
-        kit::v_flex().child(row).children(text).into_any_element()
     }
 
     fn common_actions(&self, cx: &Context<SplatRoot>) -> gpui::Div {
@@ -291,8 +291,8 @@ impl Sheet<'_> {
                 .on_toggle(toggle(key, cx))
                 .child(kit::text(Type::Small, colors().accent, words));
             // With the filter field open, the menu stands beside it.
-            let closed = self.root.pages.party.filter == Filter::Closed;
-            let filters = closed.then(|| SpellHost::Party.filters(self.root, cx));
+            let closed = !self.run && searched(self.root, self.place).is_none();
+            let filters = closed.then(|| spell_filters(self.root, self.place, cx));
             header = header.child(fold).children(filters);
         }
         let mut list = kit::v_flex().gap(L);
@@ -313,17 +313,22 @@ impl Sheet<'_> {
                 .child(kit::text(Type::Heading, colors().text, label))
                 .children(group.slots);
             let none = group.spells.is_empty();
+            let mut text = None;
             let tiles = group.spells.into_iter().map(|spell| {
                 let open = selected == Some(&spell.key);
                 if open {
-                    reader = Some(self.spell_text(&spell, cx));
+                    text = Some(self.spell_text(&spell, cx));
                 }
                 self.spell_tile(spell, open, cx)
             });
             let tiles = kit::flex_row().flex_wrap().gap(XS).children(tiles);
+            if !self.run {
+                reader = reader.or(text.take());
+            }
             let tiles = tiles.children(none.then(|| kit::secondary_text("No listed spells")));
             let marker = kit::target(marker, name);
-            list = list.child(kit::v_flex().gap(XS).child(marker).child(tiles));
+            let group = kit::v_flex().gap(XS).child(marker).child(tiles);
+            list = list.child(group.children(text));
         }
         let column = kit::v_flex()
             .gap(XS)
@@ -340,7 +345,7 @@ impl Sheet<'_> {
         let mut view = plain::spell_tile(name, &facts, spell.display);
         let roll = spell.attack.and_then(|attack| {
             let (chip, tile) = (attack.chip, attack.view);
-            if chip.can_preview() {
+            if chip.can_preview() && !self.run {
                 return Some(action_tile::SpellRoll {
                     view: tile,
                     link: chip.link,
@@ -508,9 +513,7 @@ fn compact_facts(
         "Save DC",
         "Concentration",
     ];
-    let preparation = entry
-        .preparation
-        .and_then(|preparation| preparation.label());
+    let preparation = entry.preparation_words();
     let mut facts: Vec<String> = preparation.into_iter().map(str::to_owned).collect();
     for key in shown {
         let Some((_, value)) = display.facts.iter().find(|(label, _)| label == key) else {
@@ -554,6 +557,20 @@ fn level_name(level: Option<u64>) -> String {
     }
 }
 
+/// The run's Spells page. The run's own tiles roll the attacks.
+pub(super) fn spells(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    place: &str,
+    cx: &Context<SplatRoot>,
+) -> gpui::Div {
+    let sheet = Sheet::new(root, record, place, true);
+    let spells = entries(root, record, SPELLS_PAGE);
+    let casting = sheet.casting(sheet.groups(&spells).1, cx);
+    let none = || kit::secondary_text(crate::design::no_matches("spells"));
+    casting.map_or_else(none, |(column, _)| column)
+}
+
 /// The page, and the open spell's text for the foot of the pane.
 pub(super) fn body(
     root: &SplatRoot,
@@ -561,14 +578,9 @@ pub(super) fn body(
     room: Pixels,
     cx: &Context<SplatRoot>,
 ) -> (AnyElement, Option<AnyElement>) {
-    let (search, filter) = root.pages.party.search.query();
-    let sheet = Sheet {
-        root,
-        record,
-        search: &search,
-        filter,
-    };
-    let spells = entries(root, record, 2);
+    let place = place("party", record, 0);
+    let sheet = Sheet::new(root, record, &place, false);
+    let spells = entries(root, record, SPELLS_PAGE);
     let (attacks, levels) = sheet.groups(&spells);
     let rolls = levels.values().flat_map(|level| &level.spells);
     let rolls = rolls.filter(|spell| spell.attack.as_ref().is_some_and(|a| a.chip.can_preview()));

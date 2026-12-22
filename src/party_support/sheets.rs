@@ -22,21 +22,14 @@ use uuid::Uuid;
 mod linked;
 pub use linked::{PendingSheet, SheetOwner, SheetStep};
 
-/// A member's HP and temporary HP after the last fight they were in.
-#[derive(Clone, PartialEq, Eq)]
-struct FightHp {
-    run: Uuid,
-    name: String,
-    values: (i64, i64),
-}
-
 /// The HP that the session's fights and long rest left.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tonight {
     rest_order: u64,
     pub full: bool,
     pub missing: Vec<String>,
-    fights: BTreeMap<Uuid, FightHp>,
+    /// Each member's last fight, its name, and their HP and temporary HP after it.
+    fights: BTreeMap<Uuid, (Uuid, String, (i64, i64))>,
 }
 
 impl Tonight {
@@ -50,11 +43,8 @@ impl Tonight {
     }
 
     pub fn after_fight(&mut self, run: Uuid, name: &str, values: BTreeMap<Uuid, (i64, i64)>) {
-        let name = name.to_owned();
-        self.fights.extend(values.into_iter().map(|(id, values)| {
-            let name = name.clone();
-            (id, FightHp { run, name, values })
-        }));
+        let fight = |(id, values)| (id, (run, name.to_owned(), values));
+        self.fights.extend(values.into_iter().map(fight));
     }
 
     pub fn has_fights(&self) -> bool {
@@ -64,18 +54,16 @@ impl Tonight {
     /// What the next encounter starts with.
     fn carry(&self) -> Carry {
         let mut fights = self.fights.values();
-        let first = fights.next();
-        let from = match first {
+        let from = match fights.next() {
             None => "the long rest",
-            Some(first) if fights.any(|other| other.run != first.run) => "several fights",
-            Some(first) => &first.name,
+            Some((run, ..)) if fights.any(|other| other.0 != *run) => "several fights",
+            Some((_, name, _)) => name,
         };
-        let values = self.fights.iter().map(|(id, fight)| (*id, fight.values));
         Carry {
             rest_order: self.rest_order,
             from: from.to_owned(),
             full: self.full,
-            values: values.collect(),
+            values: self.fights.iter().map(|(id, f)| (*id, f.2)).collect(),
             missing: self.missing.clone(),
         }
     }
@@ -106,13 +94,11 @@ pub struct Party {
 }
 
 /// A member's HP, and what supplied it.
-#[derive(Clone, Copy)]
-pub struct CurrentHp<'a> {
+pub struct CurrentHp {
     pub hp: Option<i64>,
     pub max: Option<i64>,
     pub temp: i64,
     pub from: HpFrom,
-    pub source: Option<&'a str>,
 }
 
 impl Party {
@@ -179,13 +165,8 @@ impl Party {
     /// The sheet gives this member's HP again, until a later fight.
     pub fn long_rest_taken(&mut self, id: &str) {
         let member = self.sheet(id).map(|record| record.definition.splat_id);
-        let fights = self.tonight().map(|tonight| &tonight.fights);
-        if let Some(id) = member
-            && let Some(fight) = fights.and_then(|fights| fights.get(&id))
-        {
-            let run = fight.run;
-            self.rested.insert(id, run);
-        }
+        let fight = member.and_then(|id| Some((id, self.tonight()?.fights.get(&id)?.0)));
+        self.rested.extend(fight);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -197,7 +178,7 @@ impl Party {
     pub fn set_tonight(&mut self, mut tonight: Option<Tonight>) -> Option<Carry> {
         if let Some(session) = &mut tonight {
             let fights = &mut session.fights;
-            fights.retain(|id, fight| self.rested.get(id) != Some(&fight.run));
+            fights.retain(|id, fight| self.rested.get(id) != Some(&fight.0));
         }
         self.tonight.set(tonight);
         self.tonight().map(Tonight::carry)
@@ -205,11 +186,6 @@ impl Party {
 
     pub fn tonight(&self) -> Option<&Tonight> {
         self.tonight.as_ref()
-    }
-
-    /// What supplied a member's HP in this session, apart from the sheet.
-    pub fn hp_source(&self, id: Uuid, max_hp: Option<i64>) -> Option<&str> {
-        self.session_hp(id, max_hp)?.source
     }
 
     pub fn connected(&self) -> bool {
@@ -220,22 +196,6 @@ impl Party {
         self.reader.sheet(id)
     }
 
-    fn session_hp(&self, id: Uuid, max: Option<i64>) -> Option<CurrentHp<'_>> {
-        let tonight = self.tonight()?;
-        let (hp, temp, from, source) = match tonight.fights.get(&id) {
-            Some(FightHp { values, name, .. }) => (values.0, values.1, HpFrom::Tonight, &**name),
-            None if tonight.full => (max?, 0, HpFrom::LongRest, "the long rest"),
-            None => return None,
-        };
-        Some(CurrentHp {
-            hp: Some(hp),
-            max,
-            temp,
-            from,
-            source: Some(source),
-        })
-    }
-
     /// The open fight comes first, then this session, then the sheet.
     pub fn current_hp(
         &self,
@@ -244,30 +204,26 @@ impl Party {
         max: Option<i64>,
         hp: Option<i64>,
         temp: i64,
-    ) -> CurrentHp<'_> {
-        if let Some(row) = run.get(&id) {
-            return CurrentHp {
-                hp: row.hp,
-                max: row.max_hp.or(max),
-                temp: row.temporary_hp,
-                from: HpFrom::Fight,
-                source: Some("the open fight"),
-            };
-        }
-        self.session_hp(id, max).unwrap_or(CurrentHp {
+    ) -> CurrentHp {
+        let tonight = self.tonight();
+        let (hp, max, temp, from) = if let Some(row) = run.get(&id) {
+            (row.hp, row.max_hp.or(max), row.temporary_hp, HpFrom::Fight)
+        } else if let Some((_, name, now)) = tonight.and_then(|t| t.fights.get(&id)) {
+            (Some(now.0), max, now.1, HpFrom::Tonight(name.clone()))
+        } else if max.is_some() && tonight.is_some_and(|tonight| tonight.full) {
+            (max, max, 0, HpFrom::LongRest)
+        } else {
+            (hp, max, temp, HpFrom::Sheet)
+        };
+        CurrentHp {
             hp,
             max,
             temp,
-            from: HpFrom::Sheet,
-            source: None,
-        })
+            from,
+        }
     }
 
-    pub fn sheet_hp(
-        &self,
-        run: &BTreeMap<Uuid, FightRow>,
-        record: &EntitySnapshot,
-    ) -> CurrentHp<'_> {
+    pub fn sheet_hp(&self, run: &BTreeMap<Uuid, FightRow>, record: &EntitySnapshot) -> CurrentHp {
         let (id, hp) = (record.definition.splat_id, record.initial.hp);
         let temp = record.initial.temporary_hp;
         self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
@@ -292,16 +248,12 @@ impl Party {
     }
 
     pub fn glances(&self, run: &BTreeMap<Uuid, FightRow>) -> Vec<Glance> {
-        let hp = |glance: Glance, now: Option<CurrentHp>| {
-            let fight = now.filter(|now| now.from == HpFrom::Tonight);
-            Glance {
-                hp: now.and_then(|now| now.hp),
-                max_hp: now.and_then(|now| now.max),
-                temp: now.map_or(0, |now| now.temp),
-                hp_from: now.map_or(HpFrom::Sheet, |now| now.from),
-                fight_name: fight.and_then(|now| now.source).map(str::to_owned),
-                ..glance
-            }
+        let hp = |glance: Glance, now: CurrentHp| Glance {
+            hp: now.hp,
+            max_hp: now.max,
+            temp: now.temp,
+            hp_from: now.from,
+            ..glance
         };
         let in_run = |id: &Uuid| run.get(id).map(|row| row.conditions.clone());
         let linked = self.reader.members.iter().map(|member| {
@@ -327,7 +279,10 @@ impl Party {
                 conditions: conditions.unwrap_or_default(),
                 ..Glance::default()
             };
-            hp(glance, record.map(|record| self.sheet_hp(run, record)))
+            match record {
+                Some(record) => hp(glance, self.sheet_hp(run, record)),
+                None => glance,
+            }
         });
         let by_hand = self.by_hand.members().iter().map(|member| {
             let facts = &member.facts;
@@ -344,7 +299,7 @@ impl Party {
                 ..Glance::default()
             };
             let now = self.current_hp(run, member.id, facts.max_hp, facts.max_hp, 0);
-            hp(glance, Some(now))
+            hp(glance, now)
         });
         let mut party = linked.chain(by_hand).collect::<Vec<_>>();
         Glance::shorten_names(&mut party);
@@ -353,58 +308,55 @@ impl Party {
 
     /// Where the bar's HP comes from, in words. Each member's hover says its own source.
     pub fn glance_source(&self, glances: &[Glance]) -> Source {
-        let source = |icon, word: &str, short| Source {
+        let hand = |g: &Glance| g.by_hand && g.hp_from == HpFrom::Sheet;
+        let kinds: BTreeSet<_> = glances.iter().map(|g| (&g.hp_from, hand(g))).collect();
+        let kinds: Vec<_> = kinds.into_iter().collect();
+        let (icon, word, short) = match kinds.as_slice() {
+            [] | [(HpFrom::Sheet, false)] => {
+                let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
+                let oldest = sheets.min_by_key(|record| record.source.fetched_at);
+                if let Some(oldest) = oldest {
+                    let fresh = freshness(oldest, self.connected);
+                    return Source {
+                        icon: fresh.icon,
+                        word: format!("Oldest sheet read {}", record_age(oldest)),
+                        short: "Sheets",
+                        sheet_age: Some(compact_age(age(oldest))),
+                        color: fresh.color,
+                    };
+                }
+                (icons::WARN, "No sheets yet".to_owned(), "No sheets")
+            }
+            [(HpFrom::Sheet, true)] => (icons::PARTY, "From the Party page".into(), "Party page"),
+            [(HpFrom::Fight, _)] => (icons::RUN, "From the open fight".into(), "This fight"),
+            [(HpFrom::Fight, _), (HpFrom::Sheet, false)] => (
+                icons::RUN,
+                "From the open fight, else as each sheet says".into(),
+                "Fight and sheets",
+            ),
+            [(HpFrom::LongRest, _)] => {
+                (icons::LONG_REST, "After the long rest".into(), "Long rest")
+            }
+            [(HpFrom::Tonight(name), _)] => {
+                (icons::ENCOUNTERS, format!("After {name}"), "Last fight")
+            }
+            [(HpFrom::Tonight(name), _), (HpFrom::Sheet, false)] => (
+                icons::ENCOUNTERS,
+                format!("After {name}, else as each sheet says"),
+                "Fights and sheets",
+            ),
+            _ => (
+                icons::PARTY,
+                "HP sources vary by character".into(),
+                "Mixed HP",
+            ),
+        };
+        Source {
             icon,
-            word: word.to_owned(),
+            word,
             short,
             sheet_age: None,
             color: colors().muted,
-        };
-        let mut kinds: Vec<_> = glances
-            .iter()
-            .map(|g| {
-                let hand = g.by_hand && g.hp_from == HpFrom::Sheet;
-                (g.hp_from, hand, g.fight_name.as_deref())
-            })
-            .collect();
-        kinds.sort();
-        kinds.dedup();
-        match kinds.as_slice() {
-            [] | [(HpFrom::Sheet, false, _)] => {
-                let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
-                let Some(oldest) = sheets.min_by_key(|record| record.source.fetched_at) else {
-                    return source(icons::WARN, "No sheets yet", "No sheets");
-                };
-                let fresh = freshness(oldest, self.connected);
-                Source {
-                    color: fresh.color,
-                    sheet_age: Some(compact_age(age(oldest))),
-                    ..source(
-                        fresh.icon,
-                        &format!("Oldest sheet read {}", record_age(oldest)),
-                        "Sheets",
-                    )
-                }
-            }
-            [(HpFrom::Sheet, true, _)] => source(icons::PARTY, "From the Party page", "Party page"),
-            [(HpFrom::Fight, ..)] => source(icons::RUN, "From the open fight", "This fight"),
-            [(HpFrom::Fight, ..), (HpFrom::Sheet, false, _)] => source(
-                icons::RUN,
-                "From the open fight, else as each sheet says",
-                "Fight and sheets",
-            ),
-            [(HpFrom::LongRest, ..)] => {
-                source(icons::LONG_REST, "After the long rest", "Long rest")
-            }
-            [(HpFrom::Tonight, _, Some(name))] => {
-                source(icons::ENCOUNTERS, &format!("After {name}"), "Last fight")
-            }
-            [(HpFrom::Tonight, _, Some(name)), (HpFrom::Sheet, false, _)] => source(
-                icons::ENCOUNTERS,
-                &format!("After {name}, else as each sheet says"),
-                "Fights and sheets",
-            ),
-            _ => source(icons::PARTY, "HP sources vary by character", "Mixed HP"),
         }
     }
 
@@ -660,40 +612,43 @@ pub struct SheetEntry {
     pub meta: String,
     pub body: SheetBody,
     pub level: Option<u64>,
-    pub preparation: Option<Preparation>,
+    pub preparation: Option<SpellFilter>,
     ritual: bool,
     /// The place of the spell's attack in [`sheet_chips`].
     pub attack: Option<usize>,
 }
 
-/// A filter's exact words come before a mention in a name or a description.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What a spell can be. A filter's exact words come before a mention in a name or a description.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpellFilter {
     Prepared,
-    Preparation(Preparation),
+    Always,
+    Unprepared,
+    Unknown,
     Ritual,
     Concentration,
 }
 
 impl SpellFilter {
-    pub const CHOICES: [(&'static str, Option<Self>); 7] = [
-        ("All spells", None),
-        ("Prepared", Some(Self::Prepared)),
-        (
-            "Always prepared",
-            Some(Self::Preparation(Preparation::Always)),
-        ),
-        (
-            "Not prepared",
-            Some(Self::Preparation(Preparation::Unprepared)),
-        ),
-        (
-            "Preparation unknown",
-            Some(Self::Preparation(Preparation::Unknown)),
-        ),
-        ("Ritual", Some(Self::Ritual)),
-        ("Concentration", Some(Self::Concentration)),
+    pub const ALL: [Self; 6] = [
+        Self::Prepared,
+        Self::Always,
+        Self::Unprepared,
+        Self::Unknown,
+        Self::Ritual,
+        Self::Concentration,
     ];
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Prepared => "Prepared",
+            Self::Always => "Always prepared",
+            Self::Unprepared => "Not prepared",
+            Self::Unknown => "Preparation unknown",
+            Self::Ritual => "Ritual",
+            Self::Concentration => "Concentration",
+        }
+    }
 
     pub fn parse(search: &str) -> Option<Self> {
         let words = match search.trim() {
@@ -701,26 +656,52 @@ impl SpellFilter {
             "unknown" => "Preparation unknown",
             words => words,
         };
-        let mut choices = Self::CHOICES.into_iter();
-        choices
-            .find(|(label, _)| label.eq_ignore_ascii_case(words))?
-            .1
+        let mut all = Self::ALL.into_iter();
+        all.find(|filter| filter.words().eq_ignore_ascii_case(words))
     }
 
     pub fn matches(self, entry: &SheetEntry) -> bool {
         match self {
-            Self::Prepared => matches!(
-                entry.preparation,
-                Some(Preparation::Prepared | Preparation::Always)
-            ),
-            Self::Preparation(state) => entry.preparation == Some(state),
             Self::Ritual => entry.ritual,
             Self::Concentration => entry.matching_fact("concentration").is_some(),
+            _ => {
+                let always = self == Self::Prepared && entry.preparation == Some(Self::Always);
+                always || entry.preparation == Some(self)
+            }
+        }
+    }
+
+    fn preparation(spell: &Value) -> Self {
+        match spell["prepared"].as_bool() {
+            _ if spell["alwaysPrepared"] == true => Self::Always,
+            Some(true) => Self::Prepared,
+            Some(false) => Self::Unprepared,
+            None => Self::Unknown,
         }
     }
 }
 
 impl SheetEntry {
+    fn new(name: String, meta: String, words: String) -> Self {
+        Self {
+            name,
+            meta,
+            body: SheetBody::Prose(words),
+            level: None,
+            preparation: None,
+            ritual: false,
+            attack: None,
+        }
+    }
+
+    /// How the spell is prepared, unless it is plainly prepared.
+    pub fn preparation_words(&self) -> Option<&'static str> {
+        let state = self
+            .preparation
+            .filter(|state| *state != SpellFilter::Prepared);
+        state.map(SpellFilter::words)
+    }
+
     /// The spell's fact that holds `search` (lowercase), as the spell prints it.
     pub fn matching_fact(&self, search: &str) -> Option<String> {
         let SheetBody::Spell(spell) = &self.body else {
@@ -741,26 +722,6 @@ impl SheetEntry {
             }
         })
     }
-
-    /// An open spell shows its casting facts itself. A closed cantrip needs only the fact
-    /// that matched a search.
-    pub fn heading(&self, open: bool, matched: Option<String>) -> Option<String> {
-        let meta = (!self.meta.is_empty()).then(|| self.meta.clone());
-        if !matches!(self.body, SheetBody::Spell(_)) {
-            return meta;
-        }
-        if open {
-            let preparation = self.preparation.and_then(Preparation::label);
-            return preparation.map(str::to_owned);
-        }
-        if self.level == Some(0) || self.meta.is_empty() {
-            return matched;
-        }
-        match matched.filter(|fact| !self.meta.contains(fact)) {
-            Some(fact) => Some(format!("{} · {fact}", self.meta)),
-            None => meta,
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -774,37 +735,6 @@ impl SheetBody {
         match self {
             Self::Prose(words) => words,
             Self::Spell(display) => &display.description,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Preparation {
-    Prepared,
-    Always,
-    Unprepared,
-    Unknown,
-}
-
-impl Preparation {
-    pub fn label(self) -> Option<&'static str> {
-        match self {
-            Self::Always => Some("Always prepared"),
-            Self::Unprepared => Some("Not prepared"),
-            Self::Unknown => Some("Preparation unknown"),
-            Self::Prepared => None,
-        }
-    }
-
-    fn of(spell: &Value) -> Self {
-        if spell["alwaysPrepared"] == true {
-            Self::Always
-        } else {
-            match spell["prepared"].as_bool() {
-                Some(true) => Self::Prepared,
-                Some(false) => Self::Unprepared,
-                None => Self::Unknown,
-            }
         }
     }
 }
@@ -887,21 +817,14 @@ fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
     let def = Some(&v["definition"])
         .filter(|def| def.is_object())
         .unwrap_or(v);
-    let mut entry = SheetEntry {
-        name: def["name"].as_str()?.into(),
-        meta: String::new(),
-        body: SheetBody::Prose(String::new()),
-        level: def["level"].as_u64(),
-        preparation: None,
-        ritual: false,
-        attack: None,
-    };
+    let name = def["name"].as_str()?.to_owned();
+    let mut entry = SheetEntry::new(name, String::new(), String::new());
+    entry.level = def["level"].as_u64();
     let mut meta = Vec::new();
     if page == 2 {
-        entry.preparation = (def["level"] != 0).then(|| Preparation::of(v));
+        entry.preparation = (def["level"] != 0).then(|| SpellFilter::preparation(v));
         entry.ritual = def["ritual"] == true || v["castOnlyAsRitual"] == true;
-        let label = entry.preparation.and_then(Preparation::label);
-        meta.extend(label.map(str::to_owned));
+        meta.extend(entry.preparation_words().map(str::to_owned));
         let spell = sheet_spell(v, def);
         meta.extend(
             spell
@@ -995,15 +918,8 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
     if page == 4
         && let (_, Some((_, feature))) = character::profile::background(sheet)
     {
-        entries.push(SheetEntry {
-            name: feature.name,
-            meta: "Background".into(),
-            body: SheetBody::Prose(feature.description),
-            level: None,
-            preparation: None,
-            ritual: false,
-            attack: None,
-        });
+        let words = feature.description;
+        entries.push(SheetEntry::new(feature.name, "Background".into(), words));
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     if page == 4 {
@@ -1256,13 +1172,10 @@ mod sheet_now_tests {
             entries[1].matching_fact("range").as_deref(),
             Some("Range: 90 ft")
         );
-        assert_eq!(
-            entries[0].heading(true, None).as_deref(),
-            Some("Not prepared")
-        );
-        assert_eq!(entries[1].heading(true, None), None);
+        assert_eq!(entries[0].preparation_words(), Some("Not prepared"));
+        assert_eq!(entries[1].preparation_words(), None);
         for entry in &entries {
-            assert!(entry.heading(false, None).unwrap().contains("Ritual"));
+            assert!(entry.meta.contains("Ritual"));
             let super::SheetBody::Spell(spell) = &entry.body else {
                 panic!("expected spell")
             };
@@ -1417,9 +1330,10 @@ mod tests {
         tonight.after_fight(shrine, "Shrine", BTreeMap::from([(mira, (5, 0))]));
         let carry = party.set_tonight(Some(tonight)).unwrap();
         assert_eq!(carry.from, "several fights");
-        assert_eq!(party.hp_source(mira, None), Some("Shrine"));
-        assert_eq!(party.hp_source(ash, None), Some("Bridge"));
-        assert_eq!(party.hp_source(Uuid::from_u128(3), Some(8)), None);
+        let from = |id, max| party.current_hp(&BTreeMap::new(), id, max, None, 0).from;
+        assert_eq!(from(mira, None).words(), Some("Shrine"));
+        assert_eq!(from(ash, None).words(), Some("Bridge"));
+        assert_eq!(from(Uuid::from_u128(3), Some(8)).words(), None);
         assert_eq!(
             carry.values.get(&mira),
             Some(&(5, 0)),

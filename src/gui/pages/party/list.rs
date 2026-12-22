@@ -253,12 +253,7 @@ impl<'a> Member<'a> {
                 status.word = format!("{} · HP from {home}", status.word).into();
             }
         }
-        let source = match glance.hp_from {
-            HpFrom::Fight => Some("the open fight"),
-            HpFrom::Tonight => glance.fight_name.as_deref(),
-            HpFrom::LongRest => Some("the long rest"),
-            HpFrom::Sheet => None,
-        };
+        let source = glance.hp_from.words();
         let known = by_hand.is_some() || record.is_some();
         let source = match source.or(sources.then_some(home)) {
             Some(_) if !known => Some("HP unavailable".to_owned()),
