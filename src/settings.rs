@@ -147,9 +147,8 @@ impl Settings {
     pub fn form_open(&self) -> bool {
         match self.account() {
             Account::SignedOut | Account::Failed | Account::Connecting => true,
-            Account::NotConnected => self.form || !self.cookie.is_empty(),
-            Account::Connected | Account::RefreshFailing | Account::KeyringRefused => self.form,
-            _ => false,
+            Account::Restoring | Account::Disconnecting | Account::RemovalFailed => false,
+            _ => self.form || !self.cookie.is_empty(),
         }
     }
 
@@ -359,6 +358,7 @@ impl Settings {
 
     #[cfg(test)]
     pub fn simulate(&mut self, account: Account) {
+        self.cancel_sign_in();
         self.account_epoch += 1;
         self.generation += 1;
         let hour = Duration::from_secs(3600);

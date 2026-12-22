@@ -7,22 +7,14 @@ use crate::{
     persistence::Campaign,
     settings::archives::{AGES, Counts, Line, Preview, Report},
 };
-use gpui::{
-    AnyElement, Context, IntoElement, ListAlignment, ListState, ParentElement, Pixels, Styled, div,
-    px,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
 use std::{
     collections::HashMap,
-    rc::Rc,
     sync::mpsc::{Receiver, TryRecvError},
     time::SystemTime,
 };
 use uuid::Uuid;
 const DEFAULT_AGE: usize = 2;
-
-fn row_height() -> Pixels {
-    Type::Small.line_px() + XS
-}
 
 type Totals = HashMap<Uuid, Counts>;
 
@@ -98,8 +90,7 @@ pub(super) struct Cleanup {
     capacity: usize,
     age: usize,
     step: Step,
-    lines: Rc<[Line]>,
-    list: ListState,
+    lines: Vec<Line>,
 }
 enum Step {
     Reading(Receiver<Result<Preview, String>>),
@@ -128,8 +119,7 @@ pub(super) fn open(root: &mut SplatRoot, id: Uuid, age: Option<usize>) {
         capacity,
         age,
         step: Step::Done(Report::default()),
-        lines: Rc::new([]),
-        list: ListState::new(0, ListAlignment::Top, px(200.0)),
+        lines: Vec::new(),
     };
     cleanup.read(age, &root.ctx);
     root.pages.settings.archives = Some(cleanup);
@@ -147,11 +137,10 @@ impl Cleanup {
 
     fn show(&mut self, step: Step) {
         self.lines = match &step {
-            Step::Review(preview) => preview.lines().into(),
+            Step::Review(preview) => preview.lines(),
             Step::Done(report) => report.faults.iter().cloned().map(Line::Fault).collect(),
-            _ => Rc::new([]),
+            _ => Vec::new(),
         };
-        self.list = ListState::new(self.lines.len(), ListAlignment::Top, px(200.0));
         self.step = step;
     }
 
@@ -232,9 +221,6 @@ pub(super) fn dialog(
         .campaigns
         .campaign_label(cleanup.campaign.id)
         .unwrap_or_else(|| cleanup.campaign.name.clone());
-    let fit = window.viewport_size().height / row_height() - 19.0;
-    let fit = (fit as usize).max(5);
-    let list = |rows: usize| list(cleanup, rows.clamp(5, fit));
     let heading = |words: String| kit::text(Type::Strong, colors().text, words);
     let frame = match &cleanup.step {
         Step::Deleting(_) => {
@@ -263,7 +249,7 @@ pub(super) fn dialog(
             } else {
                 frame
                     .child(heading(summary))
-                    .children(list(report.faults.len()))
+                    .children(cleanup.lines.iter().map(line))
             }
         }
         _ => {
@@ -274,7 +260,8 @@ pub(super) fn dialog(
                 cleanup.age,
             )
             .on_select(kit::on_edit(cx, move |r, &age| show_age(r, id, age)));
-            let body = row_height() * (cleanup.capacity.clamp(5, fit) + 10) as f32;
+            let rows = cleanup.capacity.clamp(5, 200) + 10;
+            let body = (Type::Small.line_px() + XS) * rows as f32;
             let selector = kit::h_flex()
                 .gap(S)
                 .child(kit::secondary_text("Older than"))
@@ -294,9 +281,7 @@ pub(super) fn dialog(
             if let Step::Review(preview) = &cleanup.step {
                 let total = preview.count();
                 let summary = format!("{} older than {} days.", count(total), AGES[cleanup.age]);
-                let mut frame = frame
-                    .child(heading(summary))
-                    .children(list(cleanup.capacity));
+                let mut frame = frame.child(heading(summary));
                 if total > 0 {
                     let all = if total == 1 {
                         "this archive".into()
@@ -324,11 +309,10 @@ pub(super) fn dialog(
                     let confirm = Button::destructive("archives-delete", label)
                         .on_click(kit::clicked(cx, delete));
                     frame = frame
-                        .child(kit::gap(XS))
                         .child(Message::new(Tone::Warning, warning))
                         .action(confirm);
                 }
-                frame
+                frame.children(cleanup.lines.iter().map(line))
             } else {
                 frame.child(kit::secondary_text("Checking archives…"))
             }
@@ -337,28 +321,18 @@ pub(super) fn dialog(
     Some(frame.on_escape(kit::on_act(cx, close)).present(window, cx))
 }
 
-fn list(cleanup: &Cleanup, rows: usize) -> Option<AnyElement> {
-    let lines = cleanup.lines.clone();
-    let list = kit::virtual_list::measured_column("archives", &cleanup.list, move |at, _, _| {
-        let c = colors();
-        match &lines[at] {
-            Line::Fault(words) => Message::new(Tone::Error, words.clone())
-                .small()
-                .into_any_element(),
-            Line::Folder(name) => {
-                let folder = Status::new(icons::phosphor::FOLDER, name.clone(), c.muted);
-                kit::status(&folder).pt(XS).into_any_element()
-            }
-            Line::File(name) => kit::text(Type::Small, c.text, name.clone())
-                .pl(L)
-                .into_any_element(),
+fn line(line: &Line) -> AnyElement {
+    let c = colors();
+    match line {
+        Line::Fault(words) => Message::new(Tone::Error, words.clone())
+            .small()
+            .into_any_element(),
+        Line::Folder(name) => {
+            let folder = Status::new(icons::phosphor::FOLDER, name.clone(), c.muted);
+            kit::status(&folder).pt(XS).into_any_element()
         }
-    });
-    (!cleanup.lines.is_empty()).then(|| {
-        let list = div().h(row_height() * rows as f32).child(list);
-        kit::v_flex()
-            .child(kit::rule())
-            .child(list)
-            .into_any_element()
-    })
+        Line::File(name) => kit::text(Type::Small, c.text, name.clone())
+            .pl(L)
+            .into_any_element(),
+    }
 }
