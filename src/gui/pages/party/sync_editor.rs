@@ -234,12 +234,9 @@ pub(crate) fn panel(
             .child(block_label("Hit points"))
             .child(life(host, sync, &editor, None, window, cx));
     }
-    let form = form(host, sync, name, window, cx);
+    let form = form(host, sync, name, other_form == Some(true), window, cx);
     column
         .child(block_label("Rests and recovery"))
-        .children((other_form == Some(true)).then(|| {
-            kit::help("Finish or cancel this form before choosing Hit Dice for a short rest.")
-        }))
         .child(recovery(host, sync, cx))
         .children(form)
         .child(sections(host, &editor, party, window, cx))
@@ -459,6 +456,7 @@ fn form(
     host: Host,
     sync: &CombatSync,
     name: &str,
+    holds_rest: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
@@ -466,7 +464,10 @@ fn form(
     let target = sync.record();
     let target = target.map_or(name, |sheet| &sheet.definition.splat_name);
     let blocker = sync.form_blocker();
-    let mut fields = kit::v_flex().gap(XS);
+    let held = "Finish or cancel this form before choosing Hit Dice for a short rest.";
+    let mut fields = kit::v_flex()
+        .gap(XS)
+        .children(holds_rest.then(|| kit::help(held)));
     let mut question = format!("Send this rest for {target} to D&D Beyond? You cannot undo it.");
     let edit =
         |act: fn(&mut SheetAction)| host.press(cx, move |sync| sync.form.iter_mut().for_each(act));
