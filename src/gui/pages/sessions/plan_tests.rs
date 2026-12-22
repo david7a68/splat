@@ -483,10 +483,7 @@ fn a_quiet_frame_of_the_plan_does_no_work() {
     let shell = &mut shell;
     plan_open(shell, TITLE);
     expect_fights(shell);
-    set_plan_text(
-        shell,
-        "### [[Bridge Ambush]] at dusk\n\n- [[Bridge Ambush]]\n",
-    );
+    set_plan_text(shell, BRIDGE);
     flush(shell);
     super::super::SAVED_RUNS_COPIED.set(0);
     shell.update(|_, _, cx| cx.notify());
@@ -498,15 +495,14 @@ fn a_quiet_frame_of_the_plan_does_no_work() {
         crate::sessions::folder_read::files_parsed() - parsed
     };
     due(shell);
-    let words = note_words(shell) + "Saved.\n";
-    set_note(shell, &words);
+    set_plan_text(shell, FERRY);
     flush(shell);
     assert_eq!(due(shell), 0, "the DM's own save");
     let folder = session_file(shell).parent().unwrap().to_owned();
     for number in 0..10 {
-        let id = Uuid::from_u128(9_000 + number);
         let words = format!(
-            "---\nsession_id: {id}\nsession_number: 1\nsession_title: Older {number}\nsession_date: 2025-01-01\n---\n\n## What happened\n"
+            "---\nsession_id: {}\nsession_number: 1\nsession_title: Older {number}\nsession_date: 2025-01-01\n---\n\n## What happened\n",
+            Uuid::from_u128(9_000 + number)
         );
         fs::write(folder.join(format!("Older {number}.md")), words).unwrap();
     }

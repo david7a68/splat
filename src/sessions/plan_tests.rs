@@ -173,16 +173,24 @@ fn each_link_of_the_plan_is_read_one_way() {
         if let What::Scene(scene) = &rows.list[0].what
             && scene.task.line == done
         {
-            assert_eq!(
-                scene.log_words(),
-                "Bring silver weapons.",
-                "no mark in a Log"
-            );
+            assert_eq!(scene.log_words(), "Bring silver weapons.");
         }
     }
-    let note = Page::new(&[&format!("{done}\n")]);
-    let found = &note.it.written(&Book::default())[0].text;
-    assert!(found.contains("Bring silver weapons.") && !found.contains("splat:check"));
+    // Search reads the words with no mark, and follows the file and the open draft.
+    let mut page = Page::new(&["", &format!("{done}\n")]);
+    let (book, mut lookup, mut seen) = (Book::default(), crate::lookup::Lookup::default(), None);
+    let mut found = |page: &mut Page, words: &str| {
+        page.it.follow_written(&book, &mut lookup, &mut seen);
+        let texts = [0, 1].map(|at| lookup.written_at(at).unwrap().text.clone());
+        assert!(texts.iter().any(|text| text.contains(words)), "{texts:?}");
+        assert!(texts.iter().all(|text| !text.contains("splat:check")));
+    };
+    found(&mut page, "Bring silver weapons.");
+    page.write(1, &page.file(1).replace("silver", "iron"));
+    page.it.refresh();
+    found(&mut page, "Bring iron weapons.");
+    page.it.gv_note_set("New words only in the draft.");
+    found(&mut page, "New words only in the draft.");
     let rows = read(
         "## Plan for tonight\n- [[wolf pack]]\n- [[Île]]\n",
         &targets,

@@ -184,8 +184,6 @@ mod tests {
 
     #[test]
     fn an_item_moves_whole_and_no_other_byte_changes() {
-        // A nested bullet and an indented line belong to Gate; the blank line and the paragraph
-        // between Ford and Mill stay where they are.
         let body = "## Plan\n\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n- [[Ford fight]]\n\n- [ ] Mill\n\n## What happened\n- [ ] Gate\n";
         let plan = [
             (2, "- [ ] Gate"),
@@ -193,7 +191,6 @@ mod tests {
             (7, "- [ ] Mill"),
         ];
         let plan = plan.map(|(at, line)| (at, line.to_owned()));
-        // Gate down: it takes Ford's place with its nested lines.
         assert_eq!(
             reorder(body, &plan, &[1, 0, 2]).as_deref(),
             Some(
