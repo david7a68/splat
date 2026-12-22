@@ -4,7 +4,7 @@ mod settings;
 
 use crate::design::{Color, Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
-use crate::sessions::page::{CampaignForm, CloseWork as Session};
+use crate::sessions::page::CloseWork as Session;
 use crate::world::{self, Reader, texts::Place};
 use crate::{Page, Splat, StateContext, encounter_run::Phase, timeline::RunState};
 pub(crate) use settings::SettingsForm;
@@ -215,7 +215,6 @@ fn library() -> CloseWork {
 fn session(item: Session) -> CloseWork {
     let draft = match item {
         Session::Form(_) => Some(key::SESSION_FORM),
-        Session::NewTemplate => None,
         Session::Scene => Some(key::SESSION_SCENES),
         Session::Note => Some(key::SESSION_NOTE),
         Session::Template => Some(key::TEMPLATE_BODY),
@@ -335,11 +334,8 @@ impl Splat {
         let sessions = self.sessions.campaign_forms();
         let mut forms: Vec<_> = sessions
             .map(|form| match form {
-                CampaignForm::Session(_) => RailLine::draft("Session draft", self.session_forms()),
-                CampaignForm::Template => {
-                    RailLine::resume("Template draft", session(Session::NewTemplate))
-                }
-                CampaignForm::Scene => RailLine::resume("Scene draft", session(Session::Scene)),
+                Session::Scene => RailLine::resume("Scene draft", session(form)),
+                _ => RailLine::draft("Session draft", self.session_forms()),
             })
             .collect();
         if self.party.by_hand.dirty() {

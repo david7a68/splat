@@ -8,10 +8,8 @@ crates/campaign/src/file_batch/trash.rs ban-allow 1
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 2
 crates/content/src/markdown_events.rs ban-allow 1
-src/campaign_content.rs ban-allow 1
 src/content_ui/src/file_act.rs ban-allow 3
 src/content_ui/src/roster.rs ban-allow 1
-src/content_ui/src/session_notes.rs ban-allow 1
 src/content_workspace.rs ban-allow 2
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
@@ -84,6 +82,7 @@ src/gui/pages/world/mod.rs key-by-hand 1
 
 # Fixed sets built with a method, and data that stays small: house rules and session templates,
 # the sides of a fight, containers, campaigns and packages, a recording's parts, audio inputs.
+src/gui/pages/campaigns/link.rs dropdown-from-data 1
 src/gui/pages/campaigns/run_settings.rs dropdown-from-data 1
 src/gui/pages/encounters/row.rs dropdown-from-data 2
 src/gui/pages/library/copy.rs dropdown-from-data 1
@@ -94,7 +93,6 @@ src/gui/pages/run/arrivals.rs dropdown-from-data 1
 src/gui/pages/run/ended.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
 src/gui/pages/sessions/recordings.rs dropdown-from-data 2
-src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 2
 src/gui/pages/timeline/detail.rs dropdown-from-data 1
 src/gui/pages/world/reader/values.rs dropdown-from-data 1
@@ -119,7 +117,6 @@ src/gui/kit/markdown/mod.rs window-state 1
 src/gui/recovery.rs frame-clock 2
 src/recording.rs frame-clock 3
 src/sessions/page.rs frame-clock 1
-src/sessions/recordings.rs frame-clock 2
 src/timeline.rs frame-clock 2
 
 # The links hold the event list, so its address is its own while they live.
