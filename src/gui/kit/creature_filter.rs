@@ -23,15 +23,13 @@ const MENU_WIDTH: gpui::Pixels = px(280.0);
 
 #[derive(IntoElement)]
 pub struct FilterBar {
-    id: ElementId,
-    filter: Filter,
+    host: Host,
     choices: Option<Arc<Choices>>,
     beside: Option<AnyElement>,
     below: Option<AnyElement>,
     search_actions: Option<(AnyElement, usize)>,
     facts: &'static [Facet],
     entries: &'static str,
-    on_change: Option<OnChange>,
 }
 
 impl FilterBar {
@@ -45,15 +43,17 @@ impl FilterBar {
         let id = id.into();
         let choices = super::menu::is_open(&Self::menu_id(&id), window, cx).then(choices);
         Self {
-            id,
-            filter: filter.clone(),
+            host: Host {
+                id,
+                filter: filter.clone(),
+                on_change: None,
+            },
             choices,
             beside: None,
             below: None,
             search_actions: None,
             facts: &Facet::ALL,
             entries: "creatures",
-            on_change: None,
         }
     }
 
@@ -81,24 +81,33 @@ impl FilterBar {
         child(id, "menu")
     }
 
-    event_handler!(on_change(&Filter));
+    properties! { in host: on_change(fn(&Filter)), }
 }
 
 fn child(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
     (id.clone(), name).into()
 }
 
-fn press(
-    filter: &Filter,
-    on_change: &Option<OnChange>,
-    change: impl Fn(&mut Filter) + 'static,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-    let (filter, on_change) = (filter.clone(), on_change.clone());
-    move |_, window, cx| {
-        let mut next = filter.clone();
-        change(&mut next);
-        if let Some(on_change) = &on_change {
-            on_change(&next, window, cx);
+/// The bar's id, its filter and what hears a new one.
+#[derive(Clone)]
+struct Host {
+    id: ElementId,
+    filter: Filter,
+    on_change: Option<OnChange>,
+}
+
+impl Host {
+    fn press(
+        &self,
+        change: impl Fn(&mut Filter) + 'static,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+        let (filter, on_change) = (self.filter.clone(), self.on_change.clone());
+        move |_, window, cx| {
+            let mut next = filter.clone();
+            change(&mut next);
+            if let Some(on_change) = &on_change {
+                on_change(&next, window, cx);
+            }
         }
     }
 }
@@ -118,218 +127,144 @@ pub(crate) fn remove_label(label: &str) -> String {
 
 impl RenderOnce for FilterBar {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let filter = &self.filter;
+        let (host, filter) = (&self.host, &self.host.filter);
         let (search_actions, search_count) = self.search_actions.unzip();
-        let fact_count = filter.count();
-        let count = fact_count + search_count.unwrap_or_default();
-        let trigger = Button::quiet(
-            child(&self.id, "button"),
-            format!("{} {}", filter_word(count), icons::DOWN),
-        )
-        // Keep the trigger inside the bar so its frame clears the splitter.
-        .selected(count > 0)
-        .name(format!("Filter {}", self.entries));
-        let trigger = if self.beside.is_some() {
-            trigger.reserve_label(format!("Filter (99) {}", icons::DOWN))
-        } else {
-            trigger
-        };
+        let facts = filter.count();
+        let count = facts + search_count.unwrap_or_default();
+        let words = format!("{} {}", filter_word(count), icons::DOWN);
+        let mut trigger = Button::quiet(child(&host.id, "button"), words)
+            // Keep the trigger inside the bar so its frame clears the splitter.
+            .selected(count > 0)
+            .name(format!("Filter {}", self.entries));
+        if self.beside.is_some() {
+            trigger = trigger.reserve_label(format!("Filter (99) {}", icons::DOWN));
+        }
         let menu = self.choices.as_ref().map(|choices| {
-            menu(
-                self.id.clone(),
-                filter,
-                (choices, self.facts, self.entries),
-                &self.on_change,
-                search_actions,
-                window,
-            )
+            let of = (choices, self.facts, self.entries);
+            menu(host, of, search_actions, window)
         });
-        let trigger = MenuButton::popover(Self::menu_id(&self.id), trigger, div().children(menu));
-        let (top, mut bar) = if let Some(controls) = self.beside {
-            (
-                Some(wrapping_row().gap(XS).child(trigger).child(controls)),
-                wrapping_row().min_h(Density::Scan.control()).gap(XS),
-            )
-        } else {
-            (None, wrapping_row().gap(S).child(trigger))
-        };
-        for (facet, value, label) in chips(filter) {
-            let id = child(&self.id, format!("chip:{}:{value}", facet.label()));
-            bar = bar.child(chip(id, &label).on_click(press(
-                filter,
-                &self.on_change,
-                move |filter| filter.toggle(facet, &value),
-            )));
-        }
+        let menu_id = Self::menu_id(&host.id);
+        let trigger = MenuButton::popover(menu_id, trigger, div().children(menu));
+        let mut chips: Vec<_> = chips(filter)
+            .into_iter()
+            .map(|(facet, value, label)| {
+                let id = format!("chip:{}:{value}", facet.label());
+                let off = host.press(move |filter| filter.toggle(facet, &value));
+                chip(child(&host.id, id), &label).on_click(off)
+            })
+            .collect();
         if filter.challenge != (None, None) {
-            bar = bar.child(
-                chip(
-                    child(&self.id, "chip:challenge"),
-                    &range_words(filter.challenge),
-                )
-                .on_click(press(filter, &self.on_change, |filter| {
-                    filter.challenge = (None, None);
-                })),
-            );
+            let off = host.press(|filter| filter.challenge = (None, None));
+            let label = range_words(filter.challenge);
+            chips.push(chip(child(&host.id, "chip:challenge"), &label).on_click(off));
         }
-        if fact_count > 1 {
-            bar = bar.child(
-                Button::quiet(child(&self.id, "clear"), "Clear filters").on_click(press(
-                    filter,
-                    &self.on_change,
-                    |filter| {
-                        *filter = Filter::default();
-                    },
-                )),
-            );
+        if facts > 1 {
+            let clear = Button::quiet(child(&host.id, "clear"), "Clear filters");
+            chips.push(clear.on_click(host.press(|filter| *filter = Filter::default())));
         }
-        match top {
-            Some(top) => v_flex().gap(XS).child(top).child(bar.children(self.below)),
-            None => bar,
-        }
+        let Some(controls) = self.beside else {
+            return wrapping_row().gap(S).child(trigger).children(chips);
+        };
+        let top = wrapping_row().gap(XS).child(trigger).child(controls);
+        let bar = wrapping_row().min_h(Density::Scan.control()).gap(XS);
+        let bar = bar.children(chips).children(self.below);
+        v_flex().gap(XS).child(top).child(bar)
     }
 }
 
 fn menu(
-    bar: ElementId,
-    filter: &Filter,
+    host: &Host,
     (choices, facts, entries): (&Arc<Choices>, &[Facet], &str),
-    on_change: &Option<OnChange>,
     search_actions: Option<AnyElement>,
     window: &Window,
 ) -> AnyElement {
-    let c = colors();
-    if search_actions.is_none() && !choices.keys().any(|facet| facts.contains(facet)) {
-        return div()
-            .p(S)
-            .child(super::secondary_text(format!("No {entries} to filter.")))
-            .into_any_element();
+    let shown = |facet: &Facet| facts.contains(facet) && choices.contains_key(facet);
+    let mut shown = Facet::ALL.into_iter().filter(shown).peekable();
+    if search_actions.is_none() && shown.peek().is_none() {
+        let words = super::secondary_text(format!("No {entries} to filter."));
+        return div().p(S).child(words).into_any_element();
     }
-    let id = &bar;
     let mut rows = v_flex().w(MENU_WIDTH).max_w_full();
     let mut group = None;
-    for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
-        if !choices.contains_key(&facet) {
-            continue;
+    for facet in shown {
+        if facts == Facet::ALL && group.replace(facet.filtered()) != Some(facet.filtered()) {
+            let title = facet.filtered().plural();
+            rows = rows.child(super::text(Type::Label, colors().muted, title).px(S).pt(S));
         }
-        if facts == Facet::ALL && group != Some(facet.filtered()) {
-            group = Some(facet.filtered());
-            rows = rows.child(
-                super::text(Type::Label, c.muted, facet.filtered().plural())
-                    .px(S)
-                    .pt(S),
-            );
-        }
-        let (bar, choices) = (id.clone(), choices.clone());
-        let (filter, change) = (filter.clone(), on_change.clone());
-        let row_id = child(id, format!("fact:{}", facet.label()));
-        let section = super::QuietSection::new(row_id, facet_word(&filter, facet));
-        rows = rows.child(section.children_when_open(move |window, cx| {
-            vec![values(bar, facet, filter, choices, change, window, cx)]
-        }));
+        let (of, choices) = (host.clone(), choices.clone());
+        let row_id = child(&host.id, format!("fact:{}", facet.label()));
+        let section = super::QuietSection::new(row_id, facet_word(&host.filter, facet));
+        rows = rows
+            .child(section.children_when_open(move |window, cx| {
+                vec![values(of, facet, choices, window, cx)]
+            }));
     }
     // The menu scrolls its facts when the open ones are tall, with its bar in its own lane.
-    let room = window.viewport_size().height * 0.6;
+    let rows = rows.children(search_actions);
     div()
-        .id(child(id, "facts"))
-        .max_h(room)
+        .id(child(&host.id, "facts"))
+        .max_h(window.viewport_size().height * 0.6)
         .overflow_y_scrollbar()
-        .child(
-            div()
-                .pr(SCROLL_BAR_WIDTH)
-                .child(rows.children(search_actions)),
-        )
+        .child(div().pr(SCROLL_BAR_WIDTH).child(rows))
         .into_any_element()
 }
 
 /// The values of one fact. A long list scrolls by itself and draws only the rows in view.
 fn values(
-    id: ElementId,
+    host: Host,
     facet: Facet,
-    filter: Filter,
     choices: Arc<Choices>,
-    on_change: Option<OnChange>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let count = choices[&facet].len();
     if facet == Facet::Challenge {
-        return challenge(&id, &filter, &choices[&facet], &on_change).into_any_element();
+        return challenge(&host, &choices[&facet]).into_any_element();
     }
-    let list_id = child(&id, format!("values:{}", facet.label()));
+    let count = choices[&facet].len();
+    let label = facet.label();
+    let list_id = child(&host.id, format!("values:{label}"));
     let make = move |i: usize| {
-        let (value, count) = &choices[&facet][i];
-        value_box(&id, facet, &filter, (value, *count), &on_change)
+        let (value, count) = choices[&facet][i].clone();
+        let id = child(&host.id, format!("value:{label}:{value}"));
+        Checkbox::new(id, value.clone(), host.filter.is_chosen(facet, &value))
+            // Offer the full label even when a long list needs its own scrollbar.
+            .counted(count, MENU_WIDTH - S - SCROLL_BAR_WIDTH)
+            .name(format!("Filter {label}: {value}"))
+            .on_click(host.press(move |filter| filter.toggle(facet, &value)))
     };
     if count <= 40 {
         return v_flex().children((0..count).map(make)).into_any_element();
     }
-    let handle = window.use_keyed_state(list_id.clone(), cx, |_, _| {
-        gpui::UniformListScrollHandle::default()
-    });
+    let new = |_: &mut Window, _: &mut gpui::Context<_>| gpui::UniformListScrollHandle::default();
+    let handle = window.use_keyed_state(list_id.clone(), cx, new);
     let height = Density::Read.control();
+    let row = move |i| div().h(height).child(make(i));
     let rows = move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
-        range
-            .map(|i| div().h(height).child(make(i)))
-            .collect::<Vec<_>>()
+        range.map(&row).collect::<Vec<_>>()
     };
-    div()
-        .h(height * 10.)
-        .child(super::uniform_column(list_id, handle.read(cx), count, rows))
-        .into_any_element()
+    let list = super::uniform_column(list_id, handle.read(cx), count, rows);
+    div().h(height * 10.).child(list).into_any_element()
 }
 
-fn value_box(
-    id: &ElementId,
-    facet: Facet,
-    filter: &Filter,
-    (value, count): (&str, usize),
-    on_change: &Option<OnChange>,
-) -> Checkbox {
-    let label = facet.label();
-    let chosen = value.to_owned();
-    Checkbox::new(
-        child(id, format!("value:{label}:{value}")),
-        value.to_owned(),
-        filter.is_chosen(facet, value),
-    )
-    // Offer the full label even when a long list needs its own scrollbar.
-    .counted(count, MENU_WIDTH - S - SCROLL_BAR_WIDTH)
-    .name(format!("Filter {label}: {value}"))
-    .on_click(press(filter, on_change, move |filter| {
-        filter.toggle(facet, &chosen)
-    }))
-}
-
-fn challenge(
-    id: &ElementId,
-    filter: &Filter,
-    values: &[(String, usize)],
-    on_change: &Option<OnChange>,
-) -> gpui::Div {
-    let mut block = v_flex().pl(ICON_SLOT).gap(XS);
-    for (title, high) in [("Lowest", false), ("Highest", true)] {
-        let bound = if high {
-            filter.challenge.1
-        } else {
-            filter.challenge.0
-        };
-        let mut row = flex_row().flex_wrap().gap(XS);
-        for (value, _) in values {
-            let Some(number) = challenge_value(value) else {
-                continue;
-            };
-            row = row.child(
-                Button::quiet(child(id, format!("cr:{title}:{value}")), value.clone())
-                    .density(Density::Scan)
-                    .selected(bound == Some(number))
-                    .name(format!("{title} CR {value}"))
-                    .on_click(press(filter, on_change, move |filter| {
-                        choose_bound(filter, high, number)
-                    })),
-            );
-        }
-        block = block.child(super::secondary_text(title)).child(row);
-    }
-    block
+fn challenge(host: &Host, values: &[(String, usize)]) -> gpui::Div {
+    let (lowest, highest) = host.filter.challenge;
+    let bound = |title, high, bound| {
+        let values = values.iter().filter_map(|(value, _)| {
+            let number = challenge_value(value)?;
+            let id = child(&host.id, format!("cr:{title}:{value}"));
+            let choose = host.press(move |filter| choose_bound(filter, high, number));
+            let button = Button::quiet(id, value.clone())
+                .density(Density::Scan)
+                .selected(bound == Some(number))
+                .name(format!("{title} CR {value}"));
+            Some(button.on_click(choose))
+        });
+        let row = flex_row().flex_wrap().gap(XS).children(values);
+        [super::secondary_text(title), row]
+    };
+    v_flex()
+        .pl(ICON_SLOT)
+        .gap(XS)
+        .children(bound("Lowest", false, lowest))
+        .children(bound("Highest", true, highest))
 }

@@ -43,6 +43,20 @@ pub fn marked(ty: Type, color: Hsla, words: impl Into<SharedString>, terms: &[St
         .child(gpui::StyledText::new(words).with_highlights(marks.into_iter().map(|at| (at, mark))))
 }
 
+/// Small muted words with `strong` parts.
+pub fn with_strong(words: String, strong: Vec<std::ops::Range<usize>>) -> Div {
+    let style = gpui::HighlightStyle {
+        color: Some(colors().text),
+        font_weight: Some(gpui::FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let strong = strong.into_iter().map(|range| (range, style));
+    let element = div().ty(Type::Small).text_color(colors().muted);
+    #[cfg(test)]
+    let element = element.child(super::probe::text(words.clone().into()));
+    element.child(gpui::StyledText::new(words).with_highlights(strong))
+}
+
 const HAIR_SPACE: char = '\u{200A}';
 
 fn tracked(words: &str) -> String {

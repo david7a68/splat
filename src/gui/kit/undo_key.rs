@@ -63,6 +63,7 @@ pub(super) struct Drawn {
     /// The Undo that shows the key. `None` before the first frame ends.
     labelled: Option<Option<ElementId>>,
     pressed: Option<UndoScope>,
+    held: bool,
 }
 
 fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) -> R {
@@ -249,20 +250,25 @@ impl RenderOnce for Undo {
     }
 }
 
-/// The Undo that a Ctrl+Z presses. A held key acts once.
+/// The Undo that a Ctrl+Z presses. A held key acts once: X11 sends its repeats as new presses.
 pub fn key_down(
     event: &gpui::KeyDownEvent,
     page: &FocusHandle,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Option<Press>> {
-    if event.is_held {
+    if event.is_held || drawn(window, cx, |drawn| std::mem::replace(&mut drawn.held, true)) {
         return Some(None);
     }
     let at = chosen(page, window, cx)?;
     super::menu::close_open_popup(window, cx);
     window.refresh();
     Some(drawn(window, cx, |drawn| drawn.lines[at].press.clone()))
+}
+
+/// A key came up, or the window is no longer active and cannot see it come up.
+pub fn release(window: &Window, cx: &mut App) {
+    drawn(window, cx, |drawn| drawn.held = false);
 }
 
 #[cfg(test)]

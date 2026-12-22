@@ -118,7 +118,7 @@ pub(super) fn editor<V: Host>(root: &mut V, cx: &mut Context<V>) -> AnyElement {
         source,
     );
     const LIST: kit::edge::ColumnId = kit::edge::ColumnId::new("gallery_list", "gallery sessions");
-    let size = kit::ListSize::new(LIST, px(320.), px(240.)..READER_MEASURE);
+    let size = kit::EdgeColumn::list(LIST, px(320.), px(240.)..READER_MEASURE);
     kit::ListDetail::new("gallery-columns", size, list)
         .detail(editor)
         .into_any_element()

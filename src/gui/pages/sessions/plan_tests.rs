@@ -75,41 +75,29 @@ fn plan_scenes_and_their_fold() {
         let warden = shell.world_entry("NPCs/Warden Ostrel.md", "npc", &place);
         let keep_file = shell.campaign().path.join("Locations/Ashfall Keep.md");
         let lines = |words: &str| {
-            (1..=60)
-                .map(|at| format!("\n{words}, line {at}.\n"))
-                .collect()
+            let lines = (1..=60).map(|at| format!("\n{words}, line {at}.\n"));
+            lines.collect::<String>()
         };
-        let (hall, cellar): (String, String) = (lines("The hall"), lines("The cellar"));
-        let keep_words = fs::read_to_string(&keep_file).unwrap();
-        fs::write(
-            &keep_file,
-            format!("{keep_words}{hall}\n## Cellar\n{cellar}"),
-        )
-        .unwrap();
+        let mut words = fs::read_to_string(&keep_file).unwrap() + &lines("The hall");
+        words.push_str(&format!("\n## Cellar\n{}", lines("The cellar")));
+        fs::write(&keep_file, words).unwrap();
         shell.reload_index(Some(warden));
         expect_fights(&mut shell);
         plan_open(&mut shell, "The Crossing");
         set_plan_text(&mut shell, scenes);
         shell.expect_words("NPC · alive · Ashfall Keep");
-        for row in [
-            "Not done: Warden Ostrel",
-            "Done: The miller is the informer",
-            "id:plan-row-- [[Bridge Ambush]]-0-0",
-        ] {
-            shell.expect_unclipped(row);
-        }
+
+        assert!(shell.has_text(|words| words.starts_with("5 party · ")));
+        shell.expect_unclipped("Not done: Warden Ostrel");
+        shell.expect_unclipped("Done: The miller is the informer");
+        shell.expect_unclipped("id:plan-row-- [[Bridge Ambush]]-0-0");
         let note = shell.expect_unclipped("Note text");
         let rules = probe::find_all("Plan row rule");
         assert!(rules.len() == 4 && rules.iter().all(|rule| rule.right() == note.right()));
         let height = |at: usize| rules[at].top() - rules[at - 1].top();
-        assert_eq!(
-            height(3),
-            height(1),
-            "a fight has two lines, as a person has"
-        );
-        shell.capture(&format!(
-            "session-plan-scenes__01-scenes-in-the-plan__{name}"
-        ));
+        assert_eq!(height(3), height(1), "two lines, for a fight or a person");
+        let capture = "session-plan-scenes__01-scenes-in-the-plan";
+        shell.capture(&format!("{capture}__{name}"));
         if name == "1200x800" {
             // A link of a scene goes to the heading of its note, or to its event.
             let event = shell.update_app(|app| app.timeline.add(crate::timeline::Kind::Day, None));
@@ -121,10 +109,9 @@ fn plan_scenes_and_their_fold() {
             shell.capture("session-plan-scenes__02-inline-words__1200x800");
             shell.click("stairs");
             assert!(shell.has_text(|words| words == "Cellar"));
+            let mut texts = shell.texts().into_iter();
             assert!(
-                !shell.texts().iter().any(|(words, at)| {
-                    words.starts_with("The hall") && at.size.height > px(0.0)
-                })
+                !texts.any(|(words, at)| words.starts_with("The hall") && at.size.height > px(0.))
             );
             shell.click("the oath");
             assert_eq!(
@@ -137,6 +124,10 @@ fn plan_scenes_and_their_fold() {
             shell.click_through(&["id:plan-add-more-button", "Day"]);
         }
         shell.expect_unclipped("2 scenes");
+        // A new fight comes into view, and the scenes stay folded.
+        shell.click("Add a fight");
+        shell.click(Query::under("plan-add-fight-picker", "Shrine of Cinders"));
+        shell.expect_unclipped("Undo add Shrine of Cinders");
         assert_eq!(rows("id:plan-scene-box-"), 0);
         shell.capture("session-plan-scenes__08-scenes-folded__960x640");
         for (press, shown) in [
@@ -150,6 +141,7 @@ fn plan_scenes_and_their_fold() {
         shell.click("Add a scene");
         shell.expect_unclipped("id:plan-scene-field");
         shell.expect_unclipped("Link a note");
+        shell.expect_unclipped("id:plan-scene-add");
         shell.capture("session-plan-scenes__10-scene-field-in-view__960x640");
     }
     let views = crate::gui::harness::layout(
@@ -201,10 +193,8 @@ fn plan_add_reveals_its_row() {
     shell.expect_unclipped("More actions for Shrine of Cinders");
     shell.expect_unclipped("Undo add Shrine of Cinders");
     // The fight's file leaves between the pick and Start.
-    let path = shell
-        .campaign()
-        .path
-        .join("Encounters/Shrine of Cinders.md");
+    let folder = shell.campaign().path.join("Encounters");
+    let path = folder.join("Shrine of Cinders.md");
     let moved = path.with_extension("aside");
     fs::rename(&path, &moved).unwrap();
     shell.click("Start fight: Shrine of Cinders");
@@ -221,11 +211,8 @@ fn a_saved_run_is_deleted_from_its_row() {
     use splat_encounters_ui::encounters::ListAction;
     let mut shell = Shell::new("plan-resume-sync", Seed::Campaign);
     plan_open(&mut shell, TITLE);
-    shell.click_through(&[
-        "Add a fight",
-        "Bridge Ambush",
-        "Resume fight: Bridge Ambush",
-    ]);
+    shell.click_through(&["Add a fight", "Bridge Ambush"]);
+    shell.click("Resume fight: Bridge Ambush");
     let path = shell.read_run(|run| run.path().unwrap().to_owned());
     shell.click("Pause fight");
     shell.close_if_asked();
@@ -246,16 +233,18 @@ fn a_saved_run_is_deleted_from_its_row() {
         app.encounters.take_refusal().unwrap_or_default()
     });
     assert!(why.contains("Several files"));
-    assert_eq!(
-        [&path, &copy].map(|file| fs::read(file).unwrap()),
-        [&*original; 2]
-    );
+    let files = [&path, &copy].map(|file| fs::read(file).unwrap());
+    assert_eq!(files, [&*original; 2]);
 
     fs::remove_file(&copy).unwrap();
     shell.click_through(&["More actions for Bridge Ambush", "Delete the saved run"]);
     assert!(!path.exists());
     shell.expect_no_target("Resume fight: Bridge Ambush", "its run is gone");
     let undo = shell.target_starting("Undo delete run “Bridge Ambush”");
+    let mine = shell.selected_session();
+    new_session(&mut shell, "The Ford");
+    shell.expect_no_target(&undo, "the result of another session");
+    shell.update_and_notify(move |root| root.app.sessions.select(mine));
     shell.click(&undo);
     assert_eq!(fs::read(&path).unwrap(), original);
     shell.expect_unclipped("Resume fight: Bridge Ambush");
@@ -264,7 +253,8 @@ fn a_saved_run_is_deleted_from_its_row() {
 const FERRY: &str = "- [ ] Meet the ferryman\n";
 const DAWN: &str = "- [ ] Cross the ford\n  - at dawn\n";
 const DUSK: &str = "- [ ] Cross the ford\n  - at dusk\n";
-const BRIDGE: &str = "- [[Bridge Ambush]]\n";
+/// Two rows of one item: they move as one.
+const BRIDGE: &str = "- [[Bridge Ambush]], then [[Shrine of Cinders]]\n";
 const MOVE_DUSK: &str = "Undo move Cross the ford · 2 of 2";
 
 fn focus_row(shell: &mut Shell, row: &RowId) -> gpui::FocusHandle {
@@ -396,10 +386,7 @@ fn plan_rows_change_their_order() {
         });
         word.expect(name).1.center()
     };
-    let (from, to) = (
-        grab(shell, "Meet the ferryman"),
-        grab(shell, "Bridge Ambush"),
-    );
+    let [from, to] = ["Meet the ferryman", "Bridge Ambush"].map(|name| grab(shell, name));
     shell.hold_and_move(from, to);
     shell.capture("session-plan-add__01-row-drag__960x1080");
     shell.press("escape");
@@ -541,11 +528,8 @@ fn plan_scene_field() {
     shell.click("id:plan-scene-field");
     shell.press("ctrl-z");
     let words = |shell: &mut Shell| {
-        shell.read_app(|app| {
-            app.sessions
-                .scene_field()
-                .map(|(_, words)| words.to_owned())
-        })
+        let own = |(_, words): (_, &str)| words.to_owned();
+        shell.read_app(|app| app.sessions.scene_field().map(own))
     };
     assert_eq!(words(shell).as_deref(), Some("The bridge"));
 
@@ -593,10 +577,19 @@ fn plan_scene_tick_and_remove() {
     let outside = saved(shell).replace(FERRY, &format!("{FERRY}- [ ] Pay the toll\n"));
     let campaign = shell.campaign().path;
     let name = path.strip_prefix(&campaign).unwrap().display().to_string();
-    shell.outside_change_of(&name, outside.as_bytes(), |root| {
-        let note = root.app.sessions.gv_note_snapshot();
-        note.is_some_and(|note| note.words.contains("- [ ] Pay the toll"))
-    });
+    // The menu that was open for a scene closes when a sync puts another in its place.
+    let sync = |shell: &mut Shell, from: &str, to: &str| {
+        let words = saved(shell).replace(from, to);
+        shell.synced_change_of(&name, words.as_bytes(), |root| {
+            let note = root.app.sessions.gv_note_snapshot();
+            note.is_some_and(|note| note.words.contains(to))
+        });
+    };
+    sync(shell, FERRY, &format!("{FERRY}- [ ] Pay the toll\n"));
+    shell.click("More actions for Pay the toll");
+    sync(shell, "Pay the toll", "Burn the toll");
+    shell.expect_no_target("Remove from plan", "the menu of a scene that is gone");
+    sync(shell, "Burn the toll", "Pay the toll");
     shell.expect_unclipped("Not done: Pay the toll");
     let done = |words: &str| words.replace("- [ ] Meet", "- [x] Meet");
     shell.click("Not done: Meet the ferryman");
@@ -622,10 +615,8 @@ fn plan_scene_tick_and_remove() {
     shell.click_through(&["Rest", "Add long rest to Timeline"]);
     shell.click_through(&["id:nav-Timeline", "id:nav-Session"]);
     shell.click("Undo remove Meet the ferryman");
-    assert_eq!(
-        (saved(shell), shell.event_count()),
-        (outside.clone(), events + 1)
-    );
+    assert_eq!(saved(shell), outside);
+    assert_eq!(shell.event_count(), events + 1);
 
     fail_writes(shell, true);
     shell.click("Not done: Meet the ferryman");
@@ -670,10 +661,8 @@ fn travel_checks_in_the_plan() {
     let mut shell = shell.reopen("travel-checks-plan");
     shell.click_through(&["Session", "Plan", "Travel"]);
     let table = |shell: &mut Shell| shell.read(|root| event_of(root, &journey).checks_table);
-    let choose = [
-        &*format!("id:plan-checks-{journey}-table-button"),
-        "On the road",
-    ];
+    let choose = format!("id:plan-checks-{journey}-table-button");
+    let choose = [&*choose, "On the road"];
     assert_eq!(table(&mut shell).as_deref(), Some(""));
     shell.click_through(&choose);
     assert_eq!(table(&mut shell).as_deref(), Some("road"));
@@ -695,11 +684,7 @@ fn travel_checks_in_the_plan() {
     shell.press("enter");
     assert_eq!(event(&mut shell).checks.len(), 2);
     let top = shell.read(|root| root.pages.sessions.plan.scroll.offset().y);
-    assert_eq!(
-        top,
-        px(0.0),
-        "an act on the open row keeps the plan's place"
-    );
+    assert_eq!(top, px(0.0), "an act on the open row keeps its place");
     shell.capture("travel-checks__01-travel-checks-rolled__1200x800");
     shell.click("Plan “Shrine of Cinders”");
     shell.expect_in_note("[[Shrine of Cinders]] <!--", "the line names its check");
@@ -845,10 +830,7 @@ fn plan_add_menu_layout() {
         let handle = shell.read(|root| super::super::note::handle(root, view).unwrap());
         let column = shell.inspect(|cx| handle.scroll(cx).bounds());
         let lane = column.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
-        assert!(
-            frame.right() <= lane,
-            "{frame:?} over the bar of {column:?}"
-        );
+        assert!(frame.right() <= lane, "{frame:?} over {column:?}");
         frame
     };
     let views = crate::gui::harness::layout(
@@ -1003,10 +985,8 @@ fn plan_fight_picker_search() {
         },
         "enter",
     );
-    assert!(says(
-        shell,
-        "Encounters/Fight 9.md is no longer in the campaign"
-    ));
+    let gone = "Encounters/Fight 9.md is no longer in the campaign";
+    assert!(says(shell, gone));
     shell.expect_note(&before, "a refused pick writes nothing");
 }
 
@@ -1164,9 +1144,8 @@ fn log_from_play() {
     shell.settle();
     let words = log();
     let stamped = |session: &str, line: &str| {
-        words
-            .lines()
-            .any(|at| at.contains(session) && at.contains(line))
+        let mut lines = words.lines();
+        lines.any(|at| at.contains(session) && at.contains(line))
     };
     assert!(stamped("Session 2", "Returned the key."), "{words}");
     assert!(stamped("Session 1", "Paid the pilot."), "{words}");
@@ -1328,11 +1307,9 @@ fn prep_to_table() {
     }
     shell.capture("prep-to-table__07-all-initiative-entered__1200x800");
     // A tie moves by its arrow, and the ready line names who goes first.
-    let places = || {
+    let places = || -> Vec<_> {
         let names = probe::names().into_iter();
-        names
-            .filter(|name| name.starts_with("Place of "))
-            .collect::<Vec<_>>()
+        names.filter(|name| name.starts_with("Place of ")).collect()
     };
     shell.settle();
     let before = places();
@@ -1485,10 +1462,7 @@ fn planner_and_play_keep_different_places() {
         shell.expect_no_target("Add Current section tile", "it is open");
         let tile = shell.expect_bounds("tile Current section", "the reader");
         let words = shell.text_bounds(|line| line.contains("Slow.")).unwrap();
-        assert!(
-            tile.contains(&words.center()),
-            "the section's own heading is with it"
-        );
+        assert!(tile.contains(&words.center()), "with its own heading");
         assert!(!shell.has_text(|line| line.contains("Watch the hill.")));
         let added = place(shell).unwrap();
         shell.click("Arrange");
@@ -1520,10 +1494,8 @@ fn planner_and_play_keep_different_places() {
             shell.click("Return to play");
             shell.settle();
             shell.expect_bounds(live, "the live section");
-            assert!(
-                shell.has_text(|text| text.contains("Watch the hill")),
-                "{live}"
-            );
+            let shown = shell.has_text(|text| text.contains("Watch the hill"));
+            assert!(shown, "{live}");
         }
         shell.click("id:play-current");
         shell.expect_bounds("Tower · 1 of 2 (checked)", "the live section is marked");
@@ -1569,11 +1541,8 @@ fn storylines_from_a_session_task_and_at_the_table() {
         let shell = &mut shell;
         let dims = format!("{width}x{height}");
         shell.world_entry("Places/Court.md", "location", "");
-        let story = shell.world_entry(
-            "Storylines/The seal.md",
-            "storyline",
-            "  status: resolved\n",
-        );
+        let resolved = "  status: resolved\n";
+        let story = shell.world_entry("Storylines/The seal.md", "storyline", resolved);
         let folder = shell.campaign().path.join("Storylines");
         let path = folder.join("The seal.md");
         let text = fs::read_to_string(&path).unwrap();
@@ -1625,10 +1594,8 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.press("enter");
         shell.settle();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(
-            saved.contains("The seal is intact. · [[Court]] ^wax"),
-            "{saved}"
-        );
+        let line = "The seal is intact. · [[Court]] ^wax";
+        assert!(saved.contains(line), "{saved}");
         assert!(saved.contains("A clerk might warn") && !saved.contains("Check the wax"));
         shell.wait_until("the other reminder stays", |root| {
             let index = root.app.lookup.index();

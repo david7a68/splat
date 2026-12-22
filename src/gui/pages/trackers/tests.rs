@@ -383,6 +383,21 @@ fn a_notice_from_its_mark_to_done() {
     let what = "also removes these changes. This session: Rolled";
     assert!(shell.has_text(|words| words.contains(what)));
     shell.capture("trackers__05-review-delete__960x640");
+    // Open results leave half the pane: Tab and the wheel still reach each tracker.
+    shell.click("Cancel");
+    shell.click("Find a tracker");
+    for name in ["Enter room", "Cistern or Sands"] {
+        for _ in 0..20 {
+            shell.press("tab");
+            let focused = crate::gui::kit::probe::focused().map(|(bounds, _)| bounds);
+            if focused == shell.bounds(name) {
+                break;
+            }
+        }
+        expect_focus(&mut shell, name);
+    }
+    shell.scroll_into_view("Roll Rival Track");
+    shell.click("Review delete…");
     shell.click("Delete together");
     assert_eq!(
         (value(&mut shell, "race_clock", None), shell.due_count()),

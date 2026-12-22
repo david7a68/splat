@@ -146,14 +146,11 @@ impl Marks {
             return;
         }
         underline(bounds, window);
-        if let Some(range) = range {
-            let mark = Mark {
-                range,
-                bounds,
-                cell,
-            };
-            self.0.borrow_mut().push(mark);
-        }
+        self.0.borrow_mut().extend(range.map(|range| Mark {
+            range,
+            bounds,
+            cell,
+        }));
     }
 }
 

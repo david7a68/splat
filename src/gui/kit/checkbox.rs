@@ -94,22 +94,20 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
                     _ => None,
                 })
         };
-        let words = div().ty(Type::Body).text_color(c.text);
-        let words = if let Some((count, width)) = self.count {
+        let mut words = div().ty(Type::Body).text_color(c.text);
+        if let Some((count, width)) = self.count {
             let label: SharedString = format!("{value} ({count})").into();
-            let needed =
-                Checkbox::MARK_SIZE + S + super::measure::width(window, Type::Body, &label) + XS;
-            if needed > width {
+            let needed = super::measure::width(window, Type::Body, &label) + S + XS;
+            if Self::MARK_SIZE + needed > width {
                 self.press.hint.get_or_insert(label);
             }
             let suffix = div().flex_none().child(format!(" ({count})"));
-            let words = words.flex().min_w_0();
-            words
-                .child(div().min_w_0().truncate().child(value.clone()))
-                .child(target(suffix, format!("Count for {value}")))
+            let suffix = target(suffix, format!("Count for {value}"));
+            let value = div().min_w_0().truncate().child(value.clone());
+            words = words.flex().min_w_0().child(value).child(suffix);
         } else {
-            words.child(value.clone())
-        };
+            words = words.child(value.clone());
+        }
         let line = super::h_flex()
             .id(self.press.id.clone())
             .gap(S)

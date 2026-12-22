@@ -41,7 +41,11 @@ fn read(body: &str, targets: &Arc<Targets>) -> Rows {
         headings: &headings(body),
         linked: &[],
     };
-    let files = Files::new(targets, SavedRuns::none());
+    let files = Files {
+        targets,
+        runs: SavedRuns::none(),
+        read: [None; 2],
+    };
     Rows::read(&words, &[], &[], files, None)
 }
 
@@ -126,15 +130,8 @@ impl Page {
 
 #[test]
 fn each_link_of_the_plan_is_read_one_way() {
-    let names = [
-        "Wolf Pack",
-        "Bridge Ambush",
-        "Shrine",
-        "Élan",
-        "Twin",
-        "Twin",
-    ];
-    let mut fights = names.map(fight);
+    let names = ["Wolf Pack", "Bridge Ambush", "Shrine"].into_iter();
+    let mut fights: Vec<_> = names.chain(["Élan", "Twin", "Twin"]).map(fight).collect();
     fights[4].path = "Twin.md".into();
     fights[5].path = "South/Twin.md".into();
     let targets = targets(&fights, &[group("Ash Pack"), group("Île")]);
@@ -191,10 +188,8 @@ fn each_link_of_the_plan_is_read_one_way() {
     found(&mut page, "Bring iron weapons.");
     page.it.gv_note_set("New words only in the draft.");
     found(&mut page, "New words only in the draft.");
-    let rows = read(
-        "## Plan for tonight\n- [[wolf pack]]\n- [[Île]]\n",
-        &targets,
-    );
+    let two = "## Plan for tonight\n- [[wolf pack]]\n- [[Île]]\n";
+    let rows = read(two, &targets);
     let asked = ["WOLF PACK", "île", "Shrine", "Ravens"].map(|name| rows.plans(name));
     assert_eq!(asked, [Some(true), Some(true), Some(false), None]);
 }
@@ -202,44 +197,30 @@ fn each_link_of_the_plan_is_read_one_way() {
 #[test]
 fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
     let fights = [fight("Bridge")];
-    let targets = targets(&fights, &[group("Ash Pack")]);
+    let mut twin = group("Twins");
+    Arc::get_mut(&mut twin).unwrap().path = "South/Twins.md".into();
+    let targets = targets(&fights, &[group("Ash Pack"), group("Twins"), twin]);
     let marked = format!("- [[Bridge]] {MARK} Bring silver.\n");
-    let kept = marked.replace("[[Bridge]]", "Bridge");
+    let [line, meet, cross] = ["- [[Bridge]]\n", "Meet [[Bridge|her]].\n", "- [ ] Cross\n"];
+    let two = [line, meet].concat();
+    let task = "- [ ] [[Bridge]]\n";
+    let again = format!("{task}- [x] [[Bridge|Again]]\n");
+    let dusk = format!("### [[Bridge]] at dusk\n\n{line}");
+    let fence = format!("```\n{line}```\n");
+    let without = |words: &str| words.replacen("[[Bridge]]", "Bridge", 1);
     for (plan, at, left) in [
-        (
-            "- [[Bridge]]\nMeet [[Bridge|the guard]].\n",
-            0,
-            "Meet [[Bridge|the guard]].\n",
-        ),
-        (
-            "- [[Bridge]]\nMeet [[Bridge|the guard]].\n",
-            1,
-            "- [[Bridge]]\nMeet the guard.\n",
-        ),
-        (
-            "- [ ] [[Bridge]]\n- [x] [[Bridge|Again]]\n",
-            1,
-            "- [ ] [[Bridge]]\n",
-        ),
-        (&marked, 0, &kept),
+        (&*two, 0, meet),
+        (&two, 1, &*[line, "Meet her.\n"].concat()),
+        (&again, 1, task),
+        (&marked, 0, &without(&marked)),
         (&format!("- [[Bridge]] {MARK}\n"), 0, ""),
-        (
-            "### [[Bridge]] at dusk\n\n- [[Bridge]]\n",
-            0,
-            "### Bridge at dusk\n\n- [[Bridge]]\n",
-        ),
-        (
-            "```\n- [[Bridge]]\n```\n- [[Bridge]]\n",
-            0,
-            "```\n- [[Bridge]]\n```\n",
-        ),
+        (&dusk, 0, &without(&dusk)),
+        (&format!("{fence}{line}"), 0, &fence),
         ("- [[Groups/Ash Pack|the wolves]]\n", 0, ""),
         ("Meet [[Ash Pack|them]] late.\n", 0, "Meet them late.\n"),
-        (
-            "- [ ] Cross\n  - at dawn\n- [ ] Cross\n",
-            0,
-            "- [ ] Cross\n",
-        ),
+        ("[x] [[Bridge|West]]\n", 0, "[x] West\n"),
+        (&format!("- [[Twins]]\n{task}"), 0, task),
+        (&format!("{cross}  - at dawn\n{cross}"), 0, cross),
     ] {
         let mut page = Page::new(&[&format!("{plan}## Notes\n- [[Bridge]]\n- [[Ash Pack]]\n")]);
         let (before, words) = (page.file(0), page.words().to_owned());
@@ -249,19 +230,21 @@ fn a_removed_row_takes_its_own_words_and_undo_gives_them_back() {
         assert_eq!(page.undo("Removed “"), None);
         assert_eq!(page.file(0), before, "{plan}");
 
-        // The row's line changes after it was drawn: its words stay.
-        let changed: String = words
-            .split_inclusive('\n')
-            .map(|line| format!("> {line}"))
-            .collect();
-        page.it.gv_note_set(&changed);
-        page.it.remove_row(&rows.list[at]);
-        assert!(page.refusal().contains("was not removed."), "{plan}");
+        // The row's line, or a line under it, changes after it was drawn: its words stay.
+        let nested = words.replace("at dawn", "at noon");
+        let lines = words.split_inclusive('\n');
+        let changed: String = lines.map(|line| format!("> {line}")).collect();
+        for changed in [&nested, &changed].into_iter().filter(|now| **now != words) {
+            page.it.gv_note_set(changed);
+            page.it.remove_row(&rows.list[at]);
+            assert!(page.refusal().contains("was not removed."), "{plan}");
+            assert_eq!(page.words(), changed);
+        }
         if let What::Scene(scene) = &rows.list[at].what {
             page.it.tick(&scene.task);
             assert!(page.refusal().contains("was not changed."));
+            assert_eq!(page.words(), changed);
         }
-        assert_eq!(page.words(), changed);
     }
 }
 
@@ -281,10 +264,7 @@ fn undo_follows_a_moved_note_and_not_a_copy() {
         page.it.scan_folder();
         page.it.follow_left();
         if copy {
-            assert!(
-                page.it.acts.is_empty(),
-                "two notes with one id have no Undo"
-            );
+            assert!(page.it.acts.is_empty(), "two notes of one id have no Undo");
             continue;
         }
         page.it.select(Some(page.notes[1].id));
@@ -361,19 +341,15 @@ impl Road {
             name: name.into(),
             check: self.check.clone(),
         };
-        let files = self.names.files();
-        self.page
-            .it
-            .plan_check(&self.book, &self.journey, &chosen, files)
+        let (page, files) = (&mut self.page.it, self.names.files());
+        page.plan_check(&self.book, &self.journey, &chosen, files)
     }
 
     /// Whether the check offers no `Plan` button for `name`.
     fn planned(&mut self, name: &str) -> Option<bool> {
         self.page.it.disk_checks += 1;
-        let rows = self
-            .page
-            .it
-            .journey_plan(&self.book, &self.journey, self.names.files());
+        let (page, files) = (&mut self.page.it, self.names.files());
+        let rows = page.journey_plan(&self.book, &self.journey, files);
         rows.plans(name)
     }
 }
@@ -381,19 +357,12 @@ impl Road {
 #[test]
 fn a_check_plans_its_fight_before_the_first_one_to_come() {
     // `Wolves` was played once: its first line is not to come.
-    for (plan, start, next) in [
-        (
-            "\n- [[Wolves]]\n- [[Bridge]]\n\n",
-            "\n- [[Wolves]]\n",
-            "\n- [[Bridge]]\n\n",
-        ),
-        ("\n- [[Wolves]]\n\n", "\n- [[Wolves]]\n", "\n\n"),
-        (
-            "\n- [ ] Rest\n- [[Wolves]]\n- [[Wolves]]\n",
-            "\n- [ ] Rest\n- [[Wolves]]\n",
-            "\n- [[Wolves]]\n",
-        ),
+    for (start, next) in [
+        ("\n- [[Wolves]]\n", "- [[Bridge]]\n\n"),
+        ("\n- [[Wolves]]\n", "\n"),
+        ("\n- [ ] Rest\n- [[Wolves]]\n", "- [[Wolves]]\n"),
     ] {
+        let plan = &[start, next].concat();
         let mut road = Road::new(plan);
         let before = road.page.file(0);
         assert_eq!(road.planned("Shrine"), Some(false));
@@ -404,10 +373,8 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         let line = after.lines().find(|line| line.contains("Shrine")).unwrap();
         let mark = checks::marked(line.strip_prefix("- [[Shrine]]").unwrap()).1;
         assert_eq!(mark, checks::RoadMark::new(journey, &road.check));
-        assert_eq!(
-            after,
-            before.replacen(plan, &format!("{start}{line}{next}"), 1)
-        );
+        let added = [start, line, "\n", next].concat();
+        assert_eq!(after, before.replacen(plan, &added, 1));
         assert_eq!(road.page.undo("to the plan"), None);
         assert_eq!(road.page.file(0), before);
     }
@@ -421,12 +388,26 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
     let runs = SavedRuns::new(vec![paused]);
     let rest = road.book.add_long_rest(road.page.notes[0].id);
     road.book.record_added(&rest, None, &runs);
-    let newest = road.book.acts.newest_first().next().unwrap();
-    assert!(
-        newest
-            .words
-            .contains("The saved fight “Bridge” was not changed.")
-    );
+    let words = &road.book.acts.newest_first().next().unwrap().words;
+    assert!(words.contains("The saved fight “Bridge” was not changed."));
+    // A sync wrote another order since the rows were drawn: nothing moves the other way.
+    road.book.save();
+    let mut outside = Book::default();
+    outside.open(Some(road.page.dir.path()));
+    let ids = |book: &Book| -> Vec<_> {
+        let ids = book.events().iter().map(|event| event.id.clone());
+        ids.map(RowId::Event).collect()
+    };
+    let drawn = ids(&road.book);
+    let [road_id, rest] = [1, 4].map(|at| drawn[at].to_string());
+    outside.place(&rest, Some(&road_id)).unwrap();
+    outside.save();
+    road.open(0);
+    let rows = Rc::default();
+    let page = &mut road.page.it;
+    page.move_row(&mut road.book, &rows, "Wolves", &drawn, (2, 4));
+    assert!(road.page.refusal().contains("The plan changed."));
+    assert_eq!(ids(&road.book), ids(&outside));
     // The line would be code: the note stays, and the reason shows.
     let mut road = Road::new("\n```\nsignal\n");
     let before = road.page.file(0);
@@ -449,14 +430,10 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
     let with_line = road.page.file(0);
     road.plan("shrine").unwrap();
     assert_eq!(road.page.file(0), with_line, "one line for one fight");
-    assert_eq!(
-        (road.page.it.selected, road.page.words()),
-        (Some(open), &*typed)
-    );
-    assert_eq!(
-        road.page.it.scene_drafts.line(),
-        Some((open, "Unsent scene"))
-    );
+    assert_eq!(road.page.it.selected, Some(open));
+    assert_eq!(road.page.words(), typed);
+    let unsent = Some((open, "Unsent scene"));
+    assert_eq!(road.page.it.scene_drafts.line(), unsent);
 
     // The folder takes no file: the Undo keeps its line, says why, and works later.
     let why = road.page.read_only(|page| page.undo("to the plan"));
@@ -474,10 +451,8 @@ fn a_check_plans_into_its_session_and_the_open_one_stays() {
             .plan_check(&road.book, &road.journey, &chosen, files)
     });
     assert!(why.unwrap_err().starts_with("Plan line not added. "));
-    assert_eq!(
-        (road.page.file(0), road.planned("Shrine")),
-        (before.clone(), Some(false))
-    );
+    assert_eq!(road.page.file(0), before);
+    assert_eq!(road.planned("Shrine"), Some(false));
 
     // An outside change of the note since the act: its words stay.
     road.plan("Shrine").unwrap();
@@ -540,10 +515,7 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         What::Fight(_, Some(day)) => day.as_str(),
         _ => "no day",
     });
-    assert_eq!(
-        days.collect::<Vec<_>>(),
-        ["Day 1 · Travel", "Day 2 · Travel"]
-    );
+    assert!(days.eq(["Day 1 · Travel", "Day 2 · Travel"]));
     road.open(1);
     let (page, book) = (&road.page.it, &mut road.book);
     let (mark, within) = page.road_at_begin(book, session, &fight).unwrap().unwrap();
@@ -556,22 +528,17 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
         state: timeline::RunState::Setup,
         steps: 1,
     };
-    let state = timeline::RunState::Running;
-    let running = timeline::RunFact {
-        state,
-        ..setup.clone()
-    };
+    let mut running = setup.clone();
+    running.state = timeline::RunState::Running;
     book.record_change(Some(&setup), &running, session, Some(&within));
 
     // While the fight starts, a sync brings a play of the first line. The fight goes after the
     // last event, not to a check that is not its own.
     let mut outside = Book::default();
     outside.open(Some(road.page.dir.path()));
-    let played = outside
-        .events()
-        .iter()
-        .find(|event| event.title == "Bridge");
-    let played = played.unwrap().id.clone();
+    let mut played = outside.events().iter();
+    let played = played.find(|event| event.title == "Bridge").unwrap();
+    let played = played.id.clone();
     outside.event_mut(&played).unwrap().run = Some(Uuid::from_u128(124));
     outside.touch();
     outside.save();
@@ -581,10 +548,8 @@ fn a_fight_starts_at_the_check_that_its_plan_line_names() {
     assert_eq!(timeline::clock(book.events())[at], Some(2 * 1440));
 
     // The note is read as its file is now: the second line, no mark, no note.
-    assert_eq!(
-        page.road_mark(session, &fight, book.events()).as_ref(),
-        Some(&marks[1])
-    );
+    let mark = page.road_mark(session, &fight, book.events());
+    assert_eq!(mark.as_ref(), Some(&marks[1]));
     road.page.write(0, &plan("- [[Bridge]]\n- [[Bridge]]\n"));
     assert!(road.page.it.road_at_begin(book, session, &fight).is_none());
     fs::remove_file(&road.page.notes[0].path).unwrap();
@@ -619,9 +584,8 @@ fn a_menu_pick_links_its_own_file() {
             path: fights[at].path.as_str().into(),
         };
         let link = plan_link_to(&plan.targets, false, &file);
-        let same = link
-            .as_ref()
-            .map_or_else(|why| why.contains(answer), |link| link == answer);
+        let (Ok(words) | Err(words)) = &link;
+        let same = words == answer || link.is_err() && words.contains(answer);
         assert!(same, "{link:?}");
         let gone = AddFile {
             id: Uuid::new_v4(),
@@ -633,8 +597,11 @@ fn a_menu_pick_links_its_own_file() {
     // A frame with no change makes neither the rows nor the names again.
     let mut page = Page::new(&["- [[Fight 7]]\n"]).it;
     let book = Book::default();
-    let first = (page.open_plan(&book, &plan, None), page.add_names(&plan));
-    let next = (page.open_plan(&book, &plan, None), page.add_names(&plan));
+    let mut frame = || {
+        let rows = page.open_plan(&book, &plan, None);
+        (rows, page.add_names(&plan).clone())
+    };
+    let (first, next) = (frame(), frame());
     assert_eq!(first.0.list.len(), 1);
     assert!(Rc::ptr_eq(&first.0, &next.0) && Arc::ptr_eq(&first.1, &next.1));
 }
@@ -654,8 +621,10 @@ fn scene_words_stay_with_their_session() {
     assert_eq!(page.it.scene_field(), Some((a, "At the bridge")));
     page.it.close_scene_field();
     assert_eq!(page.it.scene_field(), None);
+    page.it.add_typed_scene(a);
     page.it.open_scene_field();
     page.it.add_typed_scene(b);
+    assert!(!page.file(0).contains("- [ ]"), "an Enter that came late");
     page.it.add_typed_scene(a);
     assert!(page.file(0).contains("- [ ] At the bridge\n"));
     assert_eq!(page.it.scene_field(), Some((a, "")));
@@ -752,6 +721,12 @@ impl Fights {
         self.page.it.add_plan_rewards(&offer, &mut self.book, &plan);
     }
 
+    /// The XP line under the plan of the open note.
+    fn xp(&mut self) -> Option<String> {
+        let plan = Plan::empty(Revised::new(()).revision());
+        self.page.it.open_plan(&self.book, &plan, None).xp.clone()
+    }
+
     fn undo(&mut self, at: usize) -> Option<String> {
         self.page
             .undo(["for “Bridge” added", "for “Shrine” added"][at])
@@ -788,16 +763,19 @@ fn rewards_take_back_their_own_bytes_in_any_order() {
                 fights.page.write(0, &start.replace('\n', "\r\n"));
             }
             fights.add(0);
+            let act = fights.page.it.acts.newest_first().next().unwrap();
+            let said = "Rewards for “Bridge” added under Loot and rewards. XP 200.";
+            assert_eq!(act.words, said);
             fights.add(1);
+            let xp = "XP this session: 200 for 2 fights.";
+            assert_eq!(fights.xp().as_deref(), Some(xp));
             let both = [0, 1].map(|at| fights.block(at)).concat();
-            assert!(
-                fights.page.file(0).contains(&both),
-                "{}",
-                fights.page.file(0)
-            );
+            let file = fights.page.file(0);
+            assert!(file.contains(&both), "{file}");
             assert_eq!(fights.undo(order[0]), None);
             assert!(fights.page.file(0).contains(&fights.block(order[1])));
             assert_eq!(fights.undo(order[1]), None);
+            assert_eq!(fights.xp(), None);
             assert_eq!(fights.page.file(0), start, "{headings:?} {order:?}");
         }
     }
@@ -806,18 +784,15 @@ fn rewards_take_back_their_own_bytes_in_any_order() {
         let mut fights = Fights::new(LOOT);
         fights.add(0);
         fights.add(1);
-        let later = if outside {
-            let later = fights
-                .page
-                .file(0)
-                .replace("## Open", "The gate shut.\n\n## Open");
+        if outside {
+            let later = fights.page.file(0);
+            let later = later.replace("## Open", "The gate shut.\n\n## Open");
             fights.page.write(0, &later);
-            later
         } else {
             fights.page.type_words("Q");
             fights.page.it.flush();
-            fights.page.file(0)
-        };
+        }
+        let later = fights.page.file(0);
         for at in [0, 1] {
             let why = fights.undo(at).unwrap();
             assert!(why.contains("not taken back. The note changed"), "{why}");

@@ -34,7 +34,7 @@ pub(super) fn render(
     }
     let list = list(root, false, cx);
     let widths = super::LIST_MIN..super::LIST_MAX;
-    let size = kit::ListSize::new(kit::edge::TEMPLATES, super::LIST_WIDTH, widths);
+    let size = kit::EdgeColumn::list(kit::edge::TEMPLATES, super::LIST_WIDTH, widths);
     kit::ListDetail::new("template-columns", size, list)
         .detail(editor)
         .into_any_element()
@@ -253,7 +253,6 @@ fn template_editor(
         },
     ));
     let line = line.flex_wrap().child(status).child(source).child(delete);
-    let revision = now.revision;
     let (edited, stepped) = (path.clone(), path.clone());
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let host = crate::gui::links::Host::Template(path.clone());
@@ -284,7 +283,7 @@ fn template_editor(
             step.ok().flatten()
         })
         .into_any_element();
-    let editor = super::note::with_comparison(root, editor, revision, true, cx);
+    let editor = super::note::with_comparison(root, editor, true, cx);
     (line, editor)
 }
 
