@@ -4222,7 +4222,7 @@ mod tests {
         let reason = run
             .add_entry_to_fight(Arc::new(wolf.clone()), None)
             .unwrap_err();
-        assert!(reason.contains("Arrivals"), "{reason}");
+        assert!(reason.contains("Find it in Add to fight"), "{reason}");
         run.ad_hoc.picked = Some(known(wolf));
         assert!(
             run.creature_add()

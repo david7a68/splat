@@ -308,13 +308,13 @@ impl Run {
         let base = Base::of(stat_block, DEFAULT_SIDE);
         if base.max_hp.is_none() {
             return Some(format!(
-                "{} has no maximum HP. Add it in Arrivals with its HP.",
+                "{} has no maximum HP. Find it in Add to fight, and type its HP.",
                 base.name
             ));
         }
         base.initiative_bonus.is_none().then(|| {
             format!(
-                "{} has no initiative bonus. Add it in Arrivals with a total.",
+                "{} has no initiative bonus. Find it in Add to fight, and type a total.",
                 base.name
             )
         })

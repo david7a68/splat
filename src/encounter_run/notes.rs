@@ -53,11 +53,9 @@ impl Run {
             notes.push(Note::new(Tone::Error, words));
         }
         let problem = self.save_problem();
-        let same = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
-        let (refused, error) = match self.error.as_ref() {
-            Some(error) if same(&error) => (Some(error), None),
-            error => (None, error.filter(|_| !disk)),
-        };
+        // A refused act ends with the reason: one note says both.
+        let says = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
+        let refused = self.error.as_ref().filter(says);
         if let Some(problem) = &problem {
             let words = refused.unwrap_or(problem);
             let note = Note::new(Tone::Error, words);
@@ -71,7 +69,7 @@ impl Run {
                 note.dismiss()
             });
         }
-        if let Some(error) = error {
+        if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
             let mut note = Note::new(Tone::Error, error);
             if error.contains(STAT_BLOCK_UNREAD) {
                 note = note.choice("Open Campaign packages", Fix::Packages);
