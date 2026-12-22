@@ -362,6 +362,6 @@ fn unfinished_work_follows_its_editor() {
     shell.press("tab shift-tab");
     let reason = "Save or discard the open encounter first.";
     shell.expect_words(reason);
-    shell.update_and_notify(|root| root.app.encounters.discard_draft());
+    shell.update_and_notify(|root| root.app.encounters.discard());
     assert!(!shell.shows_text(reason));
 }

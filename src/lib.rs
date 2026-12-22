@@ -990,7 +990,9 @@ impl Splat {
             ctx.request_repaint();
         }
         self.follow_plan_refusal();
-        if self.page != Page::Encounters {
+        if self.page == Page::Encounters {
+            self.encounters.on_page();
+        } else {
             self.encounters.end_session_route();
         }
         if let Some(entry) = self.encounters.go_to_run.take() {

@@ -1755,19 +1755,19 @@ fn package_rename() {
     shell.update_app(move |app| app.library.edit_draft(&renamed));
     shell.click("id:library-save");
     loaded(&mut shell);
-    shell.expect_target("Update 1 link", "missing action");
+    shell.expect_target("Update links", "missing action");
     let ash_exposure = read(&path);
     let offer = "Change links from “Cinder Wolf” to “Ash Wolf”.";
-    assert!(reader_shows(&mut shell, offer) && shell.has_target("Update 1 link"));
+    assert!(reader_shows(&mut shell, offer) && shell.has_target("Update links"));
     assert_eq!(read(&path), ash_exposure);
     shell.capture("package-rename__05-renamed-creature-offers-link-update__1200x800");
-    shell.click("Update 1 link");
+    shell.click("Update links");
     loaded(&mut shell);
     assert!(read(&path).contains("[[Ash Wolf]]"));
     assert!(
-        reader_shows(&mut shell, "Links now say “Ash Wolf”.")
+        reader_shows(&mut shell, "Links in 1 note now say “Ash Wolf”.")
             && shell.has_target("Undo link update to Ash Wolf")
-            && !shell.has_target("Update 1 link")
+            && !shell.has_target("Update links")
             && !reader_shows(&mut shell, offer),
         "the result and its Undo replace the offer: {:?}",
         names_starting("U")

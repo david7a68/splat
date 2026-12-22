@@ -1684,14 +1684,18 @@ fn owned_ranges(body: &str, group: bool) -> Vec<std::ops::Range<usize>> {
         ranges.push(start..end);
     }
     if let Ok(Some(fence)) = DataFence::find(body, "splat_list_data") {
-        let at = body[..fence.block.start]
-            .rfind("<!-- splat:yaml")
-            .unwrap_or(0);
-        let start = body[..at]
-            .rfind("## Splat data")
-            .filter(|n| body[*n + "## Splat data".len()..at].trim().is_empty())
-            .unwrap_or(at);
-        ranges.push(start..fence.block.end);
+        let before = &body[..fence.block.start];
+        let mark = before.rfind("<!-- splat:yaml").unwrap_or(before.len());
+        let line = before[..mark].rfind('\n').map_or(0, |at| at + 1);
+        // The heading or the call-out that holds only this data goes with it.
+        let holder = ["## Splat data", "> [!note]- Splat data"].into_iter();
+        let mut holder = holder.filter_map(|title| {
+            let start = before[..line].rfind(title)?;
+            let mut inside = before[start..line].lines().skip(1);
+            let empty = |line: &str| line.trim_matches(['>', ' ', '\t']).is_empty();
+            inside.all(empty).then_some(start)
+        });
+        ranges.push(holder.next().unwrap_or(line)..fence.block.end);
     }
     ranges.sort_by_key(|r| r.start);
     ranges
