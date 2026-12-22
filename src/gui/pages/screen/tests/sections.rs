@@ -479,7 +479,7 @@ fn sections_of_two_notes_keep_their_own_steps_and_rolls() {
         "Show file: Gate Mechanics.md",
     );
     shell.click(trips);
-    let url = |file| crate::design::outcome::file_url(file).unwrap();
+    let url = |file| crate::gui::kit::file::file_url(file).unwrap();
     let opened = shell.read(|root| root.opened_files.clone());
     assert_eq!(opened, [url(&ferry), url(&gate)]);
 }

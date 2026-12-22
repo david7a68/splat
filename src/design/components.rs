@@ -149,6 +149,13 @@ pub fn grouped_number(n: usize) -> String {
     grouped
 }
 
+/// `1,204 of 2,310 entries chosen`: the one form of a count of chosen things.
+pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
+    let (chosen, total) = (grouped_number(chosen), grouped_number(total));
+    let space = if unit.is_empty() { "" } else { " " };
+    format!("{chosen} of {total}{space}{unit} chosen")
+}
+
 /// `1 entry`, `2 entries`, and nothing for none.
 pub fn count(n: usize, one: &str, many: &str) -> String {
     if n == 0 {
@@ -242,6 +249,11 @@ fn counts_use_separators_and_hide_zero() {
     let entries = [0, 1, 2108].map(|n| count(n, "entry", "entries"));
     assert_eq!(entries, ["", "1 entry", "2,108 entries"]);
     assert_eq!(count(1234567, "", ""), "1,234,567");
+    assert_eq!(chosen_count(999, 1000, ""), "999 of 1,000 chosen");
+    assert_eq!(
+        chosen_count(0, 2310, "entries"),
+        "0 of 2,310 entries chosen"
+    );
 }
 
 #[test]

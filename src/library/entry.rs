@@ -121,7 +121,7 @@ fn chosen_count(count: index::PackageCount, whole: bool) -> String {
     if whole {
         return "Whole package, including future additions".into();
     }
-    let chosen = design::outcome::chosen_count(count.chosen, count.total, "entries");
+    let chosen = design::chosen_count(count.chosen, count.total, "entries");
     match count.needed {
         0 => chosen,
         needed => {
@@ -208,6 +208,7 @@ impl Library {
             conflict: self.disk.is_some(),
             failed: failed.is_some_and(|(at, ..)| *at == self.draft.revision()),
             saved: self.just_saved && !changed,
+            repair: None,
         }
     }
 
@@ -313,7 +314,7 @@ impl Library {
         };
         let (name, text) = (note.name().to_owned(), note.text.to_string());
         self.undo_loss(
-            design::outcome::discarded_draft(&name).to_string(),
+            design::discarded_draft(&name),
             format!("Undo discard of {name}"),
         );
         self.draft.replace(text);
@@ -451,7 +452,7 @@ impl Library {
                 (words, format!("Undo close {name}"))
             }
             _ => (
-                design::outcome::discarded_draft(&name).to_string(),
+                design::discarded_draft(&name),
                 format!("Undo discard of {name}"),
             ),
         };

@@ -1225,11 +1225,6 @@ impl<A> Done<A> {
     }
 }
 
-/// The result for a named draft, including the same draft seen in another reader.
-pub fn discarded_draft(name: impl std::fmt::Display) -> Sentence {
-    crate::sentence!("Discarded the draft of “{}”.", name)
-}
-
 /// A finished change in the domain's own words, in the success tone (`Seals for Party changed to
 /// 1.`). Its Undo is an [`Undo`], never words. `Said` is the named escape for a result that is
 /// not a verb and an object: nothing ties its words to its Undo's verb, so
@@ -1507,31 +1502,6 @@ impl FileLine {
             .collect();
         parts.join("/")
     }
-}
-
-/// Encode a path for a link, keeping slashes and escaping each non-ASCII byte.
-fn encoded_path(path: &std::path::Path) -> String {
-    path.to_string_lossy()
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
-}
-
-/// The link that opens a file in Obsidian.
-pub fn obsidian_url(path: &std::path::Path) -> String {
-    format!("obsidian://open?path={}", encoded_path(path))
-}
-
-/// The `file:` URL of an absolute path, by the platform's rules (`url::Url::from_file_path`: a
-/// Windows drive is a path, never a host). `None` for a path that is not absolute.
-pub fn file_url(path: &std::path::Path) -> Option<String> {
-    url::Url::from_file_path(path).ok().map(String::from)
 }
 
 /// A footer message that is not a result: it has no order, and keeps the caller's order among
@@ -2420,21 +2390,6 @@ pub enum Banner<'a> {
     Notice(Sentence),
 }
 
-/// `{chosen} of {total} <unit> chosen`: the one form of a count of chosen things, in the app's
-/// number form (`1,204 of 2,310 entries chosen`; zero is `0`). The phrase lint keeps this form
-/// here.
-pub fn chosen_count(chosen: usize, total: usize, unit: &str) -> String {
-    let (chosen, total) = (
-        super::components::grouped_number(chosen),
-        super::components::grouped_number(total),
-    );
-    if unit.is_empty() {
-        format!("{chosen} of {total} chosen")
-    } else {
-        format!("{chosen} of {total} {unit} chosen")
-    }
-}
-
 /// A kept result's message as its line draws it, with the order of its refused attempt while
 /// the refusal stands. A refused attempt's line is one answer: the refusal's words first, in the
 /// tone of its diagnosis (`Refusal::tone`, R41); the result's own words follow only while its
@@ -2617,36 +2572,6 @@ mod tests {
         fn cause(&self) -> Sentence {
             crate::sentence!("The HP is missing.")
         }
-    }
-
-    /// The URLs a file line opens: `file:` by the platform's rules from an absolute path (none
-    /// from a relative one), and Obsidian's query with each unsafe byte written as `%XX`.
-    #[test]
-    fn a_file_line_opens_the_right_place() {
-        use std::path::Path;
-        let odd = Path::new("/vault/A & B/#é%?.md");
-        assert_eq!(
-            obsidian_url(odd),
-            "obsidian://open?path=/vault/A%20%26%20B/%23%C3%A9%25%3F.md"
-        );
-        assert_eq!(
-            file_url(odd).as_deref(),
-            Some("file:///vault/A%20&%20B/%23%C3%A9%25%3F.md")
-        );
-        assert_eq!(file_url(Path::new("vault/a.md")), None, "never a host");
-    }
-
-    /// The pane's one press: the first in the footer's drawing order wins, and a second press
-    /// in the same frame is dropped.
-    /// The chosen count's one form, with the app's digit grouping.
-    #[test]
-    fn a_chosen_count_groups_its_digits() {
-        assert_eq!(chosen_count(0, 999, "entries"), "0 of 999 entries chosen");
-        assert_eq!(chosen_count(999, 1000, ""), "999 of 1,000 chosen");
-        assert_eq!(
-            chosen_count(1204, 2310, "entries"),
-            "1,204 of 2,310 entries chosen"
-        );
     }
 
     /// One fault form; the tone from the severity alone; the place of each outcome in the order.

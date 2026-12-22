@@ -462,6 +462,7 @@ impl Encounters {
             conflict: false,
             failed: self.save_failed.is_some(),
             saved: self.acts.of(SAVED).is_some(),
+            repair: None,
         }
     }
 

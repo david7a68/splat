@@ -1,12 +1,13 @@
+use super::tooltip::tip;
 use super::{Button, IconButton, Message, OnClick, QuietSection, Status, Undo, UndoScope};
 use crate::design::acts::{Act, Acts, undo};
-use crate::design::{NO_CHANGES, Save, Tone};
+use crate::design::{NO_CHANGES, Save, SaveWord, Tone};
 use crate::gui::SplatRoot;
 use crate::gui::icons;
-use crate::gui::theme::{Density, S, XS, colors};
+use crate::gui::theme::{Density, S, Type, TypeFace, XS};
 use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
 };
 
 /// The refusal of the last act if it did nothing, the newest result, then the older ones under
@@ -116,6 +117,8 @@ pub struct SaveBar {
     id: &'static str,
     label: SharedString,
     word: Status,
+    unsaved: bool,
+    local_draft: bool,
     discard: Option<SharedString>,
     blocked: Option<SharedString>,
     key: bool,
@@ -126,15 +129,12 @@ pub struct SaveBar {
 
 impl SaveBar {
     pub fn new(id: &'static str, label: impl Into<SharedString>, save: &Save<'_>) -> Self {
-        let (tone, word) = save.word();
-        let (icon, color) = match tone {
-            Tone::Info => (icons::OK, colors().muted),
-            tone => tone.parts_in(colors().result),
-        };
         Self {
             id,
             label: label.into(),
-            word: Status::new(icon, word, color),
+            word: Status::of(&save.status()),
+            unsaved: save.word() == SaveWord::Unsaved,
+            local_draft: false,
             discard: (save.changed && !save.conflict).then(|| "Discard".into()),
             blocked: save.blocked().map(|why| why.to_owned().into()),
             key: true,
@@ -144,7 +144,11 @@ impl SaveBar {
         }
     }
 
-    properties! { key(bool), }
+    properties! {
+        key(bool),
+        /// `Draft only` under `Unsaved`: the file has none of these words yet.
+        local_draft,
+    }
     event_handler!(on_save(&gpui::ClickEvent));
     event_handler!(on_discard(&gpui::ClickEvent));
     event_handler!(on_cancel(&gpui::ClickEvent));
@@ -171,13 +175,26 @@ impl RenderOnce for SaveBar {
             Button::quiet(part("cancel"), "Cancel")
                 .on_click(move |event, window, cx| click(event, window, cx))
         });
+        let word = super::v_flex()
+            .flex_none()
+            .child(super::status(&self.word))
+            // The first edit moves nothing.
+            .when(self.local_draft, |word| {
+                word.min_h(Type::Small.line_px() * 2.)
+            })
+            .when(self.local_draft && self.unsaved, |word| {
+                let only = super::secondary_text("Draft only").id(part("draft-only"));
+                word.child(only.tooltip(tip(
+                    "Splat keeps a local draft. Choose Save to update the file.".into(),
+                )))
+            });
         super::v_flex()
             .child(
                 super::h_flex()
                     .flex_wrap()
                     .gap(S)
                     .py(XS)
-                    .child(super::status(&self.word))
+                    .child(word)
                     .children(discard)
                     .children(cancel)
                     .child(div().flex_1())
