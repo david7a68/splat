@@ -131,7 +131,8 @@ fn window_bounds(cx: &App) -> WindowBounds {
 
 fn can_restore(window: Bounds<Pixels>, mut screens: impl Iterator<Item = Bounds<Pixels>>) -> bool {
     let title = gpui::point(window.center().x, window.top());
-    screens.any(|screen| screen.contains(&title))
+    let below = title + gpui::point(px(0.0), px(WINDOW_MIN_SIZE.1 / 2.0));
+    screens.any(|screen| screen.contains(&title) && screen.contains(&below))
 }
 
 fn default_bounds(cx: &App) -> WindowBounds {

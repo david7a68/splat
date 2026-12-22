@@ -1,8 +1,5 @@
-//! Finds art: images from registered packages, and cached character portraits.
-//!
-//! The index is kept in the state context, so the one Reader and the Markdown view can find
-//! art wherever they are shown, without each page passing it down. The GPUI views load and
-//! cache the images themselves (`gpui::img`).
+//! Finds art: images from registered packages. The index is in the state context, so each reader
+//! finds art wherever it is shown.
 use crate::persistence::Module;
 use crate::state_context::{Slot, StateContext};
 use splat::content::{Entry, art::ArtIndex};
@@ -24,20 +21,13 @@ impl Loader {
         self.pending.is_some()
     }
 
-    /// Block until the index read in flight has its result (its completion signal, never a
-    /// clock), and hand it to the next `poll`, which takes it as it takes any. A test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        if let Some(rx) = self.pending.take() {
-            let (tx, ready) = mpsc::channel();
-            if let Ok(index) = rx.recv() {
-                let _ = tx.send(index);
-            }
-            self.pending = Some(ready);
+        if let Some(pending) = &mut self.pending {
+            crate::state_context::wait_for_answer(pending);
         }
     }
 
-    /// Tests only: an index read in flight whose result the test sends on its own thread.
     #[cfg(any(test, feature = "test-support"))]
     pub fn load_from(&mut self, pending: mpsc::Receiver<ArtIndex>) {
         self.pending = Some(pending);
@@ -47,8 +37,8 @@ impl Loader {
         if !modules.iter().map(|m| &m.path).eq(self.roots.iter()) {
             self.roots = modules.iter().map(|m| m.path.clone()).collect();
             let roots = self.roots.clone();
-            self.pending =
-                Some(ctx.background(move || ArtIndex::load(roots.iter().map(PathBuf::as_path))));
+            let load = move || ArtIndex::load(roots.iter().map(PathBuf::as_path));
+            self.pending = Some(ctx.background(load));
         }
         if let Some(index) = self.pending.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.pending = None;
@@ -57,46 +47,29 @@ impl Loader {
     }
 }
 
-/// The art index in use.
 const INDEX: Slot<Arc<ArtIndex>> = Slot::new("art_index");
-
-fn index(ctx: &StateContext) -> Option<Arc<ArtIndex>> {
-    ctx.get(INDEX)
-}
 
 /// The art for an entry: its own, the art of what it was copied from, or for a creature, the
 /// default picture for its type.
 pub fn entry_art(ctx: &StateContext, entry: &Entry) -> Option<PathBuf> {
-    let index = index(ctx)?;
-    let origin = entry
-        .fields
-        .get("splat_origin")
-        .and_then(|origin| origin.get("key")?.as_str());
-    let creature_type = entry
-        .fields
-        .get("splat_creature")
-        .and_then(|creature| creature.get("type")?.as_str());
-    entry
-        .key
-        .as_deref()
-        .and_then(|key| index.entry(key))
-        .or_else(|| index.entry(origin?))
-        .or_else(|| index.creature_type(creature_type?))
+    let index = ctx.get(INDEX)?;
+    let field = |field: &str, part: &str| entry.fields.get(field)?.get(part)?.as_str();
+    let own = entry.key.as_deref().and_then(|key| index.entry(key));
+    own.or_else(|| index.entry(field("splat_origin", "key")?))
+        .or_else(|| index.creature_type(field("splat_creature", "type")?))
         .map(Path::to_path_buf)
 }
 
-/// The generation of the art index in use (`ArtIndex::generation`), for a reader that keeps its
-/// figures (layout PR 9b-R1a); `None` before an index is loaded.
+/// The generation of the art index in use, for a reader that keeps its figures.
 pub fn generation(ctx: &StateContext) -> Option<u64> {
-    index(ctx).map(|index| index.generation())
+    Some(ctx.get(INDEX)?.generation())
 }
 
 /// The local copy of the image at a link in a note.
 pub fn link_art(ctx: &StateContext, url: &str) -> Option<PathBuf> {
-    index(ctx)?.link(url).map(Path::to_path_buf)
+    ctx.get(INDEX)?.link(url).map(Path::to_path_buf)
 }
 
-/// Tests only: use `index` as the art index, as a finished load would.
 #[cfg(any(test, feature = "test-support"))]
 pub fn use_index(ctx: &StateContext, index: Arc<ArtIndex>) {
     ctx.set(INDEX, index);

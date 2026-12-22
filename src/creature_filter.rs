@@ -1,13 +1,14 @@
-//! The creature filter control: a Filter menu with a submenu for each fact, and a
-//! removable chip for each chosen value. Library and the creature search share it.
+//! The words and the presses of the creature filter (`kit::creature_filter`).
 use splat::content::creature_filter::{Facet, Filter};
 
 /// The words for a challenge rating: 0.25 is `1/4`.
 pub fn challenge_words(value: f64) -> String {
-    [(0.125, "1/8"), (0.25, "1/4"), (0.5, "1/2")]
-        .into_iter()
-        .find(|(fraction, _)| *fraction == value)
-        .map_or_else(|| format!("{value}"), |(_, words)| words.to_owned())
+    match value {
+        0.125 => "1/8".to_owned(),
+        0.25 => "1/4".to_owned(),
+        0.5 => "1/2".to_owned(),
+        _ => value.to_string(),
+    }
 }
 
 /// The words of a challenge range's chip: `CR 1 to 5`.
@@ -21,49 +22,38 @@ pub fn range_words((low, high): (Option<f64>, Option<f64>)) -> String {
     }
 }
 
-/// The Filter button's words: `Filter`, or `Filter (2)` with two values chosen.
-pub fn filter_word(count: usize) -> String {
+fn counted(word: &str, count: usize) -> String {
     match count {
-        0 => "Filter".to_owned(),
-        count => format!("Filter ({count})"),
+        0 => word.to_owned(),
+        count => format!("{word} ({count})"),
     }
 }
 
-/// A fact's row in the Filter menu: its label, with how many of its values are chosen.
+pub fn filter_word(count: usize) -> String {
+    counted("Filter", count)
+}
+
+/// A fact's row in the Filter menu, with how many of its values are chosen.
 pub fn facet_word(filter: &Filter, facet: Facet) -> String {
-    let chosen = if facet == Facet::Challenge {
-        usize::from(filter.challenge != (None, None))
-    } else {
-        filter.chosen.get(&facet).map_or(0, |v| v.len())
+    let chosen = match facet {
+        Facet::Challenge => usize::from(filter.challenge != (None, None)),
+        _ => filter.chosen.get(&facet).map_or(0, |values| values.len()),
     };
-    if chosen > 0 {
-        format!("{} ({chosen})", facet.label())
-    } else {
-        facet.label().to_owned()
-    }
+    counted(facet.label(), chosen)
 }
 
 /// The chosen values, each as its chip shows it: `Habitat: Underdark`.
 pub fn chips(filter: &Filter) -> Vec<(Facet, String, String)> {
-    filter
-        .chosen
-        .iter()
-        .flat_map(|(facet, values)| {
-            values
-                .iter()
-                .map(move |v| (*facet, v.clone(), format!("{}: {v}", facet.label())))
-        })
+    let chosen = filter.chosen.iter();
+    let each = chosen.flat_map(|(facet, values)| values.iter().map(move |value| (*facet, value)));
+    each.map(|(facet, value)| (facet, value.clone(), format!("{}: {value}", facet.label())))
         .collect()
 }
 
-/// A press on a challenge rating in the lowest (`high` false) or highest row: it becomes that
-/// bound, and a second press on the same rating removes the bound.
+/// A press on a rating in the lowest or highest row: a second press on it removes the bound.
 pub fn choose_bound(filter: &mut Filter, high: bool, number: f64) {
-    let bound = if high {
-        &mut filter.challenge.1
-    } else {
-        &mut filter.challenge.0
-    };
+    let (lowest, highest) = &mut filter.challenge;
+    let bound = if high { highest } else { lowest };
     *bound = (*bound != Some(number)).then_some(number);
 }
 

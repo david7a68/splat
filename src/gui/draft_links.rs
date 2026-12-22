@@ -11,7 +11,11 @@ pub(super) fn items(ways: Lines, root: &SplatRoot, cx: &Context<SplatRoot>) -> V
     let owner = root.app.campaigns.active_id();
     let item = |(label, work): (String, CloseWork)| {
         let item = match work.id() {
-            Some(id) => kit::MenuItem::keyed(format!("{owner:?}-{id}"), label),
+            Some(id) => {
+                // A row that changes from Resume to Review is another row for the keyboard.
+                let review = work.remedy.is_some();
+                kit::MenuItem::keyed(format!("{owner:?}-{review}-{id}"), label)
+            }
             None => kit::MenuItem::new(label),
         };
         let item = match &work.remedy {
