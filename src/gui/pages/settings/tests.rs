@@ -41,9 +41,15 @@ fn switcher_and_folder_locks_name_the_available_exit() {
     use crate::gui::pages::run::test_open::{open_saved, start};
     let mut shell = Shell::new("settings-fight-lock", Seed::Groups);
     let original = shell.campaign().id;
+    let removed = shell.read_app(|app| app.campaigns.all()[2].clone());
+    shell.update_app(|app| app.campaigns.remove_from_splat(removed.id));
     start(&mut shell, "Encounters/Shrine of Cinders.md");
     open_saved(&mut shell, crate::fixtures::RUN);
     shell.click("Settings");
+    shell.screen_reader();
+    let undo = format!("Undo remove {}", removed.name);
+    let reason = shell.read_app(|app| app.blocked_switch().unwrap());
+    assert_eq!(shell.accessible("Button", &undo)["description"], reason);
     remote_list(&mut shell);
     shell.click(&format!(
         "Open {} from D&D Beyond",

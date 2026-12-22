@@ -557,8 +557,10 @@ impl Campaigns {
         self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
             self.wants_encounters = false;
-            self.packages.clear();
-            self.manifests.clear();
+            if let Some(id) = self.data.active_campaign_id {
+                self.packages.changed(id);
+                self.manifests.remove(&id);
+            }
             self.opened_after_removal = None;
             if let Some((_, words)) = &mut self.added {
                 *words = "Current campaign.".into();

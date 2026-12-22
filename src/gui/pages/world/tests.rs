@@ -3161,13 +3161,14 @@ fn world_text_is_written_where_it_is_read() {
     assert!(!writing(&mut shell), "Escape leaves the text");
     expect_disk(&path, &file, "1: a walk writes nothing");
     assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
-    // 12. A quiet frame: the text area takes no words.
+    // 12. A quiet frame: the Reader does not read the note again.
+    let counts = || kit::markdown::PREPARES.get();
     shell.click("Text");
-    let before = kit::note_editor::SET_VALUES.get();
+    let before = counts();
     for _ in 0..3 {
         shell.update(|_, _, cx| cx.refresh_windows());
     }
-    assert_eq!(kit::note_editor::SET_VALUES.get(), before);
+    assert_eq!(counts(), before, "12: a quiet frame changes nothing");
     // 2, 3. Typing changes the draft, not the file; Ctrl+S saves the text's bytes only.
     shell.press("ctrl-end");
     shell.type_text(" Sails at dawn.");

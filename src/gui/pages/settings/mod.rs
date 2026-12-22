@@ -104,6 +104,8 @@ pub(crate) fn footer(
             ));
         }
         lines.extend(campaign_list::form_error_inline(root, cx));
+    } else if let Some(error) = c.active_id().and_then(|id| c.manifest_error(id)) {
+        lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }
     if let Some(error) = c.switch_error().or(root.app.dndbeyond.error.as_deref()) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
@@ -116,7 +118,10 @@ pub(crate) fn footer(
             cx,
             |r| &mut r.app.campaigns,
             |c| &mut c.acts,
-            |r| campaign_list::list_lock(r).is_none() && r.can_leave_campaign(),
+            kit::acts::Guard {
+                blocked: campaign_list::list_lock(root),
+                allow: |r| campaign_list::list_lock(r).is_none() && r.can_leave_campaign(),
+            },
         ));
         if let Some(owner) = c.opened_after_removal
             && c.acts.of(owner).is_some()

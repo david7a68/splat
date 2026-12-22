@@ -85,13 +85,7 @@ impl CampaignContent {
             if let Some(declined) = review_work {
                 self.set_check_owner(Some(id));
                 self.reconcile.declined = declined;
-                if let Some(rows) = &self.reconcile.review {
-                    self.reconcile.declined = rows.rows[..rows.available]
-                        .iter()
-                        .filter(|p| self.reconcile.declined.contains(&p.key))
-                        .map(|p| p.key.clone())
-                        .collect();
-                }
+                self.reconcile.match_choices();
             }
             let declined = &self.reconcile.declined;
             if review.can_write(drafts) {
