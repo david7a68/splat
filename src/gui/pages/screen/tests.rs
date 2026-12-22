@@ -9362,7 +9362,6 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             }
             assert!(apart(drag, resize) && apart(resize, remove) && apart(drag, remove));
             if height == 48 {
-                if window == SIZES[0] {}
                 shell.click_at(drag.center());
                 shell.press("1");
                 shell.expect_clock(0, "the preview cannot act");

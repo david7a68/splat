@@ -801,7 +801,7 @@ impl Room<'_, '_> {
             let mut kept: HashMap<_, _> = rows.ids.drain(..).zip(rows.handles.drain(..)).collect();
             let new = |_| self.cx.focus_handle().tab_stop(true);
             let mut handles = |id| kept.remove(id).unwrap_or_else(|| std::array::from_fn(new));
-            rows.handles = ids.iter().map(|id| handles(id)).collect();
+            rows.handles = ids.iter().map(&mut handles).collect();
             rows.ids = ids;
         }
         (rows.spans, rows.view, rows.drawn) = (spans, view, true);

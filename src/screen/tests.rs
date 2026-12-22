@@ -35,7 +35,7 @@ impl Desk {
     }
 
     fn outside(&self, text: &str) {
-        outside::write(&self.folder.path().join(FILE), text).unwrap();
+        outside::write(self.folder.path().join(FILE), text).unwrap();
     }
 
     fn disk(&self) -> Option<String> {

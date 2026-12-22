@@ -151,6 +151,17 @@ pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key
     true
 }
 
+fn change(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut Vec<ActionRef>) + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    settings::on_draft(cx, move |value, _: &gpui::ClickEvent| {
+        if let Value::Quick(chosen) = value {
+            act(chosen);
+        }
+    })
+}
+
 pub(crate) fn form(
     root: &SplatRoot,
     (chosen, rest): (&[ActionRef], usize),
@@ -175,25 +186,18 @@ pub(crate) fn form(
         )
     });
     let boxes: Vec<(ActionRef, String, Option<String>)> = boxes.chain(gone).collect();
-    let change = |act: Box<dyn Fn(&mut Vec<ActionRef>)>| {
-        settings::on_draft(cx, move |value, _: &gpui::ClickEvent| {
-            if let Value::Quick(chosen) = value {
-                act(chosen);
-            }
-        })
-    };
     let list = || kit::v_flex().gap(XS);
     let mut choices = list().child(kit::group_heading("Actions", 0, false));
     let mut keys = list().child(kit::group_heading("Key order", 0, false));
     for (slot, (action, words, effect)) in boxes.iter().enumerate() {
         let at = chosen.iter().position(|chosen| chosen == action);
         let toggled = action.clone();
-        let toggle = change(Box::new(move |chosen| {
+        let toggle = change(cx, move |chosen| {
             match chosen.iter().position(|chosen| *chosen == toggled) {
                 Some(at) => drop(chosen.remove(at)),
                 None => chosen.insert(chosen.len().saturating_sub(rest), toggled.clone()),
             }
-        }));
+        });
         let full = at.is_none() && shown >= QUICK_MOST;
         let id = ElementId::Name(format!("screen-settings-quick-{slot}").into());
         let choice = kit::Checkbox::new(id, words.clone(), at.is_some())
@@ -213,7 +217,7 @@ pub(crate) fn form(
             (
                 "down",
                 icons::MOVE_DOWN,
-                Some(at + 1).filter(|_| !last),
+                (!last).then_some(at + 1),
                 "Already last.",
             ),
         ];
@@ -222,11 +226,11 @@ pub(crate) fn form(
             let name = format!("Move key {} {direction}", at + 1);
             kit::IconButton::new(ElementId::Name(id.into()), icon, name)
                 .blocked(to.is_none().then_some(end))
-                .on_click(change(Box::new(move |chosen| {
+                .on_click(change(cx, move |chosen| {
                     if let Some(to) = to.filter(|to| at.max(*to) < chosen.len()) {
                         chosen.swap(at, to);
                     }
-                })))
+                }))
         });
         let row = kit::h_flex()
             .gap(S)

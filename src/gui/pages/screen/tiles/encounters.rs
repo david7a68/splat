@@ -197,13 +197,13 @@ fn row(
         }
         ComingRow::Fight(row) => {
             let second = match row.second(false) {
-                SecondLine::State(state) => small(c.muted, state.into()).into_any_element(),
+                SecondLine::State(state) => small(c.muted, state).into_any_element(),
                 SecondLine::Words { words, strong } => strong_line(words, strong),
             };
             (Some(row.id), second, format!("Read encounter: {name}"))
         }
         ComingRow::Group(row, group) => {
-            let second = small(c.muted, row.second().into()).into_any_element();
+            let second = small(c.muted, row.second()).into_any_element();
             (Some(group.id), second, format!("Read group: {name}"))
         }
         ComingRow::Many(row) => {
