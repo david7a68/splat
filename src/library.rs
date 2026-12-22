@@ -453,8 +453,10 @@ impl Library {
                 let waits = self.loaded.is_none() && self.pending.is_some();
                 waits.then_some("Wait for the Library to load.")
             }
-            () if campaign => Some(design::DraftBlocks::EntryInCampaign.long()),
-            () => Some(design::DraftBlocks::EntryInPackage.long()),
+            () if campaign => {
+                Some("Save or discard to copy, add an entry, change packages or switch campaign.")
+            }
+            () => Some("Save or discard to copy, add an entry or change packages."),
         }
     }
 
@@ -685,7 +687,7 @@ impl Library {
             file: self.open_note()?.file(),
             view: self.view.clone(),
             preview: self.opened_by == OpenedBy::Preview,
-            list: self.list_place.clone(),
+            list: self.list_place,
         })
     }
 
@@ -742,7 +744,7 @@ impl Library {
         self.show(at, OpenedBy::Link);
         self.view = place.view.clone();
         self.list_place = None;
-        self.reveal = Some(Reveal::Place(place.list.clone()));
+        self.reveal = Some(Reveal::Place(place.list));
         true
     }
 }

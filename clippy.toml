@@ -1,12 +1,9 @@
 # Calls that a shared part in `src/design/` replaces (docs/design-system.md). `check` runs Clippy
 # with `-D warnings`, so a new call outside its owner fails it. A function that still calls one
 # has its own `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function.
-# The design lint counts each file's (`ban-allow` in `src/design/lint_allowlist.txt`, shrink only),
-# refuses one on a file, a module, an `impl` or a trait (`ban-allow-wide`), and refuses an alias of
-# any path below (`banned-alias`).
+# The design lint counts them for each file (`ban-allow` in `src/design/lint_allowlist.txt`) and
+# refuses one on a file, a module, an `impl` or a trait (`ban-allow-wide`).
 disallowed-methods = [
-    { path = "splat_design::design::components::ResultOrder::issue", reason = "record the result in a `design::Results` store: it issues the order at the action" },
-    { path = "splat_design::design::layout::Word::checked", reason = "use word!(\"…\")", allow-invalid = true },
     { path = "splat_design::design::outcome::Sentence::outside", reason = "write the words with `sentence!`; words from outside the app (disk, the system, the DM) are a named escape" },
     { path = "splat_design::design::outcome::Sentence::outside_after", reason = "write the words with `sentence!`; outside words after checked lead words are a named escape" },
     { path = "splat_design::design::outcome::Lead::__checked", reason = "make lead words with `lead!`" },

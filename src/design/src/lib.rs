@@ -12,7 +12,7 @@ pub use design::{fact, layout, outcome, text_draft};
 #[doc(hidden)]
 pub mod ownership {
     pub use crate::design::components::ResultOrder;
-    pub use crate::design::memo::{Changed, Key, Measure, Memo, Memos, Revised, Revision};
+    pub use crate::design::memo::{Changed, Memo, Revised, Revision};
     pub use crate::design::results::*;
     pub use crate::design::save_row::{
         Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight, SaveWord,
