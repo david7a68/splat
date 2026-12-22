@@ -1824,7 +1824,10 @@ fn world_at_960() {
     );
     shell.click("More actions for the selected row");
     shell.expect_unclipped("Open in Lookup");
-    shell.press("escape shift-f10");
+    shell.press("escape");
+    let above = shell.world_entry("Locations/Aaron’s Rest.md", "location", "");
+    shell.reload_index(Some(above));
+    shell.press("shift-f10");
     shell.expect_bounds("Open in Lookup", "the row’s menu is open");
     shell.press("enter");
     let link = shell.read_app(move |app| {
@@ -2874,7 +2877,7 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
     for lookup in [false, true] {
         let mut shell = world("world-search-passage", default_size());
         let body = format!(
-            "## Quay\n\nA vesperbell rings.\n\n{}## Ford\n\nA vesperbell rings.\n\n{}",
+            "## Quay\n\nA vesperbell rings.\n\n{}## Quay\n\nA vesperbell rings.\n\n{}",
             "Beside the road.\n\n".repeat(70),
             "After the crossing.\n\n".repeat(60)
         );
@@ -2895,7 +2898,9 @@ fn a_search_excerpt_keeps_its_occurrence_in_world() {
         } else {
             "id:world-sections"
         });
-        shell.click_starting("Ford · Line ");
+        let line = body[..expected].lines().count();
+        shell.click(&format!("Quay · Line {line}"));
+        shell.reload_index(Some(id));
         if lookup {
             shell.click("Open in World");
         }
@@ -2931,8 +2936,20 @@ fn expand_mentions_and_open_the_source_line() {
         "After the crossing.\n\n".repeat(60)
     );
     let source = shell.flat_note("Road.md", "splat_type: location", &body);
+    for day in 1..=30 {
+        shell.flat_note(
+            &format!("Day {day:02}.md"),
+            "splat_type: lore",
+            "At [[Quay]].",
+        );
+    }
     shell.open_note(id);
-    shell.target_starting("Backlinks · ");
+    shell.click("Backlinks · Lore 30");
+    shell.expect_no_target("Day 25", "the first notes only");
+    shell.click("Show 6 more");
+    shell.expect_target("Day 30", "the button shows the rest");
+    shell.click("Backlinks · Lore 30");
+    shell.target_starting("Backlinks · Locations");
     shell.target_starting("Mentions · ");
     shell.expect_no_target("Quay has lights.", "only three mentions initially");
     shell.click("Show 1 more");
@@ -2957,6 +2974,18 @@ fn expand_mentions_and_open_the_source_line() {
     );
     shell.press("alt-left");
     shell.settle();
+    shell.type_in("Change Status", "waiting");
+    shell.press("ctrl-s");
+    shell.settle();
+    shell.open_note(source);
+    shell.click("Undo change to Road");
+    let root = shell.campaign().path;
+    assert!(read_note(root.join("Road.md")).ends_with(&body));
+    let edited = read_note(root.join("Quay.md"));
+    assert!(
+        edited.contains("waiting"),
+        "the other note keeps its change"
+    );
 }
 
 #[test]

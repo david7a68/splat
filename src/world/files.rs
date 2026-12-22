@@ -630,7 +630,7 @@ impl Files {
             from: note.path.clone(),
             to: to.to_owned(),
             retitled: retitle.is_some(),
-            links: edits.write(|| Ok(()))?,
+            links: edits.write(),
             before,
             after,
         };

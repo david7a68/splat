@@ -661,8 +661,7 @@ impl Library {
         let files: Vec<_> = files.collect();
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
         let (link, markdown) = (&by_name(old, new), None);
-        let plan = LinkEdits::plan(files, Vec::new(), Renames { link, markdown });
-        let edits = plan.write(|| Ok(()))?;
+        let edits = LinkEdits::plan(files, Vec::new(), Renames { link, markdown }).write();
         let details = edits.report.words();
         if edits.files() == 0 {
             return Err(details);
