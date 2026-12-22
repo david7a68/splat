@@ -1,5 +1,6 @@
 //! The ribbon of party members, with the inventory at its right edge.
 use super::Stamp;
+use crate::design::SaveWord;
 use crate::gui::kit::{self, Row, RowIds as _, WithTooltip as _};
 use crate::gui::theme::{
     HAIRLINE_WIDTH, ICON_SLOT, LIST_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeFace, XS, colors,
@@ -244,7 +245,7 @@ impl<'a> Member<'a> {
     fn words(&self) -> String {
         let mut words = vec![self.glance.name.clone()];
         words.extend(self.attention.iter().map(|status| status.word.to_string()));
-        words.extend(self.unsaved.then(|| "Unsaved".to_owned()));
+        words.extend(self.unsaved.then(|| SaveWord::Unsaved.words().to_owned()));
         words.extend(self.details());
         words.join(" · ")
     }

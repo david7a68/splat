@@ -835,10 +835,7 @@ impl SplatRoot {
         let rows = (1..=50).map(|n| kit::secondary_text(format!("Sample row {n}")).py(theme::XS));
         let sample = kit::scroll::scroll_column("touchpad-sample-list", v_flex().children(rows));
         let sample = div().h(theme::CONTROL_HEIGHT * 6.0).child(sample);
-        let help = format!(
-            "{} Try it as you scroll. Mouse wheels keep their speed.",
-            kit::APPLIES_AT_ONCE
-        );
+        let help = "Applies at once. Try it as you scroll. Mouse wheels keep their speed.";
         v_flex()
             .child(kit::field(name, Some(help.into()), None, choice))
             .child(kit::rule())

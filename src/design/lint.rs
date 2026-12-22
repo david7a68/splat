@@ -325,6 +325,18 @@ const RULES: &[Rule] = &[
         good: &[r#"fn f() { Button::quiet("back", "← Back").icon(icons::HISTORY_BACK); }"#],
     },
     Rule {
+        name: "file-link",
+        within: CODE,
+        except: &["src/gui/kit/file.rs"],
+        find: Any(&["Url :: from_file_path (", "\"obsidian:"]),
+        fix: "Link to a file with `kit::file::obsidian_url` or `kit::file::file_url`",
+        bad: &[
+            r#"fn f() { format!("obsidian://open?path={path}"); }"#,
+            "fn f() { url::Url::from_file_path(path); }",
+        ],
+        good: &["fn f() { cx.open_url(&kit::file::obsidian_url(path)); }"],
+    },
+    Rule {
         name: "save-words",
         within: CODE,
         except: &[],
@@ -334,6 +346,7 @@ const RULES: &[Rule] = &[
             "\"Unsaved\"",
             "\"Not saved\"",
             "\"Changed on disk\"",
+            "\"Cannot save yet\"",
             "\"Notes saved\"",
             "\"Changes saved\"",
         ]),

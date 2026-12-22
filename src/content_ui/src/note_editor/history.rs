@@ -322,7 +322,3 @@ pub struct Place {
     pub(crate) range: Range<usize>,
     pub(crate) revision: BodyRevision,
 }
-
-pub fn selection_in(words: &str, range: Range<usize>, reversed: bool) -> Selection {
-    Selection::of(range, reversed).clipped(words)
-}
