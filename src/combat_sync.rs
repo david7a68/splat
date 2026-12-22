@@ -21,18 +21,15 @@ use wire::*;
 pub use wire::{HitDice, Sending, SentOnce, send_once};
 
 const INTERVAL: Duration = Duration::from_secs(15);
-/// The setting applies immediately in Party. An encounter draft sets it for the next fight.
 pub const COMBAT_SYNC: &str = "Combat sync";
 pub const START_COMBAT_SYNC: &str = "Start combat sync";
 pub const UNSENT_SHEET_CHANGES: &str = "Unsent sheet changes";
 pub const READ_ONLY: &str = "This sign-in cannot edit this character on D&D Beyond.";
 const WAIT_FOR_READ: &str = "Wait for the current sheet read.";
-/// The largest maximum HP modifier Splat sends, either way.
 const MAX_HP_BONUS: i64 = 999;
 const SESSION_LOST: &str = "The D&D Beyond sign-in ended, so this sync stopped. Changes since then are kept in Splat and have not been sent. Connect in Settings. Combat sync then starts again if it was on. Splat reads the sheet first, and asks before it replaces a value you changed.";
 const CHANGED_WHILE_OFF: &str =
     "Splat and D&D Beyond differ, and you changed this while sync was off. Choose which to keep.";
-/// Groups the run holds as its own values, so a saved run keeps them.
 const KEPT_BY_THE_RUN: [&str; 3] = ["hp", "death", "conditions"];
 
 /// A change that D&D Beyond applies itself, so sending it twice would apply it twice. Splat
@@ -41,9 +38,7 @@ const KEPT_BY_THE_RUN: [&str; 3] = ["hp", "death", "conditions"];
 pub enum SheetAction {
     #[serde(rename = "Short")]
     ShortRest {
-        /// Hit dice to spend now, by class mapping ID.
         hit_dice: BTreeMap<u64, i64>,
-        /// Amounts typed that are not numbers of dice, as typed. While one stands, nothing goes.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         rejected: BTreeMap<u64, String>,
         reset_max_hp_bonus: bool,
@@ -53,7 +48,6 @@ pub enum SheetAction {
         reset_max_hp_bonus: bool,
         reduce_exhaustion: bool,
     },
-    /// Back from death, with full HP or with 1 HP.
     #[serde(skip)]
     RestoreLife { full: bool },
 }
@@ -67,7 +61,6 @@ impl SheetAction {
         }
     }
 
-    /// A rest as its form opens: no hit dice, and a long rest reduces Exhaustion.
     pub fn rest(long: bool) -> Self {
         if long {
             Self::LongRest {
@@ -86,11 +79,8 @@ impl SheetAction {
 
 struct Pending {
     receiver: mpsc::Receiver<Reply>,
-    /// All values as they stood at the start of the read, for comparison on reply.
     sent: Groups,
-    /// Only those the request can send.
     writes: BTreeSet<String>,
-    /// A thread that has not written yet writes nothing after this goes.
     _alive: Arc<()>,
 }
 
@@ -98,14 +88,10 @@ struct Pending {
 enum ActionState {
     #[default]
     Idle,
-    /// The next exchange takes it.
     Queued(SheetAction),
-    /// It went with the exchange in flight.
     Sent(&'static str),
 }
 
-/// What the stop dialog names. New exchanges pause until its answer, and a request which has
-/// left Splat can still finish.
 #[derive(Default)]
 pub struct StopSync {
     pub changes: Vec<String>,
@@ -145,29 +131,23 @@ pub enum SyncState {
     Conflict,
     ReadOnly,
     Error,
-    /// The session ended under a running sync.
     Stopped,
-    /// Sync is off, and this row has a change it has not sent.
     NotSent,
 }
 
-/// One value that Splat and D&D Beyond both changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictRow {
     pub key: String,
-    /// `HP conflict`.
     pub title: String,
     pub message: String,
     pub splat: String,
     pub beyond: String,
     pub use_label: String,
     pub keep_label: String,
-    /// Why neither choice works now.
     pub busy: Option<&'static str>,
     pub keep_blocked: Option<&'static str>,
 }
 
-/// The DM's unsent edits, as a local draft keeps them.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SheetEdits {
     values: Groups,
@@ -175,7 +155,6 @@ pub(crate) struct SheetEdits {
     max_hp: i64,
 }
 
-/// What a completed exchange tells the sheet's owner.
 #[derive(Default)]
 pub struct Confirmation {
     pub sheet: Option<Arc<EntitySnapshot>>,
@@ -186,16 +165,13 @@ pub struct Confirmation {
 pub struct CombatSync {
     draft_editor: recovery::Editor,
     pub enabled: bool,
-    /// The sign-in, the campaign and the character.
     scope: Option<(u64, String, String)>,
     /// The last read. It stays as the base of the edits when sync starts again; a group that
     /// D&D Beyond may hold in either form has none.
     remote: Option<Remote>,
-    /// The sheet was read since sync started.
     fresh: bool,
     /// Every value as Splat has it. What differs from the last read is an edit.
     desired: Groups,
-    /// Each conflict's reason, by group.
     blocked: BTreeMap<String, String>,
     pending: Option<Pending>,
     next: Option<Instant>,
@@ -207,22 +183,17 @@ pub struct CombatSync {
     pub chose_remote: bool,
     session_lost: bool,
     first_read: bool,
-    /// The values before the first read, for the run to compare with its own.
     matched: Option<Groups>,
     action: ActionState,
-    /// The last action's end: the name of one D&D Beyond took, or why one did not go.
     pub notice: Option<Result<&'static str, String>>,
-    /// The rest or revival that the DM is setting up.
     pub form: Option<SheetAction>,
     /// The Party page holds no values itself, so HP, death saves and conditions last here too.
     keeps_all_unsent: bool,
-    /// Never talks to D&D Beyond. It only shows the state it was given.
     #[cfg(any(test, feature = "test-support"))]
     simulated: bool,
 }
 
 impl CombatSync {
-    /// The sync of a Party sheet.
     pub(crate) fn for_party() -> Self {
         Self {
             keeps_all_unsent: true,
@@ -230,7 +201,6 @@ impl CombatSync {
         }
     }
 
-    /// Follow the owner's setting and the availability of this sheet.
     pub fn set_enabled(&mut self, enabled: bool) {
         match (self.enabled, enabled) {
             (true, false) => self.stop(),
@@ -239,7 +209,6 @@ impl CombatSync {
         }
     }
 
-    /// Turn sync on. It reads the sheet before it writes anything.
     pub fn start(&mut self) {
         self.stop();
         self.enabled = true;
@@ -250,7 +219,6 @@ impl CombatSync {
         self.error = None;
     }
 
-    /// The next read asks about these edits, whatever the sheet has.
     fn forget_base<'a>(&mut self, keys: impl Iterator<Item = &'a String>) {
         if let Some(remote) = &mut self.remote {
             keys.for_each(|key| drop(remote.groups.remove(key)));
@@ -281,7 +249,6 @@ impl CombatSync {
         }
     }
 
-    /// The sign-in ended. This sync stops, and says so until it starts again.
     pub fn session_ended(&mut self) {
         #[cfg(any(test, feature = "test-support"))]
         if self.simulated {
@@ -298,14 +265,12 @@ impl CombatSync {
         self.session_lost
     }
 
-    /// Changes D&D Beyond has not confirmed: on their way, or left behind with sync off.
     pub fn unconfirmed(&self) -> bool {
         !self.read_only()
             && ((self.enabled && (self.writing() || self.dirty() || !self.blocked.is_empty()))
                 || self.stranded())
     }
 
-    /// `unconfirmed`, and the values that a close would lose.
     pub fn pending_changes(&self) -> bool {
         self.unconfirmed() || self.unsent_only_here()
     }
@@ -328,7 +293,6 @@ impl CombatSync {
         pending.is_some_and(|pending| !pending.writes.is_empty())
     }
 
-    /// Sync is off, and these changes have not gone.
     pub fn stranded(&self) -> bool {
         !self.enabled && self.dirty() && !self.read_only()
     }
@@ -337,7 +301,6 @@ impl CombatSync {
         !self.enabled && self.sheet().is_some()
     }
 
-    /// A close loses these edits: nothing else holds them.
     pub fn unsent_only_here(&self) -> bool {
         self.sheet_edits().is_some()
     }
@@ -355,7 +318,6 @@ impl CombatSync {
         self.enabled && self.blocked.contains_key("hp")
     }
 
-    /// The sheet as read since sync started.
     fn sheet(&self) -> Option<&Remote> {
         self.remote.as_ref().filter(|_| self.fresh)
     }
@@ -364,7 +326,6 @@ impl CombatSync {
         self.remote.as_ref()?.groups.get(key)
     }
 
-    /// The DM's edits that only this sync holds.
     pub(crate) fn sheet_edits(&self) -> Option<SheetEdits> {
         let mut edits = SheetEdits::default();
         for (key, value) in &self.desired {
@@ -386,7 +347,6 @@ impl CombatSync {
         (!edits.values.is_empty()).then_some(edits)
     }
 
-    /// Only a fresh read may move these into the editor, as conflicts.
     pub(crate) fn restore_edits(&mut self, edits: SheetEdits) {
         let base = self.remote.get_or_insert_with(|| Remote {
             max_hp: edits.max_hp,
@@ -414,13 +374,11 @@ impl CombatSync {
         matches!(self.notice, Some(Err(_)))
     }
 
-    /// The read error, unless the failed action already says it.
     pub fn separate_error(&self) -> Option<&str> {
         let said = matches!(&self.notice, Some(Err(words)) if Some(words) == self.error.as_ref());
         self.error.as_deref().filter(|_| !said)
     }
 
-    /// A failed background read, with no unconfirmed write or action to review.
     pub fn read_failed(&self) -> bool {
         self.enabled && self.error.is_some() && !self.dirty() && !self.failed_action()
     }
@@ -436,7 +394,6 @@ impl CombatSync {
             || (self.enabled && self.error.is_some())
     }
 
-    /// What D&D Beyond last confirmed.
     pub fn confirmed(&self) -> Option<&Groups> {
         self.sheet().map(|remote| &remote.groups)
     }
@@ -479,14 +436,12 @@ impl CombatSync {
         }
     }
 
-    /// After a failed read, the seconds until the next one.
     pub fn retry_in(&self) -> Option<u64> {
         self.error.as_ref()?;
         let left = self.next?.checked_duration_since(Instant::now())?;
         Some(left.as_secs() + 1)
     }
 
-    /// `Read now`: the next read starts at once, and sends nothing.
     pub fn check_now(&mut self) {
         self.refresh_only = true;
         self.next = None;
@@ -529,7 +484,6 @@ impl CombatSync {
         campaign: &str,
         id: &str,
     ) -> Confirmation {
-        // Run fixtures set their own reads. Party tests use the real path over a fake transport.
         #[cfg(any(test, feature = "test-support"))]
         if self.simulated || !self.keeps_all_unsent {
             return Confirmation::default();
@@ -580,7 +534,6 @@ impl CombatSync {
         confirmed
     }
 
-    /// Freeze the values for one exchange, to compare with when its answer comes.
     fn dispatch(&mut self, send: impl FnOnce(Exchange, Weak<()>) -> mpsc::Receiver<Reply>) {
         let action = match std::mem::take(&mut self.action) {
             ActionState::Queued(action) => {
@@ -648,7 +601,6 @@ impl CombatSync {
                 confirmed.sheet = outcome.remote.record.clone();
                 confirmed.long_rest = matches!(taken, Some(Ok(SheetAction::LongRest { .. })));
                 self.accept(outcome, &sent);
-                // A success says so until the next read. A failure stays until closed.
                 if self.notice.as_ref().is_some_and(Result::is_ok) {
                     self.notice = None;
                 }
@@ -696,7 +648,6 @@ impl CombatSync {
         self.scope = Some(scope);
     }
 
-    /// True once for each first read, for the run to compare with its own values.
     pub fn take_first_read(&mut self) -> bool {
         std::mem::take(&mut self.first_read)
     }
@@ -818,7 +769,6 @@ impl CombatSync {
             .collect()
     }
 
-    /// A group's name on the sheet, where it has one.
     fn group_name(&self, key: &str) -> String {
         match self.remote.as_ref().and_then(|sheet| sheet.labels.get(key)) {
             Some(name) if key.starts_with("creature/") => format!("{name} HP"),
@@ -835,7 +785,6 @@ impl CombatSync {
     pub fn keep_without_connection(&mut self) {}
 }
 
-/// Test builds cannot read a live sheet.
 #[cfg(any(test, feature = "test-support"))]
 fn simulated_sheet(character: u64, max_hp: i64, damage: i64, can_edit: bool) -> Remote {
     let raw = serde_json::json!({"id":character,"canEdit":can_edit,"removedHitPoints":damage,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[]});
@@ -844,7 +793,6 @@ fn simulated_sheet(character: u64, max_hp: i64, damage: i64, can_edit: bool) -> 
 
 #[cfg(any(test, feature = "test-support"))]
 impl CombatSync {
-    /// A sync in a state that test builds cannot read from a live sheet.
     pub fn simulated_state(state: SyncState, character: u64, max_hp: i64, damage: i64) -> Self {
         let mut sync = Self {
             simulated: true,
@@ -920,12 +868,10 @@ impl CombatSync {
         self.accept_read(simulated_sheet(character, max_hp, damage, true));
     }
 
-    /// A read of a sheet given in full, in D&D Beyond's own fields.
     pub fn simulate_sheet(&mut self, character: u64, max_hp: i64, sheet: &Value) {
         self.accept_read(Remote::from_raw(character, max_hp, sheet).expect("simulated sheet"));
     }
 
-    /// Hold a real pending read across frames, then return the same sheet.
     pub fn hold_read(&mut self) -> impl FnOnce(&mut Self) + use<> {
         assert!(self.ready() && !self.busy() && !self.awaiting_action());
         let remote = self.remote.clone().unwrap();

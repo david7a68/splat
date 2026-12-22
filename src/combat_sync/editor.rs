@@ -7,36 +7,30 @@ use serde_json::Value;
 use splat_content::recovery;
 use std::{ops::RangeInclusive, time::Instant};
 
-/// The largest count Splat sends for a coin, an item or a use.
 const MAX_COUNT: i64 = 1_000_000;
 const SLOTS: [&str; 9] = [
     "level1", "level2", "level3", "level4", "level5", "level6", "level7", "level8", "level9",
 ];
 
-/// One number of a group.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub key: String,
     pub field: &'static str,
     pub label: String,
-    /// Its name apart from other things': `Wand of Web charges spent`.
     pub name: String,
     pub value: i64,
     pub range: RangeInclusive<i64>,
     pub note: Option<String>,
 }
 
-/// A foldable part of the editor: the numbers of each thing, by its name (empty for one list).
 pub struct Section {
     pub id: &'static str,
     pub title: String,
     pub things: Vec<(String, Vec<Step>)>,
 }
 
-/// Every value of the last read that Splat can send.
 pub struct Editor {
     pub writable: bool,
-    /// Hit points and death saves.
     pub life: Vec<Step>,
     pub inspiration: Option<bool>,
     pub conditions: Option<Vec<(u64, &'static str, bool)>>,
@@ -72,7 +66,6 @@ impl CombatSync {
         })
     }
 
-    /// `None` before the first read.
     pub fn editor(&self) -> Option<Editor> {
         let sheet = self.sheet()?;
         let max_hp = sheet.max_hp;
@@ -228,7 +221,6 @@ impl CombatSync {
         }
     }
 
-    /// A value already outside its range may step back towards it.
     pub fn step(&mut self, step: &Step, value: i64) {
         let Some(shown) = self.number(&step.key, step.field) else {
             return;
@@ -250,13 +242,11 @@ impl CombatSync {
         self.edit("inspiration", "inspiration", Some(on.into()));
     }
 
-    /// Exhaustion starts at level 1.
     pub fn set_condition(&mut self, id: u64, present: bool) {
         let level = if id == 4 { 1.into() } else { Value::Null };
         self.edit("conditions", &id.to_string(), present.then_some(level));
     }
 
-    /// Each class's hit dice, from the last read.
     pub fn hit_dice(&self) -> &[HitDice] {
         self.sheet().map_or(&[], |sheet| &sheet.hit_dice)
     }
@@ -265,7 +255,6 @@ impl CombatSync {
         self.number("hp", "removedHitPoints") == Some(0)
     }
 
-    /// Why a sheet action cannot go now.
     pub fn action_blocker(&self) -> Option<&'static str> {
         if !self.ready() {
             Some("Wait for the first sheet read.")
@@ -282,7 +271,6 @@ impl CombatSync {
         }
     }
 
-    /// Why the open form cannot go as it stands.
     pub fn form_blocker(&self) -> Option<&'static str> {
         self.action_blocker().or_else(|| match self.form.as_ref()? {
             SheetAction::RestoreLife { .. } => {
@@ -299,7 +287,6 @@ impl CombatSync {
         })
     }
 
-    /// Set a rest up before it goes. True while that form is open.
     pub fn open_rest(&mut self, long: bool) -> bool {
         if self.form.is_none() && self.action_blocker().is_none() {
             self.form = Some(SheetAction::rest(long));
@@ -325,7 +312,6 @@ impl CombatSync {
         self.form.is_some()
     }
 
-    /// The hit dice of one class for the short rest, or the words typed that are no number.
     pub fn set_rest_dice(&mut self, class: u64, amount: &Result<i64, String>) {
         let dice = self.hit_dice().iter().find(|dice| dice.class == class);
         let left = dice.map_or(0, |dice| (dice.level - dice.used).max(0));
@@ -342,7 +328,6 @@ impl CombatSync {
         }
     }
 
-    /// Send the form's action with the next exchange, once.
     pub fn take_rest(&mut self) -> Result<(), &'static str> {
         if let Some(reason) = self.form_blocker() {
             return Err(reason);
@@ -364,7 +349,6 @@ impl CombatSync {
         self.form = None;
     }
 
-    /// The run's form for the sheet of `owner`. It waits for the sheet's own identity.
     pub fn recover_rest(&mut self, drafts: &mut recovery::Drafts, owner: &str) {
         let sheet = self.sheet();
         if let Some(sheet) = sheet.filter(|_| self.enabled || self.preparing_rest()) {
@@ -372,7 +356,6 @@ impl CombatSync {
         }
     }
 
-    /// A stopped Party sheet still owns its draft for this campaign.
     pub(crate) fn recover_party_rest(
         &mut self,
         drafts: &mut recovery::Drafts,

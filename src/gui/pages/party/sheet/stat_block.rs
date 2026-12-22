@@ -11,7 +11,6 @@ pub(super) fn is_slot(pool: &Pool) -> bool {
     pool.kind.as_deref() == Some("spell_slot")
 }
 
-/// A small pool, with the remaining uses filled from the left.
 pub(super) fn pips(left: i64, max: i64, filled: gpui::Hsla) -> gpui::Div {
     let empty = colors().field_border;
     kit::h_flex().gap(FOCUS_WIDTH).children((0..max).map(|i| {
@@ -50,7 +49,6 @@ struct Sheet<'a> {
     root: &'a SplatRoot,
     record: &'a EntitySnapshot,
     place: &'a str,
-    /// Lowercase.
     search: String,
     filter: Option<SpellFilter>,
     run: bool,
@@ -90,8 +88,6 @@ impl<'a> Sheet<'a> {
         self.matches(&entry.name) || self.matches(&entry.meta) || self.matches(entry.body.words())
     }
 
-    /// Each roll goes to one place, before the filter: a spell keeps its attack, and a hidden
-    /// spell does not turn into a weapon attack.
     fn groups<'e>(&self, spells: &'e [SheetEntry]) -> (Vec<Attack>, Levels<'e>) {
         let chips = sheet_chips(self.record).into_iter().enumerate();
         let chips: Vec<_> = chips.map(|(at, chip)| (Some(at), chip)).collect();
@@ -136,7 +132,6 @@ impl<'a> Sheet<'a> {
     fn slots(&self, key: &str, pool: &Pool) -> AnyElement {
         let left = self.record.initial.resources.get(key).copied();
         let label = format!("{} · {}", pool.name, uses_left(self.record, key, pool));
-        // An unusual or unknown count shows as words.
         let marks = left.filter(|n| (1..=5).contains(&pool.max) && (0..=pool.max).contains(n));
         let marks = marks.map_or_else(
             || kit::secondary_text(fraction(known(left), pool.max)),
@@ -167,7 +162,6 @@ impl<'a> Sheet<'a> {
             let source = RollSource::sheet(self.record);
             return action_tile::compact(id, view, press, &self.root.ctx, &source);
         }
-        // A save without a spell or damage has no roll on this page.
         let words = kit::v_flex()
             .id(id)
             .child(kit::body_text(view.name))
@@ -180,7 +174,6 @@ impl<'a> Sheet<'a> {
         if self.filter.is_some() {
             return Vec::new();
         }
-        // Number the entries before the filter hides any of them.
         let entries = sheet_entries(self.record, page).into_iter().enumerate();
         let entries = entries.filter(|(_, entry)| self.entry_matches(entry));
         let key = |(at, entry): (usize, SheetEntry)| {
@@ -265,7 +258,6 @@ impl<'a> Sheet<'a> {
         }))
     }
 
-    /// The spell levels, and the open spell's text.
     fn casting(
         &self,
         mut levels: Levels,
@@ -290,7 +282,6 @@ impl<'a> Sheet<'a> {
             let fold = FoldHeading::new(id(key.clone()), "Casting details", open)
                 .on_toggle(toggle(key, cx))
                 .child(kit::text(Type::Small, colors().accent, words));
-            // With the filter field open, the menu stands beside it.
             let closed = !self.run && searched(self.root, self.place).is_none();
             let filters = closed.then(|| spell_filters(self.root, self.place, cx));
             header = header.child(fold).children(filters);
@@ -374,7 +365,6 @@ impl<'a> Sheet<'a> {
                     state.spell.remove(&owner);
                 } else {
                     state.spell.insert(owner, key.clone());
-                    // The reader shortens the grid: show the tile once, then let the DM scroll.
                     state.reveal.set(Some(key.clone()));
                 }
             }
@@ -391,7 +381,6 @@ impl<'a> Sheet<'a> {
             Some(0) => "Cantrip".to_owned(),
             level => level_name(level),
         };
-        // Only a name that means one spell can supply printed rules.
         let lookup = self.root.app.lookup.index().and_then(|index| {
             let to = index.bold_name(name);
             let at = to.object().and_then(|id| index.position(id))?;
@@ -425,7 +414,6 @@ impl<'a> Sheet<'a> {
         kit::target(reader.max_h(gpui::relative(0.4)), "Spell reader").into_any_element()
     }
 
-    /// A link that opens its words below.
     fn fold_link(&self, key: String, name: &str, cx: &Context<SplatRoot>) -> Link {
         let open = self.open(&key);
         let show = toggle(key.clone(), cx);
@@ -438,7 +426,6 @@ impl<'a> Sheet<'a> {
         if entries.is_empty() {
             return None;
         }
-        // A few traits in a wide pane show the start of their words.
         let summary = room >= READER_MEASURE && entries.len() <= 8;
         let mut column = kit::v_flex().child(title("Traits"));
         let mut links = kit::wrapping_row().gap_x(M);
@@ -465,7 +452,6 @@ impl<'a> Sheet<'a> {
         Some(column.children((!summary).then_some(links)).children(texts))
     }
 
-    /// The equipped items that are no attack.
     fn equipped(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         if self.filtered() {
             return None;
@@ -499,7 +485,6 @@ impl<'a> Sheet<'a> {
     }
 }
 
-/// The facts under a spell's name. The reader has the printed labels and the damage.
 fn compact_facts(
     entry: &SheetEntry,
     display: &crate::library::reader::SpellDisplay,
@@ -557,7 +542,6 @@ fn level_name(level: Option<u64>) -> String {
     }
 }
 
-/// The run's Spells page. The run's own tiles roll the attacks.
 pub(super) fn spells(
     root: &SplatRoot,
     record: &EntitySnapshot,
@@ -571,7 +555,6 @@ pub(super) fn spells(
     casting.map_or_else(none, |(column, _)| column)
 }
 
-/// The page, and the open spell's text for the foot of the pane.
 pub(super) fn body(
     root: &SplatRoot,
     record: &EntitySnapshot,

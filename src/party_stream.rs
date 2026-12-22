@@ -16,7 +16,6 @@ use std::{
 };
 use tungstenite::{Message, stream::MaybeTlsStream};
 
-/// One result, as reported by the campaign broker. A single message can contain several.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roll {
     pub private: bool,
@@ -30,7 +29,6 @@ pub struct Roll {
 pub enum Event {
     Open,
     Changed(String),
-    /// Stable message ID and result position, when supplied.
     Roll(Option<String>, Roll),
     Refresh,
     Closed,
@@ -48,7 +46,6 @@ impl Stream {
     pub fn start(session: Session, campaign: String, ctx: &StateContext) -> Self {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        // Test builds have no route to D&D Beyond. A signed-in test has an open stream.
         if cfg!(any(test, feature = "test-support")) {
             let _ = tx.send(Event::Open);
             return Self { rx, cancel };
@@ -70,7 +67,6 @@ impl Stream {
 
 type Failed = Box<dyn std::error::Error>;
 
-/// Receive until the stream ends or the reader stops it. It answers with the last event.
 fn listen(
     session: &Session,
     campaign: &str,
@@ -139,7 +135,6 @@ fn identifier(v: &Value) -> Option<String> {
         .map(str::to_owned)
         .or_else(|| v.as_u64().map(|n| n.to_string()))
 }
-/// The test stream delivers the same packets as the socket, without a live account.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn events(text: &str, campaign: &str, user: &str) -> Vec<Event> {
     decode(text, campaign, user, &mut VecDeque::new())
@@ -153,7 +148,6 @@ fn decode(text: &str, campaign: &str, user: &str, seen: &mut VecDeque<String>) -
         return vec![];
     }
     let changed = match v["eventType"].as_str() {
-        // The history owns the replay guard of rolls. A roll never asks for a sheet.
         Some("dice/roll/fulfilled") => return rolls(&v, campaign, user),
         Some("character-sheet/item-shared/fulfilled") => Some("*".to_owned()),
         Some("character-sheet/character-update/fulfilled") => {
@@ -168,7 +162,6 @@ fn decode(text: &str, campaign: &str, user: &str, seen: &mut VecDeque<String>) -
     }
 }
 
-/// Whether `id` came before. It remembers the last 256.
 pub(crate) fn duplicate(seen: &mut VecDeque<String>, id: String) -> bool {
     if seen.contains(&id) {
         return true;
@@ -229,7 +222,6 @@ fn rolls(v: &Value, campaign: &str, user: &str) -> Vec<Event> {
         .collect()
 }
 
-/// The dice and the total are D&D Beyond's words: Splat computes nothing from them.
 fn detail(roll: &Value, private: bool) -> String {
     let numbers = |values: &Value| {
         let numbers = values.as_array().into_iter().flatten();
@@ -240,7 +232,6 @@ fn detail(roll: &Value, private: bool) -> String {
             .join(", ")
     };
     let kind = words(&roll["rollKind"]);
-    // The kind already says which die counts, so the notation needs no `kh1`.
     let shorthand = match kind {
         Some("advantage") => "2d20kh1",
         Some("disadvantage") => "2d20kl1",

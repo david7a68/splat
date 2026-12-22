@@ -9,18 +9,14 @@ const CHECK: Pixels = px(44.);
 const SAVE: Pixels = px(36.);
 const BONUS: Pixels = px(32.);
 
-/// Who shows the panel, and what the fight says beside the sheet.
 pub(super) struct Stats<'a> {
     pub record: &'a EntitySnapshot,
-    /// Before each element's id.
     pub key: &'static str,
-    /// The run's row whose numbers roll.
     pub roller: Option<usize>,
     pub live: Option<&'a LiveValues>,
     pub conditions: Vec<String>,
     pub note: Option<String>,
     pub room: Pixels,
-    /// A low window: close lines.
     pub compact: bool,
 }
 
@@ -72,7 +68,6 @@ impl Stats<'_> {
         id(format!("{}-{part}", self.key))
     }
 
-    /// A d20 roll for an ability, a save or a skill, named in book case.
     fn roll(&self, part: String, stat: &str, what: D20, name: &str) -> Option<kit::RollNumber> {
         let bonus = self.record.stat(stat)?;
         let link = RollLink::d20(what, bonus, crate::design::reader::human_label(name));
@@ -81,7 +76,6 @@ impl Stats<'_> {
         Some(number.roller(self.roller))
     }
 
-    /// The whole row rolls. A missing bonus keeps the other fields on the same grid.
     fn row(
         roll: Option<kit::RollNumber>,
         label: gpui::Div,
@@ -355,7 +349,6 @@ fn marks(skill: &Check) -> [Option<Mark>; 3] {
     ]
 }
 
-/// The usual ability is a reading aid. The roll uses the sheet's own modifier.
 fn skill_ability(skill: &str) -> &'static str {
     match skill {
         "Athletics" => "Str",

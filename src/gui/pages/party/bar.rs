@@ -15,7 +15,6 @@ fn small(window: &Window, words: &str) -> Pixels {
     kit::measure::width(window, Type::Small, words)
 }
 
-/// The maximum's slot in the HP readout: three digits at least.
 fn max_slot(window: &Window, glance: &Glance) -> Pixels {
     let max = known(glance.max_hp);
     let digits = "0".repeat(3.max(max.len()));
@@ -31,7 +30,6 @@ fn stat_words(label: &str, value: Option<i64>) -> String {
     format!("{label} {}", known(value))
 }
 
-/// One member's parts, measured in the bar's type.
 pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
     let small = |words: &str| f32::from(small(window, words));
     let icon = |glyph: &str| f32::from(kit::measure::icon_width(window, Type::Small, glyph));
@@ -69,7 +67,6 @@ pub(super) fn render(
     let measured: Vec<Measured> = glances.iter().map(|g| measure(window, g)).collect();
     let more = |hidden| f32::from(more_width(hidden));
     let (step, kept) = party_bar::fit(&measured, f32::from(room), f32::from(M), more);
-    // The source takes only the room that the items leave.
     let widths: Vec<_> = measured[..kept]
         .iter()
         .map(|item| px(item.width(step)))
@@ -118,14 +115,12 @@ pub(super) fn render(
         .border_t(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .when(root.app.window_dialog_open(), |bar| bar.opacity(0.6))
-        // The room above counts these spaces.
         .child(div().mr(L).child(kit::text(Type::Label, c.muted, "Party")))
         .child(kit::target(items, "party-bar-items"))
         .child(end.children(source).child(hide))
         .into_any_element()
 }
 
-/// `2 more`: a hover or the keyboard shows the names, and a press opens them as a menu.
 fn more_members(
     root: &SplatRoot,
     hidden: &[Glance],
@@ -166,7 +161,6 @@ fn more_members(
     menu.on_trigger(stack).into_any_element()
 }
 
-/// One pressable cell of the bar. Its focus ring is inside the measured `XS` sides.
 fn cell(id: ElementId) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -207,7 +201,6 @@ fn item(
     kit::named_target(row, gpui::Role::Button, label).into_any_element()
 }
 
-/// The whole row shows one preview, clear of the HP under the pointer.
 fn preview(
     root: &SplatRoot,
     row: gpui::Stateful<gpui::Div>,
@@ -240,8 +233,6 @@ fn preview(
         })
 }
 
-/// One member's parts, each drawn as `measure` measured it. The bar draws them on one line, and
-/// the DM screen's party tile in columns.
 pub(crate) struct Parts {
     pub portrait: Option<AnyElement>,
     pub name: Option<AnyElement>,
@@ -249,9 +240,7 @@ pub(crate) struct Parts {
     pub temp: Option<AnyElement>,
     pub state: Option<AnyElement>,
     pub stats: Vec<AnyElement>,
-    /// The name and every fact: the accessible name.
     pub label: String,
-    /// The same, a fact to a line.
     pub hover: String,
 }
 
@@ -310,7 +299,6 @@ pub(crate) fn parts(
         .into_iter()
         .take(step.shown)
         .map(|(label, value)| {
-            // One run of words, as it was measured.
             let muted = gpui::HighlightStyle {
                 color: Some(c.muted),
                 ..Default::default()
@@ -339,7 +327,6 @@ pub(crate) fn parts(
     }
 }
 
-/// The parts on one line, with the spaces that `Measured::width` counts.
 fn line(parts: Parts) -> impl Iterator<Item = AnyElement> {
     let after = |gap: Pixels| {
         move |part: AnyElement| div().flex_none().ml(gap).child(part).into_any_element()

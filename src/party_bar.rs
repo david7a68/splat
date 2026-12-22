@@ -4,12 +4,10 @@ use crate::design::{self, Color};
 use splat_campaign::encounter_run::effect::Condition;
 use std::path::PathBuf;
 
-/// One party member, as the bar shows them.
 #[derive(Default)]
 pub struct Glance {
     pub id: String,
     pub name: String,
-    /// The shortest names that no other member has.
     pub first_name: String,
     pub short_name: String,
     pub by_hand: bool,
@@ -21,7 +19,6 @@ pub struct Glance {
     pub perception: Option<i64>,
     pub insight: Option<i64>,
     pub investigation: Option<i64>,
-    /// The highest spell save DC, for a caster.
     pub spell_dc: Option<i64>,
     pub conditions: Vec<Condition>,
     pub hp_from: HpFrom,
@@ -31,7 +28,6 @@ pub struct Glance {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HpFrom {
     Fight,
-    /// The fight of the current session with this name.
     Tonight(String),
     LongRest,
     #[default]
@@ -39,7 +35,6 @@ pub enum HpFrom {
 }
 
 impl HpFrom {
-    /// The source, unless it is the sheet or the member's note.
     pub fn words(&self) -> Option<&str> {
         match self {
             Self::Fight => Some("the open fight"),
@@ -50,7 +45,6 @@ impl HpFrom {
     }
 }
 
-/// Where the bar's HP comes from: `word` in full, and `short` where that does not fit.
 pub struct Source {
     pub icon: &'static str,
     pub word: String,
@@ -61,13 +55,11 @@ pub struct Source {
 
 const PORTRAIT: f32 = 24.0;
 
-/// Every view has one mark for a missing number.
 pub fn known(n: Option<i64>) -> String {
     n.map_or_else(|| "—".to_owned(), |n| n.to_string())
 }
 
 impl Glance {
-    /// `Bram`, or `Bram V.` beside another Bram, and `B.` or `Br.` for the narrow bar.
     pub(crate) fn shorten_names(party: &mut [Self]) {
         let words = |name: &str| name.split_whitespace().collect::<Vec<_>>().join(" ");
         let names: Vec<String> = party.iter().map(|member| words(&member.name)).collect();
@@ -84,7 +76,6 @@ impl Glance {
                 same_first |= theirs.eq_ignore_ascii_case(first);
             }
             let length = first.chars().count();
-            // `Ari` and `Ari Vale` differ after the space: `Ari` and `Ari V.`.
             let take = if same_first {
                 shared + 1 + usize::from(name.chars().nth(shared) == Some(' '))
             } else {
@@ -101,7 +92,6 @@ impl Glance {
         }
     }
 
-    /// The numbers after HP. Only a caster has a DC.
     pub fn stats(&self) -> Vec<(&'static str, Option<i64>)> {
         let stats = [
             ("AC", self.ac),
@@ -112,7 +102,6 @@ impl Glance {
         stats.into_iter().chain(dc).collect()
     }
 
-    /// Everything the bar knows after the name, a fact to a line.
     pub fn facts(&self) -> Vec<String> {
         let mut hp = vec![format!(
             "HP {}",
@@ -154,11 +143,9 @@ pub enum Names {
 /// One way to draw every item of the bar.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Step {
-    /// How many stats show.
     pub shown: usize,
     pub portrait: bool,
     pub names: Names,
-    /// Whether the HP state has its word beside its icon.
     pub state_word: bool,
 }
 
@@ -182,14 +169,12 @@ pub fn steps(most: usize) -> Vec<Step> {
     stats.chain(narrow).collect()
 }
 
-/// The widths of one item's parts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measured {
     pub first: Option<f32>,
     pub initial: Option<f32>,
     pub hp: f32,
     pub temp: Option<f32>,
-    /// The HP state's icon and word, and its icon alone.
     pub full_word: Option<f32>,
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
@@ -218,8 +203,6 @@ impl Measured {
     }
 }
 
-/// The fullest step that fits, and how many items it shows whole. When no step fits, `N more`
-/// (`more(hidden)` wide) names the rest.
 pub fn fit(items: &[Measured], room: f32, gap: f32, more: impl Fn(usize) -> f32) -> (Step, usize) {
     let used = |step: Step, kept: usize| {
         let widths = items[..kept].iter().map(|item| item.width(step));

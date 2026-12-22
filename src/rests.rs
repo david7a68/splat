@@ -35,7 +35,6 @@ impl Rest {
         self.pick("Add short rest to Timeline", "Add long rest to Timeline")
     }
 
-    /// The party's rest where the DM takes it: to the sheets, or in Splat only.
     pub(crate) fn party_label(self, sends: bool) -> &'static str {
         if sends {
             self.pick("Rest party (short)…", "Rest party (long)…")
@@ -71,21 +70,18 @@ impl Rest {
     }
 }
 
-/// Who rests: the party, or one linked member by their D&D Beyond id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Who {
     Party,
     One(String),
 }
 
-/// The view that asked: its question shows only there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AskedIn {
     Tile { grid: String, tile: String },
     Plan(Uuid),
 }
 
-/// A rest that waits for the DM's answer.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Ask {
     campaign: Uuid,
@@ -94,7 +90,6 @@ pub(crate) struct Ask {
     pub(crate) who: Who,
     asked_in: AskedIn,
     sheets: Vec<Target>,
-    /// The members with no sheet.
     local: Vec<String>,
 }
 
@@ -102,7 +97,6 @@ pub(crate) struct Ask {
 struct Target {
     id: String,
     name: String,
-    /// The campaign on D&D Beyond, or why the rest cannot go to this sheet.
     to: Result<String, &'static str>,
 }
 
@@ -154,11 +148,9 @@ struct Rested {
     sheets: Vec<(Target, Option<Result<(), String>>)>,
 }
 
-/// What a view says about the last rest.
 #[derive(Default)]
 pub(crate) struct Said {
     pub(crate) words: Option<String>,
-    /// The Undo takes the rest off the Timeline.
     pub(crate) undo: Option<String>,
     pub(crate) fault: Option<String>,
 }
@@ -183,7 +175,6 @@ impl Rests {
         self.ask = self.ask.take().filter(|ask| !gone(&ask.asked_in));
     }
 
-    /// Whether a sheet has not answered yet.
     pub(crate) fn waiting(&self) -> bool {
         !self.sending.is_empty()
     }
@@ -201,8 +192,6 @@ impl crate::Splat {
         Some(self.campaigns.active_campaign()?.id)
     }
 
-    /// What `asked_in` says about the last rest. The plan has the Timeline's own line, with its
-    /// Undo, for the event.
     pub(crate) fn rest_said(&self, asked_in: &AskedIn) -> Said {
         let here = |done: &&Rested| {
             let plan = |id| done.who == Who::Party && done.session == Some(id);
@@ -301,13 +290,11 @@ impl crate::Splat {
         members.iter().map(target).collect()
     }
 
-    /// Whether a rest goes to D&D Beyond. A disconnected party can rest in Splat only.
     pub(crate) fn rest_on_sheets(&self, who: &Who) -> bool {
         let linked = !self.party.reader.members.is_empty();
         *who != Who::Party || (linked && self.settings.login().is_some())
     }
 
-    /// Why a rest cannot start here.
     pub(crate) fn tile_rest_blocker(&mut self, who: &Who) -> Option<String> {
         let party = *who == Who::Party;
         let hold = if !self.party.has_members() {
@@ -354,7 +341,6 @@ impl crate::Splat {
         }
     }
 
-    /// The session in play, while the Session page has it open.
     pub(crate) fn plan_in_play(&mut self) -> Option<Uuid> {
         let played = self.sessions.gv_played();
         played.filter(|id| self.sessions.gv_selected() == Some(*id))
@@ -367,7 +353,6 @@ impl crate::Splat {
         self.tile_rest_blocker(&Who::Party)
     }
 
-    /// The DM screen ends its questions when it hides a tile.
     fn can_ask_in(&mut self, asked_in: &AskedIn) -> bool {
         match asked_in {
             AskedIn::Tile { .. } => true,
@@ -409,8 +394,6 @@ impl crate::Splat {
         }
     }
 
-    /// The DM confirmed the rest. When what it would do changed since, it asks again.
-    /// `choose_dice`: the id of the sheet whose own form takes this rest instead.
     pub(crate) fn answer_rest(&mut self, choose_dice: bool, ctx: &StateContext) -> Option<String> {
         let ask = self.rests.ask.take()?;
         self.ask_rest(ask.rest, ask.who.clone(), ask.asked_in.clone());
@@ -486,7 +469,6 @@ impl crate::Splat {
         Some((ticket, words))
     }
 
-    /// Once per frame: end a question that its view or session left, and take the answers.
     pub(crate) fn follow_rests(&mut self) {
         if let Some(ask) = self.rests.ask.clone() {
             let holds = self.settings.login().is_some()

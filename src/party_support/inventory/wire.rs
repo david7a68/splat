@@ -19,7 +19,6 @@ const CONTAINER: u64 = 1439493548;
 const CUSTOM: u64 = 988229960;
 const INVALID: &str = "D&D Beyond returned an incomplete inventory. Refresh to try again.";
 const PAGE_SIZE: usize = 1000;
-/// The item list has a full definition for every book shared with the campaign.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -120,7 +119,6 @@ fn number(value: &Value) -> Option<u64> {
     number.filter(|number| *number != 0)
 }
 
-/// Only the fields that show: a full catalogue also has thousands of descriptions.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
@@ -258,7 +256,6 @@ pub(super) fn inventory(data: Inventory, campaign: u64) -> Result<Vec<Item>, Str
         .ok_or_else(|| INVALID.into())
 }
 
-/// One stack, and whether it is a container.
 fn item(id: u64, raw: Value, attributes: Vec<Value>, in_use: bool) -> Result<(Item, bool), String> {
     let attribute = |kind: u64| {
         let value = attributes.iter().find(|value| value["typeId"] == kind)?;
@@ -300,7 +297,6 @@ fn item(id: u64, raw: Value, attributes: Vec<Value>, in_use: bool) -> Result<(It
         quantity,
         location: None,
         contents: None,
-        // Contents and coins stop a removal, but not an add.
         can_store: bag && !invalid && !in_use,
         detail: detail.collect::<Vec<_>>().join(" · "),
         blocked: blocked.map(str::to_owned),

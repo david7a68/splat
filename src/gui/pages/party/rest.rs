@@ -4,7 +4,6 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::{AskedIn, Rest, Who};
 use gpui::{AnyElement, Context, IntoElement, SharedString};
 
-/// Each line with its words: two tiles that say the same show it once.
 pub(crate) fn lines(
     root: &SplatRoot,
     asked_in: &AskedIn,
@@ -49,7 +48,6 @@ pub(crate) fn lines(
     lines
 }
 
-/// Take the rest, or open the sheet's own rest form for its Hit Dice.
 fn answer(root: &mut SplatRoot, choose_dice: bool, cx: &mut Context<SplatRoot>) {
     let ctx = root.ctx.clone();
     if let Some(id) = root.app.answer_rest(choose_dice, &ctx) {

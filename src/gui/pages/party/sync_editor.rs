@@ -10,11 +10,9 @@ use gpui::{
 use splat_party::combat_sync::editor::{Editor, Step};
 use splat_party::combat_sync::{CombatSync, READ_ONLY, SheetAction, UNSENT_SHEET_CHANGES};
 
-/// Whose sync the controls change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Host {
     Party(splat_party::party::SheetOwner),
-    /// The participant at this row.
     Run(usize),
 }
 
@@ -50,8 +48,6 @@ impl Host {
     }
 }
 
-/// Both switches stop the whole group. A request already on its way does not read like an edit
-/// that is still safe to cancel.
 pub(crate) fn stop_dialog(
     pending: &splat_party::combat_sync::StopSync,
     title: &'static str,
@@ -93,7 +89,6 @@ pub(crate) fn stop_dialog(
         .present(window, cx)
 }
 
-/// How the last rest or revival ended, and a failed read beside it, for the pane's footer.
 pub(crate) fn result(
     host: Host,
     sync: Option<&CombatSync>,
@@ -146,7 +141,6 @@ fn state(sync: &CombatSync) -> kit::Status {
     }
 }
 
-/// The whole panel. `party` is the Party page's state, for its requests and open sections.
 pub(crate) fn panel(
     host: Host,
     sync: Option<&CombatSync>,
@@ -187,7 +181,6 @@ pub(crate) fn panel(
             )
             .child(kit::status(&state(sync)).whitespace_nowrap()),
     );
-    // In a fight the participant's panel shows the conflict at its top.
     if in_party {
         column = column.child(conflicts(host, sync, name, true, cx));
     }
@@ -243,7 +236,6 @@ pub(crate) fn panel(
         .into_any_element()
 }
 
-/// Each conflict with both values, Use and Keep. The run puts `name` in the title.
 pub(crate) fn conflicts(
     host: Host,
     sync: &CombatSync,
@@ -307,7 +299,6 @@ fn block_label(words: &'static str) -> Div {
     div().pt(L).pb(XS).child(words)
 }
 
-/// A label and its value, in the columns that every row of the editor shares.
 fn row(label: &str, width: Pixels, small: bool, value: impl IntoElement) -> Div {
     let label = if small {
         kit::secondary_text(label.to_owned())
@@ -327,7 +318,6 @@ fn row(label: &str, width: Pixels, small: bool, value: impl IntoElement) -> Div 
 
 const LABEL: Pixels = px(200.);
 
-/// A step's label and well widths.
 type Columns = (Pixels, Pixels, bool);
 
 fn step_row(
@@ -361,7 +351,6 @@ fn step_row(
     row(&step.label, label, small, kit::h_flex().child(stepper))
 }
 
-/// The linked fields beside the participant's own HP, in the columns of the run's form.
 pub(crate) fn run_life(
     index: usize,
     sync: &CombatSync,
@@ -370,13 +359,7 @@ pub(crate) fn run_life(
     cx: &mut Context<SplatRoot>,
 ) -> Option<Div> {
     let editor = sync.editor()?;
-    Some(life(
-        Host::Run(index),
-        &editor,
-        Some(columns),
-        window,
-        cx,
-    ))
+    Some(life(Host::Run(index), &editor, Some(columns), window, cx))
 }
 
 fn life(
@@ -386,7 +369,6 @@ fn life(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    // The run edits current HP itself, with its own Undo.
     let steps = editor.life.iter().filter(|step| {
         given.is_none() || (step.key.as_str(), step.field) != ("hp", "removedHitPoints")
     });
@@ -432,7 +414,6 @@ fn recovery(host: Host, sync: &CombatSync, cx: &mut Context<SplatRoot>) -> gpui:
     kit::button::line(buttons).into_any_element()
 }
 
-/// The dialog of the rest or revival being set up.
 fn form(
     host: Host,
     sync: &CombatSync,
@@ -548,7 +529,6 @@ fn form(
         }
     };
     let close = kit::on_act(cx, move |root| host.with(root, CombatSync::cancel_rest));
-    // A refused amount says so beside its own well.
     let shown = blocker.filter(
         |_| !matches!(form, SheetAction::ShortRest { rejected, .. } if !rejected.is_empty()),
     );
@@ -590,7 +570,6 @@ fn toggle_reset(form: &mut SheetAction) {
 const COINS: &str = "section-currency";
 const INVENTORY: &str = "section-inventory";
 
-/// The way from Equipment to this sheet's own coins and items.
 pub(super) fn personal(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     let party = &root.app.party;
     let owner = party.selected_owner();
@@ -613,7 +592,6 @@ pub(super) fn personal(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     row.child(kit::secondary_text(help))
 }
 
-/// On Party a section stays open across members. In the run it stays with its participant.
 fn sections(
     host: Host,
     editor: &Editor,

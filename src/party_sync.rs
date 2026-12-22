@@ -28,7 +28,6 @@ use uuid::Uuid;
 
 const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
 const INTERVAL: Duration = Duration::from_secs(15);
-/// The longest any sheet goes without a read, even if the stream reports nothing.
 const SAFETY_READ: Duration = Duration::from_secs(60);
 const PORTRAIT_HOSTS: &[&str] = &["www.dndbeyond.com", "media.dndbeyond.com"];
 const LIMITED: &str = "D&D Beyond is limiting requests. Updates will retry after a delay.";
@@ -124,7 +123,6 @@ fn portrait_request(url: &str) -> Option<String> {
     Some(url.into())
 }
 
-/// Download the portrait at `url` into the cache, unless it is there.
 fn store_portrait(
     client: &Client,
     local: Uuid,
@@ -144,7 +142,6 @@ fn store_portrait(
     })
 }
 
-/// Where the cached portrait of a character is, with no file-system call.
 pub fn portrait_path(local: Uuid, record: &EntitySnapshot) -> Option<PathBuf> {
     let source = &record.source;
     let (remote, id) = (&source.campaign_id, &source.character_id);
@@ -214,7 +211,6 @@ pub fn fetch(
         return Err("D&D Beyond could not read this character.".into());
     }
     let raw_time = now();
-    // This POST only reads.
     let request = client.post("https://character-service-scds.dndbeyond.com/v2/characters");
     let query = serde_json::json!({"characterIds": [number]});
     let sheet = computed(&send(session.authorize(request)?.json(&query))?, number)?;
@@ -223,7 +219,6 @@ pub fn fetch(
     Ok(record?)
 }
 
-/// What a local storage warning is about. The next success for the same thing clears it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Stored {
     SavedSheets,
@@ -231,7 +226,6 @@ pub enum Stored {
     Sheet(String),
     CampaignCopy(String),
     Portrait(String),
-    /// The note that says which computer saves the sheets.
     Writer,
 }
 
@@ -240,22 +234,16 @@ enum Event {
     Roster(Result<Vec<Member>, Failure>),
     Sheet(String, Box<Result<EntitySnapshot, Failure>>),
     Turn(Turn),
-    /// The character's note is saved, with the edited notes that moved aside.
     Copy(String, Result<Vec<PathBuf>, CampaignCopyError>),
     Stored(Stored, Result<(), String>),
-    /// The saver finished one sheet.
     Saved,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SheetRead {
-    /// The cached sheet again. Like [`SheetRead::Automatic`], it saves only in this
-    /// computer's turn.
     Cached,
     Automatic,
-    /// The DM asked for it, so it saves on any computer.
     Refresh,
-    /// The DM chose it over the note's own edits.
     Replace,
 }
 
@@ -270,7 +258,6 @@ struct Scope {
 }
 
 impl Scope {
-    /// Save the sheet and its campaign note, unless another computer saves the notes.
     fn publish(
         &self,
         (record, read): &Job,
@@ -304,7 +291,6 @@ impl Scope {
             let saved = record.save_campaign_copy_to(&self.path, routes);
             saved.map(|_| Vec::new())
         };
-        // A failed write lets another computer take over.
         if automatic && matches!(saved, Err(CampaignCopyError::Failed(_))) {
             sheet_writer::release(&self.path, device, hermetic::now());
         }
@@ -312,7 +298,6 @@ impl Scope {
     }
 }
 
-/// The one thread that writes a campaign's sheets, in the order that the reader took them.
 struct Saver {
     jobs: Sender<Job>,
     events: Receiver<Event>,
@@ -328,7 +313,6 @@ impl Saver {
             while let Ok(first) = queue.recv() {
                 let mut routes = None;
                 for job in std::iter::once(first).chain(queue.try_iter()) {
-                    // The DM left this campaign.
                     if alive.strong_count() == 0 {
                         return;
                     }
@@ -351,7 +335,6 @@ impl Saver {
 pub struct Reader {
     pub inventory: crate::inventory::Inventory,
     scope: Option<Scope>,
-    /// A thread of an earlier campaign or sign-in finds this gone, and stops.
     pub(crate) alive: Arc<()>,
     saver: Option<Saver>,
     pending: Option<Receiver<Event>>,
@@ -362,16 +345,11 @@ pub struct Reader {
     pub errors: BTreeMap<String, String>,
     pub error: Option<String>,
     pub warnings: BTreeMap<Stored, String>,
-    /// The note with local edits that stopped a character's save.
     pub conflicts: BTreeMap<String, PathBuf>,
-    /// The edited note that moved aside when the DM replaced a character's sheet.
     pub archived: BTreeMap<String, PathBuf>,
-    /// The characters whose next read replaces those edits.
     force: BTreeSet<String>,
     pub selected: Option<String>,
-    /// The campaign's saved choice, until the roster has it.
     preferred: Option<String>,
-    /// Advances at each change of the members or their sheets.
     pub revision: crate::design::memo::Revised<u64>,
     pub loaded: bool,
     pub online_ids: BTreeSet<String>,
@@ -381,9 +359,7 @@ pub struct Reader {
     reconnect_at: Option<Instant>,
     stream_failures: u32,
     refresh_requested: bool,
-    /// The DM asked for the read in flight.
     by_hand: bool,
-    /// The Party page shows: with no stream, it reads each 15 seconds.
     pub on_page: bool,
     /// The members that changed on D&D Beyond. Its computed sheet can come later than the news,
     /// so they stay for the follow-up read.
@@ -395,9 +371,7 @@ pub struct Reader {
     last_roster: Option<Instant>,
     backoff: u32,
     cache_loaded: bool,
-    /// The other computer that saves the sheets from automatic reads.
     pub writer_elsewhere: Option<String>,
-    /// When to save the cached sheets again, after a new claim settles.
     cache_saves_at: Option<Instant>,
 }
 
@@ -453,7 +427,6 @@ impl Reader {
         self.pending.is_some()
     }
 
-    /// Every manual read observes the same limit as the background reader.
     pub fn refresh_wait(&self) -> Option<String> {
         if self.loading() {
             return Some("Already refreshing.".into());
@@ -463,7 +436,6 @@ impl Reader {
         Some(format!("Retry in {seconds}\u{a0}s."))
     }
 
-    /// Run `work` on a thread that sends events to [`Reader::poll`].
     fn background(
         &mut self,
         ctx: &StateContext,
@@ -519,7 +491,6 @@ impl Reader {
 
     fn tick(&mut self, session: Option<Session>, ctx: &StateContext) {
         self.poll();
-        // An idle app draws no frames, so ask for one when the cached saves are due.
         if let Some(due) = self.cache_saves_at {
             let left = due.saturating_duration_since(Instant::now());
             ctx.request_repaint_after(left.max(Duration::from_millis(250)));
@@ -555,13 +526,11 @@ impl Reader {
         if let Some(session) = session
             && self.wants_refresh(Instant::now())
         {
-            // A check can come an interval late, and the roster still has a read each minute.
             let roster = |t: Instant| t.elapsed() + INTERVAL >= SAFETY_READ;
             self.refresh(session, ctx, self.last_roster.is_none_or(roster));
         }
     }
 
-    /// The stream says that a sheet changed. `*` means any of them.
     fn note_change(&mut self, id: &str) {
         if id == "*" {
             self.inventory.invalidate();
@@ -600,7 +569,6 @@ impl Reader {
         self.read_sheets(session, ctx, full, false);
     }
 
-    /// The DM asked to read the party now. It saves the sheets on this computer.
     pub fn refresh_by_hand(&mut self, session: Session, ctx: &StateContext) {
         if self.refresh_wait().is_none() {
             self.inventory.invalidate();
@@ -619,7 +587,6 @@ impl Reader {
         self.refresh_requested = false;
         self.last_check = Some(Instant::now());
         self.next = Some(Instant::now() + INTERVAL);
-        // Test builds have no route to D&D Beyond.
         if cfg!(any(test, feature = "test-support")) {
             for id in std::mem::take(&mut self.force) {
                 if let Some(record) = self.sheets.get(&id).cloned() {
@@ -633,7 +600,6 @@ impl Reader {
         ids.extend(self.selected.clone());
         let full = full || self.selected.is_none();
         self.by_hand = by_hand;
-        // A portrait that failed waits for the DM's own refresh.
         let skip = if by_hand {
             BTreeMap::new()
         } else {
@@ -646,7 +612,6 @@ impl Reader {
                     let members = fetch_roster(&client, &session, &scope.remote)?;
                     ids = members.iter().map(|member| member.id.clone()).collect();
                     send(Event::Roster(Ok(members)));
-                    // The saved roster keeps removed members from returning offline.
                     let saved = hermetic::character_cache()
                         .and_then(|cache| cache.save_roster(scope.local, &scope.remote, &ids));
                     send(Event::Stored(Stored::Roster, saved));
@@ -669,7 +634,6 @@ impl Reader {
                     break;
                 }
             }
-            // After the sheets, so that a slow image never holds a sheet back.
             for record in portraits {
                 let what = Stored::Portrait(record.source.character_id.clone());
                 let url = record.portrait_url().filter(|_| !skip.contains_key(&what));
@@ -818,7 +782,6 @@ impl Reader {
                 self.stored(what, failed);
             }
             Event::Stored(what, result) => {
-                // A new portrait shows wherever the sheets do.
                 if matches!(what, Stored::Portrait(_)) && result.is_ok() {
                     self.glances_changed();
                 }
@@ -841,7 +804,6 @@ impl Reader {
         });
     }
 
-    /// Take a live read. A reply that comes after a newer one changes nothing.
     fn accept(&mut self, mut record: Arc<EntitySnapshot>, save: Option<SheetRead>) {
         let id = record.source.character_id.clone();
         if self.online_ids.contains(&id)
@@ -879,7 +841,6 @@ impl Reader {
         }
     }
 
-    /// Replace the edits in the note `shown`, if it still is the one that stops the save.
     pub fn replace_conflict(&mut self, id: &str, shown: &Path) {
         let same = self.conflicts.get(id).is_some_and(|path| path == shown);
         if same && !self.force_waiting() {
@@ -916,7 +877,6 @@ impl Reader {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Reader {
-    /// Block until the read and the saves in flight have sent all they have.
     pub fn wait_for_load(&mut self) {
         while let Some(saver) = self.saver.as_ref().filter(|saver| saver.left > 0) {
             let event = saver.events.recv().expect("the saver ends each save");
@@ -933,7 +893,6 @@ impl Reader {
         self.hold_roster()(Ok(members));
     }
 
-    /// Hold a refresh until the test delivers the roster reply.
     pub fn hold_roster(&mut self) -> impl FnOnce(Result<Vec<Member>, Failure>) + use<> {
         assert!(!self.loading());
         let (tx, rx) = mpsc::channel();
@@ -946,7 +905,6 @@ impl Reader {
         }
     }
 
-    /// The harness must not wait for a reply that the test still holds.
     pub fn loading_in_background(&self) -> bool {
         let saving = self.saver.as_ref().is_some_and(|saver| saver.left > 0);
         saving || (self.loading() && self.held_roster.strong_count() == 0)

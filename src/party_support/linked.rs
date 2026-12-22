@@ -41,7 +41,6 @@ impl Linked {
     }
 }
 
-/// The unsent edits of one sheet, as the local draft keeps them.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Draft {
     campaign: u64,
@@ -52,7 +51,6 @@ struct Draft {
     edits: SheetEdits,
 }
 
-/// A sheet with values that D&D Beyond has not confirmed.
 pub struct PendingSheet {
     pub owner: SheetOwner,
     pub name: String,
@@ -61,7 +59,6 @@ pub struct PendingSheet {
     pub step: SheetStep,
 }
 
-/// What the DM does next about a pending sheet.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SheetStep {
     Link,
@@ -105,7 +102,6 @@ impl Party {
         checkpoint.changes(drafts, !edits.is_empty(), || edits);
     }
 
-    /// False when the sheet has other unsent changes.
     fn restore_edits(&mut self, owner: SheetOwner, name: String, edits: SheetEdits) -> bool {
         let sheet = self.linked.entry(owner);
         let sheet = sheet.or_insert_with(|| Linked::new(name));
@@ -129,7 +125,6 @@ impl Party {
         Some(&self.linked.get(&owner)?.sync)
     }
 
-    /// The sync of the sheet that the control was drawn for, while that sheet shows.
     pub fn editor_mut(&mut self, owner: SheetOwner) -> Option<&mut CombatSync> {
         if self.selected_owner() != Some(owner) || self.by_hand.form.is_some() {
             return None;
@@ -141,7 +136,6 @@ impl Party {
         self.campaign.is_some_and(|id| !self.sync_off.contains(&id))
     }
 
-    /// Two sheets can have one name: theirs then have the ids too.
     fn label(&self, owner: &SheetOwner, sheet: &Linked) -> String {
         let same = |other: &&Linked| other.name == sheet.name;
         if self.linked.values().filter(same).count() < 2 {
@@ -152,7 +146,6 @@ impl Party {
         format!("{name} · D&D Beyond campaign {campaign} · Character {character}")
     }
 
-    /// The party's one switch. Off waits for the DM to review outstanding work.
     pub fn request_combat_sync(&mut self, enabled: bool) {
         if !enabled {
             let sheets = self.linked.iter();
@@ -184,7 +177,6 @@ impl Party {
         }
     }
 
-    /// True after D&D Beyond confirms a long rest.
     pub(super) fn tick_combat(
         &mut self,
         ctx: &StateContext,
@@ -232,7 +224,6 @@ impl Party {
         rested
     }
 
-    /// Why a rest from the DM screen cannot go to this sheet now.
     pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
         let sync = self.combat_for(id)?;
         if !sync.enabled {
@@ -262,13 +253,11 @@ impl Party {
         self.linked.values().any(|s| s.sync.pending_changes())
     }
 
-    /// The sheets whose rest or revival has no answer yet.
     pub fn sheet_actions(&self) -> impl Iterator<Item = &str> {
         let sheets = self.linked.values().filter(|s| s.sync.awaiting_action());
         sheets.map(|sheet| sheet.name.as_str())
     }
 
-    /// The Sync tab already shows a normal write of the selected sheet.
     pub fn needs_sheet_review(&self) -> bool {
         let selected = self
             .selected_owner()

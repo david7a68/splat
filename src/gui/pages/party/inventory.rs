@@ -14,18 +14,15 @@ pub(super) const WARNING: &str =
 
 #[derive(Default)]
 pub(crate) struct State {
-    /// The inventory is on screen.
     pub(super) shown: bool,
     pub(super) keys: kit::KeyList,
     catalog: kit::KeyList,
     pub(super) stacks: kit::KeptIndex,
     pub(super) list: Option<gpui::ListState>,
     hovered: Option<u64>,
-    /// The search field takes the keyboard on the next frame.
     pub(super) focus: bool,
 }
 
-/// A closed inventory keeps no place. Another campaign or account closes it too.
 pub(super) fn poll(root: &mut SplatRoot) {
     let state = &mut root.pages.party.inventory;
     if !root.app.party.reader.inventory.open {
@@ -35,7 +32,6 @@ pub(super) fn poll(root: &mut SplatRoot) {
     }
 }
 
-/// A sheet or a form can take the inventory's room. Coming back gives its list the keyboard.
 pub(super) fn show(
     root: &mut SplatRoot,
     beside: bool,
@@ -61,7 +57,6 @@ pub(super) fn close(root: &mut SplatRoot) {
     root.app.party.reader.inventory.close();
 }
 
-/// The list on screen: the catalogue or the stock.
 fn key_list(root: &mut SplatRoot) -> &mut kit::KeyList {
     let state = &mut root.pages.party.inventory;
     if root.app.party.reader.inventory.adding() {
@@ -148,7 +143,6 @@ fn add_item(root: &mut SplatRoot, bag: Option<Bag>) {
     }
 }
 
-/// A definition's place in the catalogue is its id: the filter moves its row.
 struct Definitions(splat_content::matching::Shown);
 
 impl RowIds for Definitions {
@@ -254,7 +248,6 @@ pub(super) fn pane(
     pane.into_any_element()
 }
 
-/// Add item or the way back, the title where it has room, and the search.
 fn header(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
@@ -353,7 +346,6 @@ fn rows(
     rows.child(list)
 }
 
-/// What a stack offers from its row's menu and keys.
 fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
     let inv = &root.app.party.reader.inventory;
     let Some(item) = inv.stack(at).cloned() else {
@@ -392,7 +384,6 @@ fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
     commands
 }
 
-/// Enter or a press asks about a catalogue item, or says why a stack is held.
 fn choose(root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>) {
     let reader = &mut root.app.party.reader;
     let free = reader.inventory_blocked().is_none();
@@ -535,7 +526,6 @@ fn stock_row(
             let count = kit::text(Type::Strong, colors().text, amount.to_string());
             kit::stepper::resting(well, item.can_adjust(), count).into_any_element()
         };
-        // The counts of a short group align with the first column of a long one.
         let short = root.pages.party.inventory.keys.full_line_in_columns(at);
         stack_line(&item, amount, inv, row)
             .child(count)
@@ -557,7 +547,6 @@ fn stock_row(
         .into_any_element()
 }
 
-/// A container heads its stacks.
 fn bag_line(
     item: &Item,
     stacks: usize,
@@ -603,7 +592,6 @@ fn bag_line(
         .child(div().w(kit::IconButton::SIZE).flex_none().children(add))
 }
 
-/// A stack's name and detail. A search result also names its place.
 fn stack_line(
     item: &Item,
     amount: u32,
@@ -677,7 +665,6 @@ fn stepper(
         .id(named("controls", item.id))
         .flex_none()
         .child(stepper)
-        // The well takes the press: make this stack active first, so that a key keeps the well.
         .capture_any_mouse_down(
             cx.listener(move |root, event: &gpui::MouseDownEvent, _, _| {
                 if event.button == gpui::MouseButton::Left {
@@ -783,7 +770,6 @@ fn stack_facts(dialog: kit::Dialog, item: &Item) -> kit::Dialog {
         .children(detail.map(|detail| kit::text::one_line(Type::Small, c.muted, detail)))
 }
 
-/// Where a new item goes, and why it cannot go there.
 fn destination(
     dialog: kit::Dialog,
     d: &Definition,

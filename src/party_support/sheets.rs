@@ -22,13 +22,11 @@ use uuid::Uuid;
 mod linked;
 pub use linked::{PendingSheet, SheetOwner, SheetStep};
 
-/// The HP that the session's fights and long rest left.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tonight {
     rest_order: u64,
     pub full: bool,
     pub missing: Vec<String>,
-    /// Each member's last fight, its name, and their HP and temporary HP after it.
     fights: BTreeMap<Uuid, (Uuid, String, (i64, i64))>,
 }
 
@@ -51,7 +49,6 @@ impl Tonight {
         !self.fights.is_empty()
     }
 
-    /// What the next encounter starts with.
     fn carry(&self) -> Carry {
         let mut fights = self.fights.values();
         let from = match fights.next() {
@@ -76,24 +73,17 @@ pub struct Party {
     pub reader: Reader,
     linked: BTreeMap<SheetOwner, linked::Linked>,
     connected: bool,
-    /// The local campaign that owns the linked sheets.
     campaign: Option<Uuid>,
-    /// The campaigns whose Combat sync the DM turned off.
     pub sync_off: BTreeSet<Uuid>,
-    /// The member that the DM last opened, by campaign.
     pub opened: BTreeMap<Uuid, String>,
     pub stopping: Option<crate::combat_sync::StopSync>,
     pub acts: design::Acts<Party>,
-    /// Sync was on when the connection ended.
     pub sync_stopped: bool,
-    /// Open the Sync tab the next time the page shows.
     pub wants_combat_sync: bool,
     pub by_hand: crate::members::ByHand,
-    /// The fight whose HP a long rest on a member's sheet replaced.
     rested: BTreeMap<Uuid, Uuid>,
 }
 
-/// A member's HP, and what supplied it.
 pub struct CurrentHp {
     pub hp: Option<i64>,
     pub max: Option<i64>,
@@ -111,7 +101,6 @@ impl Party {
         self.reader.loading()
     }
 
-    /// Keep every sheet current, on each frame. True after a confirmed long rest.
     pub fn sync(
         &mut self,
         ctx: &StateContext,
@@ -146,7 +135,6 @@ impl Party {
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
         }
-        // A sign-in that renews can still answer.
         if login.is_some() && session.is_none() {
             return false;
         }
@@ -162,7 +150,6 @@ impl Party {
         self.refresh_sheet_names();
     }
 
-    /// The sheet gives this member's HP again, until a later fight.
     pub fn long_rest_taken(&mut self, id: &str) {
         let member = self.sheet(id).map(|record| record.definition.splat_id);
         let fight = member.and_then(|id| Some((id, self.tonight()?.fights.get(&id)?.0)));
@@ -174,7 +161,6 @@ impl Party {
         self.rested.get(&member).copied()
     }
 
-    /// Publish the session's HP to the party. The next encounter starts with the answer.
     pub fn set_tonight(&mut self, mut tonight: Option<Tonight>) -> Option<Carry> {
         if let Some(session) = &mut tonight {
             let fights = &mut session.fights;
@@ -196,7 +182,6 @@ impl Party {
         self.reader.sheet(id)
     }
 
-    /// The open fight comes first, then this session, then the sheet.
     pub fn current_hp(
         &self,
         run: &BTreeMap<Uuid, FightRow>,
@@ -229,7 +214,6 @@ impl Party {
         self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
     }
 
-    /// The members' identities in a run: the linked members, then those made by hand.
     pub fn order(&self) -> Vec<Uuid> {
         let linked = self.reader.members.iter();
         let linked = linked.filter_map(|m| Some(self.sheet(&m.id)?.definition.splat_id));
@@ -241,7 +225,6 @@ impl Party {
         !self.reader.members.is_empty() || !self.by_hand.members().is_empty()
     }
 
-    /// The revisions that the glances depend on, beside the run's party.
     pub fn glance_revisions(&self) -> (memo::Revision, memo::Revision, memo::Revision) {
         let sheets = self.reader.revision.revision();
         (sheets, self.tonight.revision(), self.by_hand.revision())
@@ -306,7 +289,6 @@ impl Party {
         party
     }
 
-    /// Where the bar's HP comes from, in words. Each member's hover says its own source.
     pub fn glance_source(&self, glances: &[Glance]) -> Source {
         let hand = |g: &Glance| g.by_hand && g.hp_from == HpFrom::Sheet;
         let kinds: BTreeSet<_> = glances.iter().map(|g| (&g.hp_from, hand(g))).collect();
@@ -360,13 +342,11 @@ impl Party {
         }
     }
 
-    /// The linked member that shows. A form for a member made by hand hides it.
     pub fn selected_sheet(&self) -> Option<&str> {
         let shown = self.by_hand.form.is_none() && !self.reader.members.is_empty();
         self.reader.selected.as_deref().filter(|_| shown)
     }
 
-    /// Open a member by its id: a linked member's D&D Beyond id, or a by-hand member's.
     pub fn choose(&mut self, id: String) {
         if !self.by_hand.may_leave() {
             return;
@@ -385,7 +365,6 @@ impl Party {
         }
     }
 
-    /// Save the form. A member's first save also opens that member.
     pub fn save_character(&mut self) {
         self.by_hand.save();
         if let (Some(local), Some(id)) = (self.campaign, self.by_hand.selected)
@@ -396,18 +375,15 @@ impl Party {
     }
 }
 
-/// What the run knows now, over a stored sheet's values.
 pub struct LiveValues {
     pub hp: Option<i64>,
     pub max_hp: Option<i64>,
     pub temporary_hp: i64,
     pub conditions: Vec<Condition>,
     pub death_saves: character::DeathSaves,
-    /// The run already drew its own block above this page.
     pub death_saves_shown: bool,
 }
 
-/// Combat sync stopped when the connection ended. It starts again when the DM connects.
 pub struct SyncStopped;
 
 impl SyncStopped {
@@ -431,7 +407,6 @@ fn sheet_hp(record: &EntitySnapshot) -> (i64, i64) {
     (hp, record.stat("max_hp").unwrap_or(hp))
 }
 
-/// The level, the slots left and the most of each spell and pact pool.
 fn sheet_slots(record: &EntitySnapshot) -> Vec<(i64, i64, i64)> {
     let pools = record.definition.splat_resources.iter();
     let pools = pools.filter(|(_, pool)| pool.kind.as_deref() == Some("spell_slot"));
@@ -444,7 +419,6 @@ fn sheet_slots(record: &EntitySnapshot) -> Vec<(i64, i64, i64)> {
     slots
 }
 
-/// What a sheet says a character has left.
 pub fn sheet_line(record: &EntitySnapshot) -> String {
     let (hp, max) = sheet_hp(record);
     let mut parts = vec![format!("HP {}", fraction(hp, max))];
@@ -465,7 +439,6 @@ pub fn sheet_line(record: &EntitySnapshot) -> String {
     parts.join(" · ")
 }
 
-/// The party together, or `None` with no sheet to go on.
 pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String> {
     let oldest = sheets.iter().min_by_key(|r| r.source.fetched_at)?;
     let sum = |values: Vec<(i64, i64)>| {
@@ -481,7 +454,6 @@ pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String>
     Some(parts.join(" · "))
 }
 
-/// How old a sheet is, as a status with words.
 pub struct Freshness {
     pub word: String,
     pub icon: &'static str,
@@ -529,7 +501,6 @@ fn compact_age(seconds: u64) -> String {
     }
 }
 
-/// A UTC date and time.
 pub fn calendar_time(seconds: u64) -> String {
     let date = splat_content_ui::roster::calendar_date(seconds);
     let (hours, minutes) = ((seconds / 3600) % 24, (seconds / 60) % 60);
@@ -544,7 +515,6 @@ pub fn sheet_conditions(record: &EntitySnapshot) -> Vec<String> {
     names.map(str::to_owned).collect()
 }
 
-/// The highest spell save DC on a sheet, for a caster.
 pub fn spell_dc(record: &EntitySnapshot) -> Option<i64> {
     let dcs = array(&record.character.casting["saveDcs"]).iter();
     dcs.filter_map(|value| value["value"].as_i64()).max()
@@ -554,9 +524,7 @@ pub fn has_spells(record: &EntitySnapshot) -> bool {
     spells(&record.source.raw).next().is_some()
 }
 
-/// The sheet page with background, details, characteristics, notes and companions.
 pub const BACKGROUND_PAGE: usize = 5;
-/// The sheet's pages, for Party and the run's side panel.
 pub const SHEET_PAGES: [(usize, &str); 6] = [
     (0, "Overview"),
     (1, "Actions"),
@@ -604,11 +572,9 @@ pub struct SheetEntry {
     pub level: Option<u64>,
     pub preparation: Option<SpellFilter>,
     ritual: bool,
-    /// The place of the spell's attack in [`sheet_chips`].
     pub attack: Option<usize>,
 }
 
-/// What a spell can be. A filter's exact words come before a mention in a name or a description.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpellFilter {
     Prepared,
@@ -684,7 +650,6 @@ impl SheetEntry {
         }
     }
 
-    /// How the spell is prepared, unless it is plainly prepared.
     pub fn preparation_words(&self) -> Option<&'static str> {
         let state = self
             .preparation
@@ -692,7 +657,6 @@ impl SheetEntry {
         state.map(SpellFilter::words)
     }
 
-    /// The spell's fact that holds `search` (lowercase), as the spell prints it.
     pub fn matching_fact(&self, search: &str) -> Option<String> {
         let SheetBody::Spell(spell) = &self.body else {
             return None;
@@ -750,16 +714,13 @@ fn spell_markdown(description: &str) -> Arc<str> {
         .into()
 }
 
-/// The spell as the Library shows one, with the rules of this copy of it.
 fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
     let mut fields = character::spell_casting(def);
-    // A partial sheet has no answer for this fact.
     fields["concentration"] = def["concentration"].clone();
     if fields["casting_time"]["amount"].is_u64() && fields["casting_time"]["unit"].is_null() {
         fields["casting_time"]["unit"] = "(see description)".into();
     }
     if fields["range"]["feet"] == 0 {
-        // A placeholder: the origin (Touch) or the matching attack says the distance.
         fields["range"]["feet"] = Value::Null;
     }
     let ritual_only = grant["castOnlyAsRitual"] == true;
@@ -802,7 +763,6 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
 
 const NO_DESCRIPTION: &str = "No description supplied.";
 
-/// One row of a sheet page, from the sheet's own value and where it comes from.
 fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
     let def = Some(&v["definition"])
         .filter(|def| def.is_object())
@@ -918,13 +878,11 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
     entries
 }
 
-/// One attack as an action: its bonus with its damage, or its save DC, or its damage alone.
 fn attack_chip(attack: &Value) -> Option<Chip> {
     let name = text(&attack["name"]).to_owned();
     let (value, kind) = (&attack["damage"]["value"], text(&attack["damage"]["type"]));
     let dice = value["diceString"].as_str();
     let fixed = value["fixedValue"].as_i64().filter(|n| *n != 0);
-    // As the sheet prints it: `1d4+3`, or a fixed number.
     let damage = value.as_i64().map_or_else(
         || {
             let fixed = fixed.map_or_else(String::new, |n| format!("{n:+}"));
@@ -970,7 +928,6 @@ fn attack_chip(attack: &Value) -> Option<Chip> {
     Chip::new(link, words)
 }
 
-/// `Reach 5 ft` or `Range 80/320 ft`, in a stat block's words.
 fn attack_reach(attack: &Value) -> Option<(&'static str, String)> {
     let range = &attack["range"];
     let feet = range["value"].as_u64().filter(|feet| *feet > 0)?;
@@ -982,7 +939,6 @@ fn attack_reach(attack: &Value) -> Option<(&'static str, String)> {
     Some(("Range", format!("{feet}{long} ft")))
 }
 
-/// The attacks with a roll or a save, in the sheet's order.
 fn attacks(record: &EntitySnapshot) -> impl Iterator<Item = (Chip, &Value)> {
     let attacks = record.character.attacks.iter();
     attacks.filter_map(|raw| Some((attack_chip(raw)?, raw)))
@@ -1012,7 +968,6 @@ fn pair_attacks(record: &EntitySnapshot, entries: &mut [SheetEntry]) {
     }
 }
 
-/// A character's actions, from its sheet's attacks.
 pub fn sheet_chips(record: &EntitySnapshot) -> Vec<Chip> {
     let chips = attacks(record).enumerate().map(|(at, (mut chip, _))| {
         chip.spell_occurrence = Some(sheet_occurrence(at));
@@ -1029,7 +984,6 @@ fn sheet_occurrence(item: usize) -> SpellOccurrence {
     }
 }
 
-/// Whether the armed action's spell needs concentration.
 pub fn sheet_concentration(record: &EntitySnapshot, occurrence: SpellOccurrence) -> bool {
     sheet_entries(record, 2).iter().any(|entry| {
         entry.attack.map(sheet_occurrence) == Some(occurrence)

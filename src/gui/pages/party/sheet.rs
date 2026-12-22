@@ -30,7 +30,6 @@ fn id(words: String) -> ElementId {
     ElementId::Name(words.into())
 }
 
-/// The last value made, with what it was made from.
 pub(super) type Kept<K, V> = std::cell::RefCell<Option<(K, Arc<[V]>)>>;
 
 fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V]>) -> Arc<[V]> {
@@ -41,7 +40,6 @@ fn kept<K: PartialEq, V>(slot: &Kept<K, V>, of: K, make: impl FnOnce() -> Arc<[V
     slot.as_ref().unwrap().1.clone()
 }
 
-/// The entries of a page. Its spells are parsed once for each version of the sheet.
 pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) -> Arc<[SheetEntry]> {
     let make = || sheet_entries(record, page).into();
     if page != SPELLS_PAGE {
@@ -122,13 +120,11 @@ fn search_field(
     row.child(field)
 }
 
-/// Open the short rest that the DM screen asked for, once no other form holds the sheet.
 fn follow_rest_request(root: &mut SplatRoot) {
     let editing = root.pages.party.page == SYNC_PAGE;
     let asked = root.pages.party.choose_dice.filter(|_| editing);
     let asked = asked.and_then(|(owner, held)| {
         let sync = root.app.party.editor_mut(owner)?;
-        // The end of the form that held the request also ends the request.
         let open = sync.recovery_open();
         let ended = (held && !open) || sync.open_rest(false);
         (!ended).then_some((owner, open))
@@ -136,7 +132,6 @@ fn follow_rest_request(root: &mut SplatRoot) {
     root.pages.party.choose_dice = asked;
 }
 
-/// The sheet of the selected character, with an optional inventory in place of the stats.
 pub(super) fn view(
     root: &mut SplatRoot,
     connected: bool,
@@ -305,7 +300,6 @@ pub(super) fn view(
         .into_any_element()
 }
 
-/// HP and the comparisons, for a sheet whose ribbon can be out of view.
 fn comparisons(record: &EntitySnapshot, hp: Option<i64>, max: Option<i64>, temp: i64) -> gpui::Div {
     let [pp, insight, dc] = splat_party_page::compare_values(Some(record));
     let ac = format!("AC {}", val(record, "armor_class"));
@@ -320,7 +314,6 @@ fn comparisons(record: &EntitySnapshot, hp: Option<i64>, max: Option<i64>, temp:
     kit::target(row, "Sheet comparisons")
 }
 
-/// A preview of a roll replaces the class line in the same space, so its target stays.
 fn identity(root: &SplatRoot, record: &EntitySnapshot, selected: &str, away: bool) -> gpui::Div {
     use kit::WithTooltip as _;
     let c = colors();
@@ -370,7 +363,6 @@ fn sync_heading(root: &SplatRoot, record: Option<&EntitySnapshot>, window: &Wind
     if sync.is_some_and(|sync| sync.read_failed()) {
         shown.word = "Read failed";
     }
-    // A change in progress does not move the read time.
     let saved = kit::text::width(window, Type::Small, sync_status(SyncState::Matching).word);
     let age = record.map_or_else(
         || "No successful read yet".to_owned(),
@@ -439,11 +431,9 @@ fn sync_body(
 pub(crate) struct RunRow<'a> {
     pub index: usize,
     pub live: &'a LiveValues,
-    /// The count and tiles of the Actions page.
     pub actions: Option<(usize, AnyElement)>,
 }
 
-/// One page of a sheet.
 pub(crate) fn page_body(
     root: &SplatRoot,
     record: &EntitySnapshot,
@@ -507,7 +497,6 @@ fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -
     kit::fact::fact_line(label, values).into_any_element()
 }
 
-/// Prose in the reader's measure, a paragraph at a time.
 fn prose(label: Option<&str>, words: &str) -> AnyElement {
     let label = label.map(|label| kit::secondary_text(label.to_owned()).pt(S));
     let paragraphs = words.split("\n\n");
@@ -535,7 +524,6 @@ fn toggle(
     })
 }
 
-/// A quiet caret section that stays open under `key`.
 fn quiet(
     root: &SplatRoot,
     key: String,
@@ -649,7 +637,6 @@ fn uses_left(record: &EntitySnapshot, key: &str, pool: &Pool) -> String {
     format!("{} remaining", fraction(known(left), pool.max))
 }
 
-/// The entries of one page, with the page's own facts first.
 fn details(
     root: &SplatRoot,
     record: &EntitySnapshot,
@@ -667,7 +654,6 @@ fn details(
     if let Some((count, tiles)) = actions {
         column = column.child(section("Attacks", count, true)).child(tiles);
     }
-    // Number the entries before the filter hides any of them.
     let entries = entries(root, record, page);
     let shown: Vec<_> = entries
         .iter()
@@ -710,7 +696,6 @@ fn details(
         .into_any_element()
 }
 
-/// An entry's name and source, and its words while it is open.
 fn entry_row(
     root: &SplatRoot,
     key: String,
@@ -738,7 +723,6 @@ fn entry_row(
     kit::v_flex().child(row).children(text).into_any_element()
 }
 
-/// The words behind `Technical details`, made once for each version of the sheet.
 fn technical(
     root: &SplatRoot,
     record: &EntitySnapshot,
@@ -770,7 +754,6 @@ fn technical(
     quiet(root, key, "Technical details", cx, body)
 }
 
-/// Party combines three pages, without changing the numbers that Run uses.
 pub(super) const SYNC_PAGE: usize = SHEET_PAGES.len();
 const PARTY_PAGES: [(usize, &str); 5] = [
     (0, "Stat block"),

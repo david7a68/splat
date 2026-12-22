@@ -13,7 +13,6 @@ use std::{
 const BASE: &str = "https://character-service.dndbeyond.com/character/v5";
 /// The character's own purse, as the official sheet names it in a currency write.
 pub(super) const CHARACTER_ENTITY_TYPE: u64 = 1_581_111_423;
-/// Each coin: its field on the sheet, its route, and its name.
 pub(super) const COINS: [(&str, &str, &str); 5] = [
     ("pp", "platinum", "Platinum"),
     ("gp", "gold", "Gold"),
@@ -23,10 +22,8 @@ pub(super) const COINS: [(&str, &str, &str); 5] = [
 ];
 pub(super) type Groups = BTreeMap<String, Value>;
 
-/// One class's hit dice.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HitDice {
-    /// The class's mapping ID on the sheet, which the short rest names.
     pub class: u64,
     pub name: String,
     pub die: i64,
@@ -34,7 +31,6 @@ pub struct HitDice {
     pub used: i64,
 }
 
-/// A sheet as D&D Beyond last gave it.
 #[derive(Clone, Default)]
 pub(super) struct Remote {
     pub id: u64,
@@ -42,7 +38,6 @@ pub(super) struct Remote {
     pub can_edit: bool,
     pub groups: Groups,
     pub labels: BTreeMap<String, String>,
-    /// Resource capacities, item charges and companion HP where the sheet gives them.
     pub limits: BTreeMap<String, i64>,
     pub hit_dice: Vec<HitDice>,
     pub record: Option<Arc<EntitySnapshot>>,
@@ -146,7 +141,6 @@ impl Remote {
         Ok(sheet)
     }
 
-    /// Every counted use under `value`, however deep the sheet nests it.
     fn limited_uses(&mut self, value: &Value) -> Result<(), String> {
         for item in value.as_array().into_iter().flatten() {
             self.limited_uses(item)?;
@@ -178,7 +172,6 @@ impl Remote {
         Ok(())
     }
 
-    /// A group with its own name on the sheet, else its definition's.
     fn name(&mut self, key: String, source: &Value, or: &str, group: Value, limit: Option<i64>) {
         let label = [&source["name"], &source["definition"]["name"]]
             .into_iter()
@@ -196,7 +189,6 @@ impl Remote {
         self.record = Some(Arc::new(record));
     }
 
-    /// The sheet may change while a rest waits in its form.
     pub fn check_rest_dice(&self, hit_dice: &BTreeMap<u64, i64>) -> Result<(), String> {
         for (class, spend) in hit_dice {
             let dice = self.hit_dice.iter().find(|dice| dice.class == *class);
@@ -280,11 +272,9 @@ pub(super) struct Mutation {
     pub method: Method,
     pub route: String,
     pub body: Value,
-    /// The whole group as the sheet must hold it after this write.
     pub expected: Value,
 }
 
-/// The writes that make the sheet's group `key` hold `target`, in field order.
 pub(super) fn mutations(
     remote: &Remote,
     key: &str,
@@ -332,7 +322,6 @@ pub(super) fn mutations(
         "hp_bonus" => "/life/hp/bonus",
         key if key.starts_with("limited/") => "/action/limited-use",
         key if key.starts_with("creature/") => "/creature/hp",
-        // Conditions, coins and items have a write for each field, each read back on its own.
         _ => {
             let mut expected = old.clone();
             let mut changes = Vec::new();
@@ -466,7 +455,6 @@ pub(super) fn outbound<'a>(
     })
 }
 
-/// Read the sheet, write what differs and has not changed there too, and read each write back.
 pub(super) fn exchange(
     transport: &mut impl Transport,
     baseline: Option<&Remote>,
@@ -548,7 +536,6 @@ pub(super) fn act(
     Ok((outcome, taken))
 }
 
-/// The typed action travels back with its confirmation.
 pub(super) type Reply = Result<(Outcome, Option<Result<SheetAction, String>>), String>;
 
 pub(super) struct Exchange {
@@ -581,7 +568,6 @@ impl Exchange {
     }
 }
 
-/// One conversation at a time for each character, through its last read-back.
 fn with_sheet<T>(
     session: Session,
     campaign: String,
@@ -607,14 +593,12 @@ fn with_sheet<T>(
     })
 }
 
-/// What D&D Beyond answered to an action sent outside a sync, and the sheet read after it.
 #[derive(Debug)]
 pub struct SentOnce {
     pub taken: Result<(), String>,
     pub record: Option<EntitySnapshot>,
 }
 
-/// One action on its way to one character outside a sync. Its answer comes once.
 pub struct Sending {
     epoch: u64,
     campaign: String,
@@ -624,7 +608,6 @@ pub struct Sending {
 }
 
 impl Sending {
-    /// The answer, once it came. A lost thread, sign-in or campaign link leaves it unconfirmed.
     pub fn answer(&self, connection: Option<(u64, &str)>) -> Option<SentOnce> {
         let reply = if connection == Some((self.epoch, &self.campaign)) {
             self.receiver.try_recv()
@@ -647,7 +630,6 @@ impl Sending {
     }
 }
 
-/// Send `action` once to character `id`, outside a running sync. Test builds send nothing.
 pub fn send_once(
     session: Session,
     campaign: String,
@@ -703,7 +685,6 @@ impl SheetEdits {
     }
 }
 
-/// Current HP from the HP group, never below 0.
 pub(super) fn current_hp(hp: &Value, max_hp: i64) -> i64 {
     (max_hp - hp["removedHitPoints"].as_i64().unwrap_or(0)).max(0)
 }

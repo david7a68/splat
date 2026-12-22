@@ -23,13 +23,11 @@ pub struct Item {
     pub name: String,
     pub quantity: u32,
     pub location: Option<Bag>,
-    /// How many stacks a container holds.
     pub contents: Option<usize>,
     pub can_store: bool,
     pub detail: String,
     pub blocked: Option<String>,
     pub definition: Option<Definition>,
-    /// A rename, a charge or a note can change under an open question.
     raw: Arc<serde_json::Value>,
 }
 
@@ -68,7 +66,6 @@ impl Definition {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Add(Definition, u32, Option<Bag>),
-    /// The count that a stack keeps. Zero deletes the stack.
     Leave(Item, u32),
 }
 
@@ -105,7 +102,6 @@ impl Change {
 
     fn confirmed(&self, before: &[Item], after: &[Item], added: &[u64]) -> bool {
         match self {
-            // A pack expands into its contents: look for the new stacks that the reply named.
             Self::Add(definition, ..) if definition.pack => {
                 let has = |items: &[Item], id| items.iter().any(|item| item.id == id);
                 let new = |&id: &u64| has(after, id) && !has(before, id);
@@ -178,7 +174,6 @@ enum Reply {
     Catalog(Result<(Vec<Definition>, NameList), String>),
 }
 
-/// The most bundles in one add.
 pub const MOST: u32 = 10;
 const REFRESH: &str = "Refresh the party to check the inventory.";
 const CHANGED: &str =
@@ -226,7 +221,6 @@ struct Count {
     at: Instant,
 }
 
-/// An add, or the removal of a stack, that waits for the DM. Bad input stays with it.
 pub struct Review {
     pub change: Change,
     pub rejected: Option<String>,
@@ -239,13 +233,11 @@ struct Visit {
     matches: Option<Shown>,
 }
 
-/// Positions in the inventory. Only the Loose items heading has no stack.
 pub type StackOrder = Vec<Option<usize>>;
 
 #[derive(Default)]
 pub struct Inventory {
     pub open: bool,
-    /// The DM looks for an item to add.
     adding: Option<Visit>,
     question: Option<Review>,
     counts: BTreeMap<u64, Count>,
@@ -313,7 +305,6 @@ impl Inventory {
         self.question = self.open.then_some(Review { change, rejected });
     }
 
-    /// The count to show for a stack: the DM's own, until D&D Beyond took it.
     pub fn amount(&self, item: &Item) -> u32 {
         let count = self.counts.get(&item.id);
         count.map_or(item.quantity, |count| count.left)
@@ -460,7 +451,6 @@ impl Inventory {
         };
         let refused = matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))));
         if let Some(Change::Add(_, _, bag)) = sent.as_ref().filter(|_| refused) {
-            // Show where the uncertain item would be.
             self.adding = None;
             self.query.clear();
             if let Some(bag) = bag {
@@ -551,7 +541,6 @@ impl Inventory {
 }
 
 impl Reader {
-    /// A write needs a character, even for campaign equipment: any one that the DM can edit.
     fn inventory_character(&self) -> Option<u64> {
         #[cfg(any(test, feature = "test-support"))]
         if self.inventory.fixture.is_some() {
@@ -572,7 +561,6 @@ impl Reader {
         self.counts_blocked()
     }
 
-    /// Why no count can change. A change on its way does not stop the next one.
     pub fn counts_blocked(&self) -> Option<&'static str> {
         if self.inventory.error.is_some() || self.inventory.items.is_none() {
             return Some(REFRESH);
@@ -593,7 +581,6 @@ impl Reader {
         free
     }
 
-    /// Send the add or the removal that the DM confirmed.
     pub fn send_inventory(&mut self, session: Session, ctx: &StateContext) -> bool {
         let ready = self.inventory.pending.is_none() && self.inventory_blocked().is_none();
         let review = self.inventory.question.as_ref();
@@ -644,7 +631,6 @@ impl Reader {
         let (Some(campaign), None) = (campaign, &self.inventory.pending) else {
             return;
         };
-        // Test builds have no route to D&D Beyond.
         #[cfg(any(test, feature = "test-support"))]
         if self.inventory.fixture.is_none() {
             return;

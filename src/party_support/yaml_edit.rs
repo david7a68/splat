@@ -40,17 +40,13 @@ fn set(at: &mut Value, path: &[&str], value: Option<&Value>) -> Option<()> {
     Some(())
 }
 
-/// One line that is not blank or a comment. Its key, if it has one, starts at `col`.
 struct Line<'a> {
     span: Range<usize>,
-    /// The callout's `> `.
     prefix: &'a str,
     indent: usize,
-    /// It starts a row of a list, and its key is inside the row.
     row: bool,
     col: usize,
     key: &'a str,
-    /// The value on the line, without its comment. [`patch`] reads a wrong guess back.
     value: Range<usize>,
 }
 
@@ -91,8 +87,6 @@ fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
     spans.into_iter().filter_map(line).collect()
 }
 
-/// The lines with the data of `root`, and whether they are its value: a fence of its own, the
-/// properties, or the payload fence.
 fn data<'a>(text: &'a str, root: &str) -> Option<(Range<usize>, Vec<Line<'a>>, bool)> {
     let fence = |name: &str| {
         let at = text.find(&format!("<!-- splat:yaml path={name} -->"))?;
@@ -115,7 +109,6 @@ fn data<'a>(text: &'a str, root: &str) -> Option<(Range<usize>, Vec<Line<'a>>, b
     })
 }
 
-/// One replacement in the note.
 fn change(
     text: &str,
     path: &[&'static str],
@@ -123,7 +116,6 @@ fn change(
 ) -> Option<(Range<usize>, String)> {
     let (span, lines, own) = data(text, path.first()?)?;
     let mut path = &path[usize::from(own)..];
-    // Go down the path to the deepest key that the note has.
     let mut inside = 0..lines.len();
     let mut above: Option<&Line> = None;
     while let (Some((key, rest)), Some(first)) = (path.split_first(), lines[inside.clone()].first())
@@ -160,7 +152,6 @@ fn change(
         Some(lines.collect::<String>())
     };
     if !path.is_empty() {
-        // A new value goes after the last one under the key above it.
         let Some(value) = value else {
             return Some((end..end, String::new()));
         };

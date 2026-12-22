@@ -32,28 +32,19 @@ pub(crate) use rest::lines as rest_lines;
 
 #[derive(Default)]
 pub struct State {
-    /// The unsent sheet changes take the page.
     reviewing: bool,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Arc<Vec<Glance>>>>,
-    /// The new character form gives its name the keyboard once.
     focus_name: bool,
-    /// The sheet's page (`SHEET_PAGES`, or `sheet::SYNC_PAGE`).
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     focus_search: std::cell::Cell<bool>,
     overview_scroll: gpui::ScrollHandle,
-    /// The part to bring into view once.
     reveal: std::cell::Cell<Option<String>>,
-    /// The sheet whose filter and editor are on screen.
     reading: Option<SheetOwner>,
-    /// The DM screen asked for this sheet's short rest, and whether another open form holds it.
     choose_dice: Option<(SheetOwner, bool)>,
-    /// The room of the run's sheet, measured as it draws.
     run_room: std::rc::Rc<std::cell::Cell<Pixels>>,
-    /// The open sections and entries of the sheet.
     pub(crate) open: HashSet<String>,
-    /// The spell in each character's reader.
     spell: HashMap<Uuid, String>,
     technical: sheet::Kept<String, String>,
     spells: sheet::Kept<(Uuid, String), splat_party::party::SheetEntry>,
@@ -71,7 +62,6 @@ impl State {
     }
 }
 
-/// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     inventory::poll(root);
     let here = root.app.page == crate::Page::Party;
@@ -94,8 +84,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     }
 }
 
-/// The roster, Session bar and DM screen all open a member here. A blocked switch still
-/// takes the DM to the form that needs saving, with its words and the previous sheet intact.
 pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<SplatRoot>) {
     root.app.party.choose(id);
     show_selected(root);
@@ -107,7 +95,6 @@ pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<Spl
     }
 }
 
-/// A row and a history step reveal the same sheet, including in a narrow window.
 pub(crate) fn show_selected(root: &mut SplatRoot) {
     root.pages.party.reviewing = false;
     root.pages.party.inventory.focus = false;
@@ -122,7 +109,6 @@ fn new_character(id: &'static str, primary: bool, cx: &Context<SplatRoot>) -> Bu
         .on_click(kit::clicked(cx, by_hand::add))
 }
 
-/// Ctrl+N and the buttons on the roster or empty page open the same guarded form.
 pub(super) fn new_item(root: &mut SplatRoot) {
     let party = &root.app.party;
     if !root.pages.party.reviewing
@@ -139,7 +125,6 @@ pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.pages.party.reviewing = true;
 }
 
-/// Keep the sign-in action recognisable and name its destination before leaving Party.
 fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
     Link::new(id, "Connect D&D Beyond")
         .hint("Open Settings to connect. Press Alt+Left to return to Party.")
@@ -156,7 +141,6 @@ fn link_campaign(cx: &Context<SplatRoot>) -> Link {
         }))
 }
 
-/// The same read, lock and reason in the header, in an empty party and in review.
 fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> Button {
     Button::quiet("party-refresh", "Refresh party")
         .icon(icons::REFRESH)
@@ -178,7 +162,6 @@ pub(crate) fn open_fight(app: &crate::Splat) -> FightParty {
         .unwrap_or_default()
 }
 
-/// The sheets, tonight's fights, the members made by hand, and the open fight.
 type Stamp = (Revision, Revision, Revision, Revision);
 
 fn stamp(root: &SplatRoot) -> Stamp {
@@ -186,14 +169,12 @@ fn stamp(root: &SplatRoot) -> Stamp {
     (sheets, tonight, by_hand, root.pages.party.fight.revision())
 }
 
-/// Every member's numbers, for the ribbon and the bar.
 fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
     let state = &root.pages.party;
     let make = || root.app.party.glances(&state.fight).into();
     state.glances.borrow_mut().get_or(stamp(root), make).clone()
 }
 
-/// The conditions of the fight, then those of the sheet.
 fn conditions(
     root: &SplatRoot,
     id: Uuid,
@@ -217,7 +198,6 @@ fn condition_lines(
     fight.into_iter().chain(sheet).collect()
 }
 
-/// What went wrong with the linked party, the files that need an answer, and the results.
 fn footer(
     root: &SplatRoot,
     connected: bool,
@@ -232,7 +212,6 @@ fn footer(
         kit::OpenFile::Show(path.to_owned()).link(id)
     };
     let mut lines = Vec::new();
-    // The empty page says a failed read itself.
     let says_error = !connected
         || party.has_members()
         || reader.inventory.open
@@ -323,7 +302,6 @@ fn footer(
     lines
 }
 
-/// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -409,7 +387,6 @@ pub(crate) fn render(
     let page = kit::v_flex()
         .size_full()
         .child(kit::page_header_with("Party", jump, actions));
-    // The page's results are the whole page's. A sheet or form has a scope inside it.
     let scope = kit::UndoScope::new("party-page");
     let reader = &root.app.party.reader;
     let body = if reviewing {
@@ -443,7 +420,6 @@ pub(crate) fn render(
     } else {
         body(root, connected, linked, widths, window, cx)
     };
-    // A note that Splat cannot read stops only itself.
     let faults = root.app.party.by_hand.faults().iter().map(|fault| {
         let mut message = Message::new(Tone::Warning, format!("{}: {}", fault.path, fault.reason));
         if let Some(campaign) = &campaign {
@@ -485,8 +461,6 @@ pub(crate) fn render(
     .into_any_element()
 }
 
-/// Measure the room left by the rail and any open side panel. The ribbon never
-/// participates in this calculation, even when it has more members than fit.
 #[derive(Clone, Copy)]
 struct Widths {
     room: Pixels,
@@ -501,14 +475,11 @@ impl Widths {
         self.room < px(720.)
     }
 
-    /// Reserve one stats column. Keep the tab strip at the same x when the
-    /// inventory replaces this column. Wide layouts keep all three panes.
     fn stats(&self) -> Pixels {
         (self.room * 0.45).clamp(px(384.), px(608.))
     }
 }
 
-/// The empty states, or the list and the sheet.
 fn body(
     root: &mut SplatRoot,
     connected: bool,
@@ -522,8 +493,6 @@ fn body(
     let by_hand = &mut root.app.party.by_hand;
     let hand_members = !by_hand.members().is_empty();
     let hand_open = by_hand.form.is_some();
-    // With no linked sheet open, the first member made by hand opens, where it has room beside
-    // the list.
     if !narrow
         && !inventory_open
         && !hand_open
@@ -569,8 +538,6 @@ fn body(
         .into_any_element();
     }
     let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
-    // Too narrow for a pane beside the list: the open form, or the chosen linked sheet, takes
-    // the list's place.
     let alone = if inventory_open && (narrow || empty) {
         Some(inventory::pane(root, widths.room, window, cx))
     } else if narrow {
@@ -602,8 +569,6 @@ fn body(
             .into_any_element();
     }
     if narrow {
-        // No room for a pane beside the list: the list alone, and a row opens its form or its
-        // sheet in the list's place.
         let list = list::list(root, widths.room, window, cx);
         return kit::v_flex()
             .size_full()
@@ -640,8 +605,6 @@ fn body(
         .into_any_element()
 }
 
-/// The party bar on the Session page while a session is played (`Splat::party_bar`), or `None`.
-/// It also sets `sessions.party_hidden`.
 pub(crate) fn render_bar(
     root: &mut SplatRoot,
     window: &mut Window,

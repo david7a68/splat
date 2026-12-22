@@ -4,7 +4,6 @@ use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
 use splat_party::members::{Draft, Field, Form, SAVE_OR_DISCARD};
 
-/// Both Add controls send the next keystroke to Name.
 pub(super) fn add(root: &mut SplatRoot) {
     root.pages.party.inventory.focus = false;
     let hand = &mut root.app.party.by_hand;
@@ -24,7 +23,6 @@ fn named(part: &str, key: &str) -> ElementId {
     ElementId::Name(format!("party-hand-{part}:{key}").into())
 }
 
-/// The pane, or `None` while no form is open.
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let draft = root.app.party.by_hand.form.clone()?;
     let mut save = root.app.party.by_hand.save_state()?;
@@ -146,7 +144,6 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
         .children(delete)
 }
 
-/// The values. `disk` is the changed note's: each field that differs shows both.
 fn fields(
     draft: &Draft,
     disk: Option<&Form>,
@@ -160,7 +157,6 @@ fn fields(
         let mut input = kit::TextField::new(id, mine.clone())
             .name(field.label())
             .focus(focus_name && field == Field::Name)
-            // With two classes, the class and level show what the note holds.
             .disabled(draft.locked.is_some() && matches!(field, Field::Level | Field::Class))
             .on_change(kit::on_edit(cx, move |root, words: &str| {
                 root.app.party.by_hand.edit(field, words);

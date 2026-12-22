@@ -14,15 +14,11 @@ pub struct PartyPage {
     pub wants_settings: bool,
 }
 
-/// The page's header: its state words and which actions it offers.
 pub struct PartyHeader {
     pub context: String,
     pub icon: &'static str,
-    /// Why Refresh party waits.
     pub refresh_reason: Option<String>,
-    /// `Connect D&D Beyond` shows.
     pub connect: bool,
-    /// `Refresh party` shows.
     pub refresh: bool,
 }
 
@@ -64,7 +60,6 @@ impl PartyHeader {
         };
         let read = selected.and_then(|id| party.sheet(id));
         let read = read.map(|record| format!(" · Last read {}", record_age(record)));
-        // The notes of this computer change only through that computer and Obsidian Sync.
         let writer = reader.writer_elsewhere.as_ref();
         let writer = writer.map(|name| format!(" · Sheets save on {name}"));
         Self {
@@ -77,7 +72,6 @@ impl PartyHeader {
     }
 }
 
-/// Where the session left the party's HP and which runs could not be read.
 pub fn tonight_words(party: &Party) -> Option<String> {
     let carry = party.tonight()?;
     let full = !carry.has_fights() && carry.full;
@@ -90,7 +84,6 @@ pub fn tonight_words(party: &Party) -> Option<String> {
     (!words.is_empty()).then_some(words)
 }
 
-/// `Fighter · Level 6`.
 pub fn classes_and_level(classes: &str, level: Option<impl std::fmt::Display>) -> String {
     let level = level.map(|level| format!("Level {level}"));
     match level {
@@ -100,7 +93,6 @@ pub fn classes_and_level(classes: &str, level: Option<impl std::fmt::Display>) -
     }
 }
 
-/// `Fighter / Wizard`.
 pub fn classes(record: &EntitySnapshot) -> String {
     let names = record.character.classes.iter().map(|c| text(&c["name"]));
     names.collect::<Vec<_>>().join(" / ")
@@ -111,7 +103,6 @@ pub fn class_line(record: &EntitySnapshot) -> String {
     format!("{} · {level}", record.character.species)
 }
 
-/// Passive Perception, passive Insight and spell save DC.
 pub fn compare_values(record: Option<&EntitySnapshot>) -> [String; 3] {
     let stat = |key| known(record.and_then(|record| record.stat(key)));
     [
@@ -121,11 +112,9 @@ pub fn compare_values(record: Option<&EntitySnapshot>) -> [String; 3] {
     ]
 }
 
-/// The technical details of a sheet, a line each.
 pub fn technical(record: &EntitySnapshot) -> Vec<String> {
     let source = &record.source;
     let mut lines = vec!["D&D Beyond supplies these totals.".to_owned()];
-    // The first two source notes repeat the totals sentence and internal schema details.
     lines.extend(record.coverage.iter().skip(2).cloned());
     if let Ok(entry) = record.entry() {
         let actions = entry.fields.get("splat_actions");
@@ -163,7 +152,6 @@ pub fn technical(record: &EntitySnapshot) -> Vec<String> {
     lines
 }
 
-/// The rules and inputs that the import left out.
 fn import(entry: &Entry) -> Vec<String> {
     let Some(import) = entry.fields.get("splat_import") else {
         return Vec::new();
@@ -193,7 +181,6 @@ fn import(entry: &Entry) -> Vec<String> {
     lines
 }
 
-/// What matches the SRD rules, then each kind of finding under its title.
 fn check(record: &EntitySnapshot, entry: &Entry) -> Vec<String> {
     let review = match check::review(record, entry) {
         Ok(review) => review,
@@ -223,7 +210,6 @@ fn check(record: &EntitySnapshot, entry: &Entry) -> Vec<String> {
     lines
 }
 
-/// Each optional rule's state on the sheet.
 fn options(entry: &Entry) -> Vec<String> {
     let sheet = entry.fields.get("splat_character").cloned();
     let sheet = sheet.and_then(|sheet| serde_yaml_ng::from_value::<Sheet>(sheet).ok());

@@ -14,7 +14,6 @@ use splat_party::combat_sync::{SyncState, fraction};
 use splat_party::party_bar::{Glance, HpFrom, known};
 use uuid::Uuid;
 
-/// Room for all three comparisons, even in a mixed party with a menu.
 const CARD_MIN: Pixels = px(154.);
 const COMPARE: [(&str, &str); 3] = [
     ("PP", "Passive Perception"),
@@ -75,7 +74,6 @@ pub(super) fn list(
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
     let (index, _) = state.index.of_changed(&glances, ids);
     let count = index.len();
-    // At either end of the strip, give the full width to whole cards.
     let page = ((room / CARD_MIN).floor() as usize).clamp(1, count.max(1));
     let step = (room / page as f32).min(px(320.));
     let spare = if compact { Pixels::ZERO } else { S };
@@ -106,7 +104,6 @@ pub(super) fn list(
     )
     .start_at(chosen.clone())
     .row_menus(move |_| menus.clone(), |id| id.parse().ok(), commands);
-    // Follow a selection made elsewhere, else keep an independent keyboard cursor.
     let selected_row = chosen.as_deref().and_then(|id| index.row_of(id));
     if changed && let Some(at) = selected_row {
         keys.set_active(root, at);
@@ -190,7 +187,6 @@ fn inventory(
     kit::target(button, "id:party-shared").into_any_element()
 }
 
-/// Delete, for a member made by hand. A linked member's note belongs to the sync.
 fn commands(root: &mut SplatRoot, id: Uuid) -> Vec<kit::RowCommand<SplatRoot>> {
     let by_hand = &root.app.party.by_hand;
     let unsaved = by_hand
@@ -206,17 +202,13 @@ fn commands(root: &mut SplatRoot, id: Uuid) -> Vec<kit::RowCommand<SplatRoot>> {
     member.into_iter().collect()
 }
 
-/// What one member's card and row in the picker say, whatever the member's source.
 struct Member<'a> {
     glance: &'a Glance,
-    /// Class and level.
     summary: String,
-    /// Where the HP comes from, during a session.
     source: Option<String>,
     conditions: Vec<String>,
     attention: Option<kit::Status>,
     guest: bool,
-    /// Made by hand, in a roster that also has linked members.
     manual: bool,
     selected: bool,
     unsaved: bool,
@@ -242,7 +234,6 @@ impl<'a> Member<'a> {
             home = "D&D Beyond";
         }
         let sources = party.tonight().is_some_and(|session| session.has_fights());
-        // A full sheet can be older than the HP of the sync's comparison.
         let sync = party.combat_for(&glance.id);
         if by_hand.is_none() && record.is_some() && sync.is_some_and(|sync| sync.hp_conflict()) {
             home = "the last full sheet";
@@ -346,12 +337,10 @@ impl<'a> Member<'a> {
             let words = small(c.participant.condition, &condition.clone().into()).min_w_0();
             return line.child(kit::target(words, self.part("first condition")));
         }
-        // During a session the HP source takes the class line.
         let summary = self.source.as_ref().unwrap_or(&self.summary);
         line.child(small(c.muted, &summary.clone().into()).min_w_0())
     }
 
-    /// HP, its state, the conditions and AC.
     fn health(&self, conditions: &[String], room: Pixels) -> gpui::Div {
         let c = colors();
         let g = self.glance;
@@ -411,7 +400,6 @@ impl<'a> Member<'a> {
             let words = kit::text::one_line(Type::Small, c.text, format!("{word} {value}"));
             kit::target(words.min_w_0(), self.part(word))
         });
-        // Read errors and pending changes take the first condition's line.
         let (condition, rest) = match self.conditions.split_first() {
             Some((first, rest)) if self.attention.is_none() => (Some(first), rest),
             _ => (None, self.conditions.as_slice()),
@@ -450,7 +438,6 @@ impl<'a> Member<'a> {
     }
 }
 
-/// What the DM must know first about a linked member.
 fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     let c = colors();
     let party = &root.app.party;
@@ -481,7 +468,6 @@ fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     Some(kit::Status::of(&shown(state)))
 }
 
-/// A direct route to a player beyond the right edge of the ribbon.
 pub(super) fn jump(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -490,7 +476,6 @@ pub(super) fn jump(
     const PICKER: &str = "party-find-member";
     let glances = super::glances(root);
     let stamp = super::stamp(root);
-    // The rows read current HP as they draw, without another index.
     if kit::menu::is_open(&PICKER.into(), window, cx)
         && root.pages.party.members.choices_of != Some(stamp)
     {
@@ -519,7 +504,6 @@ pub(super) fn jump(
         .search_name("Find a character, class or condition")
         .on_pick(|root, pick, _, cx| {
             if let kit::Pick::Row(id) = pick {
-                // Also reveal a reselected card after scrolling away.
                 root.pages.party.members.reset();
                 super::open_member(root, id, cx);
             }
@@ -534,7 +518,6 @@ pub(super) fn jump(
 
 fn members() -> impl kit::PickerSource<SplatRoot, Key = String> {
     kit::picker::Indexed::new(|root: &SplatRoot| {
-        // A key can land between a sync and the next draw.
         let ribbon = &root.pages.party.members;
         let stamp = ribbon
             .choices_of

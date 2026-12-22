@@ -15,18 +15,14 @@ use uuid::Uuid;
 mod yaml_edit;
 
 pub const FOLDER: &str = "Characters";
-/// Why another member or a new form waits for the open one.
 pub const SAVE_OR_DISCARD: &str = "Save or discard this character first.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// A sheet of the D&D Beyond campaign that this campaign is linked to.
     Linked { character_id: String },
-    /// A guest plays today but is not a member of the campaign.
     ByHand { guest: bool },
 }
 
-/// Whether this campaign note is a party member, and where it comes from.
 pub fn source(entry: &Entry, linked_campaign: Option<&str>) -> Option<Source> {
     if entry.kind != "creature" {
         return None;
@@ -44,23 +40,19 @@ pub fn source(entry: &Entry, linked_campaign: Option<&str>) -> Option<Source> {
     })
 }
 
-/// Not `Characters/D&D Beyond`, nor a `Characters` folder elsewhere in the campaign.
 fn in_folder(path: &Path) -> bool {
     path.parent() == Some(Path::new(FOLDER))
 }
 
-/// Whether a note that Splat cannot read was meant as a party member.
 pub fn looks_like_member(path: &Path, text: &str) -> bool {
     text.contains("splat_character")
         && (text.contains("dndbeyond") || (in_folder(path) && text.contains("splat_party")))
 }
 
-/// What every reader of the party takes from a member.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
     pub name: String,
     pub level: Option<u64>,
-    /// The classes' names, `/` between them.
     pub class: String,
     pub armor_class: Option<i64>,
     pub max_hp: Option<i64>,
@@ -70,7 +62,6 @@ pub struct Facts {
     pub investigation: Option<i64>,
 }
 
-/// A by-hand member's facts, or the first value that the form would refuse.
 fn read_entry(entry: &Entry) -> Result<Facts, String> {
     let party = entry.fields.get("splat_party").and_then(Value::as_mapping);
     let party = party.ok_or("The party mark must hold guest: true or guest: false.")?;
@@ -80,7 +71,6 @@ fn read_entry(entry: &Entry) -> Result<Facts, String> {
     Form::of(entry).check().map_err(|(_, words)| words)
 }
 
-/// A by-hand member as the DM types it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Form {
     pub name: String,
@@ -161,7 +151,6 @@ impl Field {
 }
 
 impl Form {
-    /// Each value as the note writes it, so the check can name a wrong one.
     pub fn of(entry: &Entry) -> Self {
         let raw = |value: Option<&Value>| match value {
             Some(Value::Number(n)) => n.to_string(),
@@ -194,7 +183,6 @@ impl Form {
         FIELDS[field as usize].4(&mut self.clone()).clone()
     }
 
-    /// The typed number, `None` for an empty field, or why the field is wrong.
     fn number(&self, field: Field) -> Result<Option<i64>, (Field, String)> {
         let typed = self.value(field);
         let (_, label, _, limits, _) = &FIELDS[field as usize];
@@ -219,7 +207,6 @@ impl Form {
         })
     }
 
-    /// The facts, or the first field that is wrong and why.
     pub fn check(&self) -> Result<Facts, (Field, String)> {
         if self.name.trim().is_empty() {
             return Err((Field::Name, "Enter a name.".into()));
@@ -257,7 +244,6 @@ impl Facts {
     }
 }
 
-/// A new member's note: its path in the campaign and its text.
 pub fn new_note(form: &Form) -> Result<(String, String), String> {
     let facts = form.check().map_err(|(_, words)| words)?;
     let empty = || map([]);
@@ -312,7 +298,6 @@ fn classes(entry: &Entry) -> &[Value] {
     classes.map_or(&[], Vec::as_slice)
 }
 
-/// Why the form shows a member's class and level but cannot change them.
 fn locked(entry: &Entry) -> Option<String> {
     let count = classes(entry).len();
     (count > 1).then(|| {
@@ -370,12 +355,10 @@ fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, Stri
     yaml_edit::patch(&text, &original, &changes)
 }
 
-/// A by-hand member as its note holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub id: Uuid,
     pub form: Form,
-    /// Its path in the campaign.
     pub path: String,
     /// The file's own bytes: a save replaces the file only while it holds them.
     pub text: String,
@@ -385,12 +368,10 @@ pub struct Member {
     locked: Option<String>,
 }
 
-/// A note in the by-hand folder that Splat cannot use. It stops only itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fault {
     pub path: String,
     pub reason: String,
-    /// The member that this second copy holds.
     copy_of: Option<Uuid>,
 }
 
@@ -402,7 +383,6 @@ struct Read {
 
 fn read_member(path: &str, text: String) -> Result<Member, String> {
     let entry = Entry::read(path, &text).map_err(|error| {
-        // Name the value as the form would, when the note has its fields.
         let known = error.known.as_deref();
         let known = known.filter(|entry| entry.fields.contains_key("splat_character"));
         let reason = known.and_then(|entry| read_entry(entry).err());
@@ -427,7 +407,6 @@ fn read_member(path: &str, text: String) -> Result<Member, String> {
     })
 }
 
-/// Read the notes directly in the by-hand folder.
 fn read(root: &Path) -> Read {
     let mut read = Read::default();
     let listing = std::fs::read_dir(root.join(FOLDER)).into_iter().flatten();
@@ -478,15 +457,12 @@ pub fn two_notes(name: &str) -> String {
     format!("Two notes hold {name}. Keep one and delete the other.")
 }
 
-/// The form open on the Party page.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Draft {
-    /// The member's id, path and bytes when the form opened. `None` for a new member.
     pub of: Option<(Uuid, String, String)>,
     pub saved: Form,
     pub form: Form,
     pub locked: Option<String>,
-    /// Why the last Save did not write.
     #[serde(skip)]
     pub error: Option<String>,
     #[serde(skip)]
@@ -502,24 +478,20 @@ impl Draft {
         self.form != self.saved
     }
 
-    /// The object of the form's results.
     pub fn key(&self) -> String {
         self.id()
             .map_or_else(|| "new".to_owned(), |id| id.to_string())
     }
 }
 
-/// The by-hand members of the active campaign, and the open form.
 #[derive(Default)]
 pub struct ByHand {
     draft_editor: recovery::Editor,
     root: Option<(Uuid, PathBuf)>,
     read: Revised<Read>,
     pub selected: Option<Uuid>,
-    /// A new member's form, or the selected member's.
     pub form: Option<Draft>,
     pub acts: Acts<ByHand>,
-    /// The image index and the members that the portraits were found for.
     portraits_for: Option<(Option<u64>, Revision)>,
 }
 
@@ -561,7 +533,6 @@ impl ByHand {
         }
     }
 
-    /// Read the folder again. A clean form follows its note, and an unsaved form stays.
     pub fn reload(&mut self) {
         let root = self.root.as_ref();
         let mut read = root.map_or_else(Read::default, |(_, root)| read(root));
@@ -585,7 +556,6 @@ impl ByHand {
         self.form.as_ref().is_some_and(Draft::dirty)
     }
 
-    /// Whether the open form holds unsaved values of member `id`.
     pub fn dirty_for(&self, id: Uuid) -> bool {
         self.dirty() && self.form.as_ref().and_then(Draft::id) == Some(id)
     }
@@ -613,7 +583,6 @@ impl ByHand {
         })
     }
 
-    /// The open form's save row.
     pub fn save_state(&self) -> Option<Save<'static>> {
         let draft = self.form.as_ref()?;
         Some(Save {
@@ -626,7 +595,6 @@ impl ByHand {
         })
     }
 
-    /// Whether the open form may give way to another. An unsaved form stays and says so.
     pub fn may_leave(&mut self) -> bool {
         let leave = !self.dirty();
         if !leave {
@@ -635,7 +603,6 @@ impl ByHand {
         leave
     }
 
-    /// Open the form for a new member.
     pub fn add(&mut self) {
         if self.may_leave() {
             let form = Form {
@@ -679,7 +646,6 @@ impl ByHand {
         }
     }
 
-    /// Put the form back to what the note holds now. Undo brings the typed values back.
     pub fn discard(&mut self) {
         let Some(draft) = self.form.take() else {
             return;
@@ -704,14 +670,12 @@ impl ByHand {
         }
     }
 
-    /// The note changed under the form: put the DM's edits on what the note holds now.
     pub fn keep_edits(&mut self) {
         self.reload();
         let Some(mut old) = self.form.take() else {
             return;
         };
         let Some(id) = old.id().filter(|id| self.member(*id).is_some()) else {
-            // The note is gone: Save makes it again.
             old.of = old.of.filter(|(id, ..)| self.copies(*id));
             self.form = Some(old);
             return;
@@ -729,7 +693,6 @@ impl ByHand {
         }
     }
 
-    /// Close the form for the list.
     pub fn leave(&mut self) {
         if self.may_leave() {
             self.form = None;
@@ -737,7 +700,6 @@ impl ByHand {
         }
     }
 
-    /// Close a new member's form that holds nothing typed.
     pub fn cancel(&mut self) {
         if self.may_leave() {
             self.form = None;
@@ -747,7 +709,6 @@ impl ByHand {
         }
     }
 
-    /// Find each portrait when the image index or the members changed.
     pub fn find_portraits(&mut self, index: Option<u64>, find: impl Fn(&str) -> Option<PathBuf>) {
         if self.portraits_for != Some((index, self.read.revision())) {
             self.read.revise(|read| {
@@ -763,12 +724,10 @@ impl ByHand {
         }
     }
 
-    /// Whether two notes hold this member, so that neither is in the party.
     pub fn copies(&self, id: Uuid) -> bool {
         self.faults().iter().any(|fault| fault.copy_of == Some(id))
     }
 
-    /// Delete the member's note while it holds what Splat read. Undo writes the same bytes.
     pub fn delete(&mut self, id: Uuid) {
         let (Some((_, root)), Some(member)) = (self.root.clone(), self.member(id).cloned()) else {
             return;
@@ -807,7 +766,6 @@ impl ByHand {
         });
     }
 
-    /// Write the open form to its note. A refused save keeps the form and says why.
     pub fn save(&mut self) {
         self.reload();
         let Some((_, root)) = self.root.clone() else {
