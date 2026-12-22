@@ -150,7 +150,7 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
     let new = "6 (XP 2300; PB +3)";
     for (before, after) in [
         (
-            cells("+2, with advantage", "22, (4d8 + 4)", "5, see below"),
+            cells("+2, with advantage", "22, (4d8 + 4)", "1/2, see below"),
             Some(cells(
                 "+3 (13) with advantage",
                 "23 (4d8 + 4)",
@@ -158,9 +158,9 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
             )),
         ),
         (
-            cells("**+2** at night", "about 22", "Ask Sam"),
+            cells("==+2== at night", "about 22", "Ask Sam"),
             Some(cells(
-                "+3 (13) **+2** at night",
+                "+3 (13) ==+2== at night",
                 "23 about 22",
                 &format!("{new} Ask Sam"),
             )),

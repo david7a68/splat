@@ -1498,7 +1498,7 @@ fn with_number(cell: &str, new: &str, passive: bool) -> String {
     let unsigned = cell.strip_prefix(['+', '-', '−']).unwrap_or(cell);
     let words = unsigned.trim_start_matches(|c: char| c.is_ascii_digit());
     if words.len() == unsigned.len() {
-        let kept = !cell.starts_with('=') && cell.contains(char::is_alphabetic);
+        let kept = !cell.starts_with("= ") && cell.contains(char::is_alphabetic);
         return if kept {
             format!("{new} {cell}")
         } else {
@@ -1548,7 +1548,9 @@ pub(super) fn patch(
             && let Some(raw) = raw_cell(entry, CHALLENGE_NAMES)
             && let Some(Value::Mapping(creature)) = expected.get_mut("splat_creature")
         {
-            let text = with_number(&raw, &challenge, false);
+            // A fraction goes whole.
+            let raw = raw.strip_prefix("1/").unwrap_or(&raw);
+            let text = with_number(raw, &challenge, false);
             creature.insert("cr_text".into(), text.into());
         }
     }

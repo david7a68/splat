@@ -1914,7 +1914,8 @@ fn shared_inventory_container_actions() {
     shell.expect_words("Added 1 × Hempen rope to Backpack #201.");
     shell.click("Back to inventory");
     hover(&mut shell, "id:inventory-row-16");
-    shell.expect_words("This item is in use. Release it on D&D Beyond first.");
+    shell.expect_words("This item is in use");
+    assert!(!shell.has_text(|s| s.contains("Release it on")));
     shell.expect_no_target(
         "Increase Tinderbox count in Backpack #202",
         "the item is in use",

@@ -604,7 +604,9 @@ fn stack_line(
         None if place_shows => place,
         None => facts,
     };
-    let detail = SharedString::from(detail.to_owned());
+    // The first sentence leaves room for the name. The tooltip has the rest.
+    let brief = why.and_then(|why| why.split('.').next()).unwrap_or(detail);
+    let (brief, detail) = (brief.to_owned(), SharedString::from(detail.to_owned()));
     let line = row(format!("{} × {name} in {place} · {facts}", amount)).height(MIN_TARGET);
     let nested = !place_shows && inv.containers() > 0;
     let (line, indent) = if nested {
@@ -619,7 +621,7 @@ fn stack_line(
         c.muted
     };
     let shown = !detail.is_empty();
-    let detail = kit::text::one_line(Type::Small, color, detail.clone())
+    let detail = kit::text::one_line(Type::Small, color, brief)
         .max_w(px(168.0))
         .id(named("detail", item.id))
         .with_tooltip(detail);
