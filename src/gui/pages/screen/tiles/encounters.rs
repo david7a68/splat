@@ -1,7 +1,6 @@
 //! The plan's fights and groups that are still to come.
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
-use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
-use crate::encounter_run::{JoinRefused, RunGroup, RunTarget};
+use crate::encounter_run::{RunGroup, RunTarget};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
@@ -115,7 +114,6 @@ impl Act {
 
     fn press(self, root: &mut SplatRoot) -> Result<(), String> {
         let ask = |root: &mut SplatRoot, act| {
-            root.app.plan_on_screen = true;
             plan_act(root, act);
             Ok(())
         };
@@ -125,12 +123,7 @@ impl Act {
             Self::Start(path) => ask(root, PlanAct::StartFight(path)),
             Self::Back(_) => ask(root, PlanAct::BackToRun),
             Self::Join(shown, group) => match root.app.encounters.run_mut() {
-                Some(run) if run.id() == shown => {
-                    run.join_from_plan(group).map_err(|refused| match refused {
-                        JoinRefused::Typed(refusal) => refusal.words().to_string(),
-                        JoinRefused::Words(words) => words,
-                    })
-                }
+                Some(run) if run.id() == shown => run.join_from_plan(group),
                 Some(_) => Ok(()),
                 None => Err("No fight is open.".to_owned()),
             },
@@ -293,14 +286,4 @@ fn strong_line(words: String, strong: Vec<std::ops::Range<usize>>) -> AnyElement
         .text_color(colors().muted)
         .child(gpui::StyledText::new(words).with_highlights(highlights))
         .into_any_element()
-}
-
-pub(in crate::gui::pages::screen) fn result<'f>(
-    root: &SplatRoot,
-    frame: &'f PaneFrame,
-) -> Option<KeptLine<'f, ()>> {
-    let (shown, name) = root.app.encounters.run()?.plan_join_result()?;
-    let words = crate::sentence!("Added “{}” to the fight.", name);
-    let step = UndoStep::act(format!("add {name}"));
-    Some(shown.outcome(frame, |_| Said::new(words).undo(step.pressed_as(())).into()))
 }

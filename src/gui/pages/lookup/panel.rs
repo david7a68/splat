@@ -127,7 +127,7 @@ pub(crate) fn view(
         );
         let show =
             Link::new("lookup-broken-show", "Show").on_click(kit::clicked(cx, move |root| {
-                root.app.lookup.open_world_repair = Some(path.clone());
+                root.app.repair_in_world(&path);
             }));
         column = column.child(
             kit::wrapping_row()
@@ -360,10 +360,13 @@ pub(crate) fn open_action(
             let written = written.filter(|view| view.key.1 == root.app.lookup.here.seen.passage);
             let excerpt = state.jump.find.current_source();
             let excerpt = excerpt.or_else(|| Some(written?.first.as_ref()?.start));
-            root.app.lookup.press_open(excerpt);
-            if let Some(open) = &mut root.app.lookup.open_in_library
-                && let Some(found) = state.jump.find.current_match()
-            {
+            if let Some((place, excerpt)) = root.app.lookup.written_to_open(excerpt) {
+                return root.app.open_written(place, excerpt.as_ref());
+            }
+            let Some(mut open) = root.app.lookup.entry_to_open() else {
+                return;
+            };
+            if let Some(found) = state.jump.find.current_match() {
                 if let Some(campaign) = root.app.campaigns.active_id()
                     && let Some(bytes) = found.source.clone()
                     && let Some(snapshot) = root
@@ -376,6 +379,7 @@ pub(crate) fn open_action(
                 }
                 open.find = Some(found);
             }
+            root.app.open_from_lookup(open);
         }));
     Some(if own_line {
         kit::button::flush_line([action]).into_any_element()
@@ -817,7 +821,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         Link::new("lookup-own-names", crate::lookup::USE_OWN_NAMES)
             .small()
             .on_click(kit::clicked(cx, |root| {
-                root.app.lookup.open_world_names = true;
+                root.app.show_generated();
             }))
             .into_any_element()
     });

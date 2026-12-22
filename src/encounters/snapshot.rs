@@ -62,7 +62,6 @@ impl Creature {
                 &self.detail,
                 self.source.as_deref(),
             ),
-            hp_missing: self.hp_missing,
         })
     }
 }
@@ -99,15 +98,14 @@ impl Runs {
     }
 
     /// Read the folder, or after a write only the file that changed.
-    pub fn read(&mut self, campaign: &Campaign, folder: Result<PathBuf, String>, how: Again<'_>) {
+    pub fn read(&mut self, campaign: &Campaign, folder: Result<PathBuf, String>, how: Again) {
         self.seen = Seen::begin(folder.as_deref().ok().map(|path| (path, ANY)));
         let read = folder.map_err(RunFolderFault::Setting).and_then(|folder| {
             let mut files = self.index.files();
             let all = self.unread.is_some() || self.rows.is_empty();
             match how {
                 Again::First => files.list(&folder, campaign.id).map(Some),
-                Again::Wrote(path) => files.after_write(&folder, campaign.id, path).map(Some),
-                Again::Changes => files.changes(&folder, campaign.id, all),
+                Again::Changes { written } => files.changes(&folder, campaign.id, written || all),
             }
         });
         let Some(read) = read.transpose() else { return };
@@ -135,10 +133,12 @@ impl Runs {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Again<'a> {
+pub(super) enum Again {
     First,
-    Wrote(&'a Path),
-    Changes,
+    /// `written`: Splat wrote in the folder itself.
+    Changes {
+        written: bool,
+    },
 }
 
 fn timeline_names_runs(campaign: &Campaign) -> bool {
@@ -273,7 +273,7 @@ impl Snapshot {
         Ok(snapshot)
     }
 
-    pub fn read_runs(&mut self, campaign: &Campaign, how: Again<'_>) {
+    pub fn read_runs(&mut self, campaign: &Campaign, how: Again) {
         let folder = self.runs_directory(campaign);
         self.runs.read(campaign, folder, how);
     }

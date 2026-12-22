@@ -1,16 +1,61 @@
-//! The requests that one part of the app leaves for another in the state context. The frame logic
-//! (`Splat::route`) takes each one and acts.
-use crate::state_context::Slot;
+//! What one part of the app asks of another.
+use crate::{
+    content_workspace::CopySource,
+    lookup::{NoteFile, card::Destination},
+    persistence::Campaign,
+    state_context::Slot,
+    world::{
+        MadeNote, SceneSession, StartFight,
+        reader::{AddToFight, Join},
+    },
+};
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
-pub const LINK_INDEX: Slot<Arc<crate::lookup::ContentIndex>> = Slot::new("reader_link_index");
-/// The file a reader showed when the DM pressed a note link in it, if it showed one.
-pub const CLICKED_READER_DOCUMENT: Slot<Option<crate::lookup::NoteFile>> =
-    Slot::new("clicked_reader_document");
-/// Use a package's entry in the campaign: the package and the entry.
-pub const USE_PACKAGE_ENTRY: Slot<(Uuid, Uuid)> = Slot::new("use_package_entry");
+/// A part that has no app in hand leaves this in its own `asks`. `Splat::route` takes them all.
+pub enum Ask {
+    Entry(Uuid),
+    Open(Destination),
+    NoteLink(String, Option<NoteFile>),
+    /// The words of a `lookup:` link.
+    Words(String),
+    /// Search for a name that no note has.
+    Find(String),
+    Event(String),
+    Session(Uuid),
+    /// The session whose plan opened the editor.
+    BackToSession(Uuid),
+    SessionsPage,
+    Encounters,
+    NewEncounter,
+    Rule(Uuid),
+    /// A participant of the run, by its place.
+    Arrival(usize),
+    StartFight(StartFight),
+    AddToFight(AddToFight),
+    Join(Join),
+    SceneLog(SceneLog),
+    /// Add a saved encounter or group to the plan that asked for it.
+    PlanLink(Result<String, String>),
+    /// The old name and the new one.
+    GroupRenamed(String, String),
+    NpcMade(Campaign, MadeNote),
+    Copy(CopySource),
+    /// This campaign's settings file changed.
+    Manifest(PathBuf),
+    CampaignWritten,
+    ReadFiles,
+    ReadRuns,
+}
 
+pub struct SceneLog {
+    pub entry: Uuid,
+    pub name: String,
+    pub words: String,
+    pub session: Option<SceneSession>,
+}
+
+/// A file to repair in the Library, and the link in it that is wrong.
 #[derive(Clone)]
 pub struct LibraryRepair {
     pub path: PathBuf,
@@ -23,12 +68,8 @@ impl LibraryRepair {
     }
 }
 
-pub const OPEN_LIBRARY_REPAIR: Slot<LibraryRepair> = Slot::new("open_library_repair");
-pub const REVEAL_ENCOUNTER_NPC: Slot<Uuid> = Slot::new("reveal_encounter_npc");
-pub const EDIT_RUN_ENCOUNTER: Slot<Uuid> = Slot::new("edit_run_encounter");
-pub const OPEN_CAMPAIGN_PACKAGES: Slot<bool> = Slot::new("open_campaign_packages");
-pub const OPEN_ACCOUNT_SETTINGS: Slot<bool> = Slot::new("open_account_settings");
-/// An encounter's identity changed on disk, so the run and the plan read it again.
-pub const ENCOUNTER_IDENTITY_CHANGED: Slot<bool> = Slot::new("encounter_identity_changed");
+pub const LINK_INDEX: Slot<Arc<crate::lookup::ContentIndex>> = Slot::new("reader_link_index");
+/// A link that the DM pressed in drawn Markdown.
+pub const PRESSED_LINK: Slot<Ask> = Slot::new("pressed_link");
 /// The window got the focus back: Lookup checks the files again.
 pub const WINDOW_ACTIVATED: Slot<bool> = Slot::new("window_activated");

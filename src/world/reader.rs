@@ -5,6 +5,7 @@ use super::{
     files::{Target, Watch},
     *,
 };
+use crate::requests::Ask;
 use crate::{
     design::Acts, file_act::WriteUndo, lookup::Changed, note_draft::SaveDeadline,
     roll_table::TableAct,
@@ -323,16 +324,12 @@ pub struct Reader {
     form_focused: bool,
     pub compact: bool,
     facts: Option<((Uuid, u64), Arc<NoteFacts>)>,
-    pub join: Option<Join>,
-    pub start_fight: Option<StartFight>,
-    pub add_to_fight: Option<AddToFight>,
+    pub asks: Vec<Ask>,
     pub run_owner: Option<RunId>,
     pub start_blocked: Option<&'static str>,
     pub beside_editor: bool,
-    pub open_timeline: Option<String>,
     pub sides: Option<Vec<String>>,
     pub in_run: std::collections::BTreeMap<Uuid, (usize, Option<i64>)>,
-    pub select_run: Option<usize>,
     pub played: Option<String>,
     pub played_id: Option<Uuid>,
     pub day: Option<u64>,
@@ -1827,7 +1824,7 @@ impl Reader {
             }
             Go::Missing(words) => Some(Nav::Missing(words)),
             Go::Timeline(id) => {
-                self.open_timeline = Some(id);
+                self.asks.push(Ask::Event(id));
                 None
             }
         }
@@ -1857,7 +1854,7 @@ impl Reader {
                 Some(Nav::Missing(name.trim().to_owned()))
             }
             Destination::Timeline(id) => {
-                self.open_timeline = Some(id.clone());
+                self.asks.push(Ask::Event(id.clone()));
                 None
             }
         }
@@ -1993,12 +1990,12 @@ impl Reader {
         let item = &index.items[at];
         let facts = self.title_facts(item, &index);
         if self.start_blocked.is_none() {
-            self.start_fight = facts.start;
+            self.asks.extend(facts.start.map(Ask::StartFight));
         }
         if let Some(fight) = facts.add {
-            self.add_to_fight = fight.addition(item.entry.id);
-            if self.add_to_fight.is_none() {
-                self.adding = Some(self.new_join(item, &index));
+            match fight.addition(item.entry.id) {
+                Some(add) => self.asks.push(Ask::AddToFight(add)),
+                None => self.adding = Some(self.new_join(item, &index)),
             }
         }
     }
@@ -2057,11 +2054,11 @@ impl Reader {
                 form.save = false;
             }
         }
-        self.join = Some(Join {
+        self.asks.push(Ask::Join(Join {
             run: form.run,
             group: npc_group(&item.entry, stat, &form.side),
             total,
-        });
+        }));
     }
 
     pub fn has_pending_join(&self, campaign: Uuid, run: Uuid) -> bool {

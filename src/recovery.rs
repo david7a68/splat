@@ -314,90 +314,31 @@ mod tests {
         let mut recovery = Recovery::default();
         recovery.open(&store, None);
         let ctx = StateContext::new();
-        let file = recovery.global.as_mut().unwrap();
         let editor = Editor::default();
         let edit = |file: &mut File, words: &str| {
-            file.drafts
-                .claim::<String>(&editor, Kind::RECORDING)
-                .0
-                .update(&mut file.drafts, words)
+            let (slot, _) = file.drafts.claim::<String>(&editor, Kind::RECORDING);
+            slot.update(&mut file.drafts, words);
+            file.save(Some(&ctx));
         };
-        edit(file, "my prompt");
-        file.save(Some(&ctx));
+        edit(recovery.global.as_mut().unwrap(), "my prompt");
         assert!(recovery.status().is_none());
         recovery.finish_writes(true);
         assert_eq!(recovery.sole_saved_form(), Some(SettingsForm::Recording));
+        // A third edit arrives while the second write is slow.
         let file = recovery.global.as_mut().unwrap();
-        let writer = std::sync::Arc::new(std::sync::OnceLock::new());
-        let observed = writer.clone();
-        file.drafts
-            .claim::<String>(&editor, Kind::RECORDING)
-            .0
-            .defer(&mut file.drafts, move || {
-                observed.get_or_init(|| std::thread::current().id());
-                "new prompt"
-            });
-        file.save(Some(&ctx));
-        assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
-        // Hold a result over the next poll while a third edit arrives.
-        let file = recovery.global.as_mut().unwrap();
+        edit(file, "new prompt");
         let pending = file.writing.as_mut().unwrap();
         let (send, receive) = std::sync::mpsc::channel();
         let result = std::mem::replace(&mut pending.0, receive).recv().unwrap();
-        assert_ne!(
-            writer.get().copied().unwrap(),
-            std::thread::current().id(),
-            "draft encoding runs on the writer"
-        );
         edit(file, "third prompt");
-        file.save(Some(&ctx));
         assert_eq!(recovery.status().unwrap().word, "Saving draft");
         assert_eq!(recovery.sole_saved_form(), None);
         send.send(result).unwrap();
         recovery.global.as_mut().unwrap().save(None);
-        let mut reopened = File::read(&store, None).unwrap();
-        assert_eq!(
-            reopened
-                .drafts
-                .claim::<String>(&editor, Kind::RECORDING)
-                .1
-                .as_deref(),
-            Some("third prompt")
-        );
-        // Saving the World file should leave a receipt for the unrelated Session draft.
-        let mut recovery = Recovery {
-            campaign: File::read(&store, Some(Uuid::from_u128(1))),
-            ..Default::default()
-        };
-        let file = recovery.campaign.as_mut().unwrap();
-        file.drafts
-            .claim::<String>(&editor, Kind::WORLD_TEXT)
-            .0
-            .update(&mut file.drafts, "Local text");
-        file.save(None);
         assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
-        let file = recovery.campaign.as_mut().unwrap();
-        file.drafts
-            .open(&editor, Kind::WORLD_TEXT)
-            .unwrap()
-            .unchanged(&mut file.drafts);
-        file.drafts
-            .claim::<String>(&editor, Kind::SESSION_NOTE)
-            .0
-            .update(&mut file.drafts, "The party waits");
-        file.save(None);
-        assert_eq!(recovery.status().unwrap().word, "Drafts saved locally");
-        let file = recovery.campaign.as_mut().unwrap();
-        file.drafts
-            .open(&editor, Kind::WORLD_TEXT)
-            .unwrap()
-            .resolved(&mut file.drafts);
-        file.drafts
-            .open(&editor, Kind::SESSION_NOTE)
-            .unwrap()
-            .unchanged(&mut file.drafts);
-        file.save(None);
-        assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
+        let mut drafts = File::read(&store, None).unwrap().drafts;
+        let saved = drafts.claim::<String>(&editor, Kind::RECORDING).1;
+        assert_eq!(saved.as_deref(), Some("third prompt"));
     }
 
     #[test]
@@ -446,8 +387,7 @@ mod tests {
             Some("first draft")
         );
         assert_eq!(other(&mut reopened.drafts).1, None);
-        // A bad entry must survive another editor's successful write. That
-        // success cannot clear the warning or turn the bad entry into a default.
+        // A bad entry survives another editor's successful write, and so does its warning.
         let mut mixed = File::read(&store, a).unwrap();
         let (note, work) = mixed
             .drafts

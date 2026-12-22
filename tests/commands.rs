@@ -17,14 +17,21 @@ fn run(root: &std::path::Path, command: &str, flags: &[&str]) -> Output {
         .output()
         .unwrap()
 }
+fn failed(root: &std::path::Path) -> String {
+    let check = run(root, "check", &[]);
+    assert_eq!(check.status.code(), Some(1));
+    String::from_utf8(check.stdout).unwrap()
+}
+
 fn note(schema: u64, name: &str) -> String {
+    let id = uuid::Uuid::new_v4();
     format!(
-        "---\nsplat_schema: {schema}\nsplat_id: {}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: npc\n---\n\n# {name}\n",
-        uuid::Uuid::new_v4()
+        "---\nsplat_schema: {schema}\nsplat_id: {id}\nsplat_kind: world\nsplat_name: {name}\nsplat_type: npc\n---\n\n# {name}\n"
     )
 }
+
 #[test]
-fn check_is_headless_and_reports_unreadable_notes_without_writing() {
+fn check_reports_each_unreadable_file_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("Wren.md"), note(2, "Wren")).unwrap();
     let check = run(dir.path(), "check", &[]);
@@ -34,70 +41,48 @@ fn check_is_headless_and_reports_unreadable_notes_without_writing() {
         output.contains("1 files loaded; 0 flags or unreadable files."),
         "{output}"
     );
-
-    let path = dir.path().join("Rook.md");
-    let before = note(1, "Rook");
-    fs::write(&path, &before).unwrap();
-    fs::write(dir.path().join("Broken.md"), "---\nsplat_schema: [\n---\n").unwrap();
-    let check = run(dir.path(), "check", &[]);
-    assert_eq!(check.status.code(), Some(1));
-    let output = String::from_utf8(check.stdout).unwrap();
-    assert!(
-        output.contains("Rook.md:1: Unsupported content schema; expected 2"),
-        "{output}"
-    );
-    assert!(output.contains("Broken.md:"), "{output}");
-    assert!(
-        output.contains("1 files loaded; 2 flags or unreadable files."),
-        "{output}"
-    );
-    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    let files = [
+        ("Rook.md", note(1, "Rook")),
+        ("Broken.md", "---\nsplat_schema: [\n---\n".into()),
+        (
+            "Timeline.md",
+            "---\ntimeline_version: 1\ntimeline: []\n---\n\nKeep this prose.\n".into(),
+        ),
+    ];
+    for (name, text) in &files {
+        fs::write(dir.path().join(name), text).unwrap();
+    }
+    let output = failed(dir.path());
+    for line in [
+        "Rook.md:1: Unsupported content schema; expected 2",
+        "Broken.md:",
+        "Timeline.md:2: Unsupported timeline version (expected 3).",
+    ] {
+        assert!(output.contains(line), "{output}");
+    }
+    for (name, text) in files {
+        assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), text);
+    }
 }
 
 #[test]
 fn only_check_is_a_command() {
     let dir = tempfile::tempdir().unwrap();
-    for (command, flags) in [
-        ("convert", &[][..]),
-        ("convert", &["--dry-run"][..]),
-        ("check", &["--verify"][..]),
-    ] {
+    for (command, flags) in [("convert", &[][..]), ("check", &["--verify"])] {
         let result = run(dir.path(), command, flags);
         assert_eq!(result.status.code(), Some(2), "{command} {flags:?}");
-        assert!(
-            String::from_utf8(result.stdout)
-                .unwrap()
-                .contains("Usage: splat check <folder>")
-        );
+        let words = String::from_utf8(result.stdout).unwrap();
+        assert!(words.contains("Usage: splat check <folder>"));
     }
 }
 
-#[test]
-fn version_one_timeline_is_unreadable_and_kept() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("Timeline.md");
-    let text = "---\ntimeline_version: 1\ntimeline:\n- id: t-road\n  kind: travel\n  title: Bridge\n---\n\n# Timeline\n\nKeep this prose.\n";
-    fs::write(&path, text).unwrap();
-    let check = run(dir.path(), "check", &[]);
-    assert_eq!(check.status.code(), Some(1));
-    let output = String::from_utf8(check.stdout).unwrap();
-    assert!(
-        output.contains("Timeline.md:2: Unsupported timeline version (expected 3)."),
-        "{output}"
-    );
-    assert_eq!(fs::read_to_string(&path).unwrap(), text);
-}
-
+/// A saved flag names its line once, with the entry it came from.
 #[test]
 fn malformed_run_is_reported() {
     let dir = tempfile::tempdir().unwrap();
-    fs::create_dir(dir.path().join("Encounter Runs")).unwrap();
-    fs::write(
-        dir.path().join("Encounter Runs/Broken.json"),
-        "{\n \"state\": [",
-    )
-    .unwrap();
-    // A saved flag names its line once, alongside the entry it came from.
+    let runs = dir.path().join("Encounter Runs");
+    fs::create_dir(&runs).unwrap();
+    fs::write(runs.join("Broken.json"), "{\n \"state\": [").unwrap();
     let words = "Line 19: Hit Points “about twenty” was not read. Start with a number, such as 22 (4d8 + 4).";
     let entry = serde_json::json!({
         "path": "Wolf.md", "id": "00000000-0000-0000-0000-000000000002", "key": null,
@@ -106,20 +91,17 @@ fn malformed_run_is_reported() {
         "inventory": [], "inventory_containers": [],
         "flags": [{"line": 19, "message": words}],
     });
-    fs::write(
-        dir.path().join("Encounter Runs/Flagged.json"),
-        serde_json::json!({"state": {"definitions": [entry]}, "version": 1}).to_string(),
-    )
-    .unwrap();
-    let check = run(dir.path(), "check", &[]);
-    assert_eq!(check.status.code(), Some(1));
-    let output = String::from_utf8(check.stdout).unwrap();
+    let run = serde_json::json!({"state": {"definitions": [entry]}, "version": 1});
+    fs::write(runs.join("Flagged.json"), run.to_string()).unwrap();
+    let output = failed(dir.path());
     assert!(output.contains("Broken.json:2:"), "{output}");
-    let flags: Vec<_> = output
+    let mut flags = output
         .lines()
-        .filter(|line| line.contains("(entry Wolf.md"))
-        .collect();
-    assert_eq!(flags.len(), 1, "{output}");
-    assert!(flags[0].contains(words), "{output}");
-    assert_eq!(flags[0].matches("19").count(), 1, "{output}");
+        .filter(|line| line.contains("(entry Wolf.md"));
+    let flag = flags.next().expect("the flag");
+    assert!(
+        flag.contains(words) && flag.matches("19").count() == 1,
+        "{output}"
+    );
+    assert!(flags.next().is_none(), "{output}");
 }

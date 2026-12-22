@@ -128,16 +128,14 @@ pub(crate) fn review_changes(root: &mut SplatRoot) {
 fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
     Link::new(id, "Connect D&D Beyond")
         .hint("Open Settings to connect. Press Alt+Left to return to Party.")
-        .on_click(kit::clicked(cx, |root| {
-            root.app.party_page.wants_settings = true
-        }))
+        .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
 }
 
 fn link_campaign(cx: &Context<SplatRoot>) -> Link {
     Link::new("party-link", "Open Link and folder")
         .hint("Open Campaign to link this party. Press Alt+Left to return.")
         .on_click(kit::clicked(cx, |root| {
-            root.app.party_page.wants_link_page = true
+            root.app.open_campaign(crate::CampaignTab::Link)
         }))
 }
 

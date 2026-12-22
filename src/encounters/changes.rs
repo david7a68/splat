@@ -420,11 +420,10 @@ impl Encounters {
             return Vec::new();
         };
         let tables = crate::loot_editor::sources(ctx);
-        let numbers = group.lines();
         let lines = group.rows.iter().enumerate().map(|(at, row)| {
             let mut line = snapshot.row_line(row, &group.more.side, None, tables.as_deref());
-            let number = numbers.get(at).copied();
-            let words = |cause: &str| member_fault(&line.name, Some(&line.base), number, cause);
+            let number = || group.lines().get(at).copied();
+            let words = |cause: &str| member_fault(&line.name, Some(&line.base), number(), cause);
             let gone = line.gone.as_ref().map(|gone| words(&gone.words));
             let fault = line.fault.as_deref().map(words);
             if let (Some(gone), Some(words)) = (&mut line.gone, gone) {

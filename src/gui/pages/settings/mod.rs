@@ -151,7 +151,10 @@ pub(crate) fn footer(
             let build = kit::Button::secondary("campaign-build", "Build an encounter").on_click(
                 kit::clicked(cx, move |r| {
                     if r.app.campaigns.follow_added(id) {
-                        r.app.campaigns.wants_encounters = true;
+                        r.app
+                            .encounters
+                            .asks
+                            .push(crate::requests::Ask::NewEncounter);
                     }
                 }),
             );

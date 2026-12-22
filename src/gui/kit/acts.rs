@@ -154,7 +154,7 @@ impl RenderOnce for SaveBar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let part = |name: &str| SharedString::from(format!("{}-{name}", self.id));
         let ready = self.blocked.is_none();
-        let mut save = Button::primary_when(ready, part("save"), self.label)
+        let mut save = Button::primary_when(ready && self.key, part("save"), self.label)
             .key_when("Ctrl+S", self.key)
             .blocked(self.blocked.clone());
         if let Some(on_save) = self.on_save {

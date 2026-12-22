@@ -6,6 +6,7 @@ use crate::content_workspace::{
 };
 use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
 use splat_campaign::file_batch::{FileAct, Print};
+use splat_content_ui::requests::Ask;
 use std::rc::Rc;
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
@@ -990,7 +991,10 @@ impl Library {
     /// The entry with its saved text, to copy elsewhere.
     pub fn copy_open(&mut self) {
         let Some(note) = self.open_note() else { return };
-        self.copy = note.entry.clone().map(|entry| CopySource {
+        let Some(entry) = note.entry.clone() else {
+            return;
+        };
+        let source = CopySource {
             entry,
             text: note.text.to_string(),
             root: note.owner.root().map(Path::to_owned),
@@ -998,7 +1002,8 @@ impl Library {
                 Owner::Campaign(campaign) => Some(campaign.clone()),
                 _ => None,
             },
-        });
+        };
+        self.asks.push(Ask::Copy(source));
     }
 
     pub fn make_npc_note(&mut self) {
@@ -1008,7 +1013,7 @@ impl Library {
             match crate::world::make_npc_note(&campaign, entry) {
                 Ok(made) => {
                     self.wrote(campaign.path.clone());
-                    self.open_world_npc = Some((campaign, made));
+                    self.asks.push(Ask::NpcMade(campaign, made));
                 }
                 Err(why) => self.acts.refuse(why),
             }
