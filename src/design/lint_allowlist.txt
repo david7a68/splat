@@ -13,7 +13,6 @@ src/content_ui/src/file_act.rs ban-allow 3
 src/content_ui/src/roster.rs ban-allow 1
 src/content_ui/src/session_notes.rs ban-allow 1
 src/content_workspace.rs ban-allow 2
-src/encounter_run/view.rs ban-allow 1
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
 src/hermetic.rs ban-allow 1
@@ -56,12 +55,13 @@ src/gui/pages/party/list.rs save-words 1
 src/timeline/page.rs save-words 2
 
 # A sentence that names the participant.
-src/encounter_run/notice.rs fact-by-hand 1
+src/encounter_run/view.rs fact-by-hand 1
 
 # The accessible names of a row's controls and a key; the DM reads the name with its tag.
-src/gui/pages/run/panel.rs plain-name 7
-src/gui/pages/run/roster.rs plain-name 9
-src/gui/pages/run/setup.rs plain-name 4
+src/gui/pages/run/correct.rs plain-name 6
+src/gui/pages/run/panel.rs plain-name 1
+src/gui/pages/run/roster.rs plain-name 8
+src/gui/pages/run/setup.rs plain-name 5
 
 # An act in place (HP, a condition) and a word with a hover card: neither is a link.
 src/gui/kit/status.rs hand-link 1
@@ -91,7 +91,8 @@ src/gui/pages/library/copy.rs dropdown-from-data 1
 src/gui/pages/library/forms.rs dropdown-from-data 2
 src/gui/pages/library/list.rs dropdown-from-data 2
 src/gui/pages/party/inventory.rs dropdown-from-data 1
-src/gui/pages/run/panel.rs dropdown-from-data 1
+src/gui/pages/run/arrivals.rs dropdown-from-data 1
+src/gui/pages/run/ended.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
 src/gui/pages/sessions/recordings.rs dropdown-from-data 2
 src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
@@ -100,9 +101,8 @@ src/gui/pages/timeline/detail.rs dropdown-from-data 1
 src/gui/pages/world/reader/values.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
 
-# Rows whose arrows are not the page's: the Arrivals form, a dialog's draft, a tile's grid, and
+# Rows whose arrows are not the page's: a dialog's draft, a tile's grid, and
 # World's checks, where each link and button of a row is its own control.
-src/gui/pages/run/panel.rs list-row-by-hand 1
 src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 1
 src/gui/pages/screen/tiles/entries.rs list-row-by-hand 1
