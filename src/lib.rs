@@ -740,11 +740,9 @@ impl Splat {
         let Some(ticket) = self.timeline.record_added(&event, to.as_deref(), &runs) else {
             return;
         };
-        let file = self.timeline.path().map(|path| path.to_string_lossy());
-        let object = format!("{}\n{event}", file.unwrap_or_default());
         let words = format!("Added “{}” to the Timeline.", made.title);
         let undo = format!("Undo add {}", made.title);
-        let (shown, added) = (event.clone(), event.clone());
+        let (object, shown, added) = (event.clone(), event.clone(), event.clone());
         let undo_add = move |app: &mut Self| app.remove_tracker_event(&event, ticket);
         self.tracker_events.done(object, words, undo, undo_add);
         self.trackers.event_added(made.clone(), added);
@@ -1433,6 +1431,8 @@ impl Splat {
         };
         let index = self.lookup.index();
         let trackers = &mut self.trackers;
+        self.tracker_events
+            .campaign(open.as_ref().map(|open| open.id));
         trackers::poll(trackers, index, open.as_ref(), played, &self.timeline);
         self.old_session = self.sessions.current_dated().is_some();
         self.follow_fight(closing);

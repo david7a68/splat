@@ -29,13 +29,8 @@ enum View {
 #[derive(Default)]
 pub(super) struct State {
     view: View,
-    acts: Acts<SplatRoot>,
+    pub(super) acts: Acts<SplatRoot>,
     refused: bool,
-}
-
-/// Starts the object of each act, so a campaign shows its own.
-fn owner(campaign: Option<Uuid>) -> String {
-    format!("{campaign:?} ")
 }
 
 impl SplatRoot {
@@ -59,9 +54,7 @@ impl SplatRoot {
     }
 
     pub(super) fn has_discarded_drafts(&self) -> bool {
-        let owner = owner(self.app.campaigns.active_id());
-        let mut acts = self.draft_review.acts.newest_first();
-        acts.any(|act| act.object.starts_with(&owner))
+        !self.draft_review.acts.is_empty()
     }
 
     pub(super) fn show_discarded_drafts(&mut self) {
@@ -80,7 +73,7 @@ impl SplatRoot {
             return;
         };
         self.draft_review.acts.done(
-            owner(seen.campaign) + &seen.id,
+            &seen.id,
             format!("Discarded the draft of “{}”.", seen.label),
             format!("Undo discard of {}", seen.label),
             move |root| {
@@ -116,14 +109,11 @@ impl SplatRoot {
             .on_escape(kit::on_act(cx, close))
             .children(state.refused.then(|| kit::help(refusal)));
         let View::Reading(review, copied) = &state.view else {
-            let owner = owner(self.app.campaigns.active_id());
-            let acts = state.acts.newest_first();
-            let acts = acts.filter(|act| act.object.starts_with(&owner));
             let scope = kit::UndoScope::new("discarded-drafts");
             let lines = kit::acts(
                 "discarded-draft",
                 &scope,
-                acts,
+                state.acts.newest_first(),
                 cx,
                 |root| root,
                 |root| &mut root.draft_review.acts,

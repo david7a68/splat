@@ -201,6 +201,8 @@ fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     }
     let width = root.page_width(window, cx);
     follow(root);
+    let open = root.app.timeline_page.selected.as_deref();
+    root.app.timeline.acts.open(open.unwrap_or_default());
     let context = root.app.timeline_page.header_context(&root.app.timeline);
     let context = (!context.is_empty()).then(|| context.into());
     let mut page = kit::tabs::scope_with(div(), "Timeline", "timeline-filter")
@@ -365,15 +367,12 @@ pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<An
         .collect()
 }
 
-pub(super) fn acts(
-    root: &SplatRoot,
+pub(super) fn acts<'a>(
     id: &'static str,
     scope: &kit::UndoScope,
-    shown: impl Fn(&crate::design::acts::Act<timeline::Book>) -> bool,
+    acts: impl IntoIterator<Item = &'a crate::design::acts::Act<timeline::Book>>,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    let acts = root.app.timeline.acts.newest_first();
-    let acts = acts.filter(|act| shown(act));
     kit::acts(
         id,
         scope,
@@ -394,8 +393,8 @@ fn list_footer(
         false => list_scope(),
     };
     let mut messages = file_messages(root, cx);
-    let others = |act: &crate::design::acts::Act<_>| open != Some(act.object.as_str());
-    messages.extend(acts(root, "timeline-acts", &scope, others, cx));
+    let others = (root.app.timeline.acts).shown(|owner| open != Some(owner));
+    messages.extend(acts("timeline-acts", &scope, others, cx));
     messages
 }
 
@@ -406,8 +405,8 @@ fn detail_footer(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let scope = detail_scope();
-    let of_event = |act: &crate::design::acts::Act<_>| act.object == id;
-    let mut footer = acts(root, "timeline-event-acts", &scope, of_event, cx);
+    let of_event = root.app.timeline.acts.shown(|owner| owner == id);
+    let mut footer = acts("timeline-event-acts", &scope, of_event, cx);
     let app = &mut root.app;
     let offer = app.sessions.event_link_offer(&app.timeline, id);
     footer.extend(offer.map(|offer| {
@@ -421,17 +420,15 @@ fn detail_footer(
         let message = kit::Message::new(kit::Tone::Info, offer.words);
         message.action(update).into_any_element()
     }));
-    let key = crate::sessions::page::event_key(id);
-    let road = format!(":{id}");
-    let sessions = &root.app.sessions;
-    let of_links = |act: &&crate::design::acts::Act<_>| {
-        let planned = act.object.starts_with("road:") && act.object.ends_with(&road);
-        planned || act.object == key || crate::design::acts::Acts::is_refusal(act)
-    };
+    let keys = [
+        crate::sessions::page::event_key(id),
+        crate::sessions::page::road_key(id),
+    ];
+    let acts = &root.app.sessions.acts;
     footer.extend(kit::acts(
         "timeline-link-acts",
         &scope,
-        sessions.acts.newest_first().filter(of_links),
+        acts.shown(|owner| keys.iter().any(|key| key == owner)),
         cx,
         |root| &mut root.app.sessions,
         |sessions| &mut sessions.acts,

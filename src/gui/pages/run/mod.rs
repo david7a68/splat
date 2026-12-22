@@ -447,7 +447,8 @@ pub(crate) fn added(
     kit::acts::guarded(
         id,
         scope,
-        run.and_then(|run| run.added.of(from)),
+        run.into_iter()
+            .flat_map(|run| run.added.shown(|owner| owner == from)),
         cx,
         |root| {
             let run = root.app.encounters.run_mut();

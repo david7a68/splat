@@ -80,30 +80,21 @@ impl super::State {
             return;
         }
         let reason = "Restore the World note to edit this thread.";
-        root.review_draft(
-            object(key),
-            name.clone(),
-            reason,
-            words.clone(),
-            move |root| {
+        let (id, label, shown) = (object(key), name.clone(), words.clone());
+        root.review_draft(id, label, reason, shown, move |root| {
+            let threads = &mut root.pages.world.threads;
+            if threads.drafts.get(&key) != Some(&words) {
+                return None;
+            }
+            threads.close(key, &name, false);
+            let id = threads.acts.of(object(key))?.id;
+            Some(Box::new(move |root| {
                 let threads = &mut root.pages.world.threads;
-                if threads.drafts.get(&key) != Some(&words) {
-                    return None;
-                }
-                threads.close(key, &name, false);
-                let id = threads.acts.of(object(key))?.id;
-                Some(Box::new(move |root| {
-                    let threads = &mut root.pages.world.threads;
-                    let left = |threads: &Fields| {
-                        let act = threads.acts.of(object(key));
-                        act.is_some_and(|act| act.id == id)
-                    };
-                    let was_left = left(threads);
-                    undo(threads, |threads| &mut threads.acts, id);
-                    was_left && !left(threads)
-                }))
-            },
-        );
+                let left = threads.acts.of(object(key));
+                left.is_some_and(|act| act.id == id)
+                    && undo(threads, |threads| &mut threads.acts, id).is_none()
+            }))
+        });
     }
 
     /// The saved form names the session of each draft too, and an older file can hold two for a note.

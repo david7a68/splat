@@ -336,7 +336,7 @@ pub(crate) fn campaign_form(
         let clear = kit::acts(
             "local-add",
             &scope,
-            c.forms.of("local"),
+            c.forms.shown(|owner| owner == "local"),
             cx,
             |r| &mut r.app.campaigns,
             |c| &mut c.forms,
