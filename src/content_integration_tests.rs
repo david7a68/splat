@@ -25,10 +25,15 @@ fn each_window_has_one_world_store() {
     let mut app = window.app();
     app.restore();
     let campaign = app.campaigns.active_campaign().unwrap();
-    let harbour = world::create_entry(&campaign, "Harbour", &world::WorldType::NPC).unwrap();
+    let harbour = world::create_made(&campaign, "Harbour", &world::WorldType::NPC, "")
+        .unwrap()
+        .id;
     let names = ["Pier", "Beacon", "Ferry", "Tide"];
-    let ids =
-        names.map(|name| world::create_entry(&campaign, name, &world::WorldType::NONE).unwrap());
+    let ids = names.map(|name| {
+        world::create_made(&campaign, name, &world::WorldType::NONE, "")
+            .unwrap()
+            .id
+    });
     let index = lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
     let item = |id| &index.items[index.position(id).unwrap()];
     let path = |id| campaign.path.join(&item(id).entry.path);
@@ -46,7 +51,7 @@ fn each_window_has_one_world_store() {
         ];
         hosts.map(|texts| {
             let edited = texts.unsaved_at(harbour, Place::Lookup);
-            edited.then(|| texts.words_of(campaign.id, harbour).unwrap())
+            edited.then(|| texts.words(campaign.id, harbour).unwrap())
         })
     };
     let words = || std::array::from_fn(|_| Some("From Lookup".to_owned()));
@@ -104,7 +109,7 @@ fn each_window_has_one_world_store() {
         [true, true, false, false]
     );
     for id in [broken, changed] {
-        let kept = texts.words_of(campaign.id, id);
+        let kept = texts.words(campaign.id, id);
         assert_eq!(kept.as_deref(), Some("High water"));
     }
     let disk = texts.disk(campaign.id, changed);

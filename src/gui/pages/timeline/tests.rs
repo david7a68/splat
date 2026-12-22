@@ -253,7 +253,7 @@ fn session_notes_link_to_events() {
     assert_eq!(fs::read_to_string(&note).unwrap(), before);
 
     shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
-    shell.expect_contains("still link");
+    shell.expect_contains("Notes linked to it.");
     shell.capture("session-notes__22-timeline-removed__1200x800");
     shell.click_starting("Open “");
     assert_eq!(shell.page(), crate::Page::Sessions);
@@ -629,8 +629,9 @@ fn a_journeys_checks() {
     shell.press("enter");
     dismiss(&mut shell);
     shell.click("Plan “Bridge Ambush”");
+    shell.expect_words("Added “Bridge Ambush” to the plan.");
     dismiss(&mut shell);
-    shell.scroll_into_view("Clear the check for Day 2");
+    shell.scroll_into_view("Enter a roll for Day 3");
     shell.expect_words("In the plan");
     let note = session_file(&mut shell);
     let planned = || {
@@ -789,10 +790,11 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
     let prose = "The toll keeper has a silver bell.";
     let text = format!("{}\n{prose}\n", fs::read_to_string(&path).unwrap());
     fs::write(&path, &text).unwrap();
-    crate::world::create_entry(
+    crate::world::create_made(
         &shell.campaign(),
         "North ford bridge",
         &crate::world::WorldType::LOCATION,
+        "",
     )
     .unwrap();
     shell.update_app(|app| {

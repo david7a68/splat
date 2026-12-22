@@ -180,12 +180,12 @@ pub(crate) fn render(
     }
     .min(width - px(DETAIL_ROOM))
     .clamp(px(LIST_RANGE.start), px(LIST_RANGE.end));
-    let size = kit::ListSize::new(
+    let size = kit::EdgeColumn::list(
         kit::edge::WORLD,
         list_width,
         px(LIST_RANGE.start)..px(LIST_RANGE.end),
     );
-    let visible_width = size.width(cx);
+    let visible_width = size.width(width, cx);
     let inset_and_bar =
         kit::ListDetail::DETAIL_GUTTER + kit::ListDetail::LIST_GUTTER + theme::SCROLL_BAR_WIDTH;
     let spare = width - visible_width - theme::READER_MEASURE - inset_and_bar;
@@ -256,7 +256,7 @@ pub(crate) fn render(
         && let Pane::Note(at) = root.app.world_page.pane(&index)
     {
         let connections = reader::connections(root, &index.items[at], &index, cx);
-        let size = kit::ListSize::new(kit::edge::CONNECTIONS, width * 0.27, connections_range);
+        let size = kit::EdgeColumn::list(kit::edge::CONNECTIONS, width * 0.27, connections_range);
         kit::ListDetail::with_aside(
             "world-reading",
             pane,
@@ -303,7 +303,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     };
     let page = &mut root.app.world_page;
     match page.pane(&index) {
-        Pane::Repair => page.save_repair(&campaign),
+        Pane::Repair => page.save_repair(&campaign, false),
         Pane::Creation if page.new_form().is_some() => page.create(&campaign, &index),
         Pane::Creation => page.card_act(CardAct::Save, &campaign, &index),
         _ => {}

@@ -34,15 +34,7 @@ pub(super) fn render(
         .lookup
         .open_reason()
         .map(|reason| kit::secondary_text(reason).pb(S));
-    let body = render_reader(
-        root,
-        Host::Lookup,
-        (item, position),
-        &index,
-        &campaign,
-        window,
-        cx,
-    );
+    let body = render_reader(root, Host::Lookup, position, &index, &campaign, window, cx);
     let pane = pane(root, id).children(lock).child(body).messages(footer);
     session_header(pane, root, Host::Lookup, item, cx).into_any_element()
 }

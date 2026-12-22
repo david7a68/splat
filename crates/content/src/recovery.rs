@@ -44,6 +44,7 @@ pub mod key {
         TRACKER_CHOICES = "tracker-choices";
         WORLD_ANSWER = "world-answer";
         WORLD_ANSWERS_KEPT = "world-answers-kept";
+        WORLD_FORM = "world-form";
         WORLD_NPC = "world-npc";
         WORLD_READER = "world-reader";
         WORLD_REPAIRS = "world-repairs";

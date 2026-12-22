@@ -2,7 +2,6 @@
 use crate::gui::theme::TypeFace;
 
 mod close;
-mod draft_links;
 mod draft_review;
 mod file;
 pub(crate) mod gallery;
@@ -30,33 +29,25 @@ mod touchpad;
 use crate::gui::kit::{flex_row, v_flex};
 use crate::lookup::Place;
 use crate::state_context::StateContext;
-use crate::ui_state::{MAIN_WINDOW, Store, WindowPlace, WindowState};
+use crate::ui_state::{Store, WindowPlace, WindowState};
 use crate::{CampaignTab, CloseState, Page, PageTab, SettingsTab, Splat};
-pub(crate) use close::CloseReview;
-use draft_review::{DiscardedDraft, DraftId};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Pixels, Render, Styled, Task, TitlebarOptions, Window,
     WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
 };
 use splat_content_ui::requests;
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use theme::{M, S, colors};
 
-actions!(
-    splat,
-    [
-        ToggleLookup,
-        ToggleNotes,
-        ToggleRolls,
-        ToggleTrackers,
-        ToggleSessionList,
-        ToggleSessionPanel,
-        Dismiss,
-        Save,
-    ]
-);
+actions!(splat, [ToggleLookup, Dismiss, Save]);
+
+/// Show or hide the session list, else the session's side panel.
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = splat, no_json)]
+pub struct ToggleSessionPane {
+    pub list: bool,
+}
 
 pub const WINDOW_SIZE: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN_SIZE: (f32, f32) = (960.0, 640.0);
@@ -109,7 +100,7 @@ fn run_window<V: Render + 'static>(
 
 /// The window as the DM left it, while its title bar is still on a screen.
 fn window_bounds(cx: &App) -> WindowBounds {
-    let kept = Store::user().load().windows.remove(MAIN_WINDOW);
+    let kept = Store::user().load().window;
     let kept = kept.map(|place| {
         let width = place.width.max(WINDOW_MIN_SIZE.0);
         let height = place.height.max(WINDOW_MIN_SIZE.1);
@@ -118,8 +109,8 @@ fn window_bounds(cx: &App) -> WindowBounds {
         (bounds, place.state)
     });
     let screens = cx.displays();
-    let mut screens = screens.iter().map(|display| display.bounds());
-    match kept.filter(|(bounds, _)| can_restore(*bounds, &mut screens)) {
+    let screens = screens.iter().map(|display| display.bounds());
+    match kept.filter(|(bounds, _)| can_restore(*bounds, screens.clone())) {
         Some((bounds, WindowState::Normal)) => WindowBounds::Windowed(bounds),
         Some((bounds, WindowState::Maximized)) => WindowBounds::Maximized(bounds),
         Some((bounds, WindowState::FullScreen)) => WindowBounds::Fullscreen(bounds),
@@ -127,10 +118,17 @@ fn window_bounds(cx: &App) -> WindowBounds {
     }
 }
 
-fn can_restore(window: Bounds<Pixels>, mut screens: impl Iterator<Item = Bounds<Pixels>>) -> bool {
-    let title = gpui::point(window.center().x, window.top());
-    let below = title + gpui::point(px(0.0), px(WINDOW_MIN_SIZE.1 / 2.0));
-    screens.any(|screen| screen.contains(&title) && screen.contains(&below))
+/// The title bar and room to work must be on the screens. A window can straddle two of them.
+fn can_restore(window: Bounds<Pixels>, screens: impl Iterator<Item = Bounds<Pixels>>) -> bool {
+    let parts = screens.map(|screen| window.intersect(&screen));
+    let room = |part: &Bounds<Pixels>| {
+        part.top() == window.top() && part.size.height >= px(WINDOW_MIN_SIZE.1)
+    };
+    let mut parts: Vec<_> = parts.filter(room).collect();
+    // Two screens can show the same picture.
+    parts.dedup();
+    let width = parts.iter().map(|part| part.size.width.max(px(0.)));
+    width.fold(px(0.), |sum, part| sum + part) >= px(WINDOW_MIN_SIZE.0)
 }
 
 fn default_bounds(cx: &App) -> WindowBounds {
@@ -152,17 +150,15 @@ pub struct SplatRoot {
     pub ctx: StateContext,
     pub pages: pages::States,
     pub focus: FocusHandle,
-    /// The files that a partial Save and close saved, until the prompt ends.
-    close_saved: Vec<String>,
     draft_review: draft_review::State,
-    copied_draft: Option<kit::Copied<String>>,
-    /// When a write of the window state failed, and whether it failed again since.
-    state_retry: Option<(Instant, bool)>,
+    /// The path or the details that a Copy button of the shell put on the clipboard.
+    copied: Option<kit::Copied<String>>,
+    /// When a write of the window state failed.
+    state_retry: Option<Instant>,
     pub(crate) places: crate::places::Places,
     keyboard: places::Keyboard,
-    windows: BTreeMap<String, WindowPlace>,
+    window: Option<WindowPlace>,
     title: String,
-    copied_system: Option<kit::Copied<&'static str>>,
     keys_for_note: bool,
     file_warning: Option<file::Warning>,
     #[cfg(test)]
@@ -186,15 +182,13 @@ impl SplatRoot {
             ctx,
             pages: Default::default(),
             focus: cx.focus_handle(),
-            close_saved: Vec::new(),
             draft_review: Default::default(),
-            copied_draft: None,
+            copied: None,
             state_retry: None,
             places: Default::default(),
             keyboard: Default::default(),
-            windows: saved.windows,
+            window: saved.window,
             title: String::new(),
-            copied_system: None,
             keys_for_note: false,
             file_warning: None,
             #[cfg(test)]
@@ -265,6 +259,7 @@ impl SplatRoot {
                 root.ctx.request_repaint();
                 cx.notify();
             } else {
+                kit::undo_key::release(window, cx);
                 kit::markdown::select::cancel(window, cx);
             }
         });
@@ -294,20 +289,18 @@ impl SplatRoot {
     pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.app.campaign_content.applying() {
             if !matches!(self.app.close_state, CloseState::AfterApply(_)) {
-                self.app.close_state = CloseState::AfterApply(None);
+                self.app.close_state = CloseState::AfterApply(Vec::new());
             }
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
             self.app.flush_for_close();
             self.checkpoint_for_close();
-            if self.app.unsaved_items().is_empty() {
+            if self.unsaved_items().is_empty() {
                 return true;
             }
             if !matches!(self.app.close_state, CloseState::Prompt(_)) {
-                self.close_saved.clear();
-                let opening = crate::design::memo::Revised::new(()).revision();
-                self.app.close_state = CloseState::Prompt(opening);
+                self.app.close_state = CloseState::Prompt(Vec::new());
             }
         }
         kit::menu::close_open_popup(window, cx);
@@ -335,7 +328,7 @@ impl SplatRoot {
             self.app.encounters.return_to(None, &active);
         }
         self.app.page = page;
-        self.copied_system = None;
+        self.copied = None;
         cx.notify();
     }
 
@@ -390,18 +383,19 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !matches!(self.app.close_state, CloseState::AfterApply(_)) {
+        let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
-        }
+        };
         if self.app.campaign_content.applying() {
             self.ctx.request_repaint();
             return false;
         }
+        let accepted = accepted.clone();
+        self.app.close_state = CloseState::Open;
         if applied {
-            return CloseReview::finish_wait(self) || self.should_close(window, cx);
+            return self.close_and_lose(&accepted) || self.should_close(window, cx);
         }
         // Stay at the result of a write that failed.
-        self.app.close_state = CloseState::Open;
         self.app.open_campaign(CampaignTab::Packages);
         cx.notify();
         false
@@ -425,14 +419,13 @@ impl SplatRoot {
             WindowBounds::Maximized(bounds) => (bounds, WindowState::Maximized),
             WindowBounds::Fullscreen(bounds) => (bounds, WindowState::FullScreen),
         };
-        let place = self.windows.entry(MAIN_WINDOW.to_owned()).or_default();
-        *place = WindowPlace {
+        self.window = Some(WindowPlace {
             x: bounds.origin.x.into(),
             y: bounds.origin.y.into(),
             width: bounds.size.width.into(),
             height: bounds.size.height.into(),
             state,
-        };
+        });
     }
 
     /// Save what this computer remembers, when it changed and no drag still changes it.
@@ -441,18 +434,18 @@ impl SplatRoot {
         if cx.has_active_drag() {
             return;
         }
-        if let Some((at, _)) = self.state_retry
+        if let Some(at) = self.state_retry
             && let Some(left) = RETRY.checked_sub(at.elapsed())
         {
             self.ctx.request_repaint_after(left);
             return;
         }
         let widths = kit::edge::column_widths(cx);
-        let now = self.app.ui_state_now(widths, self.windows.clone());
+        let now = self.app.ui_state_now(widths, self.window);
         if self.app.ui_store.save(&now) {
             self.state_retry = None;
         } else {
-            self.state_retry = Some((Instant::now(), self.state_retry.is_some()));
+            self.state_retry = Some(Instant::now());
             self.ctx.request_repaint_after(RETRY);
         }
     }
@@ -601,10 +594,10 @@ impl SplatRoot {
             return;
         }
         let sessions = &mut self.app.sessions;
-        if list && sessions.panel_available() {
-            sessions.toggle_list();
-        } else if !list && sessions.panel_available() {
-            sessions.gv_toggle_panel();
+        match (sessions.panel_available(), list) {
+            (true, true) => sessions.toggle_list(),
+            (true, false) => sessions.gv_toggle_panel(),
+            _ => {}
         }
         cx.notify();
     }
@@ -672,7 +665,7 @@ impl SplatRoot {
         if trackers && app.trackers.asking(&here).is_some() {
             app.trackers.end_asking(&here, false);
         } else if !trackers && app.lookup.drawn() && !app.lookup.reader.link_choices().is_empty() {
-            app.lookup.reader.drop_choice();
+            app.lookup.reader.many = None;
         } else if place == Place::Tile && app.lookup.cancel_accept() {
         } else if place == Place::Panel
             && !edits
@@ -738,8 +731,8 @@ impl SplatRoot {
 
     fn add_campaign_in_settings(&mut self, cx: &mut Context<Self>) {
         self.app.campaigns.focus_add();
-        self.app.settings_tab = SettingsTab::Account;
-        self.show_page(Page::Settings, cx);
+        self.app.open_tab(PageTab::Settings(SettingsTab::Account));
+        cx.notify();
     }
 
     fn no_campaign(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -752,7 +745,7 @@ impl SplatRoot {
             let connect = alone.then(|| {
                 kit::Button::quiet("no-campaign-connect", "Connect to D&D Beyond")
                     .opens_form()
-                    .on_click(cx.listener(|root, _, window, cx| root.open_account(window, cx)))
+                    .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
             });
             let form = v_flex()
                 .w_full()
@@ -782,12 +775,6 @@ impl SplatRoot {
             .into_any_element()
     }
 
-    pub(crate) fn open_account(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.app.settings_tab = SettingsTab::Account;
-        self.app.settings.focus_sign_in();
-        self.show_page(Page::Settings, cx);
-    }
-
     fn settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.app.settings_tab;
         let (body, reload) = match tab {
@@ -801,14 +788,7 @@ impl SplatRoot {
         actions.extend(reload.map(Into::into));
         let header = kit::page_header("Settings", None, actions);
         let tabs = SettingsTab::ALL.map(PageTab::Settings);
-        tabbed(
-            "settings-tabs",
-            header,
-            tabs,
-            PageTab::Settings(tab),
-            body,
-            cx,
-        )
+        tabbed(header, tabs, PageTab::Settings(tab), body, cx)
     }
 
     fn touchpad_control(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -858,14 +838,7 @@ impl SplatRoot {
         actions.extend(reload.map(Into::into));
         let header = kit::page_header("Campaign", None, actions);
         let tabs = CampaignTab::ALL.map(PageTab::Campaign);
-        tabbed(
-            "campaign-tabs",
-            header,
-            tabs,
-            PageTab::Campaign(tab),
-            body,
-            cx,
-        )
+        tabbed(header, tabs, PageTab::Campaign(tab), body, cx)
     }
 
     fn side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -900,13 +873,16 @@ impl SplatRoot {
 }
 
 fn tabbed<const N: usize>(
-    id: &'static str,
     header: impl IntoElement,
     tabs: [PageTab; N],
     shown: PageTab,
     body: AnyElement,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
+    let id = match shown {
+        PageTab::Campaign(_) => "campaign-tabs",
+        PageTab::Settings(_) => "settings-tabs",
+    };
     let at = tabs.iter().position(|tab| *tab == shown).unwrap_or(0);
     let row = kit::Segmented::new(id, tabs.map(PageTab::label), at).on_select(kit::on_edit(
         cx,
@@ -1005,7 +981,6 @@ impl Render for SplatRoot {
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self);
-        self.expire_draft_results();
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);
@@ -1057,7 +1032,8 @@ impl SplatRoot {
                     pages::sessions::navigate(root, event, window, cx);
                 }
             }))
-            .capture_key_up(move |event, window, _| {
+            .capture_key_up(move |event, window, cx| {
+                kit::undo_key::release(window, cx);
                 on_release.tick_clock();
                 if matches!(&*event.keystroke.key, "space" | "enter") && !kit::field::typing(window)
                 {
@@ -1068,18 +1044,8 @@ impl SplatRoot {
             .on_action(cx.listener(|root, _: &ToggleLookup, window, cx| {
                 root.toggle_lookup(window, cx);
             }))
-            .on_action(cx.listener(|root, _: &ToggleNotes, window, cx| root.notes_key(window, cx)))
-            .on_action(cx.listener(|root, _: &ToggleTrackers, window, cx| {
-                root.trackers_key(window, cx);
-            }))
-            .on_action(cx.listener(|root, _: &ToggleSessionList, window, cx| {
-                root.session_key(true, window, cx);
-            }))
-            .on_action(cx.listener(|root, _: &ToggleSessionPanel, window, cx| {
-                root.session_key(false, window, cx);
-            }))
-            .on_action(cx.listener(|root, _: &ToggleRolls, window, cx| {
-                live_rolls::toggle(root, false, window, cx);
+            .on_action(cx.listener(|root, pane: &ToggleSessionPane, window, cx| {
+                root.session_key(pane.list, window, cx);
             }))
             .on_action(cx.listener(|root, _: &Dismiss, window, cx| {
                 if !root.take_escape(window, cx) {

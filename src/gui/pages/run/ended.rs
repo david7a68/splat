@@ -70,7 +70,7 @@ pub(super) fn render(
         let column = if run.page.panel == Panel::Log {
             panel::log(&root.pages.run, run, cx)
         } else {
-            let prep = opened.then(|| panel::prep(run, &scroll, cx));
+            let prep = opened.then(|| panel::prep(root, run, &scroll, cx));
             let column = kit::v_flex().gap(theme::XS).children(sync).children(prep);
             kit::scroll_column("run-ended-panel", column)
                 .tracked(&scroll)
@@ -351,8 +351,8 @@ pub(crate) fn reward_row(
         RewardStatus::InDraft => row.child(kit::secondary_text("In draft")),
         RewardStatus::Available => row.child(xp_choice("run-reward-xp".into(), &shown.offer, cx)),
     };
-    if add || shown.can_undo() {
-        let order = shown.undo_order();
+    if add || shown.undo.is_some() {
+        let order = shown.undo;
         let press = kit::on_window_act(cx, move |root, _, cx| {
             let app = &mut root.app;
             let run = app.encounters.run().filter(|run| run.id() == id);

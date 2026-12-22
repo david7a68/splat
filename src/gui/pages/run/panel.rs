@@ -134,7 +134,7 @@ pub(super) fn render(
                 .child(correct::render(run, index, window, cx))
         }
         Panel::Log => body,
-        Panel::Encounter => body.child(prep(run, &scroll, cx)),
+        Panel::Encounter => body.child(prep(root, run, &scroll, cx)),
         Panel::Groups => {
             let room = inner - theme::SCROLL_BAR_WIDTH;
             body.children(arrivals::render(run, room, window, cx))
@@ -664,7 +664,7 @@ pub(super) fn reading_column(
     let body = match panel {
         Panel::Log => log(&root.pages.run, run, cx),
         Panel::Encounter => {
-            let prep = prep(run, &scroll, cx);
+            let prep = prep(root, run, &scroll, cx);
             kit::scroll_column(named(id), prep)
                 .tracked(&scroll)
                 .into_any_element()
@@ -725,6 +725,7 @@ fn log_line(line: &str) -> gpui::Div {
 }
 
 pub(super) fn prep(
+    root: &SplatRoot,
     run: &Run,
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
@@ -733,6 +734,12 @@ pub(super) fn prep(
     let source = run.source;
     let edit = kit::Button::quiet("run-edit-encounter", "Open in Encounters")
         .hint("Edit the encounter. Press Alt+Left to return to the fight.")
+        .blocked(
+            root.app
+                .encounters
+                .first_unsaved()
+                .map(crate::design::Unsaved::reason),
+        )
         .on_click(kit::clicked(cx, move |root| {
             root.app.edit_run_encounter(source);
         }));

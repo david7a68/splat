@@ -670,8 +670,7 @@ impl Library {
         let files: Vec<_> = files.collect();
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
         let (link, markdown) = (&by_name(old, new), None);
-        let plan = LinkEdits::plan(files, Vec::new(), Renames { link, markdown });
-        let edits = plan.write(|| Ok(()))?;
+        let edits = LinkEdits::plan(files, Vec::new(), Renames { link, markdown }).write();
         let details = edits.report.words();
         if edits.files() == 0 && details.is_empty() {
             let none = format!("No note links to “{old}” now.");
@@ -1019,11 +1018,11 @@ impl Library {
         self.asks.push(Ask::Copy(source));
     }
 
-    pub fn make_npc_note(&mut self) {
+    pub fn make_npc_note(&mut self, index: Option<&crate::lookup::ContentIndex>) {
         let Some(note) = self.open_note() else { return };
         if let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) {
             let campaign = campaign.clone();
-            match crate::world::make_npc_note(&campaign, entry) {
+            match crate::world::make_npc_note(&campaign, index, entry) {
                 Ok(made) => {
                     self.wrote(campaign.path.clone());
                     self.asks.push(Ask::NpcMade(campaign, made));

@@ -42,12 +42,12 @@ fn show_scrolled(
     let preview: Preview = Rc::new(move |_, _, _| {
         let reader = div().id("reader-column").w(px(width)).h(height);
         let reader = reader.overflow_y_scroll().track_scroll(&column);
+        let (before, after) = kit::scroll::takes_asks(&column, gpui::Axis::Vertical);
         let page = kit::v_flex().size_full().bg(colors().page).p(L);
         page.child(kit::Button::secondary("before", "Before"))
-            .child(kit::scroll::taking_asks(
-                &column,
-                reader.child(part(&column)),
-            ))
+            .child(before)
+            .child(reader.child(part(&column)))
+            .child(after)
             .child(kit::Button::secondary("after", "After"))
             .into_any_element()
     });
@@ -967,13 +967,11 @@ fn a_link_card_waits_shows_beside_its_link_and_hides() {
     shell.update_and_notify(|root| root.app.lookup.open = true);
     let link = shell.expect_bounds("The home country", "the link");
     let away = point(px(900.), px(1000.));
-    let builds = || kit::link_card::BUILDS.with(Cell::get);
-    let before = builds();
     rest_pointer(&mut shell, link.center());
     shell.wait(WAIT / 2);
     rest_pointer(&mut shell, away);
     shell.wait(WAIT * 2);
-    assert_eq!(builds(), before, "a short rest reads nothing");
+    shell.expect_no_target(CARD, "a short rest");
     for end in ["escape", "leave", "right press", "press"] {
         rest_pointer(&mut shell, link.center());
         shell.wait(shown);
@@ -1097,7 +1095,7 @@ fn a_link_card_names_what_its_press_opens() {
         shell.wait(shown_after);
         shell.expect_unclipped("Link card");
         let card = shell.read_window(kit::link_card::shown_card);
-        (*card.expect(words)).clone()
+        card.expect(words)
     };
     for (words, drawn) in [
         (

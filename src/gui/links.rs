@@ -1,6 +1,6 @@
 //! Links to the campaign's notes and Timeline events, as every note editor finds and writes them,
 //! and the unfinished names and characters that belong to a note.
-use super::{DiscardedDraft, DraftId, SplatRoot, kit};
+use super::{SplatRoot, kit};
 use crate::lookup::{Changed, ContentIndex, EntryFile, NoteFile, card::Destination};
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
@@ -43,7 +43,7 @@ enum Card {
     Discarded(Uuid, Rc<Generated>),
 }
 
-pub(super) type NameKey = (Host, WorldType, String);
+pub(crate) type NameKey = (Host, WorldType, String);
 
 #[derive(Clone, Default)]
 struct Drafts {
@@ -53,7 +53,7 @@ struct Drafts {
     request: Rc<RefCell<Option<(NameKey, String)>>>,
 }
 
-pub(super) struct HeldDraft {
+pub(crate) struct HeldDraft {
     pub host: Host,
     pub label: String,
     pub name: Option<(WorldType, String)>,
@@ -68,18 +68,16 @@ fn name_label(kind: &WorldType, task: &str, words: &str) -> String {
     let label = format!("{prompt} · {words}");
     let numbered = task.split_once(' ').and_then(|(prior, line)| {
         let prior: usize = prior.parse().ok()?;
-        Some((prior, line.split_once("] ").map_or(line, |(_, text)| text)))
+        let text = line.split_once("] ").map_or(line, |(_, text)| text);
+        let text = text.replace('\n', " ");
+        Some(match prior {
+            0 => text,
+            _ => format!("{text} ({})", prior.saturating_add(1)),
+        })
     });
     let command = task.strip_prefix('/').and_then(|key| key.split_once(' '));
     match (numbered, command) {
-        (Some((0, text)), _) => format!("{label} · {}", text.replace('\n', " ")),
-        (Some((prior, text)), _) => {
-            format!(
-                "{label} · {} ({})",
-                text.replace('\n', " "),
-                prior.saturating_add(1)
-            )
-        }
+        (Some(text), _) => format!("{label} · {text}"),
         (_, Some((line, _))) => format!("{label} · Line {line}"),
         _ if task.is_empty() => label,
         _ => format!("{label} · {task}"),
@@ -87,7 +85,7 @@ fn name_label(kind: &WorldType, task: &str, words: &str) -> String {
 }
 
 impl EditorDrafts {
-    pub(super) fn held(&self, campaign: Uuid) -> Vec<HeldDraft> {
+    pub(crate) fn held(&self, campaign: Uuid) -> Vec<HeldDraft> {
         let Some(local) = self.0.get(&campaign) else {
             return Vec::new();
         };
@@ -108,7 +106,7 @@ impl EditorDrafts {
         cards.chain(names).collect()
     }
 
-    pub(super) fn request_name(&self, campaign: Uuid, key: NameKey, label: String) {
+    pub(crate) fn request_name(&self, campaign: Uuid, key: NameKey, label: String) {
         if let Some(local) = self.0.get(&campaign)
             && local.names.borrow().contains_key(&key)
         {
@@ -167,67 +165,44 @@ impl Drafts {
     }
 }
 
-impl Splat {
-    pub(super) fn session_name(&mut self, id: Uuid) -> String {
-        let note = self.sessions.gv_note_of(id);
-        note.map_or_else(|| "Unavailable session".to_owned(), |note| note.label())
-    }
-
-    pub(super) fn host_name(&mut self, host: &Host) -> (&'static str, String) {
-        let name = match host {
-            Host::Session(id) => {
-                let name = id.map(|id| self.session_name(id));
-                return ("Session", name.unwrap_or_default());
-            }
-            Host::Template(path) => {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                return ("Templates", name.into_owned());
-            }
-            Host::World(id) => {
-                let index = self.lookup.index();
-                let name = index
-                    .and_then(|index| Some(index.items[index.position(*id)?].entry.name.clone()));
-                return ("World", name.unwrap_or_default());
-            }
-            Host::Event(id) => {
-                let at = self.timeline.position(id);
-                let name = at.map(|at| self.timeline.events()[at].title.clone());
-                return ("Timeline", name.unwrap_or_default());
-            }
-            Host::Encounter(id) => {
-                let encounters = &self.encounters;
-                encounters
-                    .encounter_name(*id)
-                    .or_else(|| encounters.group_name(*id))
-            }
-        };
-        ("Encounters", name.unwrap_or_default().to_owned())
-    }
-}
-
 impl Host {
-    pub(super) fn available(&self, app: &mut Splat) -> bool {
+    pub(crate) fn place(&self) -> &'static str {
         match self {
-            Self::Session(Some(id)) => app.sessions.gv_note_of(*id).is_some(),
-            Self::Session(None) => app.sessions.gv_selected().is_none(),
-            Self::Template(path) => {
-                let templates = &app.sessions.templates;
-                let mut paths = templates.iter().map(|template| template.path.as_deref());
-                paths.any(|other| other == Some(path.as_ref()))
-            }
-            Self::Event(id) => app.timeline.position(id).is_some(),
-            Self::World(id) => {
-                let index = app.lookup.index();
-                index.is_some_and(|index| index.position(*id).is_some())
-            }
-            Self::Encounter(id) => {
-                app.encounters.encounter_name(*id).is_some()
-                    || app.encounters.group_name(*id).is_some()
-            }
+            Self::Session(_) => "Session",
+            Self::Event(_) => "Timeline",
+            Self::Encounter(_) => "Encounters",
+            Self::World(_) => "World",
+            Self::Template(_) => "Templates",
         }
     }
 
-    pub(super) fn open(&self, app: &mut Splat, name: &str) {
+    /// The host's own name, while the host exists.
+    pub(crate) fn name(&self, app: &mut Splat) -> Option<String> {
+        Some(match self {
+            Self::Session(Some(id)) => app.sessions.gv_note_of(*id)?.label(),
+            Self::Session(None) => return app.sessions.gv_selected().is_none().then(String::new),
+            Self::Template(path) => {
+                let mut templates = app.sessions.templates.iter();
+                templates.find(|template| template.path.as_deref() == Some(path.as_ref()))?;
+                path.file_stem()?.to_string_lossy().into_owned()
+            }
+            Self::World(id) => {
+                let index = app.lookup.index()?;
+                index.items[index.position(*id)?].entry.name.clone()
+            }
+            Self::Event(id) => {
+                let at = app.timeline.position(id)?;
+                app.timeline.events()[at].title.clone()
+            }
+            Self::Encounter(id) => {
+                let encounters = &app.encounters;
+                let name = encounters.encounter_name(*id);
+                name.or_else(|| encounters.group_name(*id))?.to_owned()
+            }
+        })
+    }
+
+    pub(crate) fn open(&self, app: &mut Splat, name: &str) {
         app.page = match self {
             Self::Session(id) => {
                 if let Some(id) = id {
@@ -264,8 +239,8 @@ impl Host {
 }
 
 impl SplatRoot {
-    pub(super) fn review_npc(&mut self, campaign: Uuid, host: Host, label: String) {
-        if host.available(&mut self.app) {
+    pub(crate) fn review_npc(&mut self, campaign: Uuid, host: Host, label: String) {
+        if host.name(&mut self.app).is_some() {
             return;
         }
         let Some(local) = self.pages.editor_drafts.0.get(&campaign).cloned() else {
@@ -280,26 +255,18 @@ impl SplatRoot {
         };
         let words = format!("{}\n\n{}", npc.name, npc.details());
         let reason = "Restore the original note to edit this character.";
-        let draft = DraftId::Npc(host.clone());
-        self.review_draft(draft, label, reason.into(), words, move |root| {
+        self.review_draft(format!("{host:?}"), label, reason, words, move |root| {
             let same = matches!(local.cards.borrow().get(&host), Some(Card::Held(card))
                 if card.id == id && card.draft.borrow().current() == &npc);
-            if !same || host.available(&mut root.app) {
+            if !same || host.name(&mut root.app).is_some() {
                 return None;
             }
             local.npc_action(&host, NpcAction::Discard(id));
-            let (owner, target) = (host.clone(), host.clone());
-            let (held, drafts) = (local.clone(), local.clone());
-            Some(DiscardedDraft::new(
-                move |_, _| {
-                    let cards = held.cards.borrow();
-                    matches!(cards.get(&owner), Some(Card::Discarded(now, _)) if *now == id)
-                },
-                move |_, _| {
-                    let undo = NpcAction::UndoDiscard(id);
-                    drafts.npc_action(&target, undo).is_some()
-                },
-            ))
+            let (host, local) = (host.clone(), local.clone());
+            Some(Box::new(move |_| {
+                let undo = NpcAction::UndoDiscard(id);
+                local.npc_action(&host, undo).is_some()
+            }))
         });
     }
 
@@ -310,8 +277,7 @@ impl SplatRoot {
         };
         let (names, words) = (local.names.clone(), name.words.clone());
         let reason = "Splat could not find where to put this link. You can copy the name.";
-        let draft = DraftId::EntryName(key.clone());
-        self.review_draft(draft, label, reason.into(), words, move |root| {
+        self.review_draft(format!("{key:?}"), label, reason, words, move |root| {
             let (host, kind, task) = &key;
             if let Host::Session(Some(id)) = host
                 && *kind == WorldType::STORYLINE
@@ -325,41 +291,32 @@ impl SplatRoot {
                 return None;
             }
             let removed = names.borrow_mut().remove(&key)?;
-            let (owner, restore) = (key.clone(), key.clone());
-            let (held, undo) = (names.clone(), names.clone());
-            Some(DiscardedDraft::new(
-                move |_, _| !held.borrow().contains_key(&owner),
-                move |_, _| {
-                    let mut names = undo.borrow_mut();
-                    names.insert(restore.clone(), removed.clone()).is_none()
-                },
-            ))
+            let (key, names) = (key.clone(), names.clone());
+            Some(Box::new(move |_| {
+                let mut names = names.borrow_mut();
+                let free = !names.contains_key(&key);
+                if free {
+                    names.insert(key.clone(), removed.clone());
+                }
+                free
+            }))
         });
     }
 }
 
 /// After this frame, review a requested name that no editor took while it drew.
-pub(super) fn saved_name(root: &SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn saved_name(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
     let campaign = root.app.campaigns.active_id();
     let local = campaign.and_then(|id| root.pages.editor_drafts.0.get(&id));
-    let Some(local) = local
-        .filter(|local| local.request.borrow().is_some())
-        .cloned()
-    else {
-        return;
-    };
-    let weak = cx.weak_entity();
-    window.defer(cx, move |_, cx| {
-        let Some((key, label)) = local.request.take() else {
-            return;
-        };
-        let _ = weak.update(cx, |root, cx| {
-            if root.app.campaigns.active_id() == campaign {
+    if let Some(local) = local.filter(|local| local.request.borrow().is_some()) {
+        let local = local.clone();
+        cx.defer_in(window, move |root, _, cx| {
+            if let Some((key, label)) = local.request.take() {
                 root.review_name(&local, key, label);
                 cx.notify();
             }
         });
-    });
+    }
 }
 
 pub(crate) fn note_links(
@@ -424,26 +381,14 @@ pub struct CampaignLinks {
     root: WeakEntity<SplatRoot>,
 }
 
-#[derive(Clone, Copy)]
-enum Place {
-    Note(usize),
-    Event(usize),
-}
-
-impl Place {
-    fn encode(self) -> usize {
-        match self {
-            Self::Note(at) => at * 2,
-            Self::Event(at) => at * 2 + 1,
-        }
-    }
-
-    fn decode(place: usize) -> Self {
-        match place % 2 {
-            0 => Self::Note(place / 2),
-            _ => Self::Event(place / 2),
-        }
-    }
+/// A note or an event that the link picker found.
+pub struct Hit {
+    pub row: PickerRow<NoteKey>,
+    /// How near its name is to the words, or nothing when only its text holds them.
+    pub rank: Option<(u8, bool)>,
+    pub alias: Option<String>,
+    /// The kind of a campaign's note, for two notes with names as near.
+    pub kind: Option<String>,
 }
 
 const SPLAT_ONLY: &str = "Splat only · ";
@@ -638,17 +583,17 @@ fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
     lookup.files_changed = true;
 }
 
-enum Attach {
-    Saved(attach::MadeImage, String),
-    Embed(String),
-}
-
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// Save `image` where the campaign keeps the images of `note`. The first bytes give its kind.
-fn attach(campaign: &Path, note: &Path, image: kit::NewImage) -> Result<Attach, String> {
+/// Save `image` where the campaign keeps the images of `note`, and name that folder. An image that
+/// is in the campaign gives its link only. The first bytes give its kind.
+fn attach(
+    campaign: &Path,
+    note: &Path,
+    image: kit::NewImage,
+) -> Result<(String, Option<(attach::MadeImage, String)>), String> {
     let (bytes, stem, extension) = match image {
         kit::NewImage::Pasted { bytes } => {
             let extension = attach::pasted(&bytes)?.to_owned();
@@ -671,7 +616,7 @@ fn attach(campaign: &Path, note: &Path, image: kit::NewImage) -> Result<Attach, 
             if path.starts_with(campaign) {
                 let mut folder = path.parent().into_iter();
                 if folder.any(|folder| crate::world::scan_reaches(campaign, folder)) {
-                    return Ok(Attach::Embed(attach::embed_for(campaign, &path)?));
+                    return Ok((attach::embed_for(campaign, &path)?, None));
                 }
                 return Err(format!(
                     "“{name}” is in a folder Splat does not read (a hidden folder, or a link to another folder), so it cannot show here. Move it, then try again."
@@ -691,7 +636,7 @@ fn attach(campaign: &Path, note: &Path, image: kit::NewImage) -> Result<Attach, 
     } else {
         slashed(folder.strip_prefix(campaign).unwrap_or(&folder))
     };
-    Ok(Attach::Saved(made, words))
+    Ok((made.embed.clone(), Some((made, words))))
 }
 
 fn parsed(link: &str) -> Option<(String, String)> {
@@ -848,10 +793,6 @@ impl CampaignLinks {
         self.index.upgrade()
     }
 
-    fn events(&self) -> Option<Arc<EventNames>> {
-        self.events.upgrade()
-    }
-
     fn loaded(&self) -> Result<Arc<ContentIndex>, String> {
         self.index().ok_or_else(|| LOADING.to_owned())
     }
@@ -963,81 +904,52 @@ impl CampaignLinks {
     }
 
     /// The best rows for `words`, and how many match. Notes and events take turns in one rank.
-    pub fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
+    pub fn find(&self, words: &str, best: usize) -> (Vec<Hit>, usize) {
         let Some(index) = self.index() else {
             return Default::default();
         };
-        let (notes, all_notes) = index.search_best(words, best);
-        let events = self.events().map(|events| events.find(words, best));
-        let (events, all_events) = events.unwrap_or_default();
-        let notes = notes.into_iter().map(Place::Note).enumerate();
-        let rows = notes.chain(events.into_iter().map(Place::Event).enumerate());
-        let mut found: Vec<_> = rows
-            .map(|(row, place)| {
-                let at = place.encode();
-                let rank = self.completion_rank(at, words);
-                (rank.unwrap_or((u8::MAX, false)), row, at)
+        let note = |at: usize| {
+            let item = &index.items[at];
+            let rank = item.name_match(words);
+            let kind = || match &*item.entry.kind {
+                "world" => crate::world::type_label(&crate::world::world_type(&item.entry)),
+                _ => item.subtitle.clone(),
+            };
+            Some(Hit {
+                row: note_row(&index, at)?,
+                // The campaign's own note comes before a book's entry, except for an exact name.
+                rank: rank.map(|(tier, _)| (tier, tier != 0 && !item.is_private())),
+                alias: item.matched_alias(words).map(str::to_owned),
+                kind: item.is_private().then(kind),
             })
+        };
+        let events = self.events.upgrade();
+        let event = |at: usize| {
+            let row = event_row(events.as_ref()?, at)?;
+            let rank = splat_content::matching::name_rank(&row.words.to_lowercase(), words);
+            Some(Hit {
+                row,
+                rank: rank.map(|tier| (tier, false)),
+                alias: None,
+                kind: None,
+            })
+        };
+        let (notes, all_notes) = index.search_best(words, best);
+        let found = events.as_ref().map(|events| events.find(words, best));
+        let (found, all_events) = found.unwrap_or_default();
+        let notes = notes.into_iter().filter_map(note).enumerate();
+        let mut hits: Vec<_> = notes
+            .chain(found.into_iter().filter_map(event).enumerate())
             .collect();
-        found.sort_by_key(|&(rank, row, _)| (rank, row));
-        let shown = found.into_iter().take(best).map(|(.., at)| at);
-        (shown.collect(), all_notes + all_events)
+        hits.sort_by_key(|(at, hit)| (hit.rank.unwrap_or((u8::MAX, false)), *at));
+        let hits = hits.into_iter().take(best).map(|(_, hit)| hit);
+        (hits.collect(), all_notes + all_events)
     }
 
-    pub fn name_match(&self, at: usize, words: &str) -> Option<(u8, bool)> {
-        match Place::decode(at) {
-            Place::Note(at) => self.index()?.items.get(at)?.name_match(words),
-            Place::Event(at) => {
-                let name = self.events()?.event(at)?.name.to_lowercase();
-                let tier = splat_content::matching::name_rank(&name, words)?;
-                Some((tier, false))
-            }
-        }
-    }
-
-    pub fn matched_alias(&self, at: usize, words: &str) -> Option<String> {
-        let Place::Note(at) = Place::decode(at) else {
-            return None;
-        };
-        let index = self.index()?;
-        index.items.get(at)?.matched_alias(words).map(str::to_owned)
-    }
-
-    /// The campaign's own note comes before a book's entry, except for an exact name.
-    pub fn completion_rank(&self, at: usize, words: &str) -> Option<(u8, bool)> {
-        let (tier, _) = self.name_match(at, words)?;
-        let library = match Place::decode(at) {
-            Place::Note(at) => !self.index()?.items.get(at)?.is_private(),
-            Place::Event(_) => false,
-        };
-        Some((tier, tier != 0 && library))
-    }
-
-    pub fn note_type(&self, at: usize) -> Option<String> {
-        let Place::Note(at) = Place::decode(at) else {
-            return None;
-        };
-        let index = self.index()?;
-        let item = index.items.get(at).filter(|item| item.is_private())?;
-        Some(match &*item.entry.kind {
-            "world" => crate::world::type_label(&crate::world::world_type(&item.entry)),
-            _ => item.subtitle.clone(),
-        })
-    }
-
-    pub fn row(&self, at: usize) -> Option<PickerRow<NoteKey>> {
-        match Place::decode(at) {
-            Place::Note(at) => note_row(&*self.index()?, at),
-            Place::Event(at) => event_row(&*self.events()?, at),
-        }
-    }
-
-    pub fn place(&self, key: &NoteKey) -> Option<usize> {
-        let place = match key {
-            NoteKey::File { .. } => Place::Note(self.at(key)?.1),
-            NoteKey::Event { id } => Place::Event(self.events()?.place(id)?),
-        };
-        Some(place.encode())
+    /// Whether the note has `words` as another name.
+    pub fn is_alias(&self, key: &NoteKey, words: &str) -> bool {
+        let found = self.at(key);
+        found.is_some_and(|(index, at)| index.items[at].name_match(words) == Some((0, true)))
     }
 
     pub fn link(
@@ -1052,7 +964,7 @@ impl CampaignLinks {
         let NoteKey::Event { id } = key else {
             return Err(GONE.to_owned());
         };
-        let events = self.events();
+        let events = self.events.upgrade();
         let link = events.and_then(|events| event_link(&events, events.place(id)?, shown, context));
         link.ok_or_else(|| GONE.to_owned())
     }
@@ -1121,9 +1033,9 @@ impl CampaignLinks {
         })?;
         // Joining keeps the whole path of a session note outside the campaign.
         let note = campaign.path.join(note);
-        let (made, folder) = match attach(&campaign.path, &note, image)? {
-            Attach::Embed(embed) => return Ok(kit::Attached { embed, made: None }),
-            Attach::Saved(made, folder) => (made, folder),
+        let (embed, made) = attach(&campaign.path, &note, image)?;
+        let Some((made, folder)) = made else {
+            return Ok(kit::Attached { embed, made: None });
         };
         let inside = made.path.strip_prefix(&campaign.path);
         let written = Changed::note(campaign.id, &inside.map(slashed).unwrap_or_default());
@@ -1132,7 +1044,7 @@ impl CampaignLinks {
             Ok(())
         });
         let root = self.root.clone();
-        let (embed, name, path) = (made.embed.clone(), made.name.clone(), made.path.clone());
+        let (name, path) = (made.name.clone(), made.path.clone());
         let unmake = move |cx: &mut App| {
             attach::unmake(&made)?;
             let _ = root.update(cx, |root, cx| {
@@ -1413,14 +1325,23 @@ mod tests {
         let card = format!("Mey\n\n{}", npc("Mey").details());
         assert_eq!(shell.clipboard_text(), Some(card));
         shell.click_through(&["Discard draft", "id:close-draft-review"]);
-        shell.click("Draft saved locally");
+        shell.click("Drafts saved locally");
         shell.click_starting("NPC · Aldous");
         assert_eq!(shell.selected_session(), other);
-        shell.click_through(&["Draft saved locally", "Discarded drafts"]);
+        shell.click_through(&["Drafts saved locally", "Discarded drafts"]);
         shell.click_starting("Undo discard of NPC");
-        let mut shell = shell.reopen(name);
+        // A form that this Splat cannot read hides no other draft.
+        let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()));
+        let local = local.unwrap();
+        let mut data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
+        data["entries"]["entry-names"] = serde_json::json!({ "old": "form" });
+        std::fs::write(&local, data.to_string()).unwrap();
+        let mut shell = shell.restart(name, Exit::Crash);
+        shell.expect_index();
+        shell.expect_unclipped("Draft not read");
         shell.click("Drafts saved locally");
-        assert!(shell.has_target("Review NPC · Mey · Unavailable session"));
+        assert!(shell.has_target("Review NPC · Mey · Session · Not found"));
         assert!(!path.exists());
         assert!(!shell.campaign().path.join("NPCs/Mey.md").exists());
     }
@@ -1534,14 +1455,13 @@ mod tests {
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
         let row = |id: &str| {
             let (found, _) = links.find("storm", kit::note_editor::BEST);
-            let mut rows = found.iter().filter_map(|&at| links.row(at));
+            let mut rows = found.into_iter().map(|hit| hit.row);
             rows.find(|row| row.key == NoteKey::Event { id: id.into() })
                 .unwrap_or_else(|| panic!("{id} is a row"))
         };
         let (eve, storm) = (row("t-eve"), row("t-storm"));
         let day = links.link(&eve.key, None, LinkContext::Prose);
         assert!(splat_only(&eve) && matches!(day, Ok(NoteLink::SplatOnly(_))));
-        assert!(links.place(&storm.key).is_some(), "a pick finds it again");
         let index = shell.read(|root| root.app.lookup.index().expect("the index"));
         for (shown, context) in [
             (None, LinkContext::Prose),

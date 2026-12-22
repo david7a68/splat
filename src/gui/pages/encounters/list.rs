@@ -384,9 +384,13 @@ fn ledger_body(
         .min(LIST_MEASURE)
         .max(PANEL_MIN_WIDTH);
     let range = PANEL_MIN_WIDTH..most;
-    let size = kit::ListSize::new(kit::edge::ENCOUNTERS, (width * 0.56).min(most), range);
+    let size = kit::EdgeColumn::list(kit::edge::ENCOUNTERS, (width * 0.56).min(most), range);
     let stacked = width < LEDGER_COLUMNS;
-    let wide = if stacked { width } else { size.width(cx) };
+    let wide = if stacked {
+        width
+    } else {
+        size.width(width, cx)
+    };
     let compact = wide < PANEL_MIN_WIDTH + RATING + XP;
     let entity = cx.entity();
     let draw = move |at: usize, _: &mut Window, app: &mut gpui::App| {
@@ -497,7 +501,7 @@ fn command(item: &RowItem) -> kit::RowCommand<SplatRoot> {
 pub(super) fn key_words(key: ItemKey) -> String {
     match key {
         ItemKey::Enter => "Enter".into(),
-        ItemKey::Start => kit::key_list::ALTERNATE_KEY.keys(),
+        ItemKey::Start => kit::key_list::keys_of(kit::RowAction::Alternate),
     }
 }
 

@@ -337,14 +337,6 @@ impl Encounters {
         self.open.title().map(|(_, name)| name)
     }
 
-    pub fn draft_word(&self) -> &'static str {
-        if self.open.group.is_some() {
-            GROUP_DRAFT
-        } else {
-            ENCOUNTER_DRAFT
-        }
-    }
-
     pub fn draft_kind(&self) -> &'static str {
         if self.open.group.is_some() {
             "Group"

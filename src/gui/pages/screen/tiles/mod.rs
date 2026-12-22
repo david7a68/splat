@@ -88,13 +88,13 @@ fn rolls(room: &mut Room) -> View {
             } else {
                 "Open Campaign"
             };
-            let link = room.link("rolls", label, move |root, window, cx| {
+            let link = room.link("rolls", label, move |root, _, cx| {
                 if account {
-                    root.open_account(window, cx);
+                    root.app.open_sign_in();
                 } else {
-                    root.app.set_campaign_tab(crate::CampaignTab::Link);
-                    root.show_page(page, cx);
+                    root.app.open_campaign(crate::CampaignTab::Link);
                 }
+                cx.notify();
             });
             link.into_any_element()
         });
@@ -121,7 +121,15 @@ pub(super) fn key(
         return false;
     }
     let lists = matches!(kind, Kind::Party | Kind::Encounters | Kind::Due);
-    if own && !lists && kit::scroll::key_step(&root.pages.screen.tab(held, cx).body, key, window) {
+    if own
+        && !lists
+        && kit::scroll::key_step(
+            &root.pages.screen.tab(held, cx).body,
+            gpui::Axis::Vertical,
+            key,
+            window,
+        )
+    {
         return true;
     }
     match kind {

@@ -53,6 +53,11 @@ impl OpenFile {
             .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
     }
 
+    pub fn menu_item(self) -> super::MenuItem {
+        super::MenuItem::new(self.label())
+            .on_click(move |_, window, cx| window.dispatch_action(Box::new(self.clone()), cx))
+    }
+
     pub(crate) fn url(&self) -> Result<String, String> {
         let path = self.path();
         if !path.is_absolute() {

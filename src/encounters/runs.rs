@@ -620,20 +620,24 @@ impl Encounters {
         self.open.uses(id, None)
     }
 
-    pub fn draft_links_to(&self, target: &crate::world::creation::Target) -> bool {
-        fn links<M: Kind>(doc: &Doc<M>, target: &crate::world::creation::Target) -> bool {
-            let loot = doc.loot.iter().map(String::as_str);
-            let mut words = std::iter::once(doc.notes.as_str()).chain(loot);
-            words.any(|words| target.linked(&doc.path, words))
+    /// The unsaved words of the open encounter and of the groups, with the creatures they name.
+    pub fn draft_uses(&self) -> Vec<crate::world::texts::DraftUse> {
+        fn words<M: Kind>(doc: &Doc<M>) -> crate::world::texts::DraftUse {
+            let rows = doc.rows.iter().filter_map(|row| row.creature.as_ref()?.id);
+            let words = std::iter::once(doc.notes.to_string())
+                .chain(doc.loot.iter().cloned())
+                .chain(rows.map(|id| id.to_string()));
+            crate::world::texts::DraftUse {
+                note: None,
+                path: doc.path.clone(),
+                words: words.collect::<Vec<_>>().join("\n"),
+            }
         }
-        if self.open.dirty() && self.open.uses(target.id, None) {
-            return true;
-        }
-        let own = self.open.draft.as_ref().filter(|draft| draft.dirty());
-        own.is_some_and(|draft| links(&draft.doc, target))
-            || self
-                .all_groups()
-                .any(|group| group.dirty() && links(group, target))
+        let own = self.open.draft.iter().filter(|draft| draft.dirty());
+        let groups = self.all_groups().filter(|group| group.dirty());
+        own.map(|draft| words(&draft.doc))
+            .chain(groups.map(words))
+            .collect()
     }
 }
 

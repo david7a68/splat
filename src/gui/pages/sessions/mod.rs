@@ -51,8 +51,6 @@ pub struct State {
     recording_excerpt: [Option<(crate::lookup::NoteFile, kit::markdown::Excerpt)>; 5],
     pub(crate) focus_template: bool,
     pub(super) plan: plan::State,
-    pub(super) add_menu_open: [bool; 2],
-    pub(super) add_menu: [Option<plan::AddPicker>; 2],
     pub(super) list_keys: crate::gui::kit::KeyList,
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,
@@ -117,14 +115,10 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
             SessionKey::Draft | SessionKey::Compare | SessionKey::Older | SessionKey::Newer => {
                 Vec::new()
             }
-            SessionKey::Panel => vec![(
-                Box::new(crate::gui::ToggleSessionPanel) as Box<dyn gpui::Action>,
-                None,
-            )],
-            SessionKey::List => vec![(
-                Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
-                None,
-            )],
+            SessionKey::Panel | SessionKey::List => {
+                let list = key == SessionKey::List;
+                vec![(Box::new(crate::gui::ToggleSessionPane { list }), None)]
+            }
         },
         cx,
     )
