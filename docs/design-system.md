@@ -5046,410 +5046,129 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ## Recording and processing
 
-Keep the party bar below the Session page. Measure the header with both Record and the live
-clock, microphone detail and Stop. Reserve the larger number of lines so starting or stopping
-leaves the note in place. With Lookup closed, use compact controls when that puts
-both states on one line. Beside Lookup, keep full labels while dragging the splitter
-unless a group cannot fit on its own line. A warning can use more lines.
-Keep the actions menu in the column under its button, clear of the scroll bar.
-If a column cannot hold the menu, use the nearest column that can.
-Allow one line for the name of another session. Switching play can remove that name as
-recording starts. Shorten a long name with an ellipsis. Show the full name on hover
-and when Stop has the keyboard. Keep the microphone detail separate.
-Record opens a popover over the page without moving the draft. Name the session and microphone,
-using the same microphone name as Settings. Show Ctrl+Shift+R to stop. Remind the DM to tell the table and explain that audio
-stays local until Process. Where the recorder supports it, Change input opens the Settings chooser.
-Returning to Session shows consent again with the saved choice. It never starts capture. Put the folder
-path on its own line with `Copy recording folder`. Offer `Not now` first. Escape closes the popover.
-Give `Start recording` keyboard focus unless there is a choice of sessions. From another session,
-name both sessions and offer `Record active session` and `Switch and record`. During combat,
-offer `Pause fight` in place of the switch. Use the normal save and sync checks. After the
-pause, wait for the explicit switch. After an automatic stop, Record again asks for consent.
-A successful restart leaves the old stop reason in the file’s history and ends the retry.
-When no recorder or input is available, give the reason on Record and offer `Recording settings`
-in the header. Show the count as `1 recording` or `2 recordings` beside the date.
-Ctrl+Shift+R stops the recorder from any page without moving focus. Stop signals the recorder
-and waits in the background. Show Stopping until the child exits and the file is checked.
-A queued restart says Restarting and offers Cancel restart. The shortcut also cancels a restart.
-While recording, rail status stays visible everywhere and time counts
-audio saved, stopping when saving stops. The rail label, hover and link follow the same file.
-Prefer the live microphone to a background job. Open the list and reveal the file. Use
-Recording, Recording silence or Not saving audio consistently on rail and session. Silence has warning colour
-everywhere after a minute, including the run notice, and no banner. On the session page, only the icon and
-status word use warning colour; detail stays Small and muted. The header names the session by Stop even when the DM reads a different session.
-Do not repeat the clock in a lower banner. The stall banner says `The recording of “<session>” stopped saving audio. The first <time> are kept.
-Record again starts a new file.` If the input is unavailable, give the reason and offer Choose an input
-in place of Record again. Keep Stop available. Rail silence omits time. Start the hover and accessible
-description with the recorded session, even in silence or when the Timeline files an event elsewhere.
+One state, `sessions::clip::Clip`, says what a recording does or how it ended. The recording's row, its reader,
+the banner, the rail and the session list draw their icon and words from it.
 
-On Session, show the live status, elapsed time and microphone detail once beside Stop recording
-in the header. During silence, put the time in the detail (`Silent for over a minute · 2:14:05 recorded`).
-`Check the input in Settings` gives the input chooser the keyboard.
-Mark the live file with the status icon. Omit its size and Process. Show KB for a finished clip
-under 1 MB, rounding up. Show Record again on a stalled row. A stall uses the banner when its row
-is hidden. If the session folder or the live WAV is missing, offer Stop without Record again.
-When Splat cannot verify the recording, tell the DM to check the Recordings folder for moved
-or hidden WAV files. Keep this alert visible across pages. Showing another recording does
-not dismiss it. A recorder can keep writing after a move to another session. If the live file
-is missing, block Process and Delete on recordings until Stop. A row
-offering Record again owns recording in that view and omits its repeated session name. Failed, Stopped and
-Cancelled stay in the session list until retry or dismissal. Cancellation uses the warning icon
-and colour. Keep each stop/failure reason and last job step beside status, even after banner
-dismissal. Hide stored reasons while live or processing. Explain the reason under the status in plain
-words, such as `Reason: the microphone is no longer connected.` Row and banner hover keep the recorder’s own words
-(`The recorder said: no such device.`). Unknown errors keep the recorder's words in the sentence. Cancellation names the stopped part and offers
-Continue processing.
-
-For a saved clip that stopped automatically, show **Stopped by itself** in a neutral tone.
-Use the error tone for missing audio or failed processing. A background job on another clip does not
-block recording. Only the current stop or stall offers Record again. Missing inputs put Choose an input first, before
-Record again and Process, in row and banner. Banners and rows share the recovery sentence. Visible recording
-rows own failures, stops and stalls; other pages use a bottom banner that does not move Next turn. Automatic
-stops offer Open the session. Banner choices are secondary, except the one primary; the banner's dismiss is the
-close icon at the message end, named `Dismiss this error`. Failures stay in the banner and rail
-until dismissed or retried.
-After a successful audio deletion, clear only that recording's processing failure. Record again is
-primary when it can start. Unresolved recording recovery takes priority over processing: Choose an
-input when the input is missing, otherwise Record again. A blocked action never owns primary. Audio removed
-stays visible in results after WAV deletion. Mark surviving results `Files kept` with a warning.
-The delete dialog names the session and clip once. List the audio and results found at confirmation,
-including the first pass, review and warning. Explain permanent deletion where there is no Trash.
-If Splat cannot list recordings, name the folder and offer Retry. Keep visible any clips it could list.
-Lead the deletion result with files kept or missing and the count removed. `Show files` gives
-the complete report. A recording row's sentences (stop, failure, cancel and result
-warnings) keep READER_MEASURE; its rule, menu and events keep LIST_MEASURE; result readers
-keep READER_MEASURE for prose and its rules. The session list keeps the date on line two during recording, jobs or a processed result, with the state
-after it (`2026-11-01 · Processed`). Each row is two lines high, the title over line two, and both end in an
-ellipsis when the row is narrow; the row's hover and accessible name hold them whole. Line two holds the
-date, then a twin's file name, the recording state and `Playing` or `Takes new events` where applicable,
-separated by ` · `. In a narrow column, show the destination alone if only the date would share
-its line. Equal titles and dates show each file name on line two and in its accessible
-name. The rail says Processing cancelled. The list keeps Cancelled.
-The rail keeps `Recording saved` for up to eight seconds. A campaign switch or removal of that
-WAV ends it early. Deleting a different clip leaves it alone.
+- **Consent.** `Record` opens a popover over the page. It names the session and the microphone, reminds the DM
+  to tell everyone first, says that audio stays in Recordings until Process, and gives Ctrl+Shift+R as the way
+  to stop. `Not now` comes first, `Start recording` has the keyboard, and `Change input` opens Settings and
+  comes back to the question. When another session is played, name both and offer `Record active session` and
+  `Switch and record`; during a fight in it, `Pause fight` takes the place of the switch and the question opens
+  again after the pause.
+- When Splat cannot record, block Record with its reason and offer `Recording settings`.
+- **While it records.** The Session header shows the status with the saved time, what the microphone hears and
+  `Stop recording`. It names the session when another one is open. The rail shows the status and time on every
+  page, and its link opens the recording's row. Ctrl+Shift+R stops from any page and moves no focus. Stopping
+  waits in the background until the file is checked; a restart that waits offers `Cancel restart`.
+- After a minute of silence, say `Recording silence` in warning colour with `Check the input in Settings`, in
+  the header, the rail and the run's notice. Open no banner.
+- When the recorder stops saving audio, the state is `Not saving audio`. Its row, or a banner when the row is
+  not on screen, says how much is kept and offers `Record again` in a new file. When the input is gone, offer
+  `Choose an input`; when the session folder or the file is gone, only `Stop recording`.
+- When a recorder stops by itself, keep the reason with the file in plain words, say what was kept and give the
+  next step. When Splat cannot check the file, say so on every page and tell the DM where to look.
+- `Recording saved` and `Processed` leave the rail once their row is on screen. A failure, a stop and a cancel
+  stay until the DM acts on that recording, dismisses the message or starts its next job. An act on one
+  recording ends only its own messages.
+- Below every page, one banner holds what cannot wait: a stopped recorder or job whose row is not on screen, and
+  drafts that need a choice. It takes at most a third of the window and then scrolls.
 
 ### Processing and results
 
-Use a busy icon and one Processing progress line. Give the pass and elapsed time in seconds,
-minutes or hours. Omit the stream’s character count. Quiet `Cancel` has its own line under it, at the progress words'
-left edge, so a stage's longer words never move it. Rail and session list say Processing; hover keeps the full step.
-Errors and setup help call the chosen text service the transcript and summary service, as in Settings.
-Not processed uses a neutral file icon. Continue processing resumes stopped or failed work. Process and
-Continue processing are primary when no other primary action is in view.
-Only the first available recording owns that primary action. Later rows use secondary actions.
-Give live recording faults first priority, then the open session’s available clip.
-Keep a failure in another session visible with a named action such as `Retry Session 1`. A blocked
-banner action does not take primary from an enabled row. A blocked banner `Continue processing` says why under
-the alert, as every locked choice does (the bottom banner above). With the audio removed, the banner drops the
-failure's advice to process again, so the words and the blocked control agree.
-While recording consent is open, Start recording owns primary.
-Keep the clip time with the action and reveal them together on keyboard focus. Group the speech
-and text destinations on separate lines. Show what each available Process or Continue processing action sends and where, in muted Small
-text at reader measure below that action. Repeat the disclosure even when two files send the same
-data. Use the same words for the visible notice and the action’s accessible description.
-Keep the notice clear of tooltips. Include any non-default port in
-the service address. Say processing can take several minutes and the DM can keep working.
-For Process and retries, name the raw transcript, any saved unchecked first pass and the recorded
-session’s details sent to the text service. Name the source of the notes. Preview notes and events
-shows the current draft for the selected session or the saved file for another session, with the
-same events and exclusion of Secrets and clues as processing. Check the session ID in the saved
-file each time the DM previews or processes it. If the file is missing, unreadable or belongs to
-another session, name the file, keep Retry available and send nothing.
-With a complete transcript, say audio is not sent
-again. Skip the speech service checks and key lookup for this job.
-With a partial transcript, name the remaining audio parts, starting with the first unsent part.
-With no transcript, describe sending the full audio. When the speech model accepts a prompt, disclose
-the session and campaign names and up to 500 characters of earlier text sent with each part.
-For a missing key, use the same service name and Settings link in the banner and row, including for Process again.
-Carry the purpose, provider and address with the link. Give the matching key field the keyboard.
-If the draft uses a different service, keep it and focus the service choice. Explain the difference
-before offering a key field.
-
-The retry banner shows the destination and data for its own recording. Include the clip time and
-number in the banner and the action’s accessible name. Say `the recorded session’s
-name, notes and events` in processing disclosures because another session can be open. Check the file, current
-service settings and any job in progress for every processing action, including Process again.
-Open in Session leaves any reader and reveals the alert’s clip. A retry can process a different
-finished clip during recording while the live file is in place. Keep the failure reason and give
-the next step for the current blocker. When a summary exists, a retry opens the replacement decision
-before sending anything. On Process or Continue processing, check that
-the service and audio still match what the DM saw. If either changes, show the new details and
-wait for another press. Before either service receives anything, check the raw transcript against
-the WAV parts. If counts are invalid, disagree or would change which parts are sent, stop, say
-nothing was sent and explain how to recover.
-
-Align the row menu with the right edge. For a finished WAV, Open audio uses the system player.
-Show in folder reveals it or opens its last folder if it moved. Both stay available during processing.
-Delete waits until processing ends. Keep `Process again…` above `Delete…`. Require the complete raw transcript.
-If it is missing or incomplete, explain how to restore it. Recheck on confirmation and never
-send audio to replace results. Process again starts from the raw transcript. Name that transcript,
-the session details and the service in the confirmation.
-Show secondary `Not now` and red `Replace the results`. `Keep the recording` is secondary. Processing help keeps
-READER_MEASURE; the Process again message sits in a scope capped at it, with Not now and Replace the results
-together below. Clean and warned results say Processed in the rail until a later recording or processing replaces the result,
-or a checked delete removes the summary.
-Opening the session acknowledges the completion notice and keeps the result and its warning. On that
-session's own Recordings panel the row says Processed, so the `is processed` banner does not show there, and
-that view counts as reading it. Warnings retain icon and colour. The
-session list shows the warning icon and Processed in warning colour before any session state.
-A clean result shows the check icon and Processed in the success colour, as on the recording row.
-For a warning, the recording row, list hover and accessible name use `Processed, with a warning`.
-On the Timeline is a success link for added events and transcript markers. Marker text takes
-its content width, capped at READER_MEASURE. A marker's Add
-result (`<event> added to <session>.` with `Undo add <event>`), from the list or the marked transcript, is in the session
-pane's message footer, newest first among its results. Leaving Recordings closes that view of the result.
-Timeline keeps the event's Undo. The row keeps On the Timeline. One action column
-sits an L gap after it, or below the facts if space is tight. Add and On the Timeline align left in that column.
-Row rules span only the combined width. Show the placement below On the Timeline after Add. Let long placements wrap.
-If the Timeline file cannot be read, block Add in both the list and the transcript and link to the error.
-
-A marker’s time opens its own line at the top of the text, as far as the scroll permits. The line shows Add
-or On the Timeline after its words. Show the time, place and duration there. Match the original suggestion
-by session, recording, time, title, kind, place and duration. Editing or moving the event keeps its link.
-If the source changed, the line says “The recording changed.” and offers
-no Add. On a first switch between transcripts, match the nearest time. Returning to an unchanged
-view restores its part, marker and scroll position. A separate reading starts at its own place.
-An empty or unreadable file shows its name and Retry. Only a nonempty summary offers Add to notes
-or shows In notes.
-
-The viewer uses compact prose from the first frame so a jump to a marker stays in place.
-The back link, muted date, Open audio for a finished WAV and Add to notes on
-Summary sit above the view choices. Put part number, count and time in one picker between
-Earlier part and Later part arrows. Use one segmented control for Summary, Final transcript,
-What the check changed, First pass (unchecked) and Raw transcript.
-Find (Ctrl+F) searches the open text across parts. Enter and Shift+Enter move between matches.
-Go to match opens the part at the passage and shows the matching marker’s action. Escape restores
-the previous part, marker and scroll position. When tight, replace the view choices with one dropdown naming the current view.
-The Small automatic draft notice scrolls with the text. The row
-states an empty check once: in the warning line, or, while processing again hides that line, as `The check
-returned nothing` beside Raw transcript. Never both. Keep `L` between the row's actions and the events heading.
+- The Recordings panel lists the session's recordings, newest first: status, length and size, then the texts
+  made from it. The row's menu has `Open audio`, `Show in folder`, `Process again…` and `Delete…`. A row whose
+  audio is gone keeps its texts.
+- **What leaves the computer.** Splat sends nothing before Process. Under the button, say which service gets the
+  audio and which gets the transcript, the session's name, notes and events, and that it can take several
+  minutes. `Preview notes and events` shows those words; they leave out Secrets and clues. Splat sends only
+  what is still missing, and never sends audio again after a complete transcript. A missing key or model blocks
+  the button and links to its setting.
+- Processing shows one line with its step and `Cancel`. One recording is processed at a time. What is done
+  stays, and `Continue processing` adds the rest.
+- `Process again…` asks first, starts from the raw transcript, and says what it replaces and where the old files
+  go. `Not now` comes first. A result file that changed on disk stays and is named.
+- **Delete.** Name the audio and texts that go, and say that the Timeline stays as it is. With no Trash on the
+  disk, say that the files go for good. Delete only files that still hold what the DM saw, and name each file
+  that stays.
+- When the list cannot be read whole, name the folder, offer `Retry` and show the rows that Splat could read.
+- **Marked events.** `Events marked in this recording` lists the events that the transcript suggests. The add
+  button puts one on the Timeline of the recorded session, with Undo; the row then says `On the Timeline` and
+  where. Its time opens the text at that place. When the Timeline or the text changed since, say so and add
+  nothing.
+- **Reading.** A result opens in place of the list, with `All recordings` as the way back. One control changes
+  between the summary, the final transcript, what the check changed, the first pass and the raw transcript, and
+  keeps the time of the part. Earlier and Later step through the parts. Find (Ctrl+F) searches all parts. The
+  summary offers `Add to notes`. Say that the text was written automatically and needs a check against the DM's
+  memory.
 
 ## Settings
 
-The account column ends with `About Splat` and `Splat 0.1.0` (the version), then `Keys` (F1),
-`Report a problem` and `Copy system details`. Align the controls at the top, and reserve one
-line for the result. `Report a problem` opens the
-project’s issue page in the browser and preserves the clipboard. Only `Copy system details`
-puts the version and system on the clipboard. Its button says `Copied` for two seconds.
-Keep the issue link available. Splat sends nothing itself.
+Settings has two tabs, **Campaigns and account** and **Recording and processing**. See [How settings
+apply](#how-settings-apply) for saving.
 
-Use Campaigns and D&D Beyond account group headings in both layouts. With at least 1016 px of
-available page width, give each group its own pane. Split the width equally up to `FORM_WIDTH` plus the
-scroll lane for Campaigns. The account gets the remaining space after an `XL` gap. Below that
-breakpoint stack the groups, campaigns first. Keep this order during a run. State the lock reason below `Campaigns`. Keep the campaign count in the
-list heading and the page header context empty. Put Reload from disk last in the page header on
-Campaigns and account. With no campaigns, hide Reload from disk unless
-settings need repair. Account help and trust text keep `READER_MEASURE`.
+### Campaigns
 
-At either width an idle account shows `Not connected`, a quiet `Connect…` and help explaining
-that sign-in is optional. `Connect…` opens the form below the status and focuses the masked
-cookie field. While the form is open, the same button says `Cancel`, even after typing or a failure.
-It closes the form and help and clears the pasted value. Keep the status
-line one control high. Preserve the value, caret and open help when the layout changes.
-Show pending requests, errors and warnings with their actions. Show connected account controls directly.
-Keep the optional sign-in explanation visible after a failed attempt so Connect stays in place.
-A failed Connect says `Connect failed` with the error icon and colour, on the page and in the rail; `Not connected`
-is only the quiet idle state. Its cause sits in Connect's reason slot, `S` left of Connect, where the DM pressed; it
-wraps there and never moves Connect. While the cookie field is empty, the slot says `Paste your sign-in cookie
-first.` instead.
-Explain the cookie and the storage choice above the field. Leave Remember off on first use.
-When a sign-in expires, keep its Remember choice for the retry. Use an unchanged saved cookie
-without writing it again. Ask before replacing or removing a saved sign-in, including after a
-cancelled restore. Enter and Connect ask the same question.
-Enter submits a filled cookie field. While connecting, keep the disabled form in place with Cancel at
-its right edge. Cancel during automatic or manual sign-in leaves saved sign-ins alone.
-Keep Disconnect available when an earlier sign-in may remain. Connect is primary
-when it can act, even if Add campaign can also act. A failed save offers Connect again. A failed removal warns
-that an earlier account may return and offers Retry removal while the temporary account stays connected.
-Put quiet Disconnect beside the account status. Ask before disconnecting. Focus
-`Keep the connection` while connected or `Keep the sign-in` for a saved sign-in alone. Show
-`Disconnecting…` while removal runs. Settings and rail share an account-status function.
-If Disconnect fails to remove the saved sign-in, show `Could not remove saved sign-in` with the reason
-and `Try again`. Retry the removal without asking for a new cookie.
-Rail shortens Signed out of D&D Beyond to Signed out, retaining full hover text. Not connected is the ordinary
-state for local play. The rail, Party and Settings say `Not connected` or `Connected`.
-In the rail, hover and the accessible description name D&D Beyond and explain that
-Splat works without it. Wrap Connected · not
-remembered on two lines with full hover and accessible text. Settings states recovery once.
+- From two reader measures of width, the campaigns and the account stand side by side, each with its own scroll
+  and footer. Below that, they stand in one column, campaigns first. The state of the campaigns lock shows its
+  reason under the heading.
+- A row gives the campaign's name, `Current` or `Open`, its link to D&D Beyond, and its folder only when that is
+  missing. Add the folder to names that repeat. The row's menu has the rest: `Clean up archives…` and
+  `Remove from Splat`.
+- **Add campaign.** A name makes a campaign; a folder that holds one opens it under its saved name. Say
+  `Will create` with the path. `Check folder` or `Browse…` reads a folder first, and the button says what it
+  will do (`AddAction`). A folder that copies a known campaign offers `Add as a new campaign`. With no campaign
+  yet the form stands open and has `Clear`, with Undo.
+- **Edit details** opens in the row with the save row. Changes stay with their campaign when another form opens,
+  and the row then says how to resume them.
+- **Add from D&D Beyond** lists the account's campaigns once connected. A linked one opens its campaign; another
+  offers `Add…`, and `Link to <campaign>` while the open campaign has no link.
+- A result says what was done in the footer of the campaigns: an added copy, a removal and a discarded form each
+  have their own Undo. `Remove from Splat` changes only the registration and keeps the folder. Undo is refused
+  when the settings file or the folder no longer allows it, and it follows the campaign lock.
+- **Archives.** Count spare copies in the background. Show the count older than 90 days, else 30, else 7, with
+  `Clean up…`. The dialog names the folder, has the ages 7, 30, 90 and 365 days, lists the files, and says
+  whether they go to the Trash or for good. `Keep the archives` comes first. The result names each file that
+  could not go.
 
-Campaigns share one action column within `FORM_WIDTH`. Repeat the switcher’s folder labels for
-duplicate names. When no campaign exists, each page that needs one shows its own local Add form.
-Keep the form width steady as the folder preview appears. Offer Connect to D&D Beyond…
-beside Open the Library when disconnected. Keep a pending import separate.
-Propose a folder in Documents for the first campaign and beside it for later campaigns.
-Follow changes to the name until the DM chooses a folder or edits the path. Keep that choice on restart.
-For a typed path, offer `Check folder` even with a blank name. Browse starts the same background
-check after a choice. Typing and recovery never start a scan. Show folder errors and allow another check
-after repair. Check again before writing. Keep the name from the file read-only while opening a campaign.
-Keep the typed name for a new folder or copy.
-Back and Forward revisit setup even before campaign data can load. Show only available
-shortcuts in Keys. Until a campaign is open, Notes takes the DM to Session to add or choose one.
-At first launch, focus Campaign name and explain that a name creates a campaign and Browse opens one.
-Mark the open campaign `Current`. Other rows offer `Open`.
-With existing campaigns and none open, `Open a campaign` opens the switcher on the current page.
+### Account
 
-Use one layout for Add, import and Edit details. Put the action row above the full-width
-Campaign name and Folder rows. Keep Browse… beside Folder. On Add or import, put Cancel
-at the left, the reason or proposed folder beside it and Add campaign at the right.
-Campaign add forms close on success. On first launch
-offer Clear after any input. Undo clear restores both fields and any live suggestion until
-the next edit or submission. It creates no folder. For an existing campaign, show the name in `Campaign.md` and offer
-to open it. Keep `Will create` in view and shorten only the start of a long folder path.
-When an import would link an existing folder, name both campaigns and offer `Open and link`.
-Show the result and Undo on Link and folder. For a copy, explain which folder will change, the
-new heading and IDs, the updated references and the removal of the link before registration.
-Keep `Add as a new campaign` available while the DM types the name. Check the folder
-again on that press. A different path ends the offer. For an existing campaign, enable
-Open campaign even with the name field empty. Edit details focuses and reveals the name field. Keep `Add campaign` available when `Add from D&D Beyond` is collapsed.
-The command opens the local form and focuses Name. Keep any unfinished import.
-If a remote row disappears, return to local Add. Only a matching remote ID can resume an import.
-In the stacked layout, when signed out with existing campaigns, follow
-the open add form with `To import from D&D Beyond, connect your account first.` At first launch
-the account's own invitation follows the form, so omit the extra hint.
-Keep name and folder edits separately for each campaign, even when Add, import or another campaign
-uses the form. Name and folder edits last until the window closes. To resume, choose `Resume details…` for that campaign in
-Settings → Campaigns and account. Restore only the changed fields over the latest saved details. Save and
-Discard clear only that campaign's edits. Ask for the existing Campaign.md folder when moving
-a campaign. A folder error ends with its form. Global read errors stay visible.
-The edit form uses a save row with Cancel or Discard at the left and Save details at the right.
-An unchanged form blocks Save details with `No changes to save.`
-One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses the displayed action.
-Ctrl+S presses the Save of the one form on screen that owns it, and only that Save shows the
-key. In Settings, **Save details** can take the key while the form is open on
-**Campaigns and account**. The account controls leave campaign edits pending.
-On Campaign, follow the [Link and folder](#link-and-folder) rule.
-Details hides Edit details. Above the fields, put state and Discard at the left and Save details
-at the right. Discard restores saved details with Undo discard. Clean forms use Cancel. In the wide layout
-each pane keeps its own footer, `S` below its content, so a result stands under the
-column that owns it. Show each details draft's Undo when its form is open, until the next edit
-or a change to its saved name or folder. Each registered copy keeps its own `Undo add campaign`.
-Opening or adding another campaign preserves both results. Apply the list's switch lock to registration
-Undo. When the added campaign is open, offer `New session` or `Continue session` alongside
-`Build an encounter`. When a session cannot open directly, offer `Open Session`.
-`Remove from Splat` acts immediately and leaves
-`Removed <name>. Folder kept.` with `Undo remove <name>` (locked as Undo add campaign is), one
-result for each removed campaign. Show the reason only while Undo is locked.
-Adding that campaign again ends its removal result.
-Changing or closing the active campaign ends its Added or Opened message. On return, show the
-shortcuts with a neutral label. Keep copy and removal Undo. Removing the open campaign opens
-the first campaign left and names it in the result until the next switch. Undo opens
-the removed one again while that campaign is still open. Undo puts back only the registration and writes no campaign
-file or folder: while the settings file holds the bytes the removal wrote, it gets its earlier bytes back; after
-Splat's own later saves, only that campaign's entry goes back in. A settings file changed outside Splat, and a
-folder or `Campaign.md` that is gone, refuse with the reason, and the Undo stays. The campaign link's result is not
-here: it belongs to Link and folder. The account's footer holds restore and worker errors. One column's result never moves the
-other column. In the stacked layout, show each group’s results directly under that group. Campaign → Link and folder has the same footer for the details form and the link's result. The D&D Beyond list's
-action column starts `L` after the widest remote name. Linked rows name the local campaign and
-offer Open, with the switcher’s lock when it would change campaigns. The current row offers
-`Link and folder`. Use the list labels for the local link status and the Link to action. The picker names the same destination. While the open campaign has no link, each row
-not yet added also offers `Link to <campaign>` before Add…: it links the open campaign and opens Link and folder,
-where the link's result `Campaign link saved.` stands with `Undo link campaign`. Undo puts the campaign's earlier
-link back while the campaign still has the one saved; otherwise it refuses with the reason. The link goes to the
-campaign open at the press, and only while that campaign still has no link. Import opens below its
-chosen row with a new sibling folder filled in. Keep the campaign name in its field and omit a repeated
-heading and the open row’s Add action. Distinguish duplicate remote names with the DM’s name or,
-when that does not distinguish them, the campaign ID. Show the same labels in the link picker. Reload from disk names the local reload
-action.
-
-In Settings, the campaign list checks archive dates in the background on entry, on reload,
-when registrations change and after a clean-up. Keep the link status on one fixed-height line.
-Give the full link name on hover. Beside it, show a muted folder icon, the count older than
-90 days and a quiet `Clean up…`. If none qualify, try 30 days and then 7 days.
-Keep the last counts for the same folders while scanning. The button opens the dialog at the age shown.
-Only when there is no count, offer `Clean up archives…` in the row menu. It opens at 90 days.
-Check the folder on open and when the DM changes the age (7, 30, 90 or 365 days).
-Keep the dialog, age selector and `Keep the archives` in place across reads. Reserve space for a
-full page of files and the delete action. Hide the old list and delete action while checking.
-Name the campaign and full folder and show the count for the selected age.
-When it is zero, suggest an age with matches when one exists.
-Show more files as the window grows taller. For long lists put quiet Previous and Next actions beside the count. Show the
-page number after both buttons and reserve space for a full page on the last page. Show read
-errors first. Group the filenames under their relative folder, repeating the folder at the
-start of a new page. Keep the warning close to the delete action. Give the number going to
-the Trash or being deleted for good across all pages. When both apply, mark each file with
-its destination. `Keep the archives` has the keyboard. With no matches there is no delete action.
-Put the next useful age and its Show action directly below the summary.
-Until Close or Escape, show the number moved to Trash, the number deleted for good and any faults.
+- Sign-in is optional, and the help says so. `Connect…` opens the form under the status with the masked cookie
+  field, how to find the cookie, what Splat does with it and `Remember my D&D Beyond sign-in on this computer`,
+  off at first. `Cancel` closes the form and clears the paste.
+- `Settings::status` gives the one state for this page and the rail. A failed sign-in says so with its reason
+  and keeps the form.
+- Ask before a sign-in replaces or removes a saved one, and before `Disconnect`. The safe choice comes first.
+- When the system's key store refuses a save or a removal, say what may still be stored and offer `Try again`.
+- **About Splat** gives the version, `Keys` (F1), `Report a problem`, which opens the issue page, and
+  `Copy system details`. Splat sends nothing itself.
 
 ### Recording services
 
-Keep the save row (`Save settings` and `Discard`) above the privacy reminder and the scroll area,
-with `XS` above and between them. Align Save with the widest service and instructions layout.
-A hairline separates them from Recording. Align the form and footer with Campaigns.
-Scan for inputs on entry. Offer `Refresh` beside Recording and put input help under its chooser.
-A missing recorder gets an explanation under Recording. `Check input` listens locally for two
-seconds on the selected input without saving settings or audio. Distinguish equal descriptions by device
-name. Keep the check across a refresh while that input and recorder remain available.
-Changing the input ends its result.
-If the installed recorder cannot use the saved microphone, block recording and any restart.
-Keep the input chooser available so the DM can choose System default and save that choice.
-When saved settings lack a required address or model, link to the first missing field beside the
-privacy reminder. Leave `S` clear on the right for the page scrollbar. Opening instructions or
-Saved keys brings the opening lines into view once.
-Remember the address and model of each service while switching choices in an edit. Keep keys separate.
-Pair Speech service with Transcript and summary. Align the pair with the header. Each column is
-340–560 px wide. Stack each pair in the same order when both columns and an `XL` gap no longer
-fit. Use group headings for Recording and the services. Use muted Small labels for Service,
-Address, Model and API key. Mark the key optional for a local service and omit prompts for an empty
-optional key. Keep the masked field at full column width. Put `Remove key` beside the saved status
-and name the service in its accessible label. Confirm with `Keep the key` as the safe choice.
-Show the OpenAI speech
-model example only for OpenAI. Input and Service are `Dropdown`s. Accessible
-names keep service context. An Input opened from elsewhere (a session's Choose input) takes the focus, and the pane's focus arbiter brings it into view with its field and the Recording heading above it (`pane::reveal_with_focus`), with no scroll of its own. Speech setup first explains how to turn
-recording into text. API compatibility help sits beside custom services; Codex limits appear only when
-selected. Combat sync help uses muted Small text. Help on this tab keeps READER_MEASURE, as Account help does,
-and says what a choice does, not how it works (`It cannot change your campaign files.`). The second service
-keeps one name: `Transcript and summary instructions`, `Transcript and summary API key`, and accessible names
-`Transcript and summary service`, `… address` and `… model`. The custom service's help is the Service field's
-own help. A value that blocks processing says so below its own field (`Enter the address.`, `Enter the model’s
-name.`), `XS` below the field and before the field's own help; the field part then keeps `L` before the next
-label, as after any help. A key for another service says why it is not sent; the key's reason and the footer
-say what to do. The speech key is needed only to transcribe audio. The tab's notices (a missing key, a
-settings file that cannot be read or saved, and `A new input applies to the next recording.`
-while one runs) sit in its message footer, `S` below the fields, so the form never moves when one comes or
-goes. Instructions span both service columns below the form, or use a third column when it fits.
-Let each editor grow with the window height. Keep `Use Splat’s own instructions` in place and
-block it while the default is in use. Reset leaves `First pass instructions are Splat’s own again.` (or Second) with its Undo,
-one for each instruction. The settings file is replaced only while it holds the bytes Splat last read or wrote: a
-file changed outside Splat keeps its words, Splat reads it again and says the change was not saved, and an Undo
-refused that way, or by a failed write, stays. When the DM chooses a service that leaves such a field empty, that reason scrolls into view, once; a key
-problem keeps its reason at the key row, so the view stays. A saved key says `Saved on this computer.`;
-`keyring` stays in warnings about the keyring itself.
-
-The masked key field spans the service column. The line below it describes the pasted key first, then
-the saved key, and stays when empty. Leave an optional field quiet until the DM types. A paste alone
-enables Save and Discard. Enter in a filled key field, `Save settings` and Ctrl+S use the same
-checks and ask before replacing an existing key. Name each key, provider and address in the
-confirmation. `Keep the key` or `Keep the saved keys` keeps the whole form. When one part fails,
-say which settings and keys were saved and which still need attention.
-
-Store each purpose, provider and service address with its own key in the desktop keyring. Verify all three
-before sending the key. Never infer a key's owner from the settings file. If the service list cannot
-be read, leave the keyring unchanged and offer Check again.
-Show inactive keys with their purpose, service and address in `Saved keys`. Never show the secrets.
-Offer removal once per key, below the current key's state or in the list. Name the purpose and service in each accessible
-action. Confirm removal with the service and key name. Give `Keep the key` the keyboard first.
-
-Before changing a service or address with a pasted key, ask to discard that paste.
-Focus `Keep the key`. Only confirmation clears that input and its edit history. Ask before Discard drops pasted keys.
-Focus `Keep the changes` in that question.
-Discard leaves saved and temporary keys alone. Undo cannot restore a paste. While a save or removal is
-pending, show which action is in progress.
-If a save fails, the new key lasts until Splat closes and an older key may still be saved. If removal
-fails, offer a retry. Removing a temporary key leaves any older saved key alone. If Splat cannot
-check a key, offer Check again. Warn before closing with an unsaved key or an operation in progress.
-Name each unsaved key's purpose and service. Keep editing reveals the key and offers retry or removal
-even after the DM has switched services.
+- The save row stands above the scroll with one line:
+  `Splat sends nothing until you choose Process. Save settings includes any keys you paste.`
+- **Recording** has the input, `Refresh` and `Check input`, which listens for two seconds and keeps no audio.
+  Name inputs with one description by their device. Say which recorders Splat can use when none is there. A new
+  input applies to the next recording.
+- **Speech service** and **Transcript and summary** each have a service, an address, a model and a key, side by
+  side when both columns fit. Keep the address and model of each service while the DM changes the choice. A
+  field that processing needs says so below itself.
+- **Keys.** Keep one key for each purpose, service and address in the system's key store, never in the settings
+  file. A key is never sent to another service or address; say which one it is for. The masked field takes a new
+  key, and the line under it says what is saved. Ask before a saved key is replaced or removed, before a change
+  of service drops a pasted key, and before Discard drops one. A key that could not be saved lasts until Splat
+  closes; offer `Try again` and warn before closing.
+- **Saved keys** lists the keys of other services with `Remove key`. Never show a key.
+- **Transcript and summary instructions** holds one text for each pass. `Use Splat’s own instructions` puts back
+  the default, with Undo.
+- When the settings file changed outside Splat, a clean form follows it. Under unsaved changes offer
+  `Compare changes`, `Keep mine` and `Use the file’s words`. For a file that cannot be read offer
+  `Read it again` and `Replace it with these settings`, and for a file that is gone `Make it again`. Keep the
+  fields that Splat does not know.
 
 ### Touchpad
 
-The Settings header's `App preferences` action opens and reveals Touchpad.
-On Campaigns and account, put a Touchpad section under About Splat. Keep the sample available while
-the section is open so the DM can move the pointer from the control to the sample.
-Scrolling speed is a dropdown with 1×, 2×, 4×, 8× and 12×,
-default 4×, with Small help `Applies at once. Try it as you scroll. Mouse wheels keep their speed.`: the one
-setting that does not wait for a Save ([How settings apply](#how-settings-apply)). Save it with the computer in
-ui-state.json, not with the campaign. Include numbered rows in a short scroll area to try each speed.
+`App preferences` in the page header opens **Touchpad** under About Splat. **Scrolling speed** applies at once
+and is kept on this computer. Rows beside it let the DM try the speed.
 
 ## Icons
 
