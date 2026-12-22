@@ -1160,7 +1160,7 @@ impl RenderOnce for Markdown {
                     },
                 );
         }
-        if viewing.is_none() && kept.read(cx).viewing.is_some() {
+        if viewing.is_none() {
             kept.update(cx, |kept, _| kept.viewing = None);
         }
         if let Some(viewing) = viewing {
