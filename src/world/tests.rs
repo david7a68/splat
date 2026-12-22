@@ -75,7 +75,7 @@ impl Desk {
         self.hold();
     }
 
-    /// Tells the texts which drafts and Undo steps name a note.
+    /// Tells the texts which drafts name a note.
     fn hold(&mut self) {
         let texts = self.reader.texts().clone();
         texts.set_drafts(self.reader.draft_uses(), HashSet::new());
@@ -419,6 +419,8 @@ fn a_discarded_field_comes_back_only_to_its_own_place() {
 
     // A copied campaign has the same note ids. The words stay with the first campaign.
     desk.field(status, "gone");
+    desk.reader.add_to_log();
+    desk.reader.set_log_words("Left at dawn.");
     let copy = Desk::new(&[(HOB, &desk.read(HOB))]);
     let other = Campaign::local(Uuid::from_u128(78), "Copy", copy.dir.path());
     let index = Arc::new(ContentIndex::load(&[], Some(&other)).unwrap());
@@ -426,11 +428,17 @@ fn a_discarded_field_comes_back_only_to_its_own_place() {
     desk.reader.clear();
     (desk.reader).open_item(&index.items[index.at_path(HOB).unwrap()]);
     assert_eq!(desk.reader.field_words(status), None);
+    let item = &index.items[index.at_path(HOB).unwrap()];
+    assert!(desk.reader.log_view(item, &index).is_none());
     desk.reader.save_field(status);
+    desk.reader.save_log();
     assert_eq!(copy.read(HOB), desk.read(HOB));
     desk.load();
     desk.show(HOB);
     assert_eq!(desk.reader.field_words(status), Some("gone"));
+    let log = desk.reader.log_view(desk.item(HOB), &desk.index);
+    assert_eq!(log.unwrap().words, "Left at dawn.");
+    desk.reader.discard_log();
 
     // The note goes away: its words wait, by name, and a discard has an Undo.
     fs::remove_file(desk.dir.path().join(HOB)).unwrap();
@@ -1006,6 +1014,9 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
             panic!("{link} names one file");
         };
         assert_eq!(desk.index.items[at].entry.path, path);
+        let from = crate::lookup::NoteFile::new(Uuid::from_u128(1), path);
+        let own = desk.index.resolve_link("#Log", Some(&from));
+        assert!(matches!(own, Go::Own(_)), "a heading of its own file");
     }
     // The copy holds another note now: the repair writes nothing.
     let other = typed(8, "Sparrow", "splat_type: npc", "");
