@@ -117,9 +117,14 @@ impl Library {
         let (at, note) = (self.open?, self.open_note().filter(|_| self.dirty())?);
         let loaded = self.loaded.as_ref()?;
         let id = note.entry.as_ref().map(|entry| entry.id);
+        // A file that moved is listed beside the place that the draft knows.
+        let one = matches!(
+            self.disk,
+            Some(DiskChange::Moved { .. } | DiskChange::Looking { .. })
+        );
         Some(Source {
             file: note.file(),
-            unique_id: id.filter(|&id| loaded.only_entry(id) == Some(at)),
+            unique_id: id.filter(|&id| one || loaded.only_entry(id) == Some(at)),
             baseline: note.text.to_string(),
             manifest_gone: note.manifest_gone,
             words: self.draft.as_str().to_owned(),
@@ -189,14 +194,8 @@ impl Library {
     /// DM. Nothing when the place of the file is not known.
     pub(super) fn restore_source(&mut self, source: Source) -> Option<()> {
         let loaded = self.loaded.as_mut()?;
-        let (key, mut path) = source.file;
-        let at = loaded.file(key, &path).or_else(|| {
-            let moved = loaded.only_entry(source.unique_id?)?;
-            let note = &loaded.notes[moved];
-            let known = loaded.owners.iter().any(|owner| owner.key() == key);
-            (note.owner.key() == key || known).then(|| path.clone_from(&note.path))?;
-            Some(moved)
-        });
+        let (key, path) = source.file;
+        let at = loaded.file(key, &path);
         let now = at.map(|at| loaded.notes[at].clone());
         let owner = match &now {
             Some(note) => note.owner.clone(),
@@ -220,10 +219,11 @@ impl Library {
                 None
             }
             Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
-            _ => {
-                let text = owner.root().and_then(|root| read_disk(root, &path).ok()?);
-                Some(DiskChange::at_path(text))
+            None if source.unique_id.is_some() => {
+                self.stale = true;
+                Some(DiskChange::Looking { save: false })
             }
+            _ => Some(DiskChange::in_place(&owner, &path)),
         };
         let at = match at {
             Some(at) if disk.is_none() => at,

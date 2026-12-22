@@ -13,7 +13,7 @@ mod recovery;
 mod tests;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Made, MadeRefusal},
+    content_workspace::Made,
     design::{self, Acts, memo::Revision, text_draft::TextDraft},
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
     persistence::Module,
@@ -245,12 +245,8 @@ impl Library {
             if let Some(path) = used {
                 return Err(format!("The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."));
             }
-            made.undo(campaigns).map_err(|refused| match refused {
-                MadeRefusal::Changed(why) | MadeRefusal::Retry(why) => why,
-            })?;
-            if let Some(folder) = made.folder() {
-                library.wrote(folder);
-            }
+            made.undo(campaigns)?;
+            made.folders().for_each(|folder| library.wrote(folder));
             Ok(())
         });
     }
@@ -321,7 +317,11 @@ impl Library {
                 Err(mpsc::TryRecvError::Empty) => {}
                 answer => {
                     self.pending = None;
+                    let looking = matches!(self.disk, Some(DiskChange::Looking { .. }));
                     match answer {
+                        answer if looking && !changed && !self.stale => {
+                            self.follow_file(&answer.ok().and_then(Result::ok).unwrap_or_default());
+                        }
                         _ if changed || self.stale || self.dirty() => self.stale = true,
                         Ok(Ok(loaded)) => self.accept(loaded, campaigns),
                         Ok(Err(error)) => self.load_error = Some(error),
@@ -334,7 +334,9 @@ impl Library {
             }
         }
         let first = self.loaded.is_none() && self.load_error.is_none();
-        if self.pending.is_none() && (first || (changed || self.stale) && !self.dirty()) {
+        let looking = matches!(self.disk, Some(DiskChange::Looking { .. }));
+        let may_load = looking || !self.dirty();
+        if self.pending.is_none() && (first || (changed || self.stale) && may_load) {
             self.reload(ctx, campaigns);
         }
         if self.pending.is_none() && !self.stale && !changed {

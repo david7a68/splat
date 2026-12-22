@@ -93,8 +93,7 @@ use splat::content::overrides::{Base, Overrides};
 use splat::{content::Entry, execution::dice::Random};
 use splat_party::party::calendar_time;
 pub use splat_session_records::encounter_run::{
-    DeletedRun, RunDeletions, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing,
-    find_run,
+    DeletedRun, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing, find_run,
 };
 use splat_session_records::encounter_run::{prep_parts, state_words};
 use std::{
@@ -1300,24 +1299,6 @@ impl Run {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn write_in_progress_run(
-    campaign: Uuid,
-    directory: &Path,
-    name: &str,
-    source: Uuid,
-    participants: Vec<(Participant, i64)>,
-) -> Result<(), String> {
-    write_in_progress_run_with(
-        campaign,
-        directory,
-        name,
-        source,
-        participants,
-        &format!("# {name}\n\nPhases and completion are resolved manually."),
-    )
-}
-
-#[cfg(any(test, feature = "test-support"))]
 fn fixture_run_id(campaign: Uuid, directory: &Path, name: &str) -> Result<Uuid, String> {
     let id = splat::character::stable_id(&format!("visual:run:{campaign}:{name}"));
     if directory.join(format!("{id}.json")).exists() {
@@ -1329,27 +1310,7 @@ fn fixture_run_id(campaign: Uuid, directory: &Path, name: &str) -> Result<Uuid, 
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn write_in_progress_run_with(
-    campaign: Uuid,
-    directory: &Path,
-    name: &str,
-    source: Uuid,
-    participants: Vec<(Participant, i64)>,
-    details: &str,
-) -> Result<(), String> {
-    write_in_progress_run_marked(
-        campaign,
-        directory,
-        name,
-        source,
-        participants,
-        details,
-        &[],
-    )
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn write_in_progress_run_marked(
+pub fn write_in_progress_run(
     campaign: Uuid,
     directory: &Path,
     name: &str,
@@ -1392,26 +1353,6 @@ pub fn write_in_progress_run_marked(
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn write_ended_run(
-    campaign: Uuid,
-    directory: &Path,
-    name: &str,
-    source: Uuid,
-    outcome: &str,
-    participant: Participant,
-) -> Result<crate::timeline::RunFact, String> {
-    write_ended_run_with(
-        campaign,
-        directory,
-        name,
-        source,
-        outcome,
-        vec![participant],
-        &format!("# {name}"),
-    )
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn write_ended_run_with(
     campaign: Uuid,
     directory: &Path,
     name: &str,

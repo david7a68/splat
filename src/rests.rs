@@ -527,9 +527,7 @@ mod tests {
     fn rest_blockers_follow_the_target_and_play_state() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let mut app = World::build(root, &root.join("cache"), "rest-blockers", Seed::Plain)
-            .unwrap()
-            .app();
+        let mut app = World::build(root, &root.join("cache"), "rest-blockers", Seed::Plain).app();
         let ctx = StateContext::new();
         let campaign = app.campaigns.active_campaign().unwrap();
         app.sessions.poll(&ctx, Some(&campaign), &mut app.timeline);

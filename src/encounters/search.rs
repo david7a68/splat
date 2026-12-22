@@ -1,7 +1,7 @@
 //! What the finder beside the roster offers: creatures, the party and saved groups.
 
 use super::*;
-use crate::content_workspace::{DuplicateCopy, Made};
+use crate::content_workspace::DuplicateCopy;
 use crate::lookup::{ContentIndex, EntryFile, Folder};
 use crate::matching::{self, Rank, Typed};
 use crate::world::IdentityNoun;
@@ -491,12 +491,11 @@ impl Encounters {
         let Some(active) = &self.active else { return };
         match campaigns.choose_in_campaign(active.id, package, Some(entry)) {
             Ok(write) => {
-                let act = Made::choice(write).act().clone();
                 let words = format!("{name} is now chosen for this campaign.");
                 let undo = format!("Undo choose {name}");
                 self.acts
                     .done(format!("choice:{entry}"), words, undo, move |world| {
-                        act.undo()?;
+                        write.undo()?;
                         world.read_after_write();
                         Ok(())
                     });
@@ -568,24 +567,21 @@ fn duplicate_repairs(index: &ContentIndex, words: &str) -> Vec<DuplicateRepair> 
                 && crate::library::encounter_uses_entry(&other.entry, entry)
         });
         let users: Vec<_> = encounters.map(|other| other.entry.name.clone()).collect();
-        let noun = IdentityNoun::of(entry);
+        let noun = IdentityNoun::of(entry).word();
         let file = |copy: &DuplicateCopy| {
             let path = copy.path();
             path.rsplit('/').next().unwrap_or(path).to_owned()
         };
         let files = copies.iter().enumerate().map(|(at, copy)| {
             let kept = copies.iter().find(|other| *other != copy);
-            let help = kept.filter(|_| !users.is_empty()).map(|kept| {
-                let by = crate::world::KeptBy::Encounters(&users);
-                let words = crate::world::duplicate_consequence(by, &file(kept), at == 0);
-                words.as_str().to_owned()
-            });
-            let label = crate::world::separate_choice(noun, &file(copy)).label();
+            let help = kept
+                .filter(|_| !users.is_empty())
+                .map(|kept| crate::world::duplicate_consequence(&users, &file(kept), at == 0));
+            let label = format!("Make {} a separate {noun}", file(copy));
             (copy.clone(), label, help)
         });
-        let cause = design::outcome::Fault::cause(&crate::world::DuplicateIdentity(noun));
         repairs.push(DuplicateRepair {
-            warning: cause.as_str().to_owned(),
+            warning: format!("These two files claim to be the same {noun}."),
             files: files.collect(),
         });
     }
