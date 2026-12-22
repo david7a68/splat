@@ -608,7 +608,7 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
     let title = kit::text::lines(Type::Body, c.text, row.name.clone(), 2);
     let facts = kit::v_flex().flex_1().min_w_0().py(XS).child(title);
     let path = row.id.split_once(':').map_or("", |(_, path)| path);
-    let mut content = Vec::new();
+    let (mut content, mut below) = (Vec::new(), None);
     match &row.kind {
         RowKind::Unread(_) => {}
         RowKind::Run { encounter, .. } => {
@@ -616,7 +616,15 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
             let detail = detail
                 .id(("run-detail", at))
                 .with_tooltip(row.detail.clone());
-            content.push(facts.child(detail).into_any_element());
+            // In a narrow list the time of the save needs the width under the buttons.
+            let facts = match compact {
+                true => {
+                    below = Some(detail);
+                    facts
+                }
+                false => facts.child(detail),
+            };
+            content.push(facts.into_any_element());
             content.push(details::resume(row, false, cx));
             if let Some(path) = encounter {
                 let words = format!("Edit {}", row.name);
@@ -693,6 +701,16 @@ fn line(root: &mut SplatRoot, at: usize, compact: bool, cx: &mut Context<SplatRo
         }
     }
     content.push(menu(format!("menu:{path}"), row, &[], cx).into_any_element());
+    if let Some(below) = below {
+        let line = kit::h_flex().gap(S).w_full().children(content);
+        content = vec![
+            kit::v_flex()
+                .w_full()
+                .child(line)
+                .child(below)
+                .into_any_element(),
+        ];
+    }
     kit::Row::new(("encounters-item", at), format!("Select {}", row.name))
         .listed(keys.listed())
         .height(Density::Scan.row().max(MIN_TARGET) + M)

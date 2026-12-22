@@ -812,7 +812,7 @@ fn tables(
             state.turn(0);
             state.find_table = Some(String::new());
         }));
-    let clear = (!results.is_empty() || replaces).then(|| {
+    let clear = (!results.is_empty() || replaces || wrong.is_some()).then(|| {
         let clear = list.set(cx, |state| {
             state.roll = None;
             state.turn(0);

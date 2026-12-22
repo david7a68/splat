@@ -4512,7 +4512,7 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
         shell.click("Use Cinder Wolf");
         let lines = footer(shell);
         assert!(cleared(&lines), "{act}: the replacement ends it: {lines:?}");
-        shell.click_starting("Undo ");
+        shell.click("Undo replace Ember Cultist");
         let lines = footer(shell);
         assert!(warned(&lines), "{act}: Undo brings it back: {lines:?}");
     };

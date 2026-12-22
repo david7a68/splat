@@ -432,7 +432,7 @@ impl Encounters {
                 self.add_new(self.add_table_now(), id, &name);
                 self.made_creature(id, name, act);
             }
-            None => {}
+            None => self.acts.changed(format!("creature:{id}")),
         }
         Ok(())
     }
