@@ -1,6 +1,5 @@
 //! Carry-over (F5 of `docs/design/session-cycle.md`): what the last session left, added to this
 //! session's note in one act with its exact Undo; and an embed of a session note's heading,
-//! which the note editor draws by its target.
 use super::gpui_facade::{NotePreview, NotePreviews, PreviewContent};
 use super::{Plan, Sessions, written_prose};
 use crate::note_editor::comments::Commented;
@@ -21,13 +20,10 @@ use serde_yaml_ng::Value;
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 use uuid::Uuid;
 
-/// The line above a recap that a recording's processing wrote, as Carry over copies it.
 const DRAFT_LINE: &str = "> This draft was written automatically. Check it against your memory.";
 const RECAP: &str = "Recap of last time";
 const PLAN: &str = "Plan for tonight";
 
-/// The note's threads heading: the first of `THREAD_HEADINGS` that it holds outside a comment,
-/// else the first.
 pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
     let body = found.body();
     let headings = crate::sessions::THREAD_HEADINGS;
@@ -43,14 +39,12 @@ pub(super) fn threads_heading(found: &Headings<'_>) -> &'static str {
 }
 const WHAT_HAPPENED: &str = "What happened";
 
-/// One part that a note carried, as `carried_parts` names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Part {
     Recap,
     Plan,
     Threads,
-    /// A word Splat does not write. It is kept out of what Splat writes back.
     #[serde(other)]
     Other,
 }
@@ -66,7 +60,6 @@ impl Part {
     }
 }
 
-/// What a note's properties say it carried: the one owner of "is it done?".
 #[derive(Debug, Default, Deserialize)]
 struct Carried {
     carried_from: Option<Uuid>,
@@ -74,25 +67,16 @@ struct Carried {
     carried_parts: Vec<Part>,
 }
 
-/// The carry-over properties of a note's whole text. Properties that cannot be read carry
-/// nothing.
 fn carried(text: &str) -> Carried {
     properties_yaml(text)
         .and_then(|inner| serde_yaml_ng::from_str(inner).ok())
         .unwrap_or_default()
 }
 
-/// The units of `body` that start in `range`, as Carry over copies and compares them
-/// (`Headings::blocks`): each line of words and each heading line that is not blank, as the
-/// note holds it; and each code block whole, with its fences and its blank lines, without the
-/// line ending of its last line. A line in a code block is never a unit of its own. Line
-/// endings read as `\n`, so a block from a `\r\n` note is the same block.
 fn units<'a>(
     found: &'a Headings<'_>,
     range: std::ops::Range<usize>,
 ) -> impl Iterator<Item = Unit<'a>> + 'a {
-    // A line inside a comment is hidden in the formatted note. No section carries it
-    // or counts it as held, just as the plan skips it (`plan_entries_in`).
     let body = found.body();
     let comments = Commented::of(body);
     let source: Vec<_> = body.lines().collect();
@@ -131,12 +115,9 @@ fn units<'a>(
         .filter(|unit| !unit.text().trim().is_empty())
 }
 
-/// One unit of a section that Carry over copies (`units`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Unit<'a> {
-    /// A line of words or of a heading.
     Line(std::borrow::Cow<'a, str>),
-    /// A whole code block.
     Code(std::borrow::Cow<'a, str>),
 }
 
@@ -148,7 +129,6 @@ impl Unit<'_> {
     }
 }
 
-/// The units under the heading `heading` (`units`, `Headings::section`).
 fn section_units<'a>(
     found: &'a Headings<'_>,
     heading: &str,
@@ -157,8 +137,6 @@ fn section_units<'a>(
     units(found, words)
 }
 
-/// Whether a part's words hold a code block that they do not close (`Kind::Code`): copied, it
-/// would turn what follows it in this note into code. Such a part is not carried.
 fn holds_open_code(words: &str) -> bool {
     let found = headings(words);
     found
@@ -166,28 +144,18 @@ fn holds_open_code(words: &str) -> bool {
         .any(|block| block.kind == Kind::Code { closed: false })
 }
 
-/// What the last session left, as its note and its recordings hold it when read.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Source {
     pub(super) id: Uuid,
-    /// `Session 1`, as the result and a refusal name it.
     pub(super) name: String,
-    /// The name an Obsidian link uses: the note's file name.
     link: String,
-    /// The note has prose under `What happened`.
     written: bool,
-    /// The newest processed recording's recap. It is the recap while `What happened` has no
-    /// prose, and it tells a draft that is still that recap from one the DM changed.
     processed: Option<String>,
-    /// The plan's lines still to come, as this note gets them: links kept, boxes empty.
     plan: Vec<String>,
-    /// The open threads that are not ticked.
     threads: Vec<String>,
 }
 
 impl Source {
-    /// Read the last session's note and its recordings now. `Err` holds the words of a note
-    /// that cannot be read.
     pub(super) fn read(
         note: &Note,
         folder: &Path,
@@ -199,7 +167,6 @@ impl Source {
             .map_err(|_| format!("Splat cannot read {name}’s note."))?;
         let body = body_of(&text);
         let played = super::plan::played_in(book.events(), Some(note.id), plan.saved_runs, true);
-        // The note's headings, read once for every section below.
         let found = headings(body);
         Ok(Self {
             id: note.id,
@@ -208,7 +175,6 @@ impl Source {
             processed: processed_recap(folder, note.id),
             written: written_prose(&found).is_some(),
             plan: to_come(&found, &plan.targets, played),
-            // A code block is one thread, copied whole; a ticked line stays behind.
             threads: section_units(&found, threads_heading(&found))
                 .filter(|unit| match unit {
                     Unit::Line(line) => !task_parts(line).is_some_and(|(done, _)| done),
@@ -219,13 +185,11 @@ impl Source {
         })
     }
 
-    /// The processed recap, which the Last time line reads when `What happened` has none.
     pub(super) fn processed(&self) -> Option<&str> {
         self.processed.as_deref()
     }
 }
 
-/// The recap of the newest recording of a session that was processed.
 pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
     list_recordings(folder, session)
         .into_iter()
@@ -236,11 +200,6 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
         })
 }
 
-/// The lines of a plan that are still to come, as the plan pane counts them: a scene that is
-/// not done, a line that links a fight that was not played (also one with a paused run), and a
-/// line that links a group. Copied as the note holds them, links kept and boxes empty. The
-/// plan's lines and links are the one list every plan reader takes (`plan_entries_in`), and a
-/// play takes the plan's links by the plan's one rule (`plan::take_played`).
 fn to_come(
     found: &Headings<'_>,
     targets: &super::plan::Targets,
@@ -250,7 +209,6 @@ fn to_come(
     let source: Vec<_> = found.body().lines().collect();
     let mut copied_until = 0;
     for entry in crate::sessions::plan_entries_in(found) {
-        // Count every fight in plan order, even inside a scene copied whole.
         let keep = if entry.is_fight_line(targets) {
             let mut waiting = false;
             for link in &entry.links {
@@ -271,7 +229,6 @@ fn to_come(
                 copied_until = crate::sessions::item_end(&source, entry.at);
                 lines.push(ticked(&source[entry.at..copied_until].join("\n"), false));
             }
-            // A link without its parent must not join the preceding scene.
             PlanLine::Links(_) => {
                 lines.push(source[entry.at].trim_start_matches([' ', '\t']).to_owned())
             }
@@ -280,37 +237,25 @@ fn to_come(
     lines
 }
 
-/// What the act does with the recap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Recap {
-    /// Carried before, or the DM's words in this note were kept then.
     Done,
-    /// This note has the DM's own words under the heading. They stay, and the part is done.
     Kept,
-    /// The last session has no recap yet.
     Later,
-    /// The embed line of the last session's `What happened`.
     Embed,
-    /// The processed recap, copied under its warning line.
     Draft,
-    /// The embed takes the place of a draft that is still the processed recap.
     Swap,
-    /// The processed recap holds a code block it does not close: not carried (`holds_open_code`).
     Unclosed,
 }
 
-/// What `Carry over` adds to this note now.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Offer {
     recap: Recap,
     plan: Vec<String>,
     threads: Vec<String>,
-    /// The parts not carried because their words hold a code block they do not close
-    /// (`holds_open_code`): the act carries the others, and says which and why.
     unclosed: Vec<Part>,
 }
 
-/// A line without its list mark or task box, as two lines compare.
 fn bare(line: &str) -> &str {
     let line = line.trim();
     task_parts(line).map_or_else(
@@ -325,7 +270,6 @@ fn bare(line: &str) -> &str {
     )
 }
 
-/// The draft as a copied processed recap stands in a note.
 fn draft_block(recap: &str) -> String {
     format!("{DRAFT_LINE}\n\n{}", recap.trim())
 }
@@ -335,8 +279,6 @@ fn embed_line(source: &Source) -> String {
 }
 
 impl Offer {
-    /// What the act would add to a note's whole text, or `None` when nothing is left to carry
-    /// from `source`.
     pub(super) fn of(text: &str, source: &Source) -> Option<Self> {
         let carried = carried(text);
         if carried.carried_from.is_some_and(|from| from != source.id) {
@@ -361,8 +303,6 @@ impl Offer {
         } else {
             Recap::Later
         };
-        // A scene and an open thread can have the same words. Only the
-        // destination section can already hold the item, including its children.
         let found = headings(body);
         let fresh = |part, heading, lines: &[String]| -> Vec<String> {
             if done(part) {
@@ -383,8 +323,6 @@ impl Offer {
             threads: fresh(Part::Threads, threads_heading(&found), &source.threads),
             unclosed: Vec::new(),
         };
-        // A part whose words hold a code block they do not close is not carried: copied, it
-        // would turn what follows it in this note into code.
         if offer.recap == Recap::Draft
             && holds_open_code(&draft_block(
                 source.processed.as_deref().unwrap_or_default(),
@@ -405,7 +343,6 @@ impl Offer {
         (offer.count() > 0 || !offer.unclosed.is_empty()).then_some(offer)
     }
 
-    /// Each changed recap, plan line and open thread counts once.
     fn count(&self) -> usize {
         usize::from(matches!(
             self.recap,
@@ -414,8 +351,6 @@ impl Offer {
             + self.threads.len()
     }
 
-    /// `Not carried: the open threads. A code block there is not closed.`, for the parts not
-    /// carried (`Offer::unclosed`); empty when every part carries.
     fn unclosed_words(&self) -> String {
         let parts: Vec<&str> = self
             .unclosed
@@ -436,7 +371,6 @@ impl Offer {
         }
     }
 
-    /// `the recap, 2 plan lines and 2 open threads`: only what the act adds.
     fn listed(&self, recap: &str) -> String {
         let count = |count: usize, one: &str, more: &str| match count {
             0 => None,
@@ -454,7 +388,6 @@ impl Offer {
         splat_campaign::and_list(&parts)
     }
 
-    /// The action's hover: what it will add.
     pub(super) fn hover(&self) -> String {
         let listed = self.listed("recap");
         let mut words = if listed.is_empty() {
@@ -478,7 +411,6 @@ impl Offer {
         words
     }
 
-    /// The act's result: it names only what it added.
     fn result(&self, source: &Source) -> String {
         let listed = self.listed("the recap");
         let mut words = if listed.is_empty() {
@@ -504,24 +436,16 @@ impl Offer {
     }
 }
 
-/// The byte range of the words under the heading `heading` (`crate::sessions::section`).
 fn section_span(body: &str, heading: &str) -> Option<(usize, usize)> {
     crate::sessions::section(body, heading).map(|section| (section.words.start, section.words.end))
 }
 
-/// One write of a carry into the proposed words: the bytes it replaced, how long its words are,
-/// and where the carried block is in them.
 type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
 
-/// Put `block` below what a heading holds, or add the heading at the end of the note. The
-/// words go in at a block boundary (`Headings::blocks`): after the section's last block, or,
-/// in a section with no words, before the heading that ends it. Nothing else changes: every
-/// byte of the note before and after the inserted words stays as it was.
 pub(super) fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
     let found = headings(body);
     let (at, before, after) = match found.section(heading).map(|section| section.words) {
         Some(std::ops::Range { start, end }) => {
-            // The section's last block that holds words.
             let last = found
                 .blocks(start..end)
                 .filter(|block| match block.kind {
@@ -532,9 +456,7 @@ pub(super) fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
             match last {
                 Some(last) => {
                     let at = last.lines.end;
-                    // After a list line, the new lines go on with the list.
                     let list = matches!(last.kind, Kind::Words(line) if bare(line) != line.trim());
-                    // The note's last line, with no line ending, ends first.
                     let ending = if body[..at].ends_with('\n') { "" } else { "\n" };
                     let gap = if list { "" } else { "\n" };
                     (at, format!("{ending}{gap}"), "\n".to_owned())
@@ -545,7 +467,6 @@ pub(super) fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
                     } else {
                         "\n"
                     };
-                    // A blank line after the heading, and before the heading that follows.
                     let gap = if body[start..end].is_empty() {
                         "\n"
                     } else {
@@ -577,8 +498,6 @@ pub(super) fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
     (at..at, new.len(), words..words + block.len())
 }
 
-/// The carried blocks placed so far, by section, after one more write `put` of a block into
-/// `section`: a block after the bytes it replaced moves with them.
 fn placed_after(
     placed: &mut Vec<(&'static str, std::ops::Range<usize>)>,
     section: &'static str,
@@ -594,21 +513,13 @@ fn placed_after(
     placed.push((section, at));
 }
 
-/// Why `carry` gives no words.
 #[derive(Debug, PartialEq)]
 pub(super) enum Uncarried {
-    /// Nothing is left to carry, or the note's properties cannot be written.
     Nothing,
-    /// Read back, a carried line would not show in its section (`inserted_in`).
     NotShown(crate::sessions::NotShown),
-    /// Every part left to carry holds a code block it does not close (`Offer::unclosed`).
     Unclosed,
 }
 
-/// This note's whole text with what is left to carry from `source`, and what the act added.
-/// The one maker of a carry's write. Its last step reads the new words back as the app will
-/// (`inserted_in`): each carried line must stand in the section it was meant for, or nothing is
-/// written and no part is marked carried.
 pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Uncarried> {
     let offer = Offer::of(text, source).ok_or(Uncarried::Nothing)?;
     if offer.count() == 0 {
@@ -650,7 +561,6 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
         let put = add_below(&mut body, threads, &offer.threads.join("\n"));
         placed_after(&mut placed, threads, put);
     }
-    // Read back: each carried block's span stands in its section (`inserted_in`).
     for (section, range) in placed {
         crate::sessions::inserted_in(&body, section, range).map_err(Uncarried::NotShown)?;
     }
@@ -669,7 +579,6 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
         }
     }
     parts.sort_by_key(|part| *part as u8);
-    // The one join of a session note's head and words (`NoteFile::join`).
     let text = patch_fields(
         &splat_content_ui::note_draft::NoteFile::join(&crate::sessions::SessionNote, prefix, &body),
         &[
@@ -689,27 +598,17 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
     Ok((text, offer))
 }
 
-/// The result of the last note act of this feature on one session, kept by that session's ID:
-/// another session, another page or an act elsewhere leaves it.
 enum Outcome {
-    /// What the act did, and its Undo, while the note's text is what the act left.
     Done {
         words: String,
         undo: NoteUndo,
-        /// The draft's revision when the Undo was last checked.
         seen: u64,
-        /// The session it carried from (`Session 1`), which its Undo names.
         from: String,
     },
-    /// Why the act (or its Undo) wrote nothing, until the note's text changes.
     Refused { refusal: Refusal, seen: u64 },
-    /// Its Undo took the carried words out of the draft, and the note could not be saved: the
-    /// failed save, until the note saves or its text changes again (review of PR 631, P2).
     UndoNotSaved { seen: u64 },
 }
 
-/// Whose carry-over result it is: the session note the act changed. A session's ID is its own
-/// in every campaign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CarryOwner {
     session: Uuid,
@@ -717,23 +616,16 @@ struct CarryOwner {
 
 design::results::result_scope!(CarryOwner, ());
 
-/// A session's carry-over result in the page's store: its owner only, for the footer's order
-/// (issued at the act) and its press's ticket. Its words and Undo come from `Carries::results`,
-/// which holds the Undo (it follows the note to a moved file, `Carries::moved`) and ends it.
 struct CarryMark(CarryOwner);
 
 impl design::results::Kept for CarryMark {
     type Owner = CarryOwner;
-    // Its result ended (the note's text changed, its Undo was done): `Carries::end`.
-    // A folder scan keeps it; the note's own words end it.
     const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> CarryOwner {
         self.0.clone()
     }
 }
 
-/// Why a carry-over act (`undo`: its Undo) could not change the session note: the cause from
-/// the note act's fault, and the step that lets the DM try again.
 fn carry_refusal(fault: &ActFault, from: &str, into: &str, undo: bool) -> Refusal {
     let name = |name: &str, fallback| Name::new(name).unwrap_or(Name::fallback(fallback));
     let (from, into) = (
@@ -749,23 +641,14 @@ fn carry_refusal(fault: &ActFault, from: &str, into: &str, undo: bool) -> Refusa
     Refusal::new(act, cause, Recovery::First(step))
 }
 
-/// The results of carry-over acts, by the session note each act changed; the prepared previews
-/// of the open note; and whether the selected session is prepared, as last worked out.
 #[derive(Default)]
 pub(super) struct Carries {
     results: BTreeMap<Uuid, Outcome>,
-    /// Each result of `results` in the page's store, for its footer order and ticket.
     marks: design::Results<CarryOwner, CarryMark>,
-    /// The session's previews and their inputs. A folder scan prepares them again, as the
-    /// notes that embeds show can change.
     read: Option<(ReadKey, NotePreviews)>,
-    /// Reuse unchanged embed targets between keystrokes. An outside change
-    /// invalidates them at the folder scan or a new link index.
     embeds: Option<(EmbedKey, Embeds)>,
-    /// How often a frame asked for previews, and how often they were made.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) read_counts: crate::test_support::Counts,
-    /// `preparing`'s answer for the selected, current and recording sessions and the Timeline.
     preparing: Option<(PreparingKey, bool)>,
 }
 
@@ -777,28 +660,22 @@ type PreparingKey = (
 );
 
 impl Carries {
-    /// The act on `session` made `outcome`: it replaces that session's earlier result, and the
-    /// page's store issues its order now. Other sessions' results keep theirs.
     fn record(&mut self, session: Uuid, outcome: Outcome) {
         self.results.insert(session, outcome);
         self.marks.record(CarryMark(CarryOwner { session }));
     }
 
-    /// `session`'s result ended: its entry in the store ends with it.
     fn end(&mut self, session: Uuid) {
         self.results.remove(&session);
         self.marks.owner_changed(&CarryOwner { session });
     }
 
-    /// The folder was scanned: an embed's note can have changed or gone, and an event can have
-    /// moved to another session.
     pub(super) fn scanned(&mut self) {
         self.read = None;
         self.embeds = None;
         self.preparing = None;
     }
 
-    /// The note moved to a new file, and its Undo follows it.
     pub(super) fn moved(&mut self, from: &Path, to: &Path) {
         self.read = None;
         self.embeds = None;
@@ -809,8 +686,6 @@ impl Carries {
         }
     }
 
-    /// A result ends at another change of its note's text. Checked only when the draft's
-    /// revision changed, so a quiet frame compares nothing.
     fn end_what_changed(&mut self, session: Uuid, draft: Option<&crate::sessions::Draft>) {
         let Some(draft) = draft else {
             return;
@@ -832,12 +707,6 @@ impl Carries {
 }
 
 impl Sessions {
-    /// Whether this session is being prepared: it is the session that new events go to, and it
-    /// has no played fight, no open run and no live recording. Carry-over is a prep act, and so
-    /// is a Day, Travel or rest that the DM plans: those do not end it.
-    /// The events are looked through only when the Timeline changes (its revision: an edit, a
-    /// read of the file, a fight moved into this session), or when another of these inputs
-    /// changes; not on a quiet frame.
     pub(super) fn preparing(&mut self, session: Uuid, book: &Book) -> bool {
         let key = (
             session,
@@ -861,8 +730,6 @@ impl Sessions {
         answer
     }
 
-    /// The session `Carry over` reads: the one this note carried from, once it did, or else
-    /// the one before it.
     pub(super) fn carry_source(
         &self,
         previous: &Note,
@@ -881,8 +748,6 @@ impl Sessions {
         Some(Source::read(note, folder, plan, book))
     }
 
-    /// What `Carry over` would add now, as its hover says it, or why it is blocked. Read again
-    /// only when the note's words change.
     pub(super) fn carry_offer(&mut self) -> Option<Result<(String, String), String>> {
         let revision = self.draft.as_ref().map(crate::sessions::Draft::revision)?;
         let (_, Some(last)) = self.last_time.as_mut()? else {
@@ -916,8 +781,6 @@ impl Sessions {
         }
     }
 
-    /// The act. It reads the last session again at the click, and writes nothing when what the
-    /// line offered changed; otherwise one save of this note through `Draft::apply`.
     pub(super) fn carry_over(
         &mut self,
         session: Uuid,
@@ -925,8 +788,6 @@ impl Sessions {
         plan: &Plan<'_>,
         book: &Book,
     ) {
-        // The line can be a frame old: a fight that came into this session since ends prep, and
-        // the press writes nothing (the line no longer offers it).
         if !self.preparing(session, book) {
             return;
         }
@@ -938,7 +799,6 @@ impl Sessions {
             .as_ref()
             .and_then(|(_, last)| last.as_ref()?.source.clone());
         let now = self.carry_source(previous, plan, book);
-        // The two sessions as a refusal names them.
         let into_label = self
             .notes
             .iter()
@@ -961,7 +821,6 @@ impl Sessions {
         let source = match (&now, &shown) {
             (Some(Ok(now)), Some(Ok(shown))) if now == shown => now.clone(),
             (Some(Err(_)), _) => {
-                // The last session's note cannot be read now.
                 let refusal = Refusal::new(
                     FailedAct::NotCarried { from, into },
                     Cause::Unreadable(File::LastSessionNote),
@@ -972,7 +831,6 @@ impl Sessions {
                 return;
             }
             (Some(Ok(_)), _) => {
-                // What the line offered is not what the last note holds now: read it again.
                 let refusal = Refusal::new(
                     FailedAct::NotCarried { from, into },
                     Cause::OfferChanged,
@@ -1007,7 +865,6 @@ impl Sessions {
             Err(Uncarried::Nothing) => None,
         });
         if unclosed {
-            // Every part left holds a code block it does not close: nothing is written.
             let refusal = Refusal::new(
                 FailedAct::NotCarried { from, into },
                 Cause::CodeNotClosed(File::LastSessionNote),
@@ -1035,12 +892,6 @@ impl Sessions {
         self.carries.record(session, outcome);
     }
 
-    /// The result of the open session's act, in the Session page's message footer, so that the
-    /// Last time line, the tabs and the plan never move when it comes or goes: its words and
-    /// `Undo carry over from <session>`, or why it wrote nothing. It is that note's, so it shows
-    /// also when the last session can no longer be found. A save that failed says so, and the Undo still works.
-    /// The result keeps the order its act issued in the page's store (`Carries::record`); its
-    /// Undo stays in `Carries::results`, which follows the note to a moved file.
     pub(super) fn carry_in_messages<'f>(
         &self,
         frame: &'f crate::design::outcome::PaneFrame,
@@ -1085,17 +936,12 @@ impl Sessions {
         }
     }
 
-    /// A result ends at another change of its note's text; checked once a frame, before the
-    /// footer draws it.
     pub(super) fn end_carry_results(&mut self) {
         if let Some(session) = self.selected {
             self.carries.end_what_changed(session, self.draft.as_ref());
         }
     }
 
-    /// `Undo carry over from <session>`: the act's own Undo, on this session's note, by its
-    /// line's `ticket`: a result replaced or ended since is gone, and nothing changes. When it
-    /// cannot apply, the footer says why.
     pub(super) fn undo_carry(&mut self, session: Uuid, ticket: Option<design::results::Ticket>) {
         let Some(ticket) = ticket else {
             return;
@@ -1115,14 +961,12 @@ impl Sessions {
         };
         match undo.undo(draft) {
             Ok(()) => {}
-            // The Undo is in the draft; only its save failed, and the note saves it later.
             Err(ActFault::NotSaved(..)) => {
                 let seen = draft.revision();
                 self.carries.record(session, Outcome::UndoNotSaved { seen });
             }
             Err(fault) => {
                 let seen = draft.revision();
-                // A refused Undo is an act of its own: its result takes a new order.
                 self.carries.record(
                     session,
                     Outcome::Refused {
@@ -1135,12 +979,8 @@ impl Sessions {
     }
 }
 
-/// Why an embed of a note shows nothing (`lookup::embed::Fault`, the one rule every reader
-/// asks).
 pub(super) use crate::lookup::embed::Fault as EmbedFault;
 
-/// An embed whose session note or heading is gone. The editor shows the link's
-/// note name and heading, a warning, and the step (link the session again).
 #[derive(Clone, Debug)]
 pub(super) struct EmbedGone {
     name: String,
@@ -1160,8 +1000,6 @@ impl design::outcome::Fault for EmbedGone {
     }
 }
 
-/// The words after a change of the note may hold the same embeds. Keep only
-/// those still used by this session in this scan of the campaign.
 type Embeds = std::collections::HashMap<String, Option<PreviewContent>>;
 type EmbedKey = (Option<Uuid>, Option<u64>, design::memo::Revision);
 
@@ -1175,9 +1013,6 @@ struct ReadKey {
     playing: bool,
 }
 
-/// The session notes by every end of their paths that a link can name (as Obsidian reads a link): whole
-/// folder names, lower case, without `.md`. Made once for each preparation, in O(notes × the
-/// depth of their paths).
 struct SessionPaths(std::collections::HashMap<String, Vec<usize>>);
 
 impl SessionPaths {
@@ -1203,7 +1038,6 @@ impl SessionPaths {
         Self(ends)
     }
 
-    /// The notes a link names: the whole path, or its end at a folder, in any case.
     fn named(&self, link: &str) -> &[usize] {
         let link = link.to_lowercase();
         let link = link.trim_start_matches('/').trim_end_matches(".md");
@@ -1212,8 +1046,6 @@ impl SessionPaths {
 }
 
 impl Sessions {
-    /// Gather only previews. The document stays the draft's Markdown, including
-    /// every line behind a preview. A changed preview can never change the note.
     pub(super) fn note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
@@ -1270,8 +1102,6 @@ impl Sessions {
         let compact =
             super::compact_plan(&found, &plan.targets, &model.scene_lines(), events, beside)
                 .filter(|(range, _)| range.start >= start);
-        // Keep every prompt in place during prep. In play, still leave a place
-        // to write if the only words are in the plan beside the note.
         let written = |range| super::has_written_text(&found, range);
         let collapse = key.playing
             && match &compact {
@@ -1338,8 +1168,6 @@ impl Sessions {
         Some(items)
     }
 
-    /// Resolve an embed only when its target or the campaign changed. None
-    /// means that the original link stays in the note, as for a Library entry.
     fn embed_preview(
         &self,
         index: &crate::lookup::ContentIndex,
@@ -1367,8 +1195,6 @@ impl Sessions {
             ))
         });
         Some(match index.resolve_link(name, source.as_ref()) {
-            // The index may not have read a new session yet. Keep a link
-            // that matches a session path unless the heading is missing.
             crate::world::Go::Missing(_) => match (paths.named(name), heading) {
                 ([], Some(heading)) => gone(heading),
                 ([], None) => fault(EmbedFault::Missing {
@@ -1404,7 +1230,6 @@ impl Sessions {
                         None => gone(heading.unwrap_or_default()),
                     }
                 } else {
-                    // Show the current file, even when the index read older words.
                     let text = self.campaign.as_ref().and_then(|campaign| {
                         fs::read_to_string(campaign.path.join(&item.entry.path)).ok()
                     });

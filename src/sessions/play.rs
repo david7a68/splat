@@ -14,7 +14,6 @@ pub enum SessionPlace {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resume {
     pub session: Uuid,
-    /// Still names the note if it is missing.
     pub label: String,
     pub section: Option<Section>,
 }
@@ -22,7 +21,6 @@ pub struct Resume {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Section {
     pub words: String,
-    /// An ordinal cannot identify a section after an outside edit.
     pub repeated: bool,
 }
 
@@ -38,7 +36,6 @@ impl Sessions {
         }
     }
 
-    /// Play, Begin combat and recording all leave the same offer for next time.
     pub(super) fn choose(&mut self, choice: Option<SessionPlace>) {
         let target = match &choice {
             None => EventTarget::Latest,
@@ -74,7 +71,6 @@ impl Sessions {
         (session.is_none() || owner.is_some() && owner != session).then_some(lock)
     }
 
-    /// A new activity in the same session keeps its live heading.
     pub(super) fn play_for_activity(&mut self, session: Uuid, label: String) {
         if self.explicit_play() == Some(session) {
             return;
@@ -90,8 +86,6 @@ impl Sessions {
         })));
     }
 
-    /// Only a running fight can take the suggested note. A restored fight keeps
-    /// the destination of its own event while new work waits for Resume.
     pub(super) fn follow_fight(&mut self, book: &super::Book) {
         let reopened = self.reopened_run.take();
         if self.running.is_none() {
@@ -133,8 +127,6 @@ impl Sessions {
         }
     }
 
-    /// Change where play goes without replacing an open editor. A composition
-    /// stays with its own note until the editor accepts the last characters.
     pub fn switch_play(&mut self, session: Uuid) -> bool {
         if self.play_blocked(Some(session)).is_some() {
             return false;
@@ -167,8 +159,6 @@ impl Sessions {
         true
     }
 
-    /// The live place still names the session if its note is between syncs.
-    /// Only the play bar needs this. New work needs the actual note.
     pub fn live_place(&self) -> Option<&Resume> {
         match self.place()? {
             SessionPlace::Resume(place) if self.explicit_play() == Some(place.session) => {
@@ -198,7 +188,6 @@ impl Sessions {
         if self.resume_offer() != Some(offer) {
             return;
         }
-        // Preserve the destination after play, even if a fight owns it for now.
         let next = self
             .latest_destination()
             .is_none()
@@ -228,14 +217,11 @@ impl Sessions {
         .then_some("Splat cannot read this note. Check the Session page.")
     }
 
-    /// An offer can outlive its note. Read the folder and the draft at the press.
     pub fn resume_play(&mut self, offer: &Resume) -> bool {
         if self.resume_offer() != Some(offer) {
             return false;
         }
         let id = offer.session;
-        // The same scan that follows a move for the editor. A form usually
-        // postpones it, but this press needs a current list even then.
         if self.form.is_some() {
             self.refresh();
         } else {
@@ -260,8 +246,6 @@ impl Sessions {
         }
     }
 
-    /// A different fight can now occupy the saved path. Only its own event
-    /// can tell us where it belongs.
     pub fn restore_run(&mut self, id: Uuid, (saved, session): (Uuid, Option<Uuid>)) {
         self.reopened_run = Some(if saved == id {
             ReopenedRun::Saved(session)
@@ -270,8 +254,6 @@ impl Sessions {
         });
     }
 
-    /// An open run keeps its destination even through a gap in sync. A run
-    /// restored over a different file must not inherit this run's session.
     pub fn run_destination(&self) -> Option<Uuid> {
         if let EventTarget::Interrupted(owner) = self.events_to {
             return owner;

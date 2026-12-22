@@ -1,6 +1,5 @@
 //! The session's recordings (`Sessions::recordings_tab`): one row per recording with its size,
 //! state, results and actions, its marked events, and the text being read
-//! (`reading_view`); and the dialog that deletes a recording (`delete_dialog`).
 use crate::design::outcome::plain::ChoiceForm as Kind;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{
@@ -55,7 +54,6 @@ pub(super) fn preview_button(
         }))
 }
 
-/// A retry can belong to a different session, on any page. Read once on the press.
 pub(crate) fn preview_dialog(
     root: &mut SplatRoot,
     window: &Window,
@@ -122,7 +120,6 @@ pub(super) fn render(
     let rows = app
         .sessions
         .gv_recording_rows(&app.processing, &app.timeline);
-    // Keep Add at the start of the wider slot for On the Timeline.
     let label_width = kit::measure::width(window, Type::Small, ON_TIMELINE)
         + kit::measure::icon_width(window, Type::Small, icons::OK)
         + XS * 3.0;
@@ -296,8 +293,6 @@ fn row(
     }
     if !actions.is_empty() || reason_link.is_some() {
         let mut line = kit::wrapping_row().gap(S);
-        // A blocked choice says why beside it (`Stop recording first.`), unless the reason is a
-        // link of its own.
         let why = actions
             .iter()
             .find_map(|choice| choice.blocked.clone())
@@ -343,8 +338,6 @@ fn row(
                 .on_click(on(cx, path.clone(), RecordingAct::OpenSettings(link))),
             );
         }
-        // The same disclosure the command verifies must travel with each file,
-        // even when several recordings go to the same service.
         column = if let Some((words, reveal)) = disclosure {
             let help = kit::target(kit::help(words), format!("Processing details: {name}"));
             column
@@ -433,8 +426,6 @@ fn row(
                 )
                 .into_any_element(),
             };
-            // Keep one action slot even when it falls below the facts.
-            // Adding a marker must not change the width left for its title.
             column = column.child(
                 kit::flex_row()
                     .flex_wrap()
@@ -481,7 +472,6 @@ fn row(
         .into_any_element()
 }
 
-/// Reveal a finished WAV without opening a player. A moved clip leaves the folder.
 fn show_in_folder(_root: &mut SplatRoot, audio: &std::path::Path, _cx: &mut Context<SplatRoot>) {
     let found = audio.is_file();
     let path = if found {
@@ -523,7 +513,6 @@ fn marker_add(
         .on_click(on(cx, path, RecordingAct::AddMarker(suggestion)))
 }
 
-/// A recording's text, one part at a time (`reading_view`).
 fn reading(
     root: &mut SplatRoot,
     width: gpui::Pixels,
@@ -613,7 +602,6 @@ fn reading(
     let tabs = if tabs.width(window) <= width {
         tabs.into_any_element()
     } else {
-        // Keep Ctrl+Tab in the reader even when only its current choice fits.
         tabs.in_menu(window, cx);
         kit::Dropdown::keyed("reading-choice", "Recording view", views, Some(made))
             .small()
@@ -780,7 +768,6 @@ fn reading(
         .into_any_element()
 }
 
-/// The selected comment's own line, with its action immediately after its words.
 fn reading_text(
     made: u8,
     part: usize,
@@ -858,14 +845,12 @@ fn reading_text(
         .into_any_element()
 }
 
-/// `Delete this recording?`, while one waits for the DM's choice.
 pub(super) fn delete_dialog(
     root: &mut SplatRoot,
     window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let (title, files) = root.app.sessions.gv_confirm_delete()?;
-    // The words come from where the files go, as the delete does (`RecordingShown::bin`).
     let (words, confirm) = if root.app.sessions.gv_delete_to_trash() {
         (
             "Move these files to the Trash. The Timeline stays as it is.",

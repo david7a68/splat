@@ -11,7 +11,6 @@ actions!(session_form, [LeaveForm]);
 
 const FORM: &str = "SessionForm";
 
-/// The date lives outside the title row. Both are one details form.
 pub(super) fn owns_save(root: &SplatRoot) -> bool {
     root.pages.save.in_form(super::super::save::Single::Session)
 }
@@ -79,8 +78,6 @@ pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
         }))
 }
 
-/// Keep the date with its draft. Clicking it puts the caret here, while
-/// clicking the pencil in the header puts the caret in the title.
 pub(super) fn metadata(
     root: &mut SplatRoot,
     date: String,
@@ -105,7 +102,6 @@ pub(super) fn metadata(
             .gap(S)
             .child(controls(cx).w(L * 9.).max_w_full().child(date));
         if sessions.gv_date_only() {
-            // Move the date and both actions together when the toolbar is narrow.
             row = row.flex_none().max_w_full().child(fields(root, cx));
         }
         return row.into_any_element();
@@ -141,7 +137,6 @@ pub(super) fn metadata(
     row.into_any_element()
 }
 
-/// The number and title replace the draft picker. The date stays above the editor.
 pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let Some(form) = root.app.sessions.gv_form() else {
         return div().into_any_element();
@@ -259,8 +254,6 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .into_any_element()
 }
 
-/// `Delete this session?`, while it waits for the DM's choice: what goes (the note) and what
-/// stays (its events, fights and recordings, which keep the session's id).
 pub(super) fn delete_dialog(
     root: &mut SplatRoot,
     window: &gpui::Window,

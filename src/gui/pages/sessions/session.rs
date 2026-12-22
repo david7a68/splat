@@ -14,7 +14,6 @@ use gpui::{
 use std::rc::Rc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
-/// The session pane's footer press: the page's `gv_session_press`.
 pub(super) fn on_session_press() -> footer::OnPress {
     Rc::new(|root, press, _, _| {
         with_plan(root, |sessions, _, book, plan| {
@@ -23,10 +22,7 @@ pub(super) fn on_session_press() -> footer::OnPress {
     })
 }
 
-/// The ordinary notebook views share a saved width. A spatial canvas has its own.
 pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
-    // Keep the picker’s full minimum beside both arrows. The other views
-    // share that minimum so switching them never shifts the draft.
     let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
     let natural = ((limit - L) * 0.375).clamp(least, px(640.));
     kit::EdgeColumn::new(
@@ -52,8 +48,6 @@ pub(super) fn render(
     else {
         return (gone(root, window, cx), super::Columns::single(width));
     };
-    // Reserve Lookup’s footprint when all three columns fit comfortably.
-    // The window size determines the initial view only.
     let lookup = root.side_width(window, cx).unwrap_or_default();
     let with_lookup = width + lookup - root.lookup_width(window, cx);
     let reader = super::note::natural_frame_width();
@@ -73,8 +67,6 @@ pub(super) fn render(
     let temporary_list = shown && panel == Panel::List && narrow;
     let paired = shown && panel == Panel::Editor;
     let canvas = shown && panel == Panel::Canvas;
-    // At a narrow width, two full-width views are easier to read than two
-    // columns in which even a short sentence wraps four times.
     let stacked = paired && narrow;
     let left = if canvas {
         let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
@@ -104,8 +96,6 @@ pub(super) fn render(
         px(0.)
     };
     let available = width - offset;
-    // Keep both versions near the writing measure. Reserve the same
-    // outside edge before Compare so the editor and its tools stay put.
     let width = if root.app.sessions.gv_conflict() {
         width.min(offset + LIST_MEASURE * 2. + L)
     } else {
@@ -155,8 +145,6 @@ pub(super) fn render(
         .child(super::form::metadata(root, date, cx));
     let top = kit::v_flex().flex_none().w(start + edge).child(toolbar);
     let content_width = if stacked { edge } else { left_width - S };
-    // The pickers start above the first column. Recording consent uses
-    // the draft even with a plan or reference beside it.
     let columns = super::Columns {
         first: if offset > px(0.) {
             content_width
@@ -252,8 +240,6 @@ pub(super) fn render(
             })]))
         })
         .flatten();
-    // Measure only the space below Last time. A carry-over summary
-    // can wrap, and does not belong to either the plan or the draft.
     let writing = kit::v_flex()
         .flex_1()
         .min_h_0()
@@ -282,8 +268,6 @@ pub(super) fn render(
     let body = body
         .child(draft)
         .children(versions.map(|versions| div().flex_none().w(spare).h_full().child(versions)));
-    // With two editors the plan is above both columns. Its Add menus can use
-    // the left editor's height, staying clear of its splitter and scroll bar.
     let shared_room =
         paired.then(|| kit::layer::room_start(width - content_width + super::plan::menu_lane()));
     let body = kit::v_flex()
@@ -321,7 +305,6 @@ pub(super) fn render(
     .unwrap_or_default();
     let scope = kit::UndoScope::new("session");
     let mut footer = footer::lines(history, &scope, lines, on_session_press(), cx);
-    // The plan shows the results of all events of its session, and so this one.
     let act = root.app.sessions.gv_event_act();
     let act = act.filter(|_| !root.app.sessions.agenda_open());
     let shown = |found: &crate::design::acts::Act<_>| Some(found.id) == act;
@@ -343,7 +326,6 @@ pub(super) fn note_tools(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let status = root.app.sessions.gv_note_status().map(|mut status| {
-        // Keep the outline and Source still through an autosave. Warnings can grow.
         use crate::design::save_row::SaveWord;
         let saved = if root.app.sessions.gv_editing_details() {
             "Note saved"
@@ -373,8 +355,6 @@ pub(super) fn note_tools(
             },
         )
     });
-    // The note's outline: how many words it shows (read once per revision of its words), and
-    // its headings, a choice putting the caret on one.
     let entity = cx.weak_entity();
     let menu = root
         .app
@@ -384,7 +364,6 @@ pub(super) fn note_tools(
         .map(|(snapshot, words)| {
             let menu =
                 kit::note_outline::button("session-outline", "session-outline-button", words);
-            // The headings' items are made only while the menu is open.
             menu.items_when_open(move || {
                 let headings = snapshot.headings();
                 let base = snapshot.revision;
@@ -444,7 +423,6 @@ pub(super) fn settings_link() -> kit::Link {
     kit::Link::new("record-settings", "Recording settings")
 }
 
-/// The record control: `Record` or `Stop recording`.
 pub(super) fn record_control(
     root: &mut SplatRoot,
     control: RecordControl,
@@ -500,14 +478,10 @@ pub(super) fn record_control(
     }
 }
 
-/// Switching play can remove this name as recording starts. Budget the same
-/// single line for either choice. Stop also says the full name on keyboard focus.
 pub(super) fn recording_owner_width(window: &Window) -> Pixels {
-    // Budget a four-digit session number even when the title has to elide.
     kit::measure::width(window, Type::Small, "Session 9999: …")
 }
 
-/// The live status stays above every view. Consent opens over it, from Record.
 pub(super) fn record_line(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -681,7 +655,6 @@ pub(super) fn record_line(
                     "Start recording"
                 };
                 let focus = kit::focus::own_handle(&"record-start".into(), window, cx);
-                // A second Enter starts the chosen session only when no switch is involved.
                 if opening && request.switch_from.is_none() {
                     window.focus(&focus, cx);
                 }
@@ -745,7 +718,6 @@ pub(crate) fn navigate(
     cx.notify();
 }
 
-/// Carry over always uses last time, even while comparing another session.
 fn last_time(
     root: &mut SplatRoot,
     last: LastTimeView,
@@ -797,8 +769,6 @@ fn last_time(
         + carry
             .as_ref()
             .map_or(px(0.), |button| L + button.width(window));
-    // Give up the recap, then the summary and finally the action's
-    // place on this line before cutting the session number.
     let title = kit::measure::width(window, Type::Body, &label);
     let minimum = title.min(L * 7.);
     let detail = kit::measure::width(window, Type::Small, &summary) + XS;
@@ -836,9 +806,6 @@ fn last_time(
     kit::v_flex().child(row).children(parts).into_any_element()
 }
 
-/// The open note's file went from the folder while its words are still here: the same header
-/// as a note (the file's name and the draft's state), the record line, and the editor with the
-/// draft's choices in its footer.
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let name = root.app.sessions.gv_draft_name();

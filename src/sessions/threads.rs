@@ -23,7 +23,6 @@ pub struct Thread {
     pub words: String,
 }
 
-/// A snapshot of the section. A press carries its session and original line.
 pub struct Threads {
     pub session: Uuid,
     pub source: Uuid,
@@ -120,7 +119,6 @@ impl Edit {
         let mut after = body.to_owned();
         match self {
             Self::Complete(thread) => {
-                // An open task must still have this exact text at the original byte offset.
                 if !lines.contains(thread) {
                     return None;
                 }
@@ -161,7 +159,6 @@ fn completing_a_thread_changes_only_its_visible_box() {
         );
         assert_eq!(complete.patch(&body.replace("Ira", "Uma")), None);
     }
-    // A comment interrupts the box itself. A later box belongs to the words.
     assert!(
         open("## Open threads\n- [%%note%% ] Ask [[Ira]] [ ]\n")
             .1
@@ -234,7 +231,6 @@ impl Sessions {
         Some(view)
     }
 
-    /// Another note may be open on Sessions. Never change that selection or borrow its words.
     fn with_thread_note<R>(
         &mut self,
         session: Uuid,
@@ -295,7 +291,6 @@ impl Sessions {
             draft.apply(session, Apply::Now, |body| change.patch(body))
         });
         match result {
-            // Words that wait for a save need the open draft that holds them.
             Err(ActFault::NotSaved(why, _)) if self.session_draft(session).is_none() => {
                 self.threads.error = Some((session, subject, why.to_string()));
                 false

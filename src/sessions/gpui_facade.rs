@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The New session form or the fields edited in place in the notebook.
 pub struct FormView {
     pub editing: Option<Uuid>,
     pub number: String,
@@ -26,13 +25,10 @@ pub struct FormView {
     pub template: String,
     pub error: Option<String>,
     pub changed: bool,
-    /// The reason Save waits or the new note's path.
     pub creation: crate::design::layout::Creation<String>,
-    /// Ask for the keyboard in the title (once).
     pub focus_title: bool,
 }
 
-/// Which of the form's words the DM changed.
 #[derive(Clone, Copy, Debug)]
 pub enum FormField {
     Number,
@@ -41,33 +37,24 @@ pub enum FormField {
     Template,
 }
 
-/// A press in a message footer (`design::outcome::Press`): it carries a kept line's ticket.
 pub type FooterPress = Press<SessionAct>;
 
-/// One footer line, in the footer's order (`design::outcome::plain`).
 pub type FooterLine = plain::PlainLine<SessionAct>;
 
-/// One row of the session list.
 #[derive(Clone)]
 pub struct ListRow {
     pub id: Uuid,
     pub title: String,
-    /// The note's file name, when another row has the same title and date.
     pub file: Option<String>,
-    /// The second line starts with the date, followed by any recording and session state.
     pub detail: String,
     pub excerpt: Option<String>,
-    /// The state's icon, word and colour (a live recording, a processed result), if any.
     pub state: Option<super::RecordingStatus>,
     pub current: bool,
     pub selected: bool,
-    /// Its note has work that is not saved (`Sessions::unsaved_note`).
     pub unsaved: bool,
-    /// The full words of a short state, for the row's name and hover.
     pub spoken: Option<String>,
 }
 
-/// What the session list was made for: the notes, their searched words and the search.
 #[derive(Clone, PartialEq)]
 pub struct ListKey {
     notes: crate::design::memo::Revision,
@@ -75,33 +62,21 @@ pub struct ListKey {
     search: String,
 }
 
-/// The session list as rows (#1092): the shown notes in the list's order, and the notes that
-/// share their label and date with another. Made once per change of the notes, their words or
-/// the search (`Sessions::gv_list`); a frame makes only the rows in view from it
-/// (`Sessions::gv_list_row`).
 pub struct ListModel {
-    /// The shown notes' places in the notes, rising.
     rows: Vec<usize>,
-    /// Only displayed body hits need an excerpt. Keep each once per query and scan.
     excerpts: Vec<std::cell::OnceCell<Option<String>>>,
     query: String,
-    /// The notes whose label and date another note has too: each one's file name shows.
     twins: std::sync::Arc<std::collections::HashSet<Uuid>>,
-    /// The search has words and no note holds them.
     pub nothing_found: bool,
-    /// Which build of the list this is: each build has a new one, so a place in one list
-    /// (the keyboard's row) is never taken for a place in the next.
     pub made: u64,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many times this thread made the session list's model or its rows (tests).
     pub static LIST_MADE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 impl ListModel {
-    /// How many rows the list shows.
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -111,7 +86,6 @@ impl ListModel {
     }
 }
 
-/// Each open title picker borrows the same two indexes as the session list.
 pub struct Titles {
     places: Arc<std::collections::HashMap<Uuid, usize>>,
     twins: Arc<std::collections::HashSet<Uuid>>,
@@ -122,7 +96,6 @@ impl Titles {
         self.places.get(&id).copied()
     }
 
-    /// No filter takes no allocation. A filter visits only the folder index's matches.
     pub fn matching(&self, sessions: &Sessions, words: &str) -> Option<Vec<usize>> {
         let ids = sessions.folder_read.search(words)?;
         let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.place(id)).collect();
@@ -130,7 +103,6 @@ impl Titles {
         Some(rows)
     }
 
-    /// An equal title and date need a path, even if the files share a name.
     pub fn twin_path(&self, sessions: &Sessions, note: &Note) -> Option<String> {
         self.twins.contains(&note.id).then(|| {
             let folder = sessions.folder.as_deref();
@@ -144,21 +116,15 @@ impl Titles {
 }
 
 impl Sessions {
-    // The session list.
 
-    /// The session list's search words.
     pub fn gv_list_search(&self) -> &str {
         &self.list_search
     }
 
-    /// The DM typed in the session list's search.
     pub fn gv_set_list_search(&mut self, words: &str) {
         words.clone_into(&mut self.list_search);
     }
 
-    /// The session list as rows, made again only when the notes, their words or the search
-    /// changed. The search reads the folder's word index (`SessionFolder::search`), never a
-    /// note.
     pub fn gv_list(&mut self) -> std::rc::Rc<ListModel> {
         let key = ListKey {
             notes: self.notes.revision(),
@@ -196,7 +162,6 @@ impl Sessions {
         model
     }
 
-    /// The next visible note, or the previous one at the end of the filtered list.
     pub(super) fn next_in_list(&mut self, id: Uuid) -> Option<Uuid> {
         let list = self.gv_list();
         let index = *self.note_places().get(&id)?;
@@ -209,7 +174,6 @@ impl Sessions {
         Some(self.notes[*at].id)
     }
 
-    /// Both title pickers share the list's order and the index of ambiguous titles.
     pub fn gv_titles(&mut self) -> Titles {
         let notes = &self.notes;
         let twins = std::sync::Arc::clone(self.list_twins.get_or(notes.revision(), || {
@@ -236,7 +200,6 @@ impl Sessions {
         self.folder_read.words_revision()
     }
 
-    /// Where each note's id is in the notes, made once per change of them.
     pub(super) fn note_places(&mut self) -> &Arc<std::collections::HashMap<Uuid, usize>> {
         let notes = &self.notes;
         self.ids.get_or(notes.revision(), || {
@@ -253,7 +216,6 @@ impl Sessions {
         })
     }
 
-    /// The destination for new events (`current`), by the map of ids: O(1) on a frame.
     pub fn gv_list_playing(&mut self) -> Option<Uuid> {
         if self.destination().flatten().is_some() {
             self.note_places();
@@ -261,8 +223,6 @@ impl Sessions {
         self.current()
     }
 
-    /// The row of the list `model` at `row` (from `gv_list`), as `list_pane` words it;
-    /// `current` from `gv_list_playing`.
     pub fn gv_list_row(
         &self,
         model: &ListModel,
@@ -279,7 +239,6 @@ impl Sessions {
         Some(shown)
     }
 
-    /// The list's row of the open session, if the list shows it.
     pub fn gv_list_selected(&mut self, model: &ListModel) -> Option<usize> {
         let selected = self.selected?;
         let place = *self.note_places().get(&selected)?;
@@ -295,8 +254,6 @@ impl Sessions {
             .map(str::to_owned)
     }
 
-    /// Jump only after the selected note has accepted the switch. Its live
-    /// draft can differ from the words indexed at the previous folder scan.
     pub fn gv_show_list_match(&mut self, id: Uuid) {
         self.gv_show_match(id, &self.list_search.clone());
     }
@@ -314,8 +271,6 @@ impl Sessions {
         }
     }
 
-    /// Find already knows the selected byte, including hidden Markdown.
-    /// The session reader only removes lines and trailing plan marks.
     pub fn gv_show_excerpt(&mut self, id: Uuid, excerpt: &crate::lookup::panel_view::Excerpt) {
         if self.selected != Some(id) || self.gv_locked() {
             return;
@@ -330,12 +285,10 @@ impl Sessions {
         }
     }
 
-    /// The session of the list's row `row`.
     pub fn gv_list_id(&self, model: &ListModel, row: usize) -> Option<Uuid> {
         Some(self.notes.get(*model.rows.get(row)?)?.id)
     }
 
-    // The page and its header.
 
     pub fn gv_templates_shown(&self) -> bool {
         self.view == View::Templates
@@ -353,7 +306,6 @@ impl Sessions {
         &self.notes
     }
 
-    /// The revision used by the session id index (`note_places`).
     pub fn gv_notes_revision(&self) -> crate::design::memo::Revision {
         self.notes.revision()
     }
@@ -375,14 +327,12 @@ impl Sessions {
         })
     }
 
-    /// Only a second file in the current deletion question offers Separate copy.
     pub fn gv_delete_copy(&self, at: usize) -> Option<BannerAct> {
         let ask = &self.delete_ask()?.target;
         let (path, _) = ask.files.get(at)?;
         (at > 0).then(|| self.copy_action(ask.id, path))
     }
 
-    /// Prefer the page’s shared index. An action can also run before the first frame.
     pub fn gv_selected_note(&self) -> Option<&Note> {
         let id = self.selected?;
         if let Some(places) = self.ids.get(self.notes.revision()) {
@@ -393,15 +343,11 @@ impl Sessions {
         self.notes.iter().find(|note| note.id == id)
     }
 
-    /// The note of session `id`, by the map of ids made once per change of the notes: O(1) on a
-    /// frame with no change. The first note with the id wins, as in `gv_selected_note`.
     pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
         let at = *self.note_places().get(&id)?;
         self.notes.get(at)
     }
 
-    /// A file that needs a decision takes the pane first. A locally saved
-    /// form behind it comes back when the DM resolves the file.
     pub fn gv_form_open(&self) -> bool {
         self.gv_form_heading().is_some()
     }
@@ -419,14 +365,12 @@ impl Sessions {
         self.new_template.is_some()
     }
 
-    /// Other sessions wait until the DM chooses what to keep of the open note.
     pub fn gv_locked(&self) -> bool {
         self.draft
             .as_ref()
             .is_some_and(super::Draft::needs_attention)
     }
 
-    /// Only details for the open note can share its page.
     pub fn gv_editing_details(&self) -> bool {
         self.view == View::Notes
             && self.gv_form_open()
@@ -439,7 +383,6 @@ impl Sessions {
             && !self.folder_missing()
     }
 
-    /// The header's `New template`.
     pub fn gv_new_template(&mut self) {
         self.templates_list_only = false;
         if self.new_template.is_none() {
@@ -448,7 +391,6 @@ impl Sessions {
         self.template_error = None;
     }
 
-    /// The words of the page that replaces everything while the folder cannot be used.
     pub fn gv_folder_fault(&self) -> String {
         self.folder_error.as_ref().map_or_else(
             || "The session folder is not available.".to_owned(),
@@ -456,7 +398,6 @@ impl Sessions {
         )
     }
 
-    /// The page's notice ends when the DM moves to another session or view (`show`).
     pub fn gv_follow_context(&mut self) {
         if let Some(previous) = self.before_panel.take()
             && self.gv_note_of(previous).is_some()
@@ -474,7 +415,6 @@ impl Sessions {
         self.notice_context = Some(context);
     }
 
-    // The form.
 
     pub fn gv_form(&mut self) -> Option<FormView> {
         let focus_title = self
@@ -522,8 +462,6 @@ impl Sessions {
         }
     }
 
-    /// The notebook keeps its date in the draft toolbar while the number and
-    /// title are edited in the header. Only the clicked field takes focus.
     pub fn gv_date_field(&mut self) -> Option<(&str, bool)> {
         let form = self.form.as_ref()?;
         let focus = self
@@ -536,7 +474,6 @@ impl Sessions {
     pub fn gv_edit_date(&mut self) {
         self.gv_edit_details();
         if let Some(form) = &mut self.form {
-            // Never hide pending title or number changes behind a date-only Save.
             form.date_only = form.number == form.opened[0] && form.title == form.opened[1];
         }
         self.focus_form = Some(FormField::Date);
@@ -560,7 +497,6 @@ impl Sessions {
         })
     }
 
-    /// The pencil beside the draft title edits this session's number and title.
     pub fn gv_edit_details(&mut self) {
         self.focus_form = Some(FormField::Title);
         if !self.resume_form(self.selected)
@@ -585,12 +521,8 @@ impl Sessions {
         }
     }
 
-    // The list.
 
-    /// One note's row of the list; `twin`: another note has its label and date.
     fn list_row(&self, note: &Note, twin: bool, current: Option<Uuid>) -> ListRow {
-        // Counted inside the row: its note, and each recording alert it reads (at most one of
-        // each kind is kept, `alerts`).
         #[cfg(any(test, feature = "test-support"))]
         LIST_MADE.with(|made| {
             let (models, rows) = made.get();
@@ -665,25 +597,21 @@ impl Sessions {
         }
     }
 
-    /// A press on a row of the list.
     pub fn gv_choose(&mut self, id: Uuid) {
         self.leave_form();
         self.select(Some(id));
     }
 
-    // The session pane.
 
     pub fn gv_recording_count(&self) -> usize {
         self.recordings.len()
     }
 
-    /// The menu reads the snapshot's headings only when it opens.
     pub fn gv_note_outline(&self) -> Option<(Snapshot, usize)> {
         let body = &self.draft.as_ref()?.body;
         Some((body.snapshot(), body.word_count()))
     }
 
-    /// Jump to a heading in the draft, once, in the editor on this page.
     pub fn gv_show_in_note(&mut self, at: usize) {
         let Some(session) = self.selected else {
             return;
@@ -698,24 +626,20 @@ impl Sessions {
         }
     }
 
-    /// The DM has chosen a place in the note. A pending rewards jump gives way.
     pub fn gv_cancel_note_jump(&mut self) {
         self.caret_to_show = None;
     }
 
-    /// Make the open note's writes fail with OS error `code` (`None`: write again).
     #[cfg(any(test, feature = "test-support"))]
     pub fn gv_fail_note_writes(&mut self, code: Option<i32>) {
         let file = self.draft.as_ref().map(|draft| draft.path.clone());
         splat_content_ui::note_draft::FAILING_FILE.set(file.zip(code));
     }
 
-    /// The note's draft state, while a draft is open.
     pub fn gv_draft_state(&self) -> Option<&DraftState> {
         self.draft.as_ref().map(|draft| &draft.state)
     }
 
-    /// The open draft's file name, for the header of a note whose file is gone.
     pub fn gv_draft_name(&self) -> Option<String> {
         self.draft.as_ref().map(|draft| {
             draft
@@ -727,7 +651,6 @@ impl Sessions {
         })
     }
 
-    /// The note status beside `Details` (`note_save_status`).
     pub fn gv_note_status(&self) -> Option<crate::design::Status<'static>> {
         self.draft
             .as_ref()
@@ -744,7 +667,6 @@ impl Sessions {
             .is_some_and(|draft| draft.state.is_conflict())
     }
 
-    /// The session page's own footer (`session_messages`), as plain lines.
     pub fn gv_session_footer(
         &mut self,
         frame: &PaneFrame,
@@ -759,30 +681,24 @@ impl Sessions {
         messages.into_plain()
     }
 
-    /// The footer of a pane whose body is the draft's editor (`draft_messages`).
     pub fn gv_draft_footer(&mut self, frame: &PaneFrame, template: bool) -> Vec<FooterLine> {
         let messages = self.draft_messages(frame, template);
         messages.into_plain()
     }
 }
 
-/// The record control beside the title (`record_control`).
 pub enum RecordControl {
-    /// `Stop recording`, named for its session when it is another's.
     Stop {
         name: String,
     },
     Finishing {
         restart: bool,
     },
-    /// `Record` and why it waits.
     Record {
         blocked: Option<String>,
     },
 }
 
-/// The recording choices belong to these sessions, fight and microphone.
-/// A later press cannot approve a switch it did not show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordRequest {
     pub session: Uuid,
@@ -791,27 +707,19 @@ pub struct RecordRequest {
     input: Option<String>,
 }
 
-/// Ordinary microphone details. The header reserves the widest before recording.
 pub const MIC_WAITING: &str = "Waiting for sound";
 pub const MIC_HEARING: &str = "Hearing sound";
 pub const MIC_QUIET: &str = "Quiet";
 
-/// The record line under the title.
 pub enum RecordLine {
     None,
-    /// This session's live recording: its state, time and what it hears.
     Live {
         status: super::RecordingStatus,
-        /// The state and its time, in the state's colours.
         words: String,
-        /// Name the recording when the open note belongs to another session.
         owner: Option<String>,
-        /// What it hears, muted.
         detail: String,
-        /// Silent for a minute: offer the input check.
         silent: bool,
     },
-    /// The step before recording: what it records, and the choices.
     Confirm {
         words: String,
         tone: crate::design::Tone,
@@ -821,20 +729,14 @@ pub enum RecordLine {
     },
 }
 
-/// The Last time line.
 pub struct LastTimeView {
     pub id: Uuid,
     pub label: String,
-    /// The first written line of what happened.
     pub preview: String,
-    /// The whole words, for hover.
     pub full: String,
-    /// A short description of the additions and the full detail, or why Carry over waits.
     pub carry: Option<Result<(String, String), String>>,
 }
 
-/// The one extra session being read. The folder's print changes even for an edit
-/// that changed neither a title nor the set of words held in the search index.
 #[derive(Default)]
 pub enum Comparison {
     #[default]
@@ -844,8 +746,6 @@ pub enum Comparison {
 }
 
 impl Sessions {
-    /// Reuse Last time when it has these bytes. Never display another file under
-    /// the chosen title when sync replaces the file between the scan and the read.
     pub fn gv_compare(&self, note: &Note, cache: &mut Comparison) -> Option<Arc<str>> {
         let print = self.folder_read.note_print(&note.path)?;
         if let Some((_, Some(last))) = &self.last_time
@@ -871,7 +771,6 @@ impl Sessions {
         Some(body)
     }
 
-    /// The previous note, read at the same time as the carry-over offer.
     pub fn gv_previous_body(&self) -> Option<(&str, Arc<str>)> {
         let (owner, last) = self.last_time.as_ref()?;
         if Some(*owner) != self.selected {
@@ -881,7 +780,6 @@ impl Sessions {
         Some((&last.label, last.body.clone()))
     }
 
-    /// The record control's state now (`record_control`).
     pub fn gv_record_control(&self, settings: &ProcessingSettings) -> RecordControl {
         if let Some(live) = &self.live {
             if live.recorder.finishing() {
@@ -901,7 +799,6 @@ impl Sessions {
         }
     }
 
-    /// `Record`: the step before recording.
     pub fn gv_ask_to_record(&mut self) {
         self.consent = Consent::Requested;
     }
@@ -910,7 +807,6 @@ impl Sessions {
         self.consent == Consent::Requested
     }
 
-    /// The popover owns Escape and outside presses. Focus its action just once per opening.
     pub fn gv_record_popup(&mut self, open: bool) -> bool {
         let opening = open && self.consent != Consent::Shown;
         self.consent = if open {
@@ -921,7 +817,6 @@ impl Sessions {
         opening
     }
 
-    /// The record line's state now.
     pub fn gv_record_line(&mut self, settings: &ProcessingSettings) -> RecordLine {
         use crate::recording::Health;
         if let Some(live) = self.live.as_ref() {
@@ -1038,7 +933,6 @@ impl Sessions {
         })
     }
 
-    /// Check the actual owner and recorder again before taking either recording choice.
     pub fn gv_start_recording(
         &mut self,
         settings: &ProcessingSettings,
@@ -1059,7 +953,6 @@ impl Sessions {
         }
     }
 
-    /// A retry for another session must go through the same switch as Record.
     fn record_again(
         &mut self,
         settings: &ProcessingSettings,
@@ -1087,13 +980,10 @@ impl Sessions {
         Ok(())
     }
 
-    /// The record line's `Not now`.
     pub fn gv_not_now(&mut self) {
         self.consent = Consent::Closed;
     }
 
-    /// The Last time line, read once for each selection (`see_last_time`).
-    /// Nothing while a group being assembled here needs the height.
     pub fn gv_last_time(&mut self, book: &Book, plan: &Plan<'_>) -> Option<LastTimeView> {
         if self.gv_editing_group_here(plan.group_open) {
             return None;
@@ -1129,19 +1019,16 @@ impl Sessions {
         })
     }
 
-    /// The Last time line's link: the session before.
     pub fn gv_open_session(&mut self, id: Uuid) {
         self.select(Some(id));
     }
 
-    /// `Carry over`.
     pub fn gv_carry_over(&mut self, previous: Uuid, plan: &Plan<'_>, book: &Book) {
         if let Some(session) = self.selected {
             self.carry_over(session, previous, plan, book);
         }
     }
 
-    /// A group is being assembled in this session's plan: it takes the plan's place.
     pub fn gv_editing_group_here(&self, group_open: bool) -> bool {
         group_open
             && self.group_session.is_some()
@@ -1149,9 +1036,6 @@ impl Sessions {
             && self.agenda_open()
     }
 
-    /// The fight (or the group, when `group`) in `file`, chosen in an Add menu, joins the plan by
-    /// a link that names that file and nothing else (`plan::plan_link_to`), decided against the
-    /// newest lists (`plan`). `Err`: nothing was written, and why, for the menu to show.
     pub fn gv_menu_choose(
         &mut self,
         group: bool,
@@ -1163,35 +1047,27 @@ impl Sessions {
     }
 }
 
-/// What a press in the session banner does (`draft_warning`).
 #[derive(Clone, Debug)]
 pub enum BannerAct {
     StalledRecord,
     StalledOpen,
     StalledStop,
-    /// The exact recording and disclosure seen by the DM.
     AlertRetry {
         session: Uuid,
         path: PathBuf,
-        /// Only a disclosed upload can start work. Review opens the clip for a new decision.
         destination: Option<String>,
         settings_link: Option<SettingsLink>,
     },
     ChooseInput,
-    /// An alert's choice, by its index in the alerts.
     AlertRecord(usize),
     AlertOpen(Uuid, Option<PathBuf>),
     AlertDismiss(usize),
-    /// The notice that arrived by itself: its close icon.
     NoticeDismiss,
-    /// `Make <file> a separate session`.
     Separate(crate::sessions::SessionCopy),
-    /// The exact Markdown shown on the draft side of the comparison.
     CopyDraft {
         template: bool,
         revision: BodyRevision,
     },
-    /// The note's warning's choices; `true` for the template's.
     Draft {
         template: bool,
         revision: u64,
@@ -1199,7 +1075,6 @@ pub enum BannerAct {
     },
 }
 
-/// One banner message: its tone, words, the recorder's own words on hover, and its choices.
 pub struct BannerMessage {
     pub tone: crate::design::Tone,
     pub words: String,
@@ -1214,7 +1089,6 @@ pub struct BannerChoice {
     pub act: BannerAct,
 }
 
-/// Warnings and notices, in order.
 pub struct Banner {
     pub messages: Vec<BannerMessage>,
 }
@@ -1228,7 +1102,6 @@ fn choice(words: &str, kind: plain::ChoiceForm, act: BannerAct) -> BannerChoice 
     }
 }
 
-/// The draft's warning as data (`draft_warning`).
 fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Vec<BannerMessage> {
     use super::{DraftAct, Dropped};
     use crate::design::Tone;
@@ -1347,7 +1220,6 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
 }
 
 impl Sessions {
-    /// The session banner, or `None` when it has nothing to say.
     pub fn gv_banner(&self, settings: &ProcessingSettings) -> Option<Banner> {
         use crate::design::Tone;
         use plain::ChoiceForm as Kind;
@@ -1446,7 +1318,6 @@ impl Sessions {
                 } else if let Some(retry) = &alert.retry
                     && Some(alert.session) != self.selected
                 {
-                    // The retry for another session names it, even while this one has its own job.
                     words
                         .replace(
                             crate::processing::WAIT_ADVICE,
@@ -1557,7 +1428,6 @@ impl Sessions {
                 choices,
             });
         }
-        // What arrived on its own.
         let notes = self.notebook_visible();
         if notes
             && self.notice_arrived()
@@ -1605,8 +1475,6 @@ impl Sessions {
                 choices: Vec::new(),
             });
         }
-        // Only the visible editor owns the conflict controls. The rail still
-        // links both files when the note and the template need a decision.
         if self.on_page
             && self.view == View::Templates
             && let Some(draft) = self
@@ -1621,7 +1489,6 @@ impl Sessions {
         Some(Banner { messages })
     }
 
-    /// A press on a warning or notice. Only Copy returns words for the clipboard.
     pub fn gv_banner_act(
         &mut self,
         act: BannerAct,
@@ -1728,11 +1595,8 @@ impl Sessions {
     }
 }
 
-/// The preview revision follows the draft, the plan and the files shown in embeds.
 pub type NotePreviews = crate::design::memo::Revised<std::sync::Arc<[NotePreview]>>;
 
-/// A replacement drawn over part of the session note. Ranges are in the original
-/// draft. The editor can reveal that range, but never writes the preview to it.
 #[derive(Clone, Debug)]
 pub struct NotePreview {
     pub range: std::ops::Range<usize>,
@@ -1741,10 +1605,8 @@ pub struct NotePreview {
 
 #[derive(Clone, Debug)]
 pub enum PreviewContent {
-    /// The page already presents these exact template fields in either mode.
     Header,
     Hidden,
-    /// Hide the heading until the DM edits it or the blanks below it.
     EmptySection,
     Summary(String),
     Warning(String),
@@ -1756,25 +1618,13 @@ pub enum PreviewContent {
     },
 }
 
-/// Where an embed's `From` link goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EmbedFrom {
-    /// A session's note: the session opens.
     Session(Uuid),
-    /// Another note, by its id: it opens as a note link to that id does, the note the embed
-    /// showed even when another note takes its name later.
     Note(Uuid),
 }
 
-/// The rule of the first key after a step of the run: after a step of the run, the DM's next
-/// words in that note start a paragraph of their own. When the first key typed is at the end of
-/// a line that has words, the page puts a blank line before it. That break is part of the DM's
-/// typing: it is in the same Undo step as the words typed with it (`Joining::NewThought`), and
-/// Undo removes it with them. A key that is itself a line break needs none: Enter in a list
-/// (`markdown_keys`) starts with its line break too, so the list goes on with no break before it.
-/// `None`: the edit is recorded as typed.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
-    // The last cell of a row can end at the newline. Keep typing in it.
     let Edit { range, text, .. } = edit;
     let at = range.start;
     let ends_words = !edit.cell
@@ -1786,7 +1636,6 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
         && !words[..at].is_empty()
         && !words[..at].ends_with('\n')
         && words[at..].chars().next().is_none_or(|c| c == '\n');
-    // The break goes in at `at`, before the typed words: the caret after them moves with it.
     let brk = splat_content_ui::note_editor::history::Change { at, old: 0, new: 2 };
     ends_words.then(|| Edit {
         text: format!("\n\n{text}"),
@@ -1801,7 +1650,6 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
 }
 
 impl Sessions {
-    /// Explicit play lasts for this window. Do not change the date of the note.
     pub fn gv_start_play(&mut self, id: Uuid) -> bool {
         self.begin_play(id, None)
     }
@@ -1819,12 +1667,10 @@ impl Sessions {
             .filter(|id| self.note_places().contains_key(id))
     }
 
-    /// What a view of the note follows: the draft's snapshot (its words, revision and log).
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
         Some(self.draft.as_ref()?.body.snapshot())
     }
 
-    /// Reading the live heading must leave another session's editor and Undo alone.
     pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {
         if self.gv_explicit_play() != Some(played) {
             return None;
@@ -1838,7 +1684,6 @@ impl Sessions {
         self.played_plan.as_mut()?.snapshot()
     }
 
-    /// A body revision names exactly one draft, whether it is a session or a template.
     pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {
         self.draft
             .iter()
@@ -1848,10 +1693,6 @@ impl Sessions {
             .check_link(base)
     }
 
-    /// The note's words, for tests, from where `view` starts in them: both page editors and a tile
-    /// from the note's start (a tile's window is its section's, read in the tile); the Notes
-    /// panel's from where its part starts (`notes_part_start`: what it shows while its caret is
-    /// in the part).
     pub fn gv_note_words(&self, view: &crate::sessions::NoteView) -> Option<String> {
         let words = self.gv_note_snapshot()?.words;
         let start = match view {
@@ -1861,12 +1702,6 @@ impl Sessions {
         Some(words[start..].to_owned())
     }
 
-    /// The DM's edit in a view of the note, in bytes of the whole note, from a view whose words
-    /// are revision `base`: what the draft did (`None` with no draft). An edit from older words
-    /// is carried to the words now, never dropped. The one place a DM's edit reaches the draft,
-    /// one `edit` per key. After a step of the run (in this note, nothing written since), the
-    /// first words typed at the end of a line of words start a paragraph of their own: the edit
-    /// itself takes the break before its words (`new_thought`), so one Ctrl+Z takes back both.
     pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
         let draft = self.draft.as_mut()?;
         let now = draft.body.revision();
@@ -1885,8 +1720,6 @@ impl Sessions {
         Some(applied)
     }
 
-    /// Ctrl+Z (`back`) or Ctrl+Y in a view of the note: a step of the note's one typing history,
-    /// whichever view asks. False when there was none.
     pub fn gv_note_step(&mut self, back: bool) -> bool {
         let Some(draft) = self.draft.as_mut() else {
             return false;
@@ -1899,14 +1732,7 @@ impl Sessions {
         true
     }
 
-    /// The note of the session being played, open as the draft, by its session: a view of it
-    /// (a DM screen tile) opens it, as Ctrl+J does for the Notes panel. `None` while no
-    /// session's note is played, or while the open note holds words that could not be saved:
-    /// they stay on Sessions, and nothing else opens. While a view composes in the open note,
-    /// that note (`draft_held`).
     pub fn gv_open_played(&mut self) -> Option<Uuid> {
-        // A view composes in the open note: it stays the one open, and the views follow the
-        // session played when the composition ends (`draft_held`).
         if self.draft_held() {
             return self.selected;
         }
@@ -1923,29 +1749,21 @@ impl Sessions {
         (self.selected == Some(played) && self.draft.is_some()).then_some(played)
     }
 
-    /// The session whose note a DM screen tile's editor holds a composition in, found once per
-    /// frame by the page (`screen::poll`): that note stays open until it ends (`draft_held`).
     pub fn gv_composing(&mut self, session: Option<Uuid>) {
         self.composing_view = session;
     }
 
-    /// A group's editor opened in this session's plan from outside it (the DM screen's
-    /// encounter tile): the plan shows it as its own link's press would.
     pub fn gv_group_opened(&mut self) {
         self.plan_group_refused = None;
         self.group_session = self.selected;
         self.show_group_plan();
     }
 
-    /// The headings of the open note's words now (`NoteBody::headings`: read once per change
-    /// of the words), with the snapshot they are of.
     pub fn gv_note_headings(&self) -> Option<(Snapshot, crate::sessions::SharedHeadings)> {
         let body = &self.draft.as_ref()?.body;
         Some((body.snapshot(), body.headings()))
     }
 
-    /// The app's own write of the whole note, in bytes of the whole note, the caret after it at
-    /// `caret` (a DM screen tile's write).
     pub fn gv_note_own(&mut self, words: String, caret: usize) {
         let Some(draft) = self.draft.as_mut() else {
             return;
@@ -1956,8 +1774,6 @@ impl Sessions {
         self.break_before_words = None;
     }
 
-    /// The open note's words set whole, as the DM's typing would leave them (tests): an own
-    /// write, which the draft saves after its pause as it saves typing.
     #[cfg(any(test, feature = "test-support"))]
     pub fn gv_note_set(&mut self, words: &str) {
         let Some(draft) = self.draft.as_mut() else {
@@ -1969,7 +1785,6 @@ impl Sessions {
         self.break_before_words = None;
     }
 
-    /// Ctrl+S in the note: save now.
     pub fn gv_save_note(&mut self) {
         if !self.modal
             && let Some(draft) = &mut self.draft
@@ -1978,26 +1793,18 @@ impl Sessions {
         }
     }
 
-    /// A place another act wrote to (the plan's rewards), for the page's note editor to bring
-    /// into view, focus or not, once: a byte of the whole note. `None` when nothing waits, in
-    /// another view (left editor, Notes panel or DM screen tile), and when the note changed
-    /// since the write (the place is the draft's, `Place`).
     pub fn gv_take_caret_to_show(&mut self, view: &crate::sessions::NoteView) -> Option<usize> {
-        // The jump is the page's note editor's, beside the plan that wrote it. Another view
-        // never takes it: the DM types there where they left off.
         if !matches!(view, crate::sessions::NoteView::Page) {
             return None;
         }
         let (session, place) = self.caret_to_show.take()?;
         let draft = self.draft.as_ref()?;
-        // Its own note, as the write left it: else the place is another's, or gone.
         if Some(session) != self.selected {
             return None;
         }
         Some(draft.body.read(&place)?.start)
     }
 
-    /// Give the editor a line for prep or play. Focus changes no draft bytes.
     pub fn gv_take_focus(&mut self) -> Option<FreshLine> {
         let body = &self.draft.as_ref()?.body;
         let line = match self.focus_notes.take()? {
@@ -2013,14 +1820,11 @@ impl Sessions {
                 )
             }
         };
-        // The DM asked for the keyboard. This caret wins over a rewards jump.
         self.caret_to_show = None;
         self.break_before_words = None;
         Some(line)
     }
 
-    /// The editor inserts words from Amount only on the draft revision it shows.
-    /// A pending edit waits one frame. Words for another draft end unread.
     pub fn gv_take_words(
         &mut self,
         insert: impl FnOnce(BodyRevision, &str) -> Option<Edit>,
@@ -2051,18 +1855,14 @@ impl Sessions {
         Some(true)
     }
 
-    /// The DM moved the note's caret (a key or a press, `NoteEditor::on_move`): a new thought
-    /// that waits after a step of the run ends there. A move before the step ends nothing.
     pub fn gv_caret_moved(&mut self) {
         self.break_before_words = None;
     }
 
-    /// An open event can include travel checks or a played fight's log.
     pub fn gv_event_open(&self) -> bool {
         self.open_event.is_some()
     }
 
-    /// Expanding scenes and events gives its first Add action the keyboard once.
     pub fn gv_take_plan_focus(&mut self) -> bool {
         if self.agenda != super::Agenda::FocusAdd {
             return false;
@@ -2079,7 +1879,6 @@ impl Sessions {
         self.note_had_focus = focused;
     }
 
-    /// Reuse previews until the source, plan, play state or an embed changes.
     pub fn gv_note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
@@ -2091,12 +1890,10 @@ impl Sessions {
         self.note_previews(index, &model, plan, beside, events)
     }
 
-    /// An embed's `From` link to a note: that note opens in Lookup, by its id.
     pub fn gv_open_entry(&mut self, id: Uuid) {
         self.wants_lookup_id = Some(id);
     }
 
-    /// The editor supplies its file. Plans and templates have no enclosing note.
     pub fn gv_open_link(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
@@ -2108,9 +1905,6 @@ impl Sessions {
         ));
     }
 
-    /// A note link pressed in an embed, by where it goes (`Destination`), as the reader of its
-    /// words found it: an event opens in the Timeline, a link that names nothing says so, and
-    /// anything else opens in Lookup.
     pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
         use crate::lookup::card::Destination;
         match to {
@@ -2120,7 +1914,6 @@ impl Sessions {
         }
     }
 
-    /// The version that stopped the save, the local draft and the file's words.
     pub fn gv_conflict_texts(&self, template: bool) -> Option<(u64, Arc<str>, Arc<str>)> {
         let draft = self.editor_draft(template)?;
         let DraftState::Conflict { seen_at, words, .. } = &draft.state else {
@@ -2130,18 +1923,13 @@ impl Sessions {
     }
 }
 
-/// The Notes panel's head.
 pub enum PanelState {
-    /// No session yet: `New session` in place of the editor.
     NoSession,
-    /// New events go to no session.
     NoCurrent,
-    /// The note, with its title and date.
     Note { title: String, date: Option<String> },
 }
 
 impl Sessions {
-    /// The open draft takes words even while a conflict blocks writes to the file.
     pub fn gv_panel_takes_words(&self) -> bool {
         matches!(self.gv_panel(), PanelState::Note { .. }) && self.draft.is_some()
     }
@@ -2162,7 +1950,6 @@ impl Sessions {
         }
     }
 
-    /// The panel's `New session`, from anywhere.
     pub fn gv_start_new_session(&mut self) {
         self.start_new_session();
     }
@@ -2177,14 +1964,11 @@ impl Sessions {
     }
 }
 
-/// Session events come first, then fights, scenes and groups in note order.
-/// Groups mentioned only outside the plan come last.
 pub enum PlanRow {
     Event(EventRow),
     Fight(FightRow),
     Group(GroupRow),
     Scene(SceneRow),
-    /// A planned fight's or group's line that names several files.
     Many(ManyRow),
 }
 
@@ -2193,53 +1977,31 @@ pub struct EventRow {
     pub id: String,
     pub icon: &'static str,
     pub label: String,
-    /// The second line's facts, the same places on every kind's row: the day (a Day row's own
-    /// name says it), then the event's kind when titled, its length and its place, and the part
-    /// of them that is a warning (`warning`: a length the clock cannot count).
     pub facts: String,
-    /// The second line's state, after the facts: the open run's state (a link back to it), a
-    /// paused run's, a played fight's, else the event's result.
     pub summary: String,
     pub warning: Option<String>,
-    /// A long rest's ruling: whether it restores, as a status after the summary.
     pub restores: Option<crate::design::Status<'static>>,
     pub open: bool,
-    /// Its fight runs now: the summary leads back to the run.
     pub running: bool,
-    /// A paused run to resume, and the fight it was started from.
     pub saved: Option<crate::encounter_run::SavedRunInfo>,
     pub saved_fight: Option<String>,
-    /// An ended fight's run, whose rewards the row offers.
     pub ended: Option<Uuid>,
-    /// The displayed award, unless already recorded.
     pub offer: Option<Box<super::RewardOffer>>,
-    /// The note links it (`In notes`).
     pub linked: bool,
-    /// `Add to notes`: the link it adds.
     pub reference: Option<String>,
-    /// `Roll for encounters` is offered (a journey with marked tables).
     pub rolls: bool,
-    /// The open row's details: the fight's lines, or the event's fields.
     pub details: Option<EventDetails>,
 }
 
-/// An open event's details (a simple form of the plan's open row).
 pub struct EventDetails {
     pub title: String,
     pub place: String,
-    /// A linked fight uses the fight block in place of the event editor.
     pub fight: bool,
-    /// The fight runs now: its final HP show when it ends.
     pub running: bool,
-    /// A long rest's ruling can be set here.
     pub rest: Option<bool>,
-    /// A journey: its encounter checks come first, under its row (`travel_block`).
     pub journey: bool,
 }
 
-/// The open journey's checks block in the plan (`Sessions::travel_block`): where it starts on the
-/// clock, **How long** as the DM typed it with its help, whether that field takes the keyboard,
-/// and what a check result can offer to this session's plan.
 pub struct TravelView {
     pub id: String,
     pub length: String,
@@ -2254,17 +2016,12 @@ pub struct FightRow {
     pub name: String,
     pub path: String,
     pub id: Uuid,
-    /// The roster's words, then the difficulty's parts (`true`: the word, shown strong).
     pub roster: String,
-    /// The roster with the party's size first (`5 party · …`), when the party has members: the
-    /// line keeps it while the row has room for it.
     pub roster_with_party: Option<String>,
     pub difficulty: Vec<(String, bool)>,
     pub running: bool,
     pub saved: Option<crate::encounter_run::SavedRunInfo>,
     pub open: bool,
-    /// The day it is played on, when its plan line came from a journey's check (`Day 2 of
-    /// Road to the ford`).
     pub day: Option<String>,
 }
 
@@ -2280,13 +2037,10 @@ pub struct GroupRow {
     pub joins_fight: bool,
     pub warnings: Vec<String>,
     pub problems: Vec<String>,
-    /// The DM pressed its name while an unsaved draft refuses the open: why.
     pub refused: Option<String>,
 }
 
 impl GroupRow {
-    /// Its second line, the plan's and the encounter tile's: `Group ·` and its members, so a
-    /// group with no act does not read as a fight whose act is missing.
     pub fn second(&self) -> String {
         format!("Group · {}", self.summary)
     }
@@ -2307,10 +2061,6 @@ pub struct SceneRow {
 }
 
 impl FightRow {
-    /// The row's second line (the plan's and the encounter tile's): a paused run's state, or
-    /// the facts in the plan rows' order, the day first (`Day 2 · Road to the ford`), then the
-    /// roster (with the party's size first when `with_party` and the fight has a party) and the
-    /// difficulty, with the ranges of the difficulty's word.
     pub fn second(&self, with_party: bool) -> SecondLine {
         if let Some(saved) = self.saved.as_ref().filter(|_| !self.running) {
             return SecondLine::State(saved.state_words(true));
@@ -2342,11 +2092,8 @@ impl FightRow {
     }
 }
 
-/// A planned fight's second line (`FightRow::second`).
 pub enum SecondLine {
-    /// A paused run of the fight: its state, in place of the roster.
     State(String),
-    /// The day, the roster and the difficulty, with the difficulty's word's ranges.
     Words {
         words: String,
         strong: Vec<std::ops::Range<usize>>,
@@ -2355,45 +2102,30 @@ pub enum SecondLine {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many times this thread worked out the plan's fights and groups still to come
-    /// (`gv_coming`; a frame with no change works them out none).
     pub static COMING_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The fights and groups of the plan still to come (`Sessions::gv_coming`).
 #[derive(Default)]
 pub struct Coming {
     pub rows: Vec<ComingItem>,
-    /// Why the played session's plan cannot be read (its file, or the two files that claim
-    /// it): the tile names it in place of rows and offers no act.
     pub fault: Option<PlayedFault>,
 }
 
 pub use super::plan::PlayedFault;
 
-/// One row of [`Coming`], with the plain key of its plan line.
 pub struct ComingItem {
-    /// The run that may continue (`continue-<id>`), or the name a plan line links, in lower
-    /// case, with its kind (`fight-<name>`, `group-<name>`). Two lines of one name have one key:
-    /// the rows contract tells them apart (`tile::RowList`).
     pub key: String,
     pub row: ComingRow,
 }
 
-/// One row of [`Coming`]: the plan's own row for its line.
 pub enum ComingRow {
-    /// The fight played last, ended, that may continue.
     Continue(ContinueRow),
-    /// A planned fight still to come, as the plan has its row.
     Fight(FightRow),
-    /// A planned group, as the plan has its row, with the group itself (what joins a fight).
     Group(GroupRow, std::sync::Arc<crate::encounter_run::RunGroup>),
-    /// A line that names several files, as the plan has its row: no act.
     Many(ManyRow),
 }
 
 impl ComingRow {
-    /// The name the row shows.
     pub fn name(&self) -> &str {
         match self {
             Self::Continue(row) => &row.name,
@@ -2404,9 +2136,6 @@ impl ComingRow {
     }
 }
 
-/// A plan line whose link names several files (two encounters or groups of one name, or two
-/// files that claim one id, as a sync conflict leaves them): its name and the files. The plan
-/// and the DM screen name them and act on none.
 pub struct ManyRow {
     pub position: usize,
     pub name: String,
@@ -2415,23 +2144,17 @@ pub struct ManyRow {
 }
 
 impl ManyRow {
-    /// Why `Remove from plan` is held back, if it is, with the plan's `group_blocked`. The
-    /// removal edits only the session note, so it follows the rule of a one-file row of its
-    /// kind: a fight's line is never held (an open run does not hold it); a group's while
-    /// another group draft is open.
     pub fn remove_blocked(&self, group_blocked: &Option<String>) -> Option<String> {
         group_blocked.clone().filter(|_| self.group)
     }
 }
 
 impl ManyRow {
-    /// What the row says over its files: the plan's and the encounter tile's one form.
     pub fn words(&self) -> String {
         format!("{} files match:", self.paths.len())
     }
 }
 
-/// The row of a line that names several files (`ManyRow`).
 fn many_row(
     position: usize,
     planned: &super::plan::Planned,
@@ -2456,24 +2179,17 @@ fn many_row(
     }
 }
 
-/// The ended fight that may continue: its name, the plan's second line for it, and its run's
-/// file.
 pub struct ContinueRow {
     pub name: String,
     pub second: String,
     pub run: crate::encounter_run::RunTarget,
-    /// The run's id.
     pub id: Uuid,
-    /// The encounter the run came from, by its id, while the campaign has it: the row's name
-    /// link reads it in Lookup, as a planned fight's does.
     pub encounter: Option<Uuid>,
 }
 
-/// What `Coming` is worked out from.
 #[derive(Clone, PartialEq)]
 pub(super) struct ComingKey {
     session: Option<Uuid>,
-    /// The played note's read (`PlayedPlan::revision`) while another session is selected.
     read: Option<u64>,
     projection: Option<crate::design::memo::Revision>,
     saved_runs: crate::design::memo::Revision,
@@ -2483,7 +2199,6 @@ pub(super) struct ComingKey {
     refused: Option<(Option<Uuid>, Uuid)>,
 }
 
-/// All positions in one view belong to the same read of the session's plan.
 #[derive(Clone, Copy, Debug)]
 pub struct PlanRead(crate::design::memo::Revision);
 
@@ -2506,40 +2221,24 @@ impl PlanRead {
     }
 }
 
-/// The plan as the view draws it.
 pub struct PlanView {
     pub read: PlanRead,
-    /// Each row with the moves its menu, keys and drag offer. A row with no order cannot move
-    /// (a group linked only in prose, an event while the timeline file waits for repair).
     pub rows: Vec<(PlanRow, Option<super::RowOrder>)>,
     pub changes: Arc<[super::plan::LogLine]>,
     pub show_changes: bool,
-    /// The Timeline file cannot be read: adds wait for its repair.
     pub add_blocked: Option<&'static str>,
-    /// Why no fight can start, why no group can be assembled.
     pub fight_blocked: Option<String>,
     pub group_blocked: Option<String>,
-    /// The fights and groups the Add menus list, with their words: kept for the read of them.
     pub menus: std::sync::Arc<super::plan::AddNames>,
-    /// The Scene field is open, with its words.
     pub scene_field: Option<(SceneInput, String)>,
-    /// Why the Scene field's last link was not made (a `Create` that found the file there).
     pub scene_link_error: Option<String>,
-    /// The Scene field takes the keyboard in this frame.
     pub scene_focus: bool,
-    /// Recording consent takes priority over a planned fight.
     pub primary_free: bool,
     pub open_run: bool,
-    /// The heading's `N scenes`, when the scenes fold or the DM opened them: the count, and
-    /// whether they are folded now.
     pub fold: Option<(usize, bool)>,
-    /// The scenes fold now: their rows are left out.
     pub folded: bool,
-    /// A one-time reveal after an add or an act: the row after this one (or this one, when it
-    /// is the last) scrolls into view (`Reveal`).
     pub reveal: Option<String>,
     pub reveal_added: Option<usize>,
-    /// Show the start of the event row just opened (`reveal_event`).
     pub reveal_open: Option<String>,
 }
 
@@ -2553,16 +2252,11 @@ pub enum SceneEdit {
     Close,
 }
 
-/// How an open played fight ended (`Sessions::fight_block`): its players' final HP in the
-/// party's order, `Log`, `Whole run` and `Timeline`, and the Log's rows while it is open; or
-/// why it cannot show.
 pub enum FightBlockView {
     Fault(Box<plain::PlainLine<()>>),
     Ended {
         cells: Vec<super::plan::FightCell>,
-        /// The run's file, for `Whole run`.
         path: Option<PathBuf>,
-        /// The Log's entries, newest first, while it is open.
         log: Option<Vec<String>>,
     },
 }
@@ -2575,14 +2269,10 @@ pub enum SceneCommand {
     Log(usize),
 }
 
-/// What the DM did in the plan.
 #[derive(Clone, Debug)]
 pub enum PlanAct {
-    /// An Add strip kind: Day, Long rest, Short rest, Travel, Event.
     Add(crate::timeline::Kind),
-    /// A reminder in this session's plan, independent of any open Scene field.
     PlanRest(&'static str),
-    /// `Scene`: the Scene field opens.
     OpenScene,
     Scene(SceneInput, SceneEdit),
     NewFight,
@@ -2593,7 +2283,6 @@ pub enum PlanAct {
     AddToNotes(String, String),
     StartFight(String),
     Resume(crate::encounter_run::RunTarget),
-    /// `Continue fight` on the fight played last: its ended run, by its file, goes on.
     ContinueFight(crate::encounter_run::RunTarget),
     DeleteRun(crate::encounter_run::RunTarget),
     RemoveFight(PlanPosition, String),
@@ -2605,26 +2294,18 @@ pub enum PlanAct {
     ShowChanges(bool),
     AddRewards(super::RewardOffer),
     BackToRun,
-    /// A planned fight's encounter, by its id, in Lookup.
     ReadEntry(Uuid),
     OpenEventOnTimeline(String),
     RestRuling(String, bool),
     RollForEncounters(String),
-    /// An act in an open journey's checks block (`travel_act`).
     Travel(String, crate::timeline::checks::Act),
-    /// `N scenes` on the heading, pressed while the scenes were folded (`true`) or open.
     SceneFold(bool),
-    /// A played fight's `Log`: its rows show or hide.
     FightLog,
-    /// A played fight's `Whole run`: its saved run opens.
     WholeRun(PathBuf),
-    /// A row moved: `Move up`, `Move down`, `Alt+Up`, `Alt+Down` or a drop
-    /// (`Sessions::move_plan_row`).
     Move(super::PlanMove),
 }
 
 impl Sessions {
-    /// The fold control counts all items, even while its scene rows are hidden.
     pub fn gv_plan_count(
         &mut self,
         book: &Book,
@@ -2638,7 +2319,6 @@ impl Sessions {
             + projection.scene_count
     }
 
-    /// The plan of the selected session, as rows and what its Add strip offers.
     pub fn gv_plan(
         &mut self,
         book: &mut Book,
@@ -2661,12 +2341,9 @@ impl Sessions {
         let reveal = self.row_reveal.take().map(|(id, _, _)| id);
         let mut reveal_open = None;
         let days = &projection.days;
-        // Keep each row with its mover. An item moves only when Splat can bound it.
         let mut rows = Vec::new();
         let movable = &projection.movable;
         let events_move = book.unreadable().is_none();
-        // The session's events from the book's index by session (`Shape::of_session`), made
-        // once per change of the book's shape: never a walk of every event per render.
         let shape = book.shape();
         for &at in shape.of_session(session) {
             let event = &book.events()[at];
@@ -2690,8 +2367,6 @@ impl Sessions {
                 .run
                 .and_then(|run| plan.fight_of_run.get(&run))
                 .map(|&at| plan.fights[at].path.clone());
-            // One recipe for every kind's row: the day, then the event's own facts, then its
-            // state (`EventRow::facts`, `EventRow::summary`).
             let warning = crate::timeline::time_warning(event).filter(|_| event.run.is_none());
             let own = event.facts("");
             let facts = [
@@ -2750,8 +2425,6 @@ impl Sessions {
             });
             rows.push((row, mover));
         }
-        // The projection keeps scenes, fights and bounded group links in
-        // source order. Several links on one line move as one item.
         let added = self.scenes.reveal_added.take().is_some_and(|revision| {
             self.draft
                 .as_ref()
@@ -2877,15 +2550,11 @@ impl Sessions {
         }
     }
 
-    /// Expansions belong to one occurrence in one session, even when a file appears twice.
     fn expanded_row(&self, session: Option<Uuid>) -> Option<&(usize, String)> {
         self.open_planned
             .get(&session.filter(|_| session == self.selected)?)
     }
 
-    /// A planned fight's line as its row: the fight's own row while the line names one
-    /// encounter, or the files it names when it names several. The plan and the DM screen's
-    /// encounter tile both take their rows from here.
     fn planned_line(
         &self,
         position: usize,
@@ -2906,10 +2575,6 @@ impl Sessions {
         }
     }
 
-    /// A planned fight's row, `position` among the fights still to come: the one rule for its
-    /// words, its run and its state, which the plan and the DM screen's encounter tile both
-    /// read (`gv_plan`, `gv_coming`).
-    /// `session`: the session whose plan it is; only the selected session's plan has an open row.
     fn fight_row(
         &self,
         position: usize,
@@ -2953,9 +2618,6 @@ impl Sessions {
         }
     }
 
-    /// A planned group's row, `position` among the groups the plan links (`gv_plan`,
-    /// `gv_coming`).
-    /// `session`: the session whose plan it is; a refusal shows only in the plan it answered.
     fn group_row(
         &self,
         position: usize,
@@ -3008,9 +2670,6 @@ impl Sessions {
         }
     }
 
-    /// The session being played, by its id, with no change to the selection (the DM screen's
-    /// encounter tile reads its plan by it, `gv_coming`). `None` while no session's note is
-    /// played.
     pub fn gv_played(&mut self) -> Option<Uuid> {
         match self.played_session() {
             super::Played::Session(played) => Some(played),
@@ -3018,7 +2677,6 @@ impl Sessions {
         }
     }
 
-    /// The DM screen and Arrivals use the open draft or the same checked read of tonight's file.
     pub(super) fn played_draft(&self, played: Uuid) -> Option<&super::Draft> {
         self.draft
             .as_ref()
@@ -3026,8 +2684,6 @@ impl Sessions {
     }
 
     pub(super) fn load_played_plan(&mut self, played: Uuid) {
-        // The played note's files are found, and the note read, only when the played
-        // session or the notes list changed.
         let notes = self.notes.revision();
         if !self
             .played_plan
@@ -3050,17 +2706,6 @@ impl Sessions {
         }
     }
 
-    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
-    /// DM screen's encounter tile): first the fight played last while it may continue
-    /// (`PlanProjection::continues`), then the planned fights still to come
-    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
-    /// by the plan's own builder. The plan is the selected session's draft while `played` is
-    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
-    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
-    /// names. Worked out once for each change of what it reads (the session, the played note's
-    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
-    /// and its group refusal), so a frame with no change copies nothing, searches no list and
-    /// reads no note.
     pub fn gv_coming(
         &mut self,
         played: Uuid,
@@ -3120,9 +2765,6 @@ impl Sessions {
             }
         };
         let mut rows = Vec::new();
-        // The fight played last: its saved run, by the run's id, resolved as a whole (a sync
-        // conflict's copy is a second file with that id). One run may continue only while it
-        // has ended.
         if let Some(event) = projection.continues.and_then(|at| book.events().get(at))
             && let Some(run) = event.run
             && event.run != book.open_id()
@@ -3163,8 +2805,6 @@ impl Sessions {
                 });
             }
         }
-        // Each plan line as the projection resolved it, by the plan's own row builders; each
-        // row's day is the projection's (`Planned::day`).
         use super::plan::PlanItem;
         for &item in &projection.items {
             let (kind, planned, row) = match item {
@@ -3204,7 +2844,6 @@ impl Sessions {
         self.keep_coming(key, Coming { rows, fault: None })
     }
 
-    /// `coming` kept for `key`, the inputs it was worked out from, with a new revision.
     fn keep_coming(
         &mut self,
         key: ComingKey,
@@ -3215,7 +2854,6 @@ impl Sessions {
         coming
     }
 
-    /// A played fight's Log is open.
     pub fn gv_fight_log_open(&self) -> bool {
         self.show_fight_log
     }
@@ -3230,8 +2868,6 @@ impl Sessions {
         read.matches(&self.plan_projection(book, self.selected, plan, index))
     }
 
-    /// What the GPUI plan measured in its last frame, for the scenes' fold (`note_fold_measure`).
-    /// Returns whether the fold changes, so the plan draws again at once.
     pub fn gv_fold_measure(
         &mut self,
         folded: bool,
@@ -3242,7 +2878,6 @@ impl Sessions {
         self.note_fold_measure(folded, viewport, closed, scenes)
     }
 
-    /// The open played fight's block (`fight_block`): `None` when the open row is no ended fight.
     pub fn gv_fight_block(
         &mut self,
         book: &Book,
@@ -3267,7 +2902,6 @@ impl Sessions {
         Some((open, view))
     }
 
-    /// Results and Undo actions for the expanded scenes and events.
     pub fn gv_plan_footer(
         &mut self,
         frame: &PaneFrame,
@@ -3278,15 +2912,12 @@ impl Sessions {
         messages.into_plain()
     }
 
-    /// A press in the plan pane's footer (`plan_footer_press`), with its rewards act.
     pub fn gv_plan_press(&mut self, press: FooterPress, book: &mut Book, plan: &Plan<'_>) {
         if let Some(rewards) = self.plan_footer_press(press, book, plan) {
             self.do_rewards_act(rewards, book, plan);
         }
     }
 
-    /// The open journey's checks block: the settled length and start on the clock. `None`
-    /// when the open row is not a journey of this plan.
     pub fn gv_travel(
         &mut self,
         book: &mut Book,
@@ -3328,12 +2959,10 @@ impl Sessions {
         })
     }
 
-    /// The Timeline's act to show on this page: a moved run, a marker's event.
     pub fn gv_event_act(&self) -> Option<crate::design::ResultOrder> {
         self.event_act
     }
 
-    /// The open journey's checks block: what the DM typed and its last fault.
     pub fn gv_travel_block(&mut self) -> &mut crate::timeline::checks::State {
         &mut self.travel.block
     }
@@ -3343,7 +2972,6 @@ impl Sessions {
         (input == current).then_some(words)
     }
 
-    /// The DM's act in the plan's rows or Add strip.
     pub fn gv_plan_act(
         &mut self,
         act: PlanAct,
@@ -3354,8 +2982,6 @@ impl Sessions {
     ) {
         use super::plan::{RewardsAct, SceneAct};
         let session = self.selected;
-        // Refresh before checking. A press can arrive after an edit or session
-        // change but before a frame has redrawn the plan.
         let resolve = |this: &mut Self, book: &Book, row: PlanPosition| {
             let projection = this.plan_projection(book, session, plan, index);
             row.read
@@ -3368,7 +2994,6 @@ impl Sessions {
                     return;
                 }
                 let id = book.add(kind, session);
-                // The row after the new one comes into view.
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
                 self.record_plan_add(&id, book, plan.saved_runs);
             }
@@ -3525,34 +3150,24 @@ impl Sessions {
     }
 }
 
-/// What a recording row offers.
 pub struct RecordingRow {
     pub path: PathBuf,
     pub title: String,
     pub name: String,
-    /// Finished files show their length and size.
     pub size: Option<String>,
     pub reveal: bool,
     pub state: RecordingState,
-    /// Sentences under the status, muted, with a hover (what the recorder said).
     pub sentences: Vec<(String, Option<String>)>,
-    /// Available result files, in reader order.
     pub views: Vec<(u8, &'static str)>,
-    /// Its menu: `Process again…` (with why it waits), and `Delete…` (with why it waits).
     pub process_again: Option<Option<String>>,
     pub delete_blocked: Option<&'static str>,
     pub open_audio: bool,
-    /// Its actions, in order.
     pub actions: Vec<RecordingChoice>,
-    /// The reason Process waits and the Settings field it needs.
     pub reason_link: Option<SettingsLink>,
-    /// `Process again`'s confirmation.
     pub confirm_again: Option<(String, String)>,
-    /// The events an LLM marked in it.
     pub markers: Vec<MarkerRow>,
 }
 
-/// The header owns the live clock and microphone detail. The row identifies its file.
 pub enum RecordingState {
     Live(super::RecordingStatus),
     Processing { words: String, cancelling: bool },
@@ -3571,15 +3186,12 @@ pub struct MarkerRow {
     pub index: usize,
     pub icon: &'static str,
     pub title: String,
-    /// Its time, a link into the clean transcript (when there is one).
     pub at: Option<String>,
     pub facts: String,
     pub placement: String,
-    /// On the Timeline: the event's id.
     pub added: Option<String>,
 }
 
-/// What the DM did in the Recordings panel.
 #[derive(Clone, Debug)]
 pub enum RecordingAct {
     ProcessAgain,
@@ -3597,17 +3209,14 @@ pub enum RecordingAct {
     OpenEvent(String),
 }
 
-/// The text of a recording being read (`reading_view`).
 pub struct ReadingView {
     pub opened: bool,
     pub audio: Option<PathBuf>,
     pub error: Option<String>,
     pub marker: Option<MarkerLine>,
     pub name: String,
-    /// The texts it has, and the one shown.
     pub views: Vec<(u8, &'static str)>,
     pub made: u8,
-    /// A summary's `Add to notes`, or `In notes`.
     pub add_to_notes: Option<bool>,
     pub short_of: Option<(u64, u64)>,
     pub draft_note: bool,
@@ -3674,7 +3283,6 @@ impl Sessions {
         self.refresh_recordings();
     }
 
-    /// The Recordings panel's empty state: its words, and whether `Open Settings` follows.
     pub fn gv_recordings_empty(&self, settings: &ProcessingSettings) -> Option<(String, bool)> {
         if !self.recordings.is_empty() || self.recordings_error.is_some() {
             return None;
@@ -3709,7 +3317,6 @@ impl Sessions {
         self.reading.is_some()
     }
 
-    /// The Recordings panel's rows.
     pub fn gv_recording_rows(
         &mut self,
         settings: &ProcessingSettings,
@@ -3898,8 +3505,6 @@ impl Sessions {
                     .as_ref()
                     .filter(|replace| replace.recording() == recording.path)
                     .map(|replace| {
-                        // Where a review or warning goes that the new result has no place
-                        // for: the words come from the same `Bin` the job uses.
                         let gone = if replace.to_trash() {
                             "A review or warning that the new result does not have goes to the Trash."
                         } else {
@@ -3960,7 +3565,6 @@ impl Sessions {
             .collect()
     }
 
-    /// A press in a recording's row.
     pub fn gv_recording_act(
         &mut self,
         path: &std::path::Path,
@@ -3984,11 +3588,9 @@ impl Sessions {
         };
         let session = self.selected;
         match act {
-            // What a job may replace is what this dialog shows now, at the press that opens it.
             RecordingAct::ProcessAgain => {
                 self.confirm_again = Some(crate::processing::Replace::of(&recording.path));
             }
-            // The files as they are at the ask are what the DM confirms deleting.
             RecordingAct::Delete => {
                 self.confirm_delete = Some(crate::sessions::RecordingShown::of(&recording.path));
             }
@@ -4078,7 +3680,6 @@ impl Sessions {
         }
     }
 
-    /// The recording text being read (`reading_view`).
     pub fn gv_reading_view(&mut self, book: &Book) -> Option<ReadingView> {
         let path = self.reading.as_ref()?.recording.clone();
         let audio = self.can_open_audio(&path).then(|| path.clone());
@@ -4152,12 +3753,10 @@ impl Sessions {
         })
     }
 
-    /// `Back to recordings`.
     pub fn gv_close_reading(&mut self) {
         self.reading = None;
     }
 
-    /// Another text of the same recording.
     pub fn gv_read_made(&mut self, made: u8) {
         let Some(previous) = self.reading.take() else {
             return;
@@ -4200,8 +3799,6 @@ impl Sessions {
         }
     }
 
-    /// Accept the current Find result. A marker is actionable only in the exact revision read.
-    /// Ordinary text returns the file and position for the reader’s passage jump.
     pub fn gv_go_to_match(&mut self, byte: usize) -> Option<(PathBuf, std::ops::Range<usize>)> {
         let reading = self.reading.as_mut()?;
         let (part, offset) = super::part_at(&reading.parts, byte)?;
@@ -4244,7 +3841,6 @@ impl Sessions {
         Some((reading.made.path(&reading.recording), at..end))
     }
 
-    /// Earlier, Later, or a time.
     pub fn gv_read_part(&mut self, part: usize) {
         if let Some(reading) = &mut self.reading
             && part < reading.parts.len()
@@ -4253,7 +3849,6 @@ impl Sessions {
         }
     }
 
-    /// A summary's `Add to notes`.
     pub fn gv_summary_to_notes(&mut self) {
         let Some(summary) = self
             .reading
@@ -4265,14 +3860,11 @@ impl Sessions {
         let _ = self.add_to_note(&summary, "Recording summary".to_owned());
     }
 
-    /// The app's own write of `words` into the note, as a summary's `Add to notes` makes it
-    /// (`add_to_note`), for a test with no processed recording.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_add_to_note(&mut self, words: &str) -> bool {
         self.add_to_note(words, "Recording summary".to_owned())
     }
 
-    /// The delete dialog's recording, while it is open.
     pub fn gv_confirm_delete(&self) -> Option<(String, String)> {
         let shown = self.confirm_delete.as_ref()?;
         let session = self
@@ -4282,20 +3874,16 @@ impl Sessions {
         Some((format!("{session} · {title}"), shown.contents()))
     }
 
-    /// Whether the delete dialog's recording goes to the system Trash (else its disk has no
-    /// Trash, and the delete is for good).
     pub fn gv_delete_to_trash(&self) -> bool {
         self.confirm_delete
             .as_ref()
             .is_some_and(|shown| shown.bin.is_trash())
     }
 
-    /// `Keep the recording`.
     pub fn gv_keep_recording(&mut self) {
         self.confirm_delete = None;
     }
 
-    /// `Delete recording` (`delete_dialog`).
     pub fn gv_delete_recording(&mut self) {
         let Some(shown) = self.confirm_delete.take() else {
             return;
@@ -4305,7 +3893,6 @@ impl Sessions {
             return;
         }
         self.reading = None;
-        // The words name what became of each file: what went, what stayed and why.
         let deleted = crate::sessions::delete_recording(&shown);
         if deleted.summary_removed {
             self.move_processing(ProcessingMove::SummaryRemoved(&path));
@@ -4325,21 +3912,16 @@ impl Sessions {
     }
 }
 
-/// One row of the templates list.
 pub struct TemplateRow {
     pub editable: bool,
     pub name: String,
-    /// `Campaign` or `Built-in`.
     pub kind: &'static str,
     pub selected: bool,
 }
 
-/// The shown template, as its editor draws it.
 pub struct TemplateView {
     pub name: String,
-    /// A campaign template with the Delete command for this reading of its draft.
     pub file: Option<(PathBuf, Snapshot, DraftState, TemplateDelete)>,
-    /// A built-in template: its words, read-only, with `Customize`.
     pub built_in: Option<&'static str>,
     pub fault: Option<String>,
 }
@@ -4372,7 +3954,6 @@ impl Sessions {
         self.templates_list_only = only;
     }
 
-    /// A press on a template's row.
     pub fn gv_choose_template(&mut self, name: &str) {
         self.templates_list_only = false;
         self.select_template(name);
@@ -4386,7 +3967,6 @@ impl Sessions {
         self.template_error = None;
     }
 
-    /// Re-read the choices without replacing a form or an open draft.
     pub fn gv_retry_templates(&mut self) {
         if let Some(folder) = &self.folder {
             self.templates = crate::sessions::list_templates(folder);
@@ -4399,7 +3979,6 @@ impl Sessions {
         }
     }
 
-    /// The shown template, choosing the first when none is.
     pub fn gv_template(&mut self) -> Option<TemplateView> {
         if self.template.is_none()
             && let Some(first) = self.templates.first().map(|t| t.name.clone())
@@ -4415,8 +3994,6 @@ impl Sessions {
             .iter()
             .find(|(other, _)| *other == name)
             .map(|(_, words)| *words);
-        // A missing file leaves a draft even when the template list no
-        // longer contains its row. Keep the words and choices in the pane.
         let file = self.template_draft.as_ref().map(|draft| {
             (
                 draft.path.clone(),
@@ -4434,8 +4011,6 @@ impl Sessions {
         })
     }
 
-    /// A delayed edit or Undo belongs to the file its editor showed. Only a change
-    /// to that file starts the save timer and ends its delete result.
     fn change_template<T>(
         &mut self,
         path: &Path,
@@ -4472,7 +4047,6 @@ impl Sessions {
             .map(|(_, now)| now)
     }
 
-    /// Ctrl+S in the template.
     pub fn gv_save_template(&mut self) {
         if !self.modal
             && let Some(draft) = &mut self.template_draft
@@ -4481,7 +4055,6 @@ impl Sessions {
         }
     }
 
-    /// `Customize`, `Delete` or `Go back to built-in` of the shown template.
     pub fn gv_customize_template(&mut self) {
         if let Some(index) = self
             .template
@@ -4492,8 +4065,6 @@ impl Sessions {
         }
     }
 
-    /// A row for the editor's file uses the same revision as its Delete button,
-    /// including while the New template form covers that editor.
     pub fn gv_template_delete(&self, name: &str) -> Option<TemplateDelete> {
         let template = self.templates.iter().find(|t| t.name == name)?;
         let path = template.path.as_ref()?;
@@ -4504,7 +4075,6 @@ impl Sessions {
         Some(TemplateDelete::new(name, path, read))
     }
 
-    /// The New template form's name, while it is open.
     pub fn gv_new_template_name(&self) -> Option<&str> {
         self.new_template.as_deref().filter(|_| {
             !self
@@ -4520,7 +4090,6 @@ impl Sessions {
         }
     }
 
-    /// The New template form's Create.
     pub fn gv_create_template(&mut self) {
         let Some(name) = self.new_template.clone() else {
             return;
@@ -4535,17 +4104,14 @@ impl Sessions {
         self.template_error = None;
     }
 
-    /// The empty page's footer (`deleted_messages`): the last session's delete, with its Undo.
     pub fn gv_deleted_footer(&self, frame: &PaneFrame) -> Vec<FooterLine> {
         self.deleted_messages(frame).into_plain()
     }
 
-    /// A press in the empty page's footer (`deleted_press`).
     pub fn gv_deleted_press(&mut self, press: FooterPress) {
         self.deleted_press(press);
     }
 
-    /// The templates list's footer (`list_messages`): a deleted template's Undo.
     pub fn gv_template_list_footer(&self, frame: &PaneFrame) -> Vec<FooterLine> {
         let messages = self.list_messages(frame);
         messages.into_plain()

@@ -7,7 +7,6 @@ use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, 
 use std::rc::Rc;
 use theme::{S, Type, colors};
 
-/// The panel, with the `NoteText` of the note it drew when it drew an editable note.
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -20,7 +19,6 @@ pub(super) fn render(
         PanelState::Note { title, date } => (title.clone(), date.clone()),
         _ => ("Notes".to_owned(), None),
     };
-    // A change in save state must not move the top of the note.
     let head = kit::h_flex()
         .gap(S)
         .child(

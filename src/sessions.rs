@@ -1,15 +1,11 @@
 //! Session notes and templates, as plain Markdown in the campaign's own folder, so that
 //! Obsidian can read and edit them too. A note's frontmatter avoids the `splat_` prefix on
-//! purpose: the catalogue treats any such note as a Library entry.
-// An act's Undo (`ActUndo`, `NoteUndo`) is `#[must_use]`: no act may drop it with `let _ =`.
 #![deny(clippy::let_underscore_must_use)]
 pub use splat_content_ui::file_act::WriteUndo;
 use splat_content_ui::file_act::Wrote;
-/// Where a draft stands against its file, shared with a world entry's text.
 pub use splat_content_ui::note_draft::DraftState;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use splat_content_ui::note_draft::FAILING_WRITES;
-/// A note's words and their three writes, shared with a world entry's text.
 use splat_content_ui::note_draft::{
     ActUndo, FileDraft, NoteFile, Refused, ReloadUndo, not_saved, replace_owned_io,
 };
@@ -18,7 +14,6 @@ pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
 
-/// Each session editor keeps its own caret in the shared draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NoteView {
     Page,
@@ -33,8 +28,6 @@ use crate::{
 use serde_yaml_ng::Value;
 use splat::content::{Entry, links};
 use splat_content_ui::note_editor::{FreshLine, normalise_line_endings};
-// A note's headings are read next to its words (`note_draft::headings`), which keep them per
-// revision (`NoteBody::headings`).
 pub use splat_content_ui::note_draft::headings::{
     Heading, HeadingKey, Headings, Kind, Section, SharedHeadings, headings,
 };
@@ -45,13 +38,11 @@ use std::{
 };
 use uuid::Uuid;
 
-/// `open_folder_typed` with the fault's words, for the fixtures. The page keeps the fault typed.
 #[cfg(any(test, feature = "test-support"))]
 pub fn open_folder(campaign: &Campaign) -> Result<PathBuf, String> {
     open_folder_typed(campaign).map_err(String::from)
 }
 
-/// `open_folder` with its fault typed: the page shows it in its footer and on its page.
 pub(crate) fn open_folder_typed(campaign: &Campaign) -> Result<PathBuf, page::FolderFault> {
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
@@ -92,7 +83,6 @@ use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
-/// A choice from the session list. Even a new folder containing the old one is a new scope.
 #[derive(Clone, Debug)]
 pub struct SessionCopy {
     campaign: Option<Uuid>,
@@ -112,7 +102,6 @@ fn new_identity(
 ) -> Result<(Uuid, WriteUndo), String> {
     let path = &copy.path;
     let name = path.strip_prefix(&copy.folder).unwrap_or(path).display();
-    // A banner can outlive the folder it came from. A subfolder can also become a link.
     if folder != copy.folder || campaign != copy.campaign {
         return Err(format!(
             "The campaign or session folder changed. Splat left {name} alone."
@@ -153,7 +142,6 @@ pub(crate) fn remember_notes(folder: &Path, notes: &[Note]) -> Result<(), String
         );
     }
     let text = serde_json::to_string_pretty(&known).map_err(|e| e.to_string())?;
-    // A scan that found nothing new writes nothing: an idle campaign's files keep their times.
     if fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes()) {
         return Ok(());
     }
@@ -171,7 +159,6 @@ fn free_path(folder: &Path, stem: &str, extension: &str) -> PathBuf {
         .expect("a free name")
 }
 
-/// What a new note needs, before its template is filled.
 pub struct NewNote<'a> {
     pub number: u32,
     pub title: &'a str,
@@ -180,8 +167,6 @@ pub struct NewNote<'a> {
     pub template: &'a str,
 }
 
-/// Fill a template's placeholders (`note_template::fill`, with a session's `{{number}}` and
-/// `{{campaign}}`). An unknown one stays, in case it belongs to Obsidian.
 pub fn fill_template(new: &NewNote<'_>) -> String {
     use splat_content_ui::note_template::{Date, SESSION_TITLE, Values, fill};
     let own = [
@@ -210,7 +195,6 @@ pub fn fill_template(new: &NewNote<'_>) -> String {
     )
 }
 
-/// The heading a template makes for a session.
 fn session_heading(number: u32, title: &str) -> String {
     match title.trim() {
         "" => format!("# Session {number}"),
@@ -230,12 +214,9 @@ pub fn note_path(folder: &Path, number: u32, title: &str) -> PathBuf {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// Scans of a session folder by `storage_files`, counted inside the scan.
     static STORAGE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A scan before a storage move that the system refused, in plain words from the error's kind
-/// (round 30 B7e): the file or folder by its name, and the recovery. Never the system's words.
 fn scan_fault(path: &Path, error: &std::io::Error) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     format!(
@@ -246,11 +227,9 @@ fn scan_fault(path: &Path, error: &std::io::Error) -> String {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// A test's refused scan: reading the session folder fails with this system error code.
     pub(crate) static FAILING_SCAN: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
-/// Files owned by session storage. Other campaign notes stay where they are.
 pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     #[cfg(any(test, feature = "test-support"))]
     STORAGE_SCANS.with(|scans| scans.set(scans.get() + 1));
@@ -309,9 +288,6 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-/// Copy before changing the manifest; retain the old files if any step fails.
-/// The files of a session folder's storage by kind: what a Move files and save would move, or
-/// moved. Counted from one listing (`storage_files`), never from the page's own lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StorageCounts {
     pub files: usize,
@@ -341,8 +317,6 @@ impl StorageCounts {
     }
 }
 
-/// Moves the session storage to the folder `name`, and says what it moved: the counts of the
-/// files it listed and moved at this act.
 pub(crate) fn move_storage(
     campaign: &Campaign,
     name: &str,
@@ -391,8 +365,6 @@ pub(crate) fn move_storage(
         save_folder(campaign, name)
     })();
     if let Err(error) = result {
-        // The files that moved go back; one that cannot says where it stays, and the setting
-        // keeps the old folder.
         let mut errors = vec![error];
         let mut stranded = false;
         for (source, target) in copied.into_iter().rev() {
@@ -414,29 +386,19 @@ pub(crate) fn move_storage(
     Ok((new, moved))
 }
 
-/// Why a file did not move, and where it is now (round 30 B7e): the step that failed, both
-/// paths, and the system's error, whose words never reach the DM. [`TransferFault::words`]
-/// says where the file is and what the DM does next, in plain words from the error's kind
-/// (through the World page's file faults, `world::file_fault`).
 #[derive(Debug)]
 pub(crate) enum TransferFault {
-    /// Refused before anything moved: the file is still at `source`. `read` when reading it
-    /// for a copy failed.
     Refused {
         source: PathBuf,
         read: bool,
         error: std::io::Error,
     },
-    /// The copy is at `target` and the original could not be removed: it is in both folders.
     BothKept {
         source: PathBuf,
         target: PathBuf,
         error: std::io::Error,
     },
-    /// The original changed while it was copied: both files were kept.
     Changed { source: PathBuf, target: PathBuf },
-    /// The original is gone (moved or deleted outside Splat after the scan): it is no longer in
-    /// its folder, and its place is not known. `copy` is a copy this transfer wrote first.
     Gone {
         source: PathBuf,
         copy: Option<PathBuf>,
@@ -444,8 +406,6 @@ pub(crate) enum TransferFault {
 }
 
 impl TransferFault {
-    /// What happened and where the file is now. `back` for the return of a file that a
-    /// refused storage move had already moved.
     pub fn words(&self, back: bool) -> String {
         use crate::world::file_fault::FileFault;
         let folder = |path: &Path| path.parent().map_or_else(String::new, path_name);
@@ -487,8 +447,6 @@ impl TransferFault {
                 folder(source),
                 folder(target)
             ),
-            // Only what is known to exist: the original is not where it was, and the copy this
-            // transfer wrote, if any.
             Self::Gone { source, copy } => {
                 let mut words = format!(
                     "{} was not {moved}: it is no longer in {}. It was moved or deleted outside \
@@ -505,25 +463,19 @@ impl TransferFault {
     }
 }
 
-/// Where a test's failing transfer fails.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FailAt {
-    /// Before anything moves.
     Start,
-    /// After the copy is written, at the removal of the original.
     Remove,
 }
 
 #[cfg(test)]
 thread_local! {
-    /// A test's failing transfers: the first `n` succeed, then each fails at this step with
-    /// this system error code.
     pub(crate) static FAILING_TRANSFERS: std::cell::Cell<Option<(u32, i32, FailAt)>> =
         const { std::cell::Cell::new(None) };
 }
 
-/// The test's failure for this transfer at `at`, if it is set there.
 #[cfg(test)]
 fn failing_transfer(at: FailAt) -> Option<std::io::Error> {
     let (left, code, step) = FAILING_TRANSFERS.with(std::cell::Cell::get)?;
@@ -551,7 +503,6 @@ fn transfer_file(
             error,
         }
     };
-    // Only errors from the source itself tell us it is gone.
     let refused_source = |read| {
         move |error: std::io::Error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -576,7 +527,6 @@ fn transfer_file(
     let target_folder = target.parent().ok_or_else(gone).map_err(refused(false))?;
     #[cfg(target_os = "linux")]
     if !force_copy {
-        // RENAME_NOREPLACE protects an arriving sync file.
         match file_batch::move_new(source, target) {
             Ok(()) => {
                 if let Some(source_folder) = source.parent() {
@@ -592,18 +542,14 @@ fn transfer_file(
         }
     }
     let bytes = fs::read(source).map_err(refused_source(true))?;
-    // A new file: it never replaces one at `target`.
     file_batch::create(target, &bytes).map_err(refused(false))?;
     let both = |error| TransferFault::BothKept {
         source: source.to_owned(),
         target: target.to_owned(),
         error,
     };
-    // Before deleting the original, confirm the copy on its own disk.
     sync_folder_io(target_folder).map_err(both)?;
     before_delete();
-    // The one conditional write: the source goes only while it holds the bytes copied
-    // (`file_batch`), checked on the very file it removes.
     use splat_campaign::file_batch::{Refusal, remove_read};
     let remove_failed = |error: std::io::Error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -653,7 +599,6 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
         front.insert("session_title".into(), new.title.trim().to_owned().into());
     }
     front.insert("session_date".into(), new.date.to_owned().into());
-    // A template's own properties stay; the session's are set in them.
     let text = splat_content_ui::note_template::note_from(&fill_template(new), &front, "")?;
     write_new_io(&path, &text).map_err(|error| not_created(&error))?;
     let note = parse_note(&path, &text).ok_or("The new note could not be read back.")?;
@@ -661,8 +606,6 @@ pub fn create_note(folder: &Path, new: &NewNote<'_>) -> Result<Note, String> {
     Ok(note)
 }
 
-/// A new file, never replacing one, with the system error kept, so the caller can say what
-/// happened in plain words (`not_created`).
 fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
@@ -676,7 +619,6 @@ fn write_new_io(path: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Change a note's title or date, and leave any other property the DM added.
 pub fn update_details(
     note: &Note,
     title: &str,
@@ -685,8 +627,6 @@ pub fn update_details(
     campaign: &str,
 ) -> Result<Note, String> {
     let text = fs::read_to_string(&note.path).map_err(|error| not_read(&error))?;
-    // A body edit can stay. A replacement session or changed details must be seen before
-    // they can be edited. The guarded write below also checks for changes after this read.
     if !parse_note(&note.path, &text).is_some_and(|current| {
         current.id == note.id
             && current.number == note.number
@@ -709,8 +649,6 @@ pub fn update_details(
             ),
         ],
     )?;
-    // Change only the same template lines that the reader omits. Replace the
-    // later range first so the heading can grow or shrink in the same edit.
     if let Some((front, body)) = split_note(&patched)
         && let Some(header) = template_header(body, note, campaign)
     {
@@ -729,14 +667,10 @@ pub fn update_details(
     parse_note(&note.path, &patched).ok_or_else(|| "The note could not be read back.".to_owned())
 }
 
-/// The session id a note's text holds, read the way the folder scan reads it.
 pub fn note_identity(path: &Path, text: &str) -> Option<Uuid> {
     parse_note(path, text).map(|note| note.id)
 }
 
-/// A session note's file written whole while it still holds `expected`, through the one guarded
-/// writer (`file_act::write_guarded`). `Err(None)`: the file holds other bytes, and nothing was
-/// written; `Err(Some(words))`: the write failed, in plain words.
 #[allow(
     clippy::disallowed_methods,
     reason = "save a session note against its baseline"
@@ -748,18 +682,15 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
         .map_err(|refusal| refusal.save_words())
 }
 
-/// What a write says when the note changed on disk since Splat read it.
 const NOTE_CHANGED: &str = "The note changed on disk. Nothing was written.";
 
 use splat_campaign::file_batch::sync_folder as sync_folder_io;
 
-/// A new session note that could not be written (Create session), in the same plain words.
 fn not_created(error: &std::io::Error) -> String {
     let fault = crate::world::file_fault::FileFault::write("", error);
     format!("Not created. {}. {}", fault.cause(), fault.recovery())
 }
 
-/// A note that could not be read before a change to it (Save details), in the same plain words.
 fn not_read(error: &std::io::Error) -> String {
     let fault = crate::world::file_fault::FileFault::read("", error);
     file_batch::not_saved_because(&fault)
@@ -768,7 +699,6 @@ fn not_read(error: &std::io::Error) -> String {
 #[derive(Debug, PartialEq)]
 pub struct Template {
     pub name: String,
-    /// None for a built-in template, which is read-only until customized.
     pub path: Option<PathBuf>,
     pub body: Result<TemplateText, String>,
 }
@@ -780,8 +710,6 @@ pub struct TemplateText {
 }
 
 impl TemplateText {
-    /// Read headings once, when the folder changes. The form and the new
-    /// note use the same rule for choosing an empty section.
     fn new(source: String) -> Self {
         let body = body_of(&source);
         let found = headings(body);
@@ -818,11 +746,6 @@ impl TemplateText {
     }
 }
 
-/// The headings whose lines Carry over takes to the next session as its open threads, in the
-/// order it looks for them. Each built-in template holds one of them, so what the DM writes there
-/// carries (a test checks every template). `Secrets and clues` is not one: Carry over puts what
-/// it carries under the next note's threads heading, where the players' open threads are, and
-/// the DM chooses again in each prep which secrets stay.
 pub const THREAD_HEADINGS: [&str; 2] = ["Open threads", "Next time"];
 
 pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
@@ -836,15 +759,12 @@ pub const BUILT_IN_TEMPLATES: [(&str, &str); 2] = [
     ),
 ];
 
-/// World uses the file named after each built-in type.
 pub fn world_template(name: &str) -> bool {
     crate::world::BUILTINS
         .iter()
         .any(|kind| kind.label.eq_ignore_ascii_case(name.trim()))
 }
 
-/// The campaign's own templates, by name, then the built-in ones it has not replaced.
-/// The store is `note_template`'s, which World's new notes read too.
 pub fn list_templates(folder: &Path) -> Vec<Template> {
     let mut own: Vec<Template> = splat_content_ui::note_template::stored(folder)
         .into_iter()
@@ -891,27 +811,21 @@ pub fn create_template(folder: &Path, name: &str, body: &str) -> Result<Template
     })
 }
 
-/// Puts a deleted template back at its own `path` with the exact words it had (an Undo). It
-/// never replaces a file: one there now keeps its words, and the Undo says why.
 fn restore_template(act: &file_batch::FileAct) -> Result<(), String> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(not_created(&std::io::Error::from_raw_os_error(code)));
     }
-    // A template belongs in its existing folder. A missing folder may be offline.
     for folder in act.files().iter().filter_map(|file| file.path.parent()) {
         fs::metadata(folder).map_err(|error| not_created(&error))?;
     }
     act.undo()
 }
 
-/// A deleted session's file that did not come back from the Trash (`file_batch::take_back`), in
-/// words that name it and say what to do.
 pub(crate) fn not_put_back(path: &Path, refusal: &file_batch::Refusal) -> String {
     refusal.words(path)
 }
 
-/// A recording's file name as the DM reads it, with the time written as a time.
 pub fn recording_title(path: &Path) -> String {
     let stem = path
         .file_stem()
@@ -923,12 +837,10 @@ pub fn recording_title(path: &Path) -> String {
     }
 }
 
-/// One recording of a session, and what later processing has made from it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recording {
     pub path: PathBuf,
     pub name: String,
-    /// The name as the DM reads it, with the time written as a time.
     pub title: String,
     pub seconds: Option<u64>,
     pub bytes: u64,
@@ -938,11 +850,8 @@ pub struct Recording {
     pub marked: bool,
     pub first: bool,
     pub review: bool,
-    /// What the DM must know about the result, if anything.
     pub warning: Option<String>,
-    /// A retained processing failure, cancellation, or recorder stop.
     pub status: Option<String>,
-    /// The events an LLM marked. The DM chooses which go on the timeline.
     pub(crate) markers: Vec<std::sync::Arc<page::Suggestion>>,
 }
 
@@ -958,12 +867,10 @@ pub fn recordings_folder(folder: &Path, session: Uuid) -> PathBuf {
     folder.join(RECORDINGS).join(session.to_string())
 }
 
-/// The newest first. The file name begins with the time it started.
 pub fn list_recordings(folder: &Path, session: Uuid) -> Vec<Recording> {
     read_recordings(folder, session).0
 }
 
-/// One inaccessible entry need not hide its neighbours. A new session has no directory yet.
 fn read_recordings(folder: &Path, session: Uuid) -> (Vec<Recording>, Option<String>) {
     let directory = recordings_folder(folder, session);
     let entries = match fs::read_dir(&directory) {
@@ -1029,14 +936,11 @@ fn recording_entries(
     (recordings, problem)
 }
 
-/// The recorder numbers collisions with this local date and time before capture and at publication.
 fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
     let directory = recordings_folder(folder, session);
     directory.join(format!("{}.wav", crate::hermetic::local_stamp()))
 }
 
-/// A removal the system refused, in plain words from the error's kind (round 30 B7e): what was
-/// not deleted, and the recovery of the World page's file faults. Never the system's words.
 pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
     format!(
         "Not deleted. {}",
@@ -1044,13 +948,10 @@ pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
     )
 }
 
-/// A removal the checked write refused, in the words of the act that failed (a read of the
-/// file before the removal, or the removal).
 pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
     refusal.words(path)
 }
 
-/// What the system refused, by its file name: the act, the cause and the recovery.
 fn not_done(path: &Path, error: &std::io::Error, act: file_batch::Act) -> String {
     crate::world::file_fault::FileFault::of(act, path_name(path), error).message()
 }
@@ -1064,13 +965,10 @@ fn path_name(path: &Path) -> String {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// A test's refused removals: removing a file that exists fails with this system error code.
     pub(crate) static FAILING_REMOVES: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
-    /// When set, only the file of this name fails.
     pub(crate) static FAILING_ONLY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// A test's refused removal of the file at `path`, when one is set and the file is there.
 fn failing_remove(path: &Path) -> Option<std::io::Error> {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(code) = FAILING_REMOVES.with(std::cell::Cell::get)
@@ -1087,7 +985,6 @@ fn failing_remove(path: &Path) -> Option<std::io::Error> {
     None
 }
 
-/// The files that processing makes from a recording, beside it.
 fn made_from(recording: &Path) -> [(&'static str, PathBuf); 6] {
     [
         (
@@ -1105,12 +1002,6 @@ fn made_from(recording: &Path) -> [(&'static str, PathBuf); 6] {
     ]
 }
 
-/// A recording and the files made from it, as they were when the DM was asked to delete them.
-/// The delete removes only these: the audio by its identity (one `stat`, as a recording can be
-/// gigabytes), each made file by the print of its words (small text files, read once at the
-/// ask). The dialog holds it until the DM's choice. Splat has no Undo for a recording (it does
-/// not keep gigabytes), so the files go to the system Trash, or for good where its disk has none
-/// (`bin`, which the dialog's words come from).
 #[derive(Clone, Debug)]
 pub struct RecordingShown {
     pub path: PathBuf,
@@ -1121,7 +1012,6 @@ pub struct RecordingShown {
 }
 
 impl RecordingShown {
-    /// Use the same snapshot for the warning and the checked removal.
     pub fn contents(&self) -> String {
         self.audio
             .iter()
@@ -1136,7 +1026,6 @@ impl RecordingShown {
             .join(", ")
     }
 
-    /// The recording at `path` and its made files, now.
     pub fn of(path: &Path) -> Self {
         Self {
             path: path.to_owned(),
@@ -1156,11 +1045,6 @@ impl RecordingShown {
     }
 }
 
-/// Deletes what the DM confirmed deleting (`RecordingShown`) into its `bin`, one file after
-/// another, and then removes the recording's state file (Splat's own words). A file that changed
-/// on disk since the ask, or that came since, stays; a file that is gone is named. A file the
-/// system refuses stops the delete there: the files after it stay. The result names each file
-/// by what became of it, so its words say what moved.
 pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
     use file_batch::{Refusal, Seen};
     let summary = crate::processing::summary_path(&shown.path);
@@ -1180,7 +1064,6 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             },
         )
     };
-    // The audio first in each list: the DM reads its name first.
     let put = |list: &mut Vec<String>, path: &Path| {
         if path == shown.path {
             list.insert(0, path_name(path));
@@ -1211,7 +1094,6 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             (None, Some(audio)) if path == &shown.path => {
                 file_batch::discard(path, Seen::Identity(audio), &shown.bin)
             }
-            // Nothing was there at the ask: a file there now is not what the DM chose.
             (None, _) => {
                 if path.exists() {
                     put(&mut result.kept, path);
@@ -1224,7 +1106,6 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
                 result.summary_removed |= path == &summary;
                 put(&mut result.gone, path);
             }
-            // Changed since the ask: it keeps its words. Gone since the ask: named.
             Err(Refusal::Changed | Refusal::Exists) if path.exists() => {
                 put(&mut result.kept, path);
             }
@@ -1236,7 +1117,6 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             }
         }
     }
-    // Splat's own words of why a run stopped (`Owned::RecordingState`).
     let state = file_batch::owned::Owned::RecordingState {
         recording: &shown.path,
     };
@@ -1247,27 +1127,18 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
     result
 }
 
-/// What a recording's delete did, file by file: the names of the files that went (to the Trash
-/// or for good), that stayed because they changed or came after the ask, and that were gone
-/// already; and where it stopped, when the system refused a file. The audio comes first in each.
 #[derive(Debug, Default, PartialEq)]
 pub struct RecordingDeleted {
-    /// The files went to the system Trash (else they were deleted for good).
     pub trashed: bool,
     pub gone: Vec<String>,
     pub(crate) summary_removed: bool,
-    /// Files that changed on disk after the DM chose Delete, or came after it: they stay.
     pub kept: Vec<String>,
-    /// Files that the ask showed and that were gone at the delete.
     pub missing: Vec<String>,
-    /// The file the delete stopped at, and why, in plain words.
     pub stopped: Option<String>,
-    /// The files after the stop that are still there.
     pub left: usize,
 }
 
 impl RecordingDeleted {
-    /// The result's tone: an error when the delete stopped, a warning when a file stayed.
     pub fn tone(&self) -> crate::design::Tone {
         if self.stopped.is_some() {
             crate::design::Tone::Error
@@ -1278,7 +1149,6 @@ impl RecordingDeleted {
         }
     }
 
-    /// Lead with what still needs attention. The file list opens separately.
     pub fn brief(&self) -> String {
         let mut facts = Vec::new();
         if let Some(reason) = &self.stopped {
@@ -1309,8 +1179,6 @@ impl RecordingDeleted {
         facts.join(" ")
     }
 
-    /// The result in words, built from what became of each file: what went and where, what
-    /// stayed and why, and where the delete stopped.
     pub fn words(&self) -> String {
         fn names(list: &[String]) -> String {
             match list {
@@ -1346,24 +1214,14 @@ impl RecordingDeleted {
     }
 }
 
-/// The heading a note's events and summaries belong under, if the note has it.
 pub const WHAT_HAPPENED: &str = "What happened";
 
-/// Why lines an act put in a section would not show there: the act writes nothing and says so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotShown {
-    /// The section's heading.
     pub section: &'static str,
-    /// The lines landed in a code block that is not closed.
     pub in_code: bool,
 }
 
-/// The last step of every act that puts words in a section (Carry over, each part; a plan
-/// line; a scene; `Add rewards`): read the proposed words `body` as the app will and check the
-/// exact span the act inserted, `range`. It lies inside the words of the section `section`
-/// (`Headings::section` on `body`), and its first byte is not inside a code block that opened
-/// before it. A whole code block inside the span is the inserted words' own. `Err` names why the
-/// span would not show there.
 pub fn inserted_in(body: &str, section: &'static str, range: Range<usize>) -> Result<(), NotShown> {
     let found = headings(body);
     let in_code = found
@@ -1379,29 +1237,22 @@ pub fn inserted_in(body: &str, section: &'static str, range: Range<usize>) -> Re
     Ok(())
 }
 
-/// The section under the heading `name` (`Section`), if the note has one.
 pub fn section(body: &str, name: &str) -> Option<Section> {
     headings(body).section(name)
 }
 
-/// Where the Notes panel's part of a session note starts: its `What happened` heading
-/// (`section`), else the note's start.
 pub fn notes_part_start(body: &str) -> usize {
     section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
 }
 
-/// Before the next heading, or at the end of the note without a following heading.
 fn what_happened_end(body: &str) -> usize {
     section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end)
 }
 
-/// Leave the next heading's line ending in place.
 fn line_end(body: &str, next: usize) -> usize {
     next - usize::from(next < body.len())
 }
 
-/// Add words to a note where a DM would put them: at the end of its `What happened`
-/// section, or at the end of the note.
 pub fn insert_in_note(body: &mut String, words: &str) -> usize {
     let end = line_end(body, what_happened_end(body));
     let kept = body[..end].trim_end().len();
@@ -1417,20 +1268,15 @@ pub fn insert_in_note(body: &mut String, words: &str) -> usize {
     at
 }
 
-/// Where to type during play.
 fn fresh_line_in_note(body: &str) -> FreshLine {
     fresh_line_at(body, what_happened_end(body))
 }
 
-/// Write before the heading at `next` or at the end of the note. Reuse blank
-/// lines and add any missing breaks with the first words, so Undo removes both.
 pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
     let end = line_end(body, next);
     let words = body[..end].trim_end().len();
-    // Trailing spaces can mark a Markdown hard break. Leave them on their line.
     let kept = body[words..end].find('\n').map_or(end, |n| words + n);
     let before = if words == 0 { "" } else { "\n\n" };
-    // The next heading's own line ending is outside the section. Keep it.
     let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
     let used = before.len().min(blank);
     FreshLine {
@@ -1444,8 +1290,6 @@ pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
     }
 }
 
-/// A template may use just the title as its first heading. Skip that line
-/// when choosing a prompt, even if all the sections under it are empty.
 fn after_title(found: &Headings<'_>, is_title: impl FnOnce(&str) -> bool) -> usize {
     let body = found.body();
     found
@@ -1467,8 +1311,6 @@ fn first_prompt(found: &Headings<'_>, start: usize) -> Option<Range<usize>> {
         .min_by_key(|range| Some(range.start) != plan)
 }
 
-/// Start prep under an empty plan prompt, then try the template's first empty
-/// prompt. A custom template may have only prose, or just the session title.
 fn new_note_line(found: &Headings<'_>, note: &Note, campaign: &str) -> FreshLine {
     let body = found.body();
     let start = template_header(body, note, campaign).map_or_else(
@@ -1491,8 +1333,6 @@ fn new_note_line(found: &Headings<'_>, note: &Note, campaign: &str) -> FreshLine
     fresh_line_at(body, body.len())
 }
 
-/// A text's headings (`headings`), one level down, so that it sits inside a section of a note.
-/// A setext heading keeps its level: it has no deeper form.
 pub fn nested_in_note(text: &str) -> String {
     let mut nested = text.to_owned();
     for heading in headings(text).iter().rev() {
@@ -1503,9 +1343,6 @@ pub fn nested_in_note(text: &str) -> String {
     nested
 }
 
-/// The built-in templates start with the session heading. The next nonblank
-/// line can be the date on its own or the date followed by the campaign name.
-/// Dated prose belongs to the body, even when it starts with the exact date.
 struct TemplateHeader {
     heading: Range<usize>,
     date: Option<usize>,
@@ -1541,7 +1378,6 @@ fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHe
             at += line.len();
             start
         });
-    // Keep the first line's indentation. It can be part of the Markdown.
     at += lines
         .take_while(|line| line.trim().is_empty())
         .map(str::len)
@@ -1553,13 +1389,10 @@ fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHe
     })
 }
 
-/// A note for the Reader, without the heading and date the page already shows above it.
 pub fn without_own_heading<'a>(body: &'a str, note: &Note, campaign: &str) -> &'a str {
     template_header(body, note, campaign).map_or(body, |header| &body[header.content..])
 }
 
-/// The editor draws whole Markdown blocks. Without a blank after the date,
-/// the next line can belong to that same paragraph. Keep both lines visible.
 fn editor_body_start(body: &str, note: &Note, campaign: &str) -> usize {
     let Some(header) = template_header(body, note, campaign) else {
         return 0;
@@ -1572,13 +1405,9 @@ fn editor_body_start(body: &str, note: &Note, campaign: &str) -> usize {
     header.content
 }
 
-/// Each empty heading and its following blank lines, in source order.
 pub fn empty_sections(found: &Headings<'_>) -> Vec<Range<usize>> {
     let text = found.body();
     let list = found.as_slice();
-    // From the last heading up: a heading is empty when only blanks lie between it and the
-    // next heading, and the next heading kept is of its level or higher, or there is none. A
-    // heading whose only subheading was empty is empty too.
     let mut removed = Vec::new();
     let mut kept_level: Option<u8> = None;
     for at in (0..list.len()).rev() {
@@ -1595,14 +1424,10 @@ pub fn empty_sections(found: &Headings<'_>) -> Vec<Range<usize>> {
     removed
 }
 
-/// A note's headings with something under them, for reading. A template leaves headings the
-/// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
     read_sections(text, |_, _| {})
 }
 
-/// Report each retained line's source number and its byte range in the reader.
-/// Matching the text again could land on an identical heading omitted here.
 fn read_sections(text: &str, mut kept: impl FnMut(usize, Range<usize>)) -> String {
     let found = headings(text);
     let mut cut = empty_sections(&found).into_iter().peekable();
@@ -1617,7 +1442,6 @@ fn read_sections(text: &str, mut kept: impl FnMut(usize, Range<usize>)) -> Strin
         }
         let line = line.trim_end_matches(['\n', '\r']);
         let is_blank = line.trim().is_empty();
-        // Keep one blank line between the sections on either side of a cut.
         if !is_blank && cut.peek().is_some_and(|range| range.contains(&start)) {
             continue;
         }
@@ -1634,28 +1458,19 @@ fn read_sections(text: &str, mut kept: impl FnMut(usize, Range<usize>)) -> Strin
     shown
 }
 
-/// The words under the heading `heading` (`section`), when it has any.
 pub fn section_text(body: &str, heading: &str) -> Option<String> {
     headings(body).section_text(heading)
 }
 
-/// The heading of a session's plan.
 pub const PLAN: &str = "Plan for tonight";
 
-/// The heading of the DM's secrets (the Standard template has it): its words are for the DM
-/// only (`shareable_words`).
 pub const SECRETS: &str = "Secrets and clues";
 
-/// The note's words that may be shown to players or sent out: the recap the next session shows
-/// as `Last time`, and a recording's context for the outside service that reads it. Each section
-/// under `Secrets and clues` (`SECRETS`), heading and all, is left out; every such reader takes
-/// the note's words from here.
 pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
     let found = headings(body);
     let mut kept = String::new();
     let mut at = 0;
     for section in found.sections(SECRETS) {
-        // A secret section inside one already left out is out already.
         if section.heading.start < at {
             continue;
         }
@@ -1669,10 +1484,6 @@ pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(kept)
 }
 
-/// Add a line to a note's plan: at the end of its `Plan for tonight` section (`section`), or
-/// where other words go.
-/// The new words are read back (`shown_in`): when the line would not show in the plan (a code
-/// block above it is not closed), `body` is left as it was and the reason comes back.
 pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
     let (out, at) = put_in_plan(body, words.trim());
     inserted_in(&out, PLAN, at)?;
@@ -1680,9 +1491,6 @@ pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
     Ok(())
 }
 
-/// `line` at the end of the note's plan (`section`); a note with no plan gets the heading at its
-/// end, with the line under it. The one way a line goes into the plan (a picker's line, a fight
-/// planned, a scene): the words, and where the line is in them.
 fn put_in_plan(body: &str, line: &str) -> (String, Range<usize>) {
     match section(body, PLAN) {
         Some(plan) => {
@@ -1702,8 +1510,6 @@ fn put_in_plan(body: &str, line: &str) -> (String, Range<usize>) {
     }
 }
 
-/// Add a line at the end of `section`, a section of `body`: after its last line, or under its
-/// heading after a blank line.
 fn insert_in_section(body: &mut String, section: &Section, words: &str) -> Range<usize> {
     let kept = section.words.start + body[section.words.clone()].trim_end().len();
     let rest = body[section.words.end..].to_owned();
@@ -1727,31 +1533,21 @@ fn insert_in_section(body: &mut String, section: &Section, words: &str) -> Range
     at
 }
 
-/// One line of a note's plan, in the note's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanLine {
-    /// A task line that starts at the line's start: `- [ ] words` or `- [x] words`.
     Task(TaskLine),
-    /// Any other line, by the names it links.
     Links(Vec<String>),
 }
 
-/// A task line of the plan. It is a scene when it links no fight and no group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskLine {
-    /// The line's number in the note's words, so that an act finds it nearest this place.
     pub at: usize,
-    /// The whole line, as the note holds it.
     pub line: String,
     pub done: bool,
-    /// The words after the box, as readers show them: a travel check's mark is not among them.
-    /// Acts that change the line use `line`.
     pub words: String,
 }
 
 impl TaskLine {
-    /// The current task's wording in the draft. Keep the checkbox, any block
-    /// ID and any comment (including a travel check) outside the selection.
     pub fn edit_in(&self, body: &str) -> Option<Range<usize>> {
         let start = body
             .split_inclusive('\n')
@@ -1786,7 +1582,6 @@ fn task_text(words: &str) -> &str {
     words[..end].trim_end()
 }
 
-/// Include all indented lines that move with a plan item, even across blanks.
 fn item_end(lines: &[&str], at: usize) -> usize {
     let mut end = at + 1;
     for (number, line) in lines.iter().enumerate().skip(at + 1) {
@@ -1801,7 +1596,6 @@ fn item_end(lines: &[&str], at: usize) -> usize {
     end
 }
 
-/// The only task that can own a storyline name, and the words to link now.
 pub struct StoryTask {
     pub range: Range<usize>,
     pub owner: String,
@@ -1829,9 +1623,6 @@ impl StoryTask {
     }
 }
 
-/// Count even completed or unavailable tasks before checking eligibility. Only
-/// a unique block ID follows a rename. Otherwise the whole item, including its
-/// substeps, must identify one task. An occurrence can change on a move.
 fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> {
     use splat_content_ui::note_draft::headings::block_id_start;
     use std::collections::HashMap;
@@ -1859,7 +1650,6 @@ fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> 
             if done {
                 item.replace_range(3..4, " ");
             }
-            // Keep the stored first-occurrence key only for unique items.
             format!("0 {}", item.trim_end())
         };
         owners
@@ -1870,8 +1660,6 @@ fn story_owners(body: &str) -> std::collections::HashMap<String, Option<usize>> 
     owners
 }
 
-/// The words of the unchecked task at the caret. Keep the task marker and all
-/// surrounding whitespace in the session, so carry-over and completion still work.
 fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize>> {
     let body = found.body();
     let before = body.get(..caret)?;
@@ -1891,7 +1679,6 @@ fn thread_at(found: &Headings<'_>, caret: usize) -> Option<std::ops::Range<usize
     (!range.is_empty()).then_some(range)
 }
 
-/// A line's box and words, when it is a task line that starts at the line's start.
 fn task_parts(line: &str) -> Option<(bool, &str)> {
     let rest = line
         .strip_prefix("- ")
@@ -1906,7 +1693,6 @@ fn task_parts(line: &str) -> Option<(bool, &str)> {
     (!words.is_empty()).then_some((done, words))
 }
 
-/// The lines of a note's plan: the words of its `Plan for tonight` section (`section`).
 pub fn plan_lines(body: &str) -> Vec<PlanLine> {
     plan_entries_in(&headings(body))
         .into_iter()
@@ -1914,20 +1700,15 @@ pub fn plan_lines(body: &str) -> Vec<PlanLine> {
         .collect()
 }
 
-/// One link of the plan, where the note holds it: the name it links, its line (with the line's
-/// ending) and that line's words as read, and the link's own bytes (`[[` through `]]`). An act
-/// on a plan row acts on these bytes after it checks that the line still holds these words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanLink {
     pub name: String,
     pub line: Range<usize>,
-    /// The line's words, without its line ending.
     pub words: String,
     pub link: Range<usize>,
 }
 
 impl PlanLink {
-    /// Whether `body` still holds this link's line, word for word, at its place.
     pub fn stands_in(&self, body: &str) -> bool {
         body.get(self.line.clone())
             .is_some_and(|line| line.trim_end_matches(['\n', '\r']) == self.words)
@@ -1937,7 +1718,6 @@ impl PlanLink {
     }
 }
 
-/// One line of the plan (`PlanLine`) and its links (`PlanLink`), in the note's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanEntry {
     pub at: usize,
@@ -1946,8 +1726,6 @@ pub struct PlanEntry {
 }
 
 impl PlanEntry {
-    /// The line's form as the fight rule reads it (`PlanForm::is_fight_line`): a task line's
-    /// lead is the name its words start with when they start with a link.
     pub fn form(&self) -> splat_session_records::encounters::PlanForm {
         use splat_session_records::encounters::PlanForm;
         let links = self.links.iter().map(|link| link.name.clone()).collect();
@@ -1966,13 +1744,6 @@ impl PlanEntry {
     }
 }
 
-/// The plan's lines and links: the words of its `Plan for tonight` section (`Headings::section`)
-/// read by block (`Headings::blocks`). The ONE list of the plan's lines and links: the rows,
-/// Remove from plan, the road days, the lines still to come and Carry over all take it, so no
-/// two readers can count the plan's links apart. A line in a code block is none of them. A
-/// heading in the plan is a line of it, as its first line: a link in it is a plan link. A line
-/// that starts inside a comment (`%% … %%`, `note_editor::comments`) is none of them either:
-/// Read hides it, so no row shows it and Carry over does not carry it.
 pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
     let body = headings.body();
     let Some(plan) = headings.section(PLAN) else {
@@ -2012,7 +1783,6 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                     at,
                     line: line.to_owned(),
                     done,
-                    // What a reader shows and copies: the mark of a travel check is no word.
                     words: crate::timeline::checks::marked(words)
                         .0
                         .trim_end()
@@ -2025,7 +1795,6 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
         .collect()
 }
 
-/// Every link of the plan, in order (`plan_entries_in`).
 pub fn plan_links_in(headings: &Headings<'_>) -> Vec<PlanLink> {
     plan_entries_in(headings)
         .into_iter()
@@ -2033,8 +1802,6 @@ pub fn plan_links_in(headings: &Headings<'_>) -> Vec<PlanLink> {
         .collect()
 }
 
-/// The names the note's words link, once each, in order (`linked_names`), outside code blocks
-/// (`Headings::blocks`): a link in a fenced example plans nothing.
 pub fn linked_names_in(headings: &Headings<'_>) -> Vec<String> {
     let body = headings.body();
     let mut seen = std::collections::BTreeSet::new();
@@ -2046,8 +1813,6 @@ pub fn linked_names_in(headings: &Headings<'_>) -> Vec<String> {
         .collect()
 }
 
-/// A scene's line at the end of the plan. A note with no plan gets the heading at its end.
-/// The new words are read back (`shown_in`): the scene must stand as a line of the plan.
 pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
     let line = format!(
         "- [ ] {}",
@@ -2057,7 +1822,6 @@ pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
     inserted_in(&out, PLAN, at).map(|()| out)
 }
 
-/// The links to a thing that has a new name, whatever their case. Returns whether any changed.
 pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
     let mut excluded = Vec::new();
     let mut block = None;
@@ -2092,7 +1856,6 @@ pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
         let (target, anchor) = name
             .split_once('#')
             .map_or((name, ""), |(target, _)| (target, &name[target.len()..]));
-        // A Timeline event's link names no note (`LinkText::event`): it keeps its name.
         let event = splat::content::links::LinkText::of(name).event().is_some();
         if !excluded.iter().any(|range| range.contains(&offset))
             && !event
@@ -2110,7 +1873,6 @@ pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
     changed
 }
 
-/// The same for a note that is not open. Its frontmatter and its other words stay as they are.
 pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, String> {
     let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
     let (front, body) = split_note(&text).unwrap_or(("", &text));
@@ -2123,7 +1885,6 @@ pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, S
     Ok(true)
 }
 
-/// A long text, divided at its time headings, so that each part can be read alone.
 pub fn parts_of(text: &str) -> Vec<(String, String)> {
     let is_time =
         |time: &str| time.len() == 8 && time.as_bytes()[2] == b':' && time.as_bytes()[5] == b':';
@@ -2141,7 +1902,6 @@ pub fn parts_of(text: &str) -> Vec<(String, String)> {
         .iter()
         .enumerate()
         .map(|(at, (start, time))| {
-            // Words before the first heading are read with it.
             let from = if at == 0 { 0 } else { *start };
             let to = starts.get(at + 1).map_or(text.len(), |next| next.0);
             ((*time).to_owned(), text[from..to].to_owned())
@@ -2149,13 +1909,10 @@ pub fn parts_of(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A file's frontmatter removed, for reading. Text with none is returned as it is.
 pub fn body_of(text: &str) -> &str {
     split_note(text).map_or(text, |(_, body)| body)
 }
 
-/// A session note's file kind: its properties are its head, and its `session_id` is its
-/// identity (`note_draft::NoteFile`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SessionNote;
 
@@ -2169,22 +1926,15 @@ impl NoteFile for SessionNote {
     }
 }
 
-/// One session note being edited: the shared core (`FileDraft`), and what only a session note
-/// does: follow a moved file by its ID, save again as a new file, and keep dropped words for
-/// one Undo.
 #[derive(Clone)]
 pub struct Draft {
     core: FileDraft<SessionNote>,
     search_folder: PathBuf,
-    /// This note's new ID, once it was saved again after its file went.
     pub restored: Option<Uuid>,
-    /// The words the DM chose to lose, and how, until the next edit.
     pub dropped: Option<Dropped>,
-    /// The rewards acts, and the note's text as the last of them left it.
     rewards: Option<(RewardsRecord, String)>,
 }
 
-/// The core's fields and methods read through the session draft.
 impl std::ops::Deref for Draft {
     type Target = FileDraft<SessionNote>;
     fn deref(&self) -> &Self::Target {
@@ -2198,12 +1948,9 @@ impl std::ops::DerefMut for Draft {
     }
 }
 
-/// How a note's draft was lost. Its Undo names the same action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
-    /// `Use disk version` after the file changed on disk.
     Reloaded(ReloadUndo),
-    /// `Discard` after the file was moved or deleted.
     Discarded(ReloadUndo),
 }
 
@@ -2213,20 +1960,14 @@ enum EditHistory {
 }
 
 impl Draft {
-    /// The draft of the session `note` (the one the DM selected, or the act is for), whose file
-    /// is at `path`: refused when the file holds another session. Every later read is compared
-    /// with `note` too (`FileDraft::open`).
     pub fn open(path: &Path, note: Uuid) -> Result<Self, String> {
         Self::open_for(path, Some(note)).map_err(|error| error.words())
     }
 
-    /// The draft of a file with no session ID of its own (a template): no read finds it to be
-    /// another session.
     pub fn without_id(path: &Path) -> Result<Self, String> {
         Self::open_for(path, None).map_err(|error| error.words())
     }
 
-    /// The campaign folder, whose read-only state refuses a save as `save_entry`'s does.
     pub fn in_campaign(mut self, root: Option<&Path>) -> Self {
         self.core.root = root.map(Path::to_owned);
         self
@@ -2247,7 +1988,6 @@ impl Draft {
             .to_owned()
     }
 
-    /// Keep an Undo across a rename only when the one file still holds the same words.
     fn follow_rewards(&mut self, note: &Note) -> bool {
         if !note.also.is_empty()
             || self.unsaved()
@@ -2275,30 +2015,23 @@ impl Draft {
         }
     }
 
-    /// Changes whenever the words or the file change (`FileDraft::revision`).
     pub fn revision(&self) -> u64 {
         self.core.revision()
     }
 
-    /// A conflict, a missing file or a failed save (`FileDraft::needs_attention`).
     pub fn needs_attention(&self) -> bool {
         self.core.needs_attention()
     }
 
-    /// The words, as the draft ends.
     pub fn into_words(self) -> String {
         self.core.body.into_string()
     }
 
-    /// The words changed: what was dropped is gone for good. A conflict or a failed save stays
-    /// in view through more typing, until it is resolved.
     pub fn edited(&mut self) {
         self.dropped = None;
         self.core.edited();
     }
 
-    /// Save (`FileDraft::save`). A file that went may have moved: the one note with this ID in
-    /// the folder is offered (`DraftState::Missing`'s `moved_to`).
     pub fn save(&mut self) {
         self.save_now();
     }
@@ -2320,12 +2053,7 @@ impl Draft {
         saved
     }
 
-    /// Save the words where the file was. A renamed file can still hold this note's ID, so
-    /// this one takes a new ID, and two rows can never answer for one session.
     pub fn save_again(&mut self) {
-        // The new identity is prepared aside and becomes the draft's only once the file exists
-        // (`FileDraft::recreate`, which makes the draft anew for it): a failed creation leaves
-        // the draft as it was, still `Missing`. Each refusal below says why.
         let mut prefix = self.header().to_owned();
         let mut restored = None;
         if self.core.owner().is_some() {
@@ -2364,7 +2092,6 @@ impl Draft {
         }
     }
 
-    /// A new file could not be made: say why, and keep the missing-file write block.
     fn refuse_save_again(&mut self, error: String) {
         self.core.gone();
         if let DraftState::Missing {
@@ -2375,7 +2102,6 @@ impl Draft {
         }
     }
 
-    /// The one file that holds this note now, offered while the draft is `Missing`.
     pub fn moved_to(&self) -> Option<&Path> {
         match &self.state {
             DraftState::Missing { moved_to, .. } => moved_to.as_deref(),
@@ -2383,7 +2109,6 @@ impl Draft {
         }
     }
 
-    /// Why `Save as a new file` could not make the file, while the draft is `Missing`.
     pub fn save_again_error(&self) -> Option<&str> {
         match &self.state {
             DraftState::Missing {
@@ -2393,7 +2118,6 @@ impl Draft {
         }
     }
 
-    /// The new place the save found (`moved_to`), taken: the draft no longer offers it.
     fn take_moved_to(&mut self) -> Option<PathBuf> {
         match &mut self.core.state {
             DraftState::Missing { moved_to, .. } => moved_to.take(),
@@ -2410,14 +2134,7 @@ impl Draft {
         }
     }
 
-    /// The file went, and the DM chose to lose the draft. One step of undo brings it back.
-    ///
-    /// When the note is known at a new path and that file still holds this note, the editor
-    /// follows it: the words, the baseline and the save target become the moved file's. With
-    /// no such file, the draft stays `Missing` with the last saved words, so no edit or Save
-    /// can write the old path; only the DM's explicit `Save as a new file` does.
     pub fn discard(&mut self) {
-        // Only a file of this note: the moved file's draft is made for it.
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
             let moved = Self::open(&path, note?)
@@ -2432,20 +2149,16 @@ impl Draft {
         self.dropped = Some(Dropped::Discarded(undo));
     }
 
-    /// The DM keeps this version over the one on disk (`FileDraft::overwrite`).
-    /// Only a replacement supplies the bytes for Undo.
     fn overwrite(&mut self) -> Option<WriteUndo> {
         self.core.overwrite()
     }
 
-    /// Back to the file, keeping the draft's words for one step of undo.
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
         self.dropped = Some(Dropped::Reloaded(self.core.reload_keeping_undo()?));
         self.restored = None;
         Ok(())
     }
 
-    /// Bring back what `reload_keeping_undo` or `discard` dropped.
     pub fn undo_dropped(&mut self) {
         match self.dropped.take() {
             None => {}
@@ -2453,9 +2166,6 @@ impl Draft {
         }
     }
 
-    /// Back to the file, and the draft's words are gone. The note's body stays and takes the
-    /// file's words as a load (`NoteBody::loaded`): the typing history ends, and each view of
-    /// the note follows the reload by its logged change.
     pub fn reload(&mut self) -> Result<(), String> {
         self.core.reload()?;
         self.dropped = None;
@@ -2463,13 +2173,6 @@ impl Draft {
         Ok(())
     }
 
-    /// The one way an act changes this note's words (section 4.1 of the session-cycle design).
-    /// `note` is the session the act is for, which its place knows; the file is checked against
-    /// it, never against what a reload last read. `patch` gets the words and returns them with
-    /// one fragment changed, or `None` when the fragment's place is gone. The write is an act's
-    /// (`NoteBody::act`): the text history ends, and the Undo that comes back is the act's only
-    /// Undo, which the act's place keeps. `Apply` says how the act meets the DM's typing; see
-    /// each of its values.
     pub fn apply(
         &mut self,
         note: Uuid,
@@ -2481,8 +2184,6 @@ impl Draft {
         })
     }
 
-    /// Write a picker insertion on its own so its Undo restores exactly the
-    /// previous file, including the typing saved just before it.
     pub(super) fn insert_checked(
         &mut self,
         note: Uuid,
@@ -2493,8 +2194,6 @@ impl Draft {
         })
     }
 
-    /// `apply` for a write without a result or its own Undo, such as ticking a
-    /// scene. The note's Ctrl+Z takes it back.
     pub fn apply_own(
         &mut self,
         note: Uuid,
@@ -2513,8 +2212,6 @@ impl Draft {
             .ok_or_else(|| ActFault::KeptInDraft(self.problem().unwrap_or_default()))
     }
 
-    /// `apply` for an act that also changes the note's properties: `patch` gets the note's
-    /// whole text, properties first, and returns it whole. Its Undo puts both back.
     pub fn apply_with_properties(
         &mut self,
         note: Uuid,
@@ -2527,10 +2224,6 @@ impl Draft {
         })
     }
 
-    /// Before a write through the checked path: with `Apply::Now`, an edit made elsewhere a
-    /// moment ago is followed, the file must be this note, unchanged since Splat read it, and
-    /// the DM's unsaved words are saved first (`FileDraft::check_for_act`), so the act's write
-    /// carries no typing.
     fn check_for_act(&mut self, note: Uuid, write: Apply) -> Result<(), ActFault> {
         if write == Apply::Now {
             self.core.check_for_act(note)?;
@@ -2538,8 +2231,6 @@ impl Draft {
         Ok(())
     }
 
-    /// One path for all checked edits with Undo. `patch` gets the properties and the
-    /// words, and returns both.
     fn apply_parts(
         &mut self,
         note: Uuid,
@@ -2563,10 +2254,6 @@ impl Draft {
         Ok(undo)
     }
 
-    /// A recorded act that replaces the note's words whole and saves at once, with no check of
-    /// its own (its caller checked the file): the event-link update. The DM's unsaved words are
-    /// saved first, as an ordinary save; when that save fails, nothing changes and its words come
-    /// back. The Undo that comes back is the act's.
     fn write_act(&mut self, words: String) -> Result<(ActUndo, WriteUndo), String> {
         if self.unsaved() && self.save_now().is_none() {
             return Err(self.problem().unwrap_or_default());
@@ -2580,24 +2267,15 @@ impl Draft {
         Ok((act, undo))
     }
 
-    /// The rewards record the next rewards act continues, while the note is as the last one
-    /// left it.
     fn rewards_now(&self) -> Option<&RewardsRecord> {
         let (record, text) = self.rewards.as_ref()?;
         (self.text() == *text).then_some(record)
     }
 
-    /// Why the words are not in the file.
     fn save_notice(&self) -> Option<String> {
         self.unsaved().then(|| self.problem().unwrap_or_default())
     }
 
-    /// `Add rewards` (F7) for the session `note`, through the act's checks (`check_for_act`).
-    /// `block` gets the note's words and gives the fight's block, or `None` when its place is
-    /// gone. The file becomes [`rewards_file`] of the record's base and its live blocks with this
-    /// one last; a note with no record starts one from the file as it is now. The value is where
-    /// the new block starts in the words, and why the save failed when it did (the block then
-    /// waits in the draft, and the next save writes it as this act).
     pub fn add_rewards(
         &mut self,
         note: Uuid,
@@ -2617,19 +2295,13 @@ impl Draft {
         Ok((at, self.save_notice()))
     }
 
-    /// The Undo of `Add rewards` for the fight `id`: the file becomes [`rewards_file`] of the
-    /// record without that block, so it is exactly the base once no block is left, in any
-    /// order. It refuses with `LineChanged`, and changes nothing, when the record has no such
-    /// block: another write of the file came between (typing, another act, a reload).
     pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, RewardsFault> {
-        // Typing since the act ended its record: refused before anything is saved.
         if !self
             .rewards_now()
             .is_some_and(|record| record.live.iter().any(|block| block.id == id))
         {
             return Err(ActFault::LineChanged.into());
         }
-        // An act that waits for a save is taken back in the draft.
         if !self.unsaved() {
             self.check_for_act(note, Apply::Now)?;
         }
@@ -2643,7 +2315,6 @@ impl Draft {
         Ok(self.save_notice())
     }
 
-    /// Rebuild the note from the remaining rewards and keep the same record for Undo.
     fn write_rewards(&mut self, record: RewardsRecord) -> Result<usize, RewardsFault> {
         let (text, at) = rewards_file(&record.base, &record.live).map_err(RewardsFault::NotRead)?;
         let (prefix, body) = split_note(&text).unwrap_or(("", &text));
@@ -2655,50 +2326,28 @@ impl Draft {
     }
 }
 
-/// What a note act says when its save failed and the fragment waits in the draft.
 pub const NOT_SAVED: &str = "Notes not saved";
 
-/// How a note act meets the DM's typing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Apply {
-    /// An act of the session-cycle design: follow the disk, refuse while unsaved words meet a
-    /// changed file, and save at once.
     Now,
-    /// Today's plan acts, as they were: the change joins the draft as typed words do, and saves
-    /// with them. A changed file then shows the note's conflict.
     WithTyping,
 }
 
-/// Why a note act did not change the note, or did not reach the file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActFault {
-    /// Splat holds unsaved words and the file changed on disk. Nothing was applied.
     Changed,
-    /// The file is gone from the folder. Nothing was applied.
     Missing,
-    /// The file now holds another note. Nothing was applied.
     OtherNote,
-    /// The file's properties cannot be read, so it cannot be shown to be this note. Nothing
-    /// was applied.
     Unreadable,
-    /// The fragment's place is gone or changed. Nothing was applied.
     LineChanged,
-    /// The act is in the draft and not in the file: the save failed with these words, or the
-    /// file changed or went before the save. The note's own state says which. The Undo works.
     NotSaved(String, NoteUndo),
-    /// The note's own write (`Draft::apply_own`) is in the draft and not in the file, for the
-    /// same reasons. Ctrl+Z takes it back.
     KeptInDraft(String),
-    /// The DM's unsaved words, saved first, were not saved: the save's words (empty when the file
-    /// changed or went first). Nothing was applied.
     TypingNotSaved(String),
-    /// Read back, the new words would not show the act's lines in their section (`shown_in`).
-    /// Nothing was applied.
     NotShown(NotShown),
 }
 
 impl ActFault {
-    /// The words at the act's place.
     pub fn words(&self) -> &'static str {
         match self {
             Self::Changed => "The note changed on disk. Choose in the note first.",
@@ -2727,8 +2376,6 @@ impl From<Refused> for ActFault {
     }
 }
 
-/// An act's result, with the read-back fault its patch met (`shown_in`) in place of the
-/// `LineChanged` that the patch's `None` gives: the one way an act says why it wrote nothing.
 pub fn with_shown<T>(
     result: Result<T, ActFault>,
     not_shown: Option<NotShown>,
@@ -2739,41 +2386,28 @@ pub fn with_shown<T>(
     }
 }
 
-/// The Undo of one note act. It works while the note's words are the words that the act left,
-/// with no time limit. Any other change of the words, in Splat or on disk, ends it, and so does
-/// another note. The act's place owns it; nothing keeps it across a restart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoteUndo {
-    /// The note's file. It follows a move of that note, never a copy.
     path: Box<Path>,
-    /// The session the act was for.
     note: Uuid,
     act: Box<ActUndo>,
 }
 
-/// The rewards acts (F7) of one draft since its file last held `base`: the one owner of their
-/// Undo. The file is [`rewards_file`]`(base, live)` after each of them.
 #[derive(Clone, Debug)]
 pub struct RewardsRecord {
-    /// The file's exact bytes before the first of these acts.
     base: String,
-    /// The blocks these acts put in and that stand, in the order of their acts.
     live: Vec<RewardsBlock>,
 }
 
-/// One rewards block that `Add rewards` wrote: the fight's Timeline ID and the block's lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RewardsBlock {
     pub id: String,
     pub block: String,
 }
 
-/// Why a rewards act wrote nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RewardsFault {
-    /// The act's checks refused it (`Draft::check_for_act`), or its block is gone.
     Act(ActFault),
-    /// The note would not read the block as the fight's one block under the heading.
     NotRead(&'static str),
 }
 
@@ -2784,35 +2418,28 @@ impl From<ActFault> for RewardsFault {
 }
 
 impl NoteUndo {
-    /// The words that the act left.
     pub fn after(&self) -> &str {
         self.act.after()
     }
 
-    /// Whether the act is in the draft and not in the file.
     pub fn waits(&self, draft: &Draft) -> bool {
         draft.unsaved() && self.live(draft)
     }
 
-    /// Whether this Undo still applies to the note in this draft.
     pub fn live(&self, draft: &Draft) -> bool {
         self.owns(draft) && draft.left_by(&self.act)
     }
 
-    /// Whether the draft is the note that the act changed: its file and its ID.
     fn owns(&self, draft: &Draft) -> bool {
         *draft.path == *self.path && draft.note_id() == Some(self.note)
     }
 
-    /// The folder scan followed this note, the one note with its ID, to a new file.
     pub fn moved(&mut self, from: &Path, to: &Path) {
         if *self.path == *from {
             self.path = to.into();
         }
     }
 
-    /// Put back the note from before the act, while it is as the act left it. An act that waits
-    /// in the draft leaves it as typed words would.
     pub fn undo(&self, draft: &mut Draft) -> Result<(), ActFault> {
         if !self.owns(draft) {
             return Err(ActFault::OtherNote);
@@ -2838,46 +2465,29 @@ impl NoteUndo {
     }
 }
 
-/// Where `Add rewards` puts a new block (F7): the section under this heading (`section`). A
-/// block found under another heading counts too.
 pub const REWARDS: &str = "Loot and rewards";
-/// The heading `Add rewards` writes when the note has no `Loot and rewards` section.
 pub const REWARDS_HEADING: &str = "## Loot and rewards";
 
-/// A note as the rewards record reads it: its real Markdown blocks, read once by [`outline`].
-/// Text in a code fence is never a heading and never a block. A block inside a callout or a
-/// quote is a block, as the DM sees it.
 struct Outline<'a> {
-    /// Each rewards block, in the note's order.
     blocks: Vec<Block<'a>>,
-    /// Each code block, with its fences.
     code: Vec<std::ops::Range<usize>>,
 }
 
-/// An award or an item for review starts with a Timeline reference,
-/// `- [[Timeline#^t-…|Name]]`, with the items under it.
 struct Block<'a> {
     id: &'a str,
-    /// Byte range of the whole item, to the line end of its last line. A blank line after it
-    /// is not its own.
     range: std::ops::Range<usize>,
-    /// The words of its first item under it that start with `XP`.
     xp: Option<&'a str>,
     loot: Vec<&'a str>,
     review: bool,
 }
 
-/// The words after a link can be a story or an edited award title.
 fn reference(words: &str) -> Option<(&str, bool)> {
     let (link, tail) = words.strip_prefix("[[Timeline#^")?.split_once("]]")?;
     Some((link.split('|').next()?.trim(), tail.trim().is_empty()))
 }
 
-/// The one reading of a note's structure for the rewards record (F7): insertion, `In notes`,
-/// the XP choice and Undo all ask it.
 fn outline(text: &str) -> Outline<'_> {
     use pulldown_cmark::{Event, Options, Tag, TagEnd};
-    /// A list item being read: its range, where its words start, and its `XP` item.
     struct Open<'a> {
         range: std::ops::Range<usize>,
         words: Option<usize>,
@@ -2914,8 +2524,6 @@ fn outline(text: &str) -> Outline<'_> {
                         parent.loot.push(words);
                     }
                 }
-                // A nested story and moved loot have the same Markdown shape.
-                // Show that item for review, without inferring an XP preference.
                 let under_rewards = rewards
                     .as_ref()
                     .is_some_and(|section| section.words.contains(&item.range.start));
@@ -2940,13 +2548,10 @@ fn outline(text: &str) -> Outline<'_> {
             }
         }
     }
-    // An item ends after the items inside it.
     out.blocks.sort_by_key(|block| block.range.start);
     out
 }
 
-/// The saved words, shared by the editor and the folder index. Do not
-/// normalize XP totals: a hand-written award must stay visible as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedRewards {
     pub review: bool,
@@ -2978,8 +2583,6 @@ fn listed_blocks(blocks: Vec<Block<'_>>) -> ListedLoot {
     listed
 }
 
-/// Each Timeline ID that a rewards block of the note starts with: the fights whose rewards
-/// are in the note, wherever the block is.
 pub fn listed_references(text: &str) -> std::collections::BTreeSet<String> {
     outline(text)
         .blocks
@@ -2988,12 +2591,6 @@ pub fn listed_references(text: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
-/// Whether the next rewards block gets an XP line, from the newest block that Splat can read
-/// when adding it from the plan. `notes` are the session notes in order: this one first, then each
-/// earlier one, newest first; `None` is a note that cannot be read. A note with no block is
-/// passed. An unreadable note stops the search in its place: what it holds is not known, and an
-/// older block is never used in its stead. `None` when nothing is known. `fight` says which
-/// Timeline IDs are fights; a block for another event is not a rewards block.
 pub fn rewards_with_xp<'a>(
     notes: impl IntoIterator<Item = Option<&'a str>>,
     fight: &dyn Fn(&str) -> bool,
@@ -3010,11 +2607,6 @@ pub fn rewards_with_xp<'a>(
     None
 }
 
-/// The words of the session notes before `session`, newest first, read now from `folder`, for
-/// [`rewards_with_xp`]. A note that cannot be read keeps its place as `None`. A file of the
-/// folder's one scan, subfolders too, that claims a session but whose properties cannot be
-/// read, or that cannot be read at all, has no known place: it could be the newest, so it
-/// stands first. `None` alone when `session` is not in the folder.
 pub fn earlier_notes(folder: &Path, session: Uuid) -> Vec<Option<String>> {
     earlier_from(folder, session, &list_notes(folder))
 }
@@ -3037,8 +2629,6 @@ fn earlier_from(folder: &Path, session: Uuid, notes: &[Note]) -> Vec<Option<Stri
         .collect()
 }
 
-/// The session's XP as the note stands: the first number of each block's XP line, and how many
-/// blocks it sums. Splat stores no total.
 pub fn xp_in_note(text: &str, fight: &dyn Fn(&str) -> bool) -> (u64, usize) {
     outline(text)
         .blocks
@@ -3050,24 +2640,17 @@ pub fn xp_in_note(text: &str, fight: &dyn Fn(&str) -> bool) -> (u64, usize) {
         })
 }
 
-/// Why `Add rewards` wrote nothing: the block would be in a code block that is not closed.
 pub const REWARDS_IN_CODE: &str =
     "A code block in the note is not closed, so nothing was written. Close it, then add rewards.";
-/// Why `Add rewards` wrote nothing, when no other reason is known.
 pub const REWARDS_NOT_READ: &str =
     "The note would not show these rewards as a list, so nothing was written.";
 
-/// Put a block for the fight `id` at the end of the `Loot and rewards` section (`section`),
-/// after its last line, or add that heading at the end of the note. `block` is whole lines, each ending in `\n`.
-/// The new words are read again first: unless they hold exactly this block, as the act's
-/// one block for the fight, under that heading, nothing is written and the reason is given.
 fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'static str> {
     let (at, lead) = match section(text, REWARDS) {
         Some(found) => {
             let start = found.words.start;
             let words = text[found.words].trim_end().len();
             let under_heading = words == 0;
-            // After the line end of its last line, which can be the file's last, with none.
             let at = start + words;
             let at = if under_heading {
                 at
@@ -3075,7 +2658,6 @@ fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'s
                 text[at..].find('\n').map_or(text.len(), |n| at + n + 1)
             };
             let end = if text[..at].ends_with('\n') { "" } else { "\n" };
-            // A blank line between the heading and its first block.
             let blank = if under_heading { "\n" } else { "" };
             (at, format!("{end}{blank}"))
         }
@@ -3101,7 +2683,6 @@ fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'s
         .next()
         .is_some_and(|found| found.range == (block_at..block_at + block.len()))
         && matching.next().is_none();
-    // Read back: the block's span stands in the section, outside a code block (`inserted_in`).
     match inserted_in(&after, REWARDS, block_at..block_at + block.len()) {
         Err(NotShown { in_code: true, .. }) => return Err(REWARDS_IN_CODE),
         Err(_) => return Err(REWARDS_NOT_READ),
@@ -3111,11 +2692,6 @@ fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'s
     Ok((after, block_at))
 }
 
-/// The note's file while a record of rewards acts holds (`Draft::add_rewards`,
-/// `Draft::undo_rewards`): `base`, the file's exact bytes before the first act, with each live
-/// block put in by [`add_rewards`], in order; and where the last block starts in the words (after
-/// the properties). Exactly `base`'s bytes when no block is live. No byte is searched for or
-/// taken out: Undo in any order writes what this gives.
 pub fn rewards_file(base: &str, live: &[RewardsBlock]) -> Result<(String, usize), &'static str> {
     if live.is_empty() {
         return Ok((base.to_owned(), 0));
@@ -3129,10 +2705,6 @@ pub fn rewards_file(base: &str, live: &[RewardsBlock]) -> Result<(String, usize)
     Ok((format!("{prefix}{body}"), at))
 }
 
-/// Whether the note's words hold `written` as `Add rewards` left it: the one block with its
-/// fight's ID is exactly its lines, from the start of its first line to the end of its last (a
-/// quote mark or an indent before it makes them differ), and no item, also after a blank line,
-/// joined it. Its result shows while it does.
 pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     let found = outline(text);
     let mut matching = found

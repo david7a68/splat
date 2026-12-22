@@ -1,6 +1,5 @@
 //! The session banner (`Sessions::banner`): what cannot wait, on every page. The shell places it
 //! below the page. Note decisions stay here while the DM compares changes.
-//! Recording alerts and other notices stay here. At most a third of the window, then it scrolls.
 use crate::design::outcome::plain::ChoiceForm as Kind;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{BannerAct, BannerChoice, BannerMessage};
@@ -11,12 +10,10 @@ use gpui::{
 use splat_content_ui::note_editor::history::BodyRevision;
 use theme::{S, XS};
 
-/// Prepare once per frame. The note can draw in either pane, or neither.
 pub(crate) fn prepare(root: &mut SplatRoot) {
     root.pages.sessions.banner = root.app.sessions.gv_banner(&root.app.processing);
 }
 
-/// The warnings below every page.
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,

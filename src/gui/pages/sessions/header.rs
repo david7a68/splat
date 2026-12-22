@@ -106,7 +106,6 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
             .rule_before()
             .removal()
             .on_click(kit::clicked(cx, move |root| {
-                // A menu can outlive its note if a sync changes the selection.
                 if root.app.sessions.gv_selected() == Some(id) {
                     root.app
                         .sessions
@@ -166,8 +165,6 @@ impl Inputs {
             .map(|word| kit::measure::width(window, Type::Small, word))
             .into_iter()
             .fold(gpui::px(0.), Pixels::max);
-        // Keep the clock and the longest normal microphone detail in the plan.
-        // A warning and its actions may grow beyond this minimum.
         let microphone = kit::measure::icon_width(window, Type::Strong, status.icon)
             + XS
             + kit::measure::width(window, Type::Strong, &format!("{} 9:59:59", status.word))
@@ -223,8 +220,6 @@ impl Inputs {
                 last,
             }
         };
-        // With no left column the header spans the page. Consent needs
-        // Record’s centre inside the draft, not the More button after it.
         let mut draft = self.draft.clone();
         if draft.start == gpui::px(0.) {
             draft.end = if self.settings {
@@ -237,7 +232,6 @@ impl Inputs {
     }
 }
 
-/// Only the draft can hold recording consent. The live row can use the whole page.
 fn choose(
     page: Pixels,
     draft: &std::ops::Range<Pixels>,
@@ -276,9 +270,6 @@ fn choose(
     if full.minimum + XS + full.tools > page || full.last > page {
         return measure(true, widths(true, true));
     }
-    // Beside Lookup keep the full labels across splitter drags. Switching
-    // to a compact line halfway through a drag moves Plan under the pointer.
-    // On the page alone a shorter row gives the plan another line.
     let normal = measure(false, full);
     if !lookup_open && normal.extra_rows > 0 {
         let compact = measure(true, widths(true, true));
@@ -294,8 +285,6 @@ fn session_header_wrap_points() {
     use gpui::px;
     use kit::title::{HeaderPlan, HeaderWidths};
     for party in [None, Some(false), Some(true)] {
-        // Two states with different normal actions. The automatic bar
-        // replaces Show party when recording starts play.
         let widths = |compact: bool, live: bool| {
             let show = !party.unwrap_or(live);
             HeaderWidths {
@@ -314,8 +303,6 @@ fn session_header_wrap_points() {
         };
         for lookup in [px(0.), theme::PANEL_MIN_WIDTH] {
             for comparison in [px(0.), theme::PANEL_MIN_WIDTH + theme::L] {
-                // Enumerate every whole pixel, including both sides of each
-                // wrap, across changes to the draft edge and the page edge.
                 for width in 454..=1920 {
                     let page = px(width as f32) - lookup;
                     if page < px(454.) {

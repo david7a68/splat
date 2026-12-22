@@ -1,11 +1,5 @@
 //! The session list (`Sessions::list_pane`): a search over the notes, then one row per shown
 //! note, its title above its date and recording state. Mark the event destination and active play separately.
-//! It waits while the open note's unsaved words need a choice.
-//!
-//! The list is a key list (`kit::Keys`): a frame makes only the rows in view, from the list's
-//! model (`Sessions::gv_list`, made once per change). Down, Up, Page Down and Page Up in the
-//! search move the list's active row, starting at the open session's; Enter opens it, and in the
-//! list Space does too. Escape in the search clears its words.
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -14,13 +8,10 @@ use gpui::{
 };
 use theme::{Density, M, S, Type, XS, colors};
 
-/// A row's height: its title and its second line.
 fn row_height() -> Pixels {
     Density::Glance.control() + S
 }
 
-/// The list's keys (`kit::Keys`): a row opens its session as a press does, except while the
-/// open note's unsaved words wait for a choice. Delete acts on the named row.
 fn keys(
     root: &mut SplatRoot,
     model: &std::rc::Rc<crate::sessions::page::gpui_facade::ListModel>,
@@ -107,7 +98,6 @@ fn keys(
     )
 }
 
-/// Keep room for Clear inside the field, including while the field is empty.
 fn search(
     root: &mut SplatRoot,
     keys: &kit::Keys<SplatRoot>,
@@ -129,7 +119,6 @@ fn search(
     div().pb(XS).child(keys.field(field, cx)).into_any_element()
 }
 
-/// One row of the list.
 fn row(
     row: crate::sessions::page::gpui_facade::ListRow,
     title: String,
@@ -140,15 +129,10 @@ fn row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    // The second line: the date with a twin's file name, the recording state and `Playing`,
-    // each after a dot. The date and file, and `Playing`, end in an ellipsis when the row is
-    // narrow (the state's word stays whole), and the row's name and hover hold it whole.
     let mut spoken = row.detail.clone();
     if let Some(file) = &row.file {
         spoken = format!("{spoken} · {file}");
     }
-    // A short column cannot fit both the date and destination. Keep the cue whole
-    // unless a search hit, twin or recording needs the second line too.
     let cue_only = compact
         && row.current
         && row.excerpt.is_none()
@@ -239,8 +223,6 @@ pub(super) fn render(
     let locked = root.app.sessions.gv_locked();
     let model = root.app.sessions.gv_list();
     let count = model.len();
-    // The active row is its session's (`keys`, by the session's id): when the list is made
-    // again (a note came or went), it follows its session, or goes when the session went.
     let keys = keys(root, &model, temporary);
     let search = search(root, &keys, cx);
     let body = if model.nothing_found {
@@ -251,8 +233,6 @@ pub(super) fn render(
         let current = root.app.sessions.gv_list_playing();
         let playing = root.app.sessions.gv_played().is_some();
         let compact = width < theme::PANEL_MIN_WIDTH * 0.75;
-        // The list's place in the window, for its search and by the session at its top: a
-        // note that comes or goes keeps it. Asked for one or two rows on a quiet frame.
         let handle = root.pages.sessions.list_keys.scroll().clone();
         let place = kit::PlaceKey::new("session-list", root.app.campaigns.active_id())
             .view(&root.app.sessions.gv_list_search().trim().to_lowercase());
@@ -264,8 +244,6 @@ pub(super) fn render(
         });
         let rows_model = std::rc::Rc::clone(&model);
         let row_keys = keys.clone();
-        // GPUI measures the first row twice, then may draw it. Resolve its
-        // title and recording state just once for this frame.
         let first = sessions.gv_list_row(&model, 0, current);
         let list = keys.fill(
             "session-list",

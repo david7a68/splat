@@ -1,6 +1,5 @@
 //! The templates view (`Sessions::templates_view`): the list of templates beside the shown one
 //! (a built-in template read-only with `Customize`; a campaign template in an editor that saves
-//! after a pause, with `Delete`), and the New template form.
 use super::footer;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -50,8 +49,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// `Sessions` back to the notes, and the templates' rows. `alone`: the narrow page shows the
-/// list in place of the template, so the list's footer holds a deleted template's Undo.
 fn list(
     root: &mut SplatRoot,
     alone: bool,
@@ -59,7 +56,6 @@ fn list(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let rows = Rc::new(root.app.sessions.gv_template_rows());
-    // A list of templates is small (exempt from the scale rules): its index is built with it.
     let index = Rc::new(kit::RowIndex::new(
         rows.iter()
             .map(|row| Some(SharedString::from(row.name.clone()))),
@@ -68,8 +64,6 @@ fn list(
         .iter()
         .find(|row| row.selected)
         .map(|row| row.name.clone());
-    // The templates as a key list (`kit::Keys`): Up and Down move, Enter shows the template,
-    // Delete deletes a campaign template (with its Undo), and the row's menu lists it.
     let editable: std::collections::HashSet<_> = rows
         .iter()
         .filter(|row| row.editable)
@@ -143,8 +137,6 @@ fn list(
         .into_any_element()
 }
 
-/// What a template's row does from its keys and its menu: a campaign template's `Delete` (or
-/// `Go back to built-in`), as its editor offers it, with its Undo.
 fn commands(root: &mut SplatRoot, name: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Some(delete) = root.app.sessions.gv_template_delete(name) else {
         return Vec::new();
@@ -171,7 +163,6 @@ pub(super) fn read_fault(why: String, cx: &mut Context<SplatRoot>) -> gpui::Div 
         }))]))
 }
 
-/// The shown template, or the New template form; the template's results in its footer.
 fn editor(
     root: &mut SplatRoot,
     template: Option<crate::sessions::page::gpui_facade::TemplateView>,
@@ -337,7 +328,6 @@ pub(super) fn create_template(root: &mut SplatRoot) {
     root.pages.sessions.focus_template = !root.app.sessions.gv_new_template_open();
 }
 
-/// `New template`: its name, Create template and Cancel.
 fn new_template(
     name: String,
     focus: bool,

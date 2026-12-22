@@ -1,13 +1,9 @@
 //! The Session page's kept results, each kind in its own `design::Results` store, with its owner
 //! and the events that end it (`Kept::ENDS`). The store issues each result's order at the act,
-//! and a footer press reaches its own entry by the press's ticket.
 use crate::design::results::{DiskChanged, Ends, Kept, OwnerChanged, Press, result_scope};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// The Session page of one campaign's session folder: a result of the page that one later act
-/// of the same kind replaces. A campaign switch hides it (another folder), and coming back
-/// shows it again.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Page {
     pub root: PathBuf,
@@ -15,7 +11,6 @@ pub(super) struct Page {
 
 result_scope!(Page, root: Path);
 
-/// One session of a campaign's session folder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct OfSession {
     pub root: PathBuf,
@@ -24,8 +19,6 @@ pub(super) struct OfSession {
 
 result_scope!(OfSession, root: Path);
 
-/// Cancel of a changed details form, or of New session for this folder.
-/// Reopening the same form or changing its source ends the result.
 pub(super) struct DiscardedForm {
     pub owner: OfSession,
     pub form: super::Form,
@@ -33,7 +26,6 @@ pub(super) struct DiscardedForm {
 }
 
 impl DiscardedForm {
-    /// Check the same print the session list read, including when a partial scan lost its row.
     pub fn check_source(&self) -> Result<bool, splat_content::file_fault::FileFault> {
         let Some(note) = &self.form.editing else {
             return Ok(true);
@@ -41,8 +33,6 @@ impl DiscardedForm {
         match std::fs::read(&note.path) {
             Ok(bytes) => Ok(match self.source {
                 Some(print) => splat_campaign::file_batch::Print::of(&bytes) == print,
-                // The list could already be incomplete at Cancel. The details form
-                // still knows the session it opened and Save checks its fields.
                 None => std::str::from_utf8(&bytes)
                     .ok()
                     .and_then(|text| splat_content_ui::session_notes::parse_note(&note.path, text))
@@ -64,9 +54,6 @@ impl Kept for DiscardedForm {
     }
 }
 
-/// One campaign's session folder setting: the Session folder form (Campaign's Link and folder
-/// page). It is the campaign's folder, not the session folder, because a move changes the
-/// session folder. Another campaign hides its results, and coming back shows them again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FolderLink {
     pub campaign: PathBuf,
@@ -74,24 +61,17 @@ pub(super) struct FolderLink {
 
 result_scope!(FolderLink, campaign: Path);
 
-/// `Moved <counts> to <folder>.`: Move files and save moved the session files of one campaign.
 pub(super) struct FolderMoved {
     pub link: FolderLink,
-    /// What moved, in words: `1 note, 4 events and 2 templates`.
     pub counts: String,
-    /// The folder as the DM typed it.
     pub typed: String,
-    /// The folder the files are in now.
     pub to: PathBuf,
 }
 
 impl Kept for FolderMoved {
     type Owner = FolderLink;
     const ENDS: Ends = Ends {
-        // The DM's next edit of the folder field, and the next save or failed save of the
-        // folder (`folder_view`).
         owner_changed: OwnerChanged::Ends,
-        // A disk scan (`refresh`) ends it when the folder it moved to is gone.
         disk_changed: DiskChanged::Checked,
         press: Press::Nothing,
     };
@@ -100,29 +80,20 @@ impl Kept for FolderMoved {
     }
 }
 
-/// The Sessions page's one notice (#597): what the last act or a job said, in its tone, for one
-/// session or for whichever is open (`session: None`), and whether it arrived by itself (a
-/// recording processed while the DM was elsewhere), which places it in the bottom banner. The
-/// page holds one: a new one replaces it (`record`), and a press of its close icon, an act that
-/// answers it or a change of what it was about ends it (`Sessions::end_notice`). A success is a
-/// kept line by the store's order and ticket; the other tones are notices with no order.
 pub(super) struct PageNotice {
     pub page: Page,
     pub tone: crate::design::Tone,
     pub words: String,
     pub session: Option<Uuid>,
     pub arrived: bool,
-    /// The full recording deletion report for the expanded view.
     pub files: Option<String>,
 }
 
 impl Kept for PageNotice {
     type Owner = Page;
     const ENDS: Ends = Ends {
-        // The page ends it where its rules say (`end_notice`).
         owner_changed: OwnerChanged::Ends,
         disk_changed: DiskChanged::Stays,
-        // Its close icon uses it up.
         press: Press::Use,
     };
     fn owner(&self) -> Page {
@@ -130,8 +101,6 @@ impl Kept for PageNotice {
     }
 }
 
-/// A draft's file: the session note or the template a draft edits. A result of that draft is
-/// its file's; another draft's file hides it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DraftFile {
     pub path: PathBuf,
@@ -139,10 +108,6 @@ pub(super) struct DraftFile {
 
 result_scope!(DraftFile, path: Path);
 
-/// `Reloaded from disk. …` with `Undo reload`, or `Draft discarded.` with `Undo discard`: the
-/// words a draft's warning dropped (M0437). The words stay with the draft (`Draft::dropped`),
-/// which lets them go at an edit, at its Undo or at another change of its file; this entry is
-/// their result, recorded at the act, and ends with them (`Sessions::end_dropped`).
 pub(super) struct Dropped {
     pub file: DraftFile,
     pub reloaded: bool,
@@ -150,16 +115,12 @@ pub(super) struct Dropped {
 
 impl Kept for Dropped {
     type Owner = DraftFile;
-    // The draft letting the words go ends it (`end_dropped`).
-    // Its Undo puts the words back as the draft holds them; a file change ends the words.
     const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
     fn owner(&self) -> DraftFile {
         self.file.clone()
     }
 }
 
-/// An overwrite belongs to the file even after its editor closes. Opening it again
-/// checks the saved bytes once. Each later edit or disk change ends this Undo.
 pub(super) struct Overwritten {
     pub file: DraftFile,
     pub write: crate::sessions::WriteUndo,
@@ -174,13 +135,9 @@ impl Kept for Overwritten {
     }
 }
 
-/// `<file> is now a separate session.` and its Undo. The copy's file holds the new identity
-/// until the Undo writes the old one back.
 pub(super) type Separate =
     splat_content_ui::file_act::Separation<PathBuf, crate::sessions::WriteUndo>;
 
-/// One campaign template, by its file: the object of a template's delete and its Undo. A delete
-/// of one template keeps the Undo of another; the scope is the session folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Template {
     pub root: PathBuf,
@@ -189,7 +146,6 @@ pub(super) struct Template {
 
 result_scope!(Template, root: Path);
 
-/// A deleted template and the guarded removal that can restore it.
 pub(super) struct DeletedTemplate {
     pub template: Template,
     pub name: String,
@@ -204,27 +160,18 @@ impl Kept for DeletedTemplate {
     }
 }
 
-/// `Deleted “<session>”.` and `Undo delete`: one session's note files with the exact words each
-/// held, which the Undo puts back at their own paths. The session (`OfSession`) owns it: a
-/// delete of another session keeps it, and a file that claims this session again ends it.
 pub(super) struct DeletedSession {
     pub session: OfSession,
     pub stays: String,
-    /// An unfinished scene belongs with the note, never with the next selection.
     pub scene: Option<super::plan::DeletedScene>,
     pub label: String,
-    /// Each file the delete moved to the Trash, row first: the Trash holds the words, so a
-    /// crash or a close after the delete loses none of them.
     pub trashed: Vec<splat_campaign::file_batch::Trashed>,
 }
 
 impl Kept for DeletedSession {
     type Owner = OfSession;
     const ENDS: Ends = Ends {
-        // Nothing replaces the deleted session: a copy that stayed (its delete was refused)
-        // claims it, and the Undo still puts back the files in the Trash.
         owner_changed: OwnerChanged::Ends,
-        // Its Undo refuses a file that stands at one of the paths now, and says why.
         disk_changed: DiskChanged::Stays,
         press: Press::Undo,
     };
@@ -233,13 +180,10 @@ impl Kept for DeletedSession {
     }
 }
 
-/// A move within the note's plan. A later move in the same note replaces it. Story moves
-/// belong to the Timeline, which shares each event's last act between both pages.
 pub(super) struct MovedRow {
     pub session: OfSession,
     pub name: String,
     pub up: bool,
-    /// The row's identity before the move, which its Undo gives back.
     pub before: super::plan_order::RowId,
     pub wrote: crate::sessions::NoteUndo,
 }
@@ -248,7 +192,6 @@ impl Kept for MovedRow {
     type Owner = OfSession;
     const ENDS: Ends = Ends {
         owner_changed: OwnerChanged::Ends,
-        // Its Undo checks the note at the press, and refuses with the reason.
         disk_changed: DiskChanged::Stays,
         press: Press::Undo,
     };
@@ -266,8 +209,6 @@ pub(super) enum NoteEdit {
     Notes,
 }
 
-/// A plan or notes insertion, or a removal. The result and its
-/// checked Undo stay with that note, including while another session is open.
 pub(super) struct NoteChange {
     pub edit: NoteEdit,
     pub session: OfSession,
@@ -284,7 +225,6 @@ impl Kept for NoteChange {
     }
 }
 
-/// Session links to one event in this session folder.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct LinkedEvent {
     pub page: Page,
@@ -293,33 +233,25 @@ pub(super) struct LinkedEvent {
 
 result_scope!(LinkedEvent, page.root: Path);
 
-/// A new update for this event replaces the last. Undo, a later write to all
-/// affected notes or a campaign switch ends it.
 pub(super) struct LinkUpdate {
     pub owner: LinkedEvent,
     pub title: String,
     pub state: LinkState,
 }
 
-/// What one link update did.
 pub(super) enum LinkState {
-    /// No note was written, and why: a note was blocked, or its write failed. It has no Undo.
     Blocked(String),
-    /// A partial update names the notes already written.
     Written {
         writes: LinkWrites,
         partial: Option<String>,
     },
 }
 
-/// The notes a link update wrote that its Undo has not put back: at least one. Only `new`
-/// makes one, so a written update always has an Undo to do.
 pub(super) struct LinkWrites {
     notes: Vec<super::LinkWrite>,
 }
 
 impl LinkWrites {
-    /// The writes, or `None` when there are none.
     pub fn new(writes: Vec<super::LinkWrite>) -> Option<Self> {
         (!writes.is_empty()).then_some(Self { notes: writes })
     }
@@ -330,7 +262,6 @@ impl LinkWrites {
 }
 
 impl LinkUpdate {
-    /// A later write ends just that member, even during a partial retry.
     pub fn still_owned(&mut self) -> bool {
         match &mut self.state {
             LinkState::Blocked(_) => true,
@@ -341,7 +272,6 @@ impl LinkUpdate {
         }
     }
 
-    /// The notes its Undo puts back, while it has an Undo.
     pub fn writes(&self) -> Option<&LinkWrites> {
         match &self.state {
             LinkState::Written { writes, .. } => Some(writes),
@@ -349,7 +279,6 @@ impl LinkUpdate {
         }
     }
 
-    /// Why the update did not finish, while it says so.
     pub fn problem(&self) -> Option<&str> {
         match &self.state {
             LinkState::Blocked(why) => Some(why),
@@ -366,8 +295,6 @@ impl Kept for LinkUpdate {
     }
 }
 
-/// A refused act on a session note (a scene act, Carry over, their Undo), as its line says it:
-/// the refusal's words, and the severity of its tone (R41: an unreadable note is an error).
 pub(super) struct RefusalFault<'a>(pub &'a crate::design::results::Refusal);
 
 impl crate::design::outcome::Fault for RefusalFault<'_> {
@@ -382,8 +309,6 @@ impl crate::design::outcome::Fault for RefusalFault<'_> {
     }
 }
 
-/// Why a note act could not change the session note, from the act's fault, and the step that
-/// lets the DM try again. `undo`: the act is an Undo, so a changed line changed after the act.
 pub(super) fn note_cause(
     fault: &crate::sessions::ActFault,
     undo: bool,

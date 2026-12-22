@@ -5,13 +5,10 @@ use crate::design::{self, outcome::plain::PlainLine};
 use crate::timeline::Book;
 
 impl Sessions {
-    /// The folder field's words.
     pub fn folder_text(&self) -> &str {
         &self.folder_text
     }
 
-    /// An edit of the folder field: it ends a refusal of Save without moving, and the folder
-    /// move's result.
     pub fn set_folder_text(&mut self, words: &str) {
         if self.folder_text == words {
             return;
@@ -28,8 +25,6 @@ impl Sessions {
         }
     }
 
-    /// The field differs from the folder in use: the form is a draft
-    /// (`crate::SettingsForm::SessionFolder`).
     pub fn folder_unsaved(&self) -> bool {
         self.campaign.as_ref().is_some_and(|campaign| {
             if self.folder_text == self.saved_folder_text {
@@ -45,8 +40,6 @@ impl Sessions {
         })
     }
 
-    /// The save row's state (its word, why Save waits, Save's weight) and whether the draft
-    /// changed. `locked`: the page's lock (a run).
     pub fn folder_row<'a>(
         &mut self,
         book: &Book,
@@ -77,7 +70,6 @@ impl Sessions {
         Some((state, changed))
     }
 
-    /// `Discard`: the saved folder comes back.
     pub fn discard_folder(&mut self) {
         let Some(campaign) = self.campaign.clone() else {
             return;
@@ -93,14 +85,12 @@ impl Sessions {
         }
     }
 
-    /// `Save session folder`, or one of the warning's two choices.
     pub fn folder_act(&mut self, book: &Book, act: FolderAct) {
         if let Some(campaign) = self.campaign.clone() {
             self.save_folder_act(&campaign, book, act);
         }
     }
 
-    /// A refusal of Save without moving ends when its cause goes (`save_folder_act`).
     pub(super) fn settle_folder_error(&mut self, book: &Book) {
         if let Some(FolderFault::FilesChanged | FolderFault::FilesGone) = &self.folder_error {
             let files = self.folder_files();
@@ -112,8 +102,6 @@ impl Sessions {
         }
     }
 
-    /// The block's own messages, under its save row (`folder_messages`), as plain lines. A
-    /// refusal of Save without moving ends first when its cause went.
     pub fn folder_lines(&mut self, book: &Book, locked: bool) -> Vec<PlainLine<FolderAct>> {
         self.settle_folder_error(book);
         let frame = design::outcome::PaneFrame::new();
