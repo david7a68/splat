@@ -199,11 +199,11 @@ pub(super) fn view(room: &mut Room) -> View {
     // Without the foot, every player can show.
     let label = label.filter(|_| all <= size.1 || all > room.body_height);
     let foot = label.map(|label| foot(room, label));
-    let items = glances
-        .iter()
-        .map(|glance| (glance.id.clone(), height))
-        .collect();
-    let rows = room.rows(items, foot, |room, at, controls| {
+    let items = |_: &Room| {
+        let glances = glances.iter();
+        glances.map(|glance| (glance.id.clone(), height)).collect()
+    };
+    let rows = room.rows(None, items, foot, |room, at, controls| {
         let keyboard = room.window.last_input_was_keyboard();
         let tip = controls.focused && keyboard && !kit::menu::any_open(room.window, room.cx);
         item(room, &glances[at], &layout, at, tip)

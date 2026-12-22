@@ -29,7 +29,7 @@ src/timeline/page.rs ban-allow 1
 src/ui_state.rs ban-allow 2
 src/world.rs ban-allow 1
 src/world/texts.rs ban-allow 1
-crates/campaign/src/file_batch.rs raw-write 6
+crates/campaign/src/file_batch.rs raw-write 7
 crates/campaign/src/file_batch/owned.rs raw-write 2
 crates/campaign/src/file_batch/trash.rs raw-write 1
 crates/campaign/src/file_batch/wav.rs raw-write 1
@@ -100,11 +100,13 @@ src/gui/pages/timeline/detail.rs dropdown-from-data 1
 src/gui/pages/world/reader/values.rs dropdown-from-data 1
 src/gui/rail.rs dropdown-from-data 1
 
-# Rows whose arrows are not the page's: the Arrivals form, a dialog's draft, a tile's grid.
+# Rows whose arrows are not the page's: the Arrivals form, a dialog's draft, a tile's grid, and
+# World's checks, where each link and button of a row is its own control.
 src/gui/pages/run/panel.rs list-row-by-hand 1
 src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 1
 src/gui/pages/screen/tiles/entries.rs list-row-by-hand 1
+src/gui/pages/world/checks.rs list-row-by-hand 1
 
 # Sizes that no token has.
 src/gui/theme.rs theme-size 8

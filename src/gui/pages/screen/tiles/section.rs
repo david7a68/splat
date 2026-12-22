@@ -1132,7 +1132,7 @@ pub(super) fn key(
 pub(crate) struct Settings {
     note: bool,
     path: String,
-    heading: String,
+    pub(crate) heading: String,
 }
 
 #[derive(Default)]

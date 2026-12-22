@@ -160,6 +160,11 @@ impl Screen {
         })
     }
 
+    fn label(&self, id: &str) -> Result<String, String> {
+        let mut names = self.named_grids().filter(|(grid, _)| grid.id == id);
+        names.next().map(|(_, name)| name).ok_or_else(gone)
+    }
+
     fn grid_mut(&mut self, id: &str) -> Result<&mut Grid, String> {
         let grid = self.grids.iter_mut().find(|grid| grid.id == id);
         grid.map(Arc::make_mut).ok_or_else(gone)
@@ -216,7 +221,7 @@ fn gone() -> String {
 enum Was {
     Name(String),
     Tiles(Vec<(String, Option<(usize, Tile)>)>),
-    Removed(usize, Arc<Grid>),
+    Removed(Arc<Grid>),
     Added,
 }
 
@@ -229,6 +234,8 @@ pub struct DmScreen {
     bytes: Option<Vec<u8>>,
     /// The bytes before the first act, which the last Undo writes back as they were.
     original: Option<Option<Vec<u8>>>,
+    /// Every grid since the first act, in the file's order. A removed one keeps its place.
+    order: Vec<String>,
     follow: Follow,
     revision: Revised<u64>,
     pub acts: Acts<DmScreen>,
@@ -243,6 +250,7 @@ impl Default for DmScreen {
             temporary: None,
             bytes: None,
             original: None,
+            order: Vec::new(),
             follow: Follow::default(),
             revision: Revised::new(0),
             acts: Acts::default(),
@@ -282,6 +290,7 @@ impl DmScreen {
         if self.bytes != bytes {
             self.acts.clear();
             self.original = None;
+            self.order.clear();
             self.take(bytes);
         } else if self.read.is_err() {
             self.take(bytes);
@@ -424,9 +433,14 @@ impl DmScreen {
         }
         next.check(false)?;
         let (grid, was, place) = between(&before, &next);
-        let original = self.original.take().unwrap_or_else(|| self.bytes.clone());
+        let original = self.bytes.clone();
         self.save(Some(file::write(&next)))?;
-        self.original = Some(original);
+        self.original.get_or_insert(original);
+        for grid in before.grids.iter().chain(&next.grids) {
+            if !self.order.contains(&grid.id) {
+                self.order.push(grid.id.clone());
+            }
+        }
 
         // An act belongs to a grid and the tiles it changed, to its name, or to it all.
         let parts = match &was {
@@ -440,10 +454,7 @@ impl DmScreen {
         for id in stale.map(|act| act.id).collect::<Vec<_>>() {
             self.acts.dismiss(id);
         }
-        let mut words = format!("{} {object}.", past(verb));
-        if self.acts.newest_first().any(|act| act.words == words) {
-            words = format!("{} {object} in {place}.", past(verb));
-        }
+        let words = format!("{} {object}{place}.", past(verb));
         let label = match verb {
             "change" => format!("Undo change to {object}"),
             verb => format!("Undo {verb} {object}"),
@@ -478,8 +489,10 @@ impl DmScreen {
                 return Err("The DM screen needs one grid. Add a grid and try Undo again.".into());
             }
             Was::Added => next.grids.retain(|grid| grid.id != id),
-            Was::Removed(at, grid) => {
-                let at = (*at).min(next.grids.len());
+            Was::Removed(grid) => {
+                let place = |id: &str| self.order.iter().position(|other| other == id);
+                let before = |other: &Arc<Grid>| place(&other.id) < place(id);
+                let at = next.grids.partition_point(before);
                 next.grids.insert(at, Arc::clone(grid));
             }
             Was::Tiles(tiles) => {
@@ -525,7 +538,7 @@ impl DmScreen {
         }
         self.act(None, |screen| {
             name.clone_into(&mut screen.grid_mut(id)?.name);
-            Ok(("rename", quoted(name)))
+            Ok(("rename", quoted(screen.label(id)?)))
         })
     }
 
@@ -534,9 +547,9 @@ impl DmScreen {
             if screen.grids.len() == 1 {
                 return Err("The DM screen needs one grid.".to_owned());
             }
-            let at = screen.grids.iter().position(|grid| grid.id == id);
-            let removed = screen.grids.remove(at.ok_or_else(gone)?);
-            Ok(("remove", format!("grid {}", quoted(&removed.name))))
+            let object = format!("grid {}", quoted(screen.label(id)?));
+            screen.grids.retain(|grid| grid.id != id);
+            Ok(("remove", object))
         })
     }
 
@@ -685,23 +698,22 @@ fn overlap(a: &str, b: &str) -> bool {
     same_grid && (b.contains(&"*") || a.any(|part| part == "*" || b.contains(&part)))
 }
 
+/// What an Undo of the change puts back, and where a tile's change was made.
 fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
-    let place = |at: usize, grid: &Grid| format!("{} · {}", at + 1, grid.name);
     if after.grids.len() > before.grids.len() {
-        let at = before.grids.len();
-        let grid = &after.grids[at];
-        return (grid.id.clone(), Was::Added, place(at, grid));
+        let grid = &after.grids[before.grids.len()];
+        return (grid.id.clone(), Was::Added, String::new());
     }
     let pairs = before.grids.iter().enumerate();
     let mut changed = pairs.filter(|(at, grid)| after.grids.get(*at) != Some(*grid));
     let (at, old) = changed.next().expect("a change");
-    let in_grid = place(at, old);
     if before.grids.len() > after.grids.len() {
-        return (old.id.clone(), Was::Removed(at, Arc::clone(old)), in_grid);
+        return (old.id.clone(), Was::Removed(Arc::clone(old)), String::new());
     }
     let new = &after.grids[at];
     if old.name != new.name {
-        return (old.id.clone(), Was::Name(old.name.clone()), place(at, new));
+        let was = Was::Name(old.name.clone());
+        return (old.id.clone(), was, String::new());
     }
     let mut tiles: Vec<_> = (old.tiles.iter().enumerate())
         .filter(|(_, tile)| new.tile(&tile.id) != Some(*tile))
@@ -715,6 +727,7 @@ fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
         .or(old.tile(first))
         .expect("the changed tile");
     let (col, row) = (tile.place.col + 1, tile.place.row + 1);
-    let words = format!("{in_grid}, column {col}, row {row}");
+    let grid = after.label(&old.id).unwrap_or_default();
+    let words = format!(" in {grid}, column {col}, row {row}");
     (old.id.clone(), Was::Tiles(tiles), words)
 }

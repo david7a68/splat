@@ -50,9 +50,15 @@ pub(super) fn view(room: &mut Room) -> View {
         px(0.)
     };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let items = coming.rows.iter().map(|item| (item.key.clone(), height));
+    let items = |_: &Room| {
+        #[cfg(test)]
+        super::super::tests::rows::PLACED.with(|placed| placed.set(coming.rows.len()));
+        let rows = coming.rows.iter();
+        rows.map(|item| (item.key.clone(), height)).collect()
+    };
+    let source = Some(coming.revision());
     View::body(
-        room.rows(items.collect(), None, |room, at, controls| RowContent {
+        room.rows(source, items, None, |room, at, controls| RowContent {
             below,
             ..row(
                 room,
