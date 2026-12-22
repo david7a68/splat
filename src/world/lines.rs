@@ -12,6 +12,15 @@ pub enum Kind {
     Heading,
 }
 
+/// The name of an open or ticked task: its words, the headings above it, and which of the
+/// tasks with that name it is, of how many.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct Task {
+    pub words: String,
+    pub under: Vec<String>,
+    pub which: (usize, usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceLine {
     pub number: usize,
@@ -70,9 +79,11 @@ pub(crate) fn indexed_note(
         let breaks = |text: &str| text.matches('\n').count();
         let above = (breaks(&body) + 1).saturating_sub(breaks(editor) + 1);
         let ends: Vec<_> = body.match_indices('\n').map(|(at, _)| at).collect();
+        let (mut first, mut counted) = (above, 0);
         for line in &mut lines {
             let source = &mut line.source;
-            let first = above + breaks(&editor[..source.start]);
+            first += breaks(&editor[counted..source.start]);
+            counted = source.start;
             let last = first + breaks(&editor[source.start..source.end]);
             source.start = first.checked_sub(1).map_or(0, |line| ends[line] + 1);
             source.end = ends.get(last).copied().unwrap_or(body.len());
@@ -95,7 +106,8 @@ pub struct Line {
     pub(super) markdown_paths: Box<[String]>,
     pub bare: bool,
     pub task: Option<bool>,
-    pub open_box: Option<(usize, String)>,
+    /// The task, and the line of the note that it is on.
+    pub open_box: Option<Box<(usize, Task)>>,
     pub(super) reminder: Option<Box<str>>,
     log: bool,
 }
@@ -448,7 +460,7 @@ pub(super) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
 
 pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Line> {
     type Open = Option<(Kind, String, Option<(usize, String)>, usize, usize)>;
-    type Section = (Option<String>, Option<usize>);
+    type Section = (Option<String>, Option<usize>, Vec<(usize, String)>);
     let editor = super::edit::editor_body(body, title);
     let head = body.len() - editor.len();
     let prefix = body[..head].lines().count();
@@ -469,7 +481,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     };
     let close = |found: &mut Vec<Line>,
                  open: &mut Open,
-                 (heading, log): &Section,
+                 (heading, log, above): &Section,
                  names: &HashMap<String, String>| {
         if let Some((kind, raw, first, start, last)) = open.take() {
             found.extend(
@@ -483,7 +495,18 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 )
                 .map(|mut line| {
                     if line.task.is_some() {
-                        line.open_box = first;
+                        let under = above.iter().map(|(_, words)| words.clone()).collect();
+                        line.open_box = first.map(|(at, words)| {
+                            let which = (0, 0);
+                            Box::new((
+                                at,
+                                Task {
+                                    words,
+                                    under,
+                                    which,
+                                },
+                            ))
+                        });
                     } else {
                         line.reminder = first.map(|(_, raw)| raw.into_boxed_str());
                     }
@@ -493,7 +516,7 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         }
     };
     let mut found = Vec::new();
-    let mut heading: Section = (None, None);
+    let mut heading: Section = (None, None, Vec::new());
     let mut open: Open = None;
     let mut fence = false;
     let mut header_row = false;
@@ -528,6 +551,10 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 heading.1 = Some(level);
             }
             heading.0 = (!is_title).then_some(name);
+            heading.2.retain(|(above, _)| *above < level);
+            heading
+                .2
+                .extend(heading.0.clone().map(|name| (level, name)));
             if heading.0.is_some() {
                 found.extend(line(
                     Kind::Heading,
@@ -590,6 +617,19 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         }
     }
     close(&mut found, &mut open, &heading, names);
+    let mut equal = HashMap::<Task, Vec<&mut Task>>::new();
+    for (_, task) in found
+        .iter_mut()
+        .filter_map(|line| line.open_box.as_deref_mut())
+    {
+        equal.entry(task.clone()).or_default().push(task);
+    }
+    for tasks in equal.into_values() {
+        let of = tasks.len();
+        for (nth, task) in tasks.into_iter().enumerate() {
+            task.which = (nth, of);
+        }
+    }
     if editor.contains("](") || editor.contains("]:") {
         let mut links = super::checks::markdown_paths(editor).peekable();
         for line in &mut found {
@@ -711,7 +751,9 @@ mod tests {
         assert!(found[7].in_log() && !found[5].in_log());
         assert_eq!(found[8].task, Some(false));
         assert_eq!(found[7].task, None);
-        let (at, line) = found[8].open_box.clone().expect("the open question's box");
+        let (at, task) = *found[8].open_box.clone().expect("the open question's box");
+        let (line, under) = (task.words, task.under);
+        assert_eq!((under, task.which), (vec!["Log".to_owned()], (0, 1)));
         assert_eq!(ZAREL.lines().nth(at), Some(line.as_str()));
         assert!(line.starts_with("- [ ] Does Zarel know"));
         assert_eq!(found[7].open_box, None);
@@ -745,7 +787,8 @@ mod tests {
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].link_targets(), ["Ira"]);
         assert!(!visible[0].in_log());
-        assert_eq!(visible[0].open_box, Some((7, task.into())));
+        let (at, found) = visible[0].open_box.as_deref().unwrap();
+        assert_eq!((*at, &*found.words), (7, task));
         let names = HashMap::from([("session 1".to_owned(), "Session 1: The Crossing".to_owned())]);
         let named = super::lines(ZAREL, "Zarel Second", &names);
         assert_eq!(
@@ -754,6 +797,23 @@ mod tests {
         );
         assert!(named[7].links_to(&["session 1".into()]));
         assert_eq!(named[1].words(), words[1]);
+        // A session's lines have their places in the text that the reader shows.
+        let note = crate::world::PlainNote {
+            path: "Sessions/Ferry.md".into(),
+            name: "Ferry".into(),
+            role: crate::world::Role::Session,
+            body: "# Ferry\n\nRain all day,\nand fog.\n\n- [[Session 1]] closed\n  at dusk.\n- Bells.\n"
+                .into(),
+            source_text: 0,
+            session_front: None,
+            properties: None,
+        };
+        let (body, lines) = indexed_note(&note, &Default::default(), &names);
+        let places = lines
+            .iter()
+            .map(|line| &body[line.source.range(&body).unwrap()]);
+        let places: Vec<_> = places.map(|words| words.split(' ').next_back()).collect();
+        assert_eq!(places, ["fog.", "dusk.", "Bells."].map(Some), "{body}");
     }
 
     #[test]

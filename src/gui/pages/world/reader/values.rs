@@ -476,9 +476,11 @@ fn picker_of(
         .max_w(theme::FORM_WIDTH)
         .child(part);
     if list {
+        let seen = crate::world::link_values(&item.entry, key);
         let removes = links.into_iter().enumerate().map(|(at, (name, _))| {
+            let seen = seen.to_vec();
             let remove = on_note(cx, host, id, move |reader, _| {
-                reader.pick(PickAct::Remove(at));
+                reader.pick(PickAct::Remove(at, seen.clone()));
             });
             let name = format!("Remove {name}");
             let button = kit::Button::quiet(host.id(("world-pick-remove", at)), name);

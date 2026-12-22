@@ -2,14 +2,16 @@
 use serde_yaml_ng::Value;
 use splat::content::{Entry, formats};
 
-/// Whether an edit left each comment of the front matter. A rewritten list holds its values only.
-fn keeps_comments(before: &str, after: &str) -> bool {
-    let front = crate::session_notes::split_note(before).map_or("", |(front, _)| front);
-    let mut comments = front.lines().filter_map(|line| match line.find(" #") {
-        Some(at) => Some(&line[at..]),
-        None => line.starts_with('#').then_some(line),
-    });
-    comments.all(|comment| after.contains(comment))
+/// Refuses an edit that drops a comment of the front matter. A rewritten list holds its values only.
+fn keep_comments(before: &str, after: &str) -> Result<(), String> {
+    let comments = |text| {
+        let front = crate::session_notes::split_note(text).map_or("", |(front, _)| front);
+        formats::comments(front.trim_end().trim_end_matches("---"))
+    };
+    if comments(before) != comments(after) {
+        return Err("This value has a comment in its file. Edit it in Obsidian.".into());
+    }
+    Ok(())
 }
 
 /// Adds the old name of a renamed note to its aliases.
@@ -53,9 +55,10 @@ pub(super) fn keep_alias(text: &str, old: &str) -> Result<String, String> {
     };
     fields.insert(key.into(), names);
     let (front, _) = crate::session_notes::split_note(&next).ok_or(UNSAFE)?;
-    if Properties::read(Some(front)) != Properties::Read(fields) || !keeps_comments(text, &next) {
+    if Properties::read(Some(front)) != Properties::Read(fields) {
         return Err(UNSAFE.into());
     }
+    keep_comments(text, &next)?;
     Ok(next)
 }
 
@@ -96,9 +99,7 @@ pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
     let stored = (shadows || !value.as_sequence().is_some_and(Vec::is_empty))
         .then(|| formats::flat_reference(&value));
     let output = splat::content::patch_fields(text, &[(flat, stored)])?;
-    if !keeps_comments(text, &output) {
-        return Err("This value has a comment in its file. Edit it in Obsidian.".into());
-    }
+    keep_comments(text, &output)?;
     let checked = Entry::parse("World.md", &output)?;
     let mut expected = (*entry.fields).clone();
     let (fields, name, after) = if top {

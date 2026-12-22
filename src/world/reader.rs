@@ -9,7 +9,7 @@ use crate::{
     design::Acts, file_act::WriteUndo, lookup::Changed, note_draft::SaveDeadline,
     roll_table::TableAct,
 };
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
 pub enum Nav {
     Item(usize),
@@ -229,7 +229,8 @@ pub struct FieldCreation {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PickAct {
     Match(usize),
-    Remove(usize),
+    /// Takes one link out of the list that the DM saw.
+    Remove(usize, Vec<Value>),
     Clear,
     Create(FieldCreation),
 }
@@ -847,7 +848,7 @@ impl Reader {
             return Err(NOT_SHOWN.into());
         }
         let group = Some(picked_link(&index, at, true));
-        let object = self.link(member, "part_of", group, &[], None)?;
+        let object = self.link(member, "part_of", group, None, None)?;
         self.elsewhere.extend(object.zip(self.showing()));
         Ok(())
     }
@@ -894,14 +895,15 @@ impl Reader {
         });
     }
 
-    /// Writes a link of a note on the values that its file holds now: `out` goes and `to` comes,
-    /// with the new note that `to` names. Gives the object of the result.
+    /// Writes a link of a note on the values that its file holds now: `out` goes, by its places
+    /// in the list that the DM saw, and `to` comes, with the new note that `to` names. Gives the
+    /// object of the result.
     fn link(
         &mut self,
         item: &Item,
         key: &str,
         to: Option<Value>,
-        out: &[Value],
+        out: Option<(&[Value], Range<usize>)>,
         plan: Option<PlannedNote>,
     ) -> Result<Option<String>, String> {
         let campaign = self.campaign.clone().ok_or(NOT_SHOWN)?;
@@ -929,7 +931,12 @@ impl Reader {
                     a == b || target(a).is_some_and(|at| target(b) == Some(at))
                 };
                 let mut links = link_values(&Entry::parse(&entry.path, now)?, key).to_vec();
-                links.retain(|link| !out.iter().any(|out| same(link, out)));
+                if let Some((seen, gone)) = out {
+                    if links != seen {
+                        return Err(NOT_SHOWN.into());
+                    }
+                    links.drain(gone);
+                }
                 links.extend(to.filter(|to| !links.iter().any(|link| same(link, to))));
                 Value::Sequence(links)
             } else {
@@ -992,7 +999,7 @@ impl Reader {
         &mut self,
         key: &str,
         to: Option<Value>,
-        out: &[Value],
+        out: Option<(&[Value], Range<usize>)>,
         plan: Option<PlannedNote>,
     ) -> Result<(), String> {
         let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
@@ -1044,36 +1051,30 @@ impl Reader {
         if let Some((_, index, _)) = self.shown() {
             let path = index.items[at].entry.path.trim_end_matches(".md");
             let link = Some(format!("[[{path}]]").into());
-            if let Err(why) = self.change("in", link, &[], None) {
+            if let Err(why) = self.change("in", link, None, None) {
                 self.acts.refuse(why);
             }
         }
-    }
-
-    fn picked_links<'a>(&self, item: &'a Item) -> &'a [Value] {
-        self.picker
-            .as_ref()
-            .filter(|picker| is_link_list(picker.key))
-            .map_or(&[], |picker| link_values(&item.entry, picker.key))
     }
 
     pub fn pick(&mut self, act: PickAct) {
         let (Some((_, index, at)), Some(picker)) = (self.shown(), &self.picker) else {
             return;
         };
-        let (key, links) = (picker.key, self.picked_links(&index.items[at]));
+        let key = picker.key;
         let done = match act {
             PickAct::Match(to) => {
                 let link = picked_link(&index, to, is_link_list(key));
-                self.change(key, Some(link), &[], None)
+                self.change(key, Some(link), None, None)
             }
-            PickAct::Remove(at) => {
-                self.change(key, None, links.get(at..=at).unwrap_or_default(), None)
+            PickAct::Remove(at, seen) => self.change(key, None, Some((&seen, at..at + 1)), None),
+            PickAct::Clear => {
+                let seen = link_values(&index.items[at].entry, key);
+                self.change(key, None, Some((seen, 0..seen.len())), None)
             }
-            PickAct::Clear => self.change(key, None, links, None),
             PickAct::Create(new) => self
                 .plan_creation(key, &new)
-                .and_then(|(link, plan)| self.change(key, Some(link), &[], Some(plan))),
+                .and_then(|(link, plan)| self.change(key, Some(link), None, Some(plan))),
         };
         if let Err(why) = done {
             self.acts.refuse(why);
@@ -1788,7 +1789,7 @@ impl Reader {
         };
         let stat = &index.items[stat].entry;
         if form.save && self.join_saves(item) {
-            if let Err(why) = self.change("creature", Some(stored_link(stat)), &[], None) {
+            if let Err(why) = self.change("creature", Some(stored_link(stat)), None, None) {
                 self.acts.refuse(format!("{why} To add without saving, clear “Save this as their stat block” and try again."));
                 return;
             }

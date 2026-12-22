@@ -514,7 +514,8 @@ fn a_group_change_writes_only_its_own_group() {
     let add = |desk: &mut Desk| WRITES[2].1(desk);
     let remove = |desk: &mut Desk| {
         desk.reader.press_change("part_of");
-        desk.reader.pick(PickAct::Remove(0));
+        let seen = link_values(&desk.item(HOB).entry, "part_of").to_vec();
+        desk.reader.pick(PickAct::Remove(0, seen));
     };
     type Case<'a> = (&'a str, String, String, &'a dyn Fn(&mut Desk));
     let cases: [Case; 9] = [
@@ -531,15 +532,15 @@ fn a_group_change_writes_only_its_own_group() {
             &add,
         ),
         (
-            "remove beside a sync",
+            "remove from a list that a sync changed",
             format!("{header}{zarel}{sync}"),
-            format!("{header}{sync}"),
+            format!("{header}{zarel}{sync}"),
             &remove,
         ),
         (
             "remove a respelled group",
             format!("{header}- \"[[Zarel]]\"\n"),
-            String::new(),
+            format!("{header}- \"[[Zarel]]\"\n"),
             &remove,
         ),
         (
@@ -591,7 +592,18 @@ fn a_group_change_writes_only_its_own_group() {
         if disk != expected {
             desk.undo().unwrap();
             assert_eq!(desk.read(HOB), note(&disk), "{name}: Undo");
+        } else if name.starts_with("remove") {
+            assert_eq!(desk.reader.acts.refusal(), Some(NOT_SHOWN), "{name}");
         }
+        // Of two links to one note, only the pressed one goes.
+        desk.put(
+            HOB,
+            &note(&format!("{header}{zarel}- '[[NPCs/Zarel|the rival]]'\n")),
+        );
+        desk.load();
+        remove(&mut desk);
+        let left = note(&format!("{header}- '[[NPCs/Zarel|the rival]]'\n"));
+        assert_eq!(desk.read(HOB), left, "{name}");
     }
     // Another field keeps an unread list, byte for byte.
     let unread = "splat_part_of: 17\naliases: [Hob, 17]\nsplat_in: '   '\nsplat_home: null\n";
@@ -1258,8 +1270,24 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
         let original = with(&format!("['{first}']"));
         let updated = fields::patch(&original, key, list(&[first, second])).unwrap();
         assert_eq!(fields::patch(&updated, key, list(&[])).unwrap(), before);
-        let comment = with(&format!("['{first}'] # keep this"));
-        assert!(fields::patch(&comment, key, list(&[first, second])).is_err());
+        // A comment after a tab is one too, and so is one with the words of another comment.
+        let comments = [" # keep this", "\t# keep this", " # Checked."].map(|comment| {
+            with(&format!(
+                "['{first}']{comment}\nsplat_mood: can't # Checked."
+            ))
+        });
+        for comment in &comments {
+            assert!(fields::patch(comment, key, list(&[first, second])).is_err());
+            let other = fields::patch(comment, "status", "alive".into()).unwrap();
+            assert_eq!(other.matches('#').count(), comment.matches('#').count());
+        }
+        // A `#` in a value is no comment.
+        let hash = original.replace(
+            "splat_type: npc",
+            "splat_type: npc\nsplat_occupation: 'sour #1'",
+        );
+        let mood = fields::patch(&hash, "occupation", "calm".into()).unwrap();
+        assert_eq!(mood, hash.replace("'sour #1'", "calm"));
         let unread = with("[17]");
         assert!(fields::patch(&unread, key, list(&[first])).is_err());
         let other = fields::patch(&unread, "occupation", "Sailor".into()).unwrap();
@@ -1268,7 +1296,10 @@ fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
             unread.replacen("\n---\n\n", "\nsplat_occupation: Sailor\n---\n\n", 1)
         );
         if key == "aliases" {
-            assert!(fields::keep_alias(&comment, second).is_err());
+            for comment in &comments {
+                let why = fields::keep_alias(comment, second).unwrap_err();
+                assert!(why.contains("has a comment"), "{why}");
+            }
             for input in [original, with(&format!("'{first}'"))] {
                 let renamed = fields::keep_alias(&input, second).unwrap();
                 let entry = Entry::parse("Zarel.md", &renamed).unwrap();
