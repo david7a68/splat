@@ -205,13 +205,15 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
     let wait = page
         .dirty()
         .then_some("Save or discard package selections first.");
-    for (m, path, words, exists) in page.manifests(&app.campaigns) {
+    for (repair, name) in page.manifests(&app.campaigns) {
+        let words = format!("{name}: {}", repair.problem);
         let mut line = Message::new(Tone::Warning, words);
-        let label = if exists {
-            let file = m.path.join(&path);
+        let key = repair.module.id;
+        if let Some(help) = repair.help() {
+            let file = repair.module.path.join(&repair.path);
             line = line
                 .action(
-                    Button::secondary(id("open-manifest", m.id), "Open in Library").on_click(
+                    Button::secondary(id("open-manifest", key), "Open in Library").on_click(
                         kit::clicked(cx, move |r| {
                             r.ctx.set(
                                 crate::requests::OPEN_LIBRARY_REPAIR,
@@ -220,24 +222,15 @@ fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -
                         }),
                     ),
                 )
-                .detail(kit::secondary_text(
-                    crate::library::manifest_replace_help(&path).to_string(),
-                ));
-            format!("Replace with a basic {path}")
-        } else {
-            "Write the manifest again".to_string()
-        };
+                .detail(kit::secondary_text(help));
+        }
         lines.push(
             line.action(
-                Button::secondary(id("write-manifest", m.id), label)
+                Button::secondary(id("write-manifest", key), repair.label())
                     .blocked(wait)
                     .on_click(kit::clicked(cx, move |r| {
-                        r.app.campaign_content.write_manifest(
-                            &mut r.app.campaigns,
-                            &m,
-                            &path,
-                            exists,
-                        )
+                        let content = &mut r.app.campaign_content;
+                        content.write_manifest(&mut r.app.campaigns, &repair);
                     })),
             )
             .into_any_element(),

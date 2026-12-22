@@ -1,8 +1,7 @@
 //! The open entry: its draft, its file on disk, and the acts on it.
 use super::*;
 use crate::content_workspace::{
-    Catalogue, ContentEdits, CopyPlan, CopySource, DuplicateCopy, ManifestWrite, note_id,
-    repair_problem,
+    Catalogue, CopyPlan, CopySource, ManifestRepair, NewIdentities, note_id, repair_problem,
 };
 use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
 use splat_campaign::file_batch::{FileAct, Print};
@@ -76,13 +75,6 @@ impl Parsed {
             entry,
         }
     }
-}
-
-/// What a package's manifest needs, when it cannot be read.
-pub struct ManifestRepair {
-    module: Module,
-    pub path: String,
-    pub exists: bool,
 }
 
 /// The first line of a note's words, after its properties and its title.
@@ -708,29 +700,28 @@ impl Library {
         self.editable() && self.disk.is_none() && (self.source || self.dirty())
     }
 
+    /// What the package's manifest needs, when it cannot be read.
     pub fn manifest_repair(&self) -> Option<ManifestRepair> {
         let note = self
             .open_note()
-            .filter(|note| note.is_manifest() && note.error.is_some())?;
-        let Owner::Package(module) = &note.owner else {
+            .filter(|note| note.is_manifest() && note.fault.is_none())?;
+        let (Owner::Package(module), Some(problem)) = (&note.owner, &note.error) else {
             return None;
         };
-        let deleted = note.error.as_deref() == Some(crate::content_workspace::DELETED_MANIFEST);
         Some(ManifestRepair {
             module: module.clone(),
             path: note.path.clone(),
-            exists: !deleted && module.path.join(&note.path).exists(),
+            seen: (!note.manifest_gone).then(|| note.text.to_string()),
+            problem: problem.clone(),
         })
     }
 
     pub fn write_manifest(&mut self) {
-        let Some(repair) = self
-            .manifest_repair()
-            .filter(|_| self.page_locked().is_none())
-        else {
+        let locked = self.page_locked().is_some();
+        let Some(repair) = self.manifest_repair().filter(|_| !locked) else {
             return;
         };
-        match ManifestWrite::write_as(&repair.module, &repair.path, repair.exists) {
+        match repair.write() {
             Err(why) => self.acts.refuse(why),
             Ok(write) => {
                 let root = repair.module.path;
@@ -764,7 +755,10 @@ impl Library {
             let refusal = self.refusal().filter(|_| self.dirty())?;
             return Some(problem.unwrap_or(refusal));
         };
-        if self.manifest_repair().is_some_and(|repair| !repair.exists) {
+        if self
+            .manifest_repair()
+            .is_some_and(|repair| repair.seen.is_none())
+        {
             return Some(error.clone());
         }
         let parses = repair_problem(&note.path, &note.text).0.is_none();
@@ -949,37 +943,45 @@ impl Library {
             .map_or_else(Arc::default, |(.., repairs)| Arc::clone(repairs))
     }
 
-    pub fn separate(&mut self, copy: &(DuplicateCopy, String), campaigns: &Campaigns) {
-        if let Err(why) = self.separate_copy(copy, campaigns) {
+    pub fn separate(&mut self, repair: &Repair, campaigns: &Campaigns) {
+        if let Err(why) = self.separate_copies(repair, campaigns) {
             self.acts.refuse(why);
         }
     }
 
-    fn separate_copy(
-        &mut self,
-        seen: &(DuplicateCopy, String),
-        campaigns: &Campaigns,
-    ) -> Result<(), String> {
+    fn separate_copies(&mut self, repair: &Repair, campaigns: &Campaigns) -> Result<(), String> {
+        let Some((first, _)) = repair.copies.first() else {
+            return Ok(());
+        };
         if let Some(why) = self.page_locked() {
             return Err(why.into());
         }
-        let copy = &seen.0;
-        if !copy.key().current(campaigns) {
-            return Err(copy.changed());
+        if !first.key().current(campaigns) {
+            return Err(first.changed());
         }
-        let edits = ContentEdits::new_identity(copy, &seen.1)?;
-        let key = copy.key().clone();
-        let file = Path::new(copy.path()).file_name().unwrap_or_default();
+        let notes = NewIdentities::separate(&repair.copies)?;
+        let key = first.key().clone();
+        let file = Path::new(first.path()).file_name().unwrap_or_default();
+        let (object, words) = match repair.copies.len() {
+            1 => (
+                key.root.join(first.path()),
+                format!("{} is now a separate entry.", file.to_string_lossy()),
+            ),
+            count => (
+                key.root.clone(),
+                format!("{count} files are now separate entries. The links between them follow."),
+            ),
+        };
         self.wrote(key.root.clone());
         self.did(
-            file_object(&key.root.join(copy.path())),
-            format!("{} is now a separate entry.", file.to_string_lossy()),
+            file_object(&object),
+            words,
             "Undo separate entry".to_owned(),
             move |library, campaigns| {
                 if !key.current(campaigns) {
                     return Err("The folder’s registration changed. Nothing was undone.".into());
                 }
-                edits.undo()?;
+                notes.edits.undo()?;
                 library.wrote(key.root.clone());
                 Ok(())
             },
@@ -1048,9 +1050,20 @@ impl Library {
         };
         match campaigns.choose_in_campaign(campaign.id, package, chosen) {
             Ok(choice) => {
-                self.wrote(campaign.path);
-                let (object, label) = (format!("choice {}", campaign.id), "Undo package choice");
-                self.made(object, Made::choice(choice), words, label.to_owned());
+                let folder = campaign.path;
+                self.wrote(folder.clone());
+                self.did(
+                    format!("choice {} {package}", campaign.id),
+                    words,
+                    "Undo package choice".to_owned(),
+                    move |library, campaigns| {
+                        campaigns.original_campaign(campaign.id, &folder)?;
+                        campaigns.check_choice()?;
+                        choice.undo()?;
+                        library.wrote(folder.clone());
+                        Ok(())
+                    },
+                );
             }
             Err(why) => self.acts.refuse(why),
         }

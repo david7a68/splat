@@ -1,7 +1,10 @@
 //! The form of a new entry, and the form of the packages.
 use super::*;
-use crate::content_workspace::{CampaignDocument, EntryUse, PackageCopy, PackageSelection};
+use crate::content_workspace::{
+    CampaignDocument, Catalogue, ChoiceWrite, ContentEdits, EntryUse, PackageCopy, PackageSelection,
+};
 use splat_content_ui::file_act::save_entry;
+use std::{cell::RefCell, rc::Rc};
 
 const NO_NAME: &str = "Type a name first.";
 const NEW_ENTRY: &str = "new entry";
@@ -106,35 +109,48 @@ fn package_object(id: Uuid) -> String {
     format!("package {id}")
 }
 
-/// The campaigns that chose the package, without `except`.
-fn campaigns_that_choose(
-    package: &Module,
-    campaigns: &Campaigns,
-    except: Option<Uuid>,
-) -> Vec<String> {
-    let chooses = |selection: &PackageSelection| {
-        let reference = &selection.package;
-        match reference.id {
-            Some(id) => id == package.id,
-            None => reference
-                .link
-                .as_ref()
-                .is_some_and(|link| link.contains(&package.name)),
+fn roster_object(id: Uuid) -> String {
+    format!("rosters {id}")
+}
+
+/// A registered copy, and what the open campaign does with it.
+struct Copied {
+    copy: PackageCopy,
+    campaign: Option<(Uuid, PathBuf)>,
+    choice: Option<ChoiceWrite>,
+    /// The encounters and groups that use the copy in place of the original.
+    rosters: RefCell<Option<ContentEdits>>,
+}
+
+impl Copied {
+    fn check(&self, campaigns: &Campaigns) -> Result<(), String> {
+        match &self.campaign {
+            Some((id, path)) => campaigns.original_campaign(*id, path)?,
+            None if campaigns.active_id().is_none() => {}
+            None => return Err("The campaign changed. Nothing was undone.".into()),
         }
+        let module = &self.copy.module;
+        match campaigns.registered_module(module.id) == Some(module) {
+            true => Ok(()),
+            false => Err(REGISTRATION_CHANGED.into()),
+        }
+    }
+}
+
+/// The campaigns that chose the package, by its id, its key or its name.
+fn campaigns_that_choose(package: &Module, campaigns: &Campaigns) -> Vec<(Uuid, String)> {
+    let catalogue = Catalogue::load(std::slice::from_ref(package), None).ok();
+    let chooses = |selection: &PackageSelection| match &catalogue {
+        Some(catalogue) => catalogue.resolve_ref(&selection.package) == Ok(package.id),
+        None => selection.package.id == Some(package.id),
     };
-    let documents = campaigns
-        .labeled_campaigns()
-        .filter_map(|(campaign, label)| {
-            if Some(campaign.id) == except {
-                return None;
-            }
-            let document = CampaignDocument::load(campaign).ok()?;
-            Some((label, document.selections))
-        });
-    documents
-        .filter(|(_, selections)| selections.iter().any(chooses))
-        .map(|(name, _)| name)
-        .collect()
+    let documents = campaigns.labeled_campaigns();
+    let documents = documents.filter_map(|(campaign, label)| {
+        let document = CampaignDocument::load(campaign).ok()?;
+        let chosen = document.selections.iter().any(chooses);
+        chosen.then_some((campaign.id, label))
+    });
+    documents.collect()
 }
 
 impl Library {
@@ -484,12 +500,9 @@ impl Library {
         if let Some(original) = known.filter(|known| known.path != module.path) {
             self.package.copy_name = format!("{} copy", original.name);
             self.package.naming = false;
-            let campaign = campaigns.active_campaign();
-            let document = campaign.and_then(|open| CampaignDocument::load(&open).ok());
-            self.package.copy_not_used = document.is_some_and(|document| {
-                let mut chosen = document.selections.iter();
-                chosen.any(|selection| selection.package.id == Some(module.id))
-            });
+            let open = campaigns.active_id();
+            let mut users = campaigns_that_choose(original, campaigns).into_iter();
+            self.package.copy_not_used = users.any(|(id, _)| Some(id) == open);
             self.package.copy = Some(module);
             return Ok(());
         }
@@ -529,75 +542,135 @@ impl Library {
             .ok_or("Choose the copied folder first.")?;
         let source = source.path.clone();
         let campaign = campaigns.active_campaign();
-        let mut document = None;
-        if let Some(open) = campaign.as_ref().filter(|_| !self.package.copy_not_used) {
-            document = Some(CampaignDocument::load(
-                &campaigns.choice_campaign(open.id)?,
-            )?);
+        let used = campaign.as_ref().filter(|_| !self.package.copy_not_used);
+        if let Some(open) = used {
+            campaigns.choice_campaign(open.id)?;
         }
         let copy = PackageCopy::register(campaigns, &source, &self.package.copy_name)?;
         let module = copy.module.clone();
-        let mut written = None;
-        if let Some(mut document) = document {
-            let before = document.text.clone();
-            let whole = PackageSelection::all(Some(module.name.clone()), module.id);
-            document.selections.push(whole);
-            if let Err(why) = document.save() {
-                let left = campaigns
-                    .unregister_module(&module)
-                    .err()
-                    .unwrap_or_default();
+        let choice = used.map(|open| campaigns.choose_in_campaign(open.id, module.id, None));
+        let choice = match choice.transpose() {
+            Ok(choice) => choice,
+            Err(why) => {
+                let left = campaigns.unregister_module(&module).err();
+                let left = left.unwrap_or_default();
                 return Err(copy.roll_back(format!("Could not use the copy: {why}. {left}")));
             }
-            // As the Undo writes it: the text now, then the text before.
-            written = Some((document.campaign.path, document.path, document.text, before));
-        }
-        let choice = match (&campaign, &written) {
+        };
+        let used = match (&campaign, &choice) {
             (None, _) => "",
             (_, Some(_)) => ", with every entry chosen for this campaign",
             (_, None) => ", with no entries chosen for this campaign",
         };
         self.package_registered();
         self.view.scope = Scope::All;
-        self.wrote(source.clone());
-        self.content_changed
-            .folders
-            .extend(campaign.as_ref().map(|open| open.path.clone()));
-        let here = campaign.as_ref().map(|open| (open.id, open.path.clone()));
+        self.wrote(source);
+        let folder = campaign.as_ref().map(|open| open.path.clone());
+        self.content_changed.folders.extend(folder);
+        let object = package_object(module.id);
+        let words = format!("Registered “{}”{used}.", module.name);
+        let copied = Rc::new(Copied {
+            copy,
+            campaign: campaign.map(|open| (open.id, open.path)),
+            choice,
+            rosters: RefCell::default(),
+        });
+        let offered = Rc::clone(&copied);
         self.did(
-            package_object(module.id),
-            format!("Registered “{}”{choice}.", module.name),
+            object,
+            words,
             "Undo package registration".into(),
+            move |library, campaigns| library.undo_copy(&copied, campaigns),
+        );
+        if offered.campaign.is_some() {
+            self.acts
+                .offer("Use the copy in encounters", move |desk: &mut World| {
+                    let (library, campaigns) = desk.library();
+                    if let Err(why) = library.use_copy(&offered, campaigns) {
+                        library.acts.refuse(why);
+                    }
+                });
+        }
+        Ok(())
+    }
+
+    fn undo_copy(&mut self, copied: &Copied, campaigns: &mut Campaigns) -> Result<(), String> {
+        let module = &copied.copy.module;
+        copied.check(campaigns)?;
+        let open = campaigns.active_id().filter(|_| copied.choice.is_some());
+        let users = campaigns_that_choose(module, campaigns);
+        if let Some((_, name)) = users.iter().find(|(id, _)| Some(*id) != open) {
+            return Err(format!(
+                "{name} uses this package. Remove it from {name} first, then undo."
+            ));
+        }
+        let mut files = copied.copy.notes.edits.inverse_files()?;
+        if let Some(choice) = &copied.choice {
+            campaigns.check_choice()?;
+            files.push(choice.undone()?);
+        }
+        let mut rosters = copied.rosters.borrow_mut();
+        if let Some(rosters) = &*rosters {
+            files.extend(rosters.inverse_files()?);
+        }
+        let edits = ContentEdits::write(files)?;
+        if let Err(why) = campaigns.unregister_module(module) {
+            return Err(match edits.undo() {
+                Ok(()) => why,
+                Err(left) => format!("{why} Could not restore the copy: {left}"),
+            });
+        }
+        *rosters = None;
+        self.acts.changed(roster_object(module.id));
+        self.wrote(module.path.clone());
+        let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
+        self.content_changed.folders.extend(folder);
+        Ok(())
+    }
+
+    /// Point the encounters and groups of the campaign at the copy.
+    fn use_copy(&mut self, copied: &Rc<Copied>, campaigns: &Campaigns) -> Result<(), String> {
+        self.may_undo()?;
+        copied.check(campaigns)?;
+        if copied.rosters.borrow().is_some() {
+            return Err("The encounters and groups use the copy already.".into());
+        }
+        let Some(campaign) = campaigns.active_campaign() else {
+            return Ok(());
+        };
+        let (edits, names, unread) = copied.copy.notes.use_in_rosters(&campaign)?;
+        let mut words = match names.len() {
+            0 => "No encounter or group uses the entries of the original package.".to_owned(),
+            _ => format!(
+                "These encounters and groups now use the copy: {}. Their names, counts and changes stay.",
+                name_list(&names)
+            ),
+        };
+        if !unread.is_empty() {
+            let unread = name_list(&unread);
+            words.push_str(&format!(" Splat could not read {unread}."));
+        }
+        let object = roster_object(copied.copy.module.id);
+        if names.is_empty() {
+            self.acts.say(object, words);
+            return Ok(());
+        }
+        *copied.rosters.borrow_mut() = Some(edits);
+        self.wrote(campaign.path);
+        let copied = Rc::clone(copied);
+        self.did(
+            object,
+            words,
+            "Undo source change".into(),
             move |library, campaigns| {
-                let module = &copy.module;
-                match &here {
-                    Some((id, path)) => campaigns.original_campaign(*id, path)?,
-                    None if campaigns.active_id().is_none() => {}
-                    None => return Err("The campaign changed. Nothing was undone.".into()),
+                copied.check(campaigns)?;
+                let mut rosters = copied.rosters.borrow_mut();
+                if let Some(edits) = &*rosters {
+                    edits.undo()?;
                 }
-                if campaigns.registered_module(module.id) != Some(module) {
-                    return Err(REGISTRATION_CHANGED.into());
-                }
-                let open = campaigns.active_id().filter(|_| written.is_some());
-                let users = campaigns_that_choose(module, campaigns, open);
-                if let Some(name) = users.first() {
-                    return Err(format!(
-                        "{name} uses this package. Remove it from {name} first, then undo."
-                    ));
-                }
-                if written.is_some() {
-                    campaigns.check_choice()?;
-                }
-                let edits = copy.undo_with(written.clone().into_iter().collect())?;
-                if let Err(why) = campaigns.unregister_module(module) {
-                    return Err(match edits.undo() {
-                        Ok(()) => why,
-                        Err(left) => format!("{why} Could not restore the copy: {left}"),
-                    });
-                }
-                library.wrote(module.path.clone());
-                let folder = here.as_ref().map(|(_, path)| path.clone());
-                library.content_changed.folders.extend(folder);
+                *rosters = None;
+                let folder = copied.campaign.as_ref().map(|(_, path)| path.clone());
+                folder.into_iter().for_each(|folder| library.wrote(folder));
                 Ok(())
             },
         );
@@ -612,7 +685,8 @@ impl Library {
         let label = labels.find(|(known, _)| known.id == module.id);
         let label = label.map_or_else(|| module.name.clone(), |(_, label)| label);
         drop(labels);
-        let users = campaigns_that_choose(module, campaigns, None);
+        let users = campaigns_that_choose(module, campaigns);
+        let users: Vec<_> = users.into_iter().map(|(_, label)| label).collect();
         if let Err(why) = campaigns.unregister_module(module) {
             return self.acts.refuse(why);
         }

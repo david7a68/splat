@@ -8,7 +8,8 @@ use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
     content_workspace::{
-        CampaignDocument, Catalogue, Closure, EntryRef, PackageSelection, PackageUsers, Selection,
+        CampaignDocument, Catalogue, Closure, EntryRef, ManifestRepair, PackageSelection,
+        PackageUsers, Selection,
     },
     design,
     library::note_path,
@@ -102,7 +103,6 @@ impl Usage {
 pub struct Snapshot {
     document: recovery::Document,
     moved: HashMap<Uuid, Module>,
-    manifest_bytes: HashMap<PathBuf, Vec<u8>>,
     conflicting_choices: Option<Arc<Vec<PackageSelection>>>,
     catalogue: Arc<Catalogue>,
     closure: Closure,
@@ -176,7 +176,6 @@ impl Snapshot {
         let mut snapshot = Self {
             conflicting_choices: None,
             moved: Default::default(),
-            manifest_bytes: Default::default(),
             members,
             closure: Closure::default(),
             dependencies: crate::content_workspace::Dependencies::new(&catalogue),
@@ -490,10 +489,6 @@ fn package_count(ticked: usize, required: usize, total: usize, whole: bool) -> S
         ));
     }
     detail
-}
-
-fn manifest_on_disk(module: &Module, path: &str, problem: &str) -> bool {
-    problem != crate::content_workspace::DELETED_MANIFEST && module.path.join(path).exists()
 }
 
 fn manifest_mark(on_disk: bool) -> (design::Tone, &'static str) {
@@ -1046,57 +1041,29 @@ impl CampaignContent {
         }
     }
 
-    pub fn manifests(&self, campaigns: &Campaigns) -> Vec<(Module, String, String, bool)> {
+    /// The manifests that cannot be read, each with its package's label.
+    pub fn manifests(&self, campaigns: &Campaigns) -> Vec<(ManifestRepair, String)> {
         let Some(s) = &self.snapshot else {
             return vec![];
         };
-        campaigns
-            .modules()
-            .iter()
-            .filter_map(|m| {
-                let problem = s.catalogue.manifest_problems.get(&m.id)?;
-                let path = &s.catalogue.entries.get(&m.id)?.entry.path;
-                Some((
-                    m.clone(),
-                    path.clone(),
-                    format!("{}: {problem}", s.label(m.id)),
-                    manifest_on_disk(m, path, problem),
-                ))
-            })
+        let problems = &s.catalogue.manifest_problems;
+        let modules = campaigns.modules().iter();
+        modules
+            .filter_map(|m| Some((problems.get(&m.id)?.clone(), s.label(m.id))))
             .collect()
     }
 
-    pub fn write_manifest(
-        &mut self,
-        campaigns: &mut Campaigns,
-        module: &Module,
-        path: &str,
-        exists: bool,
-    ) {
-        if !self.dirty() {
-            let file = module.path.join(path);
-            let Some(snapshot) = &self.snapshot else {
-                return;
-            };
-            let before = snapshot.manifest_bytes.get(&file).map(Vec::as_slice);
-            if campaigns.registered_module(module.id) != Some(module)
-                || before.is_some() != exists
-                || splat_content_ui::file_batch::holds(&file, before).is_err()
-            {
-                self.answer = Some(format!(
-                    "{} changed or cannot be read. Reload before replacing it.",
-                    file.display()
-                ));
-                return;
-            }
-            self.written(
-                campaigns,
-                module.id,
-                Some(&module.name),
-                ManifestWrite::write_as(module, path, exists),
-                None,
-            );
+    pub fn write_manifest(&mut self, campaigns: &mut Campaigns, repair: &ManifestRepair) {
+        if self.dirty() {
+            return;
         }
+        let module = &repair.module;
+        if campaigns.registered_module(module.id) != Some(module) {
+            self.answer = Some("The package registration changed. Reload first.".into());
+            return;
+        }
+        let write = repair.write();
+        self.written(campaigns, module.id, Some(&module.name), write, None);
     }
 
     pub fn missing(&self, campaigns: &Campaigns) -> Vec<Missing> {
@@ -1251,8 +1218,8 @@ fn issue_errors<'c>(
             !campaign_flags.iter().any(|flag| {
                 flag.words()
                     .map_or_else(|| error.contains(&flag.message), |w| error.contains(&w))
-            }) && !catalogue.manifest_problems.iter().any(|(id, problem)| {
-                error.contains(problem)
+            }) && !catalogue.manifest_problems.iter().any(|(id, repair)| {
+                error.contains(&repair.problem)
                     || catalogue
                         .entries
                         .get(id)
@@ -1287,21 +1254,7 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
         .unwrap_or_default();
     let result = CampaignDocument::load_with_modules(campaign, modules).and_then(|document| {
         let catalogue = Catalogue::load(modules, Some(campaign))?;
-        let mut snapshot = Snapshot::new(document, catalogue);
-        for module in modules {
-            if snapshot
-                .catalogue
-                .manifest_problems
-                .contains_key(&module.id)
-                && let Some(entry) = snapshot.catalogue.entries.get(&module.id)
-            {
-                let path = module.path.join(&entry.entry.path);
-                if let Ok(bytes) = fs::read(&path) {
-                    snapshot.manifest_bytes.insert(path, bytes);
-                }
-            }
-        }
-        Ok(snapshot)
+        Ok(Snapshot::new(document, catalogue))
     });
     (repairs, result)
 }

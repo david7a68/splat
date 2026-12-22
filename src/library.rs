@@ -13,7 +13,7 @@ mod recovery;
 mod tests;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::{Made, MadeRefusal},
+    content_workspace::Made,
     design::{self, Acts, memo::Revision, text_draft::TextDraft},
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
     persistence::{Campaign, Module},
@@ -254,12 +254,8 @@ impl Library {
             if let Some(path) = used {
                 return Err(format!("The saved roster in {path} uses this creature. Remove it from that roster and save before trying again."));
             }
-            made.undo(campaigns).map_err(|refused| match refused {
-                MadeRefusal::Changed(why) | MadeRefusal::Retry(why) => why,
-            })?;
-            if let Some(folder) = made.folder() {
-                library.wrote(folder);
-            }
+            made.undo(campaigns)?;
+            made.folders().for_each(|folder| library.wrote(folder));
             Ok(())
         });
     }

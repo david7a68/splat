@@ -4,7 +4,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::*;
-use crate::content_workspace::{CampaignDocument, ManifestWrite, note_id};
+use crate::content_workspace::{CampaignDocument, note_id, patch_fields};
 use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -619,28 +619,146 @@ fn two_files_with_one_id_become_two_entries() {
     let repair = &repairs[bench_repair(&repairs, "Wolf copy.md")];
     let newer = copy.clone() + "Outside.\n";
     bench.write("Wolf copy.md", &newer);
-    bench.library.separate(&repair.copy, &bench.campaigns);
+    bench.library.separate(repair, &bench.campaigns);
     assert!(bench.refusal().is_some(), "not the file that the DM saw");
     assert_eq!(bench.read("Wolf copy.md"), newer);
     bench.write("Wolf copy.md", &copy);
 
-    bench.library.separate(&repair.copy, &bench.campaigns);
+    bench.library.separate(repair, &bench.campaigns);
     let separate = bench.read("Wolf copy.md");
     assert_ne!(note_id(&separate), Some(id));
     assert!(separate.ends_with("Variant.\n"));
     assert_eq!(bench.read("Wolf.md"), draft);
     assert_eq!(bench.undo("Undo separate entry"), None);
     assert_eq!(bench.read("Wolf copy.md"), copy);
-    bench.library.separate(&repair.copy, &bench.campaigns);
+    bench.library.separate(repair, &bench.campaigns);
     bench.write("Wolf copy.md", &newer);
     assert!(bench.undo("Undo separate entry").is_some());
     assert_eq!(bench.read("Wolf copy.md"), newer);
+    fs::remove_file(bench.file("Wolf copy.md")).unwrap();
+
+    // A copied folder: one press for all its files, and the links between them follow.
+    let den = create_module(&bench.dir.path().join("den"), "Den", "den").unwrap();
+    bench.campaigns.register_module(den.clone()).unwrap();
+    let needs = serde_yaml_ng::from_str("['[[Wolf]]']").unwrap();
+    let ash = patch_fields(&bench.read("Ash.md"), &[("splat_requires", Some(needs))]);
+    bench.write("Ash.md", ash.unwrap());
+    for name in ["Ash.md", "Wolf.md"] {
+        fs::copy(bench.file(name), den.path.join(name)).unwrap();
+    }
+    bench.watch();
+    let files = bench.files();
+    bench.open("Wolf.md");
+    let repairs = bench.library.repairs();
+    let all = "Make all 2 files in den/ separate entries";
+    let repair = repairs.iter().find(|repair| repair.label == all).unwrap();
+    bench.library.separate(repair, &bench.campaigns);
+    let read = |name: &str| fs::read_to_string(den.path.join(name)).unwrap();
+    let wolf = note_id(&read("Wolf.md")).unwrap().to_string();
+    assert_ne!(wolf, id.to_string());
+    assert!(read("Ash.md").contains(&wolf), "{}", read("Ash.md"));
+    bench.frame();
+    assert!(bench.library.repairs().is_empty());
+    assert_eq!(bench.undo("Undo separate entry"), None);
+    assert_eq!(bench.files(), files);
+}
+
+#[test]
+fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
+    let mut bench = Bench::new(&["Ash"]);
+    bench.write("Wolf.md", note_text("Wolf", "creature", None));
+    let fight = bench.campaign.path.join("Bridge.md");
+    let roster = "## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| enemies | 3 | [[Wolf]] | Grey | | Hides |\n";
+    let front = "---\nsplat_schema: 2\nsplat_id: 00000000-0000-0000-0000-000000000001\nsplat_kind: encounter\nsplat_name: Bridge\n---\n\n";
+    fs::write(&fight, format!("{front}{roster}")).unwrap();
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    let file = bench.campaign.path.join("Campaign.md");
+    let read = |path: &Path| fs::read_to_string(path).unwrap();
+    let (before, prose) = (read(&file), "\nWe meet on Sunday.\n");
+    let chosen = |bench: &Bench, id: Uuid| {
+        let document = CampaignDocument::load(&bench.campaign).unwrap();
+        let mut choices = document.selections.into_iter();
+        choices.any(|choice| choice.package.id == Some(id))
+    };
+    for outside in [prose, ""] {
+        bench.open("Package.md");
+        bench.library.choose_open(&bench.campaigns);
+        assert!(chosen(&bench, bench.module.id));
+        fs::write(&file, read(&file) + outside).unwrap();
+        assert_eq!(bench.undo("Undo package choice"), None);
+        assert!(!chosen(&bench, bench.module.id) && read(&file).ends_with(outside));
+        assert!(!outside.is_empty() || read(&file) == before);
+        fs::write(&file, &before).unwrap();
+        bench.frame();
+    }
+    bench.open("Ash.md");
+    bench.library.choose_open(&bench.campaigns);
+    let campaign = bench.campaign.clone();
+    let id = bench.module.id;
+    crate::content_workspace::use_in_campaign(&campaign, id, "Test", None).unwrap();
+    let whole = read(&file);
+    assert!(
+        bench.undo("Undo package choice").is_some(),
+        "another choice"
+    );
+    assert_eq!(read(&file), whole);
+
+    // The copy takes the encounters, and each Undo gives them back.
+    let copy = bench.dir.path().join("copy");
+    fs::create_dir(&copy).unwrap();
+    for name in ["Package.md", "Ash.md", "Wolf.md"] {
+        fs::copy(bench.file(name), copy.join(name)).unwrap();
+    }
+    let files = bench.files();
+    for one_undo in [false, true] {
+        bench.library.set_package_path(&copy.display().to_string());
+        bench.library.add_package_folder(&mut bench.campaigns);
+        assert!(
+            bench.library.package.copy_not_used,
+            "the original is in use"
+        );
+        bench.library.package.copy_not_used = false;
+        bench.library.register_copied_package(&mut bench.campaigns);
+        let copied = bench.campaigns.modules().last().unwrap().id;
+        assert!(chosen(&bench, copied));
+        let before = read(&fight);
+        bench.press_offer();
+        let wolf = note_id(&read(&copy.join("Wolf.md"))).unwrap().to_string();
+        let now = read(&fight);
+        assert!(now.contains(&wolf) && now.contains("| Grey |") && now.contains("| 3 |"));
+        if !one_undo {
+            assert_eq!(bench.undo("Undo source change"), None);
+            assert_eq!(read(&fight), before);
+        }
+        fs::write(&file, read(&file) + prose).unwrap();
+        assert_eq!(bench.undo("Undo package registration"), None);
+        assert!(!chosen(&bench, copied) && read(&file).ends_with(prose));
+        fs::write(&file, &whole).unwrap();
+        assert_eq!(bench.files(), files);
+    }
+
+    // A campaign can choose the package by its name.
+    let named = |name: &str| {
+        before.replace(
+            "## Packages\n",
+            &format!("## Packages\n\n- [x] [[{name}]]\n"),
+        )
+    };
+    for (name, uses) in [("Test", true), ("Test pieces", false)] {
+        fs::write(&file, named(name)).unwrap();
+        let module = bench.module.clone();
+        bench.library.unregister(&module, &mut bench.campaigns);
+        let words = &bench.library.acts.newest_first().next().unwrap().words;
+        assert_eq!(words.contains("Marches chose it"), uses, "{words}");
+        assert_eq!(bench.undo("Undo unregister Test"), None);
+    }
 }
 
 fn bench_repair(repairs: &[Repair], path: &str) -> usize {
     let at = repairs
         .iter()
-        .position(|repair| repair.copy.0.path() == path);
+        .position(|repair| repair.copies.len() == 1 && repair.copies[0].0.path() == path);
     at.expect("a repair for the file")
 }
 
@@ -648,15 +766,48 @@ fn bench_repair(repairs: &[Repair], path: &str) -> usize {
 fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     let mut bench = Bench::new(&["Ash"]);
     let valid = bench.read("Package.md");
-    // A note without front matter can be the README of the DM.
-    for bytes in [b"My README.\n\n---\n\nMore.\n".as_slice(), NOT_TEXT, b""] {
-        bench.write("Package.md", bytes);
-        for replace in [false, true] {
-            assert!(ManifestWrite::write_as(&bench.module, "Package.md", replace).is_err());
-            assert_eq!(fs::read(bench.file("Package.md")).unwrap(), bytes);
-        }
+    bench.write("Package.md", NOT_TEXT);
+    bench.watch();
+    bench.open("Package.md");
+    assert!(bench.library.manifest_repair().is_none());
+    let front = "---\nsplat_id: [\nlicense: CC\ntags:\n  - house\n---\n";
+    let own = "\n# House\n\nThe rules of my table.\n";
+    for (seen, own, lost) in [
+        (
+            "My README.\n\n---\n\nMore.\n".to_owned(),
+            "My README.\n\n---\n\nMore.\n",
+            None,
+        ),
+        (String::new(), "", None),
+        (
+            format!("{front}{own}"),
+            own,
+            Some("removes “license” and “tags”."),
+        ),
+    ] {
+        bench.write("Package.md", &seen);
+        bench.watch();
+        bench.open("Package.md");
+        let help = bench.library.manifest_repair().unwrap().help().unwrap();
+        assert_eq!(help.contains("removes"), lost.is_some(), "{help}");
+        assert!(help.contains(lost.unwrap_or_default()), "{help}");
+        bench.write("Package.md", "Outside.");
+        bench.library.write_manifest();
+        assert_eq!(bench.read("Package.md"), "Outside.");
+        bench.write("Package.md", &seen);
+        bench.library.write_manifest();
+        let written = bench.read("Package.md");
+        assert_eq!(note_id(&written), Some(bench.module.id));
+        assert!(written.ends_with(own) && Entry::parse("Package.md", &written).is_ok());
+        bench.frame();
+        bench.write("Package.md", "Outside.");
+        assert!(bench.undo("Undo write Package.md").is_some());
+        assert_eq!(bench.read("Package.md"), "Outside.");
+        bench.write("Package.md", &written);
+        assert_eq!(bench.undo("Undo write Package.md"), None);
+        assert_eq!(bench.read("Package.md"), seen);
     }
-    // Nor is it a second manifest beside the one with another name.
+    // A README is not a second manifest beside the one with another name.
     bench.write("Marches.md", &valid);
     bench.write("Package.md", "My README.\n");
     bench.watch();
@@ -666,26 +817,11 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     assert_eq!(paths, ["Marches.md"]);
     fs::remove_file(bench.file("Marches.md")).unwrap();
     fs::remove_file(bench.file("Package.md")).unwrap();
-    assert!(ManifestWrite::write_as(&bench.module, "Package.md", true).is_err());
-    assert!(!bench.file("Package.md").exists(), "a replacement only");
-    bench.write("Package.md", BROKEN);
-    assert!(ManifestWrite::write_as(&bench.module, "Package.md", false).is_err());
-    assert_eq!(bench.read("Package.md"), BROKEN);
     bench.watch();
-    assert!(bench.library.load_error.is_none());
-    bench.open("Ash.md");
     bench.open("Package.md");
-    assert!(bench.library.manifest_repair().unwrap().exists);
+    bench.write("Package.md", BROKEN);
     bench.library.write_manifest();
-    let written = bench.read("Package.md");
-    assert_eq!(note_id(&written), Some(bench.module.id));
-    bench.frame();
-    bench.write("Package.md", written.clone() + "Outside.\n");
-    assert!(bench.undo("Undo write Package.md").is_some());
-    assert_eq!(bench.read("Package.md"), written.clone() + "Outside.\n");
-    bench.write("Package.md", written);
-    assert_eq!(bench.undo("Undo write Package.md"), None);
-    assert_eq!(bench.read("Package.md"), BROKEN);
+    assert_eq!(bench.read("Package.md"), BROKEN, "the place was free");
 
     // The manifest is gone, and the draft of it is written only while its place is free.
     fs::remove_file(bench.file("Package.md")).unwrap();

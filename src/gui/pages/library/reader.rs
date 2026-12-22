@@ -493,22 +493,21 @@ fn problem(library: &Library, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
             false => message.action(fix).into_any_element(),
         });
     };
-    let (label, help) = match repair.exists {
-        true => (
-            format!("Replace with a basic {}", repair.path),
-            Some(library::manifest_replace_help(&repair.path).to_string()),
-        ),
-        false => ("Write the manifest again".to_owned(), None),
-    };
     let locked = library.page_locked();
     let write = |root: &mut SplatRoot| root.app.library.write_manifest();
-    let message = kit::Message::new(manifest_fault_tone(repair.exists), words);
-    let message = message.action(quiet_choice("library-repair", label, locked, write, cx));
+    let message = kit::Message::new(manifest_fault_tone(repair.seen.is_some()), words);
+    let message = message.action(quiet_choice(
+        "library-repair",
+        repair.label(),
+        locked,
+        write,
+        cx,
+    ));
     Some(
         kit::v_flex()
             .gap(XS)
             .child(message)
-            .children(help.map(kit::help))
+            .children(repair.help().map(kit::help))
             .into_any_element(),
     )
 }
@@ -566,7 +565,7 @@ fn duplicates(
         let all = Arc::clone(&repairs);
         let press = move |root: &mut SplatRoot| {
             let app = &mut root.app;
-            app.library.separate(&all[at].copy, &app.campaigns);
+            app.library.separate(&all[at], &app.campaigns);
         };
         let id = format!("library-separate-{}", repair.label);
         let button = quiet_choice(id, repair.label.clone(), locked, press, cx);

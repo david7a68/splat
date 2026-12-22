@@ -69,7 +69,8 @@ pub fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
     let copy = PackageCopy::write_owner(&copied, "New Marches", "package").unwrap();
     fs::write(copied.join("Package.md"), "A later edit").unwrap();
     assert!(copy.undo().is_err());
-    for ((_, path), change) in copy.edits.files.iter().zip(copy.edits.act.files()) {
+    let edits = &copy.notes.edits;
+    for ((_, path), change) in edits.files.iter().zip(edits.act.files()) {
         if path != "Package.md" {
             let now = fs::read_to_string(copied.join(path)).unwrap();
             assert_eq!(now, change.after);

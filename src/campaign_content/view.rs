@@ -1,7 +1,5 @@
 use super::Proposal;
-use super::{
-    CampaignContent, MISSING_CAMPAIGN, manifest_mark, manifest_on_disk, needed_by, package_count,
-};
+use super::{CampaignContent, MISSING_CAMPAIGN, manifest_mark, needed_by, package_count};
 use crate::campaigns::Campaigns;
 use crate::content_workspace::{EntryRef, PackageSelection, Selection};
 use crate::design::Save;
@@ -387,15 +385,8 @@ impl CampaignContent {
                 let all = existing.is_some_and(|s| s.selection == Selection::All);
                 let indeterminate = !all && ticked > 0;
                 let checked = all;
-                let mark = catalogue.manifest_problems.get(&module.id).map(|problem| {
-                    let folder = campaigns
-                        .modules()
-                        .iter()
-                        .find(|known| known.id == module.id);
-                    manifest_mark(folder.zip(catalogue.entries.get(&module.id)).is_some_and(
-                        |(folder, entry)| manifest_on_disk(folder, &entry.entry.path, problem),
-                    ))
-                });
+                let mark = catalogue.manifest_problems.get(&module.id);
+                let mark = mark.map(|repair| manifest_mark(repair.seen.is_some()));
                 let note = (!document.choices.enabled(module.id) && required > 0)
                     .then(|| {
                         let selection = PackageSelection::all(Some(module.name.clone()), module.id);

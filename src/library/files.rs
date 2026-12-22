@@ -311,7 +311,7 @@ fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>,
     let mut errors = folder.errors.clone();
     let path = crate::content_workspace::manifest_path_in(folder, module);
     if !folder.entries.iter().any(|entry| entry.kind == "package") {
-        if !crate::content_workspace::manifest_file_exists(module, &path) {
+        if !module.path.join(&path).exists() {
             notes.push(Note {
                 path,
                 error: Some(crate::content_workspace::DELETED_MANIFEST.into()),

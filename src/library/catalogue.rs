@@ -49,13 +49,6 @@ pub const SAME_ENTRY: &str = "Same entry in two files";
 pub const LINK_UPDATE_UNDO: UndoStep = UndoStep::words("Undo link update");
 pub static NOTE_CHANGED: Sentence = crate::sentence!("This entry changed on disk.");
 
-pub fn manifest_replace_help(path: &str) -> Sentence {
-    crate::sentence!(
-        "This keeps the package name and its links. It replaces the other contents of {}, including its description. The entries stay unchanged.",
-        path
-    )
-}
-
 #[derive(
     Clone,
     Copy,
@@ -409,8 +402,8 @@ pub struct EntryUsers {
 pub struct Repair {
     pub label: String,
     pub help: Option<String>,
-    /// The copy with the text that the DM saw.
-    pub copy: (DuplicateCopy, String),
+    /// The copies with the text that the DM saw.
+    pub copies: Vec<(DuplicateCopy, SharedText)>,
 }
 
 /// The notes of all sources. A note keeps its position until the next load.
@@ -797,10 +790,6 @@ impl Loaded {
         };
         let first = crate::content_workspace::duplicate_repair_path(files.iter().filter_map(path));
         files.sort_by_key(|at| (path(at) != first, *at));
-        let copy = |&at: &usize| {
-            let note = &self.notes[at];
-            Some((DuplicateCopy::library(note)?, note.text.to_string()))
-        };
         let name = |at: usize| {
             let file = |at: usize| Path::new(&self.notes[at].path).file_name();
             let shown = file(at).unwrap_or_default().to_string_lossy();
@@ -813,39 +802,80 @@ impl Loaded {
                 _ => format!("{shown} in {}/", self.notes[at].owner.folder()),
             }
         };
-        let consequence = |copied: usize, remaining: &str, keeps: bool| {
-            let users = self.encounters_of(copied);
+        let repair = |set: Vec<usize>, what: String, remaining: String, keeps: bool| {
+            let users = self.encounters_of(&set);
             let kept_by = crate::world::KeptBy::Encounters(&users);
-            (!users.is_empty())
-                .then(|| crate::world::duplicate_consequence(kept_by, remaining, keeps).to_string())
+            let copies = set.iter().filter_map(|&at| {
+                let note = &self.notes[at];
+                Some((DuplicateCopy::library(note)?, note.text.clone()))
+            });
+            Repair {
+                label: format!("Make {what}"),
+                help: (!users.is_empty()).then(|| {
+                    crate::world::duplicate_consequence(kept_by, &remaining, keeps).to_string()
+                }),
+                copies: copies.collect(),
+            }
         };
-        (files.iter().enumerate())
-            .filter_map(|(position, file)| {
-                let remaining = files[usize::from(position == 0)];
-                Some(Repair {
-                    label: format!("Make {} a separate entry", name(*file)),
-                    help: consequence(*file, &name(remaining), position == 0),
-                    copy: copy(file)?,
-                })
-            })
-            .collect()
+        let one = |(position, &file): (usize, &usize)| {
+            let remaining = name(files[usize::from(position == 0)]);
+            let what = format!("{} a separate entry", name(file));
+            repair(vec![file], what, remaining, position == 0)
+        };
+        let mut repairs: Vec<_> = files.iter().enumerate().map(one).collect();
+        for (position, &file) in files.iter().enumerate() {
+            let owner = &self.notes[file].owner;
+            let other = |&&other: &&usize| self.notes[other].owner != *owner;
+            let Some(&other) = files.iter().find(other) else {
+                continue;
+            };
+            let other = &self.notes[other].owner;
+            let set = self.copied_files(owner, other);
+            if set.len() > 1 {
+                let what = format!(
+                    "all {} files in {}/ separate entries",
+                    set.len(),
+                    owner.folder()
+                );
+                let remaining = format!("the files in {}/", other.folder());
+                repairs.push(repair(set, what, remaining, position == 0));
+            }
+        }
+        repairs
     }
 
-    /// The other encounters that use this entry.
-    fn encounters_of(&self, copied: usize) -> Vec<String> {
-        let Some(entry) = &self.notes[copied].entry else {
-            return Vec::new();
+    /// The files of a folder that have the ids of files in the other folder.
+    fn copied_files(&self, owner: &Owner, other: &Owner) -> Vec<usize> {
+        let own = |&at: &usize| {
+            let note = &self.notes[at];
+            let doubles = self.duplicates(at);
+            let mut owners = doubles.iter().map(|&double| &self.notes[double].owner);
+            note.owner == *owner
+                && note.entry.is_some()
+                && owners.clone().any(|double| double == other)
+                && owners.all(|double| double != owner)
         };
-        let world = entry.fields.get("splat_world");
-        let npc = world.and_then(|world| world["creature"]["id"].as_str());
-        let ids = [Some(entry.id.to_string()), npc.map(str::to_owned)];
-        let users = ids.iter().flatten().flat_map(|id| self.at(What::Needs, id));
-        let users = users.filter(|&&user| user != copied);
-        let users = users.filter_map(|&user| self.notes[user].entry.as_ref());
-        let users = users
-            .filter(|user| user.kind == "encounter" && encounter_uses_entry(user, entry))
-            .map(|user| user.name.clone());
-        users.collect::<BTreeSet<_>>().into_iter().collect()
+        (0..self.notes.len()).filter(own).collect()
+    }
+
+    /// The other encounters that use one of these entries.
+    fn encounters_of(&self, copied: &[usize]) -> Vec<String> {
+        let mut names = BTreeSet::new();
+        for entry in copied
+            .iter()
+            .filter_map(|&at| self.notes[at].entry.as_ref())
+        {
+            let world = entry.fields.get("splat_world");
+            let npc = world.and_then(|world| world["creature"]["id"].as_str());
+            let ids = [Some(entry.id.to_string()), npc.map(str::to_owned)];
+            let users = ids.iter().flatten().flat_map(|id| self.at(What::Needs, id));
+            let users = users.filter(|user| copied.binary_search(user).is_err());
+            let users = users.filter_map(|&user| self.notes[user].entry.as_ref());
+            let users =
+                users.filter(|user| user.kind == "encounter" && encounter_uses_entry(user, entry));
+            names.extend(users.map(|user| user.name.clone()));
+        }
+        names.into_iter().collect()
     }
 
     fn resolve(&self, reference: &content::Reference) -> Option<usize> {

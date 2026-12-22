@@ -108,13 +108,9 @@ pub(crate) fn manifest_path_in(folder: &content::Folder, module: &Module) -> Str
     path.map_or_else(|| "Package.md".into(), Clone::clone)
 }
 
-pub(crate) fn manifest_file_exists(module: &Module, path: &str) -> bool {
-    module.path.join(path).exists()
-}
-
-/// An owner at the folder it had when its notes were read.
 const COPY_CHANGED: &str = "The copy changed on disk. Keep it, and change the link in Markdown.";
 
+/// An owner at the folder it had when its notes were read.
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub struct RepairKey {
     pub owner: OwnerKey,
@@ -253,10 +249,64 @@ fn copy_source(folder: &content::Folder, entry: &Entry) -> Result<String, String
         .ok_or_else(|| format!("{} has no readable text.", entry.path))
 }
 
+/// Notes that got new identities together: the links between them follow.
+pub struct NewIdentities {
+    pub edits: ContentEdits,
+    redirects: Redirects,
+}
+
+impl NewIdentities {
+    /// `notes` have the folder, the note, its text as the page showed it, and its new id.
+    fn write(
+        notes: Vec<(PathBuf, Entry, String, Uuid)>,
+        change: impl Fn(&Entry, &str, Uuid) -> Result<String, String>,
+    ) -> Result<Self, String> {
+        let redirects = Redirects::new(notes.iter().map(|(_, entry, _, id)| (entry, *id)));
+        let files = notes.into_iter().map(|(root, entry, seen, id)| {
+            let after = redirects.apply(&change(&entry, &seen, id)?)?;
+            Ok((root, entry.path.clone(), seen, after))
+        });
+        let edits = ContentEdits::write(files.collect::<Result<_, String>>()?)?;
+        Ok(Self { edits, redirects })
+    }
+
+    pub fn separate(copies: &[(DuplicateCopy, content::SharedText)]) -> Result<Self, String> {
+        let notes = copies.iter().map(|(copy, seen)| {
+            let (root, id) = (copy.key.root.clone(), crate::hermetic::new_uuid());
+            Ok((root, copy.entry(seen)?, seen.to_string(), id))
+        });
+        Self::write(notes.collect::<Result<_, String>>()?, |entry, seen, id| {
+            new_note_identity(seen, &entry.path, id)
+        })
+    }
+
+    /// Point the encounters and groups of the campaign at the new notes. The answer has their
+    /// names, and the files that cannot be read.
+    pub fn use_in_rosters(
+        &self,
+        campaign: &Campaign,
+    ) -> Result<(ContentEdits, Vec<String>, Vec<String>), String> {
+        let folder = content::read_folder(&campaign.path)?;
+        let (mut files, mut names) = (Vec::new(), Vec::new());
+        for entry in &folder.entries {
+            if ["encounter", "encounter_group"].contains(&&*entry.kind) {
+                let before = copy_source(&folder, entry)?;
+                let after = self.redirects.apply(&before)?;
+                if before != after {
+                    names.push(entry.name.clone());
+                    files.push((campaign.path.clone(), entry.path.clone(), before, after));
+                }
+            }
+        }
+        let unread = folder.errors.iter().map(|error| error.path.clone());
+        Ok((ContentEdits::write(files)?, names, unread.collect()))
+    }
+}
+
 /// A copied folder registered beside its original: every note has a new identity.
 pub struct PackageCopy {
     pub module: Module,
-    edits: ContentEdits,
+    pub notes: NewIdentities,
 }
 impl PackageCopy {
     pub fn register(campaigns: &mut Campaigns, root: &Path, name: &str) -> Result<Self, String> {
@@ -321,44 +371,41 @@ impl PackageCopy {
         }
         let id = ids[&manifest.id];
         let namespace = format!("package_{}", id.simple());
-        let redirects = Redirects::new(entries.iter().map(|entry| (entry, ids[&entry.id])));
-        let mut files = Vec::new();
-        for entry in entries {
-            let before = copy_source(folder, entry)?;
-            let new = ids[&entry.id];
+        let notes = entries.iter().map(|entry| {
+            let seen = copy_source(folder, entry)?;
+            Ok((root.clone(), entry.clone(), seen, ids[&entry.id]))
+        });
+        let notes = notes.collect::<Result<_, String>>()?;
+        let notes = NewIdentities::write(notes, |entry, seen, new| {
+            let key = format!("{namespace}:{}", new.simple());
             let mut fields = vec![
                 ("splat_id", Some(new.to_string().into())),
-                (
-                    "splat_key",
-                    Some(format!("{namespace}:{}", new.simple()).into()),
-                ),
+                ("splat_key", Some(key.into())),
             ];
-            if entry.kind == kind {
-                fields.push(("splat_name", Some(name.into())));
-                fields.push(("splat_namespace", Some(namespace.clone().into())));
-                if kind == "campaign" {
-                    fields.push(("splat_dndbeyond_campaign_id", Some(Value::Null)));
-                    fields.push(("splat_dndbeyond_campaign_name", Some(Value::Null)));
-                }
+            if entry.kind != kind {
+                return patch_fields(seen, &fields);
             }
-            let mut after = patch_fields(&redirects.apply(&before)?, &fields)?;
-            if entry.kind == kind {
-                after = rename_first_heading(after, &entry.name, name);
+            fields.push(("splat_name", Some(name.into())));
+            fields.push(("splat_namespace", Some(namespace.clone().into())));
+            if kind == "campaign" {
+                fields.push(("splat_dndbeyond_campaign_id", Some(Value::Null)));
+                fields.push(("splat_dndbeyond_campaign_name", Some(Value::Null)));
             }
-            files.push((root.clone(), entry.path.clone(), before, after));
-        }
+            let after = patch_fields(seen, &fields)?;
+            Ok(rename_first_heading(after, &entry.name, name))
+        })?;
         Ok(Self {
             module: Module {
                 id,
                 name: name.into(),
                 path: root,
             },
-            edits: ContentEdits::write(files)?,
+            notes,
         })
     }
 
     pub fn undo(&self) -> Result<(), String> {
-        self.edits.undo()
+        self.notes.edits.undo()
     }
 
     pub fn roll_back(&self, error: String) -> String {
@@ -369,16 +416,11 @@ impl PackageCopy {
     }
 
     pub fn on_disk(&self) -> bool {
-        self.edits.on_disk()
+        self.notes.edits.on_disk()
     }
 
     pub fn superseded(&self) -> bool {
-        self.edits.act().superseded()
-    }
-
-    pub fn undo_with(&self, mut extra: Vec<FileEdit>) -> Result<ContentEdits, String> {
-        extra.extend(self.edits.inverse_files()?);
-        ContentEdits::write(extra)
+        self.notes.edits.act().superseded()
     }
 }
 
@@ -418,17 +460,6 @@ impl ContentEdits {
         Ok(inverse.collect())
     }
 
-    /// Give a note a new identity, and point its own links at it. `seen` is the text the page
-    /// showed.
-    pub fn new_identity(copy: &DuplicateCopy, seen: &str) -> Result<Self, String> {
-        let entry = copy.entry(seen)?;
-        let id = crate::hermetic::new_uuid();
-        let after = new_note_identity(seen, &copy.path, id)?;
-        let after = Redirects::new([(&entry, id)]).apply(&after)?;
-        let (root, path) = (copy.key.root.clone(), copy.path.clone());
-        Self::write(vec![(root, path, seen.to_owned(), after)])
-    }
-
     pub fn write(files: Vec<FileEdit>) -> Result<Self, String> {
         let mut names = Vec::with_capacity(files.len());
         let mut changes = Vec::with_capacity(files.len());
@@ -456,6 +487,92 @@ impl ContentEdits {
             writable(Some(root), &file).map_err(|e| e.note_words(path))?;
         }
         self.act.undo()
+    }
+}
+
+/// The manifest of a package that cannot be read, and its words as the page shows them.
+#[derive(Clone)]
+pub struct ManifestRepair {
+    pub module: Module,
+    pub path: String,
+    /// `None` when the file is gone.
+    pub seen: Option<String>,
+    pub problem: String,
+}
+
+impl ManifestRepair {
+    /// A note's properties, and the words below them.
+    fn parts(text: &str) -> (String, String) {
+        let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
+        let rest = text.strip_prefix("---\n").unwrap_or_default();
+        let closed = rest.split_once("\n---\n");
+        match closed.or_else(|| Some((rest.strip_suffix("\n---")?, ""))) {
+            Some((front, body)) => (front.to_owned(), body.to_owned()),
+            None => (String::new(), text.into_owned()),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self.seen {
+            Some(_) => format!("Replace with a basic {}", self.path),
+            None => "Write the manifest again".to_owned(),
+        }
+    }
+
+    /// What the replacement does to the words that are there.
+    pub fn help(&self) -> Option<String> {
+        const WRITTEN: [&str; 5] = ["schema", "id", "kind", "name", "namespace"];
+        let (front, _) = Self::parts(self.seen.as_ref()?);
+        let own = |line: &&str| {
+            line.contains(char::is_alphanumeric) && !line.starts_with([' ', '\t', '-', ']', '}'])
+        };
+        let names = front.lines().filter(own);
+        let names = names.map(|line| line.split(':').next().unwrap_or(line).trim());
+        let lost = names.filter(|name| {
+            let field = name.strip_prefix("splat_");
+            field.is_none_or(|field| !WRITTEN.contains(&field))
+        });
+        let lost: Vec<_> = lost.map(|name| format!("“{name}”")).collect();
+        let lost = match lost.is_empty() {
+            true => String::new(),
+            false => format!(" It removes {}.", splat_campaign::and_list(&lost)),
+        };
+        Some(format!(
+            "This writes the package’s name and ID in the properties of {}.{lost} The text below the properties stays.",
+            self.path
+        ))
+    }
+
+    fn namespace(module: &Module, entries: &[Entry]) -> String {
+        let mut keys = entries.iter().filter_map(|entry| entry.key.as_deref());
+        let namespace = keys.find_map(|key| Some(key.split_once(':')?.0.to_owned()));
+        namespace.unwrap_or_else(|| format!("recovery_{}", module.id.simple()))
+    }
+
+    /// Write new properties over the words that the page showed.
+    pub fn write(&self) -> Result<ManifestWrite, String> {
+        let Self { module, path, .. } = self;
+        let folder = content::read_folder(&module.path)?;
+        if manifest_path_in(&folder, module) != *path {
+            return Err("The package files changed. Reload before writing the manifest.".into());
+        }
+        let seen = self.seen.as_deref();
+        let text = seen.unwrap_or_default();
+        if Entry::parse(path, text).is_ok_and(|entry| entry.kind != "package") {
+            return Err(format!(
+                "{path} holds another note. Move it before writing the manifest again."
+            ));
+        }
+        let namespace = Self::namespace(module, &folder.entries);
+        let mut after = patch_fields(
+            &note_text(&module.name, "package", Some(&namespace)),
+            &[("splat_id", Some(module.id.to_string().into()))],
+        )?;
+        let (_, body) = Self::parts(text);
+        if !body.trim().is_empty() {
+            after = format!("---\n{}\n---\n{body}", Self::parts(&after).0);
+        }
+        ManifestWrite::save(&module.path, path, seen, &after)
     }
 }
 
@@ -492,43 +609,6 @@ impl ManifestWrite {
         })
     }
 
-    pub fn write_as(module: &Module, expected_path: &str, replace: bool) -> Result<Self, String> {
-        const CHANGED: &str = "The package files changed. Reload before writing the manifest.";
-        let catalogue = Catalogue::load(std::slice::from_ref(module), None)?;
-        let manifest = &catalogue
-            .entries
-            .get(&module.id)
-            .ok_or("Package details are unavailable.")?
-            .entry;
-        let relative = manifest.path.as_str();
-        if !catalogue.manifest_problems.contains_key(&module.id) {
-            return Err(format!("{relative} is valid. No repair is needed."));
-        }
-        let path = module.path.join(relative);
-        let before = match fs::read_to_string(&path) {
-            Ok(text)
-                if !text.contains("splat_")
-                    || Entry::parse(relative, &text).is_ok_and(|entry| entry.kind != "package") =>
-            {
-                return Err(format!(
-                    "{relative} holds another note. Move it before writing the manifest again."
-                ));
-            }
-            Ok(text) => Some(text),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(splat_content::file_fault::on_read(&path)(error)),
-        };
-        if relative != expected_path || before.is_some() != replace {
-            return Err(CHANGED.into());
-        }
-        let namespace = manifest.fields["splat_namespace"].as_str();
-        let after = patch_fields(
-            &note_text(&module.name, "package", namespace),
-            &[("splat_id", Some(module.id.to_string().into()))],
-        )?;
-        Self::save(&module.path, relative, before.as_deref(), &after)
-    }
-
     pub fn message(&self) -> String {
         format!(
             "{} was written again. It now has the package’s name and ID in the current format.{}",
@@ -555,7 +635,7 @@ pub fn use_in_campaign(
     entry: Option<Uuid>,
 ) -> Result<(), String> {
     let mut document = CampaignDocument::load(campaign)?;
-    add_choice(&mut document, package, package_name, entry).map(|_| ())
+    add_choice(&mut document, package, package_name, entry)
 }
 
 impl Campaigns {
@@ -590,10 +670,14 @@ impl Campaigns {
             .registered_module(package)
             .ok_or("Package is no longer registered.")?;
         let mut document = CampaignDocument::load(&campaign)?;
-        let write = add_choice(&mut document, module.id, &module.name, entry)?;
+        let chosen = document.chosen(module.id);
+        let before = document.text.clone();
+        add_choice(&mut document, module.id, &module.name, entry)?;
         Ok(ChoiceWrite {
-            campaign: (document.campaign.id, document.campaign.path),
-            write,
+            campaign,
+            module: module.clone(),
+            chosen: [chosen, document.chosen(module.id)],
+            text: [before, document.text],
         })
     }
 }
@@ -603,7 +687,7 @@ fn add_choice(
     package: Uuid,
     package_name: &str,
     entry: Option<Uuid>,
-) -> Result<Wrote, String> {
+) -> Result<(), String> {
     if let Some(selection) = document
         .selections
         .iter_mut()
@@ -628,7 +712,7 @@ fn add_choice(
             }),
         });
     }
-    document.save_wrote()
+    document.save()
 }
 
 pub fn builtin_manifest() -> Entry {
@@ -925,7 +1009,7 @@ pub struct Catalogue {
     keys: BTreeMap<String, Uuid>,
     duplicate_keys: BTreeSet<String>,
     pub errors: Vec<String>,
-    pub manifest_problems: BTreeMap<Uuid, String>,
+    pub manifest_problems: BTreeMap<Uuid, ManifestRepair>,
     pub unreadable: BTreeMap<Uuid, UnreadableNote>,
     claimed: Vec<IndexedEntry>,
     duplicate_ids: BTreeSet<Uuid>,
@@ -1404,25 +1488,32 @@ impl Catalogue {
         if !entries.iter().any(own) && module.path.is_dir() {
             let text = folder.text(&path).map(str::to_owned);
             let text = text.or_else(|| fs::read_to_string(module.path.join(&path)).ok());
+            let exists = module.path.join(&path).exists();
             let problem = match &text {
-                _ if !manifest_file_exists(module, &path) => DELETED_MANIFEST.to_owned(),
+                _ if !exists => DELETED_MANIFEST.to_owned(),
                 Some(text) if Entry::parse(&path, text).is_ok() => {
                     format!("{path} has another identity")
                 }
                 _ => {
-                    let line = text.and_then(|text| repair_problem(&path, &text).1);
+                    let line = text.as_ref().and_then(|text| repair_problem(&path, text).1);
                     format!("{path} cannot be read{}", in_line(line))
                 }
             };
-            let (name, rest) = match problem == DELETED_MANIFEST {
-                true => (&module.name, ""),
-                false => (&module.name, ". Entries are still available."),
+            let rest = if exists {
+                ". Entries are still available."
+            } else {
+                ""
             };
-            self.errors.push(format!("{name}: {problem}{rest}"));
-            self.manifest_problems.insert(module.id, problem);
-            let mut keys = entries.iter().filter_map(|entry| entry.key.as_deref());
-            let namespace = keys.find_map(|key| Some(key.split_once(':')?.0.to_owned()));
-            let namespace = namespace.unwrap_or_else(|| format!("recovery_{}", module.id.simple()));
+            self.errors
+                .push(format!("{}: {problem}{rest}", module.name));
+            let repair = ManifestRepair {
+                module: module.clone(),
+                path: path.clone(),
+                seen: exists.then(|| text.unwrap_or_default()),
+                problem,
+            };
+            self.manifest_problems.insert(module.id, repair);
+            let namespace = ManifestRepair::namespace(module, &entries);
             let mut manifest = builtin_manifest();
             manifest.path = path;
             manifest.id = module.id;
@@ -2193,11 +2284,14 @@ impl CampaignDocument {
         Ok((text, order))
     }
 
-    pub fn save(&mut self) -> Result<(), String> {
-        self.save_wrote().map(|_| ())
+    /// What the campaign uses of this package.
+    fn chosen(&self, package: Uuid) -> Option<Selection> {
+        let mut choices = self.selections.iter();
+        let choice = choices.find(|choice| choice.package.id == Some(package));
+        choice.map(|choice| choice.selection.clone())
     }
 
-    fn save_wrote(&mut self) -> Result<Wrote, String> {
+    pub fn save(&mut self) -> Result<(), String> {
         let narrows = selections_in(&self.path, &self.text).map_or(true, |mut old| {
             old.retain(|s| !self.unresolved.iter().any(|(_, named)| named == s));
             narrows(&old, &self.selections)
@@ -2212,7 +2306,7 @@ impl CampaignDocument {
             clippy::disallowed_methods,
             reason = "write the campaign manifest after checking package choices"
         )]
-        let (_, wrote) = save_entry(
+        save_entry(
             &self.campaign.path,
             &self.path,
             self.baseline.as_deref(),
@@ -2228,7 +2322,7 @@ impl CampaignDocument {
             .into_iter()
             .map(|i| self.selections[i].clone())
             .collect();
-        Ok(wrote)
+        Ok(())
     }
 }
 
@@ -2794,7 +2888,7 @@ impl CopyPlan {
             act,
             root: self.root.clone(),
             campaign: None,
-            chosen: false,
+            choice: None,
         })
     }
 
@@ -2825,21 +2919,12 @@ impl CopyPlan {
     }
 }
 
-/// Notes that an act created in one campaign, or without one. The last file can be the
-/// campaign's choice of them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Notes that an act created in one campaign, or without one, and the campaign's choice of them.
 pub struct Made {
     act: FileAct<Option<String>, String>,
     root: PathBuf,
     campaign: Option<(Uuid, PathBuf)>,
-    chosen: bool,
-}
-
-/// Why the notes are still there: a file changed since, or the Undo can work later.
-#[derive(Debug)]
-pub enum MadeRefusal {
-    Changed(String),
-    Retry(String),
+    choice: Option<ChoiceWrite>,
 }
 
 impl Made {
@@ -2852,7 +2937,7 @@ impl Made {
             act,
             root: root.to_owned(),
             campaign: campaigns.active_campaign().map(|c| (c.id, c.path)),
-            chosen: false,
+            choice: None,
         }
     }
 
@@ -2865,20 +2950,8 @@ impl Made {
         }
     }
 
-    pub fn choice(choice: ChoiceWrite) -> Self {
-        Self {
-            act: choice.write.into_act(),
-            root: choice.campaign.1.clone(),
-            campaign: Some(choice.campaign),
-            chosen: true,
-        }
-    }
-
     pub fn with_choice(mut self, choice: ChoiceWrite) -> Self {
-        let choice = Self::choice(choice);
-        self.campaign = choice.campaign;
-        self.chosen = true;
-        self.act.join(choice.act);
+        self.choice = Some(choice);
         self
     }
 
@@ -2886,8 +2959,10 @@ impl Made {
         self.act.files().first().map(|file| file.path.as_path())
     }
 
-    pub fn folder(&self) -> Option<PathBuf> {
-        Some(self.act.files().last()?.path.parent()?.to_path_buf())
+    /// The folders that an Undo changes.
+    pub fn folders(&self) -> impl Iterator<Item = PathBuf> {
+        let campaign = self.choice.as_ref().map(|choice| &choice.campaign.path);
+        [Some(&self.root), campaign].into_iter().flatten().cloned()
     }
 
     pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
@@ -2897,35 +2972,66 @@ impl Made {
         }
     }
 
-    pub fn undo(&self, campaigns: &Campaigns) -> Result<(), MadeRefusal> {
-        use MadeRefusal::{Changed, Retry};
+    pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
         if !self.belongs_to(campaigns) {
-            return Err(Retry("The campaign changed. Nothing was undone.".into()));
+            return Err("The campaign changed. Nothing was undone.".into());
         }
-        let files = self.act.files();
-        for (at, file) in files.iter().enumerate() {
-            let root = match &self.campaign {
-                Some((_, campaign)) if self.chosen && at + 1 == files.len() => campaign,
-                _ => &self.root,
-            };
-            let relative = file.path.strip_prefix(root).ok().and_then(Path::to_str);
-            note_path(root, relative.unwrap_or_default()).map_err(Retry)?;
+        for file in self.act.files() {
+            let relative = file.path.strip_prefix(&self.root).ok();
+            let relative = relative.and_then(Path::to_str);
+            note_path(&self.root, relative.unwrap_or_default())?;
         }
-        if self.chosen {
-            campaigns.check_choice().map_err(Retry)?;
-        }
-        let refusal = match self.act.changed_file() {
-            Some(_) => Changed,
-            None => Retry,
+        let Some(choice) = &self.choice else {
+            return self.act.undo();
         };
-        self.act.undo().map_err(refusal)
+        campaigns.check_choice()?;
+        self.act.verify()?;
+        let choice = choice.undo()?;
+        self.act.undo().map_err(|why| match choice.undo() {
+            Ok(()) => why,
+            Err(left) => format!("{why} {left}"),
+        })
     }
 }
 
+/// What a campaign used of one package before and after an act, and its file then.
 #[derive(Clone, Debug)]
 pub struct ChoiceWrite {
-    campaign: (Uuid, PathBuf),
-    write: Wrote,
+    campaign: Campaign,
+    module: Module,
+    chosen: [Option<Selection>; 2],
+    text: [String; 2],
+}
+
+impl ChoiceWrite {
+    /// Put this one choice back. Everything else in the campaign file stays as it is now.
+    pub fn undone(&self) -> Result<FileEdit, String> {
+        let modules = std::slice::from_ref(&self.module);
+        let mut now = CampaignDocument::load_with_modules(&self.campaign, modules)?;
+        let ([chosen, act], [before, after]) = (&self.chosen, &self.text);
+        let text = if now.text == *after {
+            before.clone()
+        } else if now.chosen(self.module.id) == *act {
+            let own = |choice: &&mut PackageSelection| choice.package.id == Some(self.module.id);
+            match (now.selections.iter_mut().find(own), chosen) {
+                (Some(choice), Some(chosen)) => choice.selection = chosen.clone(),
+                _ => now
+                    .selections
+                    .retain(|choice| choice.package.id != Some(self.module.id)),
+            }
+            now.package_edit(&now.selections)?.0
+        } else {
+            let name = &self.module.name;
+            return Err(format!(
+                "The campaign's choice of {name} changed. Change it in Campaign → Packages."
+            ));
+        };
+        Ok((self.campaign.path.clone(), now.path, now.text, text))
+    }
+
+    pub fn undo(&self) -> Result<ContentEdits, String> {
+        ContentEdits::write(vec![self.undone()?])
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -3049,11 +3155,9 @@ mod tests {
             let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
             assert_eq!(catalogue.entries[&id].owner, module.id);
             assert!(
-                catalogue.manifest_problems[&module.id].contains(if deleted {
-                    "deleted"
-                } else {
-                    "cannot be read"
-                })
+                catalogue.manifest_problems[&module.id]
+                    .problem
+                    .contains(if deleted { "deleted" } else { "cannot be read" })
             );
             assert!(
                 catalogue
@@ -3065,7 +3169,11 @@ mod tests {
         let other = before.replace(&module.id.to_string(), &Uuid::new_v4().to_string());
         fs::write(&manifest, other).unwrap();
         let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-        assert!(catalogue.manifest_problems[&module.id].contains("another identity"));
+        assert!(
+            catalogue.manifest_problems[&module.id]
+                .problem
+                .contains("another identity")
+        );
         fs::write(&manifest, before).unwrap();
         assert!(
             Catalogue::load(&[module], None)
