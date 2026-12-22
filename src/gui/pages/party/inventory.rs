@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px,
 };
-use kit::{RowCommand, RowIds, WithTooltip as _};
+use kit::{RowAction, RowCommand, RowIds, WithTooltip as _};
 use splat_party::inventory::{Bag, Change, Definition, Inventory, Item, MOST, Review};
 use splat_party::party_sync::Reader;
 
@@ -342,14 +342,13 @@ impl StockAct {
         match self {
             Self::Fold { .. } => inv.toggle(item.id),
             Self::Add => add_item(root, item.bag()),
-            Self::Details => inv.confirm(Change::facts(item)),
+            Self::Details => inv.confirm(Change::Leave(item.clone(), item.quantity)),
             Self::Remove => inv.confirm(Change::Leave(item.clone(), 0)),
         }
     }
 }
 
-/// What the DM can do with a stack: its words, and why not. The controls of the row, the keys and
-/// the menu all read this list.
+/// What the DM can do with a stack, and why not, for the row's controls, its keys and its menu.
 fn stock_acts(item: &Item, reader: &Reader) -> Vec<(StockAct, String, Option<String>)> {
     let (name, waits) = (&item.name, reader.inventory_blocked().map(str::to_owned));
     let fold = container_open(item, &reader.inventory).map(|open| {
@@ -378,7 +377,7 @@ fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
         let command = match act {
             StockAct::Fold { .. } => RowCommand::menu(label, run),
             StockAct::Remove => {
-                RowCommand::keyed(kit::RowAction::Delete, label + "…", run).destructive()
+                RowCommand::keyed(RowAction::Delete, label + "…", run).destructive()
             }
             _ => RowCommand::menu(label + "…", run),
         };
@@ -392,11 +391,9 @@ fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context
     let reader = &mut root.app.party.reader;
     let free = reader.inventory_blocked().is_none();
     let inv = &mut reader.inventory;
-    if inv.adding() {
-        if let Some(definition) = inv.definition(at).filter(|_| free) {
-            let bag = inv.catalog_bag().filter(|_| !definition.loose_only());
-            inv.confirm(Change::Add(definition.clone(), 1, bag.cloned()));
-        }
+    if let Some(definition) = inv.definition(at).filter(|_| free) {
+        let bag = inv.catalog_bag().filter(|_| !definition.loose_only());
+        inv.confirm(Change::Add(definition.clone(), 1, bag.cloned()));
     } else if let Some(item) = inv.stack(at).cloned()
         && (window.last_input_was_keyboard() || !(item.can_store || item.can_adjust()))
     {

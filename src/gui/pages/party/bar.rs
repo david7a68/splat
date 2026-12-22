@@ -8,6 +8,7 @@ use gpui::{
 };
 use splat_party::combat_sync::fraction;
 use splat_party::party_bar::{self, Glance, Measured, Names, Step, known};
+use std::sync::Arc;
 
 const PORTRAIT: Pixels = px(24.0);
 
@@ -31,6 +32,7 @@ fn stat_words(label: &str, value: Option<i64>) -> String {
 }
 
 pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
+    kit::key_list::visit(1);
     let small = |words: &str| f32::from(small(window, words));
     let icon = |glyph: &str| f32::from(kit::measure::icon_width(window, Type::Small, glyph));
     let beside = f32::from(XS);
@@ -48,6 +50,8 @@ pub(crate) fn measure(window: &Window, glance: &Glance) -> Measured {
         stats: stats
             .map(|(label, value)| small(&stat_words(label, value)))
             .collect(),
+        conditions: small(&glance.condition_words()),
+        words: format!("{} · {}", glance.name, glance.facts().swap_remove(0)),
     }
 }
 
@@ -57,14 +61,12 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    root.pages.party.fight.set(super::open_fight(&root.app));
-    let glances = super::glances(root);
+    let (glances, measured) = super::measured(root, window);
     let source = root.app.party.glance_source(&glances);
     let bar_width = window.viewport_size().width - root.rail_width(window, cx) - M * 2.0;
     let label = kit::measure::width(window, Type::Label, "PARTY");
     let room = bar_width - label - L - Density::Read.control() - S;
     let more_width = |hidden: usize| small(window, &format!("{hidden} more"));
-    let measured: Vec<Measured> = glances.iter().map(|g| measure(window, g)).collect();
     let more = |hidden| f32::from(more_width(hidden));
     let (step, kept) = party_bar::fit(&measured, f32::from(room), f32::from(M), more);
     let widths: Vec<_> = measured[..kept]
@@ -73,7 +75,7 @@ pub(super) fn render(
         .collect();
     let mut used = M * kept.saturating_sub(1) as f32;
     used = widths.iter().fold(used, |sum, width| sum + *width);
-    let hidden = &glances[kept..];
+    let hidden = &measured[kept..];
     if !hidden.is_empty() {
         used += M + more_width(hidden.len());
     }
@@ -94,7 +96,7 @@ pub(super) fn render(
         .w(room - beside)
         .overflow_hidden()
         .children(shown)
-        .children((!hidden.is_empty()).then(|| more_members(hidden, cx)));
+        .children((!hidden.is_empty()).then(|| more_members(hidden, glances, cx)));
     let source = words.map(|words| {
         let color = theme::color(source.color);
         let status = kit::status(&kit::Status::new(source.icon, words.to_owned(), color));
@@ -121,21 +123,27 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn more_members(hidden: &[Glance], cx: &Context<SplatRoot>) -> kit::MenuButton {
-    let hp = |glance: &Glance| glance.facts().swap_remove(0);
-    let names = hidden
-        .iter()
-        .map(|glance| format!("{} · {}", glance.name, hp(glance)));
-    let link = Link::new("party-bar-more", format!("{} more", hidden.len())).small();
-    let link = link.hint(names.collect::<Vec<_>>().join("\n"));
-    let menu = kit::MenuButton::link("party-bar-members", link);
-    hidden.iter().fold(menu, |menu, member| {
-        let id = member.id.clone();
-        let item = kit::MenuItem::keyed(id.clone(), member.name.clone()).detail(hp(member));
-        let open = move |root: &mut SplatRoot, _: &_, _: &mut _, cx: &mut Context<SplatRoot>| {
-            super::open_member(root, id.clone(), cx);
-        };
-        menu.item(item.on_click(cx.listener(open)))
+fn more_members(
+    hidden: &[Measured],
+    glances: Arc<Vec<Glance>>,
+    cx: &Context<SplatRoot>,
+) -> kit::MenuButton {
+    let count = hidden.len();
+    let names = Vec::from_iter(hidden.iter().map(|member| member.words.as_str()));
+    let link = Link::new("party-bar-more", format!("{count} more")).small();
+    let link = link.hint(names.join("\n"));
+    let view = cx.weak_entity();
+    kit::MenuButton::link("party-bar-members", link).items_when_open(move || {
+        let hidden = glances[glances.len() - count..].iter();
+        let items = hidden.map(|member| {
+            let (id, view) = (member.id.clone(), view.clone());
+            let item = kit::MenuItem::keyed(id.clone(), member.name.clone());
+            let item = item.detail(member.facts().swap_remove(0));
+            item.on_click(move |_, _, cx| {
+                let _ = view.update(cx, |root, cx| super::open_member(root, id.clone(), cx));
+            })
+        });
+        items.collect()
     })
 }
 

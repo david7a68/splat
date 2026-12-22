@@ -7,7 +7,6 @@ use crate::rests::{AskedIn, Rest, Who};
 use crate::screen::{Kind, TabKey};
 use gpui::{AnyElement, Context, ElementId, ParentElement, Pixels, Window, div, prelude::*, px};
 use kit::WithTooltip as _;
-use splat_campaign::encounter_run::effect::Condition;
 use splat_party::party_bar::{Glance, Measured, Names, Source, Step, steps};
 use std::rc::Rc;
 
@@ -62,18 +61,19 @@ struct Layout {
     table: Option<Columns>,
     lines: f32,
     names_fit: bool,
+    /// The players whose first name is too wide.
+    short: Vec<bool>,
     rests: Option<Pixels>,
 }
 
 impl Layout {
     fn new(
-        glances: &mut [Glance],
+        glances: &[Glance],
+        rows: &[Measured],
         (width, height): (Pixels, Pixels),
         rests: Option<f32>,
         window: &Window,
     ) -> Self {
-        let rows = glances.iter().map(|glance| bar::measure(window, glance));
-        let mut rows: Vec<_> = rows.collect();
         let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
         let most = rows.iter().map(|row| row.stats.len()).max().unwrap_or(0);
         let conditions = glances.iter().map(|glance| glance.conditions.len());
@@ -99,23 +99,21 @@ impl Layout {
         } else {
             0.0
         };
-        let full = Columns::of(&rows, steps[0]).width(steps[0]) + least;
+        let full = Columns::of(rows, steps[0]).width(steps[0]) + least;
         let rests = rests.filter(|rests| full <= whole - rests);
         let room = whole - rests.unwrap_or_default();
         let count = rows.len() as f32;
         let lines = |lines: f32| Density::Scan.row() * lines * count <= height;
         let mut fitting = steps.into_iter().filter_map(|step| {
-            let columns = Columns::of(&rows, step);
+            let columns = Columns::of(rows, step);
             (columns.width(step) + reserve <= room).then_some((step, columns))
         });
         let table = fitting
             .next()
             .filter(|(step, _)| step.names == Names::First || !lines(2.0));
         if let Some((step, columns)) = table {
-            let words = glances
-                .iter()
-                .filter(|glance| !glance.conditions.is_empty());
-            let words = words.map(|glance| S_F + small(&condition_words(glance)));
+            let words = rows.iter().filter(|row| row.conditions > 0.0);
+            let words = words.map(|row| S_F + row.conditions);
             let used = columns.width(step);
             let rests = rests.map(|rests| px(used + rests + S_F * 2.0 + words.fold(0.0, f32::max)));
             let names_fit = room - used - S_F >= CONDITIONS_LEAST;
@@ -124,19 +122,15 @@ impl Layout {
                 table: Some(columns),
                 lines: 1.0,
                 names_fit,
+                short: Vec::new(),
                 rests,
             };
         }
         let line = room - XS_F * 2.0;
-        for (row, glance) in rows.iter_mut().zip(glances) {
-            if row.first.unwrap_or_default() > line {
-                glance.first_name.clone_from(&glance.short_name);
-                row.first = row.initial;
-            }
-        }
         let detail = most > 0 && lines(3.0);
         let used = |row: &Measured, shown: usize| {
-            let name = row.first.filter(|_| !detail).unwrap_or_default();
+            let name = row.first.filter(|first| *first <= line).or(row.initial);
+            let name = name.filter(|_| !detail).unwrap_or_default();
             let stats = row.stats.iter().take(shown).map(|width| width + S_F);
             name + stats.sum::<f32>() + reserve
         };
@@ -156,16 +150,15 @@ impl Layout {
             table: None,
             lines: if detail { 3.0 } else { 2.0 },
             names_fit: detail && line - stats + reserve >= CONDITIONS_LEAST,
+            short: rows.iter().map(|row| row.first > Some(line)).collect(),
             rests: None,
         }
     }
 }
 
 pub(super) fn view(room: &mut Room) -> View {
-    let run = party::open_fight(&room.root.app);
-    let app = &mut room.root.app;
-    let mut glances = app.party.glances(&run);
-    let source = app.party.glance_source(&glances);
+    let (glances, measured) = party::measured(room.root, room.window);
+    let source = room.root.app.party.glance_source(&glances);
     let window = &*room.window;
     let actions = Vec::from_iter(source_status(&source, room.actions - S, window));
     if glances.is_empty() {
@@ -193,7 +186,7 @@ pub(super) fn view(room: &mut Room) -> View {
     let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
     let size = (room.content_width(), room.body_height - foot_height);
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
-    let layout = Layout::new(&mut glances, size, rests.then_some(buttons), window);
+    let layout = Layout::new(&glances, &measured, size, rests.then_some(buttons), window);
     let height = Density::Scan.row() * layout.lines;
     let all = height * glances.len() as f32;
     // Without the foot, every player can show.
@@ -297,10 +290,14 @@ pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
 
 fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool) -> RowContent {
     let (root, key) = (&mut *room.root, &room.key);
-    let parts = bar::parts(glance, layout.step, &root.app.party, room.window);
+    let mut step = layout.step;
+    if layout.short.get(at) == Some(&true) {
+        step.names = Names::Initial;
+    }
+    let parts = bar::parts(glance, step, &root.app.party, room.window);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let conditions = (!glance.conditions.is_empty()).then(|| {
-        let words = condition_words(glance);
+        let words = glance.condition_words();
         let color = theme::colors().participant.condition;
         let drawn = match layout.names_fit {
             true => kit::text::one_line(Type::Small, color, words.clone()),
@@ -432,11 +429,6 @@ fn wrapped(
 
 fn count_words(count: usize) -> String {
     format!("{count} cond.")
-}
-
-fn condition_words(glance: &Glance) -> String {
-    let words: Vec<_> = glance.conditions.iter().map(Condition::words).collect();
-    words.join(" · ")
 }
 
 fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyElement> {

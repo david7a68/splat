@@ -955,7 +955,12 @@ fn a_linked_player_plays_from_the_sheet() {
         crate::gui::pages::party::tests::add_cantrip(std::sync::Arc::make_mut(sheet));
     });
     shell.click("id:run-sheet-pages-Spells");
+    shell.expect_words("Spell text leaves out higher levels and this character’s own bonuses.");
     crate::gui::pages::party::tests::read_cantrip(&mut shell);
+    shell.click("Fire Bolt");
+    shell.expect_words("Hurl a mote of fire at a creature or object.");
+    shell.expect_words("A cloud of ash rises.");
+    shell.capture("run-sync-states__06-two-spells__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
     crate::gui::pages::party::tests::tab_to_entry(&mut shell, &attack.label);

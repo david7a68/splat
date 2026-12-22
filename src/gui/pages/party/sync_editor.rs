@@ -159,7 +159,7 @@ pub(crate) fn panel(
         return column.child(kit::help(help)).into_any_element();
     };
     let read_only = kit::Status::new(icons::READ_ONLY, READ_ONLY, c.sync.read_only);
-    let read_only = (!editor.writable).then(|| kit::status(&read_only));
+    let read_only = (sync.read_only()).then(|| kit::status(&read_only));
     column = column.children(read_only).children(
         editor
             .unread

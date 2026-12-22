@@ -7,6 +7,8 @@ use crate::gui::theme::FOCUS_WIDTH;
 use crate::rolls::{Chip, plain};
 use std::collections::{BTreeMap, HashSet};
 
+const SPELL: &str = "spell";
+
 pub(super) fn is_slot(pool: &Pool) -> bool {
     pool.kind.as_deref() == Some("spell_slot")
 }
@@ -55,8 +57,9 @@ struct Sheet<'a> {
 
 impl<'a> Sheet<'a> {
     fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &str, run: bool) -> Self {
-        let (words, filter) = query(searched(root, place).unwrap_or_default());
+        let (words, filter) = query(searched(root, place));
         let search = words.to_lowercase();
+        let search = search.replace("unprepared", "not prepared");
         Self {
             root,
             record,
@@ -94,6 +97,7 @@ impl<'a> Sheet<'a> {
         let mut attacks: Vec<_> = attacks
             .map(|(place, ((_, chip), view))| Some(Attack { place, chip, view }))
             .collect();
+        let kind = if self.run { "run-spell" } else { SPELL };
         let mut levels = Levels::new();
         for (at, entry) in spells.iter().enumerate() {
             let SheetBody::Spell(display) = &entry.body else {
@@ -107,7 +111,7 @@ impl<'a> Sheet<'a> {
                 || attack.as_ref().is_some_and(|a| self.matches(&a.view.label));
             if found && self.filter.is_none_or(|filter| filter.matches(entry)) {
                 levels.entry(entry.level).or_default().spells.push(Spell {
-                    key: self.key(&format!("spell-{at}-{:?}-{:?}", entry.name, entry.level)),
+                    key: self.key(&format!("{kind}-{at}-{:?}-{:?}", entry.name, entry.level)),
                     facts: compact_facts(entry, display, matched),
                     entry,
                     display: display.clone(),
@@ -256,12 +260,6 @@ impl<'a> Sheet<'a> {
         let header = title("Spellcasting").children(numbers);
         let mut list = kit::v_flex().gap(L);
         let mut reader = None;
-        let selected = self
-            .root
-            .pages
-            .party
-            .spell
-            .get(&self.record.definition.splat_id);
         let other = levels.remove(&None);
         for (level, group) in levels.into_iter().chain(other.map(|other| (None, other))) {
             let label = level_name(level);
@@ -274,7 +272,7 @@ impl<'a> Sheet<'a> {
             let none = group.spells.is_empty();
             let mut tiles = kit::flex_row().flex_wrap().gap(XS);
             for spell in group.spells {
-                let open = selected == Some(&spell.key);
+                let open = self.open(&spell.key);
                 let text = open.then(|| self.spell_text(&spell, cx));
                 tiles = tiles.child(self.spell_tile(spell, open, cx));
                 if self.run {
@@ -293,7 +291,6 @@ impl<'a> Sheet<'a> {
     }
 
     fn spell_tile(&self, spell: Spell, open: bool, cx: &Context<SplatRoot>) -> gpui::Div {
-        let owner = self.record.definition.splat_id;
         let Spell { key, facts, .. } = spell;
         let name = &spell.entry.name;
         let mut view = plain::spell_tile(name, &facts, spell.display);
@@ -321,14 +318,19 @@ impl<'a> Sheet<'a> {
             None
         });
         let reveal = open && !self.run && self.root.pages.party.reveals(&key);
+        // Run compares spells. Party has one reader, below the page.
+        let others = (!self.run).then(|| self.key(SPELL));
         let show = {
             let key = key.clone();
             move |root: &mut SplatRoot| {
                 let state = &mut root.pages.party;
+                if let Some(spells) = &others {
+                    state.open.retain(|at| !at.starts_with(spells));
+                }
                 if open {
-                    state.spell.remove(&owner);
+                    state.open.remove(&key);
                 } else {
-                    state.spell.insert(owner, key.clone());
+                    state.open.insert(key.clone());
                     state.reveal.set(Some(key.clone()));
                 }
             }
@@ -340,7 +342,7 @@ impl<'a> Sheet<'a> {
 
     fn spell_text(&self, spell: &Spell, cx: &Context<SplatRoot>) -> AnyElement {
         let name = &spell.entry.name;
-        let owner = self.record.definition.splat_id;
+        let key = spell.key.clone();
         let part = |part: &str| id(format!("{}-{part}", spell.key));
         let lookup = self.root.app.lookup.index().and_then(|index| {
             let to = index.bold_name(name);
@@ -356,10 +358,10 @@ impl<'a> Sheet<'a> {
                 }))
         });
         let close = Link::new(part("close"), "Close")
-            .name("Close spell")
+            .name(format!("Close {name}"))
             .small()
             .on_click(kit::clicked(cx, move |root| {
-                root.pages.party.spell.remove(&owner);
+                root.pages.party.open.remove(&key);
             }));
         let text = kit::spell::compact(part("description"), &spell.display, None, false);
         let words = kit::v_flex()

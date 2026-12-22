@@ -93,12 +93,11 @@ pub(super) fn list(
     if changed && let Some(at) = selected_row {
         keys.set_active(root, at);
     }
-    let mut cards = Vec::new();
-    for (at, glance) in glances.iter().enumerate() {
-        cards.push(Member::of(root, glance).card((step, height), (&keys, at), cx));
-    }
+    let card = |root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>| {
+        Member::of(root, &glances[at]).card((step, height), (&keys, at), cx)
+    };
     let name = ("party_members_list", "Party members");
-    let (line, _) = keys.strip(name, root, (room, step), cards, window, cx);
+    let line = keys.strip(name, root, (room, step), card, window, cx);
     let inventory = shared.then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()
         .w_full()

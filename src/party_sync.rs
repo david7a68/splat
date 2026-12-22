@@ -805,8 +805,7 @@ impl Reader {
         });
     }
 
-    /// The one way in for a sheet that was read: by the read of the party with its `read`, by
-    /// combat sync or a rest with none. A reply that is older than the sheet here changes nothing.
+    /// The one way in for a sheet (`None`: combat sync or a rest). An older one changes nothing.
     fn accept(&mut self, record: Arc<EntitySnapshot>, read: Option<SheetRead>) {
         let id = record.source.character_id.clone();
         let now = self.sheets.get(&id);

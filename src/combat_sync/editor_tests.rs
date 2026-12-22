@@ -40,7 +40,7 @@ fn section<'a>(editor: &'a Editor, id: &str) -> &'a [(String, Vec<Step>)] {
 fn the_editor_lists_every_value_the_panel_steps() {
     let sync = read(true);
     let editor = sync.editor().expect("a read");
-    assert!(editor.writable);
+    assert_eq!(sync.edit_blocker("hp"), None);
     let current = life_step(&editor, "Current HP");
     assert_eq!(
         (current.value, current.note.as_deref()),
@@ -139,7 +139,7 @@ fn a_step_changes_one_value_and_keeps_to_its_range() {
 fn a_read_only_sheet_changes_nothing() {
     let mut sync = read(false);
     let editor = sync.editor().unwrap();
-    assert!(!editor.writable);
+    assert_eq!(sync.edit_blocker("hp"), Some(READ_ONLY));
     sync.step(&life_step(&editor, "Current HP"), 10);
     sync.set_inspiration(false);
     sync.set_condition(1, true);

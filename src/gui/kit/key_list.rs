@@ -35,7 +35,8 @@ pub struct KeyList {
     copied: Option<super::Copied<SharedString>>,
     measured: Option<gpui::ListState>,
     columns: Option<(Rc<RowIndex>, Rc<[Line]>)>,
-    strip: Option<gpui::ScrollHandle>,
+    /// The place of a strip, and the card that it shows next.
+    strip: Option<(gpui::ScrollHandle, Option<usize>)>,
     /// The columns changed: keep the active row in view.
     reflow: bool,
 }
@@ -209,8 +210,8 @@ impl KeyList {
     }
 
     fn reveal(&mut self, row: usize) {
-        if let Some(strip) = &self.strip {
-            return strip.scroll_to_item(row);
+        if let Some(strip) = &mut self.strip {
+            return strip.1 = Some(row);
         }
         let row = self.line_for(row);
         match &self.measured {
@@ -434,7 +435,7 @@ impl<V: 'static> RowCommand<V> {
     }
 }
 
-// Tests: a key costs the rows on screen, whatever the count of rows.
+// Tests: a frame and a key cost the rows on screen, whatever the count of rows.
 #[cfg(test)]
 thread_local! { static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) } }
 
@@ -443,7 +444,7 @@ pub fn take_visits() -> usize {
     VISITS.replace(0)
 }
 
-fn visit(_rows: usize) {
+pub fn visit(_rows: usize) {
     #[cfg(test)]
     VISITS.set(VISITS.get() + _rows);
 }
@@ -1081,7 +1082,7 @@ impl<V: 'static> Keys<V> {
         cx: &mut Context<V>,
     ) -> AnyElement {
         let id = id.into();
-        let rows = self.decorated(&id, view, rows, window, cx);
+        let rows = self.decorated(&id, view, (0..self.count, rows), window, cx);
         let column = |frame: gpui::Stateful<Div>| frame.h_auto().flex().flex_col().children(rows);
         self.named(&id, name, column, cx)
     }
@@ -1090,42 +1091,58 @@ impl<V: 'static> Keys<V> {
         &self,
         id: &ElementId,
         view: &mut V,
-        rows: Vec<AnyElement>,
+        (range, rows): (Range<usize>, Vec<AnyElement>),
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Vec<AnyElement> {
         self.follow(view);
         let decorate = self.decorate(id, view, cx);
         let active = self.active(view);
-        let stop = self.tab_row(view, active)(0..self.count);
-        let rows = (0..).zip(rows);
+        let stop = self.tab_row(view, active)(range.clone());
+        let rows = range.zip(rows);
         rows.map(|(at, row)| decorate(at, row, stop, window, cx))
             .collect()
     }
 
-    /// One line of cards that scrolls sideways, with its place.
+    /// One line of cards that scrolls sideways. It makes only the cards in view.
     pub fn strip(
         &self,
         (id, name): (&'static str, &'static str),
         view: &mut V,
         (room, width): (Pixels, Pixels),
-        cards: Vec<AnyElement>,
+        card: impl Fn(&mut V, usize, &mut Context<V>) -> AnyElement,
         window: &mut Window,
         cx: &mut Context<V>,
-    ) -> (AnyElement, gpui::ScrollHandle) {
+    ) -> AnyElement {
         use gpui_component::scroll::ScrollableElement as _;
         let id = ElementId::from(id);
-        let cards = self.decorated(&id, view, cards, window, cx);
-        let list = (self.owner)(view);
-        let scroll = list.strip.get_or_insert_default().clone();
+        self.follow(view);
+        let active = self.active(view);
+        let (scroll, next) = (self.owner)(view).strip.get_or_insert_default();
+        let scroll = scroll.clone();
+        let resized = (scroll.bounds().size.width - room).abs() > gpui::px(1.);
+        let mut left = -scroll.offset().x;
+        if let Some(at) = next.take().or(active.filter(|_| resized)) {
+            let start = width * at as f32;
+            left = left.min(start).max(start + width - room);
+        }
+        let most = width * self.count as f32 - room;
+        let left = left.min(most).max(Pixels::ZERO);
+        scroll.set_offset(gpui::point(-left, Pixels::ZERO));
+        let end = ((left + room) / width).ceil() as usize;
+        let shown = (left / width).floor() as usize..end.min(self.count);
+        let cards = shown.clone().map(|at| card(view, at, cx)).collect();
+        let cards = self.decorated(&id, view, (shown.clone(), cards), window, cx);
         let (before, after) = super::scroll::takes_asks(&scroll, gpui::Axis::Horizontal);
-        let card = |card| div().flex_none().w(width).child(card);
+        let space = |cards: usize| div().flex_none().w(width * cards as f32);
         let line = super::h_flex()
             .id(id.clone())
             .w_full()
             .overflow_x_scroll()
             .track_scroll(&scroll)
-            .children(cards.into_iter().map(card));
+            .child(space(shown.start))
+            .children(cards.into_iter().map(|card| space(1).child(card)))
+            .child(space(self.count - shown.end));
         let handler = self.handler(false, cx);
         let sideways = move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
             let mut event = event.clone();
@@ -1142,10 +1159,10 @@ impl<V: 'static> Keys<V> {
             .child(before)
             .child(line)
             .child(after)
-            .when(width * self.count as f32 > room, |line| {
+            .when(most > Pixels::ZERO, |line| {
                 line.pb(SCROLL_BAR_WIDTH).horizontal_scrollbar(&scroll)
             });
-        (super::target(element, name).into_any_element(), scroll)
+        super::target(element, name).into_any_element()
     }
 
     /// A list of rows of any height.

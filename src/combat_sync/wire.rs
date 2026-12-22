@@ -224,13 +224,11 @@ impl Remote {
 
     /// This group's values, or why Splat cannot change them. The editor and the write both ask it.
     pub fn editable(&self, key: &str) -> Result<&Map<String, Value>, &'static str> {
+        if !self.can_edit {
+            return Err(super::READ_ONLY);
+        }
         let group = self.groups.get(key).and_then(Value::as_object);
-        let group = group.filter(|_| self.can_edit);
-        group.ok_or(if self.can_edit {
-            super::UNREAD
-        } else {
-            super::READ_ONLY
-        })
+        group.ok_or(super::UNREAD)
     }
 
     fn put(&self, route: impl Into<String>, mut body: Value, expected: Value) -> Mutation {

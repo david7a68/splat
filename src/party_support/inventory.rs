@@ -79,10 +79,6 @@ pub enum Change {
 
 impl Change {
     /// To leave all of a stack changes nothing: the question only shows its facts.
-    pub fn facts(item: &Item) -> Self {
-        Self::Leave(item.clone(), item.quantity)
-    }
-
     pub fn only_facts(&self) -> bool {
         matches!(self, Self::Leave(item, left) if *left == item.quantity)
     }
