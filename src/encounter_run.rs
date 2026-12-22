@@ -91,8 +91,7 @@ use splat::content::overrides::{Base, Overrides};
 use splat::{content::Entry, execution::dice::Random};
 use splat_party::party::calendar_time;
 pub use splat_session_records::encounter_run::{
-    DeletedRun, RunDeletions, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing,
-    find_run,
+    DeletedRun, RunFolderFault, RunTarget, SETUP_HEADING, SavedRunInfo, Standing,
 };
 use splat_session_records::encounter_run::{prep_parts, state_words};
 use std::{
@@ -1627,9 +1626,18 @@ mod tests {
         let campaign = stored(&mut run, dir.path());
         let renamed = dir.path().join("Bridge fight.json");
         fs::rename(run.path().unwrap(), &renamed).unwrap();
-        assert_eq!(find_run(dir.path(), campaign, run.id).unwrap(), renamed);
+        let find = || {
+            let runs = Default::default();
+            splat_session_records::saved_runs::SavedRuns::recheck(
+                &runs,
+                dir.path(),
+                campaign,
+                run.id,
+            )
+        };
+        assert_eq!(find().unwrap(), renamed);
         fs::copy(&renamed, dir.path().join("conflict.json")).unwrap();
-        let error = find_run(dir.path(), campaign, run.id).unwrap_err();
+        let error = find().unwrap_err().message();
         assert!(error.contains("Bridge fight.json") && error.contains("conflict.json"));
         let rows = Run::list(dir.path(), campaign).unwrap().runs;
         let twice = rows
@@ -2230,9 +2238,9 @@ mod tests {
         let (_dir, mut run, path, _, campaign) = run_with_changed_file();
         run.keep_this_run().unwrap();
         run.play(Command::Damage(0, 1));
-        assert_eq!(run.save_state().word().1, "Unsaved");
+        assert_eq!(run.save_state().status().word, "Unsaved");
         run.autosave();
-        assert!(!run.needs_save() && run.save_state().word().1 == "Saved");
+        assert!(!run.needs_save() && run.save_state().status().word == "Saved");
         assert_eq!(json(&Run::open(&path, campaign).unwrap()), json(&run));
     }
 

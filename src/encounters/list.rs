@@ -308,11 +308,11 @@ impl Encounters {
         Ok(read_run(summary, Rewards::from_saved(&saved)))
     }
 
-    fn checked_run(&self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
+    fn checked_run(&self, target: &RunTarget, active: &Campaign) -> Result<&SavedRunInfo, String> {
         let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
         let folder = self.run_directory(active);
         let rows = rows.unwrap_or(SavedRuns::none());
-        target.verify(rows, folder.as_deref(), active.id).map(drop)
+        target.verify(rows, folder.as_deref(), active.id)
     }
 
     pub fn list_act(&mut self, action: ListAction, active: &Campaign) {
@@ -334,9 +334,11 @@ impl Encounters {
             ListAction::Run(path) => self.run_path(&path, active),
             ListAction::Resume(target) => self
                 .checked_run(&target, active)
+                .map(drop)
                 .map(|()| self.open_saved_run(&target.path, active)),
             ListAction::ContinueFight(target) => self
                 .checked_run(&target, active)
+                .map(drop)
                 .map(|()| self.continue_saved_run(&target.path, active)),
             ListAction::ReadHistory(path) => {
                 self.reveal_run = Some(path);
@@ -356,12 +358,20 @@ impl Encounters {
         if self.run.as_ref().and_then(|run| run.path()) == Some(&target.path) {
             return Err("Close this fight before deleting its save.".into());
         }
-        let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
-        let folder = self.run_directory(active);
-        let rows = rows.unwrap_or(SavedRuns::none());
-        let info = target.verify(rows, folder.as_deref(), active.id)?;
-        self.deleted_run.record(DeletedRun::delete(info)?);
+        let deleted = DeletedRun::delete(self.checked_run(target, active)?)?;
         self.read_runs_again(active);
+        self.acts.done(
+            format!("run:{}", target.path.display()),
+            deleted.message(),
+            format!("Undo delete run “{}”", deleted.encounter),
+            move |world| {
+                deleted.restore()?;
+                if let Some(active) = world.active.clone() {
+                    world.read_runs_again(&active);
+                }
+                Ok(())
+            },
+        );
         Ok(())
     }
 

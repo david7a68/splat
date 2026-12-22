@@ -386,13 +386,10 @@ fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
 }
 
 fn save_status(run: &Run) -> impl IntoElement {
-    let (tone, word) = run.save_state().word();
-    let (icon, color) = tone.parts_in(theme::colors().result);
-    let mut words = word.to_owned();
+    let mut shown = kit::Status::of(&run.save_state().status());
     if let Some(copy) = &run.copy_label {
-        words = format!("{words} · {copy}");
+        shown.word = format!("{} · {copy}", shown.word).into();
     }
-    let shown = kit::Status::new(icon, words, color);
     let hover = run
         .save_problem()
         .or_else(|| run.path().map(|path| path.display().to_string()));

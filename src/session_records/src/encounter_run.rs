@@ -1,8 +1,5 @@
 //! The files of a campaign's runs: find one, list them, delete one and put it back.
-use crate::design::{
-    self,
-    results::{Ends, FooterIndex, Kept, Ticket},
-};
+use crate::design::Tone;
 use crate::saved_runs::{Observations, SavedRuns};
 use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
 use splat_campaign::file_batch::{self, Print, Refusal};
@@ -14,11 +11,6 @@ pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
 pub const SETUP_HEADING: &str = "## Setup (DM reference)";
-
-pub fn find_run(directory: &Path, campaign: Uuid, id: Uuid) -> Result<PathBuf, String> {
-    let known = Observations::default();
-    check_run(directory, campaign, id, &known).map_err(FindRunFault::message)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FindRunFault {
@@ -135,15 +127,11 @@ impl RunFolderFault {
         }
     }
 
-    pub fn severity(&self) -> design::outcome::Severity {
+    pub fn tone(&self) -> Tone {
         match self {
-            Self::Missing(_) | Self::Setting(_) => design::outcome::Severity::NeedsFixing,
-            Self::Unreadable { .. } => design::outcome::Severity::CannotRead,
+            Self::Missing(_) | Self::Setting(_) => Tone::Warning,
+            Self::Unreadable { .. } => Tone::Error,
         }
-    }
-
-    pub fn tone(&self) -> design::Tone {
-        self.severity().tone()
     }
 
     pub fn list_words(&self, ended: bool) -> String {
@@ -265,37 +253,15 @@ pub struct DeletedRun {
     pub unsent: Vec<String>,
 }
 
-impl design::outcome::Fault for DeletedRun {
-    fn severity(&self) -> design::outcome::Severity {
-        design::outcome::Severity::NeedsFixing
-    }
-
-    fn cause(&self) -> design::outcome::Sentence {
-        let mut words = crate::sentence!("Deleted the saved run of “{}”.", self.encounter);
-        if !self.unsent.is_empty() {
-            words = words.then(crate::sentence!(
-                "It held changes for {} that D&D Beyond does not have. Undo to keep them.",
-                self.unsent.join(", ")
-            ));
-        }
-        words
-    }
-}
-
 impl DeletedRun {
-    pub fn outcome<A>(&self, action: A) -> design::outcome::KeptOutcome<A> {
-        use design::outcome::{Fault, FaultMessage, KeptOutcome, Said, UndoStep, Verb};
-        let undo = UndoStep::of(Verb::Delete, format!("run “{}”", self.encounter));
-        let undo = undo.pressed_as(action);
-        if self.unsent.is_empty() {
-            Said::new(self.cause()).undo(undo).into()
-        } else {
-            KeptOutcome::Fault(FaultMessage::new(self), undo)
-        }
-    }
-
     pub fn message(&self) -> String {
-        design::outcome::Fault::cause(self).as_str().to_owned()
+        let unsent = match self.unsent.join(", ") {
+            who if who.is_empty() => who,
+            who => format!(
+                " It held changes for {who} that D&D Beyond does not have. Undo to keep them."
+            ),
+        };
+        format!("Deleted the saved run of “{}”.{unsent}", self.encounter)
     }
 
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
@@ -320,72 +286,6 @@ impl DeletedRun {
             std::io::ErrorKind::AlreadyExists => Refusal::Exists.words(&self.path),
             _ => splat_content::file_fault::on_write(&self.path)(error),
         })
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct RunFile(PathBuf);
-design::results::result_scope!(RunFile, ());
-
-impl Kept for DeletedRun {
-    type Owner = RunFile;
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> RunFile {
-        RunFile(self.path.clone())
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct RunDeletions(std::rc::Rc<std::cell::RefCell<Deletions>>);
-
-#[derive(Default)]
-struct Deletions {
-    files: design::Results<RunFile, DeletedRun>,
-    rows: FooterIndex<()>,
-}
-
-impl RunDeletions {
-    pub fn record(&self, deleted: DeletedRun) {
-        self.0.borrow_mut().files.record(deleted);
-    }
-
-    pub fn undo(&self, ticket: Ticket) -> Result<(), design::results::ByTicket<String>> {
-        self.0
-            .borrow_mut()
-            .files
-            .undo(&ticket, &())
-            .apply(DeletedRun::restore)
-            .map(drop)
-    }
-
-    pub fn revision(&self) -> design::memo::Revision {
-        self.0.borrow().files.revision()
-    }
-
-    pub fn visible(
-        &self,
-        frame: &design::outcome::PaneFrame,
-        mut add: impl FnMut(design::results::Shown<'_, DeletedRun>),
-    ) {
-        let held = self.0.borrow();
-        let rows = held.rows.positions(&held.files, ());
-        for shown in held.files.visible(frame, &rows) {
-            add(shown);
-        }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn ticket(&self, file: &Path) -> Option<Ticket> {
-        self.0
-            .borrow()
-            .files
-            .get(&RunFile(file.to_owned()))
-            .map(|row| row.ticket_for_caller_test())
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn is_empty(&self) -> bool {
-        self.0.borrow().files.is_empty()
     }
 }
 
