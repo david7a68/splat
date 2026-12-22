@@ -173,7 +173,13 @@ fn follow(root: &mut SplatRoot) {
         tile.tabs.search = None;
     }
     let gone = loaded.tabs.extract_if(|key, _| screen.tab(key).is_none());
-    let gone: Vec<_> = gone.map(|(key, _)| key).collect();
+    let mut gone: Vec<_> = gone.map(|(key, _)| key).collect();
+    let mut tabs = loaded.tabs.keys();
+    let trackers = &root.app.trackers;
+    let lost = |key: &&TabKey| {
+        tiles::quick::lost_amount(trackers, key, screen.tab(key).map(|tab| &tab.kind))
+    };
+    gone.extend(tabs.find(lost).cloned());
     arrange::drop_stale_drag(root);
     for key in gone {
         tab_hidden(root, &key);
@@ -857,8 +863,6 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     if lines.is_empty() {
         return None;
     }
-    let row = Density::Read.control() + S;
-    let over = lines.len() > 1;
     let content = kit::scroll::fitting_column_with(
         "screen-result-scroll",
         &root.pages.screen.result_scroll,
@@ -867,7 +871,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     let name = "DM screen results";
     let footer = kit::v_flex()
         .flex_none()
-        .max_h(row * 4. + S * 2.)
+        .max_h((Density::Read.control() + S) * 4. + S * 2.)
         .mx(-XS)
         .pb(S)
         .border_t(theme::HAIRLINE_WIDTH)
@@ -876,14 +880,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         .role(gpui::Role::Group)
         .aria_label(name)
         .child(content);
-    let footer = kit::target(footer, name);
-    if !over {
-        return Some(footer.into_any_element());
-    }
-    let footer = footer.absolute().bottom_0().left_0().right_0();
-    let footer = footer.bg(colors().page).occlude();
-    let room = div().relative().flex_none().h(row * 2. + S);
-    Some(room.child(footer).into_any_element())
+    Some(kit::target(footer, name).into_any_element())
 }
 
 fn tile_layout<T>(
