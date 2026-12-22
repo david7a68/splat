@@ -173,6 +173,9 @@ impl Encounters {
             let snapshot = Snapshot::of(&campaign, document, Arc::clone(&catalogue))?;
             self.reading = Default::default();
             self.install(snapshot, basis);
+        } else if self.reading.busy() {
+            // The read on its way would show the files from before this write.
+            self.reading.want();
         }
         Ok((campaign, catalogue))
     }

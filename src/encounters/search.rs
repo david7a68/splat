@@ -71,6 +71,7 @@ pub struct Found {
     pub close_names: bool,
 }
 
+type Creatures = Arc<Vec<Arc<Creature>>>;
 type FileList = Vec<(DuplicateCopy, String, Option<String>)>;
 
 /// Files that share one identity, and the button that gives each its own.
@@ -93,7 +94,7 @@ pub(super) struct Finder {
     found: Arc<Found>,
     choices: Memo<(Revision, Revision), Arc<content::creature_filter::Choices>>,
     unlinked: Revised<bool>,
-    replacing: Option<(Revision, String, Arc<Vec<Arc<Creature>>>)>,
+    replacing: Option<(Revision, String, Creatures)>,
     repairs: Option<(u64, String, Arc<Vec<DuplicateRepair>>)>,
     groups: Memo<Revision, NameList>,
 }
