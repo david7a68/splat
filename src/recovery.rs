@@ -345,20 +345,16 @@ mod tests {
         let saved = drafts.claim::<String>(&editor, Kind::RECORDING).1;
         assert_eq!(saved.as_deref(), Some("third prompt"));
         // Words that cannot be encoded: the file keeps its last copy, and the DM hears of it.
-        let file = recovery.campaign.as_mut().unwrap();
-        file.drafts
-            .open(&editor, Kind::SESSION_NOTE)
-            .unwrap()
-            .update(
-                &mut file.drafts,
-                std::collections::BTreeMap::from([((), "")]),
-            );
+        let file = recovery.global.as_mut().unwrap();
+        let slot = file.drafts.claim::<String>(&editor, Kind::RECORDING).0;
+        let bad = std::collections::BTreeMap::from([((), "")]);
+        slot.update(&mut file.drafts, bad);
         file.save(None);
         assert!(file.at_risk());
         assert_eq!(recovery.status().unwrap().word, NOT_SAVED);
-        let mut reopened = File::read(&store, Some(Uuid::from_u128(1))).unwrap();
-        let kept = reopened.drafts.claim::<String>(&editor, Kind::SESSION_NOTE);
-        assert_eq!(kept.1.as_deref(), Some("The party waits"));
+        let mut drafts = File::read(&store, None).unwrap().drafts;
+        let kept = drafts.claim::<String>(&editor, Kind::RECORDING).1;
+        assert_eq!(kept.as_deref(), Some("third prompt"));
     }
 
     #[test]
