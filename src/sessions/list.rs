@@ -8,7 +8,6 @@ pub struct ListModel {
     pub rows: Vec<usize>,
     excerpts: Vec<OnceCell<Option<String>>>,
     twins: Arc<HashSet<Uuid>>,
-    pub made: u64,
 }
 
 pub struct Titles {
@@ -50,13 +49,11 @@ impl Sessions {
         let titles = self.gv_titles();
         let found = titles.matching(self, &key.2);
         let excerpts = found.as_ref().map_or(0, Vec::len);
-        self.list_builds += 1;
         let model = Rc::new(ListModel {
             key,
             rows: found.unwrap_or_else(|| (0..self.notes.len()).collect()),
             excerpts: vec![OnceCell::new(); excerpts],
             twins: titles.twins,
-            made: self.list_builds,
         });
         self.list_model = Some(model.clone());
         model

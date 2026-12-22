@@ -58,6 +58,7 @@ pub(crate) struct Gallery {
 
     pub fights: Option<usize>,
     pub fight: Option<u32>,
+    pub gone: Option<u32>,
     pub picked: Option<kit::Pick<u32>>,
 
     pub rematch: Option<u32>,
@@ -88,10 +89,10 @@ fn fight(key: u32) -> (String, Option<String>) {
 impl<V: Host> kit::PickerSource<V> for Fights {
     type Key = u32;
     type Matches = Vec<u32>;
-    type Revision = u64;
+    type Revision = (Option<usize>, Option<u32>);
 
-    fn revision(&self, root: &V) -> u64 {
-        root.gallery().revision
+    fn revision(&self, root: &V) -> Self::Revision {
+        (root.gallery().fights, root.gallery().gone)
     }
 
     fn find(&self, root: &V, words: &str) -> Vec<u32> {

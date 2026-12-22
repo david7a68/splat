@@ -189,15 +189,13 @@ pub(super) fn pane(
         keys = keys.indexed(move |_| definitions.clone());
     } else if !adding {
         let (shown, items) = inv.stacks();
-        let (index, changed) = state.stacks.of(shown, |shown| {
+        let index = state.stacks.of(shown, |shown| {
             let id = |place: &Option<usize>| Some(items[(*place)?].id.to_string().into());
             shown.iter().map(id).collect()
         });
         let columns = width >= px(760.0) && !filtered;
         let in_column = |i: usize| shown[i].is_some_and(|at| items[at].contents.is_none());
-        lines = state
-            .keys
-            .two_columns(count, changed, columns, 12, in_column);
+        lines = state.keys.two_columns(&index, columns, 12, in_column);
         if inv.containers() > 0 && !filtered {
             keys = keys.tree(stock_node, |root, at, open| {
                 let inv = &mut root.app.party.reader.inventory;

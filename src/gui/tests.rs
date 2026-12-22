@@ -921,10 +921,7 @@ fn the_picker_works(shell: &mut Shell) {
     shell.click("Start fight");
     shell.expect_no_target(search, "the press outside closed it");
     assert_eq!(pressed(shell), "");
-    gallery(shell, |g| {
-        (g.fights, g.fight) = (Some(5_000), Some(4_990));
-        g.revision += 1;
-    });
+    gallery(shell, |g| (g.fights, g.fight) = (Some(5_000), Some(4_990)));
     shell.click("id:g-picker");
     let list = shell.expect_bounds("Fight choices", "the list");
     let chosen = shell.expect_bounds("Fight 4990 (checked)", "the chosen row");
@@ -935,10 +932,7 @@ fn the_picker_works(shell: &mut Shell) {
     gallery(shell, |g| g.fight = None);
     shell.click("id:g-picker");
     shell.press("down down");
-    gallery(shell, |g| {
-        g.gone = Some(1);
-        g.revision += 1;
-    });
+    gallery(shell, |g| g.gone = Some(1));
     shell.press("enter");
     assert_eq!(picked(shell), None);
     shell.press("escape");

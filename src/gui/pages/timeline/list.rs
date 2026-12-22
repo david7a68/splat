@@ -62,7 +62,7 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     let events = root.app.timeline.events();
     let id = |&at: &usize| Some(SharedString::from(events.get(at)?.id.clone()));
     let index = &mut root.pages.timeline.index;
-    index.of(&view, |rows| rows.iter().map(id).collect()).0
+    index.of(&view, |rows| rows.iter().map(id).collect())
 }
 
 pub(crate) fn render(

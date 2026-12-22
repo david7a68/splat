@@ -72,7 +72,7 @@ pub(super) fn list(
     let glances = super::glances(root);
     let state = &mut root.pages.party.members;
     let ids = |glances: &Vec<Glance>| glances.iter().map(|g| Some(g.id.clone().into())).collect();
-    let (index, _) = state.index.of(&glances, ids);
+    let index = state.index.of(&glances, ids);
     let count = index.len();
     let page = ((room / CARD_MIN).floor() as usize).clamp(1, count.max(1));
     let step = (room / page as f32).min(px(320.));

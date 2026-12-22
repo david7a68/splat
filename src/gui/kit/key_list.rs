@@ -34,9 +34,8 @@ pub struct KeyList {
     id: Option<ElementId>,
     copied: Option<super::Copied<SharedString>>,
     measured: Option<gpui::ListState>,
-    columns: Option<Rc<Vec<Line>>>,
+    columns: Option<(Rc<RowIndex>, Rc<[Line]>)>,
     strip: Option<gpui::ScrollHandle>,
-    reflow: Option<usize>,
 }
 
 /// One line of a list in two columns.
@@ -63,21 +62,18 @@ impl KeyList {
     /// column first. Returns the count of lines.
     pub fn two_columns(
         &mut self,
-        count: usize,
-        changed: bool,
+        rows: &Rc<RowIndex>,
         wide: bool,
         minimum: usize,
         item: impl Fn(usize) -> bool,
     ) -> usize {
-        if !changed && wide != self.columns.is_some() {
-            self.reflow = self.visible_active();
+        let count = rows.len();
+        self.columns = self.columns.take().filter(|_| wide);
+        if let Some((_, lines)) = self.columns.as_ref().filter(|(of, _)| Rc::ptr_eq(of, rows)) {
+            return lines.len();
         }
         if !wide {
-            self.columns = None;
             return count;
-        }
-        if let Some(lines) = self.columns.as_ref().filter(|_| !changed) {
-            return lines.len();
         }
         let mut lines = Vec::new();
         let mut start = 0;
@@ -93,35 +89,29 @@ impl KeyList {
             start += run;
         }
         let count = lines.len();
-        self.columns = Some(Rc::new(lines));
+        self.columns = Some((rows.clone(), lines.into()));
         count
     }
 
     pub fn full_line_in_columns(&self, row: usize) -> bool {
-        let line = self.line_for(row);
-        let lines = self.columns.as_ref();
-        lines.is_some_and(|lines| lines.get(line).is_some_and(|line| !line.split))
+        self.line_of(row).is_some_and(|(_, line)| !line.split)
+    }
+
+    fn line_of(&self, row: usize) -> Option<(usize, &Line)> {
+        let (_, lines) = self.columns.as_ref()?;
+        let holds = |(_, line): &(usize, &Line)| line.first == row || line.second == Some(row);
+        lines.iter().enumerate().find(holds)
     }
 
     fn line_for(&self, row: usize) -> usize {
-        let Some(lines) = &self.columns else {
-            return row;
-        };
-        let holds = |line: &Line| line.first == row || line.second == Some(row);
-        lines.iter().position(holds).unwrap_or(row)
+        self.line_of(row).map_or(row, |(line, _)| line)
     }
 
     fn top_row(&self, state: &gpui::ListState) -> usize {
         let top = state.logical_scroll_top().item_ix;
-        let line = self.columns.as_ref().and_then(|lines| lines.get(top));
+        let columns = self.columns.as_ref();
+        let line = columns.and_then(|(_, lines)| lines.get(top));
         line.map_or(top, |line| line.first)
-    }
-
-    fn visible_active(&self) -> Option<usize> {
-        let row = self.active?;
-        let list = self.measured.as_ref()?;
-        let bounds = list.bounds_for_item(self.line_for(row))?;
-        list.viewport_bounds().intersects(&bounds).then_some(row)
     }
 
     pub fn active(&self, count: usize) -> Option<usize> {
@@ -132,7 +122,6 @@ impl KeyList {
         self.active = None;
         self.active_id = None;
         self.suggested = false;
-        self.reflow = None;
         self.copied = None;
     }
 
@@ -528,7 +517,7 @@ impl RowIds for RowIndex {
 
 #[derive(Default)]
 pub struct KeptIndex {
-    stamp: Option<Box<dyn std::any::Any>>,
+    source: Option<Box<dyn std::any::Any>>,
     index: Rc<RowIndex>,
 }
 
@@ -537,35 +526,19 @@ impl KeptIndex {
         self.index.row_of(id)
     }
 
-    pub fn of<T: 'static>(
+    /// Reads the ids again when the source, an `Rc` or an `Arc`, is another one.
+    pub fn of<P: std::ops::Deref + Clone + 'static>(
         &mut self,
-        source: &std::sync::Arc<T>,
-        ids: impl FnOnce(&T) -> Vec<Option<SharedString>>,
-    ) -> (Rc<RowIndex>, bool) {
-        struct Source<T>(std::sync::Arc<T>);
-        impl<T> PartialEq for Source<T> {
-            fn eq(&self, other: &Self) -> bool {
-                std::sync::Arc::ptr_eq(&self.0, &other.0)
-            }
+        source: &P,
+        ids: impl FnOnce(&P::Target) -> Vec<Option<SharedString>>,
+    ) -> Rc<RowIndex> {
+        let kept = self.source.as_ref();
+        let kept = kept.and_then(|kept| kept.downcast_ref::<P>());
+        if !kept.is_some_and(|kept| std::ptr::eq(&raw const **kept, &raw const **source)) {
+            self.index = Rc::new(RowIndex::new(ids(source)));
+            self.source = Some(Box::new(source.clone()));
         }
-        self.made(Source(source.clone()), || ids(source))
-    }
-
-    pub fn made<S: PartialEq + 'static>(
-        &mut self,
-        stamp: S,
-        ids: impl FnOnce() -> Vec<Option<SharedString>>,
-    ) -> (Rc<RowIndex>, bool) {
-        let same = self
-            .stamp
-            .as_ref()
-            .and_then(|kept| kept.downcast_ref::<S>())
-            .is_some_and(|kept| *kept == stamp);
-        if !same {
-            self.index = Rc::new(RowIndex::new(ids()));
-            self.stamp = Some(Box::new(stamp));
-        }
-        (Rc::clone(&self.index), !same)
+        Rc::clone(&self.index)
     }
 }
 
@@ -726,12 +699,7 @@ impl<V: 'static> Keys<V> {
         match (key, node.open) {
             (TreeKey::Left, Some(true)) | (TreeKey::Right, Some(false)) => {
                 self.track_active(view, at);
-                let list = (self.owner)(view);
-                if list.measured.is_none() {
-                    list.reveal(at);
-                } else if list.visible_active().is_none() {
-                    list.reflow = Some(at);
-                }
+                (self.owner)(view).reveal(at);
                 (tree.set_open)(view, at, matches!(key, TreeKey::Right));
             }
             (TreeKey::Left, _) => {
@@ -1255,13 +1223,12 @@ impl<V: 'static> Keys<V> {
         (self.owner)(view).measured = Some(state.clone());
         self.follow(view);
         let list = (self.owner)(view);
-        let columns = list.columns.clone();
-        if let Some(row) = list.reflow.take()
-            && list.active == Some(row)
-        {
-            list.reveal(row);
-        }
-        let (top, shown) = (list.top_row(state), list.visible_active());
+        let columns = list.columns.as_ref().map(|(_, lines)| lines.clone());
+        let top = list.top_row(state);
+        let shown = list.active.filter(|&row| {
+            let line = state.bounds_for_item(list.line_for(row));
+            line.is_some_and(|line| state.viewport_bounds().intersects(&line))
+        });
         let stop = shown.or_else(|| self.tab_row(view, None)(top..self.count));
         let decorate = self.decorate(&id, view, cx);
         let rows =

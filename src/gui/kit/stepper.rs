@@ -318,8 +318,8 @@ impl RenderOnce for Stepper {
             ))
             .child(well)
             .child(button(1, "more", icons::ADD, "Increase", high, "Maximum"));
-        let reason = warning
-            .map(|reason| super::text(Type::Small, colors().result.warning, reason));
+        let reason =
+            warning.map(|reason| super::text(Type::Small, colors().result.warning, reason));
         if field.beside {
             return super::h_flex().gap(S).child(controls).children(reason);
         }

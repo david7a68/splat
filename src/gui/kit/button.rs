@@ -1,11 +1,6 @@
 use super::focus::Ring;
-<<<<<<< HEAD
 use super::message::{Choices, MessageAction};
 use super::{OnClick, target, target_as, tooltip::tip};
-=======
-use super::message::{Choices, MessageAction};
-use super::{OnClick, target, tooltip::tip};
->>>>>>> t3/halve-design
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,

@@ -213,7 +213,6 @@ pub struct Sessions {
 
     pub list_search: String,
     list_model: Option<std::rc::Rc<ListModel>>,
-    list_builds: u64,
     list_twins: design::memo::Memo<design::memo::Revision, Arc<std::collections::HashSet<Uuid>>>,
 
     selected: Option<Uuid>,

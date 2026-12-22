@@ -286,9 +286,7 @@ fn index(root: &mut SplatRoot, roster: Roster) -> Rc<kit::RowIndex> {
     let found = found(root, roster);
     let id = |row: &ResultRow| Some(format!("{}:{}", row.id, row.party).into());
     let index = &mut root.pages.encounters.finder.index;
-    index
-        .of(&found, |found| found.rows.iter().map(id).collect())
-        .0
+    index.of(&found, |found| found.rows.iter().map(id).collect())
 }
 
 fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
