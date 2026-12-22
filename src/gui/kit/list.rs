@@ -66,6 +66,7 @@ pub struct Row {
     unsaved: bool,
     grows: bool,
     steady: bool,
+    raised: bool,
     listed: Option<Listed>,
     children: Vec<AnyElement>,
     on_click: Option<OnClick>,
@@ -89,6 +90,7 @@ impl Row {
             unsaved: false,
             grows: false,
             steady: false,
+            raised: false,
             listed: None,
             children: Vec::new(),
             on_click: None,
@@ -100,6 +102,11 @@ impl Row {
 
     pub fn focus_handle(mut self, focus: &gpui::FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    pub(super) fn raised(mut self) -> Self {
+        self.raised = true;
         self
     }
 
@@ -172,7 +179,11 @@ impl RenderOnce for Row {
             .as_ref()
             .and_then(|listed| listed.menu.as_ref())
             .and_then(|slot| slot.0.take());
-        let hover = colors().hover;
+        let hover = if self.raised {
+            colors().raised_hover
+        } else {
+            colors().hover
+        };
         let card = self.object.map(|(to, keyboard)| {
             let to = super::link_card::Subject::Link(to);
             let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);

@@ -143,8 +143,7 @@ impl EdgeColumn {
     ) -> Self {
         let natural = natural.clamp(range.start, range.end);
         let id = key.unwrap_or(ColumnId::new("temporary-panel", "side panel"));
-        let mut panel =
-            Self::new(id, side, natural, range.start..=range.end).page_keeps(Pixels::ZERO);
+        let mut panel = Self::new(id, side, natural, range.start..=range.end);
         if key.is_none() {
             panel.local =
                 Some(window.use_keyed_state(ElementId::Name(name.into()), cx, |_, _| None));
@@ -200,10 +199,6 @@ impl EdgeColumn {
             Side::Left => (None, Some(handle)),
             Side::Right => (Some(handle), None),
         };
-        let content = super::target(
-            div().size_full().child(content),
-            format!("column {}", self.key),
-        );
         let column = self.clone();
         div()
             .id(id.clone())

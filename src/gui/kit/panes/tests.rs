@@ -50,4 +50,20 @@ fn pane_templates_keep_results_reachable() {
     );
     shell.expect_unclipped("Undo first");
     assert_eq!(body, shell.expect_unclipped("Editor body"));
+
+    let mut shell = harness::Shell::sized("wide-world-list", Seed::Campaign, 960., 640.);
+    let id = shell.world_entry("NPCs/Reed.md", "npc", "  status: awake\n");
+    shell.show_page(crate::Page::World);
+    shell.reload_index(Some(id));
+    shell.update_app(|app| app.world_page.press_note(id));
+    let list = "column world_list_panel";
+    let edge = shell.expect_unclipped("Resize World notes column").center();
+    shell.drag(edge, point(edge.x + gpui::px(220.), edge.y));
+    let wide = shell.expect_unclipped(list).size.width;
+    assert_eq!(wide, gpui::px(480.));
+    shell.press("ctrl-k");
+    assert_eq!(shell.expect_unclipped(list).size.width, gpui::px(190.));
+    shell.expect_unclipped("Change Status");
+    shell.press("escape");
+    assert_eq!(shell.expect_unclipped(list).size.width, wide);
 }
