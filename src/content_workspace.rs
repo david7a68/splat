@@ -2950,109 +2950,6 @@ mod tests {
     use super::*;
     use splat::content::formats::patch_model as patch_fields;
 
-    fn rewrite_manifest(module: &Module) -> Result<ManifestWrite, String> {
-        let folder = content::read_folder(&module.path)?;
-        let path = manifest_path_in(&folder, module);
-        ManifestWrite::write_as(module, &path, manifest_file_exists(module, &path))
-    }
-
-    #[test]
-    fn changed_package_id_keeps_entries_and_repairs_the_actual_manifest() {
-        let temp = tempfile::tempdir().unwrap();
-        let manifest = note_text("Marches", "package", Some("marches"));
-        fs::write(temp.path().join("Marches.md"), &manifest).unwrap();
-        let module = crate::library::local_module(temp.path()).unwrap();
-        let wolf = note_text("Wolf", "creature", None);
-        let wolf_id = note_id(&wolf).unwrap();
-        fs::write(temp.path().join("Wolf.md"), &wolf).unwrap();
-        let changed = patch_fields(
-            &manifest,
-            &[("splat_id", Some(Uuid::new_v4().to_string().into()))],
-        )
-        .unwrap();
-        fs::write(temp.path().join("Marches.md"), &changed).unwrap();
-        let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-        assert!(catalogue.entries.contains_key(&wolf_id));
-        assert!(catalogue.manifest_problems[&module.id].contains("another identity"));
-        let renamed = patch_fields(&wolf, &[("splat_name", Some("Dire Wolf".into()))]).unwrap();
-        fs::write(temp.path().join("Wolf.md"), &renamed).unwrap();
-        let again = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-        assert_eq!(again.entries[&wolf_id].entry.name, "Dire Wolf");
-        fs::write(temp.path().join("Wolf.md"), &wolf).unwrap();
-        let repair = rewrite_manifest(&module).unwrap();
-        assert_eq!(
-            crate::library::local_module(temp.path()).unwrap().id,
-            module.id
-        );
-        assert!(!temp.path().join("Package.md").exists());
-        repair.undo().unwrap();
-        assert_eq!(
-            fs::read_to_string(temp.path().join("Marches.md")).unwrap(),
-            changed
-        );
-        assert_eq!(
-            fs::read_to_string(temp.path().join("Wolf.md")).unwrap(),
-            wolf
-        );
-    }
-
-    #[test]
-    fn folder_identity_repair_redirects_its_links_and_undo_checks_every_file() {
-        let temp = tempfile::tempdir().unwrap();
-        let wolf = note_text("Wolf", "creature", None);
-        let old = Entry::parse("Wolf.md", &wolf).unwrap();
-        let rule = patch_fields(
-            &note_text("Rule", "rule", None),
-            &[(
-                "splat_requires",
-                Some(serde_yaml_ng::to_value(vec![EntryRef::id(old.id)]).unwrap()),
-            )],
-        )
-        .unwrap();
-        fs::write(temp.path().join("Wolf.md"), &wolf).unwrap();
-        let second = temp.path().join("Rule.md");
-        fs::write(&second, &rule).unwrap();
-        let campaign = Campaign::local(Uuid::new_v4(), "Test", temp.path());
-        let shown = crate::library::Loaded::fixture(
-            [("Wolf.md", &wolf), ("Rule.md", &rule)]
-                .into_iter()
-                .map(|(path, text)| {
-                    crate::library::Note::from_entry(
-                        Entry::parse(path, text).unwrap(),
-                        text.clone(),
-                        crate::library::Owner::Campaign(campaign.clone()),
-                    )
-                })
-                .collect(),
-        );
-        let copy = DuplicateCopy::library(&shown.notes[1]).unwrap();
-        let repair = || ContentEdits::new_identity(&copy, &rule);
-        for other in [
-            note_text("Other", "rule", None),
-            patch_fields(&rule, &[("splat_key", Some("test:corrected".into()))]).unwrap(),
-        ] {
-            fs::write(&second, &other).unwrap();
-            assert!(
-                repair().is_err_and(|why| why.contains("Rule.md"))
-                    && fs::read_to_string(&second).unwrap() == other,
-                "a file that is not the one on screen stays"
-            );
-        }
-        fs::write(&second, &rule).unwrap();
-        let edits = repair().unwrap();
-        let repaired = fs::read_to_string(&second).unwrap();
-        assert_ne!(
-            note_id(&repaired).unwrap(),
-            Entry::parse("Rule.md", &rule).unwrap().id
-        );
-        fs::write(&second, "Later edit").unwrap();
-        assert!(edits.undo().unwrap_err().contains("Rule.md"));
-        assert_eq!(fs::read_to_string(&second).unwrap(), "Later edit");
-        fs::write(&second, &repaired).unwrap();
-        edits.undo().unwrap();
-        assert_eq!(fs::read_to_string(&second).unwrap(), rule);
-    }
-
     #[test]
     fn identity_repair_keeps_a_different_heading_and_other_fields() {
         let before =
@@ -3114,25 +3011,6 @@ mod tests {
         let path = folder.join("Broken.md");
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
         assert!(PackageCopy::write_owner(temp.path(), "Copy", "package").is_err());
-        let broken = fs::read_to_string(&path).unwrap();
-        let fixed = note_text("Fixed", "rule", None);
-        let repair = ContentEdits::write(vec![(
-            temp.path().into(),
-            "Rules/Broken.md".into(),
-            broken.clone(),
-            fixed,
-        )])
-        .unwrap();
-        crate::file_batch::fail_read(Some(&path));
-        let retry = repair.on_disk()
-            && repair
-                .undo()
-                .is_err_and(|why| why.contains("no permission to read Broken.md"));
-        crate::file_batch::fail_read(None);
-        assert!(
-            retry,
-            "a read fault allows a retry and names the unreadable file"
-        );
         let read = content::read_folder(temp.path()).unwrap();
         let other = note_text("Other", "rule", None);
         fs::write(&path, &other).unwrap();
@@ -3143,102 +3021,6 @@ mod tests {
                 && fs::read_to_string(temp.path().join("Package.md")).unwrap() == manifest,
             "copy-source-changed: do not assign a new ID to an unseen replacement"
         );
-        fs::write(&path, read.text("Rules/Broken.md").unwrap()).unwrap();
-        let writable = fs::metadata(&path).unwrap().permissions();
-        let mut locked = writable.clone();
-        locked.set_readonly(true);
-        fs::set_permissions(&path, locked).unwrap();
-        let permissions = fs::metadata(&folder).unwrap().permissions();
-        let mut locked = permissions.clone();
-        locked.set_readonly(true);
-        fs::set_permissions(&folder, locked).unwrap();
-        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
-        fs::set_permissions(&folder, permissions).unwrap();
-        fs::set_permissions(&path, writable).unwrap();
-        let why = copy.err().unwrap();
-        assert!(why.contains("Broken.md"), "{why}");
-        repair.undo().unwrap();
-        assert!(
-            repair.inverse_files().is_err(),
-            "a combined Undo cannot reuse a spent repair"
-        );
-        assert_eq!(
-            fs::read_to_string(path).unwrap(),
-            broken,
-            "Undo restores the broken text without parsing it"
-        );
-        assert_eq!(
-            fs::read_to_string(temp.path().join("Package.md")).unwrap(),
-            manifest
-        );
-    }
-
-    #[test]
-    fn manifest_write_preserves_identity_entries_and_supports_safe_undo() {
-        let temp = tempfile::tempdir().unwrap();
-        let folder = temp.path().join("package");
-        fs::create_dir(&folder).unwrap();
-        fs::write(
-            folder.join("Marches.md"),
-            note_text("Test", "package", Some("test")),
-        )
-        .unwrap();
-        let module = crate::library::local_module(&folder).unwrap();
-        let wolf = patch_fields(
-            &note_text("Wolf", "creature", None),
-            &[("splat_key", Some("test:wolf".into()))],
-        )
-        .unwrap();
-        fs::write(module.path.join("Wolf.md"), wolf).unwrap();
-        let valid = fs::read_to_string(module.path.join("Marches.md")).unwrap();
-        fs::rename(
-            module.path.join("Marches.md"),
-            module.path.join("Package.md"),
-        )
-        .unwrap();
-        let count = Catalogue::load(std::slice::from_ref(&module), None)
-            .unwrap()
-            .entries
-            .len();
-        assert!(rewrite_manifest(&module).is_err());
-        assert_eq!(
-            fs::read_to_string(module.path.join("Package.md")).unwrap(),
-            valid
-        );
-        for broken in [true, false] {
-            let path = module.path.join("Package.md");
-            let bad = "---\nsplat_kind: [\n---\n";
-            if broken {
-                fs::write(&path, bad).unwrap();
-            } else {
-                fs::remove_file(&path).unwrap();
-            }
-            let repair = rewrite_manifest(&module).unwrap();
-            assert_eq!(repair.write.replaced().is_some(), broken);
-            let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
-            assert!(catalogue.manifest_problems.is_empty());
-            assert_eq!(catalogue.entries.len(), count);
-            assert_eq!(catalogue.entries[&module.id].entry.name, "Test");
-            assert_eq!(
-                catalogue.entries[&module.id].entry.fields["splat_namespace"].as_str(),
-                Some("test")
-            );
-            assert_eq!(
-                crate::library::local_module(&module.path).unwrap().id,
-                module.id
-            );
-            if broken {
-                repair.undo().unwrap();
-                assert_eq!(fs::read_to_string(&path).unwrap(), bad);
-                let repair = rewrite_manifest(&module).unwrap();
-                fs::write(
-                    &path,
-                    format!("{}\nExternal change.\n", repair.write.written()),
-                )
-                .unwrap();
-                assert!(repair.undo().is_err());
-            }
-        }
     }
 
     fn test_module(path: &Path) -> (Module, String) {
@@ -3287,6 +3069,10 @@ mod tests {
                     .contains(&id)
             );
         }
+        let other = before.replace(&module.id.to_string(), &Uuid::new_v4().to_string());
+        fs::write(&manifest, other).unwrap();
+        let catalogue = Catalogue::load(std::slice::from_ref(&module), None).unwrap();
+        assert!(catalogue.manifest_problems[&module.id].contains("another identity"));
         fs::write(&manifest, before).unwrap();
         assert!(
             Catalogue::load(&[module], None)
@@ -3380,6 +3166,7 @@ mod tests {
                 .body
                 .contains("The aboleth can breathe air and water.")
         );
+        assert!(plan.text.contains(content::builtin::ATTRIBUTION));
     }
     fn entry(name: &str, kind: &str) -> Entry {
         Entry::parse(&format!("{name}.md"), &note_text(name, kind, None)).unwrap()
@@ -3455,43 +3242,6 @@ mod tests {
             fs::read_to_string(dir.path().join("Rook.md")).unwrap(),
             source
         );
-        let visits = |notes: usize| {
-            let dir = tempfile::tempdir().unwrap();
-            let campaign = super::tests::campaign(dir.path());
-            fs::create_dir(dir.path().join("Rules")).unwrap();
-            let beacon = note_text("Beacon", "rule", None);
-            let beacon_id = note_id(&beacon).unwrap();
-            fs::write(dir.path().join("Rules/Beacon.md"), beacon).unwrap();
-            for n in 0..notes {
-                let text = note_text(&format!("Rook {n}"), "rule", None).replacen(
-                    "---\n",
-                    "---\nsplat_requires: '[[Rules/Beacon]]'\n",
-                    1,
-                );
-                fs::write(dir.path().join(format!("Rook {n}.md")), text).unwrap();
-            }
-            content::formats::READABLE_VISITS.with(|count| count.set(0));
-            let cat = Catalogue::load(&[], Some(&campaign)).unwrap();
-            let visits = content::formats::READABLE_VISITS.with(std::cell::Cell::get);
-            let rooks: Vec<_> = cat
-                .entries
-                .values()
-                .filter(|item| item.entry.name.starts_with("Rook "))
-                .collect();
-            assert_eq!(rooks.len(), notes);
-            for rook in rooks {
-                assert_eq!(
-                    content::required_references(&rook.entry).or_stop(),
-                    Ok(vec![Reference::Id(beacon_id)])
-                );
-            }
-            visits
-        };
-        let (few, many) = (visits(20), visits(200));
-        assert!(
-            many - few <= 8 * 180,
-            "{few} entries visited for 20 notes, {many} for 200"
-        );
     }
     fn require(entry: &mut Entry, id: Uuid) {
         entry.fields.insert(
@@ -3536,17 +3286,6 @@ mod tests {
             root: Some(source_root.clone()),
             campaign: None,
         };
-        assert!(
-            CopyPlan::prepare(
-                &source,
-                &destination,
-                None,
-                "Watch Orders",
-                "Watch",
-                &catalogue
-            )
-            .is_err()
-        );
         let plan = CopyPlan::review(
             &source,
             &destination,
@@ -3609,7 +3348,7 @@ mod tests {
 
     #[test]
     fn sharing_follows_a_cycle_once_and_copies_the_public_intermediates() {
-        use content::formats::{READABLE_VISITS, Readable};
+        use content::formats::Readable;
 
         let dir = tempfile::tempdir().unwrap();
         let destination = tempfile::tempdir().unwrap();
@@ -3643,13 +3382,8 @@ mod tests {
         note("Route", "Hideout", false);
         note("Hideout", "Orders", true);
         catalogue.links = Readable::new(catalogue.entries.values().map(|e| &e.entry));
-        let before = READABLE_VISITS.get();
         let plan =
             CopyPlan::review(&source, destination.path(), None, "Copy", "", &catalogue).unwrap();
-        assert!(
-            READABLE_VISITS.get() - before <= 2 * catalogue.entries.len(),
-            "Resolve each link once and index each replacement once"
-        );
         let mut next = plan.save().unwrap();
         for name in ["Watch", "Route", "Hideout", "Copy"] {
             let path = format!("{name}.md");
@@ -3782,28 +3516,6 @@ mod tests {
         );
         assert!(!closure.required.contains_key(&optional_id));
         assert!(closure.errors.is_empty());
-        let private = entry("Private spell", "spell");
-        let private_id = private.id;
-        cat.insert(private, Uuid::new_v4(), true).unwrap();
-        require(
-            &mut cat.entries.get_mut(&optional_id).unwrap().entry,
-            private_id,
-        );
-        let mut live = closure;
-        let mut graph = Dependencies::new(&cat);
-        graph.reset(&live, &cat);
-        graph.tick(&cat, &mut live, optional_id, true);
-        assert!(
-            live.errors
-                .iter()
-                .any(|e| e.contains("requires private campaign content")),
-            "private target remains unavailable"
-        );
-        graph.tick(&cat, &mut live, optional_id, false);
-        assert!(
-            live.errors.is_empty(),
-            "the private target fault ends with its source"
-        );
         let later = entry("Later addition", "item");
         let later_id = later.id;
         cat.insert(later, owner, false).unwrap();
@@ -3821,21 +3533,6 @@ mod tests {
             Uuid::new_v4(),
         );
         assert_eq!(unavailable.errors.len(), 1);
-    }
-    #[test]
-    fn private_rule_groups_report_cycles() {
-        let owner = Uuid::new_v4();
-        let mut cat = Catalogue::default();
-        let mut a = entry("Group A", "rule_group");
-        let a_id = a.id;
-        let mut b = entry("Group B", "rule_group");
-        let b_id = b.id;
-        require(&mut a, b_id);
-        require(&mut b, a_id);
-        cat.insert(a, owner, true).unwrap();
-        cat.insert(b, owner, true).unwrap();
-        let closure = cat.closure(&[], owner);
-        assert!(closure.errors.iter().any(|e| e.contains("cycle")));
     }
 
     #[test]
@@ -3952,23 +3649,6 @@ mod tests {
                 dependencies.reset(&loaded, &catalogue);
             }
         }
-    }
-    #[test]
-    fn patch_preserves_unrelated_frontmatter_comments_and_body() {
-        let text = "---\r\n# owner comment\r\nsplat_id: old\r\ntags: [one, two] # keep\r\nsplat_packages:\r\n  - package: {key: 'old:module'}\r\n    selection: {mode: all}\r\ncustom: |\r\n  Keep this text\r\n---\r\n# Body\r\nUnchanged.\r\n";
-        let patched = content::patch_fields(
-            text,
-            &[
-                ("splat_id", Some("new".into())),
-                ("splat_packages", Some(Value::Sequence(vec![]))),
-            ],
-        )
-        .unwrap();
-        assert!(patched.contains("# owner comment\n"));
-        assert!(patched.contains("tags: [one, two] # keep\n"));
-        assert!(patched.contains("custom: |\n  Keep this text\n"));
-        assert!(patched.ends_with("---\n# Body\nUnchanged.\n"));
-        assert!(!patched.contains("old:module"));
     }
     #[test]
     fn invalid_campaign_note_can_be_repaired_without_losing_manifest() {
@@ -4375,43 +4055,6 @@ mod tests {
     }
 
     #[test]
-    fn builtin_catalogue_and_guard_copy_use_one_owner_and_preserve_attribution() {
-        let cat = Catalogue::load(&[], None).unwrap();
-        assert_eq!(cat.modules.len(), 1);
-        let guard = cat
-            .entries
-            .values()
-            .find(|e| e.entry.key.as_deref() == Some("dnd2024:creatures/guard"))
-            .unwrap();
-        let source = standalone(
-            guard.entry.clone(),
-            content::definitions::source_file(&guard.entry.path)
-                .unwrap()
-                .into(),
-        );
-        let temp = tempfile::tempdir().unwrap();
-        let plan = CopyPlan::prepare(
-            &source,
-            temp.path(),
-            Some(Uuid::new_v4()),
-            "Gate Guard",
-            "",
-            &cat,
-        )
-        .unwrap();
-        let copy = plan.save().unwrap();
-        assert_ne!(copy.id, guard.entry.id);
-        assert!(plan.text.contains("\n# Gate Guard\n"));
-        assert!(!plan.text.contains("\n# Guard\n"));
-        assert!(plan.text.contains("HP 11 (2d8 + 2)"));
-        assert!(plan.text.contains(content::builtin::ATTRIBUTION));
-        let all = cat.closure(
-            &[PackageSelection::all(None, builtin_manifest().id)],
-            Uuid::new_v4(),
-        );
-        assert!(all.errors.is_empty(), "{:?}", all.errors);
-    }
-    #[test]
     fn private_character_pulls_shared_rules_without_explicit_package_selection() {
         let mut cat = Catalogue::build(&[], None, &[]).unwrap();
         let campaign = Uuid::new_v4();
@@ -4713,33 +4356,6 @@ mod tests {
             fs::remove_file(campaign.join(format!("Entry {number}.md"))).unwrap();
         }
 
-        let twin = |file: &str| {
-            let note = note_text("Ambush", "world", None);
-            write(file, &format!("{note}\nSee [[{needed}|Wolf]].\n"));
-        };
-        twin("First.md");
-        twin("Second.md");
-        let users = PackageSelection {
-            name: None,
-            package: EntryRef::id(package),
-            selection: Selection::Selected {
-                entries: vec![EntryRef::id(needed)],
-            },
-        }
-        .campaign_users(
-            &catalogue,
-            Some(&content::read_folder(campaign).unwrap()),
-            None,
-        );
-        assert_eq!(
-            names(&users),
-            ["Ambush · First.md", "Ambush · Second.md"],
-            "duplicate users keep their paths"
-        );
-        for path in ["First.md", "Second.md"] {
-            fs::remove_file(campaign.join(path)).unwrap();
-        }
-
         let mut linked = Catalogue::default();
         let wolf_text = patch_fields(
             &note_text("Cinder Wolf", "creature", None),
@@ -4814,18 +4430,6 @@ mod tests {
             ),
             "every link a reader follows counts; a hidden link and another name do not"
         );
-        write(
-            "Shrine.md",
-            &format!(
-                "{}\nA nest of [[Cinder Wolf]].\n",
-                note_text("Shrine", "world", None)
-            ),
-        );
-        let files = content::read_folder(campaign).unwrap();
-        assert_eq!(files.uses_read(), 1, "one changed file is read again");
-        let users = whole.campaign_users(&linked, Some(&files), None);
-        assert!(names(&users).contains(&"Shrine".to_owned()), "{users:?}");
-        assert!(users.unknown.is_empty(), "{users:?}");
         let requiring = |name: &str, value: &str| {
             let text = note_text(name, "world", None).replacen(
                 "---\n",

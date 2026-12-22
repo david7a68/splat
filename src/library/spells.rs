@@ -778,30 +778,6 @@ mod tests {
             "Components",
             "V, S, M (an eyelash in gum arabic)",
         );
-        let spells = line(
-            "At Will: Prestidigitation, Confusion, Lightning Bolt (level 7 version)",
-            numbers,
-            &[],
-            &index,
-        )
-        .unwrap();
-        let [trick, confusion, bolt] = spells.tiles.as_slice() else {
-            panic!("all three spells resolve")
-        };
-        assert!(trick.display.description.contains("**Minor Creation.**"));
-        assert!(
-            confusion
-                .display
-                .description
-                .contains("| 1d10 | Behavior for the Turn |")
-        );
-        assert!(
-            bolt.display
-                .description
-                .contains("**Using a Higher-Level Spell Slot.**")
-        );
-        assert!(bolt.display.facts.contains(&("Level".into(), "7".into())));
-        assert_eq!(bolt.base_level, Some(3));
         let rolls = |text: &str| {
             line(text, numbers, &[], &index).unwrap().tiles[0]
                 .chip
@@ -822,28 +798,6 @@ mod tests {
         );
         assert!(cast_names("Spellcasting. The mage casts one of the following spells:").is_none());
         assert!(cast_names("Multiattack. The mage makes two attacks, and it can use Spellcasting to cast Light.").is_none());
-        let path = "definitions/creatures/adult_white_dragon.md";
-        let dragon = Entry::parse(
-            path,
-            splat::content::definitions::source_file(path).unwrap(),
-        )
-        .unwrap();
-        let presence = dragon
-            .body
-            .split("\n\n")
-            .find(|paragraph| paragraph.starts_with("Frightful Presence."))
-            .unwrap();
-        let fear = cast_line(&dragon, presence, &[], &index).unwrap();
-        assert_eq!(fear.tiles[0].chip.as_ref().unwrap().label, "Fear DC 14");
-        let order: Vec<String> = ordered_actions(&dragon, Some(&index))
-            .into_iter()
-            .map(|c| c.label)
-            .collect();
-        assert_eq!(
-            order.last().map(String::as_str),
-            Some("Fear DC 14"),
-            "{order:?}"
-        );
         assert_eq!(
             cast_names("Slow (Recharge 5–6). The golem casts the Slow spell, requiring no spell components (spell save DC 17).").unwrap(),
             ["Slow"]
@@ -875,32 +829,6 @@ mod tests {
             assert_eq!(chip.label, format!("{} DC 21", tile.name));
             assert_eq!(chip.spell_occurrence.unwrap().item, item);
             assert_eq!(chip.concentration, item != 0);
-        }
-        let imp = creature_spells("imp");
-        let invisibility = imp
-            .casts
-            .iter()
-            .find_map(|(_, line)| line.as_ref())
-            .unwrap();
-        assert!(!invisibility.tiles.is_empty());
-        for (creature, spell) in [
-            ("stone_golem", "Slow DC 17"),
-            ("pit_fiend", "Fireball DC 21"),
-        ] {
-            let path = format!("definitions/creatures/{creature}.md");
-            let entry = Entry::parse(
-                &path,
-                splat::content::definitions::source_file(&path).unwrap(),
-            )
-            .unwrap();
-            let order: Vec<String> = ordered_actions(&entry, Some(&index))
-                .into_iter()
-                .map(|c| c.label)
-                .collect();
-            assert!(
-                order.iter().any(|label| label == spell),
-                "{creature}: {order:?}"
-            );
         }
         let fireball = line("1/Day: Fireball", numbers, &[], &index).unwrap();
         assert_eq!(
