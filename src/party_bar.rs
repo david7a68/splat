@@ -102,6 +102,11 @@ impl Glance {
         stats.into_iter().chain(dc).collect()
     }
 
+    pub fn condition_words(&self) -> String {
+        let words: Vec<_> = self.conditions.iter().map(Condition::words).collect();
+        words.join(" · ")
+    }
+
     pub fn facts(&self) -> Vec<String> {
         let mut hp = vec![format!(
             "HP {}",
@@ -178,6 +183,9 @@ pub struct Measured {
     pub full_word: Option<f32>,
     pub icon_word: Option<f32>,
     pub stats: Vec<f32>,
+    pub conditions: f32,
+    /// The name and the HP, for a member that the bar has no room for.
+    pub words: String,
 }
 
 impl Measured {
@@ -239,6 +247,7 @@ mod tests {
             icon_word: bloodied.then_some(12.0),
             // AC, PP, Ins, DC.
             stats: vec![34.0, 38.0, 36.0, 32.0],
+            ..Default::default()
         }
     }
 

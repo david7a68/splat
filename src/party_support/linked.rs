@@ -136,8 +136,8 @@ impl Party {
 
     pub fn request_combat_sync(&mut self, enabled: bool) {
         if !enabled {
-            let sheets = self.linked.values();
-            let sheets = sheets.map(|sheet| (sheet.name.clone(), &sheet.sync));
+            let sheets = self.linked.iter();
+            let sheets = sheets.map(|(owner, sheet)| (self.sheet_name(*owner), &sheet.sync));
             self.stopping = unfinished(sheets);
         }
         if self.stopping.is_none() {
@@ -238,9 +238,22 @@ impl Party {
         self.linked.values().any(|s| s.sync.pending_changes())
     }
 
-    pub fn sheet_actions(&self) -> impl Iterator<Item = &str> {
-        let sheets = self.linked.values().filter(|s| s.sync.awaiting_action());
-        sheets.map(|sheet| sheet.name.as_str())
+    pub fn sheet_actions(&self) -> impl Iterator<Item = String> {
+        let sheets = self.linked.iter();
+        let sheets = sheets.filter(|(_, sheet)| sheet.sync.awaiting_action());
+        sheets.map(|(owner, _)| self.sheet_name(*owner))
+    }
+
+    /// The name of a sheet, with its numbers when another one has the same name.
+    fn sheet_name(&self, owner: SheetOwner) -> String {
+        let name = |at: &SheetOwner| self.linked.get(at).map_or("", |sheet| &sheet.name);
+        let (own, mut others) = (name(&owner), self.linked.keys().filter(|at| **at != owner));
+        if others.any(|other| name(other) == own) {
+            let (campaign, character) = (owner.campaign, owner.character);
+            format!("{own} · D&D Beyond campaign {campaign} · Character {character}")
+        } else {
+            own.to_owned()
+        }
     }
 
     pub fn needs_sheet_review(&self) -> bool {
@@ -271,7 +284,7 @@ impl Party {
             Some(PendingSheet {
                 owner,
                 values: sync.sheet_edits()?.descriptions(),
-                name: sheet.name.clone(),
+                name: self.sheet_name(owner),
                 advice,
             })
         })
@@ -302,6 +315,7 @@ impl Party {
         if !self.can_discard(owner) {
             return;
         }
+        let name = self.sheet_name(owner);
         let Some(sheet) = self.linked.get_mut(&owner) else {
             return;
         };
@@ -309,7 +323,6 @@ impl Party {
             return;
         };
         sheet.sync.discard_edits();
-        let name = sheet.name.clone();
         let words = format!("Discarded unsent sheet changes for “{name}”.");
         let undo = format!("Undo discard {name}");
         self.acts.done(owner.object(), words, undo, move |party| {

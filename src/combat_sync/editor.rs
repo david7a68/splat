@@ -30,7 +30,6 @@ pub struct Section {
 }
 
 pub struct Editor {
-    pub writable: bool,
     pub unread: Option<String>,
     pub life: Vec<Step>,
     pub inspiration: Option<bool>,
@@ -196,7 +195,6 @@ impl CombatSync {
             .collect();
         let present = self.desired.get("conditions").and_then(Value::as_object);
         Some(Editor {
-            writable: sheet.can_edit,
             unread: (!unread.is_empty()).then(|| {
                 let names = unread.join(", ");
                 format!("Splat cannot read these on the D&D Beyond sheet, so you cannot change them here: {names}.")
@@ -217,9 +215,13 @@ impl CombatSync {
         })
     }
 
+    pub fn edit_blocker(&self, key: &str) -> Option<&'static str> {
+        let sheet = self.sheet().ok_or(WAIT_FOR_READ);
+        sheet.and_then(|sheet| sheet.editable(key)).err()
+    }
+
     fn edit(&mut self, key: &str, field: &str, value: Option<Value>) {
-        let writable = self.sheet().is_some_and(|sheet| sheet.can_edit);
-        if writable
+        if self.edit_blocker(key).is_none()
             && let Some(Value::Object(group)) = self.desired.get_mut(key)
             && group.get(field) != value.as_ref()
         {

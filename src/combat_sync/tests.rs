@@ -521,7 +521,19 @@ fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
         assert!(words.ends_with(&format!(": {name}.")), "{words}");
         let target = json!({"level1": 0});
         assert!(mutations(sync.remote.as_ref().unwrap(), key, &target).is_err());
+        assert_eq!(sync.edit_blocker(key), Some(UNREAD), "{key}");
     }
+    // An unsent change stays, but the DM cannot add to what Splat cannot write.
+    let mut sync = synced(&remote());
+    sync.set_condition(12, true);
+    let mut sheet = full_sheet(true);
+    sheet["conditions"] = json!([{"id": 99}]);
+    sync.simulate_sheet(123, 30, &sheet);
+    let kept = sync.values().clone();
+    assert!(kept["conditions"].get("12").is_some());
+    sync.set_condition(11, true);
+    assert_eq!(sync.edit_blocker("conditions"), Some(UNREAD));
+    assert_eq!(sync.values(), &kept);
 }
 #[test]
 fn a_restarted_sheet_owns_only_its_new_reply() {

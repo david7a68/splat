@@ -466,7 +466,7 @@ impl Splat {
         let inventory = party.reader.inventory.writing().then(|| {
             "D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned()
         });
-        let actions = party.sheet_actions().map(unconfirmed_action);
+        let actions = party.sheet_actions().map(|name| unconfirmed_action(&name));
         rows.extend(inventory.into_iter().chain(actions).map(|line| Work {
             line: line.clone(),
             kind: Kind::Sheet,

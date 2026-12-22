@@ -222,6 +222,15 @@ impl Remote {
         Ok(())
     }
 
+    /// This group's values, or why Splat cannot change them. The editor and the write both ask it.
+    pub fn editable(&self, key: &str) -> Result<&Map<String, Value>, &'static str> {
+        if !self.can_edit {
+            return Err(super::READ_ONLY);
+        }
+        let group = self.groups.get(key).and_then(Value::as_object);
+        group.ok_or(super::UNREAD)
+    }
+
     fn put(&self, route: impl Into<String>, mut body: Value, expected: Value) -> Mutation {
         body["characterId"] = self.id.into();
         Mutation {
@@ -309,8 +318,7 @@ pub(super) fn mutations(
     key: &str,
     target: &Value,
 ) -> Result<Vec<Mutation>, String> {
-    let old = remote.groups.get(key).and_then(Value::as_object);
-    let old = old.ok_or("This combat stat is unavailable on the sheet.")?;
+    let old = remote.editable(key)?;
     let mut target = target.clone();
     target.sort_all_objects();
     let fields = target.as_object().ok_or("Invalid combat values.")?;

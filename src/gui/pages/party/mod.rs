@@ -19,8 +19,8 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
 use splat_campaign::encounter_run::FightRow;
-use splat_party::party_bar::Glance;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use splat_party::party_bar::{Glance, Measured};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -33,13 +33,13 @@ pub struct State {
     reviewing: bool,
     fight: Revised<FightParty>,
     glances: std::cell::RefCell<Memo<Stamp, Arc<Vec<Glance>>>>,
+    measured: Memo<Stamp, Arc<Vec<Measured>>>,
     focus_name: bool,
     pub(crate) page: usize,
     pub(crate) search: sheet::Search,
     reveal: std::cell::Cell<Option<String>>,
     run_room: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(crate) open: HashSet<String>,
-    spell: HashMap<Uuid, String>,
     technical: sheet::Kept<(String, u64), String>,
     spells: sheet::Kept<(Revision, Uuid, String), splat_party::party::SheetEntry>,
     pub(crate) members: list::Ribbon,
@@ -162,6 +162,17 @@ fn glances(root: &SplatRoot) -> Arc<Vec<Glance>> {
     let state = &root.pages.party;
     let make = || root.app.party.glances(&state.fight).into();
     state.glances.borrow_mut().get_or(stamp(root), make).clone()
+}
+
+type Members = (Arc<Vec<Glance>>, Arc<Vec<Measured>>);
+
+/// The members and the widths of their words, for the bar and the tile.
+pub(crate) fn measured(root: &mut SplatRoot, window: &Window) -> Members {
+    root.pages.party.fight.set(open_fight(&root.app));
+    let (stamp, glances) = (stamp(root), glances(root));
+    let widths = || Vec::from_iter(glances.iter().map(|g| bar::measure(window, g))).into();
+    let widths = root.pages.party.measured.get_or(stamp, widths).clone();
+    (glances, widths)
 }
 
 fn conditions(

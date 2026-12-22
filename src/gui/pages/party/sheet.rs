@@ -54,30 +54,31 @@ pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) ->
     kept(&root.pages.party.spells, version, make)
 }
 
-/// The words in `Filter this page`, and the place they are for (`place`).
-pub(crate) type Search = Option<(String, String)>;
+/// The place (`place`), the words in `Filter this page`, and the filter that the menu chose.
+pub(crate) type Search = Option<(String, String, Option<SpellFilter>)>;
 
 fn place(host: &str, record: &EntitySnapshot, page: usize) -> String {
     format!("{host}-search-{}-{page}", record.definition.splat_id)
 }
 
-fn searched<'a>(root: &'a SplatRoot, place: &str) -> Option<&'a str> {
-    let (at, words) = root.pages.party.search.as_ref()?;
-    (at == place).then_some(&**words)
+fn searched<'a>(root: &'a SplatRoot, place: &str) -> (&'a str, Option<SpellFilter>) {
+    let search = root.pages.party.search.as_ref();
+    let search = search.filter(|(at, ..)| at == place);
+    search.map_or(("", None), |(_, words, chosen)| (words, *chosen))
 }
 
-/// A filter's exact words choose it, alone or before other words: `Ritual: fire`.
-fn query(search: &str) -> (&str, Option<SpellFilter>) {
+/// A filter's exact words also choose it, alone or before other words: `Ritual: fire`.
+fn query((search, chosen): (&str, Option<SpellFilter>)) -> (&str, Option<SpellFilter>) {
     let (first, rest) = search.split_once(':').unwrap_or((search, ""));
     let named = |filter: &SpellFilter| filter.words().eq_ignore_ascii_case(first.trim());
     match SpellFilter::ALL.into_iter().find(named) {
         Some(filter) => (rest.trim(), Some(filter)),
-        None => (search.trim(), None),
+        None => (search.trim(), chosen),
     }
 }
 
 fn spell_filters(root: &SplatRoot, place: &str, cx: &Context<SplatRoot>) -> kit::MenuButton {
-    let (rest, selected) = query(searched(root, place).unwrap_or_default());
+    let (rest, selected) = query(searched(root, place));
     let label = selected.map_or("Filters", SpellFilter::words);
     let trigger = Link::new("sheet-spell-filter", label);
     let menu = trigger.small().name("Filter spells");
@@ -85,8 +86,7 @@ fn spell_filters(root: &SplatRoot, place: &str, cx: &Context<SplatRoot>) -> kit:
     let choices = std::iter::once(None).chain(SpellFilter::ALL.map(Some));
     choices.fold(menu, |menu, choice| {
         let words = choice.map_or("All spells", SpellFilter::words);
-        let search = choice.map_or_else(|| rest.to_owned(), |_| format!("{words}: {rest}"));
-        let search = Some((place.to_owned(), search));
+        let search = Some((place.to_owned(), rest.to_owned(), choice));
         let item = kit::MenuItem::new(words).checked(selected == choice);
         menu.item(item.on_click(kit::clicked(cx, move |root| {
             root.pages.party.search.clone_from(&search);
@@ -100,14 +100,16 @@ fn search_field(
     hint: String,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    let words = searched(root, &place).unwrap_or_default().to_owned();
+    let (words, chosen) = searched(root, &place);
     let field = TextField::search_for(
         id(place.clone()),
-        words,
+        words.to_owned(),
         "Filter this page",
         hint,
         cx,
-        move |root, words| root.pages.party.search = Some((place.clone(), words.to_owned())),
+        move |root, words| {
+            root.pages.party.search = Some((place.clone(), words.to_owned(), chosen))
+        },
     );
     let field = field.clearable("sheet-clear-text", "Clear sheet search");
     let field = div().flex_1().min_w_0().child(field);
@@ -143,7 +145,7 @@ pub(super) fn view(
     let place = record
         .map(|record| place("party", record, page))
         .unwrap_or_default();
-    let no_search = searched(root, &place).is_none_or(|words| words.trim().is_empty());
+    let no_search = query(searched(root, &place)) == ("", None);
     let mut side = inventory;
     let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
@@ -353,9 +355,11 @@ pub(crate) fn page_body(
             let field = search_field(root, place.clone(), "Find spells…".into(), cx);
             let field = field.child(spell_filters(root, &place, cx));
             let spells = stat_block::spells(root, record, &place, cx);
+            let help = "Spell text leaves out higher levels and this character’s own bonuses.";
             kit::v_flex()
                 .gap(S)
                 .child(field)
+                .child(kit::help(help))
                 .child(spells)
                 .into_any_element()
         }
@@ -495,7 +499,9 @@ fn details(
     owner: &str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let search = searched(root, &place("party", record, page)).filter(|_| run.is_none());
+    let search = run
+        .is_none()
+        .then(|| searched(root, &place("party", record, page)).0);
     let search = search.unwrap_or_default().trim().to_lowercase();
     let here = run.is_none();
     let actions = run.and_then(|run| run.actions);

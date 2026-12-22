@@ -199,14 +199,11 @@ fn list_and_sheet() {
     shell.expect_member(&members[0], "the remembered character left this party");
 }
 
-/// A full party overflows at every window width. Keep both ends real sheets:
-/// a jump, wheel or key must reach the same sheet as a click.
-fn full_ribbon(shell: &mut Shell) {
-    shell.open_linked_party();
+fn fill_party(shell: &mut Shell, count: usize) {
     shell.update_app(|app| {
         let members = &mut app.party.reader.members;
         let last = members.pop().unwrap();
-        for n in members.len()..79 {
+        for n in members.len()..count - 1 {
             members.push(splat_party::party_sync::Member {
                 id: (9200000 + n).to_string(),
                 name: format!("Player {n}"),
@@ -216,6 +213,13 @@ fn full_ribbon(shell: &mut Shell) {
         members.push(last);
         app.party.reader.glances_changed();
     });
+}
+
+/// A full party overflows at every window width. Keep both ends real sheets:
+/// a jump, wheel or key must reach the same sheet as a click.
+fn full_ribbon(shell: &mut Shell) {
+    shell.open_linked_party();
+    fill_party(shell, 80);
     shell.read_changed("9100002", |wizard| {
         for (level, left, max) in [(1, 3, 4), (2, 0, 3), (3, 2, 2)] {
             let key = format!("spell_slots_{level}");
@@ -283,7 +287,7 @@ fn linked_sheet_layout() {
             assert!(reader.top() >= shell.expect_unclipped("party-sheet-body").bottom());
             shell.expect_unclipped("Fire Bolt");
             shell.capture_step("party-spell-reader__layout");
-            shell.click("Close spell");
+            shell.click("Close Fire Bolt");
             for tab in ["Equipment", "Features", "Background"] {
                 shell.click(tab);
                 shell.capture_step(&format!("party-sheet-{}__layout", tab.to_lowercase()));
@@ -303,6 +307,10 @@ fn linked_sheet_layout() {
         "the ribbon fits more complete cards as it widens: {views:?}"
     );
 }
+/// A DM screen with one tile: the party.
+const PARTY_TILE: &[u8] = br#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+    {"id":"party","col":0,"row":0,"cols":12,"rows":6,"tabs":[{"id":"view","kind":"party"}]}]}]}"#;
+
 fn focus_ribbon(shell: &mut Shell) {
     shell.update(|root, window, cx| {
         let list = root.pages.party.members.focus_handle(cx);
@@ -323,15 +331,18 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("Prepared");
     shell.expect_no_target("Fire Bolt", "the cantrip needs no preparation");
     shell.expect_unclipped("Magic Missile");
-    shell.click_through(&["Clear sheet search", "Fire Bolt"]);
+    shell.type_in("Filter this page", "missile");
+    shell.click("Clear sheet search");
+    shell.expect_no_target("Fire Bolt", "the chosen filter stays");
+    shell.click_through(&["Filter spells", "All spells", "Fire Bolt"]);
     shell.expect_words("Hurl a mote of fire at a creature or object.");
     shell.expect_words("Range: 120 ft");
-    shell.expect_unclipped("Close spell");
+    shell.expect_unclipped("Close Fire Bolt");
     shell.click("Mage Hand");
     assert!(!shell.shows_text("Hurl a mote of fire at a creature or object."));
     shell.expect_words("A spectral hand appears within range.");
-    shell.click("Close spell");
-    shell.expect_no_target("Close spell", "the grid gets the space back");
+    shell.click("Close Mage Hand");
+    shell.expect_no_target("Close Mage Hand", "the grid gets the space back");
     let first = card(&mut shell, "9100001");
     let next = card(&mut shell, "9100002");
     let kestrel = shell.target_starting("Kestrel Dunmoor · ");
@@ -402,8 +413,43 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.click("id:party-shared");
     shell.expect_unclipped("Add item");
     shell.click("id:party-shared");
-    shell.click_through(&["Clear sheet search", "Ashfall", "Read in Lookup"]);
+    shell.click_through(&["Filter spells", "All spells", "Ashfall", "Read in Lookup"]);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
+
+    // A quiet frame and a key build the members in view and measure none.
+    let costs = |count: usize| {
+        let name = format!("party-cost-{count}");
+        let mut shell = Shell::sized(&name, Seed::Campaign, 960., 640.);
+        shell.open_linked_party();
+        fill_party(&mut shell, count);
+        focus_ribbon(&mut shell);
+        let cost = |shell: &mut Shell, key: Option<&str>| {
+            crate::gui::kit::key_list::take_visits();
+            match key {
+                Some(key) => shell.press(key),
+                None => shell.update_and_notify(|_| {}),
+            }
+            crate::gui::kit::key_list::take_visits()
+        };
+        shell.press("home");
+        let mut costs = vec![cost(&mut shell, None), cost(&mut shell, Some("right"))];
+        shell.update_app(|app| {
+            crate::gui::pages::sessions::tests::play_new_session(app);
+            app.sessions.party_bar = Some(true);
+        });
+        shell.click("Session");
+        assert!((1..count).any(|n| shell.has_target(&format!("{n} more"))));
+        costs.push(cost(&mut shell, None));
+        shell.click("DM screen");
+        shell.outside_change(PARTY_TILE);
+        shell.expect_unclipped("tile Party");
+        shell.press("alt-1 down");
+        costs.extend([cost(&mut shell, None), cost(&mut shell, Some("down"))]);
+        costs
+    };
+    let few = costs(8);
+    assert!(few[0] > 0, "{few:?}");
+    assert_eq!(few, costs(80));
 }
 
 pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot) {
@@ -494,9 +540,11 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.replace_in("Filter this page", "unknown");
     shell.expect_unclipped("Arc · Preparation unknown");
     shell.expect_no_target("Aegis", "the sheet reports this spell as prepared");
-    shell.replace_in("Filter this page", "not prepared");
-    shell.expect_unclipped("Shield · Not prepared");
-    shell.expect_no_target("Magic Missile · Always prepared", "the exact inverse");
+    for words in ["not prepared", "unprepared"] {
+        shell.replace_in("Filter this page", words);
+        shell.expect_unclipped("Shield · Not prepared");
+        shell.expect_no_target("Magic Missile · Always prepared", "the exact inverse");
+    }
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "the hidden details are searchable");
     shell.expect_unclipped("Ash Veil");
@@ -1196,10 +1244,7 @@ fn party_sheet_review() {
             held
         );
     }
-    shell.outside_change(
-            br#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
-          {"id":"party","col":0,"row":0,"cols":12,"rows":6,"tabs":[{"id":"view","kind":"party"}]}]}]}"#,
-        );
+    shell.outside_change(PARTY_TILE);
     shell.expect_unclipped("tile Party");
     shell.press("alt-1 down enter");
     assert_eq!(shell.page(), Page::Party);
@@ -1222,6 +1267,15 @@ fn party_sheet_review() {
     shell.expect_words("HP: 57/62 HP, 5 temporary HP");
     shell.click(&format!("Discard changes to {first}"));
     shell.click(&format!("Undo discard {first}"));
+    // Two sheets with one name show their numbers.
+    let campaign = shell.read_app(|app| app.party.selected_owner().unwrap().campaign);
+    let twin = |id: &str| format!("{first} · D&D Beyond campaign {campaign} · Character {id}");
+    shell.read_changed(&b, |sheet| sheet.definition.splat_name.clone_from(&first));
+    shell.expect_unclipped(&format!("Discard changes to {}", twin(&a)));
+    shell.capture("party-sheet-review__02-twins__960x1080");
+    shell.click(&format!("Discard changes to {}", twin(&b)));
+    shell.click(&format!("Undo discard {}", twin(&b)));
+    shell.read_changed(&b, |sheet| sheet.definition.splat_name.clone_from(&second));
     shell.expect_words("HP: 57/62 HP, 5 temporary HP");
     shell.click("Connect D&D Beyond");
     assert_eq!(shell.page(), Page::Settings);
@@ -1806,6 +1860,22 @@ fn shared_inventory_container_actions() {
         let at = shell.expect_unclipped(id).center();
         shell.pointer_batch(vec![pointer::hover(at)]);
     };
+    shell.click("id:inventory-row-201");
+    shell.press("shift-f10 enter");
+    shell.expect_unclipped("Expand Backpack #201");
+    shell.press("shift-f10 enter");
+    shell.expect_unclipped("Collapse Backpack #201");
+    shell.press("shift-f10");
+    shell.capture("party-inventory__bag-menu__960x640");
+    shell.click("Add item to Backpack #201…");
+    shell.expect_words("Adding to Backpack #201");
+    shell.press("escape");
+    let facts = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            let change = &app.party.reader.inventory.question()?.change;
+            change.only_facts().then(|| change.name().to_owned())
+        })
+    };
     let destination = |shell: &mut Shell| {
         shell.expect_unclipped("Put in");
         shell.read_app(|app| bag_of(&app.party.reader.inventory.question().unwrap().change))
@@ -1832,6 +1902,19 @@ fn shared_inventory_container_actions() {
         "Increase Tinderbox count in Backpack #202",
         "the item is in use",
     );
+    shell.click("id:inventory-row-16");
+    assert_eq!(facts(&mut shell).as_deref(), Some("Tinderbox"));
+    shell.click("Close");
+    shell.press("enter");
+    assert_eq!(facts(&mut shell).as_deref(), Some("Tinderbox"));
+    shell.expect_words("This item is in use. Release it on D&D Beyond first.");
+    shell.capture("party-inventory__blocked-facts__960x640");
+    shell.press("escape");
+    shell.click("id:inventory-row-12");
+    assert_eq!(facts(&mut shell), None, "a click leaves the count to use");
+    shell.press("enter");
+    assert_eq!(facts(&mut shell).as_deref(), Some("Lantern"));
+    shell.press("escape");
     hover(&mut shell, "id:inventory-row-12");
     shell.click("Increase Lantern count in Backpack #201");
     shell.click("Collapse Backpack #201");

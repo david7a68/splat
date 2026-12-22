@@ -6,8 +6,9 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px,
 };
-use kit::{RowCommand, RowIds, WithTooltip as _};
+use kit::{RowAction, RowCommand, RowIds, WithTooltip as _};
 use splat_party::inventory::{Bag, Change, Definition, Inventory, Item, MOST, Review};
+use splat_party::party_sync::Reader;
 
 pub(super) const WARNING: &str =
     "This changes the party inventory on D&D Beyond. You cannot undo it in Splat.";
@@ -172,9 +173,7 @@ pub(super) fn pane(
         }
         _ => state.catalog.page(Density::Read.row(), 8),
     };
-    let mut keys = kit::Keys::new(count, page, key_list, |root, at, _, cx| {
-        choose(root, at, cx)
-    });
+    let mut keys = kit::Keys::new(count, page, key_list, choose);
     let mut lines = count;
     if let Some(shown) = inv.catalog_matches() {
         let definitions = std::rc::Rc::new(Definitions(shown.clone()));
@@ -329,32 +328,78 @@ fn rows(
     rows.child(list)
 }
 
-fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
-    let reader = &root.app.party.reader;
-    let Some(item) = reader.inventory.stack(at).cloned() else {
-        return Vec::new();
-    };
-    let waits = reader.inventory_blocked().map(str::to_owned);
-    let blocked = item.blocked.clone().or(waits);
-    let ask = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
-        let change = Change::Leave(item.clone(), 0);
-        root.app.party.reader.inventory.confirm(change);
-        cx.notify();
-    };
-    let remove = RowCommand::keyed(kit::RowAction::Delete, "Remove…", ask);
-    vec![remove.destructive().blocked(blocked)]
+#[derive(Clone, Copy)]
+enum StockAct {
+    Fold { open: bool },
+    Add,
+    Details,
+    Remove,
 }
 
-fn choose(root: &mut SplatRoot, at: usize, cx: &mut Context<SplatRoot>) {
+impl StockAct {
+    fn run(self, item: &Item, root: &mut SplatRoot) {
+        let inv = &mut root.app.party.reader.inventory;
+        match self {
+            Self::Fold { .. } => inv.toggle(item.id),
+            Self::Add => add_item(root, item.bag()),
+            Self::Details => inv.confirm(Change::Leave(item.clone(), item.quantity)),
+            Self::Remove => inv.confirm(Change::Leave(item.clone(), 0)),
+        }
+    }
+}
+
+/// What the DM can do with a stack, and why not, for the row's controls, its keys and its menu.
+fn stock_acts(item: &Item, reader: &Reader) -> Vec<(StockAct, String, Option<String>)> {
+    let (name, waits) = (&item.name, reader.inventory_blocked().map(str::to_owned));
+    let fold = container_open(item, &reader.inventory).map(|open| {
+        let verb = if open { "Collapse" } else { "Expand" };
+        (StockAct::Fold { open }, format!("{verb} {name}"), None)
+    });
+    let add = (StockAct::Add, format!("Add item to {name}"), waits.clone());
+    let details = (StockAct::Details, "Details".into(), None);
+    let blocked = item.blocked.clone().or(waits);
+    let remove = (StockAct::Remove, "Remove".into(), blocked);
+    let bag = fold.into_iter().chain(item.can_store.then_some(add));
+    bag.chain([details, remove]).collect()
+}
+
+fn commands(root: &mut SplatRoot, at: usize) -> Vec<RowCommand<SplatRoot>> {
+    let reader = &root.app.party.reader;
+    let Some(item) = reader.inventory.stack(at) else {
+        return Vec::new();
+    };
+    let command = |(act, label, blocked): (StockAct, String, _)| {
+        let item = item.clone();
+        let run = move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
+            act.run(&item, root);
+            cx.notify();
+        };
+        let command = match act {
+            StockAct::Fold { .. } => RowCommand::menu(label, run),
+            StockAct::Remove => {
+                RowCommand::keyed(RowAction::Delete, label + "…", run).destructive()
+            }
+            _ => RowCommand::menu(label + "…", run),
+        };
+        command.blocked(blocked)
+    };
+    stock_acts(item, reader).into_iter().map(command).collect()
+}
+
+/// Enter shows the facts of any stack. A click leaves a row with a count or a + to its controls.
+fn choose(root: &mut SplatRoot, at: usize, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let reader = &mut root.app.party.reader;
     let free = reader.inventory_blocked().is_none();
     let inv = &mut reader.inventory;
     if let Some(definition) = inv.definition(at).filter(|_| free) {
         let bag = inv.catalog_bag().filter(|_| !definition.loose_only());
-        let change = Change::Add(definition.clone(), 1, bag.cloned());
-        inv.confirm(change);
-        cx.notify();
+        inv.confirm(Change::Add(definition.clone(), 1, bag.cloned()));
+    } else if let Some(item) = inv.stack(at).cloned()
+        && (window.last_input_was_keyboard() || !(item.can_store || item.can_adjust()))
+    {
+        StockAct::Details.run(&item, root);
     }
+    cx.notify();
 }
 
 fn stock_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
@@ -457,15 +502,13 @@ fn stock_row(
     let hovered = root.pages.party.inventory.hovered;
     let revealed =
         hovered == Some(id) || (active && (window.last_input_was_keyboard() || hovered.is_none()));
-    let free = root.app.party.reader.inventory_blocked().is_none();
     let row = |words: String| {
         kit::Row::new(named("row", id), words)
             .bind(keys, at, cx.weak_entity())
             .selected(active)
     };
     let line = if let Some(stacks) = item.contents {
-        let add = revealed && free;
-        bag_line(&item, stacks, inv, add, row, cx).into_any_element()
+        bag_line(&item, stacks, &root.app.party.reader, revealed, row, cx).into_any_element()
     } else {
         let amount = inv.amount(&item);
         let steps = root.app.party.reader.counts_blocked().is_none() && revealed;
@@ -501,8 +544,8 @@ fn stock_row(
 fn bag_line(
     item: &Item,
     stacks: usize,
-    inv: &Inventory,
-    add: bool,
+    reader: &Reader,
+    revealed: bool,
     row: impl Fn(String) -> kit::Row,
     cx: &Context<SplatRoot>,
 ) -> kit::Row {
@@ -512,24 +555,26 @@ fn bag_line(
         0..=1 => item.name.clone(),
         n => format!("{n} × {}", item.name),
     };
-    let fold = container_open(item, inv).map(|open| {
-        let verb = if open { "Collapse" } else { "Expand" };
-        let label = format!("{verb} {}", item.name);
-        let toggle = move |root: &mut SplatRoot, _: &bool| {
-            root.app.party.reader.inventory.toggle(id);
-        };
-        kit::FoldHeading::new(named("toggle", id), label, open).on_toggle(kit::on_edit(cx, toggle))
-    });
-    let add = item.bag().filter(|_| add).map(|bag| {
-        let label = format!("Add item to {}", bag.name);
-        kit::IconButton::new(named("add", id), icons::ADD, label).on_click(cx.listener(
-            move |root, _, _, cx| {
-                cx.stop_propagation();
-                add_item(root, Some(bag.clone()));
-                cx.notify();
-            },
-        ))
-    });
+    let (mut fold, mut add) = (None, None);
+    for (act, label, blocked) in stock_acts(item, reader) {
+        let item = item.clone();
+        match act {
+            StockAct::Fold { open } => {
+                let toggle = kit::on_edit(cx, move |root, _: &bool| act.run(&item, root));
+                let heading = kit::FoldHeading::new(named("toggle", id), label, open);
+                fold = Some(heading.on_toggle(toggle));
+            }
+            StockAct::Add if revealed && blocked.is_none() => {
+                let button = kit::IconButton::new(named("add", id), icons::ADD, label);
+                add = Some(button.on_click(cx.listener(move |root, _, _, cx| {
+                    cx.stop_propagation();
+                    act.run(&item, root);
+                    cx.notify();
+                })));
+            }
+            _ => {}
+        }
+    }
     let color = if stacks == 0 {
         colors().muted
     } else {
@@ -636,6 +681,7 @@ fn question(
     let name = change.name();
     let (title, keep) = match change {
         Change::Add(..) => (format!("Add {name} to party inventory?"), "Cancel"),
+        Change::Leave(..) if change.only_facts() => (name.to_owned(), "Close"),
         Change::Leave(..) => {
             let title = format!("Remove {name} from party inventory?");
             (title, "Keep the item")
@@ -650,6 +696,9 @@ fn question(
     let (dialog, blocked, button) = match change {
         Change::Leave(item, _) => {
             let dialog = stack_facts(dialog, item);
+            if change.only_facts() {
+                return dialog.children(item.blocked.clone().map(kit::help));
+            }
             let label = match item.quantity {
                 1 => "Remove item".to_owned(),
                 n => format!("Remove all {n}"),

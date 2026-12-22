@@ -218,6 +218,22 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
         (loading.reader.member_name(HEROES[0].id), &*sheet.splat_name),
         ("Corrected", "Corrected")
     );
+
+    // A late reply changes nothing, so the refresh that runs still brings its sheet.
+    let old = HEROES[0].snapshot().unwrap();
+    let (mut now, mut next) = (old.clone(), old.clone());
+    now.source.raw_fetched_at += 1;
+    next.source.raw_fetched_at += 2;
+    next.definition.splat_name = "Next".into();
+    let mut reader = Reader::default();
+    reader.members = vec![Member::from(&old)];
+    let sheet = |sheet| Event::Sheet(HEROES[0].id.into(), Box::new(Ok(sheet)));
+    reader.take(sheet(now));
+    let (_running, rx) = mpsc::channel();
+    reader.pending = Some(rx);
+    reader.take_read(Arc::new(old));
+    reader.take(sheet(next));
+    assert_eq!(reader.member_name(HEROES[0].id), "Next");
 }
 
 fn saving(scope: Scope) -> Reader {

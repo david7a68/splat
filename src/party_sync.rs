@@ -735,9 +735,7 @@ impl Reader {
                 };
                 match *result {
                     Ok(record) => {
-                        let newer = self.sheets.get(&id).filter(|_| self.newer.contains(&id));
-                        let record = newer.cloned().unwrap_or_else(|| record.into());
-                        self.accept(record, Some(read));
+                        self.accept(record.into(), Some(read));
                         self.backoff = 0;
                     }
                     Err(error) => {
@@ -807,13 +805,26 @@ impl Reader {
         });
     }
 
-    fn accept(&mut self, mut record: Arc<EntitySnapshot>, save: Option<SheetRead>) {
+    /// The one way in for a sheet (`None`: combat sync or a rest). An older one changes nothing.
+    fn accept(&mut self, record: Arc<EntitySnapshot>, read: Option<SheetRead>) {
         let id = record.source.character_id.clone();
-        if self.online_ids.contains(&id)
-            && let Some(now) = self.sheets.get(&id)
-            && now.source.raw_fetched_at > record.source.raw_fetched_at
-        {
-            record = now.clone();
+        let now = self.sheets.get(&id);
+        let older = now.filter(|now| {
+            let later = now.source.raw_fetched_at > record.source.raw_fetched_at;
+            (later && self.online_ids.contains(&id)) || (read.is_some() && self.newer.contains(&id))
+        });
+        if let Some(now) = older.cloned() {
+            // The DM asked for the file, which gets the newer sheet.
+            if let Some(read @ (SheetRead::Refresh | SheetRead::Replace)) = read {
+                self.save(Job::Sheet(now, read));
+            }
+            return;
+        }
+        // A save reads the campaign's folder, so an equal sheet needs none.
+        let changed = now.is_none_or(|now| !now.same_sheet(&record));
+        let save = read.or(changed.then_some(SheetRead::Automatic));
+        if read.is_none() {
+            self.newer.insert(id.clone());
         }
         self.errors.remove(&id);
         if let Some(row) = self.members.iter_mut().find(|m| m.id == id) {
@@ -827,18 +838,10 @@ impl Reader {
         self.glances_changed();
     }
 
-    /// A sheet that combat sync or a rest read. A save reads the campaign's folder, so an
-    /// equal sheet needs none.
     pub(crate) fn take_read(&mut self, record: Arc<EntitySnapshot>) {
-        let source = &record.source;
-        if self
-            .remote_campaign()
-            .is_none_or(|remote| remote == source.campaign_id)
-        {
-            let now = self.sheet(&source.character_id);
-            let changed = now.is_none_or(|now| !now.same_sheet(&record));
-            self.newer.insert(source.character_id.clone());
-            self.accept(record, changed.then_some(SheetRead::Automatic));
+        let campaign = self.remote_campaign();
+        if campaign.is_none_or(|campaign| campaign == record.source.campaign_id) {
+            self.accept(record, None);
         }
     }
 
