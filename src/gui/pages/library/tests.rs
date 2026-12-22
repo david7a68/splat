@@ -1601,12 +1601,6 @@ Read the row for your class level. A slot is spent when you cast a spell of that
     }
 }
 
-fn duplicate_entry() -> crate::design::outcome::Sentence {
-    crate::design::outcome::Fault::cause(&crate::world::DuplicateIdentity(
-        crate::world::IdentityNoun::Entry,
-    ))
-}
-
 fn shown(shell: &mut Shell, words: &str) -> bool {
     shell.has_text(|text| text.contains(words))
 }
@@ -1995,7 +1989,7 @@ fn package_duplicate_id() {
     let separate_copy = "Make Cinder Wolf copy.md a separate entry";
     let separate_original = "Make Cinder Wolf.md a separate entry";
     assert!(
-        reader_shows(&mut shell, duplicate_entry().as_str())
+        reader_shows(&mut shell, "These two files claim to be the same entry.")
             && shell.bounds(separate_copy).is_some()
             && shell.bounds(separate_original).is_some(),
         "the copy's reader lays out the duplicate warning and both choices: {:?}",
@@ -2893,10 +2887,7 @@ fn copy_to_two_folders() {
         root.app.library.open_link_to(creature.id, path, None);
     });
     reader_action(&mut shell, "Make NPC note");
-    let undo =
-        crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Create, "Aboleth")
-            .label();
-    assert!(shell.page() == Page::World && shell.has_target(&undo));
+    assert!(shell.page() == Page::World && shell.has_target("Undo create Aboleth"));
 }
 
 fn wait_for_copy(shell: &mut Shell) {

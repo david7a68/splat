@@ -21,7 +21,7 @@ use crate::{
     world::file_fault::FileFault,
 };
 use entry::CampaignLink;
-pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
+pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed, discarded};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
 pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
 pub use presentation::Section;

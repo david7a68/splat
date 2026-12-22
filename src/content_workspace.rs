@@ -403,9 +403,6 @@ impl PackageCopy {
     }
 }
 
-pub const UNDO_ENDED_REASON: crate::design::outcome::Sentence =
-    splat::sentence!("A file changed on disk after this change. Undo is no longer available.");
-
 pub type FileEdit = (PathBuf, String, String, String);
 
 pub struct ContentEdits {
@@ -429,7 +426,8 @@ impl ContentEdits {
 
     pub fn inverse_files(&self) -> Result<Vec<FileEdit>, String> {
         if self.act.superseded() {
-            return Err(UNDO_ENDED_REASON.as_str().to_owned());
+            let why = "A file changed on disk after this change. Undo is no longer available.";
+            return Err(why.into());
         }
         let files = self.files.iter().zip(self.act.files());
         let inverse = files.map(|((root, path), change)| {

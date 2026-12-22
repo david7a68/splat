@@ -1039,7 +1039,7 @@ impl Reader {
             let set = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
             if let Some(plan) = plan {
                 if set.unread || (!list && set.before.as_ref() != reader_field(entry, key)) {
-                    return Err(crate::library::NOTE_CHANGED.as_str().into());
+                    return Err(crate::library::NOTE_CHANGED.into());
                 }
                 if set.after.is_none() {
                     return Err(format!(

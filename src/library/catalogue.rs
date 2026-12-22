@@ -20,10 +20,7 @@ pub mod view;
 use crate::{
     campaigns::Campaigns,
     content_workspace::{CampaignDocument, Catalogue, DuplicateCopy},
-    design::{
-        self, icons,
-        outcome::{Sentence, UndoStep},
-    },
+    design::{self, icons},
     matching::{Rank, Typed, with_other},
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
@@ -46,8 +43,7 @@ use uuid::Uuid;
 pub const BUILTIN_NAME: &str = "D&D 2024 · SRD 5.2.1";
 pub const BUILTIN_SHORT: &str = "SRD";
 pub const SAME_ENTRY: &str = "Same entry in two files";
-pub const LINK_UPDATE_UNDO: UndoStep = UndoStep::words("Undo link update");
-pub static NOTE_CHANGED: Sentence = crate::sentence!("This entry changed on disk.");
+pub const NOTE_CHANGED: &str = "This entry changed on disk.";
 
 #[derive(
     Clone,

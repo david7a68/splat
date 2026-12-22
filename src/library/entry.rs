@@ -123,7 +123,8 @@ fn chosen_count(count: index::PackageCount, whole: bool) -> String {
     if whole {
         return "Whole package, including future additions".into();
     }
-    let chosen = design::outcome::chosen_count(count.chosen, count.total, "entries");
+    let [chosen, total] = [count.chosen, count.total].map(design::grouped_number);
+    let chosen = format!("{chosen} of {total} entries chosen");
     match count.needed {
         0 => chosen,
         needed => {
@@ -131,6 +132,10 @@ fn chosen_count(count: index::PackageCount, whole: bool) -> String {
             format!("{chosen} · {needed} required")
         }
     }
+}
+
+pub fn discarded(name: &str) -> String {
+    format!("Discarded the draft of “{name}”.")
 }
 
 /// What the notes that used a lost entry have now.
@@ -314,10 +319,7 @@ impl Library {
             return;
         };
         let (name, text) = (note.name().to_owned(), note.text.to_string());
-        self.undo_loss(
-            design::outcome::discarded_draft(&name).to_string(),
-            format!("Undo discard of {name}"),
-        );
+        self.undo_loss(discarded(&name), format!("Undo discard of {name}"));
         self.draft.replace(text);
         self.just_saved = false;
     }
@@ -469,10 +471,7 @@ impl Library {
                 let words = left_words(words, &loaded.users_of(at));
                 (words, format!("Undo close {name}"))
             }
-            _ => (
-                design::outcome::discarded_draft(&name).to_string(),
-                format!("Undo discard of {name}"),
-            ),
+            _ => (discarded(&name), format!("Undo discard of {name}")),
         };
         self.undo_loss(words, label);
         self.disk = None;
