@@ -2,71 +2,43 @@
 //! choices live in a small file beside the settings file. Keys live in the keyring.
 use super::{
     ANTHROPIC_MODEL, ANTHROPIC_URL, AudioPlan, CODEX_MODEL, Config, KeyService,
-    OPENAI_SPEECH_MODEL, OPENAI_URL, Provider, Request, default_clean_prompt,
-    default_review_prompt,
+    OPENAI_SPEECH_MODEL, OPENAI_URL, Provider, Request,
 };
 use crate::{
     credentials::{KeySlot, Keyring, Secret},
     design::{Acts, Save, Tone},
     recording::{self, Probe},
-    state_context::{StateContext, Waker},
+    state_context::StateContext,
 };
 use serde_json::{Map, Value};
 use splat_campaign::file_batch::{self, Written};
 use splat_content::recovery;
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
+use std::{fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
 use zeroize::Zeroizing;
 
-/// Common services, to fill the address: the name, the API, the address and the model.
-type Preset = (&'static str, Provider, &'static str, &'static str);
-const COMPATIBLE: Provider = Provider::OpenAiCompatible;
-const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
-const LLM_CHOICES: [Preset; 7] = [
-    (
-        "Codex CLI, GPT-6.1 Sol",
-        Provider::CodexCli,
-        "",
-        CODEX_MODEL,
-    ),
-    (
-        "Anthropic",
-        Provider::Anthropic,
-        ANTHROPIC_URL,
-        ANTHROPIC_MODEL,
-    ),
-    ("OpenAI", COMPATIBLE, OPENAI_URL, ""),
-    ("Google Gemini", COMPATIBLE, GEMINI_URL, ""),
-    ("OpenRouter", COMPATIBLE, "https://openrouter.ai/api/v1", ""),
-    (
-        "Ollama on this computer",
-        COMPATIBLE,
-        "http://localhost:11434/v1",
-        "",
-    ),
-    OTHER_SERVICE,
-];
-const SPEECH_CHOICES: [Preset; 4] = [
-    ("OpenAI", COMPATIBLE, OPENAI_URL, OPENAI_SPEECH_MODEL),
-    ("Groq", COMPATIBLE, "https://api.groq.com/openai/v1", ""),
-    (
-        "whisper.cpp on this computer",
-        COMPATIBLE,
-        "http://localhost:8080/v1",
-        "",
-    ),
-    OTHER_SERVICE,
-];
-const OTHER_SERVICE: Preset = ("Another service", COMPATIBLE, "", "");
+const FILE: &str = "session-processing.json";
 const SLOTS: [KeySlot; 2] = [KeySlot::Speech, KeySlot::Llm];
+/// Common services: the name and the address. The last row is a service of the DM's own.
+const SPEECH_SERVICES: &[(&str, &str)] = &[
+    ("OpenAI", OPENAI_URL),
+    ("Groq", "https://api.groq.com/openai/v1"),
+    ("whisper.cpp on this computer", "http://localhost:8080/v1"),
+    ("Another service", ""),
+];
+const LLM_SERVICES: &[(&str, &str)] = &[
+    ("Codex CLI, GPT-6.1 Sol", ""),
+    ("Anthropic", ANTHROPIC_URL),
+    ("OpenAI", OPENAI_URL),
+    (
+        "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    ),
+    ("OpenRouter", "https://openrouter.ai/api/v1"),
+    ("Ollama on this computer", "http://localhost:11434/v1"),
+    ("Another service", ""),
+];
 
-fn presets(slot: KeySlot) -> &'static [Preset] {
-    match slot {
-        KeySlot::Speech => &SPEECH_CHOICES,
-        KeySlot::Llm => &LLM_CHOICES,
-    }
-}
-
-/// One row of a task's service menu. The last row is a service of the DM's own.
+/// One row of a task's service menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ServiceChoice {
     slot: KeySlot,
@@ -75,15 +47,52 @@ pub struct ServiceChoice {
 
 impl ServiceChoice {
     pub fn menu(slot: KeySlot) -> impl Iterator<Item = (Self, &'static str)> {
-        (0..presets(slot).len()).map(move |at| (Self { slot, at }, presets(slot)[at].0))
+        let rows = Self::table(slot).iter().enumerate();
+        rows.map(move |(at, (name, _))| (Self { slot, at }, *name))
+    }
+
+    fn table(slot: KeySlot) -> &'static [(&'static str, &'static str)] {
+        match slot {
+            KeySlot::Speech => SPEECH_SERVICES,
+            KeySlot::Llm => LLM_SERVICES,
+        }
+    }
+
+    /// The row of a service, else the last one.
+    fn of(slot: KeySlot, (provider, address): (Provider, &str)) -> Self {
+        let last = Self::table(slot).len() - 1;
+        let rows = (0..last).map(|at| Self { slot, at });
+        let is = |row: &Self| (row.provider(), row.address()) == (provider, address);
+        { rows }.find(is).unwrap_or(Self { slot, at: last })
     }
 
     pub fn name(self) -> &'static str {
-        presets(self.slot)[self.at].0
+        Self::table(self.slot)[self.at].0
+    }
+
+    fn address(self) -> &'static str {
+        Self::table(self.slot)[self.at].1
+    }
+
+    fn provider(self) -> Provider {
+        match (self.slot, self.at) {
+            (KeySlot::Llm, 0) => Provider::CodexCli,
+            (KeySlot::Llm, 1) => Provider::Anthropic,
+            _ => Provider::OpenAiCompatible,
+        }
+    }
+
+    fn model(self) -> &'static str {
+        match (self.slot, self.at) {
+            (KeySlot::Speech, 0) => OPENAI_SPEECH_MODEL,
+            (KeySlot::Llm, 0) => CODEX_MODEL,
+            (KeySlot::Llm, 1) => ANTHROPIC_MODEL,
+            _ => "",
+        }
     }
 
     pub fn custom(self) -> bool {
-        self.at + 1 == presets(self.slot).len()
+        self.at + 1 == Self::table(self.slot).len()
     }
 }
 
@@ -94,22 +103,25 @@ fn shown_address(address: &str) -> &str {
 }
 
 /// A service's short name, else its address.
-fn service_name(provider: Provider, address: &str) -> &str {
+fn service_name(slot: KeySlot, provider: Provider, address: &str) -> &str {
     let address = address.trim().trim_end_matches('/');
+    let row = ServiceChoice::of(slot, (provider, address));
     if address.is_empty() {
-        return "this service";
+        "this service"
+    } else if row.custom() {
+        shown_address(address)
+    } else {
+        row.name()
     }
-    let mut known = SPEECH_CHOICES.iter().chain(&LLM_CHOICES);
-    known
-        .find(|(_, kind, url, _)| *kind == provider && *url == address)
-        .map_or_else(|| shown_address(address), |(name, ..)| name)
 }
 
-fn task(slot: KeySlot) -> &'static str {
-    match slot {
+/// `speech key (OpenAI)`.
+fn key_name(slot: KeySlot, provider: Provider, address: &str) -> String {
+    let task = match slot {
         KeySlot::Speech => "speech",
         KeySlot::Llm => "transcript and summary",
-    }
+    };
+    format!("{task} key ({})", service_name(slot, provider, address))
 }
 
 fn capital(words: &str) -> String {
@@ -132,12 +144,11 @@ pub enum Prompt {
     Review,
 }
 
-impl Prompt {
-    /// The field in the settings file, the object in words, and Splat's own instructions.
-    fn parts(self) -> (&'static str, &'static str, fn() -> String) {
-        match self {
-            Self::Clean => ("clean_prompt", "first pass", default_clean_prompt),
-            Self::Review => ("review_prompt", "second pass", default_review_prompt),
+impl Config {
+    fn prompt(&self, prompt: Prompt) -> &str {
+        match prompt {
+            Prompt::Clean => &self.clean_prompt,
+            Prompt::Review => &self.review_prompt,
         }
     }
 }
@@ -151,8 +162,8 @@ enum FileState {
     Unreadable(String),
     /// The file that Splat read or wrote is gone.
     Gone,
-    /// The fields that the DM and an outside edit both changed, with the file's values.
-    Conflict(Vec<(String, Value)>),
+    /// It changed outside Splat under the form's own changes: `saved` against `draft`.
+    Conflict,
 }
 
 /// The DM's choice about the settings file.
@@ -169,16 +180,14 @@ pub enum Press {
 /// A line under the form: its tone, its words, and the choices it offers.
 pub type Note = (Tone, String, &'static [(&'static str, Press)]);
 
-/// One edited field. A conflict still needs a choice after a restart, even if the file did not
-/// change again.
+/// The form's changes in a local draft. No key goes into it.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Edit {
-    before: Value,
-    mine: Value,
+struct Kept {
+    had_file: bool,
     conflict: bool,
+    before: Config,
+    mine: Config,
 }
-
-type Edits = BTreeMap<String, Edit>;
 
 fn fields(config: &Config) -> Map<String, Value> {
     match serde_json::to_value(config) {
@@ -187,137 +196,26 @@ fn fields(config: &Config) -> Map<String, Value> {
     }
 }
 
-fn value_words(value: &Value) -> &str {
-    value.as_str().unwrap_or("nothing")
+#[derive(Clone, PartialEq)]
+enum Errand {
+    List,
+    Save(KeyService),
+    Remove(KeyService),
 }
 
-fn field_words(field: &str) -> &str {
-    match field {
-        "input" => "Input",
-        "speech_url" => "Speech address",
-        "speech_model" => "Speech model",
-        "provider" => "Transcript and summary service",
-        "llm_url" => "Transcript and summary address",
-        "llm_model" => "Transcript and summary model",
-        "clean_prompt" => "First pass instructions",
-        "review_prompt" => "Second pass instructions",
-        other => other,
-    }
-}
-
-type Reply<T> = mpsc::Receiver<Result<T, String>>;
-
-/// The keyring can wait on a locked wallet, so no call runs on the UI thread.
-fn in_background<T: Send + 'static>(
-    wake: &Waker,
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Reply<T> {
-    let (tx, rx) = mpsc::channel();
-    let wake = wake.clone();
-    std::thread::spawn(move || {
-        let _ = tx.send(work());
-        wake.request_repaint();
-    });
-    rx
-}
-
-fn answer<T>(rx: &Reply<T>) -> Option<Result<T, String>> {
-    match rx.try_recv() {
-        Ok(result) => Some(result),
-        Err(mpsc::TryRecvError::Empty) => None,
-        Err(_) => Some(Err("The keyring stopped responding.".into())),
-    }
-}
-
-/// The key of one service.
-struct Key {
-    service: KeyService,
-    /// A key that the keyring does not hold yet. It goes when Splat closes.
-    held: Option<Secret>,
-    /// The keyring holds a key for the service, also under a held one.
-    kept: bool,
-    state: KeyState,
-}
-
-enum KeyState {
-    Rest,
-    Saving(Reply<()>),
-    NotSaved(String),
-    Removing(Reply<()>),
-    NotRemoved(String),
-}
-
-impl Key {
-    fn saved(service: KeyService) -> Self {
-        Self {
-            service,
-            held: None,
-            kept: true,
-            state: KeyState::Rest,
-        }
-    }
-
-    /// A key that is going, or that could not go, is never sent.
-    fn usable(&self) -> bool {
-        !matches!(self.state, KeyState::Removing(_) | KeyState::NotRemoved(_))
-    }
-
-    fn pending(&self) -> Option<&'static str> {
-        match self.state {
-            KeyState::Saving(_) => Some("Saving the key…"),
-            KeyState::Removing(_) => Some("Removing the key…"),
-            _ => None,
-        }
-    }
-
-    fn fault(&self) -> Option<String> {
-        match &self.state {
-            KeyState::NotSaved(error) => Some(format!(
-                "{error} Splat keeps this key until it closes. An older key may still be saved."
-            )),
-            KeyState::NotRemoved(error) => Some(format!(
-                "{error} The key may still be saved. Try removing it again."
-            )),
-            _ => None,
-        }
-    }
-
-    /// False when its removal is done.
-    fn poll(&mut self) -> bool {
-        match &self.state {
-            KeyState::Saving(rx) => match answer(rx) {
-                Some(Ok(())) => *self = Self::saved(self.service.clone()),
-                Some(Err(error)) => self.state = KeyState::NotSaved(error),
-                None => {}
-            },
-            KeyState::Removing(rx) => match answer(rx) {
-                Some(Ok(())) => return false,
-                Some(Err(error)) => self.state = KeyState::NotRemoved(error),
-                None => {}
-            },
-            _ => {}
-        }
-        true
-    }
-}
-
-#[derive(Default)]
-enum Listing {
-    #[default]
-    Ready,
-    Checking(Reply<Vec<KeyService>>),
-    Failed(String),
-}
-
-/// The keys of one task.
+/// The keys of one task. The keyring runs one errand at a time, and answers with its list. It
+/// can wait on a locked wallet, so no errand runs on the UI thread.
 #[derive(Default)]
 struct Keys {
     /// The key in the field, for the service that the form shows.
     typing: Secret,
     /// The field starts anew with each service, so that its history holds no other key.
     revision: u64,
-    listing: Listing,
-    all: Vec<Key>,
+    saved: Vec<KeyService>,
+    /// Keys that the keyring does not hold yet. They go when Splat closes.
+    held: Vec<(KeyService, Secret)>,
+    errand: Option<(Errand, mpsc::Receiver<Result<Vec<KeyService>, String>>)>,
+    fault: Option<(Errand, String)>,
 }
 
 impl Keys {
@@ -330,29 +228,84 @@ impl Keys {
         !self.typing.trim().is_empty()
     }
 
-    fn busy(&self) -> bool {
-        self.all.iter().any(|key| key.pending().is_some())
-    }
-
-    fn find(&self, service: &KeyService) -> Option<&Key> {
-        self.all.iter().find(|key| key.service == *service)
+    fn run(&mut self, ctx: &StateContext, vault: &Keyring, slot: KeySlot, errand: Errand) {
+        let (vault, job, held) = (vault.clone(), errand.clone(), self.held.clone());
+        let reply = ctx.background(move || {
+            match &job {
+                Errand::List => {}
+                Errand::Save(service) => {
+                    for (_, secret) in held.iter().filter(|(owner, _)| owner == service) {
+                        vault.save(service, secret)?;
+                    }
+                }
+                Errand::Remove(service) => vault.forget(service)?,
+            }
+            vault.list(slot)
+        });
+        (self.errand, self.fault) = (Some((errand, reply)), None);
     }
 
     fn poll(&mut self) {
-        if let Listing::Checking(rx) = &self.listing
-            && let Some(result) = answer(rx)
-        {
-            self.listing = match result {
-                Ok(services) => {
-                    self.all = services.into_iter().map(Key::saved).collect();
-                    Listing::Ready
+        let Some((_, reply)) = &self.errand else {
+            return;
+        };
+        let result = match reply.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            result => result.unwrap_or(Err("The keyring stopped responding.".into())),
+        };
+        match (result, self.errand.take()) {
+            (Ok(saved), errand) => {
+                self.saved = saved;
+                if let Some((Errand::Save(service), _)) = errand {
+                    self.held.retain(|(owner, _)| *owner != service);
                 }
-                Err(error) => Listing::Failed(error),
-            };
+            }
+            (Err(error), errand) => self.fault = errand.map(|(errand, _)| (errand, error)),
         }
-        self.all.retain_mut(Key::poll);
+    }
+
+    fn held(&self, service: &KeyService) -> Option<&Secret> {
+        let mut held = self.held.iter();
+        Some(&held.find(|(owner, _)| owner == service)?.1)
+    }
+
+    fn has(&self, service: &KeyService) -> bool {
+        self.held(service).is_some() || self.saved.contains(service)
+    }
+
+    /// A key that is going, or that could not go, is never sent.
+    fn usable(&self, service: &KeyService) -> bool {
+        let removal = Errand::Remove(service.clone());
+        let running = self.errand.as_ref().map(|(errand, _)| errand);
+        let failed = self.fault.as_ref().map(|(errand, _)| errand);
+        self.has(service) && running != Some(&removal) && failed != Some(&removal)
+    }
+
+    /// The words of an errand for the whole list, or for this key.
+    fn doing(&self, key: Option<&KeyService>) -> Option<&'static str> {
+        match &self.errand.as_ref()?.0 {
+            Errand::List => Some("Checking saved keys…"),
+            Errand::Save(owner) => (key == Some(owner)).then_some("Saving the key…"),
+            Errand::Remove(owner) => (key == Some(owner)).then_some("Removing the key…"),
+        }
+    }
+
+    fn fault(&self, service: &KeyService) -> Option<String> {
+        let (error, rest) = match &self.fault {
+            Some((Errand::Remove(owner), error)) if owner == service => (
+                error.as_str(),
+                "The key may still be saved. Try removing it again.",
+            ),
+            Some((Errand::Save(owner), error)) if owner == service => (error.as_str(), HELD),
+            _ if self.held(service).is_some() && self.errand.is_none() => ("", HELD),
+            _ => return None,
+        };
+        Some(format!("{error} {rest}").trim_start().to_owned())
     }
 }
+
+const WAIT: &str = "Wait for the previous key change to finish.";
+const HELD: &str = "Splat keeps this key until it closes. An older key may still be saved.";
 
 /// A key's row: what it is for, and what the DM can do with it.
 #[derive(Clone)]
@@ -442,8 +395,6 @@ pub struct ProcessingSettings {
     save_error: Option<String>,
     /// Undo of Discard and of each instruction's Reset.
     pub acts: Acts<Self>,
-    /// The form as each service left it, so that a second look finds its address and model.
-    choices: Vec<(ServiceChoice, Config)>,
     focus: Option<RecordingDestination>,
     /// A recording is live, so a new input cannot apply to it.
     pub recording_now: bool,
@@ -452,7 +403,7 @@ pub struct ProcessingSettings {
     probed: Option<Instant>,
     sound: Option<SoundCheck>,
     codex_found: bool,
-    wake: Waker,
+    ctx: StateContext,
     vault: Keyring,
     keys: [Keys; 2],
     replacing: Option<KeyReplacement>,
@@ -464,11 +415,11 @@ impl ProcessingSettings {
     pub fn poll(&mut self, ctx: &StateContext) {
         if !self.started {
             self.started = true;
-            self.wake = ctx.waker();
+            self.ctx = ctx.clone();
             let test = cfg!(any(test, feature = "test-support"));
             if !test {
                 self.path = directories::ProjectDirs::from("", "", "splat")
-                    .map(|dirs| dirs.config_dir().join("session-processing.json"));
+                    .map(|dirs| dirs.config_dir().join(FILE));
             }
             self.read_file();
             self.probing = Some(recording::probe());
@@ -652,21 +603,17 @@ impl ProcessingSettings {
                 self.keys[slot as usize].clear();
             }
         }
-        for (old, new, prompt) in [
-            (&self.draft.clean_prompt, &draft.clean_prompt, Prompt::Clean),
-            (
-                &self.draft.review_prompt,
-                &draft.review_prompt,
-                Prompt::Review,
-            ),
-        ] {
-            if old != new {
-                self.acts.changed(prompt.parts().0);
+        let old = std::mem::replace(&mut self.draft, draft);
+        for prompt in [Prompt::Clean, Prompt::Review] {
+            if old.prompt(prompt) != self.prompt(prompt) {
+                self.acts.changed(prompt as usize);
             }
         }
         self.acts.changed(FORM);
         self.just_saved = false;
-        self.draft = draft;
+        if self.draft == self.saved && self.file == FileState::Conflict {
+            self.file = FileState::InStep;
+        }
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut Config)) {
@@ -689,14 +636,11 @@ impl ProcessingSettings {
     }
 
     pub fn prompt(&self, prompt: Prompt) -> &str {
-        match prompt {
-            Prompt::Clean => &self.draft.clean_prompt,
-            Prompt::Review => &self.draft.review_prompt,
-        }
+        self.draft.prompt(prompt)
     }
 
     pub fn prompt_changed(&self, prompt: Prompt) -> bool {
-        self.prompt(prompt) != prompt.parts().2()
+        self.prompt(prompt) != Config::default().prompt(prompt)
     }
 
     pub fn set_prompt(&mut self, prompt: Prompt, words: &str) {
@@ -708,13 +652,13 @@ impl ProcessingSettings {
 
     /// Splat's own instructions come back in the form, with Undo of the DM's words.
     pub fn reset_prompt(&mut self, prompt: Prompt) {
-        let (field, pass, own) = prompt.parts();
         let words = self.prompt(prompt).to_owned();
-        self.set_prompt(prompt, &own());
+        let pass = ["first", "second"][prompt as usize];
+        self.set_prompt(prompt, Config::default().prompt(prompt));
         self.acts.done(
-            field,
-            format!("{} instructions are Splat’s own again.", capital(pass)),
-            format!("Undo change to {pass} instructions"),
+            prompt as usize,
+            format!("{} pass instructions are Splat’s own again.", capital(pass)),
+            format!("Undo change to {pass} pass instructions"),
             move |settings: &mut Self| {
                 settings.set_prompt(prompt, &words);
                 Ok(())
@@ -727,7 +671,6 @@ impl ProcessingSettings {
         let draft = self.draft.clone();
         self.set_draft(self.saved.clone());
         self.keys.iter_mut().for_each(Keys::clear);
-        self.choices.clear();
         self.just_saved = false;
         self.save_error = None;
         if draft != self.saved {
@@ -744,14 +687,7 @@ impl ProcessingSettings {
     }
 
     pub fn selected_service(&self, slot: KeySlot) -> ServiceChoice {
-        let (provider, address) = self.draft.service(slot);
-        let known = |(_, kind, url, _): &Preset| *kind == provider && *url == address;
-        let last = presets(slot).len() - 1;
-        let at = presets(slot)[..last].iter().position(known);
-        ServiceChoice {
-            slot,
-            at: at.unwrap_or(last),
-        }
+        ServiceChoice::of(slot, self.draft.service(slot))
     }
 
     pub fn uses_codex(&self) -> bool {
@@ -765,62 +701,46 @@ impl ProcessingSettings {
     /// Gives the change back when it would drop a pasted key: the DM must agree first.
     pub fn edit_service(&mut self, change: ServiceEdit) -> Option<(KeySlot, ServiceEdit)> {
         let slot = match &change {
-            ServiceEdit::Service(choice) => {
-                (*choice != self.selected_service(choice.slot)).then_some(choice.slot)
-            }
+            ServiceEdit::Service(choice) if *choice == self.selected_service(choice.slot) => None,
+            ServiceEdit::Service(choice) => Some(choice.slot),
             ServiceEdit::Text(Setting::SpeechUrl, _) => Some(KeySlot::Speech),
             ServiceEdit::Text(Setting::LlmUrl, _) => Some(KeySlot::Llm),
             ServiceEdit::Text(..) => None,
         };
-        if let Some(slot) = slot.filter(|slot| self.keys[*slot as usize].pasted()) {
+        if let Some(slot) = slot.filter(|slot| self.pasted_key(*slot)) {
             return Some((slot, change));
         }
         self.apply_service(change);
         None
     }
 
+    /// The saved service comes back with its own address and model.
     pub fn apply_service(&mut self, change: ServiceEdit) {
-        let chosen = match change {
-            ServiceEdit::Service(chosen) => chosen,
-            ServiceEdit::Text(setting, words) => {
-                return self.edit(|draft| match setting {
-                    Setting::SpeechUrl => draft.speech_url = words,
-                    Setting::SpeechModel => draft.speech_model = words,
-                    Setting::LlmUrl => draft.llm_url = words,
-                    Setting::LlmModel => draft.llm_model = words,
+        let saved = self.saved.clone();
+        match change {
+            ServiceEdit::Text(setting, words) => self.edit(|draft| match setting {
+                Setting::SpeechUrl => draft.speech_url = words,
+                Setting::SpeechModel => draft.speech_model = words,
+                Setting::LlmUrl => draft.llm_url = words,
+                Setting::LlmModel => draft.llm_model = words,
+            }),
+            ServiceEdit::Service(chosen) if chosen == self.selected_service(chosen.slot) => {}
+            ServiceEdit::Service(chosen) => {
+                let back = chosen == ServiceChoice::of(chosen.slot, saved.service(chosen.slot));
+                let own = |saved: String, own: &str| if back { saved } else { own.to_owned() };
+                self.edit(|draft| match chosen.slot {
+                    KeySlot::Speech => {
+                        draft.speech_url = own(saved.speech_url, chosen.address());
+                        draft.speech_model = own(saved.speech_model, chosen.model());
+                    }
+                    KeySlot::Llm => {
+                        draft.provider = chosen.provider();
+                        draft.llm_url = own(saved.llm_url, chosen.address());
+                        draft.llm_model = own(saved.llm_model, chosen.model());
+                    }
                 });
             }
-        };
-        let current = self.selected_service(chosen.slot);
-        if chosen == current {
-            return;
         }
-        self.choices.retain(|(choice, _)| *choice != current);
-        self.choices.push((current, self.draft.clone()));
-        let (_, provider, url, model) = presets(chosen.slot)[chosen.at];
-        let known = self.choices.iter().find(|(choice, _)| *choice == chosen);
-        let from = known.map_or_else(
-            || Config {
-                provider,
-                speech_url: url.into(),
-                speech_model: model.into(),
-                llm_url: url.into(),
-                llm_model: model.into(),
-                ..Config::default()
-            },
-            |(_, form)| form.clone(),
-        );
-        self.edit(|draft| match chosen.slot {
-            KeySlot::Speech => {
-                draft.speech_url = from.speech_url;
-                draft.speech_model = from.speech_model;
-            }
-            KeySlot::Llm => {
-                draft.provider = from.provider;
-                draft.llm_url = from.llm_url;
-                draft.llm_model = from.llm_model;
-            }
-        });
     }
 
     pub fn settings_draft(&self) -> bool {
@@ -840,21 +760,22 @@ impl ProcessingSettings {
     }
 
     pub fn save_state(&self) -> Save<'static> {
-        let shown = SLOTS.map(|slot| self.draft_key(slot).map(|key| &key.state));
-        let any = |which: fn(&KeyState) -> bool| shown.iter().flatten().any(|key| which(key));
-        let changed = self.settings_unsaved();
-        let key_failed = self.just_saved && any(|key| matches!(key, KeyState::NotSaved(_)));
+        let any = |is: fn(&Keys, &KeyService) -> bool| {
+            let shown = |slot| Some((&self.keys[slot as usize], self.draft.key_service(slot)?));
+            let mut shown = SLOTS.into_iter().filter_map(shown);
+            self.just_saved && shown.any(|(keys, service)| is(keys, &service))
+        };
         let waits = self.key_wait().or(match self.file {
             FileState::Unreadable(_) => Some("Read the settings file again, or replace it, first."),
             FileState::Gone => Some("Make the settings file again first."),
             _ => None,
         });
         Save {
-            changed,
+            changed: self.settings_unsaved(),
             waits: waits.map(Into::into),
-            conflict: matches!(self.file, FileState::Conflict(_)),
-            failed: self.save_error.is_some() || key_failed,
-            saved: self.just_saved && !any(|key| matches!(key, KeyState::Saving(_))),
+            conflict: self.file == FileState::Conflict,
+            failed: self.save_error.is_some() || any(|keys, key| keys.fault(key).is_some()),
+            saved: self.just_saved && !any(|keys, key| keys.held(key).is_some()),
             ..Save::default()
         }
     }
@@ -871,12 +792,9 @@ impl ProcessingSettings {
         if self.key_wait().is_some() {
             return;
         }
-        let keys: Vec<KeyRow> = SLOTS
-            .into_iter()
-            .filter(|slot| self.keys[*slot as usize].pasted())
-            .filter_map(|slot| self.draft_key(slot))
-            .map(|key| self.key_row(key))
-            .collect();
+        let pasted = SLOTS.into_iter().filter(|slot| self.pasted_key(*slot));
+        let replaced = pasted.filter_map(|slot| self.shown_key(slot));
+        let keys: Vec<_> = replaced.map(|service| self.key_row(&service)).collect();
         if keys.is_empty() {
             self.commit(repair);
         } else {
@@ -896,12 +814,10 @@ impl ProcessingSettings {
 
     fn commit(&mut self, repair: bool) {
         self.save_error = None;
-        if let Err(words) = self.write_file(repair) {
-            self.save_error = words;
+        if !self.write_file(repair) {
             return;
         }
         self.saved = self.draft.clone();
-        self.choices.clear();
         self.focus = None;
         self.just_saved = true;
         self.acts.changed(FORM);
@@ -917,62 +833,46 @@ impl ProcessingSettings {
         }
     }
 
-    /// Writes only over the bytes that Splat read. After an outside edit, one more try with the
-    /// merged form, unless the edit took the service from under a pasted key. `Err(None)`: the
-    /// file's own state says why.
-    fn write_file(&mut self, repair: bool) -> Result<(), Option<String>> {
+    /// Writes only over the bytes that Splat read. An outside edit that changed nothing of the
+    /// form gets one more try.
+    fn write_file(&mut self, repair: bool) -> bool {
         let Some(path) = self.path.clone() else {
-            return Ok(());
+            return true;
         };
-        let pasted = SLOTS.map(|slot| self.keys[slot as usize].pasted());
         for _ in 0..2 {
-            let broken = matches!(self.file, FileState::Unreadable(_) | FileState::Gone);
-            if repair != broken || matches!(self.file, FileState::Conflict(_)) {
-                break;
-            }
             // A field that Splat does not know stays.
             let seen = self.seen.as_deref();
             let mut object: Map<String, Value> = seen
                 .and_then(|bytes| serde_json::from_slice(bytes).ok())
                 .unwrap_or_default();
             object.extend(fields(&self.draft));
-            let bytes = serde_json::to_vec_pretty(&object).map_err(|e| Some(e.to_string()))?;
+            let bytes = serde_json::to_vec_pretty(&object).unwrap_or_default();
             match file_batch::write(&path, seen, &bytes) {
                 Written::Done(()) => {
-                    self.seen = Some(bytes);
-                    self.file = FileState::InStep;
-                    return Ok(());
+                    (self.seen, self.file) = (Some(bytes), FileState::InStep);
+                    return true;
                 }
-                Written::Refused(reason) if reason.changed() => self.read_file(),
-                outcome => {
-                    let mut words = outcome.words(&path).unwrap_or_default();
-                    if self.pasted_keys() {
-                        words.push_str(" No keys changed.");
+                Written::Refused(reason) if reason.changed() => {
+                    self.read_file();
+                    if self.file != FileState::InStep {
+                        return false;
                     }
-                    return Err(Some(words));
+                    if repair {
+                        break;
+                    }
                 }
-            }
-            let lost: String = SLOTS
-                .into_iter()
-                .filter(|slot| pasted[*slot as usize] && !self.keys[*slot as usize].pasted())
-                .map(|slot| {
-                    let task = task(slot);
-                    format!(" The {task} service changed outside Splat. Check the address and paste the {task} key again.")
-                })
-                .collect();
-            if !lost.is_empty() {
-                return Err(Some(format!("No keys changed.{lost}")));
-            }
-            if repair {
-                break;
+                outcome => {
+                    self.save_error = outcome.words(&path);
+                    return false;
+                }
             }
         }
-        let again = "The settings file changed again. Check it and try again.";
-        Err((self.file == FileState::InStep).then(|| again.into()))
+        self.save_error = Some("The settings file changed again. Check it and try again.".into());
+        false
     }
 
-    /// Reads the file, and puts the DM's edits over it. A field that only one side changed takes
-    /// that side's value. A field that both changed waits for the DM's choice.
+    /// The form follows a file that changed, unless it has changes of its own. Then the DM
+    /// chooses a version.
     fn read_file(&mut self) {
         let Some(path) = &self.path else { return };
         let bytes = match fs::read(path) {
@@ -984,141 +884,97 @@ impl ProcessingSettings {
                 return;
             }
         };
-        let had_file = self.seen.is_some();
-        self.seen = bytes;
+        let had_file = std::mem::replace(&mut self.seen, bytes).is_some();
         let file = match &self.seen {
-            Some(bytes) => serde_json::from_slice(bytes).ok(),
             None if had_file => {
                 self.file = FileState::Gone;
                 return;
             }
-            None => Some(Config::default()),
+            None => Config::default(),
+            Some(bytes) => match serde_json::from_slice(bytes) {
+                Ok(file) => file,
+                Err(_) => {
+                    self.file = FileState::Unreadable(format!("{FILE} could not be read."));
+                    return;
+                }
+            },
         };
-        let Some(file) = file else {
-            self.file = FileState::Unreadable(format!("{} could not be read.", self.file_name()));
-            return;
-        };
-        let edits = self.edits();
-        self.choices.clear();
+        let same = file == self.saved || file == self.draft;
+        let follow = !self.settings_unsaved();
         self.saved = file;
         self.file = FileState::InStep;
-        self.apply_edits(edits);
-    }
-
-    fn file_name(&self) -> String {
-        let name = self.path.as_ref().and_then(|path| path.file_name());
-        name.map_or("The settings file".into(), |name| {
-            name.to_string_lossy().into_owned()
-        })
-    }
-
-    fn edits(&self) -> Edits {
-        let mut saved = fields(&self.saved);
-        let conflicts: &[(String, Value)] = match &self.file {
-            FileState::Conflict(conflicts) => conflicts,
-            _ => &[],
-        };
-        fields(&self.draft)
-            .into_iter()
-            .filter_map(|(field, mine)| {
-                let before = saved.remove(&field).unwrap_or_default();
-                let conflict = conflicts.iter().any(|(name, _)| *name == field);
-                let edit = Edit {
-                    before,
-                    mine,
-                    conflict,
-                };
-                (edit.before != edit.mine).then_some((field, edit))
-            })
-            .collect()
-    }
-
-    fn apply_edits(&mut self, mut edits: Edits) {
-        let mut merged = fields(&self.saved);
-        let mut conflicts = Vec::new();
-        for (field, value) in &mut merged {
-            let Some(edit) = edits.remove(field).filter(|edit| edit.mine != *value) else {
-                continue;
-            };
-            let theirs = std::mem::replace(value, edit.mine);
-            if edit.conflict || edit.before != theirs {
-                conflicts.push((field.clone(), theirs));
-            }
-        }
-        if let Ok(draft) = serde_json::from_value(Value::Object(merged)) {
-            self.set_draft(draft);
-        }
-        if !conflicts.is_empty() && self.file == FileState::InStep {
-            self.file = FileState::Conflict(conflicts);
+        if follow {
+            self.set_draft(self.saved.clone());
+        } else if !same {
+            self.file = FileState::Conflict;
         }
     }
 
-    /// Keeps the form's edits through a close or a crash. No key goes into a draft.
+    /// Keeps the form's changes through a close or a crash.
     pub fn recover(&mut self, drafts: &mut recovery::Drafts) {
         if !self.started {
             return;
         }
-        let (claim, kept) =
-            drafts.claim::<(bool, Edits)>(&self.recovery, recovery::Kind::RECORDING);
-        if let Some((had_file, edits)) = kept {
-            self.apply_edits(edits);
-            if had_file && self.seen.is_none() && self.file == FileState::InStep {
-                self.file = FileState::Gone;
+        let (claim, kept) = drafts.claim::<Kept>(&self.recovery, recovery::Kind::RECORDING);
+        if let Some(kept) = kept {
+            self.set_draft(kept.mine);
+            if self.file == FileState::InStep && self.settings_draft() {
+                if kept.had_file && self.seen.is_none() {
+                    self.file = FileState::Gone;
+                } else if kept.conflict || kept.before != self.saved {
+                    self.file = FileState::Conflict;
+                }
             }
         }
-        let had_file = self.seen.is_some() || self.file == FileState::Gone;
-        claim.changes(drafts, self.settings_draft(), || (had_file, self.edits()));
+        claim.changes(drafts, self.settings_draft(), || Kept {
+            had_file: self.seen.is_some() || self.file == FileState::Gone,
+            conflict: self.file == FileState::Conflict,
+            before: self.saved.clone(),
+            mine: self.draft.clone(),
+        });
     }
 
     pub fn file_choice(&mut self, press: Press) {
         match (press, &self.file) {
             (Press::ReadAgain, FileState::Unreadable(_)) => self.read_file(),
-            (Press::Replace | Press::MakeAgain, _) => self.save_form(true),
-            (Press::KeepMine, FileState::Conflict(_)) => self.file = FileState::InStep,
-            (Press::UseFile, FileState::Conflict(conflicts)) => {
-                let mut merged = fields(&self.draft);
-                merged.extend(conflicts.iter().cloned());
-                if let Ok(draft) = serde_json::from_value(Value::Object(merged)) {
-                    self.set_draft(draft);
-                }
+            (Press::Replace, FileState::Unreadable(_)) | (Press::MakeAgain, FileState::Gone) => {
+                self.save_form(true);
+            }
+            (Press::KeepMine, FileState::Conflict) => self.file = FileState::InStep,
+            (Press::UseFile, FileState::Conflict) => {
                 self.file = FileState::InStep;
+                self.set_draft(self.saved.clone());
             }
             _ => {}
         }
     }
 
-    /// Both versions of the fields in conflict: a title, the form's words, the file's words.
+    /// Both versions of the settings that differ: a title, the form's words, the file's words.
     pub fn comparison(&self) -> Option<(String, [String; 2])> {
-        let FileState::Conflict(conflicts) = &self.file else {
+        if self.file != FileState::Conflict {
             return None;
-        };
-        let draft = fields(&self.draft);
-        let side = |words: &dyn Fn(&str, &Value) -> String| {
-            let all: Vec<_> = conflicts
-                .iter()
-                .map(|(field, file)| words(field, file))
-                .collect();
-            all.join("\n\n")
-        };
-        let mine = |field: &str, _: &Value| value_words(&draft[field]).to_owned();
-        let theirs = |_: &str, file: &Value| value_words(file).to_owned();
-        if let [(field, _)] = conflicts.as_slice() {
-            return Some((field_words(field).to_owned(), [side(&mine), side(&theirs)]));
         }
-        let titled = |field: &str, words: String| format!("{}\n{words}", field_words(field));
-        let sides = [
-            side(&|field, file| titled(field, mine(field, file))),
-            side(&|field, file| titled(field, theirs(field, file))),
-        ];
-        Some(("Recording settings".to_owned(), sides))
+        let forms = [&self.draft, &self.saved].map(fields);
+        let differ = |field: &&String| forms[0][*field] != forms[1][*field];
+        let differ: Vec<_> = forms[0].keys().filter(differ).collect();
+        let sides = forms.each_ref().map(|form| {
+            let words = differ.iter().map(|field| {
+                let words = form[*field].as_str().unwrap_or("nothing");
+                match differ.len() {
+                    1 => words.to_owned(),
+                    _ => format!("{}\n{words}", field.replace('_', " ")),
+                }
+            });
+            words.collect::<Vec<_>>().join("\n\n")
+        });
+        Some(("Recording settings".into(), sides))
     }
 
     /// The lines under the form.
     pub fn notes(&self) -> Vec<Note> {
-        let mut notes: Vec<Note> = Vec::new();
-        match &self.file {
-            FileState::InStep => {}
-            FileState::Unreadable(why) => notes.push((
+        let file: Option<Note> = match &self.file {
+            FileState::InStep => None,
+            FileState::Unreadable(why) => Some((
                 Tone::Error,
                 format!("{why} Splat keeps it, and Save waits. Fix it and read it again, or replace it with these settings."),
                 &[
@@ -1126,57 +982,45 @@ impl ProcessingSettings {
                     ("Replace it with these settings", Press::Replace),
                 ],
             )),
-            FileState::Gone => notes.push((
+            FileState::Gone => Some((
                 Tone::Error,
-                format!(
-                    "{} is gone. Save waits until you make it again with these settings.",
-                    self.file_name()
-                ),
+                format!("{FILE} is gone. Save waits until you make it again with these settings."),
                 &[("Make it again", Press::MakeAgain)],
             )),
-            FileState::Conflict(conflicts) => {
-                let what = match conflicts.as_slice() {
-                    [(field, file)] => {
-                        let words = value_words(file).replace(char::is_control, " ");
-                        let short: String = words.chars().take(60).collect();
-                        let more = if short.len() < words.len() { "…" } else { "" };
-                        format!("{} in the file: “{short}{more}”", field_words(field))
-                    }
-                    many => format!("{} settings differ", many.len()),
-                };
-                notes.push((
-                    Tone::Warning,
-                    format!("The settings file changed outside Splat where you changed it too. {what}. Choose whose words stay."),
-                    &[
-                        ("Compare changes", Press::Compare),
-                        ("Keep mine", Press::KeepMine),
-                        ("Use the file’s words", Press::UseFile),
-                    ],
-                ));
-            }
-        }
+            FileState::Conflict => Some((
+                Tone::Warning,
+                "The settings file changed outside Splat while you had changes here. Choose whose words stay.".into(),
+                &[
+                    ("Compare changes", Press::Compare),
+                    ("Keep mine", Press::KeepMine),
+                    ("Use the file’s words", Press::UseFile),
+                ],
+            )),
+        };
+        let mut notes = Vec::from_iter(file);
+        let mut note = |tone, words: String| notes.push((tone, words, &[]));
         if let Some(error) = &self.save_error {
-            notes.push((
+            let keys = if self.pasted_keys() {
+                " No keys changed."
+            } else {
+                ""
+            };
+            note(
                 Tone::Error,
-                format!("These settings were not saved. {error}"),
-                &[],
-            ));
+                format!("These settings were not saved. {error}{keys}"),
+            );
         }
         if self.recording_now && self.tool().is_some_and(recording::Tool::can_choose_input) {
-            notes.push((
-                Tone::Info,
-                "A new input applies to the next recording. Stop and record again to use it."
-                    .into(),
-                &[],
-            ));
+            let words =
+                "A new input applies to the next recording. Stop and record again to use it.";
+            note(Tone::Info, words.into());
         }
         let changed = |slot| self.draft.service(slot) != self.saved.service(slot);
         if SLOTS.into_iter().any(changed) {
-            notes.push((
+            note(
                 Tone::Info,
                 "Select Save settings to switch services.".into(),
-                &[],
-            ));
+            );
         } else if let Some(SettingsLink { words, key }) = self.problem(AudioPlan::All) {
             let place = match key.map(|key| key.slot) {
                 Some(KeySlot::Speech) => " under Speech service to transcribe audio",
@@ -1184,7 +1028,7 @@ impl ProcessingSettings {
                 None => "",
             };
             let words = words.trim_end_matches('.').replace(" in Settings", place);
-            notes.push((Tone::Info, format!("{words}."), &[]));
+            note(Tone::Info, format!("{words}."));
         }
         notes
     }
@@ -1192,135 +1036,138 @@ impl ProcessingSettings {
 
 /// The keys, each for one service only.
 impl ProcessingSettings {
+    fn run_errand(&mut self, slot: KeySlot, errand: Errand) {
+        self.keys[slot as usize].run(&self.ctx, &self.vault, slot, errand);
+    }
+
     pub fn check_keys(&mut self, slot: KeySlot) {
-        let vault = self.vault.clone();
-        let reply = in_background(&self.wake, move || vault.list(slot));
-        self.keys[slot as usize].listing = Listing::Checking(reply);
+        self.run_errand(slot, Errand::List);
     }
 
-    fn key_of(&self, config: &Config, slot: KeySlot) -> Option<&Key> {
-        self.keys[slot as usize].find(&config.key_service(slot)?)
-    }
-
-    fn draft_key(&self, slot: KeySlot) -> Option<&Key> {
-        self.key_of(&self.draft, slot)
+    fn usable_key(&self, slot: KeySlot) -> Option<KeyService> {
+        let service = self.saved.key_service(slot)?;
+        self.keys[slot as usize].usable(&service).then_some(service)
     }
 
     pub fn has_key(&self, slot: KeySlot) -> bool {
-        self.key_of(&self.saved, slot).is_some_and(Key::usable)
+        self.usable_key(slot).is_some()
+    }
+
+    /// The form's service, when Splat has a key for it.
+    fn shown_key(&self, slot: KeySlot) -> Option<KeyService> {
+        let service = self.draft.key_service(slot)?;
+        self.keys[slot as usize].has(&service).then_some(service)
     }
 
     fn save_key(&mut self, service: KeyService, secret: Secret) {
-        let (vault, held, owner) = (self.vault.clone(), secret.clone(), service.clone());
-        let reply = in_background(&self.wake, move || vault.save(&service, &secret));
-        let keys = &mut self.keys[owner.slot as usize].all;
-        let kept = keys.iter().any(|key| key.service == owner && key.kept);
-        keys.retain(|key| key.service != owner);
-        keys.push(Key {
-            service: owner,
-            held: Some(held),
-            kept,
-            state: KeyState::Saving(reply),
-        });
+        let slot = service.slot;
+        let held = &mut self.keys[slot as usize].held;
+        held.retain(|(owner, _)| *owner != service);
+        held.push((service.clone(), secret));
+        self.run_errand(slot, Errand::Save(service));
     }
 
     /// Why a pasted key cannot be saved now.
     fn key_wait(&self) -> Option<&'static str> {
-        SLOTS.into_iter().find_map(|slot| {
+        let mut pasted = SLOTS.into_iter().filter(|slot| self.pasted_key(*slot));
+        pasted.find_map(|slot| {
             let keys = &self.keys[slot as usize];
-            if !keys.pasted() {
-                None
-            } else if self.draft.key_service(slot).is_none() {
-                Some("Enter a valid service address before saving a key.")
-            } else if keys.busy() {
-                Some("Wait for the previous key change to finish.")
-            } else {
-                match keys.listing {
-                    Listing::Ready => None,
-                    Listing::Checking(_) => Some("Checking for a saved key…"),
-                    Listing::Failed(_) => {
-                        Some("Check the saved keys again before saving a new key.")
-                    }
+            match (&keys.errand, &keys.fault) {
+                _ if self.draft.key_service(slot).is_none() => {
+                    Some("Enter a valid service address before saving a key.")
                 }
+                (Some(_), _) => Some(WAIT),
+                (_, Some((Errand::List, _))) => {
+                    Some("Check the saved keys again before saving a new key.")
+                }
+                _ => None,
             }
         })
     }
 
-    fn key_row(&self, key: &Key) -> KeyRow {
+    fn key_row(&self, service: &KeyService) -> KeyRow {
         let KeyService {
             slot,
             provider,
             address,
-        } = &key.service;
+        } = service;
         let api = match provider {
             Provider::Anthropic => "Anthropic",
             _ => "OpenAI-compatible service",
         };
-        let name = format!("{} key ({})", task(*slot), service_name(*provider, address));
-        let busy = self.keys[*slot as usize].busy();
-        let wait = busy.then_some("Wait for the previous key change to finish.");
+        let name = key_name(*slot, *provider, address);
+        let keys = &self.keys[*slot as usize];
+        let doing = keys.doing(Some(service));
         KeyRow {
-            service: key.service.clone(),
+            service: service.clone(),
             name: capital(&name),
             remove: format!("Remove {name}"),
             detail: format!("{api} · {}", shown_address(address)),
-            temporary: key.held.is_some() && key.pending().is_none(),
-            pending: key.pending().or(wait),
-            error: key.fault(),
+            temporary: keys.held(service).is_some() && doing.is_none(),
+            pending: doing.or(keys.errand.is_some().then_some(WAIT)),
+            error: keys.fault(service),
         }
     }
 
     /// The keys that the form's own fields do not show.
     pub fn other_keys(&self) -> Vec<KeyRow> {
         let shown = SLOTS.map(|slot| self.draft.key_service(slot));
-        self.keys
-            .iter()
-            .flat_map(|keys| &keys.all)
-            .filter(|key| !shown.contains(&Some(key.service.clone())))
-            .map(|key| self.key_row(key))
-            .collect()
+        let mut rows = Vec::new();
+        for keys in &self.keys {
+            let held = keys.held.iter().map(|(service, _)| service);
+            let saved = keys
+                .saved
+                .iter()
+                .filter(|service| keys.held(service).is_none());
+            let other = saved
+                .chain(held)
+                .filter(|key| !shown.iter().flatten().any(|s| s == *key));
+            rows.extend(other.map(|service| self.key_row(service)));
+        }
+        rows
     }
 
     /// The list of saved keys: `Some(Ok)` while Splat checks it, `Some(Err)` when it failed.
     pub fn listing(&self, slot: KeySlot) -> Option<Result<&'static str, &str>> {
-        match &self.keys[slot as usize].listing {
-            Listing::Ready => None,
-            Listing::Checking(_) => Some(Ok("Checking saved keys…")),
-            Listing::Failed(error) => Some(Err(error)),
+        let keys = &self.keys[slot as usize];
+        match (&keys.errand, &keys.fault) {
+            (Some((Errand::List, _)), _) => keys.doing(None).map(Ok),
+            (_, Some((Errand::List, error))) => Some(Err(error)),
+            _ => None,
         }
     }
 
     pub fn key_view(&self, slot: KeySlot) -> KeyView {
         let keys = &self.keys[slot as usize];
-        let key = self.draft_key(slot);
+        let key = self.shown_key(slot);
+        let row = key.as_ref().map(|key| self.key_row(key));
         let (provider, address) = self.draft.service(slot);
-        let other = match keys.all.as_slice() {
-            [only] if key.is_none() && !keys.pasted() && !super::is_local(address) => Some(only),
+        let other = match (keys.saved.as_slice(), keys.held.as_slice()) {
+            ([only], []) | ([], [(only, _)]) => Some(only),
             _ => None,
         };
-        let (pending, fault) = match self.listing(slot) {
-            Some(Ok(words)) => (Some(words), None),
-            Some(Err(error)) => (None, Some(error.to_owned())),
-            None => (key.and_then(Key::pending), key.and_then(Key::fault)),
-        };
-        let remove = key.filter(|_| !keys.busy()).map(|key| self.key_row(key));
-        let failed = matches!(keys.listing, Listing::Failed(_));
+        let other = other.filter(|_| key.is_none() && !keys.pasted() && !super::is_local(address));
+        let failed = self.listing(slot).and_then(Result::err);
+        let held = row.as_ref().is_some_and(|row| row.temporary);
+        let fits = key.as_ref().is_some_and(|key| keys.usable(key));
         KeyView {
             typing: keys.typing.to_string(),
             revision: keys.revision,
-            saved: key.is_some_and(|key| matches!(key.state, KeyState::Rest)),
-            fits: key.is_some_and(Key::usable),
-            retry: failed || !keys.pasted() && remove.as_ref().is_some_and(|row| row.temporary),
-            remove,
-            pending,
+            saved: fits && key.as_ref().is_some_and(|key| keys.held(key).is_none()),
+            fits,
+            retry: failed.is_some() || held && !keys.pasted(),
+            pending: keys.doing(key.as_ref()),
             for_another: other.map(|key| {
                 format!(
                     "This key is for {}, so Splat will not send it to {}.",
-                    service_name(key.service.provider, &key.service.address),
-                    service_name(provider, address)
+                    service_name(slot, key.provider, &key.address),
+                    service_name(slot, provider, address)
                 )
             }),
-            fault,
+            fault: failed
+                .map(str::to_owned)
+                .or_else(|| row.as_ref()?.error.clone()),
+            remove: row.filter(|_| keys.errand.is_none()),
         }
     }
 
@@ -1338,65 +1185,55 @@ impl ProcessingSettings {
 
     /// Checks the list again, or saves the held key of the form's service again.
     pub fn retry_key(&mut self, slot: KeySlot) {
-        if matches!(self.keys[slot as usize].listing, Listing::Failed(_)) {
+        if matches!(self.listing(slot), Some(Err(_))) {
             self.check_keys(slot);
-        } else if let Some(key) = self.draft_key(slot) {
-            let row = self.key_row(key);
-            self.save_again(&row);
+        } else if let Some(key) = self.shown_key(slot) {
+            self.save_again(&self.key_row(&key));
         }
     }
 
     pub fn save_again(&mut self, row: &KeyRow) {
-        let keys = &self.keys[row.service.slot as usize];
-        if !keys.busy()
-            && let Some(key) = keys.find(&row.service)
-            && let Some(secret) = key.held.clone()
-        {
-            self.save_key(row.service.clone(), secret);
+        let slot = row.service.slot;
+        let keys = &self.keys[slot as usize];
+        if keys.errand.is_none() && keys.held(&row.service).is_some() {
+            self.run_errand(slot, Errand::Save(row.service.clone()));
         }
     }
 
     /// Forgets a held key and shows the saved one under it, else removes the saved key.
     pub fn remove_key(&mut self, row: &KeyRow) {
         let keys = &mut self.keys[row.service.slot as usize];
-        if keys.busy() {
+        if keys.errand.is_some() {
             return;
         }
-        let Some(at) = keys.all.iter().position(|key| key.service == row.service) else {
-            return;
-        };
-        let key = &mut keys.all[at];
-        if key.held.is_none() {
-            let (vault, service) = (self.vault.clone(), key.service.clone());
-            let reply = in_background(&self.wake, move || vault.forget(&service));
-            key.state = KeyState::Removing(reply);
-        } else if key.kept {
-            *key = Key::saved(row.service.clone());
-        } else {
-            keys.all.remove(at);
+        if keys.held(&row.service).is_some() {
+            keys.held.retain(|(owner, _)| *owner != row.service);
+            keys.fault = None;
+        } else if keys.has(&row.service) {
+            self.run_errand(row.service.slot, Errand::Remove(row.service.clone()));
         }
     }
 
     /// A key that only this window holds: the DM must know before the window closes.
     pub fn key_close_warning(&self) -> Option<String> {
-        if self.keys.iter().any(Keys::busy) {
+        let changing = |keys: &Keys| !matches!(keys.errand, None | Some((Errand::List, _)));
+        if self.keys.iter().any(changing) {
             return Some("Closing now may interrupt saving or removing an API key.".into());
         }
         let mut names = Vec::new();
         for slot in SLOTS {
             let keys = &self.keys[slot as usize];
-            let (provider, address) = self.draft.service(slot);
-            let typed = keys.pasted().then_some((provider, address));
-            let held = keys.all.iter().filter(|key| key.held.is_some());
-            let held = held.map(|key| (key.service.provider, key.service.address.as_str()));
-            for (provider, address) in typed.into_iter().chain(held) {
-                let task = capital(task(slot));
-                let name = format!("{task} key ({})", service_name(provider, address));
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
+            let typed = keys.pasted().then(|| self.draft.service(slot));
+            let held = keys.held.iter();
+            let held = held.map(|(service, _)| (service.provider, service.address.as_str()));
+            names.extend(
+                typed
+                    .into_iter()
+                    .chain(held)
+                    .map(|(p, a)| capital(&key_name(slot, p, a))),
+            );
         }
+        names.dedup();
         (!names.is_empty()).then(|| format!("{} will be lost on close.", names.join(", ")))
     }
 
@@ -1418,14 +1255,12 @@ impl ProcessingSettings {
             return None;
         };
         let (provider, address) = self.saved.service(slot);
-        let words = match service_name(provider, address) {
+        let words = match service_name(slot, provider, address) {
             "OpenAI" => "Save an OpenAI key in Settings".to_owned(),
             name => format!("Save a key for {name} in Settings"),
         };
-        Some(SettingsLink {
-            words,
-            key: self.saved.key_service(slot),
-        })
+        let key = self.saved.key_service(slot);
+        Some(SettingsLink { words, key })
     }
 
     /// Takes the keys of the saved services now, and reads them on the worker.
@@ -1435,8 +1270,9 @@ impl ProcessingSettings {
     ) -> impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static + use<> {
         let vault = self.vault.clone();
         let source = |slot| {
-            let key = self.key_of(&self.saved, slot).filter(|key| key.usable())?;
-            Some((key.service.clone(), key.held.clone()))
+            let service = self.usable_key(slot)?;
+            let held = self.keys[slot as usize].held(&service).cloned();
+            Some((service, held))
         };
         let speech = plan
             .sends_audio()
@@ -1444,20 +1280,12 @@ impl ProcessingSettings {
             .flatten();
         let llm = source(KeySlot::Llm);
         move |request| {
-            let config = request.config.clone();
-            let load = |key: Option<(KeyService, Option<Secret>)>| {
-                let Some((service, held)) = key else {
-                    return Ok(None);
-                };
-                let secret = match held {
-                    Some(secret) => Some(secret),
-                    None => vault.load(&service)?,
-                };
-                secret
-                    .filter(|_| config.key_service(service.slot) == Some(service))
-                    .map(Some)
-                    .ok_or("The saved key changed. Check the service and key in Settings.")
-                    .map_err(str::to_owned)
+            let load = |key: Option<(KeyService, Option<Secret>)>| match key {
+                None | Some((_, Some(_))) => Ok(key.and_then(|(_, held)| held)),
+                Some((service, None)) => {
+                    let gone = "The saved key changed. Check the service and key in Settings.";
+                    vault.load(&service)?.map(Some).ok_or(gone.to_owned())
+                }
             };
             request.speech_key = load(speech)?;
             request.llm_key = load(llm)?;
@@ -1493,7 +1321,7 @@ impl ProcessingSettings {
         let (wanted, false) = self.wanted_key(slot)? else {
             return None;
         };
-        let name = service_name(wanted.provider, &wanted.address);
+        let name = service_name(slot, wanted.provider, &wanted.address);
         Some(format!(
             "The recording needs a key for {name}. Your draft uses a different service. Check the service before pasting a key."
         ))
@@ -1539,16 +1367,16 @@ impl ProcessingSettings {
 
     pub fn simulate_prompt_conflict(&mut self, mine: &str, theirs: &str) {
         self.set_prompt(Prompt::Clean, mine);
-        let edits = self.edits();
         self.saved.clean_prompt = theirs.to_owned();
-        self.apply_edits(edits);
+        self.file = FileState::Conflict;
     }
 
     pub fn simulate_failed_key_save(&mut self, slot: KeySlot) {
         let service = self.draft.key_service(slot).expect("service with a key");
-        self.save_key(service, Zeroizing::new("failed-key-fixture".into()));
-        let key = self.keys[slot as usize].all.last_mut();
-        key.unwrap().state = KeyState::NotSaved("Locked.".into());
+        let keys = &mut self.keys[slot as usize];
+        let secret = Zeroizing::new("failed-key-fixture".into());
+        keys.held.push((service.clone(), secret));
+        keys.fault = Some((Errand::Save(service), "Locked.".into()));
     }
 
     /// Both keys saved for the services in use.
@@ -1557,9 +1385,8 @@ impl ProcessingSettings {
             if let Some(service) = self.saved.key_service(slot) {
                 self.vault.save(&service, "fixture").expect("fixture key");
                 let keys = &mut self.keys[slot as usize];
-                keys.listing = Listing::Ready;
-                keys.all.retain(|key| key.service != service);
-                keys.all.push(Key::saved(service));
+                (keys.errand, keys.fault) = (None, None);
+                keys.saved.push(service);
             }
         }
         self.set_draft(self.saved.clone());
@@ -1634,7 +1461,7 @@ mod tests {
             self.edit_key(slot, revision, words);
         }
 
-        fn undo(&mut self, object: &str) {
+        fn undo(&mut self, object: impl ToString) {
             let id = self.acts.of(object).expect("a result").id;
             crate::design::acts::undo(&mut self.settings, |s| &mut s.acts, id);
         }
@@ -1661,10 +1488,7 @@ mod tests {
 
         fn finish_keys(&mut self) {
             let started = Instant::now();
-            while SLOTS.iter().any(|slot| {
-                let keys = &self.keys[*slot as usize];
-                keys.busy() || matches!(keys.listing, Listing::Checking(_))
-            }) {
+            while self.keys.iter().any(|keys| keys.errand.is_some()) {
                 self.keys.iter_mut().for_each(Keys::poll);
                 assert!(started.elapsed().as_secs() < 5, "keyring reply");
                 std::thread::yield_now();
@@ -1711,7 +1535,7 @@ mod tests {
         // Reset, Discard and their Undo change only the form.
         form.reset_prompt(Prompt::Clean);
         form.outside("llm_model", "edited outside");
-        form.undo("clean_prompt");
+        form.undo(Prompt::Clean as usize);
         assert_eq!(form.prompt(Prompt::Clean), "My words.");
         assert_eq!(form.on_disk()["llm_model"], "edited outside");
         form.set(SpeechModel, "mine");
@@ -1723,15 +1547,19 @@ mod tests {
         form.set(SpeechModel, "mine");
         assert!(form.acts.is_empty(), "the next edit ends the Undo");
 
-        // Each side's own fields merge, and a field that Splat does not know stays.
+        // Changes on both sides wait for the DM's choice.
+        form.save_settings();
+        assert_eq!(form.on_disk()["llm_model"], "edited outside");
+        assert_eq!(form.setting(SpeechModel), "mine");
+        form.file_choice(Press::KeepMine);
+        // A field that Splat does not know stays, and asks nothing.
         form.outside("later_setting", 7);
         form.save_settings();
         let file = form.on_disk();
-        assert_eq!(file["llm_model"], "edited outside");
         assert_eq!(file["speech_model"], "mine");
         assert_eq!(file["later_setting"], 7);
 
-        // A field that both sides changed waits for the DM, also after a crash.
+        // The choice waits also after a crash.
         form.set(SpeechModel, "mine again");
         form.recover(&mut drafts);
         form.outside("speech_model", "theirs");
@@ -1741,7 +1569,7 @@ mod tests {
             form.recover(&mut drafts);
             form.save_settings();
             assert_eq!(form.on_disk()["speech_model"], "theirs");
-            assert!(form.said().contains("theirs"));
+            assert_eq!(form.comparison().unwrap().1, ["mine again", "theirs"]);
             assert_eq!(form.setting(SpeechModel), "mine again");
         }
         form.file_choice(Press::UseFile);
@@ -1871,15 +1699,17 @@ mod tests {
             form.save_settings();
             assert_eq!(form.sent(slot).as_deref(), Some("first"));
 
-            // An outside edit of the service takes the pasted key's field away.
+            // An outside edit of the service: the pasted key goes only with its own.
             form.paste(slot, "fourth");
             let field = ["speech_url", "llm_url"][slot as usize];
             form.outside(field, "https://other.example");
             form.save_settings();
             let agreed = form.take_replacement().unwrap();
             form.confirm_replacement(&agreed);
+            assert_eq!(form.key_view(slot).typing, "fourth");
+            assert!(form.comparison().is_some() && form.sent(slot).is_none());
+            form.file_choice(Press::UseFile);
             assert!(form.key_view(slot).typing.is_empty());
-            assert!(form.said().contains("No keys changed.") && form.sent(slot).is_none());
         }
     }
 
@@ -1899,8 +1729,11 @@ mod tests {
         assert!(!form.take_focus_key(Speech));
         form.choose_service(Speech, "OpenAI");
         assert!(form.take_focus_key(Speech) && !form.take_focus_key(Speech));
+        form.set(Setting::SpeechModel, "my model");
+        form.save_settings();
         form.choose_service(Speech, "Groq");
-        assert_eq!(form.setting(Setting::SpeechModel), "my Groq model");
+        form.choose_service(Speech, "OpenAI");
+        assert_eq!(form.setting(Setting::SpeechModel), "my model");
     }
 
     #[test]
