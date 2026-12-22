@@ -1,10 +1,12 @@
 //! The plan's fights and groups that are still to come.
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
-use crate::encounter_run::{RunGroup, RunTarget};
-use crate::gui::pages::sessions::{plan_act, with_plan};
+use crate::encounter_run::{RunGroup, RunTarget, Standing};
+use crate::gui::pages::sessions::with_plan;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::sessions::page::{ComingRow, PlanAct, PlayedFault, SecondLine};
+use crate::lookup::ContentIndex;
+use crate::sessions::page::{Plan, PlanAct, Rows, What, fight_words};
+use crate::timeline::{Book, FightStatus};
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
@@ -17,21 +19,20 @@ pub(super) fn view(room: &mut Room) -> View {
     let played = room.root.app.sessions.gv_played();
     let found = played.and_then(|played| {
         with_plan(room.root, |sessions, _, book, plan| {
-            let coming = sessions.gv_coming(played, book, plan, index.as_deref());
+            let index = index.as_deref();
+            let rows = sessions.plan_rows(played, book, plan.files(), index);
+            let coming = rows.map(|rows| coming(&rows, book, plan, index));
             (coming, plan.blocked.map(str::to_owned))
         })
     });
     let Some((coming, blocked)) = found else {
         return super::section::no_session(room);
     };
-    if let (Some(fault), true) = (&coming.fault, coming.rows.is_empty()) {
-        let next = match fault {
-            PlayedFault::TwoFiles(_) => "Merge the notes and keep one copy in the campaign.",
-            _ => "Check the file, then open it in Session.",
-        };
-        return View::missing(fault.words(), Some(next));
-    }
-    if coming.rows.is_empty() {
+    let coming = match coming {
+        Ok(coming) => coming,
+        Err(fault) => return View::missing(fault.words, Some(fault.next)),
+    };
+    if coming.is_empty() {
         let open = room.link("plan", "Open Session", |root, _, cx| {
             open_plan(root);
             root.show_page(crate::Page::Sessions, cx);
@@ -49,25 +50,89 @@ pub(super) fn view(room: &mut Room) -> View {
         px(0.)
     };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let items = |_: &Room| {
-        #[cfg(test)]
-        super::super::tests::rows::PLACED.with(|placed| placed.set(coming.rows.len()));
-        let rows = coming.rows.iter();
-        rows.map(|item| (item.key.clone(), height)).collect()
-    };
-    let source = Some(coming.revision());
+    let items = |_: &Room| coming.iter().map(|row| (row.key.clone(), height)).collect();
     View::body(
-        room.rows(source, items, None, |room, at, controls| RowContent {
+        room.rows(None, items, None, |room, at, controls| RowContent {
             below,
-            ..row(
-                room,
-                &coming.rows[at].row,
-                blocked.as_deref(),
-                run,
-                controls,
-            )
+            ..row(room, &coming[at], blocked.as_deref(), run, controls)
         }),
     )
+}
+
+/// A fight or a group still to come.
+struct Coming {
+    key: String,
+    name: String,
+    what: ComingWhat,
+}
+
+enum ComingWhat {
+    /// The last fight of the session: its state, its file and its encounter.
+    Continue(String, RunTarget, Option<Uuid>),
+    /// Its words with their strong ranges, and its start. No start while it runs.
+    Fight(Uuid, String, Vec<std::ops::Range<usize>>, Option<Act>),
+    /// Whether it can join the fight that is open.
+    Group(Arc<RunGroup>, bool),
+    Many(Vec<String>),
+}
+
+fn coming(rows: &Rows, book: &Book, plan: &Plan<'_>, index: Option<&ContentIndex>) -> Vec<Coming> {
+    let last = rows.continues.map(|at| &book.events()[at]);
+    let last = last.filter(|event| event.run != book.open_id());
+    let last = last.and_then(|event| {
+        let run = event.run?;
+        let saved: Vec<_> = plan.saved_runs.with_id(run).collect();
+        let what = match saved[..] {
+            [saved] if saved.standing == Standing::Ended => {
+                let is_encounter = |id: &Uuid| {
+                    let at = index.and_then(|index| index.position(*id));
+                    at.zip(index)
+                        .is_some_and(|(at, index)| index.items[at].entry.kind == "encounter")
+                };
+                let state = FightStatus::Saved(saved).summary(true);
+                let encounter = Some(saved.source).filter(is_encounter);
+                ComingWhat::Continue(state, saved.target(), encounter)
+            }
+            [_, _, ..] => {
+                let paths = saved.iter().map(|saved| saved.path.display().to_string());
+                ComingWhat::Many(paths.collect())
+            }
+            _ => return None,
+        };
+        Some(Coming {
+            key: format!("continue-{run}"),
+            name: event.title.clone(),
+            what,
+        })
+    });
+    let planned = rows.list.iter().filter_map(|row| {
+        let (kind, what) = match &row.what {
+            What::Scene(_) => return None,
+            What::Fight(at, day) => {
+                let fight = &plan.fights[*at];
+                let running = plan.open_encounter == Some(fight.id);
+                let (words, strong) = fight_words(fight, day.as_deref(), running);
+                let start = (!running).then(|| match &fight.saved {
+                    Some(saved) => Act::Resume(saved.target()),
+                    None => Act::Start(fight.path.clone()),
+                });
+                ("fight", ComingWhat::Fight(fight.id, words, strong, start))
+            }
+            What::Group(at) => {
+                let group = plan.groups[*at].clone();
+                let joins = plan.arrivals_open && !group.members.is_empty();
+                ("group", ComingWhat::Group(group, joins))
+            }
+            What::Many(paths, true) => ("group", ComingWhat::Many(paths.clone())),
+            What::Many(paths, false) => ("fight", ComingWhat::Many(paths.clone())),
+        };
+        Some(Coming {
+            key: format!("{kind}-{}", row.name.to_lowercase()),
+            name: row.name.clone(),
+            what,
+        })
+    });
+    last.into_iter().chain(planned).collect()
 }
 
 #[derive(Clone)]
@@ -82,21 +147,18 @@ enum Act {
 }
 
 impl Act {
-    fn of(row: &ComingRow, run: Option<(Uuid, &'static str)>) -> Self {
-        match row {
-            ComingRow::Continue(row) => Self::Continue(row.run.clone()),
-            ComingRow::Fight(row) if row.running => {
+    fn of(row: &Coming, run: Option<(Uuid, &'static str)>) -> Self {
+        match &row.what {
+            ComingWhat::Continue(_, run, _) => Self::Continue(run.clone()),
+            ComingWhat::Fight(.., Some(start)) => start.clone(),
+            ComingWhat::Fight(.., None) => {
                 Self::Back(run.map_or(crate::encounters::BACK_TO_FIGHT, |(_, label)| label))
             }
-            ComingRow::Fight(row) => match &row.saved {
-                Some(saved) => Self::Resume(saved.target()),
-                None => Self::Start(row.path.clone()),
-            },
-            ComingRow::Group(row, group) => match run.filter(|_| row.joins_fight) {
+            ComingWhat::Group(group, joins) => match run.filter(|_| *joins) {
                 Some((run, _)) => Self::Join(run, group.clone()),
-                None => Self::Group(row.path.clone()),
+                None => Self::Group(group.path.clone()),
             },
-            ComingRow::Many(_) => Self::Session,
+            ComingWhat::Many(_) => Self::Session,
         }
     }
 
@@ -114,7 +176,7 @@ impl Act {
 
     fn press(self, root: &mut SplatRoot) -> Result<(), String> {
         let ask = |root: &mut SplatRoot, act| {
-            plan_act(root, act);
+            root.app.plan_act(act);
             Ok(())
         };
         match self {
@@ -180,34 +242,33 @@ fn open_plan(root: &mut SplatRoot) {
 
 fn row(
     room: &Room,
-    row: &ComingRow,
+    row: &Coming,
     blocked: Option<&str>,
     run: Option<(Uuid, &'static str)>,
     controls: &RowControls,
 ) -> RowContent {
     let c = colors();
     let small = |ink, words: String| kit::text::one_line(Type::Small, ink, words);
-    let name = row.name().to_owned();
-    let (link, second, accessible) = match row {
-        ComingRow::Continue(row) => {
-            let verb = row.encounter.map_or("Open Session", |_| "Read last fight");
-            let second = small(c.text, row.second.clone()).into_any_element();
-            (row.encounter, second, format!("{verb}: {name}"))
+    let name = row.name.clone();
+    let many = |paths: &[String]| format!("{} files match:", paths.len());
+    let (link, second, accessible) = match &row.what {
+        ComingWhat::Continue(state, _, encounter) => {
+            let verb = encounter.map_or("Open Session", |_| "Read last fight");
+            let second = small(c.text, state.clone()).into_any_element();
+            (*encounter, second, format!("{verb}: {name}"))
         }
-        ComingRow::Fight(row) => {
-            let second = match row.second(false) {
-                SecondLine::State(state) => small(c.muted, state).into_any_element(),
-                SecondLine::Words { words, strong } => strong_line(words, strong),
-            };
-            (Some(row.id), second, format!("Read encounter: {name}"))
+        ComingWhat::Fight(id, words, strong, _) => {
+            let read = format!("Read encounter: {name}");
+            (Some(*id), strong_line(words.clone(), strong.clone()), read)
         }
-        ComingRow::Group(row, group) => {
-            let second = small(c.muted, row.second()).into_any_element();
-            (Some(group.id), second, format!("Read group: {name}"))
+        ComingWhat::Group(group, _) => {
+            let second = small(c.muted, format!("Group · {}", group.summary()));
+            let read = format!("Read group: {name}");
+            (Some(group.id), second.into_any_element(), read)
         }
-        ComingRow::Many(row) => {
+        ComingWhat::Many(paths) => {
             let icon = kit::icon(icons::WARN, Type::Small, c.result.warning);
-            let words = div().flex_1().min_w_0().child(small(c.muted, row.words()));
+            let words = div().flex_1().min_w_0().child(small(c.muted, many(paths)));
             let second = kit::h_flex()
                 .gap(XS)
                 .w_full()
@@ -217,7 +278,7 @@ fn row(
             (
                 None,
                 second.into_any_element(),
-                format!("{name}: {}", row.words()),
+                format!("{name}: {}", many(paths)),
             )
         }
     };
@@ -246,15 +307,15 @@ fn row(
             super::super::taken(root, done);
         })
     };
-    let menu = match row {
-        ComingRow::Group(row, _) if row.joins_fight => {
-            let edit = Act::Group(row.path.clone());
+    let menu = match &row.what {
+        ComingWhat::Group(group, true) => {
+            let edit = Act::Group(group.path.clone());
             vec![Control::new(edit.word(), "", press(edit, None))]
         }
         _ => Vec::new(),
     };
-    let hover = match row {
-        ComingRow::Many(row) => Some(format!("{}\n{}", row.words(), row.paths.join("\n"))),
+    let hover = match &row.what {
+        ComingWhat::Many(paths) => Some(format!("{}\n{}", many(paths), paths.join("\n"))),
         _ => None,
     };
     let button = Control {

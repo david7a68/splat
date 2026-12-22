@@ -97,13 +97,22 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     }
     shell.expect_unclipped(&format!("Resume fight for {RUN}"));
     shell.capture("screen-encounters__01-rows__1920x1080");
-    crate::sessions::page::COMING_WORK.set(0);
-    rows::PLACED.set(0);
+    let plan_read = |shell: &mut Shell| {
+        shell.update_unsettled(|root, _, _| {
+            let index = root.app.lookup.index();
+            let played = root.app.sessions.gv_played().unwrap();
+            let rows = with_plan(root, |sessions, _, book, plan| {
+                sessions.plan_rows(played, book, plan.files(), index.as_deref())
+            });
+            rows.unwrap().ok().unwrap()
+        })
+    };
+    let before = plan_read(&mut shell);
     for _ in 0..2 {
         shell.display_frame(std::time::Duration::from_millis(16));
     }
-    let work = crate::sessions::page::COMING_WORK.get() + rows::PLACED.get();
-    assert_eq!(work, 0, "an unchanged frame reads no plan");
+    let same = std::rc::Rc::ptr_eq(&before, &plan_read(&mut shell));
+    assert!(same, "an unchanged frame reads no plan");
 
     // A name or a row reads here. It starts nothing.
     shell.press("alt-4 down down down down enter");

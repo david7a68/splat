@@ -192,8 +192,15 @@ pub struct ReadingSection<'a> {
 }
 
 pub fn printed_prose(text: &str) -> String {
+    let bold = |paragraph: &str| {
+        let paragraph = paragraph.trim_start();
+        match crate::design::reader::run_in_title(paragraph) {
+            Some(title) => format!("**{title}.**{}", &paragraph[title.len() + 1..]),
+            None => paragraph.to_owned(),
+        }
+    };
     text.split("\n\n")
-        .map(crate::design::reader::run_in_markdown)
+        .map(bold)
         .collect::<Vec<_>>()
         .join("\n\n")
 }

@@ -253,12 +253,11 @@ fn head(
     let Some((key, name)) = doc else {
         return div();
     };
-    let words = page.head();
-    let (word, back_name) = words.back_words();
+    let (word, back_name, held) = page.back_to();
     let back = kit::Button::quiet(name_id(format!("{id}-back")), word)
         .icon(icons::HISTORY_BACK)
         .name(back_name)
-        .blocked(words.held_by().map(|held| held.reason()))
+        .blocked(held.map(|held| held.reason()))
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
             root.app.encounters.back();
         }));
@@ -294,6 +293,7 @@ fn head(
     };
     let state = page.save_state(fault);
     let bar = kit::SaveBar::new(id, label, &state)
+        .local_draft()
         .key(save_target(root) == Some(target))
         .on_save(kit::clicked(cx, move |root| save(root, target)))
         .on_discard(kit::clicked(cx, move |root: &mut SplatRoot| {

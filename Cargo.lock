@@ -6854,12 +6854,12 @@ dependencies = [
  "proptest",
  "quote",
  "serde_json",
+ "similar",
  "splat-assets",
  "splat-campaign",
  "splat-design",
  "syn 2.0.119",
  "tempfile",
- "url",
  "uuid",
 ]
 

@@ -321,10 +321,9 @@ impl Sessions {
             if entries.is_ok_and(|(all, _)| all.iter().any(|entry| same_name(&entry.name, old)))
                 || notes.iter().any(|note| same_name(&note.name, old))
             {
-                self.rename_problem = Some(format!(
+                return self.acts.refuse(format!(
                     "More than one note can answer to {old}. Links were kept. Choose the group in each note before renaming its link."
                 ));
-                return;
             }
         }
         if let Some(draft) = &mut self.draft {
@@ -333,7 +332,7 @@ impl Sessions {
                 draft.edited();
             }
         }
-        self.played_plan = None;
+        self.reads.forget();
         let others = self
             .notes
             .iter()
@@ -343,10 +342,12 @@ impl Sessions {
             .filter(|note| rename(note).is_err())
             .map(Note::label)
             .collect();
-        self.rename_problem = (!kept.is_empty()).then(|| {
+        if !kept.is_empty() {
             let kept = kept.join(", ");
-            format!("{kept} could not be changed, and still links {old}. Change the link to {new}.")
-        });
+            self.acts.refuse(format!(
+                "{kept} could not be changed, and still links {old}. Change the link to {new}."
+            ));
+        }
     }
 
     fn written_session(&self, note: &Note) -> Option<Written> {

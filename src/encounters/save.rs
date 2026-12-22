@@ -341,6 +341,6 @@ pub(super) fn discarded(name: &str, gone: bool) -> (String, String) {
             format!("Undo remove {name}"),
         );
     }
-    let words = design::outcome::discarded_draft(name);
-    (words.as_str().to_owned(), format!("Undo discard of {name}"))
+    let words = design::discarded_draft(name);
+    (words, format!("Undo discard of {name}"))
 }
