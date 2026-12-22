@@ -2,6 +2,7 @@
 use super::*;
 use crate::processing::{AudioPlan, Replace};
 use crate::sessions::{RecordingShown, Suggestion};
+use splat_content_ui::requests::Ask;
 
 const MISSING_INPUT_ERROR: &str = "no such device";
 const STOPPED: &str = "Stopped by itself:";
@@ -618,7 +619,7 @@ impl Sessions {
     }
 
     pub fn open_recording(&mut self, session: Uuid, path: Option<PathBuf>) {
-        self.wants_sessions_page = true;
+        self.asks.push(Ask::SessionsPage);
         self.open(session);
         if self.selected == Some(session) {
             self.reading = None;
@@ -635,14 +636,6 @@ impl Sessions {
         } else {
             settings.ready_recorder().err().map(str::to_owned)
         }
-    }
-
-    pub fn open_processing_settings(&mut self, link: SettingsLink) {
-        self.wants_recording_settings = Some(RecordingDestination::Processing(link));
-    }
-
-    pub fn choose_recording_input(&mut self) {
-        self.wants_recording_settings = Some(RecordingDestination::Input);
     }
 
     pub fn record_request(&self, settings: &ProcessingSettings) -> Option<RecordRequest> {

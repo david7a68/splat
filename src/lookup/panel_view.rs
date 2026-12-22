@@ -3,7 +3,8 @@ use super::search::{Hit, Matches, Snapshot, WrittenNotes};
 use super::*;
 use crate::history::{Step, Trail};
 use crate::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
-use crate::world::{Nav, Passage, Reader, WorldType, creation};
+use crate::requests::Ask;
+use crate::world::{Nav, Passage, Reader, WorldType};
 use splat_content::recovery::Kind;
 use std::sync::mpsc::{self, TryRecvError};
 
@@ -14,7 +15,7 @@ pub const RESULTS_LISTED: usize = 8;
 pub const SEARCH_HELP: &str = "Search built-in rules, every package, this campaign’s own entries, session notes and the timeline.";
 pub const PANEL_CLOSES: &str = "Press Escape to close.";
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
-pub(crate) const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
+pub const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
 pub const BUILT_IN_NAMES: &str = "Built-in names.";
 pub const USE_OWN_NAMES: &str = "Use your own names";
@@ -213,11 +214,7 @@ pub struct Lookup {
     visits: world::passage::Visits,
     // What the app does next.
     pub files_changed: bool,
-    pub open_in_library: Option<OpenEntry>,
-    pub open_written: Option<(WrittenIn, Option<Excerpt>)>,
     pub library_draft: bool,
-    pub open_world_repair: Option<String>,
-    pub open_world_names: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -275,11 +272,7 @@ impl Lookup {
             here: Default::default(),
             visits: Default::default(),
             files_changed: false,
-            open_in_library: None,
-            open_written: None,
             library_draft: false,
-            open_world_repair: None,
-            open_world_names: false,
         }
     }
 
@@ -401,7 +394,7 @@ impl Lookup {
             self.error = None;
             self.here = Here::default();
         }
-        self.reader.keep_log_lines();
+        self.reader.clear();
     }
 
     pub fn set_written(&mut self, written: Vec<Written>) {
@@ -456,9 +449,8 @@ impl Lookup {
         if drafts.campaign() != Some(campaign.id) {
             return;
         }
-        let index = self.index.as_deref();
         self.reader
-            .recover(drafts, Kind::LOOKUP_READER, campaign, index);
+            .recover(drafts, Kind::LOOKUP_READER, campaign.id);
         let id = campaign.id;
         let (draft, work) = drafts.claim::<GeneratedCard>(&self.draft_editor, Kind::LOOKUP_NPC);
         if let Some(card) = work.filter(|card| card.campaign == id && self.npc.is_none()) {
@@ -887,7 +879,7 @@ impl Lookup {
                 self.reader
                     .offer_files(&index, files, words, heading.clone());
             }
-            card::Destination::Timeline(id) => self.reader.open_timeline = Some(id.clone()),
+            card::Destination::Timeline(id) => self.reader.asks.push(Ask::Event(id.clone())),
             card::Destination::Nothing { .. } => return false,
         }
         true
@@ -960,23 +952,11 @@ impl Lookup {
     }
 
     pub fn follow_nav(&mut self, nav: Nav) {
-        let index = self.index.clone();
-        let changed = |id: Uuid| {
-            let index = index.as_ref();
-            index.map_or(Changed::Everything, |index| index.changed_note(id))
-        };
-        let (change, id) = match nav {
+        let id = match nav {
             Nav::Item(position) => return self.navigate(position),
             Nav::Missing(words) => return self.search_for(&words),
-            Nav::Return { changed: id, show } => {
-                let index = index.as_ref();
-                let there = index.is_some_and(|index| index.position(show).is_some());
-                (changed(id), if there { show } else { id })
-            }
-            Nav::Renamed(id) => (self.reader.take_written_files(), id),
-            Nav::Reload(id) => (changed(id), id),
+            Nav::Show(id) => id,
         };
-        self.files_written(change);
         self.here.waiting_for = Some(WaitingFor::Id(id));
     }
 
@@ -1003,21 +983,25 @@ impl Lookup {
             .then(|| "To open this in Library, save or discard the Library draft first.".to_owned())
     }
 
-    /// `source` is the byte of the match that the reader shows.
-    pub fn press_open(&mut self, source: Option<usize>) {
-        if let Showing::Written(at) = self.showing() {
-            self.open_written = self.written_at(at).map(|note| {
-                let text = note.text.clone();
-                (note.place.clone(), source.map(|at| Excerpt { text, at }))
-            });
-        } else if let Some((file, item)) = self.reading_file().zip(self.open_item()) {
-            self.open_in_library = Some(OpenEntry {
-                entry: item.entry.clone(),
-                file,
-                passage: self.here.target.clone(),
-                find: self.automatic_match(item),
-            });
-        }
+    /// What a session or an event wrote, to open on its page. `source` is the byte of the match
+    /// that the reader shows.
+    pub fn written_to_open(&self, source: Option<usize>) -> Option<(WrittenIn, Option<Excerpt>)> {
+        let Showing::Written(at) = self.showing() else {
+            return None;
+        };
+        let note = self.written_at(at)?;
+        let text = note.text.clone();
+        Some((note.place.clone(), source.map(|at| Excerpt { text, at })))
+    }
+
+    pub fn entry_to_open(&self) -> Option<OpenEntry> {
+        let (file, item) = self.reading_file().zip(self.open_item())?;
+        Some(OpenEntry {
+            entry: item.entry.clone(),
+            file,
+            passage: self.here.target.clone(),
+            find: self.automatic_match(item),
+        })
     }
 
     /// The first searched word in the result's line, for the reader that opens elsewhere.
@@ -1369,18 +1353,18 @@ impl Lookup {
         (found.query == query.trim().to_lowercase()).then(|| typed_name(query))
     }
 
-    pub fn create_named(&mut self, kind: &WorldType, creations: &mut creation::Creations) {
+    pub fn create_named(&mut self, kind: &WorldType, files: &mut world::files::Files) {
         if let Some(name) = self.new_name() {
             let place = self.here.place.clone();
-            self.create((&name, kind, ""), place.as_ref(), false, creations);
+            self.create((&name, kind, ""), place.as_ref(), false, files);
         }
     }
 
-    pub fn save_generated(&mut self, creations: &mut creation::Creations) {
+    pub fn save_generated(&mut self, files: &mut world::files::Files) {
         if let Some(card) = self.generated_card().cloned() {
             let (npc, place) = (card.npc, card.place.as_deref());
             let words = (npc.name.as_str(), &WorldType::NPC, npc.details());
-            self.create((words.0, words.1, &words.2), place, true, creations);
+            self.create((words.0, words.1, &words.2), place, true, files);
         }
     }
 
@@ -1389,7 +1373,7 @@ impl Lookup {
         (name, kind, details): (&str, &WorldType, &str),
         place: Option<&world::SuggestedPlace>,
         npc: bool,
-        creations: &mut creation::Creations,
+        files: &mut world::files::Files,
     ) {
         let Some(campaign) = &self.campaign else {
             return;
@@ -1399,8 +1383,8 @@ impl Lookup {
             Ok(made) => {
                 let change = Changed::note(campaign.id, &made.relative);
                 let card = self.npc.take_if(|_| npc).map(OpenCard::into_current);
-                let card = card.map(creation::SavedCard::Lookup);
-                let id = creations.record(campaign, made, card);
+                let card = card.map(world::files::SavedCard::Lookup);
+                let id = files.record(campaign, made, card);
                 self.replace_query("");
                 self.here.results_open = false;
                 self.files_written(change);
@@ -1514,7 +1498,9 @@ impl Lookup {
 
     pub fn discard_generated(&mut self) {
         self.here.create_error = None;
-        self.discarded = self.npc.take().map(OpenCard::into_current);
+        if let Some(card) = self.npc.take() {
+            self.discarded = Some(card.into_current());
+        }
     }
 
     pub fn discarded_name(&self) -> Option<&str> {

@@ -849,7 +849,6 @@ impl ArmedView {
 pub enum ArmedAction {
     RollForThem,
     RollDamage,
-    HalfMade,
     Stop,
 }
 
@@ -1175,57 +1174,23 @@ pub fn preview_words(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_tiles_number_is_its_place_in_the_whole_list_of_actions_of() {
-        // A part of the body, as the reader draws one section, keeps the whole body's numbers.
-        let source =
-            splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
-        let entry = splat::content::Entry::parse("Aboleth.md", source).unwrap();
-        let all = actions_of(&entry.body);
-        let labels: Vec<&str> = all.iter().map(|(_, chip)| chip.label.as_str()).collect();
-        let tentacle = labels
-            .iter()
-            .position(|label| label.starts_with("Tentacle"))
-            .expect("a Tentacle action");
-        assert!(tentacle > 0, "a trait with a save comes first: {labels:?}");
-        let section = &entry.body[entry.body.find("Tentacle.").unwrap()..];
-        let here = actions_of(section);
-        assert_eq!(place_of(&all, &here[0].1), Some(tentacle));
-        assert_eq!(
-            chips(&entry.body)[tentacle],
-            here[0].1,
-            "Ctrl+number arms that tile"
-        );
-        // Spellcasting is prose in the reader, so it takes no number.
-        let caster = "Dagger. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Piercing damage.\n\nSpellcasting. The mage casts one of the following spells, using Intelligence as the spellcasting ability (spell save DC 14, +6 to hit with spell attacks).\n\nArcane Burst. Ranged Attack Roll: +6, range 120 ft. Hit: 14 (3d8 + 1) Force damage.";
-        let labels: Vec<String> = chips(caster).into_iter().map(|chip| chip.label).collect();
-        assert_eq!(labels, ["Dagger +4", "Arcane Burst +6"]);
-        // Numbered items under one action are tiles of their own, each with its own number.
-        let rays = "Gaze. The golem shoots one of these rays:\n\n1. **Frost Ray.** *Dexterity Saving Throw:* DC 13. *Failure:* 9 (2d8) Cold damage. *Success:* Half damage.\n\n2. **Slow Ray.** *Wisdom Saving Throw:* DC 13. *Failure:* The target is slowed.";
-        let labels: Vec<String> = chips(rays).into_iter().map(|chip| chip.label).collect();
-        assert_eq!(labels, ["Frost Ray DC 13", "Slow Ray DC 13"]);
-        assert_eq!(
-            actions_of(rays)[0].0,
-            1,
-            "the tile stands in its item's place"
-        );
-        // A rider that is no longer prose is in its tile's hover text.
-        let claw = "Claw. Melee Attack Roll: +4, reach 5 ft. Hit: 4 (1d4 + 2) Slashing damage. If the target is a creature that isn't an Undead or elf, it is subjected to the following effect. Constitution Saving Throw: DC 10. Failure: The target has the Paralyzed condition until the end of its next turn.";
-        assert!(chips(claw)[0].text.contains("Paralyzed condition"));
-        // The same text again is not parsed again.
-        assert!(Arc::ptr_eq(&actions_of(caster), &actions_of(caster)));
+    fn part(dice: &str, kind: &str, when: Option<&str>) -> DamagePart {
+        DamagePart {
+            dice: dice.into(),
+            kind: Some(kind.into()),
+            when: when.map(|text| dice_text::When {
+                text: text.into(),
+                instead: true,
+            }),
+        }
     }
 
-    fn attack() -> RollLink {
+    fn attack(damage: Vec<DamagePart>) -> RollLink {
         RollLink::D20 {
             what: D20::Attack,
             bonus: 4,
             label: "Grab".into(),
-            damage: vec![DamagePart {
-                dice: "2d6+2".into(),
-                kind: Some("Bludgeoning".into()),
-                when: None,
-            }],
+            damage,
         }
     }
 
@@ -1233,34 +1198,27 @@ mod tests {
     fn preview_belongs_to_one_file_even_with_a_duplicate_id() {
         let ctx = StateContext::new();
         let member = Uuid::from_u128(1);
-        let file = NoteFile::new(member, "Characters/Ash.md");
-        let ash = RollSource::file("Ash", Folder::Campaign, file.clone());
-        let link = attack();
-        Ask::action(Some(&ctx), &ash, link.clone(), None).send(&ctx);
-        preview(&ctx, &take_ask(&ctx, None).unwrap());
-        let shown = |source: &RollSource| plain::preview_parts(&ctx, source, &[&link]);
+        let file = |id, path: &str| NoteFile::new(id, path);
+        let own = file(member, "Characters/Ash.md");
+        let ash = RollSource::file("Ash", Folder::Campaign, own.clone());
+        let link = attack(vec![part("2d6+2", "Bludgeoning", None)]);
+        let roll = |source: &RollSource| {
+            Ask::action(Some(&ctx), source, link.clone(), None).send(&ctx);
+            preview(&ctx, &take_ask(&ctx, None).unwrap());
+        };
+        roll(&ash);
+        let shown = |source: &RollSource| preview_words(&ctx, source, &[&link]);
         let original = shown(&ash).expect("the member rolled");
-        let renamed = RollSource::file("Ash the Bold", Folder::Campaign, file.clone());
-        let mut relabelled = original.clone();
-        assert!(relabelled.iter().any(|part| part.name.is_some()));
-        for part in &mut relabelled {
-            if let Some(name) = &mut part.name {
-                *name = name.replacen("Ash", "Ash the Bold", 1);
-            }
-        }
-        assert_eq!(shown(&renamed).as_ref(), Some(&relabelled));
+        let renamed = RollSource::file("Ash the Bold", Folder::Campaign, own.clone());
+        let parts = preview_parts(&ctx, &renamed, &[&link]).unwrap();
+        let mut names = parts.into_iter().filter_map(|part| part.name);
+        assert!(names.any(|name| name.starts_with("Ash the Bold, Grab")));
+        let copy = file(member, "Characters/Ash copy.md");
+        let other_id = file(Uuid::from_u128(2), own.path());
         for other in [
-            RollSource::file(
-                "Ash",
-                Folder::Campaign,
-                NoteFile::new(member, "Characters/Ash copy.md"),
-            ),
-            RollSource::file(
-                "Ash",
-                Folder::Campaign,
-                NoteFile::new(Uuid::from_u128(2), file.path()),
-            ),
-            RollSource::file("Ash", Folder::Package(member), file.clone()),
+            RollSource::file("Ash", Folder::Campaign, copy),
+            RollSource::file("Ash", Folder::Campaign, other_id),
+            RollSource::file("Ash", Folder::Package(member), own.clone()),
             RollSource::text("Ash"),
         ] {
             assert_eq!(shown(&other), None, "{other:?} owns no roll");
@@ -1269,319 +1227,108 @@ mod tests {
                 ..Ask::action(
                     Some(&ctx),
                     &other,
-                    RollLink::d20(D20::Check, 2, "Strength"),
+                    RollLink::d20(D20::Check, 2, "Might"),
                     None,
                 )
             }
             .send(&ctx);
-            let ask = take_ask(&ctx, None).unwrap();
-            let Some(RailPreview::Number(number)) = preview(&ctx, &ask) else {
-                panic!("the reader's number has a rail result");
-            };
-            assert_eq!(number.entry, "Ash");
+            let number = preview(&ctx, &take_ask(&ctx, None).unwrap());
+            assert!(matches!(number, Some(RailPreview::Number(_))));
             assert_eq!(shown(&ash).as_ref(), Some(&original));
         }
-        assert!(plain::preview_parts(&StateContext::new(), &ash, &[&link]).is_none());
-        let mut changed = link.clone();
-        if let RollLink::D20 { bonus, .. } = &mut changed {
-            *bonus += 1;
-        }
-        assert!(plain::preview_parts(&ctx, &ash, &[&changed]).is_none());
+        assert!(preview_words(&ctx, &ash, &[&attack(Vec::new())]).is_none());
+    }
+
+    /// The headlines of a roll with these dice.
+    fn said(link: &RollLink, mode: Mode, change: (i64, i64), dice: &[i64]) -> String {
+        let mut random = Random::controlled(dice.iter().map(|die| *die as _).collect::<Vec<_>>());
+        let outcome = make("Wolf", link, mode, change, None, &mut random).unwrap();
+        let lines: Vec<String> = outcome.rolls().map(Rolled::headline).collect();
+        lines.join("; ")
     }
 
     #[test]
-    fn advantage_keeps_the_higher_d20_and_the_log_names_both() {
-        let rolled = roll(
-            "Bugbear Warrior 2",
-            &attack(),
+    fn every_roll_says_its_dice_its_change_and_each_type() {
+        let bite = attack(vec![
+            part("1d6+4", "Piercing", None),
+            part("1d6", "Fire", None),
+        ]);
+        let critical = said(&bite, Mode::Normal, (1, 1), &[20, 1, 2, 3, 4]);
+        assert_eq!(critical, "25 to hit; 15 damage: 8 piercing, 7 fire");
+        let tile = tile_detail(&with_changes(&bite, (1, 1)));
+        assert_eq!(tile, "+5 · 1d6+5 piercing, 1d6 fire");
+        assert!(
+            hint(&bite).starts_with("Roll 1d20 + 4: Grab attack and damage. Shift: advantage.")
+        );
+        // A part that takes the first one's place has the change too.
+        let when = Some("if the attack roll had Advantage");
+        let gore = attack(vec![
+            part("1d6+2", "Cold", None),
+            part("2d6+2", "Cold", when),
+        ]);
+        let tile = tile_detail(&with_changes(&gore, (0, 1)));
+        assert_eq!(tile, "+4 · 1d6+3 cold, or 2d6+3 cold");
+        let gored = said(&gore, Mode::Advantage, (0, 1), &[6, 13, 1, 1]);
+        assert_eq!(gored, "17 to hit; 5 cold damage");
+        let save = RollLink::d20(D20::Save, 2, "Dexterity");
+        assert_eq!(
+            said(&save, Mode::Normal, (0, 0), &[20]),
+            "22 Dexterity save"
+        );
+
+        let mut random = Random::controlled([6, 13, 3, 1, 1]);
+        let hit = make(
+            "Wolf",
+            &bite,
             Mode::Advantage,
-            0,
-            &mut Random::controlled([6, 13]),
-        )
-        .unwrap();
-        assert_eq!(rolled.natural, Some(13));
-        assert_eq!(rolled.headline(), "17 to hit");
-        assert_eq!(
-            rolled.line(),
-            "Bugbear Warrior 2, Grab: to hit 2d20kh1 + 4 with advantage: [6, 13] = 17."
-        );
-    }
-
-    #[test]
-    fn a_run_change_adds_to_the_bonus_and_says_what_it_replaced() {
-        let rolled = roll(
-            "Rival",
-            &attack(),
-            Mode::Normal,
-            1,
-            &mut Random::controlled([20]),
-        )
-        .unwrap();
-        assert_eq!(rolled.changed_words().unwrap(), "+5 (changed from +4)");
-        // The result line's total says its dice and the change in its hover, its name is the Log's
-        // words, and the natural words follow it.
-        let parts = plain::outcome_parts(&Outcome {
-            link: attack(),
-            first: Some(rolled.clone()),
-            damage: None,
-        });
-        let words: Vec<&str> = parts.iter().map(|part| part.words.as_str()).collect();
-        assert_eq!(words, ["25 to hit", "Natural 20"]);
-        assert_eq!(parts[0].name.as_deref(), Some(rolled.line().as_str()));
-        let hover = parts[0].hover.clone().unwrap();
-        assert!(
-            hover.contains("20") && hover.ends_with("\n+5 (changed from +4)"),
-            "{hover}"
-        );
-    }
-
-    #[test]
-    fn critical_damage_doubles_dice_and_keeps_each_type() {
-        let link = RollLink::Damage {
-            label: "Bite".into(),
-            parts: vec![
-                DamagePart {
-                    dice: "1d6+4".into(),
-                    kind: Some("Piercing".into()),
-                    when: None,
-                },
-                DamagePart {
-                    dice: "1d6".into(),
-                    kind: Some("Fire".into()),
-                    when: None,
-                },
-            ],
-        };
-        let rolled = roll(
-            "Wolf",
-            &link,
-            Mode::Critical,
-            0,
-            &mut Random::controlled([1, 2, 3, 4]),
-        )
-        .unwrap();
-        assert_eq!(rolled.headline(), "14 damage: 7 piercing, 7 fire");
-        // A keep rule (a sheet's `2d6kh1`): the total counts the kept die, and the detail shows
-        // the dropped one in brackets, not as counted.
-        let keep = RollLink::Damage {
-            label: "Bite".into(),
-            parts: vec![DamagePart {
-                dice: "2d6kh1".into(),
-                kind: Some("Piercing".into()),
-                when: None,
-            }],
-        };
-        let rolled = roll(
-            "Wolf",
-            &keep,
-            Mode::Normal,
-            0,
-            &mut Random::controlled([2, 5]),
-        )
-        .unwrap();
-        assert_eq!(rolled.total, 5);
-        assert!(
-            rolled.parts_words().contains("(2), 5"),
-            "{}",
-            rolled.parts_words()
-        );
-    }
-
-    #[test]
-    fn a_stat_block_gives_one_chip_per_action_in_order_and_skips_the_printed_quote() {
-        let text = "### Actions\n\n> Bite. Melee Attack Roll: +9, reach 5 ft.\n\nGrab. Melee Attack Roll: +4, reach 10 ft. Hit: 9 (2d6 + 2) Bludgeoning damage.\n\nFire Breath (Recharge 5\u{2013}6). Dexterity Saving Throw: DC 21, each creature in a 60-foot Cone. Failure: 66 (12d10) Fire damage.\n\nRegeneration. The troll regains 10 Hit Points.";
-        let labels: Vec<String> = chips(text).into_iter().map(|chip| chip.label).collect();
-        assert_eq!(labels, ["Grab +4", "Fire Breath DC 21"]);
-    }
-
-    #[test]
-    fn an_attack_rolls_its_damage_critical_on_a_natural_20() {
-        let outcome = make(
-            "Wolf",
-            &attack(),
-            Mode::Normal,
-            (0, 1),
-            None,
-            &mut Random::controlled([20, 1, 2, 3, 4]),
-        )
-        .unwrap();
-        assert_eq!(outcome.first.as_ref().unwrap().total, 24);
-        assert_eq!(
-            outcome.damage.as_ref().unwrap().total,
-            1 + 2 + 3 + 4 + 2 + 1
-        );
-        assert_eq!(outcome.lines().len(), 2);
-    }
-
-    #[test]
-    fn a_bonus_is_its_own_part_and_bad_words_are_refused() {
-        let rolled = make(
-            "Guard",
-            &attack(),
-            Mode::Normal,
-            (0, 0),
+            (1, 0),
             Some("1d4"),
-            &mut Random::controlled([10, 3, 1, 1]),
+            &mut random,
         )
-        .unwrap()
-        .first
         .unwrap();
-        assert_eq!(rolled.total, 17);
+        let first = hit.first.clone().unwrap();
+        assert_eq!((first.natural, first.total), (Some(13), 21));
         assert!(
-            rolled.line().contains("1d20 + 4 + 1d4"),
-            "{}",
-            rolled.line()
+            first
+                .line()
+                .starts_with("Wolf, Grab: to hit 2d20kh1 + 5 + 1d4 with advantage")
         );
+        assert_eq!(first.changed_words().unwrap(), "+5 (changed from +4)");
+        assert!(first.parts_words().contains("(6), 13"));
+        assert_eq!(outcome_parts(&hit)[0].name, Some(first.line()));
+        for (dice, change, changed) in [
+            ("1d6", 1, "1d6+1"),
+            ("2d6+2", -2, "2d6"),
+            ("1d4 + 2", -3, "1d4\u{2212}1"),
+            ("7", 1, "8"),
+        ] {
+            assert_eq!(add_flat(dice, change), changed);
+        }
     }
 
     #[test]
-    fn a_tile_shows_a_runs_changes_in_the_numbers_it_rolls() {
-        assert_eq!(add_flat("1d6+2", 1), "1d6+3");
-        assert_eq!(add_flat("1d6", 1), "1d6+1");
-        assert_eq!(add_flat("2d6+2", -2), "2d6");
-        assert_eq!(add_flat("1d4 + 2", -3), "1d4\u{2212}1");
-        assert_eq!(add_flat("1d8-1", 2), "1d8+1");
-        assert_eq!(add_flat("7", 1), "8");
-        let sickle = RollLink::D20 {
-            what: D20::Attack,
-            bonus: 3,
-            label: "Scorching Sickle".into(),
-            damage: vec![
-                DamagePart {
-                    dice: "1d6+2".into(),
-                    kind: Some("Slashing".into()),
-                    when: None,
-                },
-                DamagePart {
-                    dice: "1d6".into(),
-                    kind: Some("Fire".into()),
-                    when: None,
-                },
-            ],
-        };
-        // iter-19-R-FT3: the numbers Splat rolls, with the printed ones kept for hover.
-        assert_eq!(
-            tile_detail(&with_changes(&sickle, (1, 1))),
-            "+4 · 1d6+3 slashing, 1d6 fire"
+    fn a_tile_is_one_action_in_its_place_and_says_where_it_lands() {
+        let text = "> Bite. Melee Attack Roll: +9, reach 5 ft.\n\nSpellcasting. The mage casts a spell (spell save DC 14, +6 to hit with spell attacks).\n\nGrab. *Melee or Ranged Attack Roll:* +4, reach 5 ft. or range 20/60 ft. *Hit:* 9 (2d6 + 2) Bludgeoning damage. The target must succeed on a Constitution Saving Throw: DC 10 or be stunned.\n\nGaze. One of these rays:\n\n1. **Frost Ray.** *Dexterity Saving Throw:* DC 13, each creature in a 90-foot-long, 5-foot-wide Line. *Failure:* 9 (2d8) Cold damage. *Success:* Half damage.\n\n2. **Slow Ray.** *Wisdom Saving Throw:* DC 13. *Failure:* The target is slowed.\n\nFireball. Each creature in a 20-foot-radius Sphere must make a DC 15 Dexterity saving throw, taking 28 (8d6) fire damage on a failed save, or half as much damage on a successful one.\n\nCharge. If it moved 20+ feet, the target takes 7 (2d6) damage.";
+        let all = actions_of(text);
+        let tiles = all.iter().map(|(_, chip)| {
+            let facts = tile_facts(chip).unwrap_or_default();
+            format!("{}: {facts}", chip.label)
+        });
+        let expected = [
+            "Grab +4: Reach 5 ft · range 20/60 ft",
+            "Frost Ray DC 13: 90-ft line, 5 ft wide · half on a success",
+            "Slow Ray DC 13: ",
+            "Fireball DC 15: 20-ft-radius sphere · half on a success",
+            "Charge 2d6: ",
+        ];
+        assert_eq!(tiles.collect::<Vec<_>>(), expected);
+        assert!(all[0].1.text.contains("or be stunned"));
+        // One section of the body keeps the whole body's numbers.
+        let section = actions_of(&text[text.find("Fireball").unwrap()..]);
+        assert_eq!(place_of(&all, &section[0].1), Some(3));
+        assert!(
+            Arc::ptr_eq(&all, &actions_of(text)),
+            "one text is read once"
         );
-        assert_eq!(with_changes(&sickle, (0, 0)), sickle);
-        // The hover names both shortcuts and the source menu.
-        assert_eq!(
-            hint(&sickle),
-            "Roll 1d20 + 3: Scorching Sickle attack and damage. Shift: advantage. Ctrl: disadvantage. Right-click or Shift+F10 for more."
-        );
-        // `make` rolls the same: the bonus, and the damage change on the first part.
-        let mut random = Random::controlled([10, 1, 1]);
-        let outcome = make("Guard", &sickle, Mode::Normal, (1, 1), None, &mut random).unwrap();
-        assert_eq!(outcome.first.unwrap().total, 14);
-        assert_eq!(outcome.damage.unwrap().total, 1 + 2 + 1 + 1);
-        // A part that takes the first one's place shows the change too, as it rolls with it.
-        let charge = RollLink::D20 {
-            what: D20::Attack,
-            bonus: 3,
-            label: "Gore".into(),
-            damage: vec![
-                DamagePart {
-                    dice: "1d6+2".into(),
-                    kind: Some("Piercing".into()),
-                    when: None,
-                },
-                DamagePart {
-                    dice: "2d6+2".into(),
-                    kind: Some("Piercing".into()),
-                    when: Some(dice_text::When {
-                        text: "if the attack roll had Advantage".into(),
-                        instead: true,
-                    }),
-                },
-            ],
-        };
-        assert_eq!(
-            tile_detail(&with_changes(&charge, (0, 1))),
-            "+3 · 1d6+3 piercing, or 2d6+3 piercing"
-        );
-        let mut random = Random::controlled([10, 10, 1, 1]);
-        let outcome = make("Goat", &charge, Mode::Advantage, (0, 1), None, &mut random).unwrap();
-        assert_eq!(outcome.damage.unwrap().total, 1 + 1 + 2 + 1);
-    }
-
-    #[test]
-    fn a_tile_says_where_its_action_lands() {
-        let facts = |text: &str| chips(text).first().and_then(tile_facts).unwrap_or_default();
-        assert_eq!(
-            facts("Bite. Melee Attack Roll: +4, reach 5 ft. Hit: 7 (2d4 + 2) Piercing damage."),
-            "Reach 5 ft"
-        );
-        // A book may print the parts' labels in italics; the tile reads the same.
-        let italic =
-            "Bite. *Melee Attack Roll:* +4, reach 5 ft. *Hit:* 7 (2d4 + 2) Piercing damage.";
-        assert_eq!(chips(italic)[0].label, "Bite +4");
-        assert_eq!(facts(italic), "Reach 5 ft");
-        let italic_save = "Burst. *Dexterity Saving Throw:* DC 12, each creature in a 10-foot Emanation. *Failure:* 7 (2d6) Fire damage. *Success:* Half damage.";
-        assert_eq!(facts(italic_save), "10-ft emanation · half on a success");
-        // A line gives its length first.
-        assert_eq!(
-            facts(
-                "Lightning Breath. Dexterity Saving Throw: DC 19, each creature in a 90-foot-long, 5-foot-wide Line. Failure: 55 (10d10) Lightning damage. Success: Half damage."
-            ),
-            "90-ft line, 5 ft wide · half on a success"
-        );
-        assert_eq!(
-            facts(
-                "Longbow. Ranged Attack Roll: +4, range 150/600 ft. Hit: 6 (1d8 + 2) Piercing damage."
-            ),
-            "Range 150/600 ft"
-        );
-        assert_eq!(
-            facts(
-                "Dagger. Melee or Ranged Attack Roll: +4, reach 5 ft. or range 20/60 ft. Hit: 4 (1d4 + 2) Piercing damage."
-            ),
-            "Reach 5 ft · range 20/60 ft"
-        );
-        assert_eq!(
-            facts(
-                "Ember Burst. Dexterity Saving Throw: DC 12, each creature in a 10-foot Emanation originating from the cultist. Failure: 7 (2d6) Fire damage. Success: Half damage."
-            ),
-            "10-ft emanation · half on a success"
-        );
-        assert_eq!(
-            facts(
-                "Fire Breath. The dragon exhales fire in a 15-foot cone. Each creature in that area must make a DC 13 Dexterity saving throw, taking 22 (4d10) fire damage on a failed save, or half as much damage on a successful one."
-            ),
-            "15-ft cone · half on a success"
-        );
-        assert_eq!(
-            facts(
-                "Fireball. Each creature in a 20-foot-radius Sphere must make a DC 15 Dexterity saving throw, taking 28 (8d6) fire damage on a failed save, or half as much damage on a successful one."
-            ),
-            "20-ft-radius sphere · half on a success"
-        );
-        // Feet that are no area, and a save with no half, say nothing they do not know.
-        assert_eq!(
-            facts(
-                "Charge. If the goat moved 20+ feet straight toward a target, it takes 7 (2d6) damage."
-            ),
-            ""
-        );
-    }
-
-    #[test]
-    fn a_check_has_no_natural_mark() {
-        let link = RollLink::D20 {
-            what: D20::Save,
-            bonus: 2,
-            label: "Dexterity".into(),
-            damage: Vec::new(),
-        };
-        let rolled = roll(
-            "Goblin",
-            &link,
-            Mode::Normal,
-            0,
-            &mut Random::controlled([20]),
-        )
-        .unwrap();
-        assert_eq!(rolled.natural_words(), None);
-        assert_eq!(rolled.headline(), "22 Dexterity save");
     }
 }

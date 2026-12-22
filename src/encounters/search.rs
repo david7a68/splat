@@ -6,6 +6,7 @@ use crate::lookup::{ContentIndex, EntryFile, Folder};
 use crate::matching::{self, Rank, Typed};
 use crate::world::IdentityNoun;
 use splat_content::matching::NameList;
+use splat_content_ui::requests::Ask;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ResultSort {
@@ -521,7 +522,7 @@ impl Encounters {
     }
 
     /// Give the note of one of two files with the same identity an identity of its own.
-    pub fn separate_copy(&mut self, ctx: &StateContext, copy: &DuplicateCopy) {
+    pub fn separate_copy(&mut self, copy: &DuplicateCopy) {
         let Some(active) = self.active.clone() else {
             return;
         };
@@ -531,17 +532,14 @@ impl Encounters {
             Ok(made) => made,
             Err(error) => return self.fail(error),
         };
-        let ctx = ctx.clone();
-        ctx.set(crate::requests::ENCOUNTER_IDENTITY_CHANGED, true);
-        let file = path.rsplit('/').next().unwrap_or(&path);
-        let words = change.identity_message(file);
+        self.asks.push(Ask::ReadFiles);
         self.acts.done(
             format!("identity:{id}"),
-            words,
+            change.word.clone(),
             format!("Undo separate {path}"),
             move |world| {
                 change.undo(&texts, &active)?;
-                ctx.set(crate::requests::ENCOUNTER_IDENTITY_CHANGED, true);
+                world.asks.push(Ask::ReadFiles);
                 world.read_after_write();
                 Ok(())
             },

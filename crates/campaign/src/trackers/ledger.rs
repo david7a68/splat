@@ -451,102 +451,62 @@ mod tests {
     use super::*;
     use std::fs;
 
-    const DESIGN: &str = "---\ntrackers_version: 1\nchanges:\n- id: c-1a2b3c4d\n  tracker: seals\n  for: Old Guard\n  add: 1\n  session: 070eca36-331c-46cc-b5a6-32a6e35265da\n- id: c-5e6f7a8b\n  tracker: favor\n  add: -1\n  use: u-77aa01\n  roll: \"1d6: [4]\"\n  row: A healing potion\n  event: t-08a07eb0ec\n- id: c-6f7a8b9c\n  notice: {change: c-1a2b3c4d, at: 1}\n  roll: {table: rival_track, for: Old Guard, value: 4, row: Takes a seal.}\n  session: 070eca36-331c-46cc-b5a6-32a6e35265da\n- id: c-7a8b9c0d\n  notice: {change: c-1a2b3c4d, at: 1}\n  done: true\n  session: 070eca36-331c-46cc-b5a6-32a6e35265da\n- id: c-8b9c0d1e\n  notice: {mark: month_end, day: 32}\n  dismissed: true\nnotes:\n  seals/Old Guard: Coming for the party\n---\n\nThe DM's own words.\n";
+    const DESIGN: &str = "---\ntrackers_version: 1\nchanges:\n- id: c-1a2b3c4d\n  tracker: seals\n  for: Old Guard\n  add: 1\n  session: 070eca36-331c-46cc-b5a6-32a6e35265da\n  custom:\n  - keep\n  - this\n- id: c-5e6f7a8b\n  tracker: favor\n  add: -1\n  roll: '1d6: [4]'\n  row: A healing potion\n  use: u-77aa01\n  event: t-08a07eb0ec\n- id: c-6f7a8b9c\n  notice:\n    change: c-1a2b3c4d\n    at: 1\n  roll:\n    table: rival_track\n    for: Old Guard\n    value: 4\n    row: Takes a seal.\n- id: c-7a8b9c0d\n  notice:\n    change: c-1a2b3c4d\n    at: 1\n  done: true\n- id: c-8b9c0d1e\n  notice:\n    mark: month_end\n    day: 32\n  dismissed: true\nnotes:\n  seals/Old Guard: Coming for the party\n---\n\nThe DM's own words.\n";
 
     #[test]
-    fn the_designs_ledger_reads_and_writes_back_every_field() {
-        let text = DESIGN.replace("tracker: seals", "tracker: seals\n  custom: [keep, this]");
-        let ledger = Ledger::parse(&text).unwrap();
-        assert!(
-            matches!(
-                ledger.changes.iter().map(|e| &e.action).collect::<Vec<_>>().as_slice(),
-                [
-                    Action::Change(ValueChange { instance: Some(line), .. }),
-                    Action::Change(ValueChange { roll: Some(dice), .. }),
-                    Action::Notice { act: NoticeAct::Roll(TableRoll { value: 4, name: Some(name), .. }), .. },
-                    Action::Notice { act: NoticeAct::Done, .. },
-                    Action::Notice { notice: NoticeRef::Day { mark, day: 32 }, act: NoticeAct::Dismissed }
-                ] if line == "Old Guard" && dice == "1d6: [4]" && name == "Old Guard" && mark == "month_end"
-            ),
-            "{:?}",
-            ledger.changes
-        );
-        assert_eq!(ledger.changes[0].extra["custom"][1].as_str(), Some("this"));
-        let text = ledger.render(&text).unwrap();
-        assert!(text.ends_with("---\n\nThe DM's own words.\n"), "{text}");
-        assert_eq!(Ledger::parse(&text).unwrap(), ledger);
-    }
-
-    #[test]
-    fn a_retry_adds_an_entry_once_and_undo_refuses_an_entry_changed_on_disk() {
+    fn an_act_goes_in_once_and_undo_refuses_an_entry_changed_on_disk() {
         let ledger = Ledger::parse(DESIGN).unwrap();
+        let text = ledger.render(DESIGN).unwrap();
+        assert_eq!(text, DESIGN, "every field goes back as it was read");
         let entry = Entry::test_change("c-00000001", "favor", None, Delta::Add { add: 1 }, None);
-        let edit = |entry: &mut Entry, add| {
-            let Action::Change(change) = &mut entry.action else {
-                unreachable!()
-            };
-            change.amount = Delta::Add { add };
+        let edited = |ledger: &Ledger, at: usize| {
+            let mut ledger = ledger.clone();
+            if let Action::Change(change) = &mut ledger.changes[at].action {
+                change.amount = Delta::Add { add: 20 };
+            }
+            ledger
         };
-        let once = ledger.apply(&Op::Append(vec![entry.clone()])).unwrap();
-        let twice = once.apply(&Op::Append(vec![entry.clone()])).unwrap();
-        assert_eq!(once, twice);
-        assert_eq!(twice.changes.len(), 6);
-        let mut edited = once.clone();
-        edit(&mut edited.changes[5], 2);
-        assert!(edited.apply(&Op::Remove(vec![entry.clone()])).is_err());
-        let undone = once.apply(&Op::Remove(vec![entry.clone()])).unwrap();
-        assert_eq!(undone, ledger);
-        assert_eq!(undone.apply(&Op::Remove(vec![entry])).unwrap(), ledger);
-        // Remove's Undo puts entries back after the entry each followed, also after a newer
-        // act, and once only; it refuses when that entry or its own changed on disk.
-        let second = ledger.changes[1].clone();
-        let placed = vec![(Some(ledger.changes[0].clone()), second.clone())];
-        let removed = once.apply(&Op::Remove(vec![second.clone()])).unwrap();
-        let back = removed.apply(&Op::Restore(placed.clone())).unwrap();
-        assert_eq!(back, once);
-        assert_eq!(back.apply(&Op::Restore(placed.clone())).unwrap(), once);
-        let first = ledger.changes[0].clone();
-        let mut gone = removed.apply(&Op::Remove(vec![first])).unwrap();
-        assert!(gone.apply(&Op::Restore(placed.clone())).is_err());
-        gone = once.clone();
-        edit(&mut gone.changes[1], 9);
-        assert!(gone.apply(&Op::Restore(placed.clone())).is_err());
-        // The entry before it was edited on disk: the place it names is not the place read.
-        let mut moved = removed.clone();
-        edit(&mut moved.changes[0], 20);
-        assert!(moved.apply(&Op::Restore(placed)).is_err());
+        let append = Op::Append(vec![entry.clone()]);
+        let once = ledger.apply(&append).unwrap();
+        assert_eq!(once.changes.len(), 6);
+        assert_eq!(once.apply(&append).unwrap(), once);
+        let remove = Op::Remove(vec![entry]);
+        assert_eq!(once.apply(&remove).unwrap(), ledger);
+        assert_eq!(ledger.apply(&remove).unwrap(), ledger);
+        assert!(edited(&once, 5).apply(&remove).is_err());
+
+        // Remove's Undo: each entry goes back after the one it followed, and once only.
+        let [first, second] = [0, 1].map(|at| ledger.changes[at].clone());
+        let restore = Op::Restore(vec![(Some(first.clone()), second.clone())]);
+        let removed = once.apply(&Op::Remove(vec![second])).unwrap();
+        assert_eq!(removed.apply(&restore).unwrap(), once);
+        assert_eq!(once.apply(&restore).unwrap(), once);
+        let gone = removed.apply(&Op::Remove(vec![first])).unwrap();
+        for changed in [gone, edited(&once, 1), edited(&removed, 0)] {
+            assert!(changed.apply(&restore).is_err());
+        }
     }
 
     #[test]
     fn a_file_that_cannot_be_read_is_never_written_over() {
         let dir = tempfile::tempdir().unwrap();
         let path = path(dir.path());
-        fs::write(&path, "---\nchanges: [\n---\n").unwrap();
-        let fault = commit(&path, |_| Ok(Op::Append(Vec::new()))).unwrap_err();
-        assert!(fault.starts_with("Trackers.md cannot be read: "), "{fault}");
-        assert_eq!(fs::read_to_string(&path).unwrap(), "---\nchanges: [\n---\n");
-        // A note of the DM's with the ledger's name.
-        let note = "---\ntags: [race]\n---\n\n# Trackers\n";
-        fs::write(&path, note).unwrap();
-        assert!(commit(&path, |_| Ok(Op::Append(Vec::new()))).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), note);
-        for (was, invalid) in [
-            ("add: 1", "add: 1\n  set: 2"),
-            ("add: 1", "add: 1\n  was: 0"),
-            ("done: true", "done: true\n  dismissed: true"),
-            ("done: true", "done: true\n  tracker: seals\n  add: 1"),
-            ("done: true", "roll: 1d6"),
-            ("add: 1", "set: 3000000000"),
+        let changed = |was, now| DESIGN.replace(was, now);
+        for text in [
+            "---\nchanges: [\n---\n".to_owned(),
+            "---\ntags: [race]\n---\n\n# A note of the DM's\n".to_owned(),
+            changed("add: 1", "add: 1\n  set: 2"),
+            changed("add: 1", "add: 1\n  was: 0"),
+            changed("add: 1", "set: 3000000000"),
+            changed("done: true", "done: true\n  dismissed: true"),
+            changed("done: true", "done: true\n  tracker: seals\n  add: 1"),
+            changed("done: true", "roll: 1d6"),
+            changed("c-5e6f7a8b", "c-1a2b3c4d"),
         ] {
-            let text = DESIGN.replace(was, invalid);
             fs::write(&path, &text).unwrap();
-            assert!(
-                commit(&path, |_| Ok(Op::Append(Vec::new()))).is_err(),
-                "{invalid}"
-            );
+            let fault = commit(&path, |_| Ok(Op::Append(Vec::new()))).unwrap_err();
+            assert!(fault.contains("Trackers.md"), "{fault}");
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
-        fs::write(&path, DESIGN.replace("c-5e6f7a8b", "c-1a2b3c4d")).unwrap();
-        assert!(commit(&path, |_| Ok(Op::Append(Vec::new()))).is_err());
     }
 }

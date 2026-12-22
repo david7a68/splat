@@ -1,6 +1,5 @@
 //! What the world's notes still need: the questions the DM left open, and the places where a
-//! fact has no home or has two. Every check only reads. See `docs/design/world-data.md`.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+#![warn(deprecated)]
 use crate::lookup::{ContentIndex, Item};
 use imbl::{OrdMap, OrdSet};
 use std::{
@@ -9,11 +8,8 @@ use std::{
     sync::Arc,
 };
 
-/// A sentence this long, said on two pages, is a copy and not a chance.
 const SENTENCE_WORDS: usize = 8;
 
-/// Local Markdown destinations only. Keep the path as written until it can
-/// be resolved against its source file. Code, embeds and comments are inert.
 pub(super) fn markdown_paths(text: &str) -> impl Iterator<Item = (usize, String)> + '_ {
     use pulldown_cmark::{Event, LinkType, Tag};
     let comments = crate::note_editor::comments::Commented::of(text);
@@ -63,15 +59,12 @@ fn wiki_request(
 ) -> Option<String> {
     let name = splat::content::links::LinkText::of(target).name;
     let name = super::repair_name(name, Some(from));
-    // A file that is not a note, such as a PDF, is not a page to write.
     let other_file = name.rsplit_once('.').is_some_and(|(_, extension)| {
         (2..=4).contains(&extension.len()) && extension.chars().all(|c| c.is_ascii_alphanumeric())
     });
     (!name.is_empty() && !other_file && index.link_is_missing(target, from)).then_some(name)
 }
 
-/// Locate the request in the draft the DM is actually editing. The saved
-/// excerpt may have moved, or a sync may have resolved the link already.
 pub fn repair_at(
     index: &ContentIndex,
     from: &crate::lookup::NoteFile,
@@ -97,17 +90,14 @@ pub fn repair_at(
     wiki.into_iter().chain(markdown).min()
 }
 
-/// What one page still needs and the passage to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub page: usize,
     pub source: super::lines::SourceLine,
     pub words: String,
-    /// An open question's box: its line in the page's body and that line as read.
     pub open_box: Option<(usize, String)>,
 }
 
-/// Lines in page order. A change replaces one group, keeping the other pages shared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Findings {
     pages: OrdMap<usize, Arc<Vec<Found>>>,
@@ -121,16 +111,10 @@ impl Findings {
             .map_or(&[], |rows| rows.as_slice())
     }
 
-    pub fn groups(&self) -> impl ExactSizeIterator<Item = &[Found]> {
-        self.pages.values().map(|lines| lines.as_slice())
+    pub fn groups(&self) -> impl Iterator<Item = &Arc<Vec<Found>>> {
+        self.pages.values()
     }
 
-    /// The first note's position is the page cursor. Jump to it without scanning earlier notes.
-    pub fn groups_from(&self, start: usize) -> impl Iterator<Item = &[Found]> {
-        self.pages.range(start..).map(|(_, lines)| lines.as_slice())
-    }
-
-    /// Restrict the indexed note matches to their questions, keeping source groups.
     pub fn matching(&self, index: &ContentIndex, words: &str) -> Self {
         let mut matches = Self::default();
         let words = words.trim().to_lowercase();
@@ -152,28 +136,8 @@ impl Findings {
         matches
     }
 
-    /// First note positions for Previous, the page itself and Next. After its last question
-    /// is answered an empty final page falls back to the preceding one.
-    pub fn page_starts(&self, start: usize, limit: usize) -> (Option<usize>, usize, Option<usize>) {
-        let previous = |at| {
-            self.pages
-                .range(..at)
-                .rev()
-                .take(limit)
-                .last()
-                .map(|(&at, _)| at)
-        };
-        let current = if self.pages.get_next(&start).is_some() {
-            start
-        } else {
-            previous(start).unwrap_or(0)
-        };
-        let next = self.pages.range(current..).nth(limit).map(|(&at, _)| at);
-        (previous(current), current, next)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &Found> {
-        self.groups().flatten()
+        self.groups().flat_map(|lines| lines.iter())
     }
 
     pub fn len(&self) -> usize {
@@ -199,11 +163,10 @@ pub struct Checks {
     pub questions: Findings,
     pub resolved: Findings,
     pub loose_dates: Findings,
-    pub no_summary: OrdSet<usize>,
-    pub alone: OrdSet<usize>,
-    pub shared_names: OrdMap<String, Vec<usize>>,
-    pub repeated: OrdMap<String, Vec<usize>>,
-    // The page that most lines want comes first, then the first spelling in page order.
+    pub no_summary: Notes,
+    pub alone: Notes,
+    pub shared_names: Shared,
+    pub repeated: Shared,
     wanted: OrdMap<(Reverse<usize>, String), Vec<usize>>,
     sources: OrdMap<usize, Arc<Words>>,
     requests: OrdMap<String, OrdMap<usize, (String, usize)>>,
@@ -215,29 +178,15 @@ pub struct Checks {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Words {
     requests: BTreeMap<String, (String, usize)>,
-    /// The first sentence on this page for each requested name.
     examples: BTreeMap<String, usize>,
     sentences: BTreeSet<String>,
 }
 
-/// A cursor is a row's sort key. Navigation never walks the preceding pages.
 pub type Requested = (Reverse<usize>, String);
-
-#[derive(Default)]
-pub struct ProblemPages {
-    pub dates: usize,
-    pub requests: Option<(Requested, usize)>,
-    pub notes: [usize; 2],
-    pub phrases: [String; 2],
-}
+pub type Notes = OrdSet<usize>;
+pub type Shared = OrdMap<String, Vec<usize>>;
 
 impl Checks {
-    pub fn wanted(&self) -> impl ExactSizeIterator<Item = (&str, usize, &[usize])> {
-        self.wanted
-            .iter()
-            .map(|((Reverse(count), name), pages)| (name.as_str(), *count, pages.as_slice()))
-    }
-
     pub fn requests(&self) -> &OrdMap<Requested, Vec<usize>> {
         &self.wanted
     }
@@ -260,17 +209,10 @@ impl Checks {
     }
 }
 
-/// What a page is to the checks of the DM's own entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
-    /// Not one of the DM's entries: a plain note, a package's copy, or a second file with one
-    /// identity (it has its own repair).
     Other,
-    /// The DM's entry with nothing written in it yet: its body is still what New wrote
-    /// (`world::is_unwritten`). Waiting to be written is no fault, so no check of an entry's
-    /// text or ties reads it.
     Unwritten,
-    /// The DM's entry with words of its own: every check reads it.
     Written,
 }
 
@@ -291,18 +233,6 @@ fn entry(index: &ContentIndex, item: &Item) -> bool {
     page(index, item) != Page::Other
 }
 
-// The World pages that the checks read on this thread (`run`), for a check that a page's frame
-// does none of this work.
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static PAGES_CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    #[cfg(test)]
-    pub(crate) static REQUESTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The checks of every World page. The content index makes them with itself, on its own thread
-/// (`ContentIndex::world_checks`).
-/// With `kept`, only the words of its pages can have changed.
 pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> Checks {
     let mut checks = Checks::default();
     let read = |checks: &mut Checks, at: usize| {
@@ -321,7 +251,6 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
         for name in std::iter::once(item.entry.name.as_str()).chain(super::aliases(&item.entry)) {
             names.entry(name.to_lowercase()).or_default().insert(at);
         }
-        // A load changes names, places and groups. Other connections follow each edit.
         for target in index
             .place_of(item.entry.id)
             .into_iter()
@@ -369,8 +298,6 @@ pub fn run(index: &ContentIndex, kept: Option<(&Checks, &BTreeSet<usize>)>) -> C
 }
 
 fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, String), Vec<usize>) {
-    #[cfg(test)]
-    REQUESTS_COUNTED.set(REQUESTS_COUNTED.get() + requests.len());
     let name = requests
         .values()
         .next()
@@ -382,8 +309,6 @@ fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, St
 
 impl Checks {
     fn read(&mut self, index: &ContentIndex, page: usize) -> Arc<Words> {
-        #[cfg(any(test, feature = "test-support"))]
-        PAGES_CHECKED.set(PAGES_CHECKED.get() + 1);
         let item = &index.items[page];
         if item.entry.kind == "world" && !entry(index, item) {
             return Arc::default();
@@ -410,7 +335,6 @@ impl Checks {
                 let want = words.requests.entry(key).or_insert((name, 0));
                 want.1 += 1;
             }
-            // Session tasks and questions stay in Sessions.
             if session {
                 continue;
             }
@@ -486,8 +410,6 @@ impl Checks {
         }
     }
 
-    /// The source and the targets it used to mention or mentions now are the only pages
-    /// whose connections can change. A load handles changes to names, groups and places.
     pub(crate) fn changed(
         &mut self,
         index: &ContentIndex,
@@ -514,7 +436,6 @@ impl Checks {
         let old = self.sources.remove(&at).unwrap_or_default();
         let new = self.read(index, at);
         let keys: BTreeSet<_> = old.requests.keys().chain(new.requests.keys()).collect();
-        // Remove each affected group's old row before changing its count or first spelling.
         for &key in &keys {
             if let Some(requests) = self.requests.get_mut(key) {
                 self.wanted.remove(&wanted_row(requests).0);
@@ -550,21 +471,11 @@ impl Checks {
     }
 }
 
-/// The note's text with the box of an open question set: `question` is the question as read
-/// (unticked), its first line and continuation lines joined by `\n`, and `at` its first line in
-/// the note's body. `None` unless that place holds the whole question, its box in the other
-/// state: the act never looks for another line that reads the same.
-pub fn tick_file(text: &str, at: usize, question: &str, done: bool) -> Option<String> {
-    decide_file(text, at, question, "", done)
-}
-
-/// A resolved box may use either letter case. Preserve that choice for Undo.
 pub fn reopening(line: &str) -> bool {
     line.split_once('[')
         .is_some_and(|(_, rest)| rest.starts_with("x]") || rest.starts_with("X]"))
 }
 
-/// Return the current position only if the exact open task occurs once.
 pub fn unique_task(file: &str, question: &str) -> Option<usize> {
     let file = &*splat_content::normalise_line_endings(file);
     let body = crate::session_notes::split_note(file).map_or(file, |(_, body)| body);
@@ -576,7 +487,6 @@ pub fn unique_task(file: &str, question: &str) -> Option<usize> {
     tasks.next().is_none().then_some(at)
 }
 
-/// The decision stays on the original task. Undo verifies the decision as well as the box.
 pub fn decide_file(
     text: &str,
     at: usize,
@@ -604,7 +514,6 @@ pub fn decide_file(
     } else {
         (decided.as_str(), question)
     };
-    // Match the whole task at its line before replacing it.
     let text = splat_content::normalise_line_endings(text);
     let (front, body) = crate::session_notes::split_note(&text).unwrap_or(("", &text));
     let start = body
@@ -617,8 +526,6 @@ pub fn decide_file(
         return None;
     }
     let out = format!("{front}{}{to}{rest}", &body[..start]);
-    // The saved lines can still be the prefix of a longer task after an outside edit.
-    // Check the original side for Tick, Answer, Reopen and all their Undos.
     let original = if done { body } else { &out[front.len()..] };
     super::lines::lines(original, "", &Default::default())
         .into_iter()
@@ -688,8 +595,6 @@ mod tests {
                 "Setting.md",
                 format!("{said} See [[Kabrigar]].\n\n- [ ] One treaty or several?\n"),
             ),
-            // A note the DM wrote that nothing leads to, and one just made with no words: only
-            // the written one is alone; the new one waits to be written and raises nothing.
             (
                 "Places/Hidden Shrine.md",
                 entry_note("Hidden Shrine", "splat_type: location", "A shrine.\n"),
@@ -698,7 +603,6 @@ mod tests {
                 "Places/Empty Keep.md",
                 entry_note("Empty Keep", "splat_type: location", ""),
             ),
-            // A picture alone and a heading the DM added are words of the DM's: written.
             (
                 "Places/Painted Hall.md",
                 entry_note("Painted Hall", "splat_type: location", "![[hall.png]]\n"),
@@ -731,17 +635,12 @@ mod tests {
                 ("Setting", "One treaty or several?")
             ]
         );
-        // With one note per page, answering Setting's last question returns to Kabrigar.
         let mut open = checks.questions.clone();
         let first = open.iter().next().unwrap().page;
         let second = open.iter().last().unwrap().page;
-        assert_eq!(open.page_starts(0, 1), (None, 0, Some(second)));
-        assert_eq!(open.page_starts(second, 1), (Some(first), second, None));
-        assert_eq!(open.groups_from(second).next().unwrap()[0].page, second);
         open.replace(second, Vec::new());
-        assert_eq!(open.page_starts(second, 1), (None, first, None));
-        // X45 of app round 2: a question knows the line of its note that holds its box, and a
-        // tick sets that box only while the line is as read.
+        assert_eq!((open.len(), open.groups().count()), (1, 1));
+        assert_eq!(open.iter().next().unwrap().page, first);
         let (at, line) = checks
             .questions
             .iter()
@@ -751,7 +650,7 @@ mod tests {
             .clone()
             .unwrap();
         let file = std::fs::read_to_string(dir.path().join("Places/Kabrigar.md")).unwrap();
-        let ticked = tick_file(&file, at, &line, true).unwrap();
+        let ticked = decide_file(&file, at, &line, "", true).unwrap();
         assert_eq!(
             ticked,
             file.replacen("- [ ] Who rules it now?", "- [x] Who rules it now?", 1)
@@ -764,17 +663,14 @@ mod tests {
             decide_file(&reopened, at, &checked, "", false).as_ref(),
             Some(&capital)
         );
-        // An unrelated edit of the note after the tick stays when Undo opens the box again.
         let edited = format!("{ticked}- More words.\n");
         assert_eq!(
-            tick_file(&edited, at, &line, false).unwrap(),
+            decide_file(&edited, at, &line, "", false).unwrap(),
             format!("{file}- More words.\n")
         );
-        assert_eq!(tick_file(&file, at, &line, false), None);
+        assert_eq!(decide_file(&file, at, &line, "", false), None);
         let reworded = file.replace("Who rules it now?", "Who rules it?");
-        assert_eq!(tick_file(&reworded, at, &line, true), None);
-        // The question as read is the whole question: a changed continuation line is not it
-        // (review round 1 of PR 287).
+        assert_eq!(decide_file(&reworded, at, &line, "", true), None);
         let body = "- [ ] Who pays Rook\n  to open the gate?\n";
         let (at, question) = super::super::lines::lines(body, "Rook", &Default::default())
             .into_iter()
@@ -782,11 +678,11 @@ mod tests {
             .unwrap();
         assert_eq!(question, "- [ ] Who pays Rook\n  to open the gate?");
         assert_eq!(
-            tick_file(body, at, &question, true).as_deref(),
+            decide_file(body, at, &question, "", true).as_deref(),
             Some("- [x] Who pays Rook\n  to open the gate?\n")
         );
         let changed = body.replace("open the gate", "kill the king");
-        assert_eq!(tick_file(&changed, at, &question, true), None);
+        assert_eq!(decide_file(&changed, at, &question, "", true), None);
         let short = "- [ ] Who pays Rook";
         assert_eq!(decide_file(body, at, short, "The guild.", true), None);
         let extended = "- [x] Who pays Rook The guild.\n  to open the gate?\n";
@@ -827,27 +723,17 @@ mod tests {
             decide_file(&saved, at, &question, "The guild.", false),
             Some(format!("---\nname: Gate\n---\n{body}"))
         );
-        // Kaun has no page, and two lines want it.
-        assert_eq!(checks.wanted().len(), 1);
-        assert_eq!(
-            checks
-                .wanted()
-                .next()
-                .map(|(name, n, _)| (name, n))
-                .unwrap(),
-            ("Kaun", 2)
-        );
-        assert_eq!(
-            names(checks.wanted().next().unwrap().2),
-            ["Kabrigar", "The Revolt"]
-        );
+        let wanted: Vec<_> = checks.requests().iter().collect();
+        let [((Reverse(2), words), pages)] = wanted.as_slice() else {
+            panic!("{wanted:?}")
+        };
+        assert_eq!(words, "Kaun");
+        assert_eq!(names(pages), ["Kabrigar", "The Revolt"]);
         assert_eq!(
             checks.no_summary.iter().map(name).collect::<Vec<_>>(),
             ["Painted Hall", "Rook", "Watch Post"],
             "a new note with no words has no summary to want; a written one does"
         );
-        // Ash and Rook share a name, so each names the other. The revolt names Kabrigar, so
-        // it shows in that page's History. The new note is not alone: it is not written yet.
         assert_eq!(
             checks.alone.iter().map(name).collect::<Vec<_>>(),
             ["Hidden Shrine", "Painted Hall", "Watch Post"],
@@ -864,12 +750,10 @@ mod tests {
             names(checks.repeated.values().next().unwrap()),
             ["Kabrigar", "Setting"]
         );
-        // A date on an event's page has its home. A Log line records play, not history.
         let dates: Vec<_> = checks.loose_dates.iter().map(|f| name(&f.page)).collect();
         assert_eq!(dates, ["Kabrigar"]);
         assert_eq!(checks.problems(), 10);
 
-        // Session links join the requests, but their checkboxes stay in Sessions.
         let file = "Sessions/Session 1.md";
         let path = dir.path().join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -880,11 +764,9 @@ mod tests {
         std::fs::write(&path, &session).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let checks = index.world_checks();
-        let (name, count, pages) = checks
-            .wanted()
-            .find(|(name, _, _)| *name == "Places/Old Ford")
-            .unwrap();
-        assert_eq!((count, pages.len()), (1, 1));
+        let name = "Places/Old Ford";
+        let pages = &checks.requests()[&(Reverse(1), name.to_owned())];
+        assert_eq!(pages.len(), 1);
         let page = pages[0];
         assert_eq!(index.items[page].entry.path, file);
         let example = checks.example(page, name).unwrap();
@@ -920,28 +802,28 @@ mod tests {
         assert!(
             !updated
                 .world_checks()
-                .wanted()
-                .any(|(name, _, _)| name == "Places/Old Ford")
+                .requests()
+                .keys()
+                .any(|(_, name)| name == "Places/Old Ford")
         );
         let loaded = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let requests = |index: &ContentIndex| {
             index
                 .world_checks()
-                .wanted()
-                .map(|(name, count, sources)| {
+                .requests()
+                .iter()
+                .map(|((Reverse(count), name), sources)| {
                     let mut paths = sources
                         .iter()
                         .map(|&at| index.items[at].entry.path.clone())
                         .collect::<Vec<_>>();
                     paths.sort();
-                    (name.to_owned(), count, paths)
+                    (name.clone(), *count, paths)
                 })
                 .collect::<Vec<_>>()
         };
         assert_eq!(requests(&updated), requests(&loaded));
 
-        // A definition in another paragraph belongs to its use. An explicit
-        // path stays missing even though Ash names a note and an alias.
         let reference = session.replace(
             "[[../Places/Old Ford#^ford|the keeper]]",
             "[the keeper][route] or [the watch][guard]",

@@ -163,12 +163,9 @@ pub(super) fn render(
     } else {
         super::plan::Placement::Above
     };
-    let mut events = expanded.then(|| {
-        let more_note = root.app.sessions.gv_event_open() && root.pages.sessions.plan.more_note;
-        super::plan::render(root, carry, placement, window, cx)
-            .h(gpui::relative(placement.share(more_note)))
-            .flex_none()
-    });
+    let plan_width = if beside { spare } else { edge };
+    let mut events = expanded
+        .then(|| super::plan::render(root, carry, placement, plan_width, window, cx).flex_none());
     if beside {
         body = body.child(
             kit::v_flex()
@@ -404,7 +401,7 @@ pub(super) fn record_control(
     let blocked = root.app.sessions.record_blocked(&root.app.processing);
     let settings = blocked.is_some().then(|| {
         kit::Link::new("record-settings", "Recording settings").on_click(kit::clicked(cx, |root| {
-            root.app.sessions.choose_recording_input()
+            root.app.open_recording_settings(None)
         }))
     });
     let content = div().children(question.flatten());
@@ -432,7 +429,7 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
             input
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.choose_recording_input()
+                    root.app.open_recording_settings(None)
                 })),
         );
     }
@@ -494,7 +491,7 @@ fn record_question(
             |root, _, window, cx| {
                 kit::menu::close_open_popup(window, cx);
                 root.app.sessions.asks_to_record = true;
-                root.app.sessions.choose_recording_input();
+                root.app.open_recording_settings(None);
                 cx.notify();
             },
         )));

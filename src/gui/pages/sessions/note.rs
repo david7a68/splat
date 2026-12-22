@@ -4,6 +4,7 @@ use super::NoteView;
 use super::with_plan;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme};
+use crate::requests::Ask;
 use crate::sessions::page::{EmbedFrom, PreviewContent};
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
@@ -367,7 +368,7 @@ pub(super) fn drawn_editor(
                 cx,
                 move |root, file: &crate::lookup::NoteFile| match targets.get(file) {
                     Some(EmbedFrom::Session(id)) => root.app.sessions.gv_open_session(*id),
-                    Some(EmbedFrom::Note(id)) => root.app.sessions.wants_lookup_id = Some(*id),
+                    Some(EmbedFrom::Note(id)) => root.app.sessions.asks.push(Ask::Entry(*id)),
                     None => {}
                 },
             ))

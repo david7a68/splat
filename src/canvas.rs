@@ -9,7 +9,7 @@ use splat_content::file_fault::FileFault;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
 pub use crate::world::canvas::list;
@@ -63,11 +63,13 @@ impl Document {
     }
 }
 
-pub struct Placement(Arc<FileAct>);
+/// A card's act, while its canvas can undo it: its bytes are the whole canvas, twice.
+#[derive(Clone)]
+pub struct Placement(Weak<FileAct>);
 
 impl Placement {
     pub(crate) fn current(&self) -> Option<Arc<FileAct>> {
-        Some(self.0.clone()).filter(|act| !act.superseded())
+        self.0.upgrade().filter(|act| !act.superseded())
     }
 }
 
@@ -351,7 +353,7 @@ impl Board {
     }
 
     pub fn placement_undo(&self) -> Option<Placement> {
-        Some(Placement(self.wrote.as_ref()?.act.clone()))
+        Some(Placement(Arc::downgrade(&self.wrote.as_ref()?.act)))
     }
 
     pub fn revision(&self) -> Revision {
@@ -652,7 +654,10 @@ mod tests {
             }
             board.move_card(&a, 50, 50).unwrap();
             let before = fs::read(&board.path).unwrap();
+            let placement = board.placement_undo().unwrap();
             let act = board.wrote.take().unwrap().act;
+            let held = Arc::downgrade(&act);
+            assert!(placement.current().is_some());
             board.label(&edge, "").unwrap();
             assert_eq!(
                 fs::read(&board.path).unwrap(),
@@ -666,6 +671,8 @@ mod tests {
                 0,
                 "Undo still moves the card, omitted = {omitted}"
             );
+            drop(act);
+            assert!(held.upgrade().is_none(), "a placement keeps no board");
         }
     }
 

@@ -2,6 +2,8 @@
 
 use super::*;
 use splat::content::{list_formats, loot};
+use splat_content_ui::note_editor::history::BodyRevision;
+use std::cell::{Cell, OnceCell};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Row {
@@ -342,6 +344,11 @@ pub struct Doc<M> {
     pub typed: BTreeMap<String, String>,
     #[serde(skip)]
     pub(super) disk: disk::Conflict,
+    #[serde(skip)]
+    parsed: OnceCell<Result<Entry, String>>,
+    /// Whether the notes have a Loot heading, for the notes of that revision.
+    #[serde(skip)]
+    loot_heading: Cell<Option<(BodyRevision, bool)>>,
 }
 
 fn words<S: serde::Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
@@ -379,6 +386,8 @@ impl<M: Kind> Doc<M> {
             loot_before: None,
             typed: BTreeMap::new(),
             disk: Default::default(),
+            parsed: Default::default(),
+            loot_heading: Default::default(),
         }
     }
 
@@ -387,6 +396,31 @@ impl<M: Kind> Doc<M> {
             || self.now != self.saved
             || self.notes.as_str() != self.saved_notes
             || !self.typed.is_empty()
+    }
+
+    /// The file as the draft read it.
+    pub(super) fn entry(&self) -> Result<&Entry, String> {
+        let parse = || Entry::parse(&self.path, &self.source);
+        self.parsed
+            .get_or_init(parse)
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    pub(super) fn notes_have_loot(&self) -> bool {
+        let revision = self.notes.revision();
+        let kept = self.loot_heading.get().filter(|(of, _)| *of == revision);
+        let (_, found) = kept.unwrap_or_else(|| (revision, loot::has_section(&self.notes)));
+        self.loot_heading.set(Some((revision, found)));
+        found
+    }
+
+    /// Unfinished text of a row goes with the row.
+    pub(super) fn drop_lost_words(&mut self) {
+        let (own, rows) = (self.key.to_string(), &self.now.rows);
+        self.typed.retain(|field, _| {
+            field.starts_with(&own) || rows.iter().any(|row| field.starts_with(&row.key))
+        });
     }
 
     pub fn saved_form(&self) -> &Form<M> {
@@ -441,6 +475,7 @@ impl<M: Kind> Doc<M> {
 
     pub(super) fn is_saved(&mut self, text: String) {
         self.source.clone_from(&text);
+        self.parsed.take();
         self.baseline = Some(text);
         self.saved = self.now.clone();
         self.saved_notes = self.notes.as_str().to_owned();
@@ -474,6 +509,7 @@ impl<M: Kind> Doc<M> {
     }
 
     pub(super) fn disk_view(&self, snapshot: &Snapshot) -> Option<DiskView> {
+        self.disk.change.as_ref()?;
         self.disk.view(
             &self.text(snapshot).unwrap_or_default(),
             (M::WHAT, &self.now.name),
@@ -488,6 +524,7 @@ impl<M: Kind> Doc<M> {
         self.path = change.path;
         if let Some(text) = &change.text {
             self.source.clone_from(text);
+            self.parsed.take();
         }
         self.baseline = change.text;
         true
@@ -695,10 +732,12 @@ impl Doc<Team> {
 
     /// The members the table does not hold, because their line does not parse.
     pub fn unread(&self) -> Vec<list_formats::UnreadGroupMember> {
-        Entry::parse(&self.path, &self.source).map_or_else(
-            |_| Vec::new(),
-            |entry| list_formats::unread_group_members(&self.source, &entry.flags),
-        )
+        match self.entry() {
+            Ok(entry) if !entry.flags.is_empty() => {
+                list_formats::unread_group_members(&self.source, &entry.flags)
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// The line of each member in the file, while the table still is as saved.
@@ -706,7 +745,7 @@ impl Doc<Team> {
         if self.now.rows != self.saved.rows {
             return Vec::new();
         }
-        Entry::parse(&self.path, &self.source).map_or_else(
+        self.entry().map_or_else(
             |_| Vec::new(),
             |entry| list_formats::group_member_lines(&self.source, &entry.flags),
         )

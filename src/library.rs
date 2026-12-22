@@ -8,15 +8,19 @@ mod forms;
 mod list;
 #[path = "library/recovery.rs"]
 mod recovery;
+#[cfg(test)]
+#[path = "library/tests.rs"]
+mod tests;
 use crate::{
     campaigns::Campaigns,
     content_workspace::{Made, MadeRefusal},
     design::{self, Acts, memo::Revision, text_draft::TextDraft},
     lookup::{Changed, ContentIndex, EntryFile, panel_view::ReaderMatch},
-    persistence::{Campaign, Module},
+    persistence::Module,
     state_context::StateContext,
     world::file_fault::FileFault,
 };
+use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
 pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
@@ -29,6 +33,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     fs,
+    mem::take,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -93,12 +98,6 @@ pub enum Peek {
     Link(Uuid),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpenElsewhere {
-    World(Uuid),
-    Encounter(Uuid),
-}
-
 /// The entry that the reader shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
@@ -106,11 +105,15 @@ pub struct Reading {
     pub file: FileId,
 }
 
+type Left = HashMap<String, Option<Vec<u8>>>;
+
 #[derive(Default)]
 pub struct Library {
     pub acts: Acts<World>,
     /// What the acts left in their files.
-    left: HashMap<String, Option<Vec<u8>>>,
+    left: Left,
+    /// The results of the other campaigns, for when the DM comes back.
+    parked: HashMap<Option<Uuid>, (Acts<World>, Left)>,
     pub loaded: Option<Loaded>,
     pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
     load_key: Option<LoadKey>,
@@ -139,6 +142,9 @@ pub struct Library {
     just_saved: bool,
     repairs: Option<(usize, Revision, Arc<Vec<Repair>>)>,
     broken_lines: Option<((Revision, u64), Vec<usize>)>,
+    campaign_links: Option<((FileId, Revision, u64), Vec<CampaignLink>)>,
+    /// Obsidian can open the entry.
+    pub obsidian: bool,
     missing_link: Option<(PathBuf, Reference, String)>,
     pub link_choices: Option<LinkChoices>,
     /// The editor takes the focus: at a line, at the body, or where it was.
@@ -157,10 +163,7 @@ pub struct Library {
 
     pub content_changed: ContentChanges,
     pub renamed: Option<(Uuid, String)>,
-    pub wants_settings: bool,
-    pub copy: Option<crate::content_workspace::CopySource>,
-    pub open_world_npc: Option<(Campaign, crate::world::MadeNote)>,
-    pub open_elsewhere: Option<OpenElsewhere>,
+    pub asks: Vec<splat_content_ui::requests::Ask>,
     peek: Option<Peek>,
 }
 
@@ -305,8 +308,10 @@ impl Library {
         let key = load_key(campaigns);
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
         if self.campaign != key.0 {
+            let shown = (take(&mut self.acts), take(&mut self.left));
+            self.parked.insert(self.campaign, shown);
             self.campaign = key.0;
-            self.acts.clear();
+            (self.acts, self.left) = self.parked.remove(&key.0).unwrap_or_default();
             if !self.dirty() {
                 self.set_loaded(None);
             }
@@ -359,7 +364,8 @@ impl Library {
             }
         }
         self.left.retain(|object, bytes| {
-            let same = fs::read(object).ok() == *bytes;
+            // The Undo of a delete holds the only copy of the words.
+            let same = bytes.is_none() || fs::read(object).ok() == *bytes;
             if !same {
                 self.acts.changed(object);
             }
@@ -461,11 +467,17 @@ impl Library {
     }
 
     fn show(&mut self, at: usize, by: OpenedBy) {
-        let Some(note) = self.note(at) else { return };
+        let Some(note) = self.note(at).cloned() else {
+            return;
+        };
         if *note.text != *self.draft.as_str() {
-            let text = note.text.to_string();
-            self.draft.replace(text);
+            self.draft.replace(note.text.to_string());
         }
+        self.obsidian = match (&note.owner, note.owner.root()) {
+            (Owner::Campaign(_), _) => true,
+            (_, Some(root)) => root.ancestors().any(|up| up.join(".obsidian").is_dir()),
+            _ => false,
+        };
         self.open = Some(at);
         self.opened_by = by;
         self.source = false;

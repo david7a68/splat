@@ -125,7 +125,7 @@ fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
     let action = settings.then(|| {
         kit::Button::quiet("recordings-open-settings", "Open Settings")
             .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.choose_recording_input()
+                root.app.open_recording_settings(None)
             }))
     });
     let state = kit::empty_state(icons::RECORD, "No audio yet", words, action);
@@ -251,7 +251,7 @@ fn row(
         let choose = missing_input || stalled && blocked.is_some();
         if choose {
             let choose = button("Choose an input", primary);
-            let press = |root: &mut SplatRoot| root.app.sessions.choose_recording_input();
+            let press = |root: &mut SplatRoot| root.app.open_recording_settings(None);
             line.push(choose.on_click(kit::clicked(cx, press)).into_any_element());
         }
         if !stalled || blocked.is_none() {
@@ -299,7 +299,7 @@ fn row(
             .small()
             .wrap()
             .on_click(kit::clicked(cx, move |root| {
-                root.app.sessions.open_processing_settings(link.clone())
+                root.app.open_recording_settings(Some(link.clone()))
             }));
         line.push(link.into_any_element());
     } else if let Some(why) = why {
@@ -460,9 +460,7 @@ fn markers(
                 let event = event.id.clone();
                 let status = kit::Status::new(icons::OK, ON_TIMELINE, c.result.success);
                 kit::status_link(id(format!("marker-on-timeline-{key}-{index}")), status)
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.sessions.wants_event = Some(event.clone())
-                    }))
+                    .on_click(kit::clicked(cx, move |root| root.app.show_event(&event)))
                     .into_any_element()
             }
             None => {

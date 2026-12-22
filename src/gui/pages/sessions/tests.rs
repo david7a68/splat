@@ -14,6 +14,10 @@ use gpui::px;
 const TITLE: &str = "Ash on the Road";
 const SMALL: (f32, f32) = (960.0, 640.0);
 
+#[path = "plan_tests.rs"]
+mod plan_tests;
+use plan_tests::{add_current_scene, saved_grid_without_scene};
+
 impl Shell {
     fn session_named(&mut self, title: &str) -> Option<crate::sessions::Note> {
         self.read_app(|app| {
@@ -366,7 +370,7 @@ fn plain_evening_states() {
     );
     shell.click("Log");
     assert!(
-        shell.read_app(|app| app.sessions.gv_fight_log_open()),
+        shell.update_app(|app| app.sessions.plan_view().show_log),
         "Log opens the log"
     );
     shell.capture("plain-evening__04-session-last: played fight log__1200x800");
@@ -468,7 +472,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let mut shell = Shell::new("play-combat", Seed::Campaign);
     new_session_on_page(&mut shell, "Today");
     let today = shell.selected_session().unwrap();
-    crate::gui::pages::run::test_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
+    crate::gui::pages::run::tests_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
     assert_eq!(shell.played_session(), None);
     assert!(shell.read_app(|app| app.sessions.play_lock().is_none()));
     shell.update_and_notify(|root| {
@@ -889,26 +893,6 @@ fn page_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle
 
 fn panel_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle {
     super::note::handle(root, super::NoteView::Panel).expect("the panel's editor")
-}
-
-/// A campaign where the DM has saved a layout without a scene reader. The
-/// free space below the plan lets the DM move a new reader or make it taller.
-fn saved_grid_without_scene(shell: &mut Shell) {
-    shell.click("DM screen");
-    shell.outside_change(br#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
-        { "id": "players", "col": 0, "row": 0, "cols": 4, "rows": 3, "tabs": [{ "id": "party", "kind": "party" }] },
-        { "id": "plan", "col": 4, "row": 0, "cols": 4, "rows": 4, "tabs": [{ "id": "plan", "kind": "encounters" }] },
-        { "id": "pin", "col": 8, "row": 0, "cols": 4, "rows": 5, "tabs": [{ "id": "pin", "kind": "section", "heading": "What happened" }] },
-        { "id": "book", "col": 0, "row": 3, "cols": 4, "rows": 8, "tabs": [{ "id": "book", "kind": "lookup" }] }
-    ] } ] }"#);
-}
-
-/// Add the reader through the same catalogue as any other tile.
-fn add_current_scene(shell: &mut Shell) {
-    shell.click_through(&["Arrange", "Add tile"]);
-    shell.expect_unclipped("Current section");
-    shell.click_through(&["Current section", "Done"]);
-    shell.expect_bounds("tile Current section", "the reader has its own tile");
 }
 
 /// The draft ends one page gutter before Lookup or the window edge.
@@ -2311,7 +2295,7 @@ fn words_beside_a_page_go_into_the_note() {
         Page::Run,
     ] {
         if page == Page::Run {
-            crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+            crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
         } else {
             shell.click(page.name());
         }
@@ -2502,7 +2486,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
     shell.click("Edit date");
     shell.replace_in("Date", "2026-01-08");
     shell.click("Save session");
-    crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
     assert_eq!(shell.played_session(), Some(ferry));
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click_through(&["Session", "Record"]);
@@ -3292,7 +3276,7 @@ fn a_thought_after_a_run_step_starts_its_own_line() {
     let mut shell = Shell::new("run-step-thought", Seed::Campaign);
     new_session_on_page(&mut shell, "Mica");
     load_note(&mut shell, "## What happened\n\nFerry.");
-    crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
     let before = note_words(&mut shell);
     shell.press("ctrl-j ctrl-j");
     shell.expect_note(&before, "opening and closing writes nothing");

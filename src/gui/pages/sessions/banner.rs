@@ -84,7 +84,7 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
             Err(reason) => {
                 words.push_str(reason);
                 choices.push(button(0, "Choose an input", true, cx, |root| {
-                    root.app.sessions.choose_recording_input();
+                    root.app.open_recording_settings(None);
                 }));
             }
         }

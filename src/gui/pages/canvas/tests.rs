@@ -625,7 +625,7 @@ fn a_note_joins_a_canvas_from_world_and_by_filter() {
     shell.type_text("The ferry");
     shell.press("enter");
     shell.click("Outline");
-    let search = shell.read_app(|app| app.world_page.search().to_owned());
+    let search = shell.read_app(|app| app.world_page.at.search.to_owned());
     assert_eq!(search, "Mara Venn", "World keeps its search");
     shell.click_starting("Mara Venn · ");
     for _ in 0..2 {

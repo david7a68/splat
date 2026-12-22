@@ -159,7 +159,6 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
     let mut classes = None;
     for (label, value) in rows {
         let (label, value) = match label {
-            _ if value.trim().is_empty() => continue,
             "Classes" => {
                 classes = Some((label.to_owned(), value));
                 continue;
@@ -184,6 +183,7 @@ fn casting_rows(rows: Vec<(&str, String)>, card: bool) -> Vec<(String, String)> 
         facts.push((label.to_owned(), value));
     }
     facts.extend(classes);
+    facts.retain(|(_, value)| !value.trim().is_empty());
     facts
 }
 

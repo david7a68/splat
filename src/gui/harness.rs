@@ -72,21 +72,6 @@ pub(crate) fn layout<T>(
     })
 }
 
-/// A measurement that needs the very pixels the reviewer sees.
-pub(crate) fn layout_pixels<T>(
-    name: &str,
-    seed: Seed,
-    prepare: impl Fn(&mut Shell),
-    measure: impl Fn(&mut Shell, &image::RgbaImage) -> T,
-) -> Layout<T> {
-    layouts(name, seed, |shell| {
-        prepare(shell);
-        let name = shell.prepare_layout(name);
-        let pixels = shell.capture_pixels(&name);
-        measure(shell, &pixels)
-    })
-}
-
 /// Use one fresh fixture per size. Related states can each call `capture_layout`
 /// and return their measurements together, without reopening the whole app.
 pub(crate) fn layouts<T>(name: &str, seed: Seed, steps: impl Fn(&mut Shell) -> T) -> Layout<T> {
@@ -1247,8 +1232,8 @@ impl Shell {
             }
             // A touchpad's scroll by the distance to the target, with the pointer where the DM
             // would put it: in the seen part nearest to the target, one pixel inside. A target
-            // clipped away whole has no seen part to point at: then the places up its column,
-            // inside the window, are tried until one scrolls it.
+            // clipped away whole has no seen part to point at: then the places up and down
+            // its column, inside the window, are tried until one scrolls it.
             let near = |at: Pixels, from: Pixels, to: Pixels| {
                 if at >= to {
                     to - px(1.0)
@@ -1269,9 +1254,11 @@ impl Shell {
             } else {
                 let x = near(middle.x, px(0.0), window.width);
                 let from = near(middle.y, px(0.0), window.height);
-                (0..)
-                    .map(|step| from - px(24.0 * step as f32))
-                    .take_while(|y| *y > px(0.0))
+                let step = |row: usize| px(24.0 * row as f32);
+                let up = (0..).map(|row| from - step(row));
+                let down = (1..).map(|row| from + step(row));
+                up.take_while(|y| *y > px(0.0))
+                    .chain(down.take_while(|y| *y < window.height))
                     .map(|y| point(x, y))
                     .collect()
             };
@@ -1343,19 +1330,6 @@ impl Shell {
     /// Press at a place in the window with `modifiers` held (a Ctrl+click), then settle.
     pub(crate) fn click_at_with(&mut self, position: gpui::Point<Pixels>, modifiers: Modifiers) {
         self.button_at(position, MouseButton::Left, modifiers);
-    }
-
-    /// Stop on the frame GPUI drew in response to the release. No refresh, idle
-    /// work or fallback to the previous frame. Call `settle` for the later state.
-    #[track_caller]
-    pub(crate) fn click_first_frame<'a>(&mut self, name: impl Into<Query<'a>>) {
-        let at = self.scroll_into_view(name);
-        let sent = self.dispatch_click(at, MouseButton::Left, Modifiers::default());
-        assert_eq!(
-            (kit::probe::drawn(), FRAMES.get().drawn),
-            (Some(self.read(|root| root.probe_window)), sent + 1),
-            "expected the first frame after release"
-        );
     }
 
     /// Press and let go `button` at a place in the window (a side button's Back), then settle.
@@ -1664,32 +1638,16 @@ impl Shell {
         }
     }
 
-    pub(crate) fn expect_focus_ring(&mut self, picture: &image::RgbaImage, target: &str) {
-        self.ring_pixel(picture, target, super::theme::colors().focus, -1.);
-    }
-
     pub(crate) fn expect_ring_color(
         &mut self,
         picture: &image::RgbaImage,
         target: &str,
         color: gpui::Hsla,
     ) {
-        self.ring_pixel(picture, target, color, 0.);
-    }
-
-    fn ring_pixel(
-        &mut self,
-        picture: &image::RgbaImage,
-        target: &str,
-        color: gpui::Hsla,
-        offset: f32,
-    ) {
         let bounds = self.expect_bounds(target, target);
         let scale = picture.width() as f32 / f32::from(self.size().width);
-        // Edge colors the border just outside the probe. A stroke drawn over
-        // the control starts on the first pixel inside the probe instead.
         let edge = picture.get_pixel(
-            ((f32::from(bounds.left()) + offset) * scale) as u32,
+            (f32::from(bounds.left()) * scale) as u32,
             (f32::from(bounds.center().y) * scale) as u32,
         );
         let ring = gpui::Rgba::from(color);
@@ -1855,25 +1813,6 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
         busy: |root| root.app.lookup.busy(),
         wait: |root| {
             root.app.lookup.wait_for_load();
-        },
-    },
-    BackgroundRead {
-        busy: |root| root.app.world_page.files.checking(),
-        wait: |root| root.app.world_page.files.wait(),
-    },
-    // Removing a newly made note also checks for references off the UI thread.
-    BackgroundRead {
-        busy: |root| root.app.world_page.creations.checking(),
-        wait: |root| root.app.world_page.creations.wait(),
-    },
-    // A reader's file rename checks the files on its own thread; the frame after writes them.
-    BackgroundRead {
-        busy: |root| {
-            root.app.world_page.reader.rename_busy() || root.app.lookup.reader.rename_busy()
-        },
-        wait: |root| {
-            root.app.world_page.reader.wait_for_rename();
-            root.app.lookup.reader.wait_for_rename();
         },
     },
     // The art index: a reader keeps a note's layout by its generation (`art::generation`), so

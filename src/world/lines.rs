@@ -1,11 +1,8 @@
 //! A note as lines: one list item, one paragraph or one table row each. A line that links to
-//! another page, or names it, is a fact about that page, and Splat shows it there. So a fact
-//! needs one home only. See `docs/design/world-data.md`.
-#![warn(deprecated)] // Its parent allows old message functions; this file does not.
+#![warn(deprecated)]
 use super::each_link;
 use std::collections::HashMap;
 
-/// The heading that holds an entry's history from play.
 pub const LOG: &str = "Log";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,14 +10,9 @@ pub enum Kind {
     Paragraph,
     Item,
     Row,
-    /// A heading names a page too, but it states no fact.
     Heading,
 }
 
-/// A paragraph, list item or row in the editor’s Markdown, or in a read-only
-/// note’s indexed Markdown after its links were rewritten. The displayed words
-/// may have different lengths (labels, links and comments). Never guess which
-/// occurrence was meant by searching the whole draft for the displayed words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceLine {
     pub number: usize,
@@ -31,8 +23,6 @@ pub struct SourceLine {
 }
 
 impl SourceLine {
-    /// Session previews rewrite links. Check the unmodified line against the
-    /// current draft before positioning the editable caret.
     pub fn session_start(self, body: &str, title: &str) -> Option<usize> {
         let editor = super::edit::editor_body(body, title);
         lines(body, title, &HashMap::new())
@@ -43,7 +33,6 @@ impl SourceLine {
             .map(|range| body.len() - editor.len() + range.start)
     }
 
-    /// Re-stamp this excerpt after a single replacement inside its verified range.
     pub fn replaced(self, body: &str, added: usize, removed: usize) -> Self {
         let end = self.end - removed + added;
         Self {
@@ -64,9 +53,6 @@ impl SourceLine {
     }
 }
 
-/// Index links as written, but locate read-only excerpts in the document
-/// the reader receives. Walk the link replacements in order once, even
-/// when a long session mentions the same person in many paragraphs.
 pub(crate) fn indexed_note(
     note: &super::PlainNote,
     images: &super::Images,
@@ -78,7 +64,7 @@ pub(crate) fn indexed_note(
         .trim_start()
         .strip_prefix(&format!("# {}\n", note.name))
         .unwrap_or(&note.body);
-    let (body, changes) = super::rewrite_links(shown, images, names, |_| super::NOTE_LINK, true);
+    let (body, changes) = super::rewrite_links(shown, images, names, true);
     if note.role != super::Role::World {
         let editor = super::edit::editor_body(&note.body, &note.name);
         let mut changes = changes.into_iter().peekable();
@@ -106,7 +92,6 @@ pub(crate) fn indexed_note(
                 source.end = end;
                 source.stamp = crate::lookup::text_hash(raw);
             } else {
-                // A removed title or a line boundary lost in a link has no passage.
                 source.start = 0;
                 source.end = 0;
             }
@@ -119,30 +104,17 @@ pub(crate) fn indexed_note(
 pub struct Line {
     pub kind: Kind,
     pub source: SourceLine,
-    /// The nearest heading above, unless it is the note's title.
     pub heading: Option<String>,
-    /// Bold words and a colon at the start, such as `Look`.
     pub label: Option<String>,
-    /// The words as a reader sees them, without the label.
     pub text: String,
     lower: String,
-    /// Each link's file or note, in lower case, without its heading.
     links: Vec<String>,
-    /// Each link's page as the note wrote it, without embeds.
     targets: Vec<String>,
-    /// Relative Markdown links follow their source folder before the campaign root.
     pub(super) markdown_paths: Box<[String]>,
-    /// Only "See" and links. It adds no fact.
     pub bare: bool,
-    /// A task line: `Some(true)` when it is ticked.
     pub task: Option<bool>,
-    /// An unticked task line's box: the number of the body's line that holds it, and the whole
-    /// question as read, that line and its continuation lines joined by `\n`, so a tick finds
-    /// exactly this question.
     pub open_box: Option<(usize, String)>,
-    /// Original bullet under Reminders, to omit the same prompt from Connections.
     pub(super) reminder: Option<Box<str>>,
-    /// Under the Log heading, or under a heading inside the Log.
     log: bool,
 }
 
@@ -155,22 +127,18 @@ impl Line {
         crate::matching::names_lower_word(&self.lower, lower_name)
     }
 
-    /// The words that `names` reads, for a scan for many names at once.
     pub(crate) fn lower(&self) -> &str {
         &self.lower
     }
 
-    /// The links that `links_to` reads.
     pub(crate) fn links(&self) -> &[String] {
         &self.links
     }
 
-    /// The pages this line links to, as the note wrote each one, with any heading.
     pub fn link_targets(&self) -> &[String] {
         &self.targets
     }
 
-    /// Follow the same destinations when indexing and displaying a backlink.
     pub(crate) fn resolved_targets<'a>(
         &'a self,
         index: &'a crate::lookup::ContentIndex,
@@ -195,7 +163,6 @@ impl Line {
         wiki.chain(markdown)
     }
 
-    /// The line holds a date in words, such as `about 90 years ago`.
     pub fn has_date(&self) -> bool {
         let words: Vec<&str> = self
             .lower
@@ -209,8 +176,6 @@ impl Line {
         })
     }
 
-    /// Each sentence of at least `words` words, in lower case without punctuation, so the
-    /// same sentence on another page compares equal.
     pub fn sentences(&self, words: usize) -> Vec<String> {
         let mut found = Vec::new();
         let mut sentence = String::new();
@@ -240,7 +205,6 @@ impl Line {
         self.log
     }
 
-    /// The label and the words, as one sentence.
     pub fn words(&self) -> String {
         match &self.label {
             Some(label) if self.text.is_empty() => label.clone(),
@@ -249,7 +213,6 @@ impl Line {
         }
     }
 
-    /// The words in a search row and the exact editor passage they came from.
     pub fn search_excerpt(&self, terms: &[String]) -> Option<(String, super::Passage)> {
         let words = self.words();
         let at = crate::matching::first_found(&words, terms)?;
@@ -259,8 +222,6 @@ impl Line {
         Some((shown, super::Passage::Excerpt(self.source, Some(term))))
     }
 
-    /// About `width` characters around the first of these lower-case names, for a long line
-    /// (`matching::cut_around`, the one cut of a line around a match).
     pub fn snippet(&self, names: &[String], width: usize) -> String {
         let words = self.words();
         let names: Vec<String> = names
@@ -290,7 +251,6 @@ fn list_marker(line: &str) -> Option<&str> {
     None
 }
 
-/// A heading's level and its words.
 fn heading_words(line: &str) -> Option<(usize, &str)> {
     let hashes = line.chars().take_while(|c| *c == '#').count();
     ((1..=6).contains(&hashes) && line[hashes..].starts_with(' '))
@@ -304,7 +264,6 @@ fn separator_row(line: &str) -> bool {
             .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
-/// Markdown links as their words.
 fn link_words(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut rest = text;
@@ -326,13 +285,10 @@ fn link_words(text: &str) -> String {
     output
 }
 
-/// A line's words without Markdown, as the reader shows them.
 pub(crate) fn plain(raw: &str) -> String {
     plain_named(raw, &HashMap::new())
 }
 
-/// `plain`, where a link shows the words the reader shows for it (`super::link_words`): a
-/// session note's name as the Sessions page gives it, from `names`.
 fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
     let mut text = splat::content::uses::without_comments(raw);
     let mut linked = String::with_capacity(text.len());
@@ -355,20 +311,17 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
             '\\' if chars
                 .get(at + 1)
                 .is_some_and(|next| !next.is_alphanumeric()) => {}
-            // An underscore inside a word is a letter. At its edge, it is emphasis.
             '_' if edge(at.checked_sub(1).and_then(|before| chars.get(before)))
                 || edge(chars.get(at + 1)) => {}
             _ => output.push(c),
         }
     }
-    // A block ID at the end is for links, not for readers.
     if let Some(at) = crate::note_draft::headings::block_id_start(&output) {
         output.truncate(at);
     }
     output.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Bold words and a colon at the start: `**Look:** …` or `**Look**: …`.
 fn split_label(raw: &str) -> (Option<String>, &str) {
     let Some(rest) = raw.trim_start().strip_prefix("**") else {
         return (None, raw);
@@ -414,7 +367,6 @@ fn bare(raw: &str) -> bool {
         })
 }
 
-/// The visible task marker also decides whether the original line may be changed.
 fn task_prefix(words: &str) -> Option<(bool, &str)> {
     for (mark, done) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
         if let Some(rest) = words.strip_prefix(mark) {
@@ -494,8 +446,6 @@ fn line(
     })
 }
 
-/// Hide comments before splitting a note into headings, list items and paragraphs.
-/// Questions still need the exact source line. The Log needs the original byte offsets.
 pub(super) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     let comments = crate::note_editor::comments::comments(body);
     if comments.is_empty() {
@@ -514,14 +464,8 @@ pub(super) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
         .into()
 }
 
-/// Every line of a note's body. `title` is the note's name, whose heading is not a section. A
-/// link to a session note reads as the session's name (`names`, by lower-case file stem:
-/// `ContentIndex::session_names`), as the reader shows the link.
 pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Line> {
-    /// The open block: its kind, its raw words, and for a list item its first line's number and
-    /// words as read.
     type Open = Option<(Kind, String, Option<(usize, String)>, usize, usize)>;
-    /// The heading above, and the level of the Log heading when the lines are inside it.
     type Section = (Option<String>, Option<usize>);
     let editor = super::edit::editor_body(body, title);
     let head = body.len() - editor.len();
@@ -573,7 +517,6 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     let mut header_row = false;
     let visible = visible(body);
     for (number, (source, shown)) in body.lines().zip(visible.lines()).enumerate() {
-        // A quote or a callout holds lines too.
         let mut text = shown.trim_start();
         while let Some(rest) = text.strip_prefix('>') {
             text = rest.trim_start();
@@ -594,10 +537,8 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         if let Some((level, words)) = heading_words(text) {
             close(&mut found, &mut open, &heading, names);
             let name = plain(words);
-            // The first heading is the title, whatever its words, when nothing is above it.
             let is_title = name.eq_ignore_ascii_case(title.trim())
                 || (level == 1 && found.is_empty() && heading.0.is_none());
-            // The Log ends at the next heading of its own level or above.
             if heading.1.is_some_and(|log| level <= log) {
                 heading.1 = None;
             }
@@ -621,7 +562,6 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         if text.starts_with('|') {
             close(&mut found, &mut open, &heading, names);
             if separator_row(text) {
-                // The row above a separator names the columns.
                 if header_row {
                     found.pop();
                 }
@@ -643,7 +583,6 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         header_row = false;
         if let Some(rest) = list_marker(text) {
             close(&mut found, &mut open, &heading, names);
-            // Never change a bracket hidden before the visible box.
             let question =
                 task_prefix(rest.trim_start()).is_some() && source.find('[') == shown.find('[');
             let reminder = source.starts_with("- [[")
@@ -660,7 +599,6 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 *last = number;
                 raw.push(' ');
                 raw.push_str(text);
-                // The question as read holds its continuation lines too.
                 if let Some((_, question)) = first {
                     question.push('\n');
                     question.push_str(source);
@@ -670,8 +608,6 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         }
     }
     close(&mut found, &mut open, &heading, names);
-    // Reference links can take their destination from another paragraph.
-    // Assign each use to its own source line, skipping hidden blocks and definitions.
     if editor.contains("](") || editor.contains("]:") {
         let mut links = super::checks::markdown_paths(editor).peekable();
         for line in &mut found {
@@ -684,10 +620,8 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     found
 }
 
-/// The last Log section, excluding the heading. Recovery checks the same section Add writes.
 pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
     let mut fence = false;
-    // The level of the last Log heading, and where its section ends.
     let mut log = None;
     let mut end = file.len();
     let (front, body) = crate::session_notes::split_note(file).unwrap_or(("", file));
@@ -698,7 +632,6 @@ pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
         if text.starts_with("```") || text.starts_with("~~~") {
             fence = !fence;
         } else if !fence && let Some((level, heading)) = heading_words(text) {
-            // The Log ends at the next heading of its own level or above.
             if log.is_some_and(|(log, _)| level <= log) && end == file.len() {
                 end = at;
             }
@@ -712,8 +645,6 @@ pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
     log.map(|(_, start)| start..end)
 }
 
-/// A file with one more line in its Log. The Log is the last heading unless the DM put it
-/// elsewhere, and Splat makes it when the note has none.
 pub fn add_log(file: &str, words: &str) -> Result<String, String> {
     let file = &*splat_content::normalise_line_endings(file);
     let entry = format!("- {words}\n");
@@ -722,7 +653,6 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
     if file.contains("%%") {
         let body = crate::session_notes::split_note(file).map_or(file, |(_, body)| body);
         let offset = at - (file.len() - body.len());
-        // Include the next byte so a comment ending exactly at EOF stays closed.
         if crate::note_editor::comments::Commented::of(&format!("{body}\n")).holds(offset) {
             return Err("Close the unfinished comment with %% before adding to the Log.".into());
         }
@@ -731,7 +661,6 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
         Some(std::ops::Range { end, .. }) => {
             let kept = file[..end].trim_end();
             let rest = &file[end..];
-            // The first line of a Log follows a blank line. Later lines follow the list.
             let gap = if kept
                 .lines()
                 .last()
@@ -751,7 +680,6 @@ pub fn add_log(file: &str, words: &str) -> Result<String, String> {
     })
 }
 
-/// What the subject is: the first paragraph, when the note starts with one.
 pub fn summary(lines: &[Line]) -> &str {
     lines
         .iter()
@@ -764,7 +692,6 @@ pub fn summary(lines: &[Line]) -> &str {
 mod tests {
     use super::*;
 
-    /// A note's lines with no session notes in the campaign.
     fn lines(body: &str, title: &str) -> Vec<Line> {
         super::lines(body, title, &HashMap::new())
     }
@@ -798,12 +725,10 @@ mod tests {
         assert_eq!(found[4].kind, Kind::Row);
         assert_eq!(found[4].heading.as_deref(), Some("Ties"));
         assert!(found[4].links_to(&["the ledger".into()]));
-        // A line of links states nothing, and a heading states nothing.
         assert!(found[5].bare && found[3].bare && !found[1].bare);
         assert!(found[7].in_log() && !found[5].in_log());
         assert_eq!(found[8].task, Some(false));
         assert_eq!(found[7].task, None);
-        // An open question knows the line that holds its box, as read.
         let (at, line) = found[8].open_box.clone().expect("the open question's box");
         assert_eq!(ZAREL.lines().nth(at), Some(line.as_str()));
         assert!(line.starts_with("- [ ] Does Zarel know"));
@@ -839,8 +764,6 @@ mod tests {
         assert_eq!(visible[0].link_targets(), ["Ira"]);
         assert!(!visible[0].in_log());
         assert_eq!(visible[0].open_box, Some((7, task.into())));
-        // Round 28 FC8: a link to a session note reads as the session's name, as the Sessions
-        // page gives it, and still links the file; a link with its own words keeps them.
         let names = HashMap::from([("session 1".to_owned(), "Session 1: The Crossing".to_owned())]);
         let named = super::lines(ZAREL, "Zarel Second", &names);
         assert_eq!(
@@ -864,7 +787,6 @@ mod tests {
             .map(Line::words)
             .collect();
         assert_eq!(logged, ["Log", "Day 2", "Burned."]);
-        // A new line goes after the Log's own headings, and the next section stays below.
         let file = "---\n# a comment\n---\n# Hob\n\n## **Log**\n\n### Day 2\n\n- Burned.\n\n## Notes\n\n- Cold.\n";
         assert_eq!(
             add_log(file, "Rebuilt.").unwrap(),
@@ -910,7 +832,6 @@ mod tests {
             second.ends_with("dead.\n- [[Session 2]]: Status dead → risen.\n"),
             "{second}"
         );
-        // A Log the DM put in the middle keeps the heading after it, and code holds no heading.
         let middle = "# Hob\n\n## Log\n\n- One.\n\n```\n## Log\n```\n\n## Notes\n\nKeep.\n";
         assert_eq!(
             add_log(middle, "Two.").unwrap(),

@@ -173,7 +173,13 @@ fn follow(root: &mut SplatRoot) {
         tile.tabs.search = None;
     }
     let gone = loaded.tabs.extract_if(|key, _| screen.tab(key).is_none());
-    let gone: Vec<_> = gone.map(|(key, _)| key).collect();
+    let mut gone: Vec<_> = gone.map(|(key, _)| key).collect();
+    let mut tabs = loaded.tabs.keys();
+    let trackers = &root.app.trackers;
+    let lost = |key: &&TabKey| {
+        tiles::quick::lost_amount(trackers, key, screen.tab(key).map(|tab| &tab.kind))
+    };
+    gone.extend(tabs.find(lost).cloned());
     arrange::drop_stale_drag(root);
     for key in gone {
         tab_hidden(root, &key);
@@ -649,7 +655,8 @@ pub(super) fn resume_button(
         .icon(icons::RUN)
         .hint(format!("Resume “{}”", run.encounter))
         .on_click(kit::clicked(cx, move |root| {
-            root.app.sessions.wants_resume = Some(target.clone());
+            root.app
+                .plan_act(crate::sessions::page::PlanAct::Resume(target.clone()));
         }));
     Some(button)
 }
@@ -781,44 +788,24 @@ pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
     root.pages.screen.embedded.extend(results);
 }
 
-pub(crate) fn embedded_results<A: Clone + 'static>(
-    root: &mut SplatRoot,
-    _: &Window,
-    _: &gpui::App,
-    id: impl Into<kit::messages::Footer>,
-    lines: Vec<crate::design::outcome::plain::PlainLine<A>>,
-    press: impl Fn(crate::design::outcome::Press<A>, &mut Window, &mut gpui::App) + 'static,
-) -> Vec<AnyElement> {
-    let lines = kit::messages::lines(id, &root.pages.lookup.undo_scope(), lines, press);
-    if root.app.page == crate::Page::Screen {
-        embed(root, lines);
-        return Vec::new();
-    }
-    lines
-}
-
-fn encounter_result(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    use crate::design::outcome::{Messages, PaneFrame};
-    let frame = PaneFrame::new();
-    let Some(line) = tiles::encounter_result(root, &frame) else {
-        return Vec::new();
-    };
-    let mut messages = Messages::new();
-    messages.kept(line);
-    let run = root.app.encounters.run();
-    if let Some(refusal) = run.and_then(crate::encounter_run::Run::undo_refusal_message) {
-        messages.outcome(refusal);
-    }
-    let press = kit::messages::handler(cx, |root, press, _, cx| {
-        if let Some(ticket) = press.ticket
-            && let Some(run) = root.app.encounters.run_mut()
-        {
-            let _ = run.undo_plan_join(ticket);
-            cx.notify();
-        }
-    });
-    let lines = messages.into_plain();
-    kit::messages::lines("screen-encounter-result", &page_scope(), lines, press)
+/// The result of a group that joined the fight from its tile.
+fn encounter_result(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+    let added = root.app.encounters.run().map(|run| &run.added);
+    kit::acts::guarded(
+        "screen-encounter-result",
+        &page_scope(),
+        added.and_then(|added| added.of("plan")),
+        cx,
+        |root| {
+            let run = root.app.encounters.run_mut();
+            run.expect("the fight that shows its result")
+        },
+        |run| &mut run.added,
+        kit::acts::Guard {
+            blocked: None,
+            allow: |root| root.app.encounters.run().is_some(),
+        },
+    )
 }
 
 fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
@@ -873,8 +860,6 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     if lines.is_empty() {
         return None;
     }
-    let row = Density::Read.control() + S;
-    let over = lines.len() > 1;
     let content = kit::scroll::fitting_column_with(
         "screen-result-scroll",
         &root.pages.screen.result_scroll,
@@ -883,7 +868,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     let name = "DM screen results";
     let footer = kit::v_flex()
         .flex_none()
-        .max_h(row * 4. + S * 2.)
+        .max_h((Density::Read.control() + S) * 4. + S * 2.)
         .mx(-XS)
         .pb(S)
         .border_t(theme::HAIRLINE_WIDTH)
@@ -892,14 +877,7 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         .role(gpui::Role::Group)
         .aria_label(name)
         .child(content);
-    let footer = kit::target(footer, name);
-    if !over {
-        return Some(footer.into_any_element());
-    }
-    let footer = footer.absolute().bottom_0().left_0().right_0();
-    let footer = footer.bg(colors().page).occlude();
-    let room = div().relative().flex_none().h(row * 2. + S);
-    Some(room.child(footer).into_any_element())
+    Some(kit::target(footer, name).into_any_element())
 }
 
 fn tile_layout<T>(

@@ -4,7 +4,8 @@
     reason = "the test edits a fixture as an outside editor would"
 )]
 use super::harness::{Exit, Shell};
-use super::pages::{library::tests::loaded, run::test_open::open_saved};
+use super::pages::{library::tests::loaded, run::tests_open::open_saved};
+use crate::encounter_run::Field;
 use crate::fixtures::{RUN, Seed};
 use std::time::Duration;
 
@@ -173,7 +174,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     std::fs::write(subject, original).unwrap();
     shell.reload_index(None);
     shell.click("Drafts saved locally");
-    shell.click_starting("Thread · Ira · ");
+    shell.click("Thread · Ira");
     shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -191,10 +192,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
     shell.click("Draft saved locally");
-    shell.expect_bounds(
-        "Thread · Esen · Session 1: The crossing",
-        "Esen’s session is named",
-    );
+    shell.expect_bounds("Thread · Esen", "Esen’s session is named");
     shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
     shell.click("Save thread");
@@ -216,7 +214,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.type_in("DM note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
-            run.state().participants[run.page.selected()].key.clone(),
+            run.state().participants[run.page.selected].key.clone(),
             run.state().log.clone(),
         )
     });
@@ -254,7 +252,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     );
     assert_eq!(
         shell
-            .read_run(|run| run.note_fields.get(&key).cloned())
+            .read_run(|run| run.typed(&key, Field::Note).map(str::to_owned))
             .as_deref(),
         Some(NOTE),
         "the fight recovers the participant’s note after a crash"
@@ -264,15 +262,18 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     let outside = format!("{before}\nWritten elsewhere.\n");
     std::fs::write(&file, &outside).unwrap();
     shell.read_run(|run| {
-        assert_eq!(run.note_fields.get(&key).map(String::as_str), Some(NOTE));
+        assert_eq!(run.typed(&key, Field::Note), Some(NOTE));
         assert_eq!(run.state().log, log, "recovery never submits the note");
     });
     shell.click_through(&["Ember Cultist", "Correct", "Add note"]);
-    assert!(shell.read_run(|run| !run.note_fields.contains_key(&key)));
+    assert!(shell.read_run(|run| run.typed(&key, Field::Note).is_none()));
     // The Library has not loaded yet. Closing must retain its pending recovery.
     let mut shell = shell.reopen(NAME);
     shell.read_run(|run| {
-        assert!(!run.note_fields.contains_key(&key), "Add retired this note");
+        assert!(
+            run.typed(&key, Field::Note).is_none(),
+            "Add retired this note"
+        );
         assert_eq!(
             run.state()
                 .log

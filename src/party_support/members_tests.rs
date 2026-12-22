@@ -201,44 +201,34 @@ fn a_save_changes_only_what_the_dm_changed() {
 
 #[test]
 fn the_form_names_its_first_wrong_value() {
-    assert_eq!(
-        form("", "3")
-            .check()
-            .err()
-            .map(|(_, words)| words)
-            .as_deref(),
-        Some("Enter a name.")
-    );
-    assert_eq!(
-        form("A", "21")
-            .check()
-            .err()
-            .map(|(_, words)| words)
-            .as_deref(),
-        Some("Level must be a whole number from 1 to 20.")
-    );
-    let mut no_ac = form("A", "2");
-    no_ac.armor_class.clear();
-    assert_eq!(
-        no_ac.check().err().map(|(_, words)| words).as_deref(),
-        Some("Enter armor class.")
-    );
-    let mut bad = form("A", "2");
-    bad.insight = "x".into();
-    assert_eq!(
-        bad.check().err().map(|(_, words)| words).as_deref(),
-        Some("Passive insight must be a whole number from 1 to 50.")
-    );
-    let mut huge = form("A", "2");
-    huge.max_hp = "10000".into();
-    assert_eq!(
-        huge.check().err().map(|(_, words)| words).as_deref(),
-        Some("Maximum HP must be a whole number from 1 to 9,999."),
-        "the top limit"
-    );
-    assert!(form("A", "2").check().is_ok());
+    for (field, words, why) in [
+        (Field::Name, "", "Enter a name."),
+        (
+            Field::Level,
+            "21",
+            "Level must be a whole number from 1 to 20.",
+        ),
+        (Field::ArmorClass, "", "Enter armor class."),
+        (
+            Field::Insight,
+            "x",
+            "Passive insight must be a whole number from 1 to 50.",
+        ),
+        (
+            Field::MaxHp,
+            "10000",
+            "Maximum HP must be a whole number from 1 to 9,999.",
+        ),
+    ] {
+        let mut form = form("A", "2");
+        assert!(form.check().is_ok());
+        *FIELDS[field as usize].4(&mut form) = words.into();
+        assert_eq!(
+            form.check().err().map(|(_, words)| words).as_deref(),
+            Some(why)
+        );
+    }
 }
-
 /// A note that does not parse, and two copies of one member, each stop only themselves and
 /// are named; the other members stay.
 #[test]
@@ -470,12 +460,22 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
         outside,
         "the DM has not seen these words"
     );
+    // A second note of Ana (a sync conflict): Delete removes neither.
+    let copy = root.path().join("Characters/Ana (conflict).md");
+    std::fs::write(&copy, &outside).unwrap();
     party.delete(ana);
-    assert!(!file.exists() && party.form.is_none());
+    assert!(file.exists() && copy.exists());
+    std::fs::remove_file(&copy).unwrap();
+    party.reload();
+    let bex = add(&mut party, "Bex");
+    party.delete(ana);
+    assert!(!file.exists());
+    party.delete(bex);
     std::fs::write(&file, "Other words.\n").unwrap();
     assert!(undo(&mut party, ana).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), b"Other words.\n");
     std::fs::remove_file(&file).unwrap();
     assert_eq!(undo(&mut party, ana), None);
     assert_eq!(std::fs::read(&file).unwrap(), outside);
+    assert_eq!(party.members().len(), 1, "Bex stays deleted");
 }

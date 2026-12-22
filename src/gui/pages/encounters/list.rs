@@ -272,7 +272,7 @@ pub(super) fn render(
     let folder = root.app.encounters.run_folder_fault().map(|words| {
         let edit = kit::Button::quiet("edit-run-folder", "Edit run folder");
         let edit = edit.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.encounters.wants_run_folder = true
+            root.app.edit_run_folder()
         }));
         let message = kit::Message::new(kit::Tone::Warning, words);
         message.action(edit).into_any_element()

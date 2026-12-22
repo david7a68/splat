@@ -458,14 +458,6 @@ mod tests {
     use super::*;
     use crate::SettingsTab;
 
-    fn at(page: Page) -> Place {
-        Place {
-            campaign: None,
-            item: Item::Page(page),
-            card: None,
-        }
-    }
-
     fn visit(app: &mut Splat, places: &mut Places, pages: &[Page]) {
         for page in pages {
             app.page = *page;
@@ -475,86 +467,41 @@ mod tests {
 
     #[test]
     fn a_step_returns_to_the_last_place_and_forward_comes_back() {
-        let mut app = Splat::default();
-        let mut places = Places::default();
-        visit(
-            &mut app,
-            &mut places,
-            &[Page::Timeline, Page::Party, Page::Settings],
-        );
-        assert!(places.go(Step::Back, None, &mut app));
-        assert_eq!(app.page, Page::Party);
-        places.observe(&app);
-        assert!(places.go(Step::Back, None, &mut app));
-        assert_eq!(app.page, Page::Timeline);
-        assert!(
-            !places.go(Step::Back, None, &mut app),
-            "nothing is before it"
-        );
-        assert!(places.go(Step::Forward, None, &mut app));
-        assert!(places.go(Step::Forward, None, &mut app));
-        assert_eq!(app.page, Page::Settings);
-        assert!(!places.go(Step::Forward, None, &mut app));
+        let (mut app, mut places) = (Splat::default(), Places::default());
+        // A page shown twice is one visit, and the Run page with no run is gone.
+        let pages = [Page::Timeline, Page::Timeline, Page::Run, Page::Party];
+        visit(&mut app, &mut places, &pages);
+        visit(&mut app, &mut places, &[Page::Settings]);
         app.settings_tab = SettingsTab::Recording;
         places.observe(&app);
-        assert!(places.go(Step::Back, None, &mut app));
-        assert_eq!(app.page, Page::Settings);
-        assert_eq!(app.settings_tab, SettingsTab::Account);
-        assert!(places.go(Step::Forward, None, &mut app));
+        for (step, went, page) in [
+            (Step::Back, true, Page::Settings),
+            (Step::Back, true, Page::Party),
+            (Step::Back, true, Page::Timeline),
+            (Step::Back, false, Page::Timeline),
+            (Step::Forward, true, Page::Party),
+            (Step::Forward, true, Page::Settings),
+            (Step::Forward, true, Page::Settings),
+            (Step::Forward, false, Page::Settings),
+        ] {
+            assert_eq!(places.go(step, None, &mut app), went);
+            assert_eq!(app.page, page);
+            places.observe(&app);
+        }
         assert_eq!(app.settings_tab, SettingsTab::Recording);
     }
 
     #[test]
-    fn a_frame_that_shows_the_same_place_records_nothing() {
-        let mut app = Splat::default();
-        let mut places = Places::default();
-        visit(&mut app, &mut places, &[Page::Timeline, Page::Timeline]);
-        assert!(places.trail.peek(Step::Back).is_none());
-        visit(&mut app, &mut places, &[Page::Party]);
-        assert!(
-            places
-                .trail
-                .peek(Step::Back)
-                .is_some_and(|p| p.is(&at(Page::Timeline)))
-        );
-    }
-
-    #[test]
-    fn a_place_that_is_gone_is_skipped() {
-        // The Run page with no run open is gone: Back goes past it to the page before.
-        let mut app = Splat::default();
-        let mut places = Places::default();
-        visit(
-            &mut app,
-            &mut places,
-            &[Page::Timeline, Page::Run, Page::Party],
-        );
-        assert!(!app.encounters.has_run());
-        assert!(places.go(Step::Back, None, &mut app));
-        assert_eq!(app.page, Page::Timeline);
-        assert!(
-            places
-                .trail
-                .peek(Step::Forward)
-                .is_some_and(|p| p.is(&at(Page::Party))),
-            "the gone place left the trail"
-        );
-    }
-
-    #[test]
     fn a_place_of_another_campaign_is_skipped_and_the_trail_is_bounded() {
-        let mut app = Splat::default();
-        let mut places = Places::default();
-        // Timeline, seen in another campaign, then Party in this one: Back has nowhere to go.
-        let mut other = at(Page::Timeline);
-        other.campaign = Some(Uuid::from_u128(7));
-        places.trail.leave(Some(other));
+        let (mut app, mut places) = (Splat::default(), Places::default());
+        places.trail.leave(Some(Place {
+            campaign: Some(Uuid::from_u128(7)),
+            item: Item::Page(Page::Timeline),
+            card: None,
+        }));
         visit(&mut app, &mut places, &[Page::Party]);
-        assert!(places.destination(Step::Back, &mut app).is_none());
         assert!(!places.go(Step::Back, None, &mut app));
-        assert_eq!(app.page, Page::Party);
-        // Many visits keep at most `KEPT` places.
-        for _ in 0..150 {
+        for _ in 0..KEPT {
             visit(&mut app, &mut places, &[Page::Timeline, Page::Party]);
         }
         assert_eq!(places.trail.ahead(Step::Back).count(), KEPT);

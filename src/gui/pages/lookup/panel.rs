@@ -127,7 +127,7 @@ pub(crate) fn view(
         );
         let show =
             Link::new("lookup-broken-show", "Show").on_click(kit::clicked(cx, move |root| {
-                root.app.lookup.open_world_repair = Some(path.clone());
+                root.app.repair_in_world(&path);
             }));
         column = column.child(
             kit::wrapping_row()
@@ -204,7 +204,7 @@ pub(crate) fn view(
     }
     let body = match root.app.lookup.showing() {
         Showing::Written(at) => written(root, at, &query, cx),
-        Showing::Entry(position) => super::entry::render(root, position, width, window, cx),
+        Showing::Entry(position) => super::entry::render(root, position, window, cx),
         Showing::Generated | Showing::Choice | Showing::Nothing => {
             let choices = reader::link_choices(root, reader::Host::Lookup, &index, cx);
             let help = (query.is_empty() && choices.is_none()).then(|| {
@@ -218,7 +218,7 @@ pub(crate) fn view(
                 .flush()
                 .children(choices)
                 .children(help)
-                .messages(super::entry::gone_lines(root, window, cx))
+                .messages(super::entry::results(root, None, Vec::new(), cx))
                 .into_any_element()
         }
     };
@@ -360,10 +360,13 @@ pub(crate) fn open_action(
             let written = written.filter(|view| view.key.1 == root.app.lookup.passage());
             let excerpt = state.jump.find.current_source();
             let excerpt = excerpt.or_else(|| Some(written?.first.as_ref()?.start));
-            root.app.lookup.press_open(excerpt);
-            if let Some(open) = &mut root.app.lookup.open_in_library
-                && let Some(found) = state.jump.find.current_match()
-            {
+            if let Some((place, excerpt)) = root.app.lookup.written_to_open(excerpt) {
+                return root.app.open_written(place, excerpt.as_ref());
+            }
+            let Some(mut open) = root.app.lookup.entry_to_open() else {
+                return;
+            };
+            if let Some(found) = state.jump.find.current_match() {
                 if let Some(campaign) = root.app.campaigns.active_id()
                     && let Some(bytes) = found.source.clone()
                     && let Some(snapshot) = root
@@ -376,6 +379,7 @@ pub(crate) fn open_action(
                 }
                 open.find = Some(found);
             }
+            root.app.open_from_lookup(open);
         }));
     Some(if own_line {
         kit::button::flush_line([action]).into_any_element()
@@ -708,8 +712,7 @@ fn creation(
             .density(Density::Read)
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 let app = &mut root.app;
-                app.lookup
-                    .create_named(&kind, &mut app.world_page.creations);
+                app.lookup.create_named(&kind, &mut app.world_page.files);
             }))
     });
     let types = kit::world_type::menu_for(
@@ -723,8 +726,7 @@ fn creation(
         cx,
         move |root, kind, _, _| {
             let app = &mut root.app;
-            app.lookup
-                .create_named(&kind, &mut app.world_page.creations);
+            app.lookup.create_named(&kind, &mut app.world_page.files);
             match &app.lookup.here.create_error {
                 Some(reason) => kit::Answer::Refused(reason.clone().into()),
                 None => kit::Answer::Took,
@@ -784,7 +786,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
     );
     let save = |root: &mut SplatRoot| {
         let app = &mut root.app;
-        app.lookup.save_generated(&mut app.world_page.creations);
+        app.lookup.save_generated(&mut app.world_page.files);
     };
     let parts = kit::npc_card::npc_parts(
         ("lookup-npc-name".into(), "lookup-npc-reroll".into()),
@@ -819,7 +821,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         Link::new("lookup-own-names", crate::lookup::USE_OWN_NAMES)
             .small()
             .on_click(kit::clicked(cx, |root| {
-                root.app.lookup.open_world_names = true;
+                root.app.show_generated();
             }))
             .into_any_element()
     });

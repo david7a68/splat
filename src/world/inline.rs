@@ -1,5 +1,4 @@
 //! A reader's open property editors. Each draft owns the original value used to
-//! detect an outside edit. Only a new keystroke can arm its save after recovery.
 use super::*;
 use crate::{lookup::Changed, note_draft::SaveDeadline};
 use std::{
@@ -18,15 +17,12 @@ pub(super) struct InlineDraft {
     pub(super) name: String,
     #[serde(skip)]
     save: Save,
-    /// The list editor can still show an unfinished separator after a save.
-    /// Compare the display to its own spelling and the disk to `start`.
     #[serde(skip)]
     saved_spelling: Option<String>,
 }
 
 #[derive(Clone, Default)]
 enum Save {
-    /// Clean, waiting for a choice, or just restored. None starts a write.
     #[default]
     Idle,
     Waiting(SaveDeadline<Instant>),
@@ -48,8 +44,6 @@ impl InlineDraft {
     }
 }
 
-/// Only the visible note can have clean editors. Each list is bounded by
-/// InlineField::ALL. The timer only consults the earliest pending edit.
 #[derive(Default)]
 pub(super) struct Fields {
     pub(super) drafts: BTreeMap<Uuid, Vec<InlineDraft>>,
@@ -91,8 +85,6 @@ impl Fields {
         self.insert(id, draft);
     }
 
-    /// Install and cancel a timer together with the draft state. A draft
-    /// waiting on a failed write cannot also have a live timer.
     fn transition(&mut self, id: Uuid, field: InlineField, next: Save) {
         if let Some(draft) = self
             .drafts
@@ -132,8 +124,6 @@ impl Fields {
         None
     }
 
-    /// Close, cancel, and discard all advance through the same set of open
-    /// fields. Keep a draft the DM has already started when it gets focus.
     fn advance(&mut self, id: Uuid, after: InlineField) {
         let Some(fields) = self.drafts.get(&id) else {
             return;
@@ -218,8 +208,6 @@ impl InlineField {
 
 impl Reader {
     pub(super) fn resume_inline(&mut self, entry: &Entry) {
-        // A crash can leave a checkpoint behind a successful save. Restoring
-        // the matching value would create a spurious, permanently dirty field.
         if let Some(drafts) = self.inline.drafts.get_mut(&entry.id) {
             drafts.retain(|draft| {
                 !matches!(draft.save, Save::Idle)
@@ -235,7 +223,6 @@ impl Reader {
             .is_some_and(|fields| !fields.is_empty())
     }
 
-    /// Keep the normal field order even if the DM opened them in another order.
     pub fn open_fields(&self) -> impl Iterator<Item = InlineField> + '_ {
         InlineField::ALL
             .iter()
@@ -317,7 +304,6 @@ impl Reader {
         }
     }
 
-    /// Enter closes this editor and moves to the next open row, if any.
     pub fn accept_field(
         &mut self,
         key: InlineField,
@@ -368,8 +354,6 @@ impl Reader {
         let go = self.change(campaign, item, index, field.key(), value)?;
         self.end(recovery(Recovery::Inline(field), campaign.id, id));
         let mut draft = self.inline.take(id, field)?;
-        // A conflict transferred these words into the guarded review form. A
-        // normal timer write leaves the active text box and its caret alone.
         if timer && self.showing == Some(id) && !self.held.inputs.borrow().forms.contains_key(&id) {
             draft.saved_spelling = (draft.words != saved).then(|| draft.words.clone());
             draft.start = saved;
@@ -383,8 +367,6 @@ impl Reader {
         self.inline.due.first().map(|(at, _, _)| *at)
     }
 
-    /// Save even after navigation. Never switch the visible note to the one a
-    /// timer saved. A failed attempt waits for another edit or an explicit Save.
     pub fn save_fields_due(
         &mut self,
         now: Instant,
@@ -396,14 +378,10 @@ impl Reader {
             return refresh;
         }
         while let Some((id, field)) = self.inline.pop_due(now) {
-            // A pause is not an event in play. Keep the local draft until the
-            // DM saves the field and its Log line as one action.
             if self.played.is_some() && logged_in_play(field.key()) {
                 continue;
             }
             if self.editing(id, campaign) {
-                // Only one field can be compared to disk at a time. Other
-                // typed fields resume after that decision.
                 self.inline
                     .transition(id, field, Save::Waiting(SaveDeadline::edited(None, now)));
                 continue;

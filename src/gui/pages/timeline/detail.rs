@@ -382,7 +382,7 @@ fn open_session(
     cx: &Context<SplatRoot>,
 ) -> kit::Link {
     kit::Link::new(id, words).on_click(kit::clicked(cx, move |root| {
-        root.app.timeline_page.open_session = Some(target);
+        root.app.open_session(target);
     }))
 }
 
@@ -446,7 +446,7 @@ fn place_field(
             let link = kit::Link::object(part(id, "read-place"), format!("Read {name}"), to)
                 .wrap()
                 .on_click(kit::clicked(cx, move |root| {
-                    root.app.timeline_page.open_place = Some(place);
+                    root.app.open_in_lookup(place);
                 }));
             (Vec::new(), Some(link.into_any_element()))
         }
