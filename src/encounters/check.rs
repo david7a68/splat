@@ -40,23 +40,13 @@ impl Fault {
             at,
         }
     }
-
-    fn rank(&self) -> u8 {
-        match self.tone {
-            Tone::Error => 2,
-            Tone::Warning => 1,
-            _ => 0,
-        }
-    }
 }
 
 fn worst(faults: impl IntoIterator<Item = Fault>) -> Option<Fault> {
-    faults.into_iter().reduce(|kept, fault| {
-        if fault.rank() > kept.rank() {
-            fault
-        } else {
-            kept
-        }
+    faults.into_iter().min_by_key(|fault| match fault.tone {
+        Tone::Error => 0,
+        Tone::Warning => 1,
+        _ => 2,
     })
 }
 
@@ -171,20 +161,24 @@ pub(super) fn unreadable(note: Option<&crate::content_workspace::UnreadableNote>
     note.is_some_and(|note| !note.duplicate)
 }
 
+fn add_creature(group: &Doc<Team>) -> String {
+    let name = match group.title() {
+        "" => "the new group",
+        name => name,
+    };
+    format!("Add a creature to {name} first.")
+}
+
 impl Encounter {
     pub(super) fn fault(&self, snapshot: &Snapshot) -> Option<Fault> {
         let own = self.own_fault(snapshot).err();
         let groups = self.groups.iter().filter(|group| group.dirty());
         let groups = groups.filter_map(|group| {
             let mut fault = group.fault(snapshot, Some(self.id))?;
-            let name = match group.title() {
-                "" => "the new group",
-                name => name,
-            };
-            fault.words = match &fault.at {
-                At::Empty => format!("Add a creature to {name} first."),
-                _ if group.title().is_empty() => fault.words,
-                _ => format!("Group {name}: {}", fault.words),
+            fault.words = match (&fault.at, group.title()) {
+                (At::Empty, _) => add_creature(group),
+                (_, "") => fault.words,
+                (_, name) => format!("Group {name}: {}", fault.words),
             };
             Some(fault)
         });
@@ -194,13 +188,7 @@ impl Encounter {
     /// The first group with changes and without creatures: a fight cannot use it.
     pub(super) fn empty_group(&self) -> Option<String> {
         let empty = |group: &&Doc<Team>| group.rows.is_empty() && group.dirty();
-        self.groups
-            .iter()
-            .find(empty)
-            .map(|group| match group.title() {
-                "" => "Add a creature to the new group first.".into(),
-                name => format!("Add a creature to {name} first."),
-            })
+        self.groups.iter().find(empty).map(add_creature)
     }
 
     fn own_fault(&self, snapshot: &Snapshot) -> Result<(), Fault> {
@@ -447,7 +435,8 @@ impl<M: Kind> Doc<M> {
     pub(super) fn unfinished(&self, snapshot: &Snapshot) -> Option<Fault> {
         let (key, field) = self.typed.keys().next()?.rsplit_once(':')?;
         let what: Cow<str> = match field {
-            "loot" => "Finish or clear the pending loot first.".into(),
+            "loot" | "quantity" => "Finish or clear the pending loot first.".into(),
+            "roll" => "Add or clear the rolled loot first.".into(),
             "effect" => "Add or clear the pending effect first.".into(),
             "side" | "changed side" => "Finish or clear the side name first.".into(),
             "count" => "Correct the count before saving.".into(),
@@ -493,7 +482,7 @@ impl NameIndex {
     }
 }
 
-pub(super) fn matching_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn matching_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     let base = base.trim();
     let numbered = (2..).map(|number| format!("{base} {number}"));
     std::iter::once(base.to_owned())

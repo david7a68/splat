@@ -209,7 +209,6 @@ impl Trackers {
         let gone = ids(&shown.entries);
         let (object, store): (_, fn(&mut Self) -> &mut Acts<Self>) = match place {
             Place::History(note) => {
-                self.deleted_in = Some(*note);
                 let object = format!("{note} {}", shown.entries[0].id);
                 (object, |trackers| &mut trackers.deleted)
             }
@@ -229,7 +228,8 @@ impl Trackers {
         });
         if let Err(why) = done {
             let words = format!("“{name}” was not deleted. {why}");
-            return store(self).refuse(words);
+            store(self).refuse(words);
+            return store(self).owned_by(object);
         }
         self.made.retain(|object, made| {
             let left = made.entries.iter().any(|e| gone.contains(e.id.as_str()));

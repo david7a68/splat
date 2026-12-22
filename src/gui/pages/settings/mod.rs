@@ -94,7 +94,7 @@ pub(crate) fn footer(
             lines.extend(kit::acts(
                 "details",
                 scope,
-                c.forms.of(id),
+                c.forms.shown(|owner| owner == id.to_string()),
                 cx,
                 |r| &mut r.app.campaigns,
                 |c| &mut c.forms,
@@ -148,7 +148,8 @@ pub(crate) fn footer(
         lines.extend(kit::acts(
             "campaign-link",
             scope,
-            c.active_id().and_then(|id| c.links.of(id)),
+            c.links
+                .shown(|owner| c.active_id().is_some_and(|id| owner == id.to_string())),
             cx,
             |r| &mut r.app.campaigns,
             |c| &mut c.links,

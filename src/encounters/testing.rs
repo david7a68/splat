@@ -60,14 +60,14 @@ impl Encounters {
     }
 
     pub fn roster_names(&self) -> Option<Vec<String>> {
-        let rows = self.draft.as_ref()?.rows.iter();
+        let rows = self.open.draft.as_ref()?.rows.iter();
         let snapshot = self.snapshot.as_ref()?;
         Some(rows.map(|row| row.name(snapshot)).collect())
     }
 
     /// The members of the open group, by the names its file has for them.
     pub fn group_members(&self) -> Option<Vec<(String, u64)>> {
-        let rows = self.group.as_ref()?.rows.iter();
+        let rows = self.open.group.as_ref()?.rows.iter();
         let named = rows.map(|row| {
             let label = row.creature.as_ref().map(EntryRef::label);
             (label.unwrap_or_default(), row.number())

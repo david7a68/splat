@@ -42,9 +42,9 @@ mod disk;
 mod doc;
 mod edit;
 mod list;
+mod open;
 mod plan;
 mod reading;
-mod recovery;
 mod runs;
 mod save;
 mod search;
@@ -56,29 +56,30 @@ mod testing;
 mod tests;
 mod view;
 
-use check::{NameIndex, matching_name, member_problem, shown_as, unread_member_name};
+use check::{NameIndex, member_problem, shown_as, unread_member_name};
 use doc::{GroupSetup, Setup, changed_name, notes_and_loot};
 use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
-use snapshot::{Creature, Snapshot};
+use snapshot::Snapshot;
 
 pub use changes::*;
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
 };
-pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK};
+pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK, matching_name};
 pub use creature::{CopyTo, CreatureDraft, CreatureField, CreatureFields};
 pub use disk::DiskView;
 pub use doc::{Doc, Encounter, Form, Kind, Plan, Row, Team};
 pub use edit::{Roster, RowMove, Table};
 pub use list::*;
+pub use open::Open;
 pub use plan::PlanOpen;
 pub use runs::*;
 pub use search::{DuplicateRepair, Found, ResultRow, ResultSort, UnusedCreature};
 pub use settings::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use snapshot::load_for_bench;
-pub use snapshot::{Participant, Preview};
+pub use snapshot::{Creature, Participant, Preview};
 pub use splat_session_records::encounters::PlanFight;
 pub use view::{Changing, Starting, SyncState};
 
@@ -89,8 +90,6 @@ pub const ENCOUNTER_DRAFT: &str = "Encounter draft";
 pub const GROUP_DRAFT: &str = "Group draft";
 pub const CREATURE_DRAFT: &str = "Creature draft";
 pub const RUN_SETTINGS_DRAFT: &str = "Run settings draft";
-/// The result of a save of the open editor.
-pub const SAVED: &str = "saved";
 
 /// The half of a narrow editor on screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,6 +102,7 @@ pub enum NarrowPane {
 /// The runs that were read, and the open one with whether it ended.
 type RunFacts = (Option<Revision>, Option<(Uuid, bool)>);
 
+#[derive(Default)]
 pub struct Encounters {
     active: Option<Campaign>,
     modules: Vec<Module>,
@@ -115,17 +115,13 @@ pub struct Encounters {
     draft_editor: splat_content::recovery::Editor,
 
     // The editors.
-    pub draft: Option<Encounter>,
-    pub group: Option<Doc<Team>>,
-    creature: Option<CreatureDraft>,
-    /// Results of the rows of the open editor.
-    pub row_acts: Acts<Encounters>,
+    pub open: Open,
+    /// The clean editor that a group of a plan took the place of.
+    aside: Open,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
-    /// The results of the other campaigns: an Undo can hold the only copy of the DM's words.
-    parked: HashMap<Uuid, (Acts<Encounters>, settings::Settings)>,
-    save_failed: Option<String>,
-    pub expanded: Option<String>,
+    /// The unsaved settings of the other campaigns.
+    parked: HashMap<Uuid, settings::Settings>,
     pub row_focus: Option<String>,
     pub row_added: Option<String>,
     pub focus_name: bool,
@@ -137,10 +133,6 @@ pub struct Encounters {
     recent: Vec<Uuid>,
     finder: search::Finder,
 
-    // The session or plan that opened the editor.
-    pub from_session: Option<Uuid>,
-    plan_on_save: bool,
-    group_in_plan: bool,
     plan_read: Revised<Option<Revision>>,
     plan_kept: Memo<(Revision, Revision), PlanKept>,
 
@@ -169,63 +161,11 @@ pub struct Encounters {
     pub asks: Vec<Ask>,
 }
 
-#[cfg(test)]
-impl Default for Encounters {
-    fn default() -> Self {
-        Self::with_world_notes(&Default::default())
-    }
-}
-
 impl Encounters {
     pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
         Self {
-            active: None,
-            modules: Vec::new(),
-            snapshot: None,
-            basis: None,
-            reading: Reading::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            hold_reads: false,
             world_texts: notes.texts().clone(),
-            draft_editor: Default::default(),
-            draft: None,
-            group: None,
-            creature: None,
-            row_acts: Acts::default(),
-            acts: Acts::default(),
-            parked: HashMap::new(),
-            save_failed: None,
-            expanded: None,
-            row_focus: None,
-            row_added: None,
-            focus_name: false,
-            focus_search: false,
-            focus_group: None,
-            pane: NarrowPane::Roster,
-            search: String::new(),
-            sort: ResultSort::Name,
-            recent: Vec::new(),
-            finder: Default::default(),
-            from_session: None,
-            plan_on_save: false,
-            group_in_plan: false,
-            plan_read: Default::default(),
-            plan_kept: Default::default(),
-            run: None,
-            runs_known: None,
-            run_facts: Default::default(),
-            carry: None,
-            reveal_run: None,
-            history_shown: None,
-            history_blocked: None,
-            continue_key: None,
-            ledger_inputs: Default::default(),
-            ledger: Default::default(),
-            ledger_clock: Default::default(),
-            settings: Default::default(),
-            run_folder_focus: false,
-            asks: Vec::new(),
-            go_to_run: None,
+            ..Self::default()
         }
     }
 
@@ -235,10 +175,7 @@ impl Encounters {
 
     /// Why the last act did nothing, for the page that asked for it.
     pub fn take_refusal(&mut self) -> Option<String> {
-        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act))?;
-        let (id, words) = (refusal.id, refusal.words.clone());
-        self.acts.dismiss(id);
-        Some(words)
+        self.acts.take_refusal()
     }
 
     // Reading.
@@ -257,14 +194,13 @@ impl Encounters {
             .active
             .as_ref()
             .is_some_and(|old| old.id == campaign.id);
-        self.show(None, None);
+        self.aside = Open::default();
+        self.show(Open::default());
         if !same {
             self.recent.clear();
-            let (acts, settings) = self.parked.remove(&campaign.id).unwrap_or_default();
-            let kept = (
-                std::mem::replace(&mut self.acts, acts),
-                std::mem::replace(&mut self.settings, settings),
-            );
+            self.acts.campaign(Some(campaign.id));
+            let settings = self.parked.remove(&campaign.id).unwrap_or_default();
+            let kept = std::mem::replace(&mut self.settings, settings);
             if let Some(old) = &self.active {
                 self.parked.insert(old.id, kept);
             }
@@ -296,6 +232,7 @@ impl Encounters {
 
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.poll_reads(ctx, campaigns);
+        self.end_discards();
         self.note_run_facts();
     }
 
@@ -381,11 +318,11 @@ impl Encounters {
     }
 
     pub fn builder_open(&self) -> bool {
-        self.draft.is_some()
+        self.open.draft.is_some()
     }
 
     pub fn editor_open(&self) -> bool {
-        self.draft.is_some() || self.group.is_some() && !self.group_in_plan
+        self.open.draft.is_some() || self.open.group.is_some() && !self.open.in_plan
     }
 
     pub fn draft_dirty(&self) -> bool {
@@ -393,20 +330,15 @@ impl Encounters {
     }
 
     pub fn encounter_dirty(&self) -> bool {
-        self.draft.as_ref().is_some_and(Encounter::dirty)
-            || self.group.as_ref().is_some_and(Doc::dirty)
+        self.open.dirty()
     }
 
     pub fn draft_name(&self) -> Option<String> {
-        let group = self.group.as_ref().map(|group| group.name.clone());
-        self.draft
-            .as_ref()
-            .map(|draft| draft.name.clone())
-            .or(group)
+        self.open.title().map(|(_, name)| name)
     }
 
     pub fn draft_word(&self) -> &'static str {
-        if self.group.is_some() {
+        if self.open.group.is_some() {
             GROUP_DRAFT
         } else {
             ENCOUNTER_DRAFT
@@ -414,7 +346,7 @@ impl Encounters {
     }
 
     pub fn draft_kind(&self) -> &'static str {
-        if self.group.is_some() {
+        if self.open.group.is_some() {
             "Group"
         } else {
             "Encounter"
@@ -429,7 +361,8 @@ impl Encounters {
     /// The groups of the open encounter are read once, when nothing else is read.
     pub fn read_owned_groups(&mut self) {
         let root = self.active.as_ref().map(|active| active.path.clone());
-        if let (Some(root), Some(snapshot), Some(draft)) = (root, &self.snapshot, &mut self.draft)
+        if let (Some(root), Some(snapshot), Some(draft)) =
+            (root, &self.snapshot, &mut self.open.draft)
             && !draft.groups_read
             && !self.reading.busy()
         {
@@ -440,7 +373,7 @@ impl Encounters {
     /// What stops a save of the open editor.
     pub fn fault(&self) -> Option<Fault> {
         let snapshot = self.snapshot.as_ref()?;
-        match (&self.draft, &self.group) {
+        match (&self.open.draft, &self.open.group) {
             (Some(draft), _) => draft.fault(snapshot),
             (None, group) => group.as_ref()?.fault(snapshot, None),
         }
@@ -453,29 +386,29 @@ impl Encounters {
             wrong: fault.map(|fault| fault.words.clone().into()),
             waits: reading,
             conflict: false,
-            failed: self.save_failed.is_some(),
-            saved: self.acts.of(SAVED).is_some(),
+            failed: self.save_error().is_some(),
+            saved: self.open.saved == Some(Ok(())),
             repair: None,
         }
     }
 
     pub fn save_error(&self) -> Option<&str> {
-        self.save_failed.as_deref()
+        self.open.saved.as_ref()?.as_ref().err().map(String::as_str)
     }
 
     /// Leave the editor for the list, or for the session that opened it.
     pub fn back(&mut self) {
-        let session = self.from_session;
-        self.show(None, None);
+        let session = self.open.from_session;
+        self.show(Open::default());
         self.asks.extend(session.map(Ask::BackToSession));
     }
 
     pub fn draft_path(&self) -> Option<&str> {
-        self.draft.as_ref().map(|draft| draft.path.as_str())
+        self.open.draft.as_ref().map(|draft| draft.path.as_str())
     }
 
     pub fn toggle_row(&mut self, key: &str) {
-        let open = self.expanded.as_deref() == Some(key);
-        self.expanded = (!open).then(|| key.to_owned());
+        let open = self.open.expanded.as_deref() == Some(key);
+        self.open.expanded = (!open).then(|| key.to_owned());
     }
 }

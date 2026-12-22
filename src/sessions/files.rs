@@ -4,7 +4,7 @@ use super::*;
 use crate::sessions::{NoteUndo, WriteUndo};
 use splat_campaign::file_batch::{self, Change, FileAct, Print, trash::Bin};
 use splat_content_ui::requests::Ask;
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashMap};
 
 const CHANGED_SINCE: &str = "The note changed after this. Nothing was put back.";
 
@@ -68,21 +68,27 @@ pub enum FolderAct {
     WithoutMoving,
 }
 
+/// The owner of a result that each session's page shows: the DM can be on any of them next.
+pub(super) const EACH_PAGE: Uuid = Uuid::nil();
+
 fn template_key(name: &str) -> String {
     format!("template:{name}")
 }
 
 impl Sessions {
-    pub fn act_here(&self, act: &design::acts::Act<Self>) -> bool {
-        let (kind, id) = act.object.split_once(':').unwrap_or(("", &act.object));
-        if matches!(kind, "rewards" | "road") {
-            let note = id.split(':').next().unwrap_or_default();
-            return Uuid::parse_str(note).ok() == self.selected;
+    /// The owner of a refusal: what the DM looks at now.
+    pub(super) fn page_shown(&self) -> String {
+        match self.on_page && self.view == View::Templates {
+            true => template_key(self.template.as_deref().unwrap_or_default()),
+            false => self.selected.unwrap_or(EACH_PAGE).to_string(),
         }
-        let id = Uuid::parse_str(id).ok();
-        matches!(kind, "" | "form" | "processed")
-            && act.object != "folder"
-            && id.is_none_or(|id| Some(id) == self.selected || self.place_of(id).is_none())
+    }
+
+    /// The results on the page of the open session.
+    pub fn acts_here(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
+        let owners = [EACH_PAGE, self.selected.unwrap_or(EACH_PAGE)].map(|id| id.to_string());
+        self.acts
+            .shown(move |owner| owners.iter().any(|own| own == owner))
     }
 
     fn draft_for(&mut self, key: &str) -> Option<&mut Draft> {
@@ -99,38 +105,53 @@ impl Sessions {
 
     pub(super) fn keep_left(&mut self, key: &str, left: Left) {
         let revision = self.draft_for(key).map(|draft| draft.revision());
-        self.left
+        self.left()
             .insert(key.to_owned(), (left, revision.unwrap_or_default()));
     }
 
+    fn left(&mut self) -> &mut HashMap<String, (Left, u64)> {
+        self.left.entry(self.campaign_id()).or_default()
+    }
+
     pub(super) fn undo_left(&mut self, key: &str) -> Result<(), String> {
-        let (left, seen) = self.left.remove(key).ok_or(CHANGED_SINCE)?;
+        let (left, seen) = self.left().remove(key).ok_or(CHANGED_SINCE)?;
         let undone = match self.draft_for(key) {
             Some(draft) => left.undo(draft),
             None => Err("Open the note first.".to_owned()),
         };
         if undone.is_err() {
-            self.left.insert(key.to_owned(), (left, seen));
+            self.left().insert(key.to_owned(), (left, seen));
         }
         undone
     }
 
     pub(super) fn left_moved(&mut self, id: Uuid, from: &Path, to: &Path) {
-        if let Some((Left::Act(undo), _)) = self.left.get_mut(&id.to_string()) {
+        if let Some((Left::Act(undo), _)) = self.left().get_mut(&id.to_string()) {
             undo.moved(from, to);
         }
     }
 
     pub(super) fn note_done(&mut self, words: String, undo: String, act: NoteUndo) {
         if let Some(id) = self.selected {
-            self.left_done(id.to_string(), words, undo, Left::Act(act));
+            self.left_done(id.to_string(), Some(id), words, undo, Left::Act(act));
         }
     }
 
-    fn left_done(&mut self, key: String, words: String, undo: String, left: Left) {
+    fn left_done(
+        &mut self,
+        key: String,
+        owner: Option<Uuid>,
+        words: String,
+        undo: String,
+        left: Left,
+    ) {
         self.keep_left(&key, left);
+        let undone = key.clone();
         self.acts
-            .done(key.clone(), words, undo, move |s| s.undo_left(&key));
+            .done(key, words, undo, move |s| s.undo_left(&undone));
+        if let Some(owner) = owner {
+            self.acts.owned_by(owner);
+        }
     }
 
     pub(super) fn follow_left(&mut self) {
@@ -139,7 +160,7 @@ impl Sessions {
             .into_iter()
             .flatten()
         {
-            let Some((left, seen)) = self.left.remove(&key) else {
+            let Some((left, seen)) = self.left().remove(&key) else {
                 continue;
             };
             match self.draft_for(&key) {
@@ -148,7 +169,7 @@ impl Sessions {
                 }
                 draft => {
                     let seen = draft.map_or(seen, |draft| draft.revision());
-                    self.left.insert(key, (left, seen));
+                    self.left().insert(key, (left, seen));
                 }
             }
         }
@@ -205,7 +226,8 @@ impl Sessions {
             && let Some(key) = key
         {
             let undo = format!("Undo {undo} {}", name.unwrap_or_default());
-            self.left_done(key, words.to_owned(), undo, left);
+            let owner = self.selected.filter(|_| !template);
+            self.left_done(key, owner, words.to_owned(), undo, left);
         }
     }
 
@@ -248,6 +270,7 @@ impl Sessions {
                 Ok(())
             },
         );
+        self.acts.owned_by(EACH_PAGE);
     }
 
     pub fn delete_label(&mut self, id: Uuid) -> &'static str {
@@ -375,7 +398,7 @@ impl Sessions {
         if gone > 0 {
             let next = self.next_in_list(id);
             self.draft = None;
-            self.left.remove(&id.to_string());
+            self.left().remove(&id.to_string());
             let scene = RefCell::new(self.scene_drafts.delete(id, fault.is_none()));
             self.selected = None;
             self.scenes = Default::default();
@@ -406,6 +429,7 @@ impl Sessions {
                     back
                 });
             }
+            self.acts.owned_by(EACH_PAGE);
         }
         if let Some(why) = fault {
             self.acts.refuse(why);
@@ -421,9 +445,7 @@ impl Sessions {
     }
 
     pub fn template_acts(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
-        self.acts.newest_first().filter(|act| {
-            design::acts::Acts::is_refusal(act) || act.object.starts_with("template:")
-        })
+        self.acts.shown(|owner| owner.starts_with("template:"))
     }
 
     pub(super) fn select_template(&mut self, name: &str) {
@@ -569,7 +591,7 @@ impl Sessions {
             self.template = None;
         }
         self.refresh();
-        self.left.remove(&template_key(name));
+        self.left().remove(&template_key(name));
         let (words, undo) = (format!("Deleted “{name}”."), format!("Undo delete {name}"));
         let name = name.to_owned();
         self.acts
@@ -746,7 +768,7 @@ impl Sessions {
         self.folder_error = None;
         self.asks.push(Ask::Manifest(campaign.path));
         self.acts.clear();
-        self.left.clear();
+        self.left().clear();
         self.draft = None;
         self.template_draft = None;
         self.template = None;

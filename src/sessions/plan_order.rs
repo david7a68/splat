@@ -146,6 +146,7 @@ impl Sessions {
                 Ok(())
             },
         );
+        self.acts.owned_by(session);
         Ok(RowId::Item {
             line: line(row),
             nth,
