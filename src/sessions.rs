@@ -852,6 +852,7 @@ pub fn delete_recording(shown: &RecordingShown) -> Result<String, String> {
     }
     match stopped {
         Some(why) => Err(format!("{words} {why} The other files stay.")),
+        None if gone.is_empty() => Err(words),
         None => Ok(words),
     }
 }
@@ -921,30 +922,30 @@ pub fn add_below(body: &mut String, heading: &str, block: &str) -> Range<usize> 
 }
 
 fn put_below(body: &mut String, within: Range<usize>, block: &str) -> Range<usize> {
-    let found = headings(body);
-    let blocks = found.blocks(within.clone());
-    let last = blocks
+    let last = headings(body)
+        .blocks(within.clone())
         .filter(|block| !matches!(block.kind, Kind::Words(line) if line.trim().is_empty()))
-        .last();
-    let item = |line: &str| bare(line) != line.trim();
-    let (at, blank, tail) = match &last {
-        Some(last) => {
-            let list = matches!(last.kind, Kind::Words(line) if item(line))
-                && block.lines().next().is_some_and(item);
-            (last.lines.end, !list, "")
-        }
-        None => {
-            let tail = if within.end < body.len() { "\n" } else { "" };
-            (within.end, within.is_empty() && within.end > 0, tail)
-        }
+        .last()
+        .map(|block| block.lines.end);
+    let list = block
+        .lines()
+        .next()
+        .is_some_and(|line| bare(line) != line.trim());
+    let first = body[within.clone()].find('\n');
+    let (at, blank) = match (last, first) {
+        (Some(end), _) => (end, !list),
+        (None, Some(first)) => (within.start + first + 1, false),
+        (None, None) => (within.end, within.end > 0),
     };
-    let ending = if body[..at].is_empty() || body[..at].ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    let before = format!("{ending}{}", if blank { "\n" } else { "" });
-    body.insert_str(at, &format!("{before}{block}\n{tail}"));
+    let ends = body[..at].is_empty() || body[..at].ends_with('\n');
+    let before = format!(
+        "{}{}",
+        if ends { "" } else { "\n" },
+        if blank { "\n" } else { "" }
+    );
+    let closed = last.is_some() || at < within.end || at == body.len();
+    let after = if closed { "\n" } else { "\n\n" };
+    body.insert_str(at, &format!("{before}{block}{after}"));
     let start = at + before.len();
     start..start + block.len()
 }
@@ -2561,7 +2562,7 @@ mod tests {
                 "# Fen watch\n\n## Loot and rewards\n\n",
                 "",
             ),
-            (compact.as_str(), with_heading, "## Open threads\n\n"),
+            (compact.as_str(), with_heading, "\n## Open threads\n\n"),
         ] {
             for ending in ["\n", "\r\n"] {
                 let original = format!("{head}{body}").replace('\n', ending);
@@ -4188,14 +4189,14 @@ mod tests {
         insert_in_note(&mut note, "[[Timeline#^a|Rest]]");
         assert_eq!(
             note,
-            "# Title\n\n## What happened\n\nWe met.\n\n[[Timeline#^a|Rest]]\n\n## Next\n\nLater.\n"
+            "# Title\n\n## What happened\n\nWe met.\n\n[[Timeline#^a|Rest]]\n\n\n## Next\n\nLater.\n"
         );
         let mut last = "## What happened\n".to_owned();
         insert_in_note(&mut last, "A");
         assert_eq!(last, "## What happened\n\nA\n");
         let mut none = "Free text\n\n".to_owned();
         insert_in_note(&mut none, "A");
-        assert_eq!(none, "Free text\n\nA\n");
+        assert_eq!(none, "Free text\n\nA\n\n");
         let mut empty = String::new();
         insert_in_note(&mut empty, "A");
         assert_eq!(empty, "A\n");
@@ -4547,11 +4548,11 @@ mod tests {
     #[test]
     fn a_plan_line_goes_under_the_plan_heading() {
         let mut body = "## Plan for tonight\n\n\n\n## What happened\n\n".to_owned();
-        insert_in_plan(&mut body, "[[A]]").unwrap();
-        insert_in_plan(&mut body, "[[B]]").unwrap();
+        insert_in_plan(&mut body, "- [[A]]").unwrap();
+        insert_in_plan(&mut body, "- [[B]]").unwrap();
         assert_eq!(
             body,
-            "## Plan for tonight\n\n[[A]]\n[[B]]\n\n## What happened\n\n"
+            "## Plan for tonight\n\n- [[A]]\n- [[B]]\n\n\n## What happened\n\n"
         );
         let mut other = "## Next time\n\n".to_owned();
         insert_in_plan(&mut other, "[[A]]").unwrap();

@@ -1137,7 +1137,7 @@ mod tests {
         assert_eq!(carried(&after).carried_parts, PARTS);
         assert_eq!(
             words,
-            "Carried over from Session 1: the recap, 3 plan lines and 2 open threads."
+            "Carried over from Session 1: recap, 3 plan lines and 2 open threads."
         );
         // Every part is done: no action, also when the DM deletes a carried line later.
         assert_eq!(Offer::of(&after, &source), None);
@@ -1307,7 +1307,7 @@ mod tests {
                 Some(text)
             })
             .unwrap();
-        assert!(words.starts_with("Carried over from Session 1: the recap, 1 plan line"));
+        assert!(words.starts_with("Carried over from Session 1: recap, 1 plan line"));
         let drafted = fs::read_to_string(&tonight.path).unwrap();
         assert!(drafted.contains(&format!(
             "## Recap of last time\n\n{DRAFT_LINE}\n\nThe wolves came at dusk.\n\n## Plan"

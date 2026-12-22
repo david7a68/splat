@@ -237,7 +237,7 @@ impl Sessions {
             }
         };
         let (done, verb) = match change {
-            Edit::Complete(_) => ("Completed", "complete"),
+            Edit::Complete(_) => ("Completed", "tick"),
             Edit::Add(_) => ("Added", "add"),
         };
         let words = format!("{done} the thread in {label}.");

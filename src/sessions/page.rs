@@ -1411,7 +1411,8 @@ mod tests {
 
             let outside = format!("{outside}Newer\r\n");
             fs::write(&path, &outside).unwrap();
-            sessions.flush();
+            sessions.last_check = None;
+            sessions.poll(&ctx, Some(&campaign), &mut book);
             sessions.draft_act(is_template, first, DraftAct::Overwrite);
             assert_eq!(
                 fs::read_to_string(&path).unwrap(),
@@ -1514,7 +1515,7 @@ mod tests {
         typed(sessions.draft.as_mut().unwrap(), "Unsaved.");
         assert!(undo(&mut sessions, label).unwrap().contains("draft"));
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
-        sessions.draft.as_mut().unwrap().discard();
+        sessions.draft.as_mut().unwrap().reload().unwrap();
         assert_eq!(undo(&mut sessions, label), None);
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
 

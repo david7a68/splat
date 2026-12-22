@@ -5342,7 +5342,7 @@ mod tests {
                 .get("Shrine of Cinders")
         };
         let check_disk = |sessions: &mut Sessions| {
-            sessions.last_check = None;
+            sessions.disk_checks += 1;
         };
         let campaign =
             |name: &str| crate::persistence::Campaign::local(Uuid::new_v4(), name, dir.path());
