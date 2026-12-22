@@ -3122,6 +3122,7 @@ fn builtin_reader_text() {
     assert!(!text.contains("wondrous item · artifact"), "{text}");
     let identity = text.find("(Requires Attunement)").expect("the book's line");
     assert!(identity < text.find("An orb is an etched crystal").unwrap());
+    assert_eq!(text.matches("(Requires Attunement)").count(), 1, "{text}");
     let text = reader_text(&mut shell, "Wizard");
     assert!(text.contains("Class features"), "{text}");
     let line = |text: &str, words: &str| {

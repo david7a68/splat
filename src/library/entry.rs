@@ -316,6 +316,7 @@ impl Library {
             format!("Undo discard of {name}"),
         );
         self.draft.replace(text);
+        self.just_saved = false;
     }
 
     /// The one other file with the entry's id in these folders.
