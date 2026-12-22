@@ -1104,20 +1104,23 @@ pub struct Folder {
 #[derive(Debug, PartialEq, Clone)]
 enum Text {
     Kept(Arc<str>),
-    Digest(u64, usize),
+    /// A note without Splat fields: the digest and the length of its text, and its properties.
+    Plain(u64, usize, Option<Arc<str>>),
 }
 
 impl Text {
-    fn digest(text: &str) -> Self {
+    fn plain(text: &str) -> Self {
         use std::hash::Hasher;
         let mut hasher = std::hash::DefaultHasher::new();
         hasher.write(text.as_bytes());
-        Self::Digest(hasher.finish(), text.len())
+        let read = crate::normalise_line_endings(text.trim_start_matches('\u{feff}'));
+        let front = crate::split_note(&read).map(|(front, _)| Arc::from(front));
+        Self::Plain(hasher.finish(), text.len(), front)
     }
     fn as_str(&self) -> Option<&str> {
         match self {
             Self::Kept(text) => Some(text),
-            Self::Digest(..) => None,
+            Self::Plain(..) => None,
         }
     }
 }
@@ -1127,11 +1130,19 @@ impl Folder {
         self.generation
     }
 
-    pub fn other_paths(&self) -> impl Iterator<Item = &str> {
-        self.by_path
-            .keys()
-            .filter(|path| !self.entry_at.contains_key(*path))
-            .map(String::as_str)
+    /// The path and the properties of each note without Splat fields.
+    pub fn plain_notes(&self) -> impl Iterator<Item = (&str, Option<Arc<str>>)> {
+        let plain = self.texts.iter().filter(|(.., splat)| !splat);
+        plain.map(|(path, text, _)| {
+            let front = match text {
+                Text::Plain(.., front) => front.clone(),
+                Text::Kept(text) => match Text::plain(text) {
+                    Text::Plain(.., front) => front,
+                    Text::Kept(_) => None,
+                },
+            };
+            (path.as_str(), front)
+        })
     }
 
     pub fn broken(&self) -> impl Iterator<Item = &Entry> {
@@ -1181,7 +1192,7 @@ impl Folder {
     pub fn shared_text(&self, path: &str) -> Option<Arc<str>> {
         match &self.texts[*self.by_path.get(path)?].1 {
             Text::Kept(text) => Some(Arc::clone(text)),
-            Text::Digest(..) => None,
+            Text::Plain(..) => None,
         }
     }
 }
@@ -1345,7 +1356,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         walked.extend(errors);
         let old = previous.and_then(|p| p.by_path.get(&name).map(|&i| (&p.texts[i].1, &p.uses[i])));
         let stored = if plain {
-            Text::digest(&text)
+            Text::plain(&text)
         } else {
             Text::Kept(Arc::from(text.as_str()))
         };
