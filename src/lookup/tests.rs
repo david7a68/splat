@@ -125,13 +125,14 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         let related = world::related::related_facts(item, index);
         let related = related.relationships.into_iter();
         let related: Vec<_> = related.map(|page| (page.name, page.detail)).collect();
+        let groups = index.groups_of(&item.entry).iter().map(|group| &group.0);
         let near = (
             index.place_of(id).map(path),
             sorted(&index.inside(&item.entry)),
             sorted(index.residents(id)),
             sorted(index.members(id)),
             sorted(&index.history_of(id)),
-            index.groups_of(&item.entry).iter().map(|group| &group.0),
+            groups.collect::<Vec<_>>(),
         );
         let words = (
             &*item.entry.fields,
@@ -149,14 +150,6 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
             index.world_facets_of(at),
             index.usable_in_play(item),
             index.stories.targets(at).map(path).collect::<Vec<_>>(),
-        );
-        let near = (
-            near.0,
-            near.1,
-            near.2,
-            near.3,
-            near.4,
-            near.5.collect::<Vec<_>>(),
         );
         all.insert(
             key,
