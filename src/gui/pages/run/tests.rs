@@ -643,6 +643,12 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     assert_eq!(shell.clipboard_text(), Some(xp));
     shell.click("Undo: end fight");
     assert_eq!(phase(&mut shell), Phase::Running);
+    shell.click_through(&["End fight…", "id:run-end-confirm", "View encounters"]);
+    shell.click_starting("History ");
+    let row = unique_name(|name| name.starts_with("id:history-open:"));
+    shell.click(&row.expect("the ended fight"));
+    shell.click("Continue fight");
+    assert_eq!(phase(&mut shell), Phase::Running);
     shell.click("Pause fight");
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     assert_ne!(shell.page(), Page::Run);
@@ -1054,6 +1060,25 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
         shell.expect_unclipped(&format!("Initiative total for {first} · {folder}"));
     }
     shell.capture("run-arrivals__03-find-a-group__1200x800");
+
+    // A group that cannot join leads to its repairs, and a new name to its editor.
+    shell.type_in("Find a group", "Lost Patrol");
+    shell.press("enter");
+    shell.click("id:run-arrival-fault-0-0");
+    assert_eq!(shell.page(), Page::Campaign);
+    shell.show_page(Page::Run);
+    shell.click("id:run-arrival-fault-0-1");
+    assert_eq!(open_group(&mut shell).as_deref(), Some("Lost Patrol"));
+    shell.show_page(Page::Run);
+    shell.type_in("Find a group", "Ash Pack");
+    shell.press("enter");
+    assert_eq!(open_group(&mut shell).as_deref(), Some("Ash Pack"));
+}
+
+/// The name in the group editor on screen.
+fn open_group(shell: &mut Shell) -> Option<String> {
+    shell.expect_target("id:group-save", "the group editor");
+    shell.read_app(|app| Some(app.encounters.all_groups().next()?.name.clone()))
 }
 
 /// Write a note of the campaign with these fields, as the DM's editor would.
