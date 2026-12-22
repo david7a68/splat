@@ -78,6 +78,16 @@ pub(super) fn apply_sheet_values(p: &mut Participant, values: &Groups, max_hp: O
     }
 }
 
+/// The participant as the DM can edit it, without what the sheet last confirmed.
+pub(super) fn edit_of(p: &Participant) -> serde_json::Value {
+    let mut value = serde_json::to_value(p).expect("a saved participant");
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("combat_values");
+        fields.remove("started");
+    }
+    value
+}
+
 fn groups_that_differ(p: &Participant, values: &Groups, max_hp: Option<i64>) -> Vec<&'static str> {
     let mut shown = p.clone();
     apply_sheet_values(&mut shown, values, max_hp);
@@ -357,19 +367,11 @@ impl Run {
         choices: &[usize],
     ) -> usize {
         self.undone.clear();
-        let edit = |p: &Participant| {
-            let mut value = serde_json::to_value(p).expect("a saved participant");
-            if let Some(fields) = value.as_object_mut() {
-                fields.remove("combat_values");
-                fields.remove("started");
-            }
-            value
-        };
         let states = self.steps.iter().map(|step| &step.state);
         let after: Vec<&State> = states.clone().skip(1).chain([before]).collect();
         let edited = |(old, new): (&State, &State)| {
             let differs =
-                |row: &usize| edit(&old.participants[*row]) != edit(&new.participants[*row]);
+                |row: &usize| edit_of(&old.participants[*row]) != edit_of(&new.participants[*row]);
             rows.iter()
                 .any(|row| old.participants.len() <= *row || differs(row))
         };

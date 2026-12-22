@@ -38,9 +38,7 @@ pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_en
 use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 pub use sync::PartySync;
-#[cfg(test)]
-use sync::apply_sheet_values;
-use sync::{recognized_condition, remote_identity};
+use sync::{apply_sheet_values, edit_of, recognized_condition, remote_identity};
 
 const UNDO_LIMIT: usize = 100;
 
@@ -258,7 +256,8 @@ pub struct Run {
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
     spent_inspiration: BTreeSet<String>,
     sync_shadows: BTreeMap<usize, SheetShadow>,
-    reopened: bool,
+    /// The rows as Start wrote them. None in a fight that came back from its file.
+    prepared: Option<Vec<Participant>>,
     pub page: RunPage,
     pub name: String,
     pub id: Uuid,
@@ -425,10 +424,22 @@ impl Run {
     }
 
     fn untouched_setup(&self, pending_forms: bool) -> bool {
+        let as_prepared = |rows: &Vec<Participant>| {
+            let on = |row| self.syncs.get(&row).filter(|sync| sync.ready());
+            let same = |(row, (was, now)): (usize, (&Participant, &Participant))| {
+                let mut was = was.clone();
+                if let Some(sync) = on(row) {
+                    apply_sheet_values(&mut was, sync.values(), sync.max_hp());
+                }
+                edit_of(&was) == edit_of(now)
+            };
+            rows.len() == self.rows().len()
+                && rows.iter().zip(self.rows()).enumerate().all(same)
+                && self.state.order.is_sorted()
+        };
         !pending_forms
             && self.state.phase == Phase::Setup
-            && self.steps.is_empty()
-            && !self.reopened
+            && self.prepared.as_ref().is_some_and(as_prepared)
             && !self.has_inputs()
     }
 
@@ -539,6 +550,7 @@ impl Run {
         self.carried.rows = rows.into_iter().map(row).collect();
         let commands = self.carry_hp(carry);
         let Some(carry) = carry else {
+            self.prepared = Some(self.rows().to_vec());
             return;
         };
         self.rest_order = carry.rest_order;
@@ -554,6 +566,7 @@ impl Run {
             self.state.log.push(line.clone());
             self.state.last_change = Some(line);
         }
+        self.prepared = Some(self.rows().to_vec());
         self.changed();
     }
 
@@ -1039,7 +1052,6 @@ impl Run {
         run.spent_inspiration = saved.spent_inspiration;
         run.rest_order = saved.rest_order;
         run.keep_party_synced = saved.keep_party_synced;
-        run.reopened = true;
         run.page.scroll = true;
         let state = &run.state;
         let (panel, row) = match state.phase {
@@ -1230,7 +1242,6 @@ impl Run {
     pub fn simulate_fresh_live_history(&mut self) {
         assert_eq!(self.state.phase, Phase::Running);
         self.steps.clear();
-        self.reopened = false;
     }
     pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
         let rows = self.state.participants.iter_mut();
@@ -3284,10 +3295,16 @@ mod tests {
         assert!(!run.follow_prep(encounter, "The bridge groans."));
     }
 
+    /// The Undo list is no proof that nothing was done: a sheet update can empty it.
     #[test]
     fn a_setup_with_nothing_done_is_untouched() {
+        let dir = tempfile::tempdir().unwrap();
         let mut run = run();
-        assert!(run.untouched_setup(false));
+        let campaign = stored(&mut run, dir.path());
+        linked(&mut run, 0, "11");
+        run.starting_hp(vec![0], None);
+        first_sync(&mut run, 20, 5);
+        assert!(run.untouched_setup(false), "the sheet has its own values");
         run.ad_hoc.hp = "12x".into();
         assert!(
             !run.untouched_setup(false),
@@ -3296,7 +3313,16 @@ mod tests {
         run.ad_hoc.hp.clear();
         assert!(run.untouched_setup(false));
         run.play(Command::Tag(0, "Red".into()));
-        assert!(!run.untouched_setup(false));
+        read_sheet(&mut run, 20, 9);
+        assert!(run.steps.is_empty() && !run.untouched_setup(false));
+        assert_eq!(run.remove_untouched_setup(false), None);
+        assert!(run.path().unwrap().exists());
+        // One that came back from its file was kept for a reason.
+        run.play(Command::Tag(0, String::new()));
+        assert!(!close_and_reopen(&mut run, campaign).untouched_setup(false));
+        assert!(run.untouched_setup(false));
+        assert_eq!(run.remove_untouched_setup(false), None);
+        assert!(!run.path().unwrap().exists());
     }
 
     #[test]
