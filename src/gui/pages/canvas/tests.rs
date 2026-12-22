@@ -944,7 +944,7 @@ fn world_canvas_add_note() {
     shell.press("enter");
     shell.click("Outline");
     assert!(
-        shell.read_app(|app| app.world_page.search() == "Mara Venn"),
+        shell.read_app(|app| app.world_page.at.search == "Mara Venn"),
         "returning from Canvases restores the previous World search"
     );
     shell.click_starting("Mara Venn · ");

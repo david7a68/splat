@@ -176,15 +176,6 @@ impl Images {
     pub fn add_outside(&mut self, name: &str) {
         self.outside.insert(name.to_lowercase());
     }
-
-    #[cfg(test)]
-    fn from_paths(paths: &[(&str, &str)]) -> Self {
-        let mut images = Self::default();
-        for (path, file) in paths {
-            images.add(path, PathBuf::from(file));
-        }
-        images
-    }
 }
 
 pub fn is_image(target: &str) -> bool {
@@ -764,34 +755,6 @@ fn before_delimiter_row(body: &str, at: usize) -> bool {
             .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
-#[cfg(test)]
-pub(crate) fn assert_records_line_up(
-    source: &str,
-    text: &str,
-    replaced: &[(std::ops::Range<usize>, usize)],
-) {
-    let (mut from, mut made) = (0, 0);
-    for (range, len) in replaced {
-        assert!(
-            range.start >= from,
-            "the replacements are in order: {replaced:?}"
-        );
-        let same = range.start - from;
-        assert_eq!(
-            &source[from..range.start],
-            &text[made..made + same],
-            "the bytes before {range:?} are copied as they are"
-        );
-        made += same + len;
-        from = range.end;
-    }
-    assert_eq!(
-        &source[from..],
-        &text[made..],
-        "the bytes after the last replacement"
-    );
-}
-
 pub fn with_named_links_recorded(
     body: &str,
     images: &Images,
@@ -928,11 +891,6 @@ fn group_keys(index: &ContentIndex, groups: &[Value]) -> Vec<GroupKey> {
     groups.iter().map(|group| group_key(index, group)).collect()
 }
 
-#[cfg(test)]
-fn has_group(index: &ContentIndex, groups: &[Value], group: &Value) -> bool {
-    group_keys(index, groups).contains(&group_key(index, group))
-}
-
 fn merge_groups(
     index: &ContentIndex,
     before: &[Value],
@@ -955,7 +913,6 @@ fn merge_groups(
     }
     groups
 }
-
 
 fn place_choices_words(name: &str, count: usize) -> String {
     format!("{name} · {count} matches")

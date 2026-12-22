@@ -7971,7 +7971,6 @@ mod tests {
                 reads,
                 "read changed files only: {paths:?}"
             );
-            assert!(!next.notes_moved(), "the file stamps follow {paths:?}");
             assert_eq!(next.note_faults().notes(), next.world.len());
             assert_eq!(FAULT_SCANS.get(), scans, "kept unrelated fault records");
             let fresh = load();

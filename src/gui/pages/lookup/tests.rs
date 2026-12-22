@@ -605,12 +605,7 @@ fn search_open_and_back() {
     shell.click(crate::lookup::USE_OWN_NAMES);
     shell.click(undo);
     let world_card = |shell: &mut Shell| {
-        shell.read_app(|app| {
-            app.world_page
-                .card(&app.lookup.index().unwrap())
-                .unwrap()
-                .npc
-        })
+        shell.read_app(|app| app.world_page.card().unwrap().current().npc.clone())
     };
     assert_eq!(
         world_card(&mut shell),
@@ -1274,9 +1269,7 @@ fn nothing_found_offers_new_entries() {
     assert!(title.right() <= edge, "the whole title fits: {title:?}");
     shell.capture("lookup-new__03-undo-refused__960x1080");
     shell.update_app(|app| {
-        app.world_page
-            .reader
-            .discard_log(campaign.id, id, "Keep my line")
+        app.lookup.reader.discard_log();
     });
     shell.click(&undo);
     assert!(!path.exists());
@@ -1321,33 +1314,17 @@ fn nothing_found_offers_new_entries() {
     let undo =
         crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Create, "Moor Warden")
             .label();
-    // Start a second card after the press but before the window takes the answer.
-    shell.update(|root, _, cx| {
-        let index = root.app.lookup.index().unwrap();
-        let item = &index.items[index.position(id).unwrap()];
-        let press = root
-            .app
-            .world_page
-            .footer_plain(
-                &crate::design::outcome::PaneFrame::new(),
-                Some((item, None)),
-                &index,
-                &campaign,
-                |_, _| (),
-            )
-            .into_iter()
-            .filter_map(|line| line.press_undo())
-            .find(|press| press.id == crate::world::FooterAct::UndoCreation(id))
-            .unwrap();
-        root.undo_creation(id, press.ticket, cx);
-        root.app.lookup.generate();
-        root.app.lookup.set_generated_name("Boatman");
+    // A second card holds the slot that Undo needs.
+    shell.update_app(|app| {
+        app.lookup.generate();
+        app.lookup.set_generated_name("Boatman");
+        app.lookup.open_id(id);
     });
-    shell.settle();
+    shell.click(&undo);
     assert_eq!(
         std::fs::read_to_string(&warden).ok(),
         Some(written.clone()),
-        "a card started during the check needs its slot"
+        "Undo needs the slot of the second card"
     );
     shell.update_app(|app| {
         app.lookup.discard_generated();
@@ -1412,7 +1389,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
     let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
     shell.show_page(crate::Page::World);
     shell.reload_index(None);
-    shell.update_and_notify(|root| root.app.world_page.press_show_held());
+    shell.update_and_notify(|root| root.app.world_page.open_held());
     for label in ["World", "Lookup"] {
         if label == "Lookup" {
             shell.show_page(crate::Page::Sessions);
@@ -1692,11 +1669,10 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
     shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
         let at = index.creatures_matching("Guard", 1)[0];
-        let item = &index.items[index.position(npc).unwrap()];
-        let form = app.world_page.reader.join_view(item, &index, None).unwrap();
+        let form = app.world_page.reader.join_form(npc).unwrap();
         assert_eq!(
             form.stat_block,
-            Some((at, format!("Guard · {}", index.items[at].owner))),
+            Some(index.items[at].entry.id),
             "the chosen stat block keeps its source"
         );
     });
@@ -1757,18 +1733,9 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
     shell.show_page(crate::Page::World);
     // World has an independent unfinished form for the same NPC.
     shell.update_app(|app| {
-        use crate::world::model::{JoinAct, TitleAct};
-        let index = app.lookup.index().unwrap();
-        let item = &index.items[index.position(npc).unwrap()];
-        let campaign = app.campaigns.active_campaign();
         let reader = &mut app.world_page.reader;
-        reader.press_title(TitleAct::AddToFight(None), item, &index, campaign.as_ref());
-        reader.join_act(
-            JoinAct::Initiative("14".into()),
-            item,
-            &index,
-            campaign.as_ref(),
-        );
+        reader.press_fight();
+        reader.adding.as_mut().unwrap().initiative = "14".into();
     });
     shell.press("ctrl-k");
     shell.type_text("Bridge Warden");
@@ -1855,20 +1822,20 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
             let index = app.lookup.index().unwrap();
             let item = &index.items[index.position(npc).unwrap()];
             let reader = &app.lookup.reader;
-            let campaign = app.campaigns.active_campaign().unwrap();
-            let form = reader.join_view(item, &index, Some(&campaign));
+            let form = reader.join_form(npc);
             let form = form.is_some() == form_open
                 && form.is_none_or(|view| {
-                    reader
-                        .title_facts(item, &index, Some(&campaign))
-                        .add
-                        .is_none()
+                    reader.title_facts(item, &index).add.is_none()
                         && view.initiative == "19"
                         && view.side == "enemies"
-                        && view.save == save
-                        && view
-                            .stat_block
-                            .is_some_and(|(_, name)| name.starts_with("Guard"))
+                        && reader.join_saves(item) == save.is_some()
+                        && view.save == save.unwrap_or(view.save)
+                        && view.stat_block.is_some_and(|block| {
+                            index.items[index.position(block).unwrap()]
+                                .entry
+                                .name
+                                .starts_with("Guard")
+                        })
                 });
             let joined = app
                 .encounters
@@ -1883,8 +1850,8 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
             let world = app
                 .world_page
                 .reader
-                .join_view(item, &index, Some(&campaign))
-                .map(|view| view.initiative);
+                .join_form(npc)
+                .map(|view| view.initiative.clone());
             (form, world, joined)
         });
         let file = std::fs::read(&note).unwrap();

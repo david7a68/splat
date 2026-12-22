@@ -89,14 +89,9 @@ pub(super) fn result(
     let acts = reader.acts.newest_first();
     let acts = acts
         .filter(|act| crate::design::Acts::is_refusal(act) || reader.shows_act(&act.object, open));
-    let lines = kit::acts(
-        "canvas-place-result",
-        scope,
-        acts,
-        cx,
-        own,
-        |reader| &mut reader.acts,
-    );
+    let lines = kit::acts("canvas-place-result", scope, acts, cx, own, |reader| {
+        &mut reader.acts
+    });
     root.app.world_page.reload.add(changed);
     lines
 }
