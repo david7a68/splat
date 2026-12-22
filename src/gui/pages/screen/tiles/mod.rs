@@ -121,7 +121,15 @@ pub(super) fn key(
         return false;
     }
     let lists = matches!(kind, Kind::Party | Kind::Encounters | Kind::Due);
-    if own && !lists && kit::scroll::key_step(&root.pages.screen.tab(held, cx).body, key, window) {
+    if own
+        && !lists
+        && kit::scroll::key_step(
+            &root.pages.screen.tab(held, cx).body,
+            gpui::Axis::Vertical,
+            key,
+            window,
+        )
+    {
         return true;
     }
     match kind {

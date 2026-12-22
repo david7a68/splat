@@ -769,8 +769,11 @@ fn the_kit_parts_work() {
     shell.scroll_into_view("Undo remove Ash");
     let edit = shell.expect_bounds("id:g-in-ash", "Ash's button");
     shell.click_at(point(edit.left() + px(4.), edit.bottom() + px(12.)));
-    shell.press("ctrl-z");
-    assert_eq!(pressed(&mut shell), "undo-ash", "not Rook's newer one");
+    shell.key_down("ctrl-z");
+    shell.key_down("ctrl-z");
+    shell.key_up("ctrl-z");
+    let once = "not Rook's newer one, and one time while the key is held";
+    assert_eq!(pressed(&mut shell), "undo-ash", "{once}");
     shell.click("Name");
     shell.press("ctrl-z");
     shell.update(|root, window, cx| window.focus(&root.focus, cx));

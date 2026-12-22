@@ -86,6 +86,12 @@ pub struct TextField {
     id: ElementId,
     prepared: Option<Entity<FieldState<InputMode>>>,
     value: SharedString,
+    clear: Option<(ElementId, &'static str)>,
+    set: FieldSettings,
+}
+
+#[derive(Default)]
+struct FieldSettings {
     placeholder: SharedString,
     name: Option<SharedString>,
     warning: Option<SharedString>,
@@ -103,7 +109,7 @@ pub struct TextField {
     text_type: Option<Type>,
     search: bool,
     tight: bool,
-    clear: Option<(ElementId, &'static str)>,
+    /// An act of the page's own in place of an empty field, which Clear then always offers.
     on_clear: Option<super::OnAct>,
     trailing: Option<AnyElement>,
     list_keys: Option<OnKey>,
@@ -170,31 +176,13 @@ impl TextField {
             id: id.into(),
             prepared: None,
             value: value.into(),
-            placeholder: SharedString::default(),
-            name: None,
-            warning: None,
-            masked: false,
-            disabled: false,
-            width: None,
-            on_change: None,
-            on_enter: None,
-            on_escape: None,
-            on_blur: None,
-            on_focused: None,
-            focus: false,
-            focus_selected: false,
-            text_type: None,
-            search: false,
-            tight: false,
             clear: None,
-            on_clear: None,
-            trailing: None,
-            list_keys: None,
+            set: FieldSettings::default(),
         }
     }
 
     fn state(&self, window: &mut Window, cx: &mut App) -> Entity<FieldState<InputMode>> {
-        let (placeholder, masked) = (self.placeholder.clone(), self.masked);
+        let (placeholder, masked) = (self.set.placeholder.clone(), self.set.masked);
         window.use_keyed_state(self.id.clone(), cx, |window, cx| {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
@@ -216,6 +204,7 @@ impl TextField {
     }
 
     properties! {
+        in set:
         search,
         tight,
         masked,
@@ -228,7 +217,6 @@ impl TextField {
         text_type(Type),
         placeholder(impl Into<SharedString>),
         list_keys(fn(&gpui::KeyDownEvent)),
-        /// An act of the page's own in place of an empty field, which Clear then always offers.
         on_clear(fn()),
         on_change(fn(&str)),
         on_enter(fn()),
@@ -238,7 +226,7 @@ impl TextField {
     }
 
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
-        self.trailing = Some(trailing.into_any_element());
+        self.set.trailing = Some(trailing.into_any_element());
         self
     }
 
@@ -272,23 +260,23 @@ impl RenderOnce for TextField {
             .prepared
             .clone()
             .unwrap_or_else(|| self.state(window, cx));
-        let value = self.value;
+        let (value, set) = (self.value, self.set);
         state.update(cx, |state, cx| {
-            state.on_blur = self.on_blur;
-            state.on_change = self.on_change;
+            state.on_blur = set.on_blur;
+            state.on_change = set.on_change;
             state.show(&value, false, window, cx);
         });
         let input = state.read(cx).input.clone();
         input.update(cx, |input, cx| {
-            input.set_disabled(self.disabled, cx);
-            if input.presentation().placeholder() != &self.placeholder {
-                input.set_placeholder(self.placeholder.clone(), window, cx);
+            input.set_disabled(set.disabled, cx);
+            if input.presentation().placeholder() != &set.placeholder {
+                input.set_placeholder(set.placeholder.clone(), window, cx);
             }
         });
-        if self.focus || self.focus_selected {
+        if set.focus || set.focus_selected {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
-        if self.focus_selected {
+        if set.focus_selected {
             window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
         }
         let keyboard = input.read(cx).focus_handle(cx);
@@ -297,47 +285,47 @@ impl RenderOnce for TextField {
         if focused {
             FOCUSED_INPUT.with(|kept| *kept.borrow_mut() = Some(input.clone()));
         }
-        if focused && let Some(on_focused) = &self.on_focused {
+        if focused && let Some(on_focused) = &set.on_focused {
             on_focused(window, cx);
         }
-        let name = self.name.unwrap_or_else(|| self.placeholder.clone());
-        let ty = self.text_type.unwrap_or(Type::Body);
+        let name = set.name.unwrap_or_else(|| set.placeholder.clone());
+        let ty = set.text_type.unwrap_or(Type::Body);
         let mut element = Input::new(&input)
             .appearance(false)
             .aria_label(name.clone())
-            .disabled(self.disabled)
+            .disabled(set.disabled)
             .text_size(ty.size_px())
             .px_0();
-        if let Some(reason) = self.warning {
+        if let Some(reason) = set.warning {
             element = element.aria_description(reason);
         }
-        if self.masked {
+        if set.masked {
             element = element.mask_toggle();
         }
-        let inset = if self.tight { XS } else { S };
+        let inset = if set.tight { XS } else { S };
         let mut frame = frame(focused, CONTROL_HEIGHT, false)
             .h(CONTROL_HEIGHT)
             .px(inset)
             .ty(ty)
             .text_color(colors().text)
-            .when(self.search, |frame| {
+            .when(set.search, |frame| {
                 let icon = super::icon(crate::gui::icons::SEARCH, ty, colors().muted);
                 frame.child(icon.flex_none().pr(S))
             });
-        let mut escape = self.on_escape;
+        let mut escape = set.on_escape;
         let clear = self.clear.or_else(|| {
             let id = (self.id.clone(), "clear").into();
-            self.search.then_some((id, "Clear search"))
+            set.search.then_some((id, "Clear search"))
         });
         let clear = clear.map(|(id, name)| {
             let slot = div()
                 .flex_none()
                 .w(crate::gui::theme::Density::Read.control());
-            if self.disabled || value.is_empty() && self.on_clear.is_none() {
+            if set.disabled || value.is_empty() && set.on_clear.is_none() {
                 return slot;
             }
             let field = input.clone();
-            let own = self.on_clear.clone();
+            let own = set.on_clear.clone();
             let clear: super::OnAct = Rc::new(move |window, cx| {
                 field.update(cx, |input, cx| {
                     if own.is_none() && !input.is_composing() && input.is_editable() {
@@ -349,7 +337,7 @@ impl RenderOnce for TextField {
                     own(window, cx);
                 }
             });
-            if self.on_clear.is_none() {
+            if set.on_clear.is_none() {
                 escape = Some(clear.clone());
             }
             slot.child(
@@ -357,7 +345,7 @@ impl RenderOnce for TextField {
                     .on_click(move |_, window, cx| clear(window, cx)),
             )
         });
-        if self.search && self.on_clear.is_none() && !self.disabled && !value.is_empty() {
+        if set.search && set.on_clear.is_none() && !set.disabled && !value.is_empty() {
             frame = frame.key_context("SplatTextField FilledSearch");
         }
         let words = div().flex_1().min_w_0().child(element);
@@ -366,18 +354,18 @@ impl RenderOnce for TextField {
         frame = frame
             .child(words)
             .children(clear)
-            .children(self.trailing)
+            .children(set.trailing)
             .child(caret_mark(input.clone()));
-        if self.search {
+        if set.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
                 input.clone(),
             )));
         }
-        frame = match self.width {
+        frame = match set.width {
             Some(width) => frame.w(width),
             None => frame.w_full(),
         };
-        if let Some(keys) = self.list_keys {
+        if let Some(keys) = set.list_keys {
             let input = input.clone();
             frame = frame.capture_key_down(move |event, window, cx| {
                 if !input.read(cx).is_composing() {
@@ -385,7 +373,7 @@ impl RenderOnce for TextField {
                 }
             });
         }
-        for (key, act) in [("enter", self.on_enter), ("escape", escape)] {
+        for (key, act) in [("enter", set.on_enter), ("escape", escape)] {
             if let Some(act) = act {
                 frame = frame.on_key_down(move |event, window, cx| {
                     if event.keystroke.key == key && !event.keystroke.modifiers.modified() {
@@ -398,7 +386,7 @@ impl RenderOnce for TextField {
         let frame =
             super::row_control(frame).children(super::focus::field_ask(&keyboard, window, cx));
         #[cfg(test)]
-        let frame = if value.is_empty() && !self.placeholder.is_empty() {
+        let frame = if value.is_empty() && !set.placeholder.is_empty() {
             let hint = input.read(cx).presentation().placeholder().clone();
             target(frame, format!("Hint for {name}: {hint}"))
         } else {
@@ -412,9 +400,15 @@ impl RenderOnce for TextField {
 pub struct TextEditor {
     id: ElementId,
     value: SharedString,
+    set: EditorSettings,
+}
+
+#[derive(Default)]
+struct EditorSettings {
     placeholder: SharedString,
     name: Option<SharedString>,
-    rows: usize,
+    /// 4 when the page gives none.
+    rows: Option<usize>,
     wrapped_line: Option<super::OnAct>,
     mono: bool,
     fill: bool,
@@ -530,29 +524,18 @@ impl TextEditor {
         Self {
             id: id.into(),
             value: value.into(),
-            placeholder: SharedString::default(),
-            name: None,
-            rows: 4,
-            wrapped_line: None,
-            mono: false,
-            fill: false,
-            on_change: None,
-            focus: false,
-            handle: None,
-            text_type: None,
-            read_only: false,
-            links: None,
-            indent: false,
+            set: EditorSettings::default(),
         }
     }
 
     pub(crate) fn wrapped_line(mut self, enter: super::OnAct) -> Self {
-        self.rows = 2;
-        self.wrapped_line = Some(enter);
+        self.set.rows = Some(2);
+        self.set.wrapped_line = Some(enter);
         self
     }
 
     properties! {
+        in set:
         indent(bool),
         read_only(bool),
         focus(bool),
@@ -566,31 +549,31 @@ impl TextEditor {
     }
 
     pub fn follow_links(mut self, from: Option<crate::lookup::NoteFile>) -> Self {
-        self.links.get_or_insert_default().from = from;
+        self.set.links.get_or_insert_default().from = from;
         self
     }
 
     pub fn on_note_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.links.get_or_insert_default().on_note = Some(Rc::new(handler));
+        self.set.links.get_or_insert_default().on_note = Some(Rc::new(handler));
         self
     }
 
     pub fn handle(mut self, handle: &EditorHandle) -> Self {
-        self.handle = Some(handle.clone());
+        self.set.handle = Some(handle.clone());
         self
     }
 }
 
 impl RenderOnce for TextEditor {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let rows = self.rows;
-        let state = match &self.handle {
+        let set = self.set;
+        let rows = set.rows.unwrap_or(4);
+        let state = match &set.handle {
             Some(handle) => handle.0.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |window, cx| {
                 let input = cx.new(|cx| {
-                    let input =
-                        TextareaState::new(window, cx).placeholder(self.placeholder.clone());
-                    if self.wrapped_line.is_some() {
+                    let input = TextareaState::new(window, cx).placeholder(set.placeholder.clone());
+                    if set.wrapped_line.is_some() {
                         input.auto_grow(rows, 4)
                     } else {
                         input.rows(rows)
@@ -600,24 +583,24 @@ impl RenderOnce for TextEditor {
             }),
         };
         state.update(cx, |state, cx| {
-            state.on_change = self.on_change;
+            state.on_change = set.on_change;
             state.show(&self.value, false, window, cx);
         });
         let input = state.read(cx).input.clone();
-        if self.focus {
+        if set.focus {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
         let keyboard = input.read(cx).focus_handle(cx);
         let focused = keyboard.is_focused(window);
-        let plain = if self.mono { Type::Mono } else { Type::Body };
-        let ty = self.text_type.unwrap_or(plain);
-        let name = self.name.unwrap_or_else(|| self.placeholder.clone());
-        let height = ty.line_px() * self.rows as f32;
+        let plain = if set.mono { Type::Mono } else { Type::Body };
+        let ty = set.text_type.unwrap_or(plain);
+        let name = set.name.unwrap_or_else(|| set.placeholder.clone());
+        let height = ty.line_px() * rows as f32;
         let area = Textarea::new(&input)
             .appearance(false)
-            .readonly(self.read_only)
+            .readonly(set.read_only)
             .aria_label(name.clone());
-        let area = match (&self.wrapped_line, self.fill) {
+        let area = match (&set.wrapped_line, set.fill) {
             (Some(_), _) => area,
             (None, true) => area.h_full(),
             _ => area.h(height + gpui_component::Size::default().input_py() * 2.0),
@@ -626,15 +609,15 @@ impl RenderOnce for TextEditor {
             .font(ty.font())
             .text_size(ty.size_px())
             .line_height(ty.line_px());
-        let mut frame = frame(focused, height, self.fill)
+        let mut frame = frame(focused, height, set.fill)
             .ty(ty)
             .text_color(colors().text)
             .items_start()
             .w_full()
             .child(area)
             .child(caret_mark(input.clone()))
-            .when(self.fill, |frame| frame.h_full().min_h_0());
-        if let Some(enter) = self.wrapped_line {
+            .when(set.fill, |frame| frame.h_full().min_h_0());
+        if let Some(enter) = set.wrapped_line {
             let field = input.clone();
             frame =
                 frame.capture_action(move |action: &gpui_component::input::Enter, window, cx| {
@@ -650,11 +633,11 @@ impl RenderOnce for TextEditor {
                     }
                 });
         }
-        if let Some(links) = self.links.clone() {
+        if let Some(links) = set.links.clone() {
             let whole = field_link_at(&input, links.from.clone());
             frame = follow_links_in(frame, &input, links, whole, None);
         }
-        frame = tab_keys(frame, self.indent);
+        frame = tab_keys(frame, set.indent);
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
@@ -974,8 +957,8 @@ impl TextField {
         help: Option<SharedString>,
     ) -> Div {
         let caption = caption.into();
-        self.name.get_or_insert_with(|| caption.clone());
-        self.warning = warning.clone();
+        self.set.name.get_or_insert_with(|| caption.clone());
+        self.set.warning = warning.clone();
         field_block(caption, self, warning, help, None)
     }
 }

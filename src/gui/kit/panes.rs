@@ -2,15 +2,14 @@ mod forms;
 mod results;
 #[cfg(test)]
 mod tests;
-use crate::gui::kit::v_flex;
+use crate::gui::kit::{EdgeColumn, edge::Side, v_flex};
 use crate::gui::theme::{L, M, S};
 pub use forms::FormLayout;
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, ScrollHandle,
     SharedString, Styled, Window, div, prelude::*, px,
 };
-pub use results::{footer_width, message_footer};
-use std::ops::Range;
+pub use results::message_footer;
 
 #[derive(IntoElement)]
 pub struct Pane {
@@ -148,18 +147,17 @@ impl RenderOnce for Pane {
                 .when(compact, super::scroll::ScrollColumn::fit)
                 .into_any_element()
         };
-        let (find, bar, reader) = match self.find {
-            None => (None, None, None),
-            Some((find, None)) => {
-                let reader = find.reader_focus(cx);
-                (Some(find), None, Some(reader))
+        let (mut bar, mut reader) = (None, None);
+        let find = self.find.map(|(find, words)| {
+            match words {
+                Some(words) => {
+                    let id = (self.id.clone(), "find");
+                    bar = Some(super::FindBar::new(id, &find).placeholder(words));
+                }
+                None => reader = Some(find.reader_focus(cx)),
             }
-            Some((find, Some(words))) => {
-                let id = (self.id.clone(), "find");
-                let bar = super::FindBar::new(id, &find).placeholder(words);
-                (Some(find), Some(bar), None)
-            }
-        };
+            find
+        });
         let pane = div();
         let pane = match &self.scope {
             Some(scope) => scope.surface(pane),
@@ -196,29 +194,6 @@ impl RenderOnce for Pane {
     }
 }
 
-#[derive(Clone)]
-pub struct ListSize {
-    key: super::edge::ColumnId,
-    natural: Pixels,
-    range: Range<Pixels>,
-}
-
-impl ListSize {
-    pub fn new(key: super::edge::ColumnId, natural: Pixels, range: Range<Pixels>) -> Self {
-        Self {
-            key,
-            natural,
-            range,
-        }
-    }
-
-    pub fn width(&self, cx: &App) -> Pixels {
-        super::edge::column_width(self.key.key, cx)
-            .map_or(self.natural, px)
-            .clamp(self.range.start, self.range.end)
-    }
-}
-
 /// Columns beside the page's own: lists on its left, an aside on its right.
 #[derive(IntoElement)]
 pub struct ListDetail {
@@ -230,7 +205,7 @@ impl ListDetail {
     pub const LIST_GUTTER: Pixels = M;
     pub const DETAIL_GUTTER: Pixels = L;
 
-    pub fn new(id: impl Into<ElementId>, size: ListSize, list: impl IntoElement) -> Self {
+    pub fn new(id: impl Into<ElementId>, size: EdgeColumn, list: impl IntoElement) -> Self {
         Self {
             id: id.into(),
             columns: Vec::new(),
@@ -238,7 +213,7 @@ impl ListDetail {
         .list(size, list)
     }
 
-    pub fn list(self, size: ListSize, content: impl IntoElement) -> Self {
+    pub fn list(self, size: EdgeColumn, content: impl IntoElement) -> Self {
         let list = div()
             .pr(Self::LIST_GUTTER)
             .when(!self.columns.is_empty(), |list| list.pl(Self::LIST_GUTTER))
@@ -251,7 +226,7 @@ impl ListDetail {
             .iter()
             .filter_map(|column| column.size.as_ref())
             .fold(room - Self::DETAIL_GUTTER, |room, list| {
-                room - list.width(cx)
+                room - list.width(Pixels::MAX, cx)
             })
     }
 
@@ -268,7 +243,7 @@ impl ListDetail {
     pub fn with_aside(
         id: impl Into<ElementId>,
         detail: impl IntoElement,
-        size: ListSize,
+        size: EdgeColumn,
         aside: impl IntoElement,
     ) -> Self {
         let detail = div().pr(Self::LIST_GUTTER).child(detail);
@@ -279,7 +254,7 @@ impl ListDetail {
         page.column(Some(size), aside)
     }
 
-    fn column(mut self, size: Option<ListSize>, content: gpui::Div) -> Self {
+    fn column(mut self, size: Option<EdgeColumn>, content: gpui::Div) -> Self {
         let content = content.size_full().into_any_element();
         self.columns.push(Column { size, content });
         self
@@ -287,13 +262,12 @@ impl ListDetail {
 }
 
 struct Column {
-    size: Option<ListSize>,
+    size: Option<EdgeColumn>,
     content: AnyElement,
 }
 
 impl RenderOnce for ListDetail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        use super::edge::{EdgeColumn, Side};
         // Fields must take focus during layout, before the accessibility tree is drawn.
         let room = window.use_keyed_state((self.id.clone(), "room"), cx, |window, _| {
             window.viewport_size().width
@@ -315,20 +289,19 @@ impl RenderOnce for ListDetail {
             .columns
             .iter()
             .filter_map(|c| c.size.as_ref())
-            .fold(width, |room, size| room - size.range.start);
+            .fold(width, |room, size| room - *size.range.start());
         for (at, column) in self.columns.into_iter().enumerate() {
             let name = format!("{}-column-{at}", self.id);
-            if let Some(size) = column.size {
-                let room = (spare + size.range.start).max(Pixels::ZERO);
+            if let Some(mut panel) = column.size {
+                let least = *panel.range.start();
+                let room = (spare + least).max(Pixels::ZERO);
                 let content = column.content;
                 #[cfg(test)]
                 let content = super::target(
                     div().size_full().child(content),
-                    format!("column {}", size.key.key),
+                    format!("column {}", panel.key),
                 );
-                let natural = size.natural.clamp(size.range.start, size.range.end);
-                let range = size.range.start..=size.range.end;
-                let panel = EdgeColumn::new(size.key, side, natural, range);
+                panel.side = side;
                 spare = room - panel.width(room, cx);
                 group = group.child(panel.render(room, content, window, cx));
             } else {
@@ -345,6 +318,3 @@ impl RenderOnce for ListDetail {
         group
     }
 }
-
-pub const KEY_HELP: &str =
-    "Left and Right move the edge. Home or a double-click restores the natural width.";

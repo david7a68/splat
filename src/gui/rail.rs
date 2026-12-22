@@ -131,7 +131,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         .one_line()
         .placeholder(label)
         .small()
-        .blocked(lock)
+        .blocked(lock.clone())
         .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, _, cx| {
             let campaigns = &root.app.campaigns;
             let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
@@ -144,11 +144,12 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
             }
             cx.notify();
         }));
-    if kit::menu::is_open(&"active-campaign".into(), window, cx) {
-        let ways = blocked.is_some().then(|| root.app.ways_back(&root.pages));
-        menu = menu.remedies(draft_links::items(ways.unwrap_or_default(), root, cx));
+    if blocked.is_some() && kit::menu::is_open(&"active-campaign".into(), window, cx) {
+        let ways = root.app.ways_back(&root.pages);
+        let ways = draft_links::items(ways, root, cx).into_iter();
+        menu = ways.fold(menu, Dropdown::command);
     }
-    let add = kit::MenuItem::new("Add campaign");
+    let add = kit::MenuItem::new("Add campaign").held(lock.is_some());
     let add = add.on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx)));
     let menu = layer::in_window(menu.command(add).density(theme::Density::Read));
     div().h(px(SELECTOR_HEIGHT)).flex_none().child(menu)

@@ -103,7 +103,8 @@ impl Chord {
 }
 
 macro_rules! actions {
-    ($vis:vis $action:ident, $table:ident { $($name:ident [$($key:expr),+] => $words:literal,)+ }) => {
+    ($(#[$meta:meta])* $vis:vis $action:ident, $table:ident { $($name:ident [$($key:expr),+] => $words:literal,)+ }) => {
+        $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         $vis enum $action { $($name),+ }
 

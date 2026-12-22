@@ -360,31 +360,27 @@ impl<K> Active<K> {
 
 type Slot = Active<usize>;
 
-/// The rows: the matches, then the fixed choices. Without a new name, Clear comes first.
-#[derive(Clone, Debug, Default)]
+/// The rows: Clear while no words are typed, the matches, then the ways to make a new choice.
+#[derive(Clone, Copy, Debug, Default)]
 struct Layout {
     lead: usize,
     matches: usize,
-    after: Vec<Slot>,
+    made: usize,
 }
+
+const MADE: [Slot; 2] = [Slot::Create, Slot::Alternate];
 
 impl Layout {
     fn new(clear: bool, create: bool, alternate: bool, matches: usize) -> Self {
-        let after = [
-            (Slot::Clear, clear && create),
-            (Slot::Create, create),
-            (Slot::Alternate, create && alternate),
-        ];
-        let after = after.into_iter().filter(|row| row.1).map(|row| row.0);
         Self {
-            lead: usize::from(clear && !create),
+            lead: usize::from(clear),
             matches,
-            after: after.collect(),
+            made: usize::from(create) + usize::from(create && alternate),
         }
     }
 
     fn count(&self) -> usize {
-        self.lead + self.matches + self.after.len()
+        self.lead + self.matches + self.made
     }
 
     fn slot(&self, row: usize) -> Option<Slot> {
@@ -393,16 +389,18 @@ impl Layout {
         };
         match at.checked_sub(self.matches) {
             None => Some(Slot::Row(at)),
-            Some(at) => self.after.get(at).copied(),
+            Some(at) => MADE[..self.made].get(at).copied(),
         }
     }
 
     fn row(&self, slot: Slot) -> Option<usize> {
-        if let Slot::Row(at) = slot {
-            return (at < self.matches).then_some(self.lead + at);
-        }
-        let mut fixed = (0..self.lead).chain(self.lead + self.matches..self.count());
-        fixed.find(|&row| self.slot(row) == Some(slot))
+        let row = match slot {
+            Slot::Clear => 0,
+            Slot::Row(at) => self.lead + at,
+            Slot::Create => self.lead + self.matches,
+            Slot::Alternate => self.lead + self.matches + 1,
+        };
+        (self.slot(row) == Some(slot)).then_some(row)
     }
 }
 
@@ -457,7 +455,7 @@ impl<V, S: PickerSource<V>> PickerState<V, S> {
             && !words.is_empty()
             && source.allow_create(view, &matches, &words);
         let layout = Layout::new(
-            choices.clear.is_some(),
+            choices.clear.is_some() && words.is_empty(),
             create,
             choices.alternate.is_some(),
             source.count(&matches),
@@ -642,7 +640,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
     fn rows(&self, range: Range<usize>, cx: &mut App) -> Vec<AnyElement> {
         let choices = &*self.choices;
         let (state, view) = (self.state.read(cx), choices.view.read(cx));
-        let layout = &state.layout;
+        let layout = state.layout;
         let active = state.list.active(layout.count());
         let words = state.words.trim();
         let bound = |row: usize| row.saturating_sub(layout.lead).min(layout.matches);
@@ -964,15 +962,15 @@ mod tests {
     use super::{Layout, Slot};
 
     #[test]
-    fn matches_precede_clear_and_create_when_typing_a_name() {
+    fn clear_comes_first_and_a_new_name_last() {
         let layout = |clear, create, alternate| Layout::new(clear, create, alternate, 2);
         for (layout, expected) in [
             (
                 layout(true, true, true),
                 vec![
+                    Slot::Clear,
                     Slot::Row(0),
                     Slot::Row(1),
-                    Slot::Clear,
                     Slot::Create,
                     Slot::Alternate,
                 ],

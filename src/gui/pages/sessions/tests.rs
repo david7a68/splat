@@ -1087,7 +1087,7 @@ fn a_conflict_keeps_both_versions() {
         shell.type_text(" Still writing.");
         shell.press("ctrl-s");
         assert_eq!(std::fs::read(&path).unwrap(), outside);
-        shell.click("Refresh comparison");
+        shell.expect_unclipped("Session note comparison");
         let draft = note_words(&mut shell);
         assert!(draft.ends_with("outside edit. Still writing."));
         shell.click("Copy my draft");

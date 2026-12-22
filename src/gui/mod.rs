@@ -265,6 +265,7 @@ impl SplatRoot {
                 root.ctx.request_repaint();
                 cx.notify();
             } else {
+                kit::undo_key::release(window, cx);
                 kit::markdown::select::cancel(window, cx);
             }
         });
@@ -1057,7 +1058,8 @@ impl SplatRoot {
                     pages::sessions::navigate(root, event, window, cx);
                 }
             }))
-            .capture_key_up(move |event, window, _| {
+            .capture_key_up(move |event, window, cx| {
+                kit::undo_key::release(window, cx);
                 on_release.tick_clock();
                 if matches!(&*event.keystroke.key, "space" | "enter") && !kit::field::typing(window)
                 {
