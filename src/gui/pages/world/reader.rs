@@ -1210,7 +1210,7 @@ fn log_field(
                 .track_focus(&focus)
                 .child(field),
         )
-        .child(kit::button::inline_form_actions(cancel, add))
+        .child(kit::button::inline_form_actions(cancel, add).flex_none())
         .children(next)
         .relative()
         .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))

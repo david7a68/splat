@@ -301,9 +301,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         .child(header)
         .child(div().flex_1().min_h_0().child(reader))
         .children(find.is_open().then(|| {
-            kit::FindBar::new("compare-find", find)
-                .stacked(true)
-                .placeholder("Find in compared session")
+            kit::FindBar::new("compare-find", find).placeholder("Find in compared session")
         }));
     kit::layer::scroll_room(column, gpui::px(0.)).into_any_element()
 }

@@ -189,15 +189,13 @@ pub(super) fn pane(
         keys = keys.indexed(move |_| definitions.clone());
     } else if !adding {
         let (shown, items) = inv.stacks();
-        let (index, changed) = state.stacks.of_changed(shown, |shown| {
+        let index = state.stacks.of(shown, |shown| {
             let id = |place: &Option<usize>| Some(items[(*place)?].id.to_string().into());
             shown.iter().map(id).collect()
         });
         let columns = width >= px(760.0) && !filtered;
         let in_column = |i: usize| shown[i].is_some_and(|at| items[at].contents.is_none());
-        lines = state
-            .keys
-            .two_columns(count, changed, columns, 12, in_column);
+        lines = state.keys.two_columns(&index, columns, 12, in_column);
         if inv.containers() > 0 && !filtered {
             keys = keys.tree(stock_node, |root, at, open| {
                 let inv = &mut root.app.party.reader.inventory;
@@ -208,13 +206,15 @@ pub(super) fn pane(
             });
         }
         let rows = index.clone();
-        keys = keys.rows_with_controls(
-            move |_| index.clone(),
-            move |root, id| {
-                rows.row_of(id)
-                    .map_or_else(Vec::new, |at| commands(root, at))
-            },
-        );
+        keys = keys
+            .rows(
+                move |_| index.clone(),
+                move |root, id| {
+                    rows.row_of(id)
+                        .map_or_else(Vec::new, |at| commands(root, at))
+                },
+            )
+            .no_menus();
     }
     let mut pane = kit::v_flex()
         .size_full()
@@ -586,7 +586,7 @@ fn bag_line(
         colors().text
     };
     let line = row(format!("{name} · {count}")).height(Density::Read.row());
-    TreeRow::Fold(fold)
+    TreeRow::Fold(fold.map(Box::new))
         .compact(line, 0)
         .child(kit::text::one_line(Type::Name, color, name).min_w_0())
         .child(kit::secondary_text(count).flex_none())
@@ -657,8 +657,7 @@ fn stepper(
         1..=u32::MAX.into(),
     )
     .well(well)
-    .compact()
-    .inline_note(None)
+    .beside()
     .on_enter_or_leave(kit::on_edit(cx, move |root, left: &i64| {
         let inv = &mut root.app.party.reader.inventory;
         inv.set_count(&stack, *left as u32);

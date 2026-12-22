@@ -183,7 +183,7 @@ fn folder(
         ))
         .key_context(super::super::save::scope(form))
         .gap(S)
-        .child(block.field(field).save_row(save).end())
+        .child(block.field(field).field(save).end())
         .children(messages)
         .into_any_element()
 }

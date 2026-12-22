@@ -442,10 +442,9 @@ pub(super) fn render(
         (Some(scroll), None) => pane.scroll_ruled(&scroll).child(content),
         (scroll, overlay) => {
             let content = match scroll {
-                Some(scroll) => {
-                    kit::scroll::scroll_column_with(part("body-scroll"), &scroll, content)
-                        .into_any_element()
-                }
+                Some(scroll) => kit::scroll_column(part("body-scroll"), content)
+                    .tracked(&scroll)
+                    .into_any_element(),
                 None => content,
             };
             let body = div()
@@ -479,7 +478,6 @@ pub(super) fn render(
         .is_some_and(|drag| drag.key == *key);
     let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
-        .child(kit::pane_step::takes_keyboard(scope.name(), &focus))
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
         .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))
@@ -817,11 +815,10 @@ impl Room<'_, '_> {
             self.row(&controls, given, &handles[at], height)
         });
         let id = ElementId::Name(format!("screen-rows-{element}").into());
-        let column = kit::scroll::scroll_column_with(id, &scroll, drawn);
+        let column = kit::scroll_column(id, drawn).tracked(&scroll).ruled(true);
         // The rows' own inset is outside the tile's text edge.
         let column = div().absolute().inset_0().left(-XS).child(column);
         let rows = div().relative().flex_1().min_h_0().child(column);
-        let rows = rows.child(kit::scroll::foot_rule(&scroll));
         let foot = foot.map(|foot| {
             let TileKey { grid, tile } = &self.key.tile;
             let id = ElementId::Name(format!("screen-tile-{grid}-{tile}-foot").into());
@@ -1020,8 +1017,7 @@ pub(super) fn step_rows(
     let state = root.pages.screen.tab(key, cx);
     let rows = &state.row_focus;
     let held = rows.held(window, cx);
-    let Some(kit::ListEffect::Select(next)) = command.effect(held.into(), rows.handles.len(), 1)
-    else {
+    let Some(next) = command.step(held, rows.handles.len(), 1, false) else {
         return false;
     };
     rows.reveal(&state.body, next);

@@ -1,8 +1,6 @@
 //! The rail: the campaign switcher, one place per page, the statuses, and the side panels.
 use super::{SplatRoot, draft_links, icons, keys, kit, live_rolls, pages, theme};
-use crate::gui::kit::{
-    Dropdown, IconButton, NavItem, NavToggle, Popover, Status, WithTooltip as _,
-};
+use crate::gui::kit::{Dropdown, IconButton, MenuButton, NavItem, Status, WithTooltip as _};
 use crate::gui::kit::{button, clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
 use crate::sessions::Clip;
@@ -69,7 +67,7 @@ pub fn render(
             _ => format!("nav-{}", page.name()),
         };
         NavItem::new(id, page.icon(), page.name())
-            .hint(keys::page_hint(page))
+            .when_some(keys::page_hint(page), NavItem::hint)
             .selected(page == shown)
             .on_click(go(cx, move |_| page))
     });
@@ -135,7 +133,6 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         .placeholder(label)
         .small()
         .blocked(lock)
-        .lock_when_blocked()
         .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, _, cx| {
             let campaigns = &root.app.campaigns;
             let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
@@ -149,14 +146,8 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
             cx.notify();
         }));
     if kit::menu::is_open(&"active-campaign".into(), window, cx) {
-        let width = (window.viewport_size().width * 0.55).min(theme::READER_MEASURE * 1.5);
-        let all = root.app.campaigns.all().iter();
-        let lines = all.map(|campaign| format!("{}\n{}", campaign.name, campaign.path.display()));
-        menu = menu.compact_choices(width, lines);
-        if blocked.is_some() {
-            let ways = root.app.ways_back(&root.pages);
-            menu = menu.remedies(draft_links::items(ways, root, cx));
-        }
+        let ways = blocked.is_some().then(|| root.app.ways_back(&root.pages));
+        menu = menu.remedies(draft_links::items(ways.unwrap_or_default(), root, cx));
     }
     let add = kit::MenuItem::new("Add campaign");
     let add = add.on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx)));
@@ -177,8 +168,7 @@ fn statuses(
     if let Some(reason) = app.campaigns.switch_error.as_deref() {
         let status = Status::new(icons::ERROR, "Switch failed", c.result.error);
         let line = status_link("rail-switch-error", status)
-            .hint(format!("{reason} Open Settings to review the campaigns."))
-            .show_hint_on_focus();
+            .hint(format!("{reason} Open Settings to review the campaigns."));
         faults = faults.child(line.on_click(go(cx, |root| {
             root.app.settings_tab = SettingsTab::Account;
             root.pages.settings.reveal = Some(Reveal::CampaignResults);
@@ -189,7 +179,7 @@ fn statuses(
         let status = Status::new(icons::WARN, "Rolls offline", c.result.error);
         let line = status_link("rail-rolls-offline", status)
             .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
-            .details(live_rolls::open(window, cx));
+            .opens(live_rolls::open(window, cx), icons::INFO);
         faults = faults.child(line.on_click(cx.listener(|root, _, window, cx| {
             live_rolls::toggle(root, true, window, cx);
         })));
@@ -207,9 +197,7 @@ fn statuses(
         if clip == Clip::Recording {
             shown.word = state.clone().into();
         }
-        let line = status_link("rail-recording", shown)
-            .hint(hint)
-            .show_hint_on_focus();
+        let line = status_link("rail-recording", shown).hint(hint);
         let line = line.on_click(cx.listener(|root, _, _, cx| {
             root.app.sessions.open_live_recording();
             root.show_page(Page::Sessions, cx);
@@ -228,9 +216,7 @@ fn statuses(
     if let Some(status) = app.recovery.status().map(|state| Status::of(&state)) {
         if !failed.is_empty() {
             let hint = format!("{} {}", app.recovery.advice(), failed.join(" "));
-            let link = status_link("rail-draft-error", status)
-                .hint(hint)
-                .show_hint_on_focus();
+            let link = status_link("rail-draft-error", status).hint(hint);
             let mut details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
             if !app.recovery.at_risk.is_empty() || root.has_discarded_drafts() {
                 menu = Some(Status::new(icons::DRAFT, "Local drafts", c.muted));
@@ -296,7 +282,7 @@ fn statuses(
 }
 
 fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> impl IntoElement {
-    layer::in_window(Popover::on_status(id, link, move |_, _| {
+    layer::in_window(MenuButton::details(id, link, move |_, _| {
         details.max_w(theme::READER_MEASURE).p(S).into_any_element()
     }))
 }
@@ -365,7 +351,9 @@ fn lower_group(
     let app = &mut root.app;
     let on_trackers = app.lookup.on_trackers();
     let lookup = app.lookup.drawn() && !on_trackers;
-    let lookup = NavToggle::new("nav-lookup", icons::SEARCH, "Lookup", "Ctrl+K", lookup)
+    let lookup = NavItem::new("nav-lookup", icons::SEARCH, "Lookup")
+        .key("Ctrl+K")
+        .selected(lookup)
         .hint("Search everything, beside this page (Ctrl+K)")
         .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx)));
     let due = app.trackers.due();
@@ -388,26 +376,25 @@ fn lower_group(
                 }
             }))
     });
-    let trackers = NavToggle::new(
-        "nav-trackers",
-        icons::BELL,
-        "Trackers",
-        "Ctrl+T",
-        on_trackers,
-    )
-    .count(count)
-    .hint(match (app.lookup.place(), on_trackers) {
+    let hint = match (app.lookup.place(), on_trackers) {
         (crate::lookup::Place::Arranged, _) => "Finish arranging to open Trackers (Ctrl+T)",
         (_, true) => "Close Trackers (Ctrl+T)",
         _ => "The house rules’ trackers, beside this page (Ctrl+T)",
-    })
-    .on_click(cx.listener(|root, _, window, cx| {
-        root.trackers_key(window, cx);
-    }));
+    };
+    let trackers = NavItem::new("nav-trackers", icons::BELL, "Trackers")
+        .key("Ctrl+T")
+        .selected(on_trackers)
+        .count(count)
+        .hint(hint)
+        .on_click(cx.listener(|root, _, window, cx| {
+            root.trackers_key(window, cx);
+        }));
     let on_session = app.page == Page::Sessions;
     let waiting = app.notes_gave_way && !on_session;
     let open = app.sessions.notes_open && !on_session;
-    let notes = NavToggle::new("nav-notes", icons::DRAFT, "Notes", "Ctrl+J", open)
+    let notes = NavItem::new("nav-notes", icons::DRAFT, "Notes")
+        .key("Ctrl+J")
+        .selected(open && !waiting)
         .waiting(waiting)
         .hint(if app.campaigns.active_id().is_none() {
             format!("{} (Ctrl+J)", keys::NOTES_SETUP)
@@ -420,12 +407,12 @@ fn lower_group(
         })
         .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
     let settings = NavItem::new("nav-settings", Page::Settings.icon(), Page::Settings.name())
-        .hint(Some("Open Settings (Ctrl+,)".to_owned()))
+        .hint("Open Settings (Ctrl+,)")
         .selected(page == Page::Settings)
         .on_click(go(cx, |_| Page::Settings));
     let keys = IconButton::new("nav-keys", icons::KEYS, "Keys")
         .hint("Keys of this page and of every page (F1)")
-        .toggled(keys::open(window, cx))
+        .selected(keys::open(window, cx))
         .on_click(cx.listener(|root, _, window, cx| keys::toggle(root, window, cx)));
     let reader = &app.party.reader;
     let connected = reader.signed_in() && app.settings.account() == Account::Connected;

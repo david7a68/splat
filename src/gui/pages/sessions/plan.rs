@@ -208,7 +208,9 @@ pub(super) fn render(
         .children(rows.xp.clone().map(small))
         .children(empty)
         .children(scene);
-    let column = kit::scroll::fitting_column_with("session-plan", &scroll, content);
+    let column = kit::scroll_column("session-plan", content)
+        .fit()
+        .tracked(&scroll);
     let footer =
         (!footer.is_empty()).then(|| kit::v_flex().flex_none().gap(S).pt(S).children(footer));
     let section = plan_scope()
@@ -216,9 +218,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .child(header.flex_none())
-        .child(kit::layer::scroll_room_start(px(0.)))
         .child(column)
-        .child(kit::layer::room_end())
         .children(footer);
     match limit(shares && more) {
         Some(limit) => section.max_h(limit),
@@ -418,7 +418,7 @@ fn add_menu(
         (sessions.add_names(plan), blocked.map(str::to_owned))
     });
     let Some((names, blocked)) = read.filter(|_| open) else {
-        return kit::Popover::new(key, trigger, div()).into_any_element();
+        return kit::MenuButton::popover(key, trigger, div()).into_any_element();
     };
     let icon = [icons::ENCOUNTERS, icons::GROUP][at];
     let kept = root.pages.sessions.add_menu[at].take();
@@ -431,7 +431,11 @@ fn add_menu(
         });
         let host = cx.weak_entity();
         // A refusal keeps the menu, its words and its rows, and the picker shows why.
-        let pick = move |_: &mut AddView, pick, window: &mut Window, cx: &mut Context<AddView>| {
+        let pick = move |_: &mut AddView,
+                         pick,
+                         _: &str,
+                         window: &mut Window,
+                         cx: &mut Context<AddView>| {
             let kit::picker::Pick::Row(file) = pick else {
                 return kit::Answer::Took;
             };
@@ -491,7 +495,7 @@ fn add_menu(
         .children(search)
         .children(list.map(|list| kit::v_flex().child(kit::rule().my(XS)).child(list)));
     root.pages.sessions.add_menu[at] = Some((view, picker));
-    kit::Popover::new(key, trigger, content).into_any_element()
+    kit::MenuButton::popover(key, trigger, content).into_any_element()
 }
 
 /// The place of a row among the rows that it can change places with, as they were drawn.
@@ -566,19 +570,6 @@ impl Place {
 #[derive(Clone)]
 struct RowDrag(Place);
 
-/// A short plan may have one row. Its menu can use the draft below that row.
-fn row_menu_room(menu: kit::MenuButton) -> AnyElement {
-    div()
-        .relative()
-        .child(kit::layer::body_height_start_inset(
-            S + L + menu_lane(),
-            kit::note_editor::frame_inset(),
-        ))
-        .child(menu)
-        .child(kit::layer::room_end())
-        .into_any_element()
-}
-
 /// One row: its lead, title and actions on one line, then its facts and the open details.
 #[derive(Default)]
 struct Line {
@@ -614,7 +605,7 @@ impl Line {
         }
         let menu = kit::MenuButton::icon(id(format!("plan-menu-{key}")), button);
         let menu = self.items.into_iter().fold(menu, kit::MenuButton::item);
-        self.actions.push(row_menu_room(menu));
+        self.actions.push(menu.into_any_element());
         let title = self.title.unwrap_or_else(|| {
             // The arrow and the title of a row that opens are one key stop.
             let toggle = key.clone();
@@ -1090,9 +1081,10 @@ impl Draw<'_> {
                     let button = button.icon_after(icons::DOWN);
                     let menu = kit::MenuButton::new(id(format!("scene-log-choice-{key}")), button);
                     let choices = scene.logs.iter().enumerate();
-                    row_menu_room(choices.fold(menu, |menu, (at, (_, name))| {
+                    let menu = choices.fold(menu, |menu, (at, (_, name))| {
                         menu.item(kit::MenuItem::new(name.clone()).on_click(log(at)))
-                    }))
+                    });
+                    menu.into_any_element()
                 }
             });
         }

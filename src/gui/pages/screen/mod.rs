@@ -845,11 +845,12 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     if lines.is_empty() {
         return None;
     }
-    let content = kit::scroll::fitting_column_with(
+    let content = kit::scroll_column(
         "screen-result-scroll",
-        &root.pages.screen.result_scroll,
         kit::v_flex().gap(S).pt(S).px(XS).children(lines),
-    );
+    )
+    .fit()
+    .tracked(&root.pages.screen.result_scroll);
     let name = "DM screen results";
     let footer = kit::v_flex()
         .flex_none()

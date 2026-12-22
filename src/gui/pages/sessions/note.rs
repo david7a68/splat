@@ -350,7 +350,7 @@ pub(super) fn drawn_editor(
         Some(file) => editor.file(file),
         None => editor,
     };
-    let editor = editor.search_in(&find, !in_panel);
+    let editor = editor.search_in(&find);
     let editor = if !in_panel && let Some(items) = previews(root) {
         let targets = Arc::clone(&items.targets);
         editor

@@ -30,7 +30,7 @@ pub(crate) fn turn_reminder(
         let many = if count == "1" { "" } else { "s" };
         trigger = button(format!("{count} reminder{many}"));
     }
-    kit::Popover::new(
+    kit::MenuButton::popover(
         gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), "details".into()),
         trigger,
         div()

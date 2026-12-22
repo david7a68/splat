@@ -300,7 +300,6 @@ fn row(
     let count_id = list.id(&format!("count:{nth}:{what}"));
     let stepper = kit::Stepper::new(count_id, label, i64::from(count), 1..=i64::from(most))
         .well(kit::stepper::well_for(window, 3))
-        .grouped()
         .on_enter_or_leave(commit);
     let mut row = kit::h_flex()
         .gap(S)

@@ -4,7 +4,6 @@ use gpui::{
 };
 use std::collections::HashMap;
 
-const STOP: &str = "PaneStop";
 const STOP_ID: &str = "pane-stop";
 
 const WALK: usize = 4096;
@@ -36,11 +35,6 @@ impl Origin {
                     .is_none_or(|now| now == page || !now.is_rendered(window))
             {
                 window.focus(&target, cx);
-                if drawn(window, cx, |drawn| {
-                    drawn.own.iter().any(|(_, focus)| *focus == target)
-                }) {
-                    super::focus::restored(&target, window, cx);
-                }
             }
         });
     }
@@ -75,9 +69,6 @@ impl<K: Eq> Detour<K> {
 #[derive(Default)]
 pub(super) struct Drawn {
     writing: Option<Origin>,
-    panes: Vec<SharedString>,
-    own: Vec<(SharedString, FocusHandle)>,
-    not_first: Vec<FocusHandle>,
     left_at: HashMap<SharedString, WeakFocusHandle>,
 }
 
@@ -94,26 +85,10 @@ fn drawn<R>(window: &Window, cx: &mut App, act: impl FnOnce(&mut Drawn) -> R) ->
     act(&mut super::layer::of(window, cx).panes)
 }
 
-pub(super) fn begin_frame(window: &Window, cx: &mut App) {
-    drawn(window, cx, |drawn| {
-        if window.last_input_was_keyboard() {
-            drawn.writing = None;
-        }
-        drawn.panes.clear();
-        drawn.own.clear();
-        drawn.not_first.clear();
-    });
-}
-
-pub fn stop<E: InteractiveElement + ParentElement + Styled>(
-    name: impl Into<SharedString>,
-    element: E,
-) -> E {
-    let name = name.into();
+pub fn stop<E: InteractiveElement>(name: impl Into<SharedString>, element: E) -> E {
     let mut context = KeyContext::default();
-    context.add(STOP);
-    context.set(STOP_ID, name.clone());
-    element.key_context(context).relative().child(region(name))
+    context.set(STOP_ID, name.into());
+    element.key_context(context)
 }
 
 pub fn column(name: impl Into<SharedString>, content: impl IntoElement) -> AnyElement {
@@ -122,33 +97,14 @@ pub fn column(name: impl Into<SharedString>, content: impl IntoElement) -> AnyEl
         .into_any_element()
 }
 
-pub(super) fn region(name: SharedString) -> impl IntoElement {
-    super::on_paint(move |_, window, cx| {
-        let panes = &mut super::layer::of(window, cx).panes.panes;
-        if !panes.contains(&name) {
-            panes.push(name);
-        }
-    })
-}
-
-pub fn takes_keyboard(name: &SharedString, focus: &FocusHandle) -> impl IntoElement {
-    let own = (name.clone(), focus.clone());
-    super::on_paint(move |_, window, cx| super::layer::of(window, cx).panes.own.push(own))
-}
-
-pub(super) fn not_first(focus: &FocusHandle) -> impl IntoElement {
-    let focus = focus.clone();
-    super::on_paint(move |_, window, cx| super::layer::of(window, cx).panes.not_first.push(focus))
+/// A control between two panes, which a step passes by.
+pub(super) fn between<E: InteractiveElement>(control: E) -> E {
+    stop("", control)
 }
 
 fn keyboard_pane_of(window: &Window) -> Option<SharedString> {
     window.context_stack().iter().rev().find_map(|context| {
-        super::undo_key::scope_named(context).or_else(|| {
-            context
-                .contains(STOP)
-                .then(|| context.get(STOP_ID).cloned())
-                .flatten()
-        })
+        super::undo_key::scope_named(context).or_else(|| context.get(STOP_ID).cloned())
     })
 }
 
@@ -157,104 +113,31 @@ pub(crate) fn keyboard_pane(window: &Window) -> Option<String> {
     keyboard_pane_of(window).map(|name| name.to_string())
 }
 
-#[cfg(test)]
-pub(crate) fn kept(window: &Window, cx: &mut App) -> Vec<(String, bool)> {
-    drawn(window, cx, |drawn| {
-        drawn
-            .left_at
-            .keys()
-            .map(|name| (name.to_string(), drawn.panes.contains(name)))
-            .collect()
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn splitter_has_keyboard(window: &Window, cx: &mut App) -> bool {
-    let focused = window.focused(cx);
-    drawn(window, cx, |drawn| {
-        focused.is_some_and(|focused| drawn.not_first.contains(&focused))
-    })
-}
-
-fn tab_map(window: &mut Window, cx: &mut App) -> Vec<(FocusHandle, Option<SharedString>)> {
+/// The panes in the order of Tab, each with its first stop.
+fn panes(window: &mut Window, cx: &mut App) -> Vec<(SharedString, FocusHandle)> {
     let start = window.focused(cx);
     window.blur(cx);
-    let mut stops: Vec<(FocusHandle, Option<SharedString>)> = Vec::new();
+    let (mut first, mut panes) = (None, Vec::new());
     for _ in 0..WALK {
         window.focus_next(cx);
-        let Some(now) = window.focused(cx) else {
+        let Some(now) = window.focused(cx).filter(|now| first.as_ref() != Some(now)) else {
             break;
         };
-        if stops.first().is_some_and(|(first, _)| *first == now) {
-            break;
+        first.get_or_insert_with(|| now.clone());
+        if let Some(name) = keyboard_pane_of(window).filter(|name| !name.is_empty())
+            && !panes.iter().any(|(pane, _)| *pane == name)
+        {
+            panes.push((name, now));
         }
-        stops.push((now, keyboard_pane_of(window)));
     }
     match start {
         Some(start) => window.focus(&start, cx),
         None => window.blur(cx),
     }
-    stops
+    panes
 }
 
-struct Pane {
-    name: SharedString,
-    stops: Vec<FocusHandle>,
-    first: Option<FocusHandle>,
-    own: Option<FocusHandle>,
-}
-
-fn panes(window: &mut Window, cx: &mut App) -> Vec<Pane> {
-    let (names, own, not_first) = drawn(window, cx, |drawn| {
-        (
-            drawn.panes.clone(),
-            drawn.own.clone(),
-            drawn.not_first.clone(),
-        )
-    });
-    let stops = tab_map(window, cx);
-    let mut keyed: Vec<(usize, usize, Pane)> = Vec::new();
-    for (drawn_at, name) in names.iter().enumerate() {
-        let own_stops: Vec<(usize, FocusHandle)> = stops
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, pane))| pane.as_ref() == Some(name))
-            .map(|(at, (focus, _))| (at, focus.clone()))
-            .collect();
-        let first = own_stops
-            .iter()
-            .find(|(_, focus)| !not_first.contains(focus))
-            .cloned();
-        let own = own
-            .iter()
-            .find(|(of, _)| of == name)
-            .map(|(_, focus)| focus.clone());
-        if first.is_none() && own.is_none() {
-            continue;
-        }
-        keyed.push((
-            first.as_ref().map_or(usize::MAX, |(at, _)| *at),
-            drawn_at,
-            Pane {
-                name: name.clone(),
-                stops: own_stops.into_iter().map(|(_, focus)| focus).collect(),
-                first: first.map(|(_, focus)| focus),
-                own,
-            },
-        ));
-    }
-    let mut next = usize::MAX;
-    for (place, _, _) in keyed.iter_mut().rev() {
-        if *place == usize::MAX {
-            *place = next;
-        } else {
-            next = *place;
-        }
-    }
-    keyed.sort_by_key(|(place, drawn_at, _)| (*place, *drawn_at));
-    keyed.into_iter().map(|(_, _, pane)| pane).collect()
-}
-
+/// Moves the keyboard to the next pane, to the control that last had it there.
 pub fn step(forward: bool, page: &FocusHandle, window: &mut Window, cx: &mut App) {
     if super::layer::raised_drawn(window, cx) {
         return;
@@ -264,45 +147,30 @@ pub fn step(forward: bool, page: &FocusHandle, window: &mut Window, cx: &mut App
             .then(|| super::undo_key::pressed(window, cx).map(|scope| scope.name().clone()))
             .flatten()
     });
-    let left = window.focused(cx);
+    let left = here.clone().zip(window.focused(cx));
     let panes = panes(window, cx);
-    // Keep where the keyboard is now, and only the panes drawn.
-    drawn(window, cx, |drawn| {
-        drawn
-            .left_at
-            .retain(|name, _| panes.iter().any(|pane| pane.name == *name));
-        if let Some((here, left)) = here.clone().zip(left) {
+    let count = panes.len();
+    let at = panes
+        .iter()
+        .position(|(name, _)| Some(name) == here.as_ref());
+    let next = match at {
+        Some(at) if forward => at + 1,
+        Some(at) => at + count - 1,
+        None if forward => 0,
+        None => count.saturating_sub(1),
+    };
+    let Some((name, first)) = panes.get(next % count.max(1)) else {
+        return;
+    };
+    if at == Some(next % count) {
+        return;
+    }
+    let back = drawn(window, cx, |drawn| {
+        if let Some((here, left)) = left {
             drawn.left_at.insert(here, left.downgrade());
         }
+        drawn.left_at.get(name).and_then(WeakFocusHandle::upgrade)
     });
-    if panes.is_empty() {
-        return;
-    }
-    let count = panes.len();
-    let at = here
-        .as_ref()
-        .and_then(|here| panes.iter().position(|pane| pane.name == *here));
-    let next = match at {
-        Some(at) if forward => (at + 1) % count,
-        Some(at) => (at + count - 1) % count,
-        None if forward => 0,
-        None => count - 1,
-    };
-    if Some(next) == at {
-        return;
-    }
-    let pane = &panes[next];
-    let back = drawn(window, cx, |drawn| {
-        drawn
-            .left_at
-            .get(&pane.name)
-            .and_then(WeakFocusHandle::upgrade)
-    })
-    .filter(|back| pane.stops.contains(back) || pane.own.as_ref() == Some(back));
-    if let Some(focus) = back
-        .or_else(|| pane.own.clone())
-        .or_else(|| pane.first.clone())
-    {
-        window.focus(&focus, cx);
-    }
+    let back = back.filter(|back| back.is_rendered(window));
+    window.focus(back.as_ref().unwrap_or(first), cx);
 }

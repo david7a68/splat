@@ -12,7 +12,6 @@ pub struct ListModel {
     words: String,
     excerpts: Vec<OnceCell<Option<String>>>,
     twins: Twins,
-    pub made: u64,
 }
 
 impl Sessions {
@@ -26,11 +25,7 @@ impl Sessions {
             return model.clone();
         }
         let twins = self.twins();
-        self.list_builds += 1;
-        let model = Rc::new(ListModel {
-            made: self.list_builds,
-            ..self.list_of(&key.2, twins)
-        });
+        let model = Rc::new(self.list_of(&key.2, twins));
         self.list_model = Some((key, model.clone()));
         model
     }
@@ -46,7 +41,6 @@ impl Sessions {
             rows: found.unwrap_or_else(|| (0..self.notes.len()).collect()),
             words: words.to_owned(),
             twins,
-            made: 0,
         }
     }
 

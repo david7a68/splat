@@ -61,7 +61,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
 }
 
 fn focus_list(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let focus = root.pages.timeline.list.focus_handle(cx, true);
+    let focus = root.pages.timeline.list.focus_handle(cx);
     window.focus(&focus, cx);
 }
 
