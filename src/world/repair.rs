@@ -114,11 +114,13 @@ impl Repair {
 
     /// Saves the draft over the file that the DM saw.
     pub fn save(&mut self, texts: &super::texts::Texts, campaign: &Campaign) -> bool {
-        let (problem, _) = refusal(campaign, &self.path, &self.draft);
+        if refusal(campaign, &self.path, &self.draft).0.is_some() {
+            return false;
+        }
         if let Some(disk) = self.disk.take() {
             self.baseline = disk;
         }
-        if problem.is_some() || !self.dirty() {
+        if !self.dirty() {
             return false;
         }
         match texts.repair(campaign, &self.path, &self.baseline, self.draft.as_str()) {
@@ -267,7 +269,9 @@ mod tests {
         std::fs::write(&path, BROKEN).unwrap();
         repair.follow_disk(&campaign);
         assert_eq!(repair.draft.as_str(), words);
-        assert!(repair.disk.is_some());
+        refused(&mut repair, &campaign, &format!("{BROKEN}More."), "Line 3");
+        assert!(repair.disk.is_some(), "a refused save is no choice");
+        repair.set_text(&words);
         assert!(
             repair.save(&texts, &campaign),
             "the DM chose their own words"

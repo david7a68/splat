@@ -294,17 +294,13 @@ fn spell_tiles(out: &mut Out<'_>, tiles: &[SpellTile]) {
             display: spell.display.clone(),
             numbers: plain::spell_numbers(out.ctx.as_ref(), spell),
         };
-        let (open, link) = (out.view.on_open.clone(), out.entry_link(spell.open));
+        let open = out.opener(spell.open);
         let mut stops = 0;
         row = row.child(action_tile::spell_for(
             parts::child(&id, format!("spell-{at}")),
             view,
             action_tile::SpellHost::Reader(out.view.find.as_ref()),
-            move |_, window, cx| {
-                if let (Some(open), Some(link)) = (&open, &link) {
-                    open(link, window, cx);
-                }
-            },
+            move |_, window, cx| open(window, cx),
             effects,
             |tile, name| {
                 let keys = out.keyboard(&format!("{id}-spell-{at}-{stops}"));
@@ -462,6 +458,15 @@ fn vitals(out: &mut Out<'_>, entry: &Entry) {
     out.push(item(line));
 }
 
+pub(super) fn abilities(out: &Out<'_>, entry: &Entry) -> Option<AnyElement> {
+    ABILITIES.iter().find(|a| stat(entry, a).is_some())?;
+    let halves = ABILITIES.chunks(3).map(|half| {
+        kit::v_flex().children(half.iter().map(|ability| ability_row(out, entry, ability)))
+    });
+    let table = kit::flex_row().flex_wrap().gap_x(XL).children(halves);
+    Some(out.measured(item(table)))
+}
+
 pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry) {
     if out.view.combat.is_some() {
         return combat::head(out, entry);
@@ -474,14 +479,10 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry) {
     out.push(kit::gap(S));
     vitals(out, entry);
     out.push(kit::gap(S));
-    if ABILITIES.iter().any(|a| stat(entry, a).is_some()) {
-        let halves = ABILITIES.chunks(3).map(|half| {
-            kit::v_flex().children(half.iter().map(|ability| ability_row(out, entry, ability)))
-        });
-        let table = kit::flex_row().flex_wrap().gap_x(XL).children(halves);
+    if let Some(table) = abilities(out, entry) {
         out.push(parts::rule());
         out.push(kit::gap(XS));
-        out.push(item(table));
+        out.items.push(table);
         out.push(kit::gap(XS));
         out.push(parts::rule());
         out.push(kit::gap(XS));

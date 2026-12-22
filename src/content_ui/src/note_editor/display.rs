@@ -273,7 +273,7 @@ impl NoteModel {
     }
 }
 
-fn normalised_at(text: &str, at: usize) -> usize {
+pub(crate) fn normalised_at(text: &str, at: usize) -> usize {
     let (before, after) = text.split_at(floor_boundary(text, at));
     let split = before.ends_with('\r') && after.starts_with('\n');
     before.len() - before.matches("\r\n").count() - usize::from(split)

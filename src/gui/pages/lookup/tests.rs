@@ -3,7 +3,6 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::Page;
-use crate::design::outcome::{UndoStep, Verb};
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::npc_card::UNDO_REROLL;
@@ -17,7 +16,7 @@ fn rows(lookup: &Lookup) -> Vec<ResultRow> {
 }
 
 fn undo_create(name: &str) -> String {
-    UndoStep::of(Verb::Create, name).label()
+    format!("Undo create {name}")
 }
 
 fn held(shell: &mut Shell) -> splat_content_ui::npc_generator::Generated {
@@ -84,7 +83,7 @@ fn a_search_by_keys_and_the_way_back() {
     );
     shell.press("down down down down");
     let (chosen, shown) =
-        shell.read_app(|app| (app.lookup.highlighted().unwrap(), rows(&app.lookup).len()));
+        shell.read_app(|app| (app.lookup.here.highlight.unwrap(), rows(&app.lookup).len()));
     assert_eq!(
         (chosen, shown),
         (5, count),
@@ -309,10 +308,10 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.expect_no_target(UNDO_REROLL, "the Undo is used up");
     shell.click("Clear");
     assert_eq!(held(&mut shell), made, "Clear ends the search, not the NPC");
-    shell.update_app(|app| app.lookup.show_card());
+    shell.update_app(|app| app.lookup.show_generated());
     shell.click("id:lookup-discard-npc");
     assert!(shell.read(|root| root.app.lookup.generated().is_none()));
-    let undo_discard = UndoStep::of(Verb::Discard, name.clone()).label();
+    let undo_discard = format!("Undo discard of {name}");
     shell.press("ctrl-t ctrl-t");
     shell.click(&undo_discard);
     assert_eq!(held(&mut shell), made);
@@ -348,7 +347,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.click(&undo_create("Qorvax Wharf"));
     assert!(!wharf.exists());
     // Save writes the NPC, and its Undo gives the card back.
-    shell.update_app(|app| app.lookup.show_card());
+    shell.update_app(|app| app.lookup.show_generated());
     shell.click("id:lookup-save-npc");
     let path = folder.join(format!("NPCs/{name}.md"));
     assert!(
@@ -361,7 +360,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     assert_eq!(held(&mut shell), made);
     shell.click("id:lookup-discard-npc");
     choose_other_campaign(&mut shell);
-    assert!(shell.read_app(|app| app.lookup.discarded_name().is_none()));
+    assert!(shell.read_app(|app| app.lookup.acts.is_empty()));
 }
 
 #[test]
@@ -508,7 +507,7 @@ fn a_new_note_keeps_its_place_and_its_undo() {
             Some(&written)
         );
     }
-    shell.update_app(|app| app.lookup.undo_discard_generated());
+    shell.click("Undo discard of Boatman");
     assert_eq!(held(&mut shell).name, "Boatman");
     shell.click("id:lookup-save-npc");
     shell.update_app(|app| app.lookup.open_id(id));
@@ -517,7 +516,7 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     assert_eq!(held(&mut shell).attributes[2], "A boat of my own");
     let place = shell.read_app(|app| {
         let index = app.lookup.index()?;
-        app.lookup.generated_place()?.id(&index)
+        app.lookup.generated_card()?.place.as_ref()?.id(&index)
     });
     assert_eq!(place, Some(moor), "the card has its place again");
 }
@@ -553,7 +552,7 @@ fn a_missing_place_survives_recovery_until_cleared() {
         if label == "Lookup" {
             shell.show_page(Page::Sessions);
             shell.click("Lookup");
-            shell.update_and_notify(|root| root.app.lookup.show_card());
+            shell.update_and_notify(|root| root.app.lookup.show_generated());
         }
         assert!(shell.has_text(|text| text.contains("Moor") && text.contains("Unavailable")));
         shell.click_through(&["Save NPC", "Place for new note"]);

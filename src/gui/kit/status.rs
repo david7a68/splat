@@ -65,24 +65,6 @@ pub fn status(status: &Status) -> Div {
     status_line(status, false)
 }
 
-pub fn manual_save_row(id: &'static str, word: Option<crate::design::save_row::SaveWord>) -> Div {
-    super::h_flex()
-        .min_h(Type::Small.line_px() * 2.)
-        .children(word.map(|word| manual_save_status(id, word)))
-}
-
-fn manual_save_status(id: &'static str, word: crate::design::save_row::SaveWord) -> Div {
-    let line = status(&Status::of(&word.status()));
-    super::v_flex().flex_none().child(line).when(
-        word == crate::design::save_row::SaveWord::Unsaved,
-        |column| {
-            column.child(super::secondary_text("Draft only").id(id).tooltip(tip(
-                "Splat keeps a local draft. Choose Save to update the file.".into(),
-            )))
-        },
-    )
-}
-
 fn status_line(status: &Status, underlined: bool) -> Div {
     flex_row()
         .items_start()

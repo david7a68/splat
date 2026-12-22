@@ -767,7 +767,7 @@ fn fault_message(root: &SplatRoot, fault: &screen::Unreadable) -> kit::Message {
 
 fn with_folder(root: &SplatRoot, message: kit::Message) -> kit::Message {
     let folder = root.app.screen.root();
-    let folder = folder.and_then(|at| Some((at, crate::design::outcome::file_url(at)?)));
+    let folder = folder.and_then(|at| Some((at, crate::gui::kit::file::file_url(at)?)));
     let Some((folder, url)) = folder else {
         return message;
     };

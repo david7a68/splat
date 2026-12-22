@@ -279,6 +279,7 @@ fn head(
     };
     let state = page.save_state(fault);
     let bar = kit::SaveBar::new(id, label, &state)
+        .local_draft()
         .key(save_target(root) == Some(target))
         .on_save(kit::clicked(cx, move |root| save(root, target)))
         .on_discard(kit::clicked(cx, move |root: &mut SplatRoot| {

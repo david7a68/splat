@@ -197,7 +197,7 @@ pub(super) fn made_lines(
         .small();
         if added.written.is_none() {
             if let MadeKind::Image { path, .. } = kind
-                && let Some(url) = path.parent().and_then(crate::design::outcome::file_url)
+                && let Some(url) = path.parent().and_then(crate::gui::kit::file::file_url)
             {
                 let show = Button::quiet(child(format!("made-files-{id}")), "Show files");
                 let show = show.density(Density::Read).hint(path.display().to_string());

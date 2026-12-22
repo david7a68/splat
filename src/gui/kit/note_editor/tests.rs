@@ -933,6 +933,49 @@ fn the_caret_stays_in_view() {
     assert!(offset(&mut bench) - before > px(400.));
     bench.press("pagedown");
     assert_eq!((offset(&mut bench), bench.selection()), (before, caret));
+    // The app's write, words from the file, and an Undo by the app leave what is in view.
+    let writes: [fn(&mut Draft, &str); 3] = [
+        |draft, words| assert!(draft.own_words(words, None)),
+        Draft::act,
+        Draft::loaded,
+    ];
+    let added = "The bell rang.\n\n".repeat(80);
+    let column = bench.inspect(|cx| bench.note.scroll(cx).bounds());
+    let top = point(column.left() + px(40.), column.top() + px(60.));
+    for source in [false, true] {
+        for write in writes {
+            for (away, whole) in [(px(0.), false), (px(900.), false), (px(900.), true)] {
+                bench.set(&mark(&long, far + 2..far + 4));
+                let up = gpui::ScrollDelta::Pixels(point(px(0.), away));
+                bench.scroll(middle, up, Modifiers::default());
+                let line = stop_under(&mut bench, &note, top);
+                let before = place(&bench, &note, line).unwrap();
+                let words = match whole {
+                    false => long.replacen("Line 9 of", &format!("{added}Line 9 of"), 1) + &added,
+                    true => "Rewritten. ".repeat(20_000),
+                };
+                let view = offset(&mut bench);
+                write(&mut bench.draft.borrow_mut(), &words);
+                bench.update(|_, _, cx| cx.notify());
+                if whole {
+                    assert_eq!(offset(&mut bench), view, "no line is left");
+                    continue;
+                }
+                let now = place(&bench, &note, line + added.len()).expect("the line is drawn");
+                assert_eq!(now, before, "source {source}, away {away}");
+                let caret = far + added.len();
+                assert_eq!(bench.selection(), caret + 2..caret + 4);
+            }
+        }
+        // A note at its top stays there, and shows the new words.
+        bench.set(&mark(&long, 0..0));
+        bench.update(|_, _, cx| note.scroll(cx).set_offset(point(px(0.), px(0.))));
+        bench.draft.borrow_mut().act(&format!("{added}{long}"));
+        bench.update(|_, _, cx| cx.notify());
+        assert_eq!(offset(&mut bench), px(0.));
+        bench.press("ctrl-e");
+        assert_eq!(bench.inspect(|cx| note.is_source(cx)), !source);
+    }
     // New lines at the end of a note, formatted and as source.
     for _ in 0..2 {
         bench.set("First‸");
@@ -1229,7 +1272,9 @@ fn the_link_picker() {
         assert_eq!(bench.marked(), after, "{typed:?} {keys}");
         bench.press("escape");
         if after.contains("]]") {
-            let typed = before.replace('‸', &format!("{typed}‸"));
+            // In a cell, a typed bar has its escape.
+            let bar = if before.starts_with('|') { "\\|" } else { "|" };
+            let typed = before.replace('‸', &format!("{}‸", typed.replace('|', bar)));
             bench.press("ctrl-z");
             bench.expect(&typed);
         }

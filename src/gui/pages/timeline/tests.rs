@@ -322,8 +322,8 @@ fn a_second_timeline_file_has_links_that_refuse_when_it_is_gone() {
     assert_eq!(
         shell.read(|root| root.opened_files.clone()),
         [
-            crate::design::outcome::obsidian_url(&copy),
-            crate::design::outcome::file_url(&copy).unwrap()
+            crate::gui::kit::file::obsidian_url(&copy),
+            crate::gui::kit::file::file_url(&copy).unwrap()
         ]
     );
     fs::remove_file(&copy).unwrap();
