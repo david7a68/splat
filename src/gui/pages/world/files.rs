@@ -1,5 +1,4 @@
 //! Row commands own the file they were offered for, including when a menu
-//! survives a reload. The rename field belongs to the local draft.
 use super::{SplatRoot, on_key, on_words};
 use crate::gui::pages::canvas;
 use crate::{gui::kit, lookup::ContentIndex, world::files::Note};
@@ -30,7 +29,6 @@ impl Command {
     }
 }
 
-/// Both the title and the list operate on the same revision and draft guards.
 fn choices(root: &SplatRoot, id: uuid::Uuid) -> Option<[Command; 2]> {
     let (campaign, index) = super::world(root)?;
     let note = Note::of(&index, id)?;

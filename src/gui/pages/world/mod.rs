@@ -1,9 +1,4 @@
 //! The World page shows the campaign's notes and their reader, or a canvas.
-//!
-//! The view keeps no World state of its own. It reads `root.app.world_page` (the page's state,
-//! `world::page::WorldPage`) through its view API, draws it, and calls its acts
-//! (`WorldPage::press_note`, `Reader::press_title`, …). What only GPUI needs (the
-//! list's virtual state) is in `State`.
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
@@ -28,15 +23,12 @@ mod threads;
 
 actions!(world, [Escape]);
 
-/// The width the list column starts at, and its range.
 const LIST_WIDTH: f32 = 260.0;
 const LIST_RANGE: std::ops::Range<f32> = 190.0..480.0;
 
-/// This area's GPUI-only state, kept in `root.pages.world`.
 #[derive(Default)]
 pub struct State {
     pub(crate) scene: stories::Scene,
-    /// The notes list's rows and their virtual list, rebuilt only when what they show changes.
     list: list::ListCache,
     threads: threads::Fields,
     marker: Option<kit::Copied<uuid::Uuid>>,
@@ -50,12 +42,9 @@ pub struct State {
     form_origin: kit::pane_step::Detour<(uuid::Uuid, Option<uuid::Uuid>)>,
     hide_connections: bool,
     separate_connections: bool,
-    /// The reader's scroll and its heading jump.
     pub(crate) jump: reader::Jump,
 }
 
-/// A review action belongs to the exact source file, including for a Session.
-/// Only the first draw of its editor can ask for the picker. No edit is submitted.
 struct LinkRequest {
     campaign: uuid::Uuid,
     source: crate::lookup::NoteFile,
@@ -76,7 +65,6 @@ pub(super) fn repair_link(
         return;
     }
     let handle = handle.clone();
-    // The editor receives this file's words and link source when GPUI draws it.
     window.defer(cx, move |window, cx| {
         let note = handle.read(cx);
         let Some(index) = kit::markdown::link_index_of(cx) else {
@@ -90,13 +78,10 @@ pub(super) fn repair_link(
     });
 }
 
-/// Once, when the root is built.
 pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     cx.bind_keys([KeyBinding::new("escape", Escape, Some("World"))]);
 }
 
-/// The note the page shows in its reader, from the page's state (`pages::end_heading_asks`):
-/// none on another page, in a checks view, the repair editor, a form or the held NPC's card.
 pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     let app = &root.app;
     if app.page != crate::Page::World || app.campaigns.active_id().is_none() {
@@ -109,7 +94,6 @@ pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     }
 }
 
-/// The page and what it acts on in a handler: the open campaign and the loaded notes.
 pub(crate) fn world(root: &SplatRoot) -> Option<(Campaign, Arc<ContentIndex>)> {
     Some((
         root.app.campaigns.active_campaign()?,
@@ -117,8 +101,6 @@ pub(crate) fn world(root: &SplatRoot) -> Option<(Campaign, Arc<ContentIndex>)> {
     ))
 }
 
-/// A handler of `E` that acts on the page with the open campaign and the loaded notes, then
-/// draws again. It does nothing while either is missing.
 pub(crate) fn act<E: ?Sized + 'static>(
     cx: &mut Context<SplatRoot>,
     f: impl Fn(&mut SplatRoot, &Campaign, &ContentIndex, &mut Window, &mut Context<SplatRoot>) + 'static,
@@ -131,13 +113,10 @@ pub(crate) fn act<E: ?Sized + 'static>(
     }))
 }
 
-/// A boxed handler with no event (Enter or Escape in a field).
 pub(crate) type KeyHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
-/// A boxed handler of `E`, which a kit part's `on_click` (or `on_change`) takes.
 pub(crate) type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
 
-/// A handler of a field's words.
 pub(crate) fn on_words(
     cx: &mut Context<SplatRoot>,
     f: impl Fn(&mut SplatRoot, &str) + 'static,
@@ -147,7 +126,6 @@ pub(crate) fn on_words(
     }))
 }
 
-/// A handler with no event (Enter or Escape in a field).
 pub(crate) fn on_key(
     cx: &mut Context<SplatRoot>,
     f: impl Fn(&mut SplatRoot, &Campaign, &ContentIndex, &mut Window, &mut Context<SplatRoot>) + 'static,
@@ -156,13 +134,10 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
-/// The Undo scope of the page's right side (the open note, the forms, the checks): its results
-/// and its controls share it, whichever view it shows (`kit::undo_key`).
 pub(super) fn detail_scope() -> kit::UndoScope {
     kit::UndoScope::new("world-detail")
 }
 
-/// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -195,7 +170,6 @@ pub(crate) fn render(
         px(LIST_RANGE.start)..px(LIST_RANGE.end),
     );
     let visible_width = size.width(cx);
-    // A saved splitter or Directory can leave less room than the window suggests.
     let inset_and_bar =
         kit::ListDetail::DETAIL_GUTTER + kit::ListDetail::LIST_GUTTER + theme::SCROLL_BAR_WIDTH;
     let spare = width - visible_width - theme::READER_MEASURE - inset_and_bar;
@@ -227,7 +201,6 @@ pub(crate) fn render(
     .size_full()
     .child(header);
     let Some(index) = index else {
-        // The notes are still loading.
         return page
             .child(kit::secondary_text("Loading notes…"))
             .into_any_element();
@@ -265,7 +238,6 @@ pub(crate) fn render(
     }
     let dialog = files::dialog(root, &index, window, cx);
     let list = list::render(root, &index, visible_width, window, cx);
-    // Form and check panes reserve the inner gutter for hanging quiet buttons.
     let note = matches!(
         root.app.world_page.pane(&index),
         crate::world::page::Pane::Note(_)
@@ -306,8 +278,6 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// Escape on the page: an open picker closes, else the root's Escape goes on (Lookup, the notes
-/// panel).
 fn escape(root: &mut SplatRoot, _: &Escape, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.world_page.view() != View::Canvases
         && !kit::field::clears_on_escape(window)
@@ -319,8 +289,6 @@ fn escape(root: &mut SplatRoot, _: &Escape, window: &mut Window, cx: &mut Contex
     }
 }
 
-/// The focused Status and text fields already took Ctrl+S. Route it to the visible
-/// creation or repair action only.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let Some((campaign, index)) = world(root) else {
         return;
@@ -347,8 +315,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     cx.notify();
 }
 
-/// The header (M0603): the title and its count, `New ▾`, the count of notes that need fixing
-/// with its menu of them, and the files that cannot be read.
 fn header(
     root: &mut SplatRoot,
     index: Option<&ContentIndex>,
@@ -405,8 +371,6 @@ fn header(
             "world-fixing",
             kit::Status::new(icons::WARN, fixing, c.result.warning),
         );
-        // The rows are built only while the menu is open: a closed menu costs nothing however
-        // many notes need fixing.
         let open = kit::menu::is_open(&gpui::ElementId::from("world-fixing"), window, cx);
         if open {
             for at in index.note_faults().listed() {
@@ -449,8 +413,6 @@ fn header(
     kit::page_header("World", count.map(Into::into), actions).into_any_element()
 }
 
-/// `New ▾` and its choices. `…` marks a choice
-/// that asks for a name first. Blocked while the notes load.
 fn new_menu(
     id: &'static str,
     loading: bool,

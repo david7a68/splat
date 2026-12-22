@@ -1,26 +1,16 @@
 //! The reader as plain data and acts, for the GPUI reader (`gui::pages::world::reader`). Each act
-//! (`Reader::rename_note`, `rename_file`, `separate`, `check_disk`, `title_facts`) writes, records its result and says what the page does next in one place.
-//!
-//! Nothing here draws. A view reads the facts (`TitleFacts`, `BodyFacts`, `ValueRow`, …), draws
-//! them its own way, and calls the act a press asks for. An act returns the `Nav` the page takes,
-//! and the reader follows it.
 use super::rename_file::{Ended, RenameMove};
 use super::*;
 use crate::design::outcome::{Messages, plain};
 
-/// The title line: the title, its kind line, and which actions follow it.
 pub struct TitleFacts {
     pub title: String,
     pub kind_line: String,
-    /// The reader can add a Log entry to this note.
     pub add_log: bool,
-    /// `Start fight`, with its fight; `start_blocked` says why it waits.
     pub start: Option<StartFight>,
-    /// `Add to fight` while a run is open.
     pub add: Option<StartFight>,
 }
 
-/// A press on the title line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleAct {
     StartFight,
@@ -28,71 +18,43 @@ pub enum TitleAct {
     AddToLog,
 }
 
-/// The note's file line: its path and whether `Edit in Obsidian` may open it.
 pub struct FileLineFacts {
     pub path: String,
     pub editor: bool,
-    /// Another note has its name: the line names the file whole.
     pub shared_name: bool,
 }
 
-/// How a file rename ended at a frame (`Reader::follow_rename`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenameEnd {
-    /// Its files are written.
     Written,
-    /// It did not happen, and its row says why.
     Refused,
 }
 
-/// What the read view draws between the title and the values, and how the body reads.
 pub struct BodyFacts {
     pub file_line: Option<FileLineFacts>,
-    /// The Part of list that could not be read: the reason cut and whole, and whether the file
-    /// line above has the editor link (else the warning has its own).
     pub unread: Option<(String, String)>,
-    /// Every other value not read: the words cut and whole.
     pub notices: Vec<(String, String)>,
-    /// The file's name is not the note's: the file's stem, and the file that takes the note's
-    /// name when it can.
     pub rename: Option<(String, Option<String>)>,
-    /// This note's file rename is checking the files (`rename_file`).
     pub renaming: bool,
-    /// Why the file rename waits: this note's check runs, or another note's.
     pub rename_blocked: Option<&'static str>,
-    /// Why the last file rename of this note did not happen.
     pub rename_refused: Option<String>,
-    /// Two files claim this note: each file with its repair's words and help, first the one to
-    /// keep.
     pub duplicates: Vec<(DuplicateCopy, String, Option<String>)>,
-    /// The index's warnings on this note.
     pub warnings: Vec<String>,
-    /// The note is a World entry with editable values (Stat block, Place, Part of, Status).
     pub values: bool,
-    /// The note is a duplicate: its values read only.
     pub duplicate_values: bool,
-    /// The note has prose to read.
     pub has_prose: bool,
-    /// Choose a type or change the existing type in either reader.
     pub make_type: bool,
-    /// The reader shows the body as a plain note (Markdown and related), else as an entry.
     pub plain_note: bool,
 }
 
-/// What a value row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValueShown {
-    /// A link to the note at this place in the index.
     Link(usize, String),
-    /// A link that matches several notes: its warning words, which open the chooser.
     PlaceChoices(String),
-    /// A link to no note: its words, with ` · Not found`.
     Missing(String),
     NotSet,
     NotRead,
-    /// A text field's words.
     Words(String),
-    /// A list of notes, each as a link or a missing name.
     Groups(Vec<(String, Option<usize>)>),
 }
 
@@ -144,44 +106,31 @@ impl ValueShown {
 pub const FINISH_FIELD_EDIT: Sentence =
     crate::sentence!("Finish editing this note’s fields in World or Lookup first.");
 
-/// One labelled value of an entry, with its Change.
 pub struct ValueRow {
     pub key: &'static str,
     pub label: &'static str,
     pub value: ValueShown,
-    /// Why Change waits, while the value is not read.
     pub blocked: Option<String>,
 }
 
-/// The open picker of a value.
 pub struct PickerView {
     pub key: &'static str,
-    /// The search field's name and placeholder (`Find a location`).
     pub label: &'static str,
-    /// The search is to open, once, as the picker opens.
     pub focus: bool,
 }
 
-/// A press in an open picker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PickAct {
-    /// A match, by its place in the index.
     Match(usize),
-    /// Remove one link by its place in the list.
     Remove(usize),
-    /// `Clear value`.
     Clear,
     Cancel,
-    /// Create the suggested type immediately.
     Create(String, Option<Uuid>),
-    /// Commit the type and parent chosen in the preview.
     CreateChosen,
 }
 
-/// A type and parent chosen before the target file exists.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FieldCreation {
-    /// Only a source the DM can open belongs in the list of drafts to finish.
     #[serde(skip)]
     pub(super) source: Option<String>,
     pub name: String,
@@ -205,16 +154,12 @@ impl FieldCreation {
     }
 }
 
-/// What a picker press hands the writer: a value, or a note to make that then becomes the value
-/// (Place) or joins the list (Part of).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Chosen {
     Value(FieldValue),
     New(FieldCreation),
 }
 
-/// A picker returns one note, a list of notes, or no note. Clearing a list
-/// removes only the links the DM saw, so later additions on disk stay.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FieldValue {
     Note(Value),
@@ -223,7 +168,6 @@ pub(crate) enum FieldValue {
 }
 
 impl FieldValue {
-    /// Clear a link list by removing each shown link from the file's list.
     pub(crate) fn cleared(key: &str) -> Self {
         if is_link_list(key) {
             Self::Notes(Vec::new())
@@ -241,30 +185,22 @@ impl FieldValue {
     }
 }
 
-/// An open `Add to Log` field.
 pub struct LogFieldView {
     pub offer: Option<String>,
     pub more: bool,
     pub moved: bool,
     pub reminder: Option<String>,
-    /// `[[Session 1]], Day 2:` in the session's name, or none.
     pub stamp: Option<String>,
     pub use_current: Option<String>,
     pub words: String,
-    /// The field's accessible name: `Log line for <name>`.
     pub name: String,
-    /// The words came from a done scene: the field selects them once.
     pub select: bool,
-    /// The field just opened: it takes the keyboard once (`Add to Log`).
     pub focus: bool,
 }
 
-/// The join form of an NPC with no stat block, while a run is open.
 pub struct JoinView {
     pub title: String,
-    /// The stat block chosen, by its place and name with source.
     pub stat_block: Option<(usize, String)>,
-    /// `Save this as their stat block`, when the form may save it.
     pub save: Option<bool>,
     pub sides: Vec<String>,
     pub side: String,
@@ -281,7 +217,6 @@ fn initiative(words: &str) -> Result<Option<i64>, &'static str> {
     }
 }
 
-/// A press in the join form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JoinAct {
     Choose(usize),
@@ -292,34 +227,26 @@ pub enum JoinAct {
     Cancel,
 }
 
-/// What a footer press asks of the view beside the reader's own state: words to copy, a link to
-/// open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     Copy(String),
     Edit(std::path::PathBuf),
 }
 
-/// The name and warning icon of a missing link.
 pub fn missing_text(name: &str) -> String {
     format!("{} {name}", design::icons::WARN)
 }
 
 impl Reader {
-    /// The entry on show.
     pub fn showing(&self) -> Option<Uuid> {
         self.showing
     }
 
-    /// The disk is read again only at a new load of the index: a change's result ends when its
-    /// file no longer holds what the change wrote, and so does the kept form's notice.
     pub fn check_disk(&mut self, index: &ContentIndex, campaign: Option<&Campaign>) {
         if self.disk_checked == Some(index.generation()) {
             return;
         }
         self.disk_checked = Some(index.generation());
-        // Undo or another reader can replace the value under an untouched field.
-        // Leave pending words open for the usual conflict check on save.
         if let Some(id) = self.showing
             && let Some(at) = index.position(id)
             && let Some(fields) = self.inline.drafts.get_mut(&id)
@@ -339,13 +266,6 @@ impl Reader {
                 .then_some(&path)
                 .is_none()
         };
-        // Only the owners of the campaign just read (`kept::Kept::disk_changed_in`): another
-        // campaign's results stay while their files were not read. A change of a note's file
-        // ends that note's change result (one read per note the DM changed this session, at a
-        // new load only). A file rename's result ends when its file no longer holds its note
-        // and the bytes the rename left (moved away, changed, or another note in its place);
-        // a linking file that holds other bytes leaves its Undo for good. Every other result
-        // stays as it was.
         if let Some(campaign) = campaign {
             self.held
                 .results
@@ -388,19 +308,16 @@ impl Reader {
         }
     }
 
-    /// The passage a link or a check asked to show, once, for the entry `id`.
     pub fn take_passage_for(&mut self, id: Uuid) -> Option<super::Passage> {
         self.passage
             .take_if(|(document, _)| document.is_none_or(|to| to == id))
             .map(|(_, target)| target)
     }
 
-    /// Title actions and roll table controls use the same permission, also during draft review.
     pub fn can_log(&self, item: &Item, index: &ContentIndex, campaign: &Campaign) -> bool {
         edit::editable(item, index) && !self.reviewing(item.entry.id, campaign)
     }
 
-    /// The title line's words and actions.
     pub fn title_facts(
         &self,
         item: &Item,
@@ -421,7 +338,6 @@ impl Reader {
         } else {
             format!("{kind} · {}", item.owner)
         };
-        // While a run is open, `Add to fight` takes the place of `Start fight`.
         let start = (self.sides.is_none() && !self.beside_editor && !editing)
             .then(|| start_fight(item, index))
             .flatten();
@@ -444,7 +360,6 @@ impl Reader {
         }
     }
 
-    /// A press on the title line.
     pub fn press_title(
         &mut self,
         act: TitleAct,
@@ -493,10 +408,6 @@ impl Reader {
         }
     }
 
-    /// A press on a roll table's control in this note's words (`roll_table::TableAct`): `Add
-    /// to Log` opens the note's Log field with the result's words; `Add to roll tables` writes
-    /// the table's marker into the note, with its Undo. Both only where the title line offers
-    /// `Add to Log` (the note is the campaign's to change).
     pub fn press_table(
         &mut self,
         act: crate::roll_table::TableAct,
@@ -532,9 +443,6 @@ impl Reader {
         }
     }
 
-    /// What the read view draws between the title and the values. It reads the note's file
-    /// only at a new load of the index (`refresh_group_fault`).
-    /// The place loop's warning of the entry on show, made once for the entry and the index.
     fn loop_words(&mut self, item: &Item, index: &ContentIndex) -> Option<String> {
         let id = item.entry.id;
         match &self.loop_words {
@@ -655,9 +563,6 @@ impl Reader {
         }
     }
 
-    /// The entry the reader reads for `item` when it is not the index's: the file's own parse
-    /// when a value of it could not be read (its other values still show), shared, with its
-    /// version. None: the reader reads the index's.
     pub fn fault_entry(
         &self,
         item: &Item,
@@ -668,7 +573,6 @@ impl Reader {
             .and_then(|fault| fault.entry.clone())
     }
 
-    /// Whether the entry has prose, parsed once per entry and load of the index.
     pub fn has_prose(&mut self, item: &Item, index: &ContentIndex) -> bool {
         match self.prose {
             Some((id, load, prose)) if id == item.entry.id && load == index.generation() => prose,
@@ -684,7 +588,6 @@ impl Reader {
         }
     }
 
-    /// `Rename the note to <stem>`: the note takes its file's name, in one write with an Undo.
     pub fn rename_note(
         &mut self,
         campaign: &Campaign,
@@ -696,7 +599,6 @@ impl Reader {
         self.settle(go)
     }
 
-    /// `rename_note`.
     pub(super) fn note_renamed(
         &mut self,
         campaign: &Campaign,
@@ -704,7 +606,6 @@ impl Reader {
         index: &ContentIndex,
         stem: &str,
     ) -> Option<Go> {
-        // Links by the old name are not changed: the result says so when other notes name it.
         let named = !index.mentions_of(item.entry.id).is_empty();
         let result = (|| {
             let written =
@@ -746,10 +647,6 @@ impl Reader {
         }
     }
 
-    /// `Rename the file to <name>.md`: the file takes the note's name, once the files are
-    /// checked away from the frame and the note is still the one the DM saw (`rename_file`).
-    /// `index` is the index on screen; `waker` asks for the frame that takes the check's answer
-    /// (`follow_rename`).
     pub fn rename_file(
         &mut self,
         campaign: &Campaign,
@@ -769,10 +666,6 @@ impl Reader {
         });
     }
 
-    /// A frame: this reader's file rename whose check is done is written, and its result kept
-    /// with its Undo. How it ended, at the frame it ends: the content index must take in the
-    /// files it wrote, or the outside change that refused it. `others_unsaved`: another page
-    /// holds unsaved words in a campaign note.
     pub fn follow_rename(
         &mut self,
         campaign: Option<&Campaign>,
@@ -798,24 +691,19 @@ impl Reader {
         }
     }
 
-    /// Whether the file rename of `item` in `campaign` is checking the files.
     pub fn renaming_file(&self, campaign: &Campaign, item: &Item) -> bool {
         NoteOwner::of(item, campaign).is_some_and(|owner| self.held.renames.checking(&owner))
     }
 
-    /// Why the last file rename of `item` in `campaign` did not happen.
     pub fn rename_refused(&self, campaign: &Campaign, item: &Item) -> Option<String> {
         NoteOwner::of(item, campaign).and_then(|owner| self.held.renames.refused(&owner))
     }
 
-    /// Block until the file rename's check has its answer, for the next frame (a test's wait).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_rename(&mut self) -> bool {
         self.held.renames.wait_for_check()
     }
 
-    /// Hold the next file rename check after its plan (`Renames::hold_next_check`): a test's
-    /// hold, to change a file during the check.
     #[cfg(any(test, feature = "test-support"))]
     pub fn hold_next_rename_check(
         &self,
@@ -823,14 +711,11 @@ impl Reader {
         self.held.renames.hold_next_check()
     }
 
-    /// Whether a file rename is checking the files and not held by a test (`hold_rename`), for
-    /// a test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn rename_busy(&self) -> bool {
         !self.hold_rename && self.held.renames.busy_for(self.held.number)
     }
 
-    /// Give only the copy named by this choice a new identity.
     pub fn separate(&mut self, campaign: &Campaign, copy: &DuplicateCopy) -> Option<Nav> {
         match new_identity(&self.held.texts, campaign, copy) {
             Ok((undo, id)) => {
@@ -844,8 +729,6 @@ impl Reader {
         }
     }
 
-    /// A press on a note link in the body of the file `from`: the note it names, a choice of
-    /// several, or a note that does not exist.
     pub fn follow(
         &mut self,
         from: &crate::lookup::NoteFile,
@@ -853,7 +736,6 @@ impl Reader {
         target: &str,
     ) -> Option<Nav> {
         let followed = match index.resolve_link(target, Some(from)) {
-            // The file on screen, at the heading.
             Go::Own(heading) => Go::Item(index.at_file(from.id(), from.path())?, heading),
             go => go,
         };
@@ -864,9 +746,6 @@ impl Reader {
         self.settle(followed)
     }
 
-    /// A press on a note link, by where it goes (`Destination`), as the reader that showed the
-    /// link found it from its own note: the note, a choice of several, or a note that does not
-    /// exist.
     pub fn follow_to(
         &mut self,
         index: &ContentIndex,
@@ -887,7 +766,6 @@ impl Reader {
                 return None;
             }
             Destination::Nothing { words } => {
-                // The note's name, as a missing note's link names it: no heading, no alias.
                 let name = words.split('|').next().unwrap_or(words);
                 Go::Missing(name.split('#').next().unwrap_or(name).trim().to_owned())
             }
@@ -896,17 +774,14 @@ impl Reader {
         self.settle(go)
     }
 
-    /// A press on a link to the note at `at`.
     pub fn go_to(&mut self, at: usize) -> Option<Nav> {
         self.settle(Go::Item(at, None))
     }
 
-    /// The notes a link to several files waits on, with the words above them.
     pub fn link_choices(&self) -> &[usize] {
         self.many.as_ref().map_or(&[], |choice| &choice.positions)
     }
 
-    /// The DM chose one of a link's several notes.
     pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
         self.refresh_choice(index);
         let choice = self.many.as_ref()?;
@@ -918,13 +793,10 @@ impl Reader {
         Some(Nav::Item(position))
     }
 
-    /// World and Lookup show the same fields in the same order.
     pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
         Self::field_rows(Some(self), item, index)
     }
 
-    /// A duplicate may share an ID with a different file. Read the values of this
-    /// file alone, without the open editor or any targets cached by note ID.
     pub fn duplicate_rows(item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
         Self::field_rows(None, item, index)
     }
@@ -1013,7 +885,6 @@ impl Reader {
         rows
     }
 
-    /// `Change` on a value row: its picker opens, or a text field with its words.
     pub fn press_change(&mut self, key: &'static str, item: &Item) {
         let id = item.entry.id;
         if self
@@ -1040,9 +911,6 @@ impl Reader {
         }
     }
 
-    /// Whether the place link's chooser shows under `item`'s Place. It belongs to the note it
-    /// opened on (opening another note closes it), and it shows only while that link still
-    /// matches several notes: a duplicate that goes ends the choice, in World and in Lookup.
     pub fn place_chooser_open(&self, item: &Item, index: &ContentIndex) -> bool {
         let id = item.entry.id;
         self.place_choices_open == Some(id)
@@ -1050,12 +918,10 @@ impl Reader {
             && !index.place_choices(id).is_empty()
     }
 
-    /// The place link's warning on the note `id`: the chooser opens or closes.
     pub fn toggle_place_choices(&mut self, id: Uuid) {
         self.place_choices_open = (self.place_choices_open != Some(id)).then_some(id);
     }
 
-    /// `Always use this one` in the place chooser.
     pub fn choose_place(
         &mut self,
         campaign: &Campaign,
@@ -1068,7 +934,6 @@ impl Reader {
         self.settle(go)
     }
 
-    /// The open picker.
     pub fn picker_view(&self) -> Option<PickerView> {
         let picker = self.picker.as_ref()?;
         Some(PickerView {
@@ -1086,7 +951,6 @@ impl Reader {
         })
     }
 
-    /// The picker's field took the keyboard.
     pub fn picker_focused(&mut self) {
         if let Some(picker) = &mut self.picker
             && matches!(picker.stage, PickerStage::Opening)
@@ -1153,7 +1017,6 @@ impl Reader {
             .map_or(&[], |picker| link_values(&item.entry, picker.key))
     }
 
-    /// Leave out the note itself and the links already in this field.
     pub fn picker_leave_out(&self, item: &Item, index: &ContentIndex) -> Vec<Uuid> {
         std::iter::once(item.entry.id)
             .chain(
@@ -1165,7 +1028,6 @@ impl Reader {
             .collect()
     }
 
-    /// One Remove action per link, in the order the picker shows them.
     pub fn picker_removes(&self, item: &Item, index: &ContentIndex) -> Vec<String> {
         self.picked_links(item)
             .iter()
@@ -1182,8 +1044,6 @@ impl Reader {
             .collect()
     }
 
-    /// What a picker press chooses, or none; the picker closes on a choice or Cancel. A create
-    /// row makes nothing here: the act that sets the field makes the note (`Chosen::New`).
     pub(crate) fn pick_value(
         &mut self,
         act: PickAct,
@@ -1192,7 +1052,6 @@ impl Reader {
     ) -> Option<Chosen> {
         let picker = self.picker.as_ref()?;
         let key = picker.key;
-        // A stale search callback cannot act on an open proposal, or vice versa.
         let creation = self.creations.get(&(item.entry.id, key));
         if creation.is_some() != (act == PickAct::CreateChosen)
             || (creation.is_some() && self.showing != Some(item.entry.id))
@@ -1227,8 +1086,6 @@ impl Reader {
         chosen
     }
 
-    /// A picker press in the read view: the value it chooses is written at once, with its Log
-    /// line and one Undo. Plan the link here. The checked write makes its note.
     pub fn pick_and_change(
         &mut self,
         act: PickAct,
@@ -1296,14 +1153,11 @@ impl Reader {
         self.settle(go)
     }
 
-    /// The open picker shows a creation refusal beside its unchanged search.
     pub fn take_picker_refusal(&mut self) -> Option<String> {
         self.picker.as_ref()?;
         self.error.take()
     }
 
-    /// Add the guild to the person's own Part of list. Work from the actual
-    /// member file after saving its draft, so a concurrent addition survives.
     pub fn add_member(
         &mut self,
         guild: Uuid,
@@ -1381,7 +1235,6 @@ impl Reader {
         })
     }
 
-    /// A new note takes the keyboard once its own text editor appears.
     pub fn focus_new_text(&mut self, id: Uuid) {
         self.focus_text = Some(id);
     }
@@ -1390,22 +1243,18 @@ impl Reader {
         self.focus_text.take_if(|waiting| *waiting == id).is_some()
     }
 
-    /// Escape in the reader: an open picker closes first.
     pub fn escape(&mut self) -> bool {
         self.picker.take().is_some()
     }
 
-    /// The run's place of this NPC, with its initiative, when it is in the fight.
     pub fn in_run_of(&self, id: Uuid) -> Option<(usize, Option<i64>)> {
         self.in_run.get(&id).copied()
     }
 
-    /// The `In the run` link: the run opens at this arrival.
     pub fn press_in_run(&mut self, at: usize) {
         self.select_run = Some(at);
     }
 
-    /// The open `Add to Log` field of this note, unless an edit form holds it back.
     pub fn log_view(
         &self,
         item: &Item,
@@ -1469,7 +1318,6 @@ impl Reader {
         })
     }
 
-    /// The Log field took the keyboard and selected its words, as it was asked.
     pub fn log_selected(&mut self, campaign: Uuid, id: Uuid) {
         if let Some(open) = self.held.inputs.borrow_mut().logs.get_mut(&(campaign, id)) {
             open.select = false;
@@ -1515,7 +1363,6 @@ impl Reader {
         self.log_enter(item, campaign)
     }
 
-    /// Enter (or `Add`) in the Log field keeps an empty line open for typing.
     pub fn log_enter(&mut self, item: &Item, campaign: &Campaign) -> Option<Nav> {
         let key = (campaign.id, item.entry.id);
         if self.reviewing(item.entry.id, campaign) {
@@ -1553,7 +1400,6 @@ impl Reader {
         self.settle(go)
     }
 
-    /// Escape and Cancel close only empty lines. Discard keeps the whole composer for Undo.
     pub fn discard_log(&mut self, campaign: Uuid, id: Uuid, expected: &str) {
         let key = (campaign, id);
         let logs = &mut self.held.inputs.borrow_mut().logs;
@@ -1569,7 +1415,6 @@ impl Reader {
         }
     }
 
-    /// `Another type`'s words under `Give this note a type`.
     pub fn other_type(&self) -> &str {
         self.showing
             .and_then(|id| self.other_types.get(&id))
@@ -1586,7 +1431,6 @@ impl Reader {
         }
     }
 
-    /// Record the result on the note the reader will show after the change.
     pub fn make_type(
         &mut self,
         campaign: &Campaign,
@@ -1610,7 +1454,6 @@ impl Reader {
         }
     }
 
-    /// The join form, while it is open for an NPC and a run is open.
     pub fn join_view(
         &self,
         item: &Item,
@@ -1635,7 +1478,6 @@ impl Reader {
         })
     }
 
-    /// A press in the join form.
     pub fn join_act(
         &mut self,
         act: JoinAct,
@@ -1699,8 +1541,6 @@ impl Reader {
         None
     }
 
-    /// A card has room for the Place action on its own note. Unrelated recovery
-    /// and file actions stay in the full reader.
     pub fn place_feedback(
         &self,
         item: &Item,
@@ -1729,8 +1569,6 @@ impl Reader {
         messages.into_plain()
     }
 
-    /// This reader's footer for the open note (`footer`), as plain lines, with the lines a
-    /// caller adds after the reader's (`more`).
     pub fn footer_plain(
         &mut self,
         item: &Item,
@@ -1745,8 +1583,6 @@ impl Reader {
         messages.into_plain()
     }
 
-    /// A footer press of the reader's own (every `FooterAct` but `Page`, `Trackers` and
-    /// `Untick`): what the page does next, and what the view does beside it.
     pub fn footer_press(
         &mut self,
         press: design::outcome::Press<FooterAct>,
@@ -1783,7 +1619,6 @@ impl Reader {
             FooterAct::OpenEditor(path) => Some(Effect::Edit(path.clone())),
             _ => None,
         };
-        // Copy leaves the words in view. Only Dismiss removes a lost draft.
         let nav = if effect.is_some() {
             None
         } else {
@@ -1792,8 +1627,6 @@ impl Reader {
         (nav, effect)
     }
 
-    /// `footer_act` without the state context: every press but a copy and an open, which the
-    /// view does (`footer_press`).
     fn footer_act_plain(
         &mut self,
         press: design::outcome::Press<FooterAct>,
@@ -1870,22 +1703,18 @@ impl Reader {
         go.and_then(|go| self.settle(go))
     }
 
-    /// Why the last act did not write, for a check.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
 }
 
-/// Existing campaign factions keep working alongside built-in organizations.
 pub fn accepts_members(item: &Item, index: &ContentIndex) -> bool {
     edit::editable(item, index)
         && matches!(world_type(&item.entry).as_str(), "organization" | "faction")
 }
 
-/// The line a generated NPC's card copies (`Copy the marker`).
 pub const NAMES_MARKER: &str = crate::lookup::NAMES_MARKER;
 
-/// The words of a duplicate note's fault (`DuplicateIdentity`).
 pub fn duplicate_words() -> String {
     use design::outcome::Fault as _;
     DuplicateIdentity(IdentityNoun::Note)
@@ -1894,18 +1723,14 @@ pub fn duplicate_words() -> String {
         .to_owned()
 }
 
-/// What a missing value adds after its name.
 pub const NOT_FOUND_WORDS: &str = NOT_FOUND;
 
-/// Cancel's reason while a clean edit form holds a Log field back.
 pub const LOG_WAITS_FOR_CANCEL_WORDS: &str = LOG_WAITS_FOR_CANCEL;
 
-/// The notes a place link of the note `id` matches, when it matches several.
 pub fn place_choices(index: &ContentIndex, id: Uuid) -> Vec<usize> {
     index.place_choices(id)
 }
 
-/// The session notes' names, as the Sessions page gives them.
 pub fn session_names(index: &ContentIndex) -> &HashMap<String, String> {
     index.session_names()
 }
@@ -1952,8 +1777,6 @@ mod tests {
             && words.contains("captured")
             && words.contains("safe")));
 
-        // A different value needs another decision. Even an edit that
-        // leaves the warning unchanged invalidates the previous review.
         for value in ["[escaped]", "[escaped] # Added in Obsidian"] {
             let next = captured.replace("[captured]", value);
             fs::write(&path, &next).unwrap();
@@ -1972,8 +1795,6 @@ mod tests {
         let entry = Entry::parse("Reed.md", &saved).unwrap();
         assert_eq!(InlineField::Status.read(&entry), "safe");
 
-        // A malformed property that cannot be repaired here must not look
-        // like a successful clear just because the parser omitted its value.
         reader.press_change("occupation", item);
         reader.set_field_text(campaign.id, InlineField::Occupation, "");
         let wrong = saved.replace("splat_occupation: Guard", "splat_occupation: [captured]");
@@ -2055,8 +1876,6 @@ mod tests {
             }
             if definition.kind() == WorldType::NPC {
                 use std::time::Duration;
-                // One pass through the NPC fields. Leave an explicit relationship
-                // unfinished and let the text save while a second note is open.
                 reader.edit_text_fields(item, &index);
                 let fields = [
                     (InlineField::Occupation, "Boatman"),
@@ -2112,8 +1931,6 @@ mod tests {
                 assert!(InlineField::Tags.read(&undone).is_empty());
                 assert_eq!(InlineField::Occupation.read(&undone), "Boatman");
 
-                // An idle save between two tags must leave the separator in
-                // the active box so the DM can carry on typing the next tag.
                 reader.press_change("tags", item);
                 reader.set_field_text(campaign.id, InlineField::Tags, "harbor;");
                 let due = reader.next_field_save().unwrap();
@@ -2195,8 +2012,6 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), linked);
             assert_eq!(fs::read_to_string(&created).unwrap(), npc);
         };
-        // The file still holds the original bytes. The shared body guard
-        // must also protect a direct Undo before the next automatic save.
         let refusal = reader
             .last_change()
             .unwrap()
@@ -2232,8 +2047,6 @@ mod tests {
         unchanged();
         assert!(texts.discard(campaign.id, made.id).is_some());
 
-        // The readers keep separate property drafts. Leaving Lookup's target
-        // parks this draft, and a draft on another NPC must survive a retry.
         lookup.press_change("occupation", target);
         lookup.set_field_text(campaign.id, InlineField::Occupation, "Captain");
         lookup.open_item(&refreshed.items[refreshed.position(member).unwrap()]);
@@ -2256,7 +2069,6 @@ mod tests {
             press(&mut reader, &lookup).is_none(),
             "a pending Log link needs Nerava"
         );
-        // A deferred refusal belongs to the pressed action even after navigation.
         let mut checks = super::super::creation::Creations::default();
         let owner = NoteOwner::of(item, &campaign).unwrap();
         let ticket = reader
@@ -2320,8 +2132,6 @@ mod tests {
         assert!(!created.exists());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
 
-        // A link already present in the bytes Undo would restore still needs
-        // the new file, even if the Leader field is the only new link.
         fs::write(&path, format!("{before}Ask [[Nerava]].\n")).unwrap();
         reader.press_change("leader", item);
         reader
@@ -2349,8 +2159,6 @@ mod tests {
         assert!(!dir.path().join("Locations/Beacon Hall.md").exists());
         assert!(reader.escape());
 
-        // The member owns Part of, including a list changed outside Splat after
-        // the picker opened. An unrelated edit to the guild survives its Undo.
         let member_path = dir.path().join("NPCs/Mara.md");
         let original = fs::read_to_string(&member_path).unwrap();
         let member_before = fields::patch(
@@ -2448,7 +2256,6 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), later);
 
-        // The root note and a note in a subfolder can have the same file name.
         let root = Uuid::new_v4();
         fs::write(dir.path().join("Ford.md"), format!(
             "---\nsplat_schema: 2\nsplat_id: {root}\nsplat_kind: world\nsplat_name: Ford\nsplat_type: organization\n---\n# Ford\n"
@@ -2473,7 +2280,6 @@ mod tests {
                 "{key} {value:?}"
             );
         }
-        // Both links carry identical labels. A removal must name its file.
         fs::create_dir(dir.path().join("North")).unwrap();
         fs::rename(dir.path().join("Ford.md"), dir.path().join("North/Ford.md")).unwrap();
         fs::write(

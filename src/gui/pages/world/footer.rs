@@ -1,8 +1,4 @@
 //! A pane's footer messages (`design::outcome::Messages` in a `PaneFrame`): every result
-//! with its Undo, then the reasons, then the notices, from the stores' own lines
-//! (`design::outcome::plain`), drawn by `kit::messages`. Each control's press carries its store's
-//! ticket, so an Undo acts only on the result its line showed; a replaced result's press does
-//! nothing.
 use super::{SplatRoot, reader::Host, world};
 use crate::design::outcome::Press;
 use crate::design::outcome::plain::PlainLine;
@@ -10,7 +6,6 @@ use crate::gui::kit;
 use crate::world::FooterAct;
 use gpui::{AnyElement, Context, Window};
 
-/// A receipt belongs to one reader, campaign and choice. A later Rename gets a new ticket.
 pub(super) type CopyOwner = (uuid::Uuid, FooterAct, Option<crate::design::ResultOrder>);
 
 impl Host {
@@ -46,8 +41,6 @@ impl Host {
     }
 }
 
-/// A footer press, as the page takes it: its own result and ticks, the trackers' Undo, the
-/// reader's results; then what the view does beside (copy, open).
 pub(super) fn pressed(
     root: &mut SplatRoot,
     press: Press<FooterAct>,
@@ -149,7 +142,6 @@ impl SplatRoot {
         }
     }
 
-    /// Recheck the drafts in this window after the disk check answers.
     pub(in crate::gui::pages) fn follow_creation_undo(&mut self) {
         let app = &mut self.app;
         if !app.world_page.creations.checking() && !app.world_page.files.checking() {
@@ -181,7 +173,6 @@ impl SplatRoot {
         }
     }
 
-    /// World and Lookup share the same reader and the same file and clipboard actions.
     pub(crate) fn reader_effect(
         &mut self,
         host: Host,
@@ -203,7 +194,6 @@ impl SplatRoot {
     }
 }
 
-/// The lines as kit messages.
 pub(super) fn render(
     root: &mut SplatRoot,
     id: impl Into<kit::messages::Footer>,

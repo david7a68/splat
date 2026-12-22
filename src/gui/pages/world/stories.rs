@@ -27,7 +27,6 @@ pub(crate) struct Scene {
 }
 
 impl Scene {
-    /// Resolve a scene's links once, even if the same person occurs several times.
     pub(crate) fn live(
         &mut self,
         index: &ContentIndex,
@@ -49,8 +48,6 @@ impl Scene {
                 .into_iter()
                 .flat_map(|target| index.stories.at(target))
                 .collect();
-            // A revision can change far from this scene. Index positions and
-            // bullet offsets may move too, so keep the story and the cue itself.
             let previous = self
                 .prompt
                 .take()
@@ -73,7 +70,6 @@ impl Scene {
         let line = reminder(index, cue, None, 0, cx);
         let count = self.cues.len();
         if count == 1 {
-            // Keep room for the quiet action when it wraps onto its own line.
             return Some(line.pl(theme::S).into_any_element());
         }
         let next = (self.selected + 1) % count;
@@ -181,7 +177,6 @@ fn reminder(
     line
 }
 
-/// The same cue may be reached from its target or from its source storyline.
 pub(super) fn for_note(
     index: &Arc<ContentIndex>,
     at: usize,
@@ -190,8 +185,6 @@ pub(super) fn for_note(
 ) -> Option<AnyElement> {
     let mut shown = cues(index, at).peekable();
     shown.peek()?;
-    // The story already has the prompts in its editable text. Keep a single action
-    // above the note. A linked person or place still shows the actual prompts.
     let story = is_story(&index.items[at]);
     let inline = if story { 0 } else { INLINE };
     let from = index.items[at].entry.id;

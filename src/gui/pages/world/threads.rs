@@ -14,8 +14,7 @@ use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// Keep a note's drafts together for the reader, including those from earlier sessions.
-type Key = (Uuid, Uuid, Uuid); // campaign, entry, session
+type Key = (Uuid, Uuid, Uuid);
 
 #[derive(Clone, PartialEq, Eq)]
 struct Owner {
@@ -159,7 +158,6 @@ impl super::State {
         let Some(words) = root.pages.world.threads.drafts.get(&key) else {
             return;
         };
-        // A stale press must not switch between opening the editor and a review.
         let available = root
             .app
             .lookup

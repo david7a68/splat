@@ -13,35 +13,26 @@ use splat::content::creature_filter::Filter;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// More rows than this in one check are counted, not shown.
 pub const CHECK_ROWS: usize = 40;
-/// The line above the World card while Lookup holds a second unsaved NPC (round 26 FB8).
 pub fn kept_in_lookup(lookup: &str, card: &str) -> String {
     format!("{lookup} is not saved. It is in Lookup. Save or discard {card} to show {lookup} here.")
 }
 
-/// The advice page's row and title: what to check, not what is broken (round 26 FF3, FH1).
 pub const PROBLEMS_TITLE: &str = "Things to check";
 
-/// What the Things to check page lists, in the words of its sections.
 pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an event, a link to no note, no summary, no links, or a name or sentence on two notes. Choose a note to check it.";
 pub use crate::world::UNSAVED_NPC;
 
-/// What the page's error slot holds.
 #[derive(Clone)]
 enum PageError {
     Words(String),
-    /// A note that the system will not read, so its repair could not open.
     Unread(Unread),
 }
 
-/// The pane names the file, the recovery and, in Technical details, the system's words.
 #[derive(Clone)]
 struct Unread {
     fault: FileFault,
-    /// The index load the pane was last shown under, to tell a later load apart.
     seen: Option<u64>,
-    /// Try again asked for a new load; when it comes, the note opens again.
     again: bool,
 }
 
@@ -51,7 +42,6 @@ impl From<String> for PageError {
     }
 }
 
-/// A generated NPC with the table facts its card shows.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Held {
     place: Option<Arc<crate::world::SuggestedPlace>>,
@@ -77,49 +67,33 @@ impl Held {
     }
 }
 
-/// The indexed path can change when a name or the campaign's folders change.
 struct CardError {
     name: String,
     path: String,
     words: String,
 }
 
-/// The page's generated NPC. One value, so a held NPC and a discarded one are never both there,
-/// and its card and its row never both show. Only [`HeldNpc::step`] moves it.
 #[derive(Clone, Debug, Default)]
 enum HeldNpc {
     #[default]
     None,
-    /// An unsaved NPC (a held draft), and its card is the view. Only Save NPC and Discard end it.
     Card(OpenCard<Held>),
-    /// An unsaved NPC whose card is not the view: one row above the view names it.
     Row(OpenCard<Held>),
-    /// The NPC that Discard let go, for one `Undo discard`.
     Discarded(Held),
 }
 
-/// A move of the page's generated NPC.
 #[derive(Debug)]
 enum HeldMove {
-    /// A new NPC (Generate NPC, Again, Lookup's NPC): its card is the view, and it replaces a
-    /// discarded NPC's Undo.
     Rolled(OpenCard<Held>),
-    /// `Show` on the row, the rail's link, Lookup's link, Generate NPC while one is held.
     Show,
-    /// Another view takes the pane. A held NPC keeps its row and a discard keeps its Undo.
     Leave,
-    /// The card's Save wrote the NPC.
     Saved,
-    /// The card's Discard.
     Discard,
-    /// `Undo discard`: the same NPC, with its table facts, on its card again.
     UndoDiscard,
-    /// Another campaign: the page starts again.
     Drop,
 }
 
 impl HeldNpc {
-    /// The one function that moves the held NPC.
     fn step(self, act: HeldMove) -> Self {
         use HeldMove as M;
         match (self, act) {
@@ -132,7 +106,6 @@ impl HeldNpc {
         }
     }
 
-    /// The unsaved NPC, on its card or in its row.
     fn held(&self) -> Option<&Held> {
         match self {
             Self::Card(card) | Self::Row(card) => Some(card.current()),
@@ -140,7 +113,6 @@ impl HeldNpc {
         }
     }
 
-    /// The unsaved NPC while its card is the view.
     fn card(&self) -> Option<&Held> {
         match self {
             Self::Card(card) => Some(card.current()),
@@ -155,7 +127,6 @@ impl HeldNpc {
         }
     }
 
-    /// The unsaved NPC while its row names it.
     fn row(&self) -> Option<&Held> {
         match self {
             Self::Row(card) => Some(card.current()),
@@ -164,7 +135,6 @@ impl HeldNpc {
     }
 }
 
-/// A repair and the NPC card keep separate results.
 struct PageKept(crate::world::PageResult);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,7 +156,6 @@ impl design::results::Kept for PageKept {
     }
 }
 
-/// One ticked question: its note and the line that holds its box, in its campaign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TickOwner {
     campaign: Uuid,
@@ -196,9 +165,6 @@ pub struct TickOwner {
 
 design::results::result_scope!(TickOwner, campaign: Uuid);
 
-/// A tick's result lives while its note holds the ticked line where the tick wrote it (the
-/// check of the notes after each load, `disk_changed`), until its Undo, or a new tick of that
-/// line.
 impl design::results::Kept for Tick {
     type Owner = TickOwner;
     const ENDS: design::results::Ends = design::results::Ends::UNDO_WHILE_FILES_MATCH;
@@ -218,28 +184,21 @@ impl crate::world::OfCampaign for Tick {
     }
 }
 
-/// An answer draft or completed tick, tied to the note and the line that holds its box.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
-    /// Last known path for a completed tick when a partial index omits its note.
-    /// An answer draft resolves the current path at the write.
     #[serde(skip)]
     path: String,
-    /// The body line that holds the box, and that line before the tick.
     at: usize,
     #[serde(skip)]
     reconnected: bool,
     line: String,
     answer: String,
-    /// The question's words, and the name of the note that holds it: the result says
-    /// `“<question>” ticked in <note>.` and its Undo `Undo tick “<question>” in <note>`.
     question: String,
     note_name: String,
 }
 
-/// One visit to the answer editor. Even reopening the same question starts a new visit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct AnswerId(Uuid);
 
@@ -253,20 +212,16 @@ pub struct AnswerDraft {
     id: AnswerId,
     tick: Tick,
     pub moved: Option<usize>,
-    /// None while the draft is parked, including after recovery.
     from: Option<View>,
     _source: crate::world::texts::AnswerSource,
 }
 
-/// A changed question at the same line must not inherit the earlier answer.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Question(Uuid, String, usize);
 
 #[derive(Clone)]
 pub struct AnswerTarget(Question, AnswerId);
 
-/// The selected answer normally has its own slot. If the other slot is
-/// unreadable, keep all the answers together in the writable one.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum SavedAnswers<T> {
@@ -285,7 +240,6 @@ enum AnswerSlots {
 struct Answers {
     drafts: std::collections::BTreeMap<Question, AnswerDraft>,
     selected: Option<Question>,
-    /// Where the parked answers were saved. None after a membership change.
     saved: Option<AnswerSlots>,
     active: splat_content::recovery::Checkpoint<AnswerId>,
 }
@@ -323,8 +277,6 @@ impl Answers {
         texts: &crate::world::texts::Texts,
     ) {
         use splat_content::recovery::Kind;
-        // Keep the original slot for the selected draft, including a lone
-        // answer from a previous session. Recovery opens no editor.
         let (active, answer) = drafts.claim::<SavedAnswers<Tick>>(editor, Kind::WORLD_ANSWER);
         let (kept, parked) = drafts.claim::<Vec<Tick>>(editor, Kind::WORLD_ANSWERS_KEPT);
         let selected = match answer {
@@ -364,7 +316,6 @@ impl Answers {
             kept.unchanged(drafts);
             return;
         }
-        // Restore in this order so the selected answer is last.
         let mut answers: Vec<_> = self
             .drafts
             .iter()
@@ -439,8 +390,6 @@ impl Tick {
     }
 }
 
-/// Independently paged lists in one note. A window resize changes the number of
-/// rows on a page, so history stores row offsets rather than page numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Connection {
     Linked,
@@ -482,7 +431,6 @@ impl std::ops::IndexMut<Connection> for ConnectionPages {
     }
 }
 
-/// What the page's larger part shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     #[default]
@@ -493,7 +441,6 @@ pub enum View {
     Problems,
 }
 
-/// One opening of one draft. Two notes can have the same name, type and place.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct NewId {
     visit: Uuid,
@@ -540,7 +487,6 @@ pub enum NewAction<'a> {
     Create(&'a Campaign, &'a ContentIndex),
 }
 
-/// Each choice of New keeps its own fields while another form or card is open.
 #[derive(Default)]
 struct NewForm {
     name: String,
@@ -560,7 +506,6 @@ impl NewForm {
 struct FormSlot {
     campaign: Uuid,
     kind: &'static str,
-    // Missing links can open several independent note drafts, even with the same name.
     note: Option<design::memo::Revision>,
 }
 design::results::result_scope!(FormSlot, campaign: Uuid);
@@ -580,12 +525,9 @@ pub struct WorldPage {
     search: String,
     selected: Option<Uuid>,
     pub reader: Reader,
-    /// World and Lookup share one result for each newly made note.
     pub creations: crate::world::creation::Creations,
     pub files: crate::world::files::Files,
-    /// What only the app can do, for it to take after the page draws.
     pub ask_lookup: Option<String>,
-    /// The files the page wrote, for the content index to take in (`Lookup::files_written`).
     pub reload: crate::lookup::Changed,
     new: Option<OpenNew>,
     kept_forms: std::collections::BTreeMap<String, NewForm>,
@@ -594,30 +536,18 @@ pub struct WorldPage {
     repair: Option<crate::world::repair::Repair>,
     kept_repairs: Vec<crate::world::repair::Repair>,
     campaign: Option<Uuid>,
-    /// The generated NPC: held on its card or in its row, or discarded with an Undo.
     held: HeldNpc,
-    /// A refused Save belongs to this card and its proposed file, not its rolled traits.
     card_error: Option<CardError>,
-    /// Generate NPC found an existing draft. Clear this on the next card change.
     kept_generated: bool,
-    /// The page's result (`Note repaired.` or the NPC's discard), with its order.
     results: design::Results<PageSlot, PageKept>,
     error: Option<PageError>,
     repaired: Option<Uuid>,
-    /// Lookup's link found this page holding an unsaved NPC, so Lookup kept its own.
     lookup_kept: bool,
-    /// The NPC Lookup holds now, refreshed by the app each frame while `lookup_kept`.
     pub lookup_npc: Option<String>,
     view: View,
-    /// The checks for one load of the index.
     checks: Option<(u64, Arc<crate::world::checks::Checks>)>,
-    /// Check rows with nothing left that stay in the list (FE4): a row whose page was open when
-    /// its last item went. Leaving the page keeps it, so no press moves the list; the next check
-    /// of the notes (a new index) ends it.
     kept_empty: Vec<View>,
-    /// Repair causes are read and parsed only when the index generation changes.
     broken_details: std::collections::BTreeMap<String, BrokenDetail>,
-    /// Ticked questions with a live `Undo tick`.
     ticks: design::Results<TickOwner, Tick>,
     tick_rows: design::results::FooterIndex<(Uuid, Option<Uuid>)>,
     answer_rows: design::results::FooterIndex<(Uuid, Option<Uuid>)>,
@@ -626,28 +556,17 @@ pub struct WorldPage {
     pub show_resolved: bool,
     pub question_page: (usize, usize),
     pub question_search: String,
-    /// Each section remembers its own first visible entry for this visit.
     pub connection_start: ConnectionPages,
     pub problem_pages: crate::world::checks::ProblemPages,
-    /// Why the last tick, or its Undo, wrote nothing.
     tick_error: Option<(Uuid, String)>,
-    /// The list's groups for one load of the index, one set of search words and one filter. A
-    /// frame with none of them changed reads no note (`groups`).
     groups: Option<GroupsKept>,
-    /// How this window shows each campaign's list: its folded groups and its filter, by the
-    /// campaign's id. Not saved: a new window starts with every group open and no filter.
     lists: std::collections::HashMap<Uuid, ListView>,
-    /// A note opened by any way into the list (a press, Open in World, New, a link, Back): the
-    /// list shows its row once the index contains it (`take_reveal`).
     reveal: Option<Uuid>,
-    /// Show in list is a visit, even though the same note stays open.
     list_visit: u64,
-    /// A deliberate jump gets a separate caret and scroll position, even within one note.
     passage: PassageVisit,
     visits: crate::world::passage::Visits<PassageVisit>,
 }
 
-/// Keep the original destination after the reader consumes its jump.
 type PassageVisit = Option<Arc<Jump>>;
 
 #[derive(Debug, PartialEq)]
@@ -656,7 +575,6 @@ struct Jump {
     target: crate::world::Passage,
 }
 
-/// One visit in the window's history. Changing the filter updates this visit in place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub note: Option<Uuid>,
@@ -673,7 +591,6 @@ pub struct Place {
 }
 
 impl Place {
-    /// The visit’s title in the window history. A checks view can still have a note selected.
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
         match self.view {
             View::Canvases => Some("Canvases".into()),
@@ -764,8 +681,6 @@ impl Layout {
         matches!(self, Self::Storylines | Self::Reminders)
     }
 
-    /// The ordinary World list can update a row in place. A story edit may move the
-    /// row to another status or change the set of people and places with reminders.
     pub fn stable_groups(self, index: &ContentIndex, generation: u64) -> bool {
         index.changed_since(generation).is_some_and(|changed| {
             !self.stories()
@@ -864,35 +779,25 @@ impl Layout {
     }
 }
 
-/// How the window shows one campaign's World list.
 #[derive(Clone, Default)]
 struct ListView {
     layout: Layout,
-    /// Outline and Directory share the notes, but keep separate queries.
-    /// The journal and its places do too.
     searches: std::collections::HashMap<Layout, (String, Filter)>,
     outline: Layout,
     stories: Option<Layout>,
-    /// The groups the DM folded, by their key in `WorldGroups`.
     folded: std::collections::BTreeSet<(u8, String)>,
     closed_places: std::collections::HashSet<Uuid>,
-    /// Branches to update in the virtual list, including ancestors opened by a reveal.
     branch_changes: Vec<Uuid>,
-    /// Counts the changes of `folded`, so a list's rows know a fold without a copy of it.
     folds: u64,
     filter: Filter,
-    /// The note the filter last let in to show it (`take_reveal`), named under the bar until
-    /// the DM changes the filter.
     widened: Option<String>,
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Searches of the notes for the list's groups (`WorldPage::groups`), for a check.
     static GROUP_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The list's groups, and the index load and search words they were found for.
 struct GroupsKept {
     layout: Layout,
     generation: u64,
@@ -902,15 +807,11 @@ struct GroupsKept {
     groups: Arc<WorldGroups>,
 }
 
-/// One unreadable note's row words.
 struct BrokenDetail {
-    /// The row's second line.
     cause: String,
-    /// The whole sentence, on hover.
     hover: String,
 }
 
-/// For a test without a window (`world::Reader`'s default).
 #[cfg(test)]
 impl Default for WorldPage {
     fn default() -> Self {
@@ -968,8 +869,6 @@ impl WorldPage {
         }
     }
 
-    /// Restoring never creates a note or saves a repair. A held NPC stays in its row
-    /// when the DM was also working on a new note.
     pub fn recover(
         &mut self,
         drafts: &mut splat_content::recovery::Drafts,
@@ -1031,7 +930,6 @@ impl WorldPage {
         repair.changes(drafts, !repairs.is_empty(), || repairs);
     }
 
-    /// All file reads and repair parsing stay behind this generation check.
     fn refresh_checks(
         &mut self,
         index: &ContentIndex,
@@ -1044,10 +942,8 @@ impl WorldPage {
         {
             return;
         }
-        // Made with the index on its own thread: taking them here costs nothing.
         self.checks = Some((index.generation(), Arc::clone(index.world_checks())));
         self.kept_empty.clear();
-        // A tick's Undo lives while its note holds the ticked line where the tick wrote it.
         self.ticks.disk_changed(|tick| {
             if self.campaign != Some(tick.campaign) {
                 return true;
@@ -1068,7 +964,6 @@ impl WorldPage {
             .iter()
             .map(|(path, problem)| {
                 let detail = match read(path) {
-                    // The system's words stay out of the list; the repair pane keeps them.
                     Some(Err(fault)) => BrokenDetail {
                         cause: fault.cause().to_owned(),
                         hover: fault.headline(),
@@ -1092,7 +987,6 @@ impl WorldPage {
         self.dirty_repairs().next().is_some()
     }
 
-    /// A recovered repair can still need attention after its file stops appearing as broken.
     pub fn dirty_repairs(&self) -> impl Iterator<Item = &str> {
         self.repair
             .iter()
@@ -1107,8 +1001,6 @@ impl WorldPage {
         }
     }
 
-    /// A campaign change is blocked while a draft or a generated NPC is unsaved, so these
-    /// belong to the campaign that was open.
     fn set_campaign(&mut self, id: Uuid) {
         if self.campaign != Some(id) {
             self.campaign = Some(id);
@@ -1128,11 +1020,8 @@ impl WorldPage {
             self.reveal = None;
             self.repair = None;
             self.kept_repairs.clear();
-            // Typed Log lines are kept, by campaign; the switch guard counts them as unsaved.
             self.reader.keep_log_lines();
             self.move_held(HeldMove::Drop);
-            // The ticks' store keeps them: each shows only in its own campaign (`TickOwner`), and
-            // a campaign change is none of a tick's end events.
             self.tick_error = None;
         }
     }
@@ -1142,7 +1031,6 @@ impl WorldPage {
         self.open_note(id);
     }
 
-    /// Opens a note in the reader. A held NPC goes to its row above the reader.
     fn open_note(&mut self, id: Uuid) {
         if self.selected != Some(id) {
             self.connection_start = ConnectionPages::default();
@@ -1153,7 +1041,6 @@ impl WorldPage {
         self.open_view(View::Reader);
     }
 
-    /// A new view takes the whole pane. Keep unfinished work for a return visit.
     fn open_view(&mut self, view: View) {
         self.set_view(view);
         self.keep_repair();
@@ -1162,7 +1049,6 @@ impl WorldPage {
         self.error = None;
     }
 
-    /// Another view takes the pane (`HeldMove::Leave`).
     fn leave_card(&mut self) {
         self.move_held(HeldMove::Leave);
     }
@@ -1175,29 +1061,23 @@ impl WorldPage {
         }
     }
 
-    /// An unsaved generated NPC, which Lookup's link must not replace.
     pub fn has_generated(&self) -> bool {
         self.held.held().is_some()
     }
 
-    /// The name of the unsaved generated NPC, for the app's list of unsaved work.
     pub fn held_npc(&self) -> Option<&str> {
         self.held.held().map(|held| held.npc.name.as_str())
     }
 
-    /// The rail's link to the held NPC: its card becomes the view.
     pub fn open_held(&mut self) {
         self.show_held();
     }
 
-    /// Lookup's link kept Lookup's NPC because this page holds its own. The page opens on
-    /// its own card.
     pub fn lookup_kept(&mut self) {
         self.lookup_kept = true;
         self.show_held();
     }
 
-    /// The held NPC's card becomes the view again.
     fn show_held(&mut self) {
         if self.held.held().is_some() {
             self.set_view(View::Reader);
@@ -1208,18 +1088,15 @@ impl WorldPage {
         }
     }
 
-    /// Whether the app should tell this page which NPC Lookup holds.
     pub fn wants_lookup_npc(&self) -> bool {
         self.lookup_kept
     }
 
-    /// The NPC Lookup holds now. When Lookup lets it go, the reason line goes too.
     pub fn set_lookup_npc(&mut self, name: Option<String>) {
         self.lookup_kept &= name.is_some();
         self.lookup_npc = name;
     }
 
-    /// Lookup's generated NPC, with the full help for using the campaign's own names.
     pub fn show_generated(&mut self, card: OpenCard<crate::lookup::GeneratedCard>) {
         self.set_campaign(card.current().campaign);
         self.set_view(View::Reader);
@@ -1257,7 +1134,6 @@ impl WorldPage {
             }
             Err(crate::world::repair::OpenError::Words(error)) => self.error = Some(error.into()),
             Err(crate::world::repair::OpenError::Unread(fault)) => {
-                // The pane is about this file now, as an opened repair would be.
                 self.error = Some(PageError::Unread(Unread {
                     fault,
                     seen: None,
@@ -1269,7 +1145,6 @@ impl WorldPage {
         }
     }
 
-    /// An explicit Directory scope remains the parent when the newly made note opens.
     pub fn place_for_new(
         &self,
         index: &ContentIndex,
@@ -1282,8 +1157,6 @@ impl WorldPage {
         crate::world::SuggestedPlace::of(index, id)
     }
 
-    /// Opening a form keeps a held NPC in its row. Generate NPC shows the held
-    /// NPC's card, where Reroll rolls another.
     fn begin_new(&mut self, kind: &'static str, index: Option<&ContentIndex>) {
         if kind == "generate" && self.held.held().is_some() {
             self.show_held();
@@ -1306,7 +1179,6 @@ impl WorldPage {
         }
     }
 
-    /// Only a fresh generation chooses a place. Rerolls keep the card's place.
     fn roll(&mut self, index: &ContentIndex) {
         let tables = index.npc_tables();
         match crate::npc_generator::roll(&tables) {
@@ -1323,13 +1195,10 @@ impl WorldPage {
         }
     }
 
-    /// Whether the held NPC's card is the view.
     fn card_shown(&self) -> bool {
         self.held.card().is_some()
     }
 
-    /// The page's result, while its own state holds: the discarded NPC while no NPC is held,
-    /// `Note repaired.` while the repaired note is open.
     fn page_messages<'f>(
         &self,
         frame: &'f PaneFrame,
@@ -1346,7 +1215,6 @@ impl WorldPage {
         }
     }
 
-    /// `Undo discard`: the same NPC, with its table facts, on its card again.
     fn undo_discard(&mut self) {
         if matches!(self.held, HeldNpc::Discarded(_)) {
             self.move_held(HeldMove::UndoDiscard);
@@ -1354,9 +1222,6 @@ impl WorldPage {
         }
     }
 
-    /// Tick the question at this place in Open questions: one character of its note, at the
-    /// line its box was drawn from, as read. A changed line, or an open edit form of the note,
-    /// writes nothing and says why in the pane's footer.
     pub fn question(
         &self,
         index: &ContentIndex,
@@ -1379,7 +1244,6 @@ impl WorldPage {
         (self.can_tick(&tick) && crate::world::edit::editable_text(item, index)).then_some(tick)
     }
 
-    /// Recheck at dispatch. A checkbox drawn before Answer opened must not bypass its draft.
     fn can_tick(&self, tick: &Tick) -> bool {
         self.campaign == Some(tick.campaign)
             && self
@@ -1398,8 +1262,6 @@ impl WorldPage {
         true
     }
 
-    /// Open a note's own question in place. Questions opened from the list
-    /// keep its search and paging until the editor closes.
     fn begin_answer(&mut self, note: Uuid) -> View {
         let from = self.view;
         if from == View::Reader && self.selected == Some(note) {
@@ -1433,8 +1295,6 @@ impl WorldPage {
         self.answers.drafts.len()
     }
 
-    /// The editor reports the byte of a live task in its own text. Its line
-    /// numbers omit the title and front matter used by the question index.
     pub fn resume_task(
         &mut self,
         index: &ContentIndex,
@@ -1490,8 +1350,6 @@ impl WorldPage {
             .filter(|draft| self.view == View::Reader && draft.from == Some(View::Reader))
     }
 
-    /// Also reachable when a question is no longer in the index, for example
-    /// after an outside editor removed the source line.
     pub fn answer_neighbours(&self) -> Option<(Option<AnswerTarget>, Option<AnswerTarget>)> {
         use std::ops::Bound::{Excluded, Unbounded};
         let current = self.answers.selected.as_ref()?;
@@ -1549,8 +1407,6 @@ impl WorldPage {
             && self.selected.is_some()
     }
 
-    /// Leaving releases a blank field. A written answer stays in the pager
-    /// but callbacks from its former editor can no longer change it.
     fn leave_answer(&mut self) {
         if let Some(key) = self.answers.selected.as_ref()
             && let Some(draft) = self.answers.drafts.get_mut(key)
@@ -1654,7 +1510,6 @@ impl WorldPage {
         true
     }
 
-    /// Undo still checks the whole line that the action wrote.
     fn untick(
         &mut self,
         index: &ContentIndex,
@@ -1676,8 +1531,6 @@ impl WorldPage {
         }
     }
 
-    /// Set one question's box in its note through the World's one write path, which writes
-    /// only when the file still holds what this act read.
     fn write_tick<'a>(
         reader: &Reader,
         campaign: &Campaign,
@@ -1710,8 +1563,6 @@ impl WorldPage {
         Ok(&item.entry.path)
     }
 
-    /// Open questions' footer: each tick's result with its Undo, newest first (`Done` with
-    /// `Verb::Tick`: one verb for the result and its Undo), then why the last tick wrote nothing.
     fn questions_messages<'f>(
         &self,
         frame: &'f PaneFrame,
@@ -1776,92 +1627,64 @@ impl WorldPage {
     }
 }
 
-/// One row of the list of notes, as any view draws it.
 #[derive(PartialEq)]
 pub struct ListRow {
     pub position: usize,
     pub id: Uuid,
-    /// The row's title: the note's name, or its file's name when two notes share it.
     pub name: String,
-    /// The second line (a fault, a date and status, a file), or empty for a one-line row.
     pub detail: String,
-    /// The part of `detail` that stays beside a search's match line: the fault, or the file
-    /// that tells two notes of one name apart. Empty for none.
     pub kept: String,
-    /// The short form of a fault's words, when the whole does not fit.
     pub narrow: Option<String>,
-    /// Its depth under its group: one `S` step each.
     pub depth: usize,
-    /// The note's path, on hover.
     pub path: String,
 }
 
-/// One group of the list: its kind (3 is a folder), its title and its rows.
 pub struct ListGroup {
     pub show_heading: bool,
-    /// The group's identity, for its fold (`WorldPage::set_folded`).
     pub key: (u8, String),
     pub folder: bool,
     pub title: String,
-    /// How many notes it holds, also while it is folded.
     pub count: usize,
-    /// Places keeps its entire tree so folding a branch never rebuilds unrelated rows.
-    /// Other layouts leave out the rows of folded groups.
     pub rows: Vec<ListRow>,
 }
 
-/// What the page's larger part shows now, in the order `show` decides it.
 pub enum Pane {
     Canvases,
     Repair,
     Unread,
-    /// A creation form, the held NPC's card, or the page's error in place of the body.
     Creation,
     Checks(View),
-    /// The note at this place in the index.
     Note(usize),
-    /// No note open.
     Empty,
 }
 
-/// A press in the held NPC's card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardAct {
     Save,
     Again,
-    /// `Undo reroll`: the card before its last roll.
     UndoReroll,
-    /// One part rolled again; the others stay.
     Reroll(crate::npc_generator::Part),
     Discard,
 }
 
-/// The held NPC's card as data.
 pub struct CardView {
     pub kept_generated: bool,
     pub npc: crate::npc_generator::Generated,
     pub problems: Vec<crate::npc_generator::TableProblem>,
     pub sources: Vec<String>,
     pub destination: Result<String, String>,
-    /// `<name> is not saved. It is in Lookup. …`, while Lookup keeps its own NPC.
     pub kept_in_lookup: Option<String>,
-    /// The card offers `Undo reroll`.
     pub can_undo_reroll: bool,
 }
 
-/// The unreadable note's pane as data.
 pub struct UnreadView {
     pub path: String,
     pub file: String,
-    /// The fault and its recovery, the words of its message.
     pub words: String,
-    /// The system's own words, in Technical details.
     pub system: String,
 }
 
-/// The page's view of the World, for the GPUI page, and its acts.
 impl WorldPage {
-    /// The list's search words.
     pub fn search(&self) -> &str {
         &self.search
     }
@@ -1870,8 +1693,6 @@ impl WorldPage {
         words.clone_into(&mut self.search);
     }
 
-    /// The page belongs to this campaign: a new one starts the page again (`set_campaign`), and
-    /// a reason line about Lookup's NPC ends with the NPC it explains.
     pub fn follow_campaign(&mut self, campaign: Uuid) {
         self.set_campaign(campaign);
         if self.held.held().is_none() {
@@ -1880,8 +1701,6 @@ impl WorldPage {
         }
     }
 
-    /// The checks of the notes, read once per load of the index; `campaign` is the folder the
-    /// repairs read from.
     pub fn refresh(&mut self, index: &ContentIndex, campaign: &Campaign) {
         if let Some(error) = &mut self.card_error
             && let Some(held) = self.held.held()
@@ -1906,8 +1725,6 @@ impl WorldPage {
         });
     }
 
-    /// The header's count words: `3 notes`, `2 notes need fixing`, `1 note cannot be read`,
-    /// each when it is not zero.
     pub fn header_counts(index: &ContentIndex) -> (Option<String>, Option<String>, Option<String>) {
         let broken = index.broken_world.len();
         let faults = index.note_faults();
@@ -1921,8 +1738,6 @@ impl WorldPage {
         )
     }
 
-    /// The list's groups for the search words: found again only when the index loads again or
-    /// the words change.
     pub fn groups(&mut self, index: &ContentIndex) -> Arc<WorldGroups> {
         let search = self.search.trim().to_lowercase();
         let generation = index.generation();
@@ -1937,8 +1752,6 @@ impl WorldPage {
             {
                 kept.groups.clone()
             }
-            // A patch keeps every note's group and place in it (`ContentIndex::follow_step`):
-            // with no words and no filter, the groups stay as they were.
             Some(kept)
                 if kept.layout == layout
                     && search.is_empty()
@@ -1954,8 +1767,6 @@ impl WorldPage {
                 #[cfg(test)]
                 GROUP_SEARCHES.with(|count| count.set(count.get() + 1));
                 let groups = Arc::new(layout.groups(index, &search, &filter));
-                // A mention in prose should not force the DM to type the name
-                // again. Check the matching rows once when the query changes.
                 let can_name_note = crate::world::valid_note_name(&search)
                     && !index.has_file_named(&search)
                     && filter.is_empty()
@@ -1986,8 +1797,6 @@ impl WorldPage {
         self.show_list(self.list_view().map_or(Layout::Places, |view| view.outline));
     }
 
-    /// A canvas uses the space of both columns. Leave the list, its search and
-    /// the selected note together so a return to the list restores all three.
     pub fn show_canvases(&mut self) {
         self.open_view(View::Canvases);
     }
@@ -2095,7 +1904,6 @@ impl WorldPage {
         }
     }
 
-    /// The open campaign's list view in this window.
     fn list_view(&self) -> Option<&ListView> {
         self.lists.get(&self.campaign?)
     }
@@ -2104,14 +1912,12 @@ impl WorldPage {
         Some(self.lists.entry(self.campaign?).or_default())
     }
 
-    /// The list's filter in the open campaign.
     pub fn filter(&self) -> Filter {
         self.list_view()
             .map(|view| view.filter.clone())
             .unwrap_or_default()
     }
 
-    /// The DM changed the list's filter.
     pub fn set_filter(&mut self, filter: Filter) {
         if let Some(view) = self.list_view_mut() {
             view.filter = filter;
@@ -2119,12 +1925,10 @@ impl WorldPage {
         }
     }
 
-    /// The note the filter last let in to show it, for a word under the bar.
     pub fn widened(&self) -> Option<&str> {
         self.list_view()?.widened.as_deref()
     }
 
-    /// Clear the search and location scope only on request. Back restores both.
     pub fn show_in_list(&mut self) {
         self.list_visit += 1;
         if self.layout().stories() {
@@ -2137,10 +1941,6 @@ impl WorldPage {
         self.reveal = self.selected;
     }
 
-    /// The one way a note's row comes into the list after any way in opened it: when the filter
-    /// hides the note, each fact it fails takes the note's own values too (or goes, for a fact
-    /// the note lacks), and the page says so; its group opens. The list then brings the row
-    /// into view. A new note can still be waiting for its first index.
     pub fn take_reveal(&mut self, index: &ContentIndex) -> Option<Uuid> {
         let id = self.reveal?;
         let position = index.position(id)?;
@@ -2191,8 +1991,6 @@ impl WorldPage {
         Some(id)
     }
 
-    /// Whether the group `key` is folded. While a search has words every group shows its
-    /// matches, and no group folds.
     pub fn folded(&self, key: &(u8, String)) -> bool {
         self.search.trim().is_empty()
             && self
@@ -2200,8 +1998,6 @@ impl WorldPage {
                 .is_some_and(|view| view.folded.contains(key))
     }
 
-    /// The group `key` folds (`open` false) or opens. A search shows every group open, so it
-    /// does nothing then.
     pub fn set_folded(&mut self, key: &(u8, String), open: bool) {
         if !self.search.trim().is_empty() {
             return;
@@ -2216,13 +2012,10 @@ impl WorldPage {
         }
     }
 
-    /// A count of the open campaign's fold changes: a list whose rows were made at another count
-    /// folds or opens the changed groups only (`group_rows`).
     pub fn fold_count(&self) -> u64 {
         self.list_view().map_or(0, |view| view.folds)
     }
 
-    /// Only notes in the Places tree share a fold column. No place is a flat group.
     pub fn in_place_tree(&self, index: &ContentIndex, position: usize) -> bool {
         self.tree_shown() && on_tree(index, position)
     }
@@ -2277,7 +2070,6 @@ impl WorldPage {
             .collect()
     }
 
-    /// The rows of the group `key` for the search and filter, as `list_groups` makes them.
     pub fn group_rows(&mut self, index: &ContentIndex, key: &(u8, String)) -> Vec<ListRow> {
         let groups = self.groups(index);
         groups
@@ -2285,11 +2077,9 @@ impl WorldPage {
             .map_or_else(Vec::new, |rows| self.list_rows(index, rows))
     }
 
-    /// The page has nothing at all: no note, no search, no form, no NPC and no error.
     pub fn is_empty(&mut self, index: &ContentIndex) -> bool {
         self.view != View::Canvases
             && index.broken_world.is_empty()
-            // A Session can request the campaign's first World note.
             && index.world_checks().requests().is_empty()
             && !self.campaign.is_some_and(|id| self.files.has_result(id))
             && !self
@@ -2306,11 +2096,8 @@ impl WorldPage {
             && self.error.is_none()
     }
 
-    /// The list's groups and rows for the search words.
     pub fn list_groups(&mut self, index: &ContentIndex) -> Vec<ListGroup> {
         let groups = self.groups(index);
-        // Only a visible heading can fold. A previously folded group might
-        // become the sole tree after a deletion, with no heading to reopen it.
         let show_heading = match self.layout() {
             Layout::Directory(_) => false,
             Layout::Places if groups.len() == 1 => !groups.contains_key(&places_key()),
@@ -2333,8 +2120,6 @@ impl WorldPage {
             .collect()
     }
 
-    /// Whether the note's row is the chosen one: the reader shows it, and nothing else holds
-    /// the pane.
     pub fn row_selected(&self, id: Uuid) -> bool {
         self.view == View::Reader
             && self.repair.is_none()
@@ -2344,7 +2129,6 @@ impl WorldPage {
             && self.selected == Some(id)
     }
 
-    /// A press on a note's row, or on a link to it in the header's menu.
     pub fn press_note(&mut self, id: Uuid) {
         self.open_note(id);
     }
@@ -2354,9 +2138,6 @@ impl WorldPage {
             .is_some_and(|campaign| self.reader.has_name_draft(campaign, id))
     }
 
-    /// The two rows of checks above the notes (Open questions, Things to check): each view,
-    /// title, detail and whether it is open. A row with nothing left stays while its page is
-    /// open, and until the notes are checked again.
     pub fn check_rows_shown(&mut self) -> Vec<(View, &'static str, String, bool)> {
         let Some((_, checks)) = &self.checks else {
             return Vec::new();
@@ -2398,13 +2179,10 @@ impl WorldPage {
         shown
     }
 
-    /// A press on a check row: its page becomes the view.
     pub fn press_check_row(&mut self, view: View) {
         self.open_view(view);
     }
 
-    /// The notes that cannot be read and match the search: path, row words and hover words, and
-    /// whether its repair is open.
     pub fn broken_rows(&self, index: &ContentIndex) -> Vec<(String, String, String, bool)> {
         let search = self.search.to_lowercase();
         index
@@ -2428,7 +2206,6 @@ impl WorldPage {
             .collect()
     }
 
-    /// Whether the repair of the note at `path`, or its unreadable pane, is open.
     pub fn repair_open(&self, path: &str) -> bool {
         self.repair.as_ref().is_some_and(|r| r.path == path)
             || matches!(
@@ -2437,7 +2214,6 @@ impl WorldPage {
             )
     }
 
-    /// The paths of repairs with unsaved changes whose note no longer needs one.
     pub fn draft_repairs(&self, index: &ContentIndex) -> Vec<String> {
         self.kept_repairs
             .iter()
@@ -2446,7 +2222,6 @@ impl WorldPage {
             .collect()
     }
 
-    /// What the page's larger part shows.
     pub fn pane(&self, index: &ContentIndex) -> Pane {
         if self.view == View::Canvases {
             Pane::Canvases
@@ -2466,17 +2241,14 @@ impl WorldPage {
         }
     }
 
-    /// The held NPC's name, while its card is not the view: its row above the view.
     pub fn held_name(&self) -> Option<&str> {
         self.held.row().map(|held| held.npc.name.as_str())
     }
 
-    /// `Show` on the held NPC's row.
     pub fn press_show_held(&mut self) {
         self.show_held();
     }
 
-    /// A missing link can suggest a name, never replace a draft.
     pub fn new_from_link(&mut self, name: &str, index: &ContentIndex) {
         self.begin_named(name, index, None);
     }
@@ -2506,8 +2278,6 @@ impl WorldPage {
         self.switch_form(next);
     }
 
-    /// Keep the kind chosen by New or Undo and give the restored fields a fresh visit.
-    /// Named suggestions can have independent drafts, even when names collide.
     fn switch_form(&mut self, next: NewForm) {
         let Some(open) = &mut self.new else { return };
         let next = OpenNew::open(open.id.kind, next);
@@ -2548,7 +2318,6 @@ impl WorldPage {
         }
     }
 
-    /// Search operators and filter values are never note titles.
     pub fn search_name(&mut self, index: &ContentIndex) -> Option<&str> {
         if self.search.trim().is_empty() {
             return None;
@@ -2560,7 +2329,6 @@ impl WorldPage {
             .then_some(self.search.trim())
     }
 
-    /// A choice of New (`note`, a built-in type, or `generate`).
     pub fn press_new(&mut self, kind: &'static str, index: Option<&ContentIndex>) {
         if kind != "generate"
             && let Some(index) = index
@@ -2579,7 +2347,6 @@ impl WorldPage {
         self.begin_new(kind, index);
     }
 
-    /// The creation form's kind, while one is open.
     pub fn new_kind(&self) -> Option<&'static str> {
         self.new.as_ref().map(|open| open.id.kind)
     }
@@ -2588,7 +2355,6 @@ impl WorldPage {
         self.new.as_ref().map(|open| open.id)
     }
 
-    /// All callbacks, including Enter and Escape, act on the form they came from.
     pub fn new_action(&mut self, id: NewId, action: NewAction<'_>) {
         let Some(open) = self.new.as_mut().filter(|open| open.id == id) else {
             return;
@@ -2646,7 +2412,6 @@ impl WorldPage {
         }
     }
 
-    /// The form's Name and Type words.
     pub fn new_fields(&self) -> (&str, &str) {
         self.new.as_ref().map_or(("", ""), |open| {
             (open.form.name.as_str(), open.form.note_type.as_str())
@@ -2673,7 +2438,6 @@ impl WorldPage {
         }
     }
 
-    /// Whether the New form's Name asked for the keyboard (the form just opened), once.
     pub fn take_focus_new_name(&mut self) -> bool {
         self.new
             .as_mut()
@@ -2688,7 +2452,6 @@ impl WorldPage {
         }
     }
 
-    /// Escape puts the form away, preserving this kind's unfinished name and type.
     fn leave_new(&mut self) {
         self.error = None;
         self.hide_new();
@@ -2719,7 +2482,6 @@ impl WorldPage {
         }
     }
 
-    /// Only successful creation, explicit discard or a campaign switch can drop the form.
     fn cancel_new(&mut self) {
         let Some(open) = self.new.take() else { return };
         self.error = None;
@@ -2765,7 +2527,6 @@ impl WorldPage {
         }
     }
 
-    /// Open the new note after its own form or card has ended.
     fn made(
         &mut self,
         campaign: &Campaign,
@@ -2779,7 +2540,6 @@ impl WorldPage {
         self.reader.focus_new_text(id);
     }
 
-    /// Return the deleted selection so the list can open its nearest note.
     pub fn follow_creation_undo(
         &mut self,
         active: Option<&Campaign>,
@@ -2853,8 +2613,6 @@ impl WorldPage {
             }
             return None;
         }
-        // A discard still owns its Undo. Check the slot at commit, even if
-        // a different reader pressed Undo before the new card was rolled.
         let lookup_busy = lookup.generated().is_some() || lookup.discarded_name().is_some();
         let undone = self.creations.poll(
             active,
@@ -2892,7 +2650,6 @@ impl WorldPage {
         None
     }
 
-    /// The held NPC's card, while it is the view.
     pub fn card(&self, index: &ContentIndex) -> Option<CardView> {
         let held = self.held.card()?;
         let npc = &held.npc;
@@ -2918,7 +2675,6 @@ impl WorldPage {
         })
     }
 
-    /// The DM's own name for the held NPC, before Save.
     pub fn set_generated_name(&mut self, words: &str) {
         if let Some(held) = self.held.card_mut() {
             self.kept_generated = false;
@@ -2933,7 +2689,6 @@ impl WorldPage {
         }
     }
 
-    /// A partial and a full roll use the same card and the same Undo.
     fn reroll(&mut self, action: Reroll, index: &ContentIndex) {
         if let Some(card) = self.held.card_mut() {
             self.error = card
@@ -2943,7 +2698,6 @@ impl WorldPage {
         }
     }
 
-    /// A press in the held NPC's card.
     pub fn card_act(&mut self, act: CardAct, campaign: &Campaign, index: &ContentIndex) {
         let Some(held) = self.held.card() else {
             return;
@@ -2998,8 +2752,6 @@ impl WorldPage {
         }
     }
 
-    /// The page's error words, and whether they stand under a form (in its footer) or in place
-    /// of the body (with Cancel).
     pub fn error_words(&self) -> Option<(&str, bool)> {
         match &self.error {
             Some(PageError::Words(words)) => Some((words, self.new.is_some() || self.card_shown())),
@@ -3011,13 +2763,10 @@ impl WorldPage {
         }
     }
 
-    /// The error's Cancel.
     pub fn cancel_error(&mut self) {
         self.error = None;
     }
 
-    /// The unreadable note's pane. A later load that no longer lists the file ends it, and a
-    /// fixed note opens; after Try again, a file still listed opens again.
     pub fn unread_view(&mut self, index: &ContentIndex, campaign: &Campaign) -> Option<UnreadView> {
         let Some(PageError::Unread(unread)) = &mut self.error else {
             return None;
@@ -3058,7 +2807,6 @@ impl WorldPage {
         })
     }
 
-    /// The unreadable pane's `Try again`: the folder is read again first.
     pub fn unread_again(&mut self) {
         if let Some(PageError::Unread(unread)) = &mut self.error {
             unread.again = true;
@@ -3066,12 +2814,10 @@ impl WorldPage {
         }
     }
 
-    /// The open repair, for its view.
     pub fn repair_mut(&mut self) -> Option<&mut crate::world::repair::Repair> {
         self.repair.as_mut()
     }
 
-    /// The open repair was saved: the repaired note opens with `Note repaired.`.
     pub fn repair_saved(&mut self, campaign: &Campaign) {
         let Some(repair) = self.repair.take() else {
             return;
@@ -3081,9 +2827,6 @@ impl WorldPage {
         self.repaired = self.selected;
         self.results
             .record(PageKept(crate::world::PageResult::Repaired));
-        // The repair is the newer result. A change result kept from before the note broke has
-        // nothing left to undo, and would hide `Note repaired.`. Another note's rename keeps its
-        // Undo.
         self.reader.clear_notice();
         if let Some(id) = repair.entry_id() {
             self.reader.end_name_change_of(campaign, id);
@@ -3091,17 +2834,14 @@ impl WorldPage {
         self.reload.add(crate::lookup::Changed::Everything);
     }
 
-    /// A press on a repair row (the list's `Cannot be read` and `Repair drafts`).
     pub fn press_repair(&mut self, campaign: &Campaign, path: &str) {
         self.open_repair(campaign, path);
     }
 
-    /// The checks of the notes, for the checks view.
     pub fn checks(&self) -> Option<&crate::world::checks::Checks> {
         self.checks.as_ref().map(|(_, checks)| &**checks)
     }
 
-    /// A press in a checks view: a page opens at its heading, or a question is ticked.
     pub fn press_open(&mut self, index: &ContentIndex, page: usize, heading: Option<String>) {
         self.open_passage(
             index.items[page].entry.id,
@@ -3130,8 +2870,6 @@ impl WorldPage {
         self.passage.as_ref().map_or(0, |jump| jump.id)
     }
 
-    /// The footer of the open pane, as plain lines: the reader's for the note at `item`, the
-    /// page's result, the ticks of Open questions, then the trackers' history (`more`).
     pub fn footer_plain(
         &mut self,
         frame: &PaneFrame,
@@ -3194,7 +2932,6 @@ impl WorldPage {
         messages.into_plain()
     }
 
-    /// The creation pane's footer shows Lookup's held NPC and the last save error.
     pub fn creation_footer(
         &self,
     ) -> Vec<design::outcome::plain::PlainLine<crate::world::FooterAct>> {
@@ -3216,8 +2953,6 @@ impl WorldPage {
         messages.into_plain()
     }
 
-    /// A footer press in the page's panes: the page's result and ticks are taken here, the
-    /// reader's by the reader.
     pub fn footer_press_plain(
         &mut self,
         press: design::outcome::Press<crate::world::FooterAct>,
@@ -3290,8 +3025,6 @@ impl WorldPage {
         }
     }
 
-    /// What a reader's press asks of the page: another note, Lookup for a missing one, or a
-    /// new load of the notes.
     pub fn take_nav(&mut self, nav: Nav, index: &ContentIndex) {
         match nav {
             Nav::Item(position) => self.visit(index.items[position].entry.id),
@@ -3316,12 +3049,10 @@ impl WorldPage {
         }
     }
 
-    /// The selected note, for a check.
     pub fn selected(&self) -> Option<Uuid> {
         self.selected
     }
 
-    /// Answer shares its tab and history entry with Open questions.
     pub fn view(&self) -> View {
         match self.view {
             View::Answer => View::Questions,
@@ -3330,7 +3061,6 @@ impl WorldPage {
     }
 }
 
-/// One row of the list: the note's name or file, its fault, dates or status.
 pub fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow {
     let entry = &index.items[position].entry;
     let duplicate = index.duplicate_world.contains_key(&entry.path);
@@ -3415,7 +3145,6 @@ mod tests {
         )
     }
 
-    /// A campaign with an open question, a problem and a note that cannot be read.
     fn held_npc_campaign(dir: &std::path::Path) -> (Campaign, Arc<ContentIndex>) {
         let campaign = Campaign::local(Uuid::new_v4(), "Held", dir);
         for (path, text) in [
@@ -3479,8 +3208,6 @@ mod tests {
             page.recover(&mut drafts, &campaign, Some(&index));
             assert!(drafts.invalid());
             assert_eq!(page.answer().unwrap().words().2, "Rook");
-            // Another checkpoint must not lose the original answer when the
-            // valid slot has to hold more than one draft.
             assert!(page.start_answer(second.clone()));
             let visit = page.answer().unwrap().id();
             page.answer_action(visit, AnswerAction::Edit("At the gate"));
@@ -3535,8 +3262,6 @@ mod tests {
         page.recover(&mut drafts, &campaign, Some(&index));
     }
 
-    /// A campaign change keeps typed Log words, by their campaign: the switch guard counts
-    /// them, and a reader of another campaign never shows them.
     #[test]
     fn a_campaign_change_keeps_typed_log_words() {
         let mut page = WorldPage::default();
@@ -3557,8 +3282,6 @@ mod tests {
         assert!(!page.take_focus_new_name());
         assert!(page.reader.has_unsaved_edits());
         assert_eq!(page.reader.unsaved_edits(), vec![(id, "Hob".to_owned())]);
-        // A world entry's text with unsaved words counts too, named once though both readers
-        // share it: by the reader where the DM wrote it.
         let dir = tempfile::tempdir().unwrap();
         let (campaign, index) = held_npc_campaign(dir.path());
         let rook = splat::character::stable_id("NPCs/Rook.md");
@@ -3585,7 +3308,6 @@ mod tests {
         world.reader.texts().save_pending();
         assert!(!world.reader.has_unsaved_edits(), "saved");
 
-        // If a different writer got there first, recovery preserves both versions.
         let path = dir.path().join("NPCs/Rook.md");
         let original = std::fs::read_to_string(&path).unwrap();
         let outside = format!("{original}Outside words.\n");
@@ -3595,8 +3317,6 @@ mod tests {
         texts.save_pending();
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         texts.recover(&mut drafts, &campaign);
-        // The file became writable again. If this process dies before the first
-        // retry, the next one must still have the draft.
         std::fs::write(&path, &original).unwrap();
         drafts.restart();
         Reader::default().texts().recover(&mut drafts, &campaign);
@@ -3631,13 +3351,10 @@ mod tests {
         files
     }
 
-    /// The held NPC's row shows above another view, and its card is not the view: what the
-    /// page's caller reads (`WorldPage::card`), not only `HeldNpc`'s state.
     fn row_shown(page: &WorldPage, index: &ContentIndex, npc: &str) -> bool {
         page.held_name() == Some(npc) && page.card(index).is_none()
     }
 
-    /// The pane's footer words and Undo labels, with no note open.
     fn footer(page: &mut WorldPage, index: &ContentIndex, campaign: &Campaign) -> Vec<String> {
         page.footer_plain(&PaneFrame::new(), None, index, campaign, |_, _| ())
             .into_iter()
@@ -3714,9 +3431,6 @@ mod tests {
         assert_eq!(page.proposed_place(), None, "a repair needs its own source");
     }
 
-    /// AD1/SD1/FD1: an unsaved generated NPC is a held draft. Every path to another view keeps
-    /// it in one row above that view, Show brings its card back, and Save writes it once.
-    /// Each path's failure is collected, so one fault build names every path it breaks.
     #[test]
     fn iter15_d_ad1_every_path_keeps_a_held_npc() {
         let dir = tempfile::tempdir().unwrap();
@@ -3746,7 +3460,6 @@ mod tests {
         let rolled = page.held.card().cloned().unwrap();
         assert!(page.card(&index).is_some(), "the card shows");
 
-        // The card, answer, repair and creation form all have separate drafts.
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
         let rook_path = dir.path().join("NPCs/Rook.md");
         let original = std::fs::read(&rook_path).unwrap();
@@ -3869,7 +3582,6 @@ mod tests {
                     let form = page.new_kind() == Some("npc");
                     page.set_new_name("Tam");
                     page.create(&campaign, &index);
-                    // The New form's save writes only its own note.
                     form && page.new_kind().is_none() && npc_files(dir.path()) == ["Tam.md"]
                 }),
             ),
@@ -3881,7 +3593,6 @@ mod tests {
             let shown = row_shown(&page, &index, &npc);
             if !(reached && kept && shown) {
                 failed.push(format!("{id}: reached {reached}, kept {kept}, row {shown}"));
-                // Hold the same NPC again so the next path starts from the same state.
                 page.held = HeldNpc::Card(OpenCard::new(rolled.clone()));
                 continue;
             }
@@ -3890,7 +3601,6 @@ mod tests {
                 failed.push(format!("{id}: Show did not bring the card back"));
             }
         }
-        // Lookup's link and Generate NPC open the held card, never a new NPC.
         for (id, open) in [
             (
                 "AD1-lookup-link",
@@ -3920,7 +3630,6 @@ mod tests {
         );
         assert!(held(&page).is_none(), "no row after the save");
 
-        // Saving a card or a storyline must leave the other forms alone.
         page.press_note(id_of("Harbor"));
         page.press_new("note", Some(&index));
         page.set_note_type("Guild");
@@ -3941,7 +3650,6 @@ mod tests {
         assert_eq!(page.proposed_place(), None);
         page.create(&campaign, &index);
         assert!(page.new_kind().is_none());
-        // A frame with the previous index can draw before the new note arrives.
         let story = page.selected().unwrap();
         assert_eq!(page.take_reveal(&index), None);
         let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -3953,7 +3661,6 @@ mod tests {
         assert_eq!(page.proposed_place(), Some("Harbor"));
         page.cancel_new();
 
-        // A new built-in has its own slot whether it is the open or the held form.
         for (kind, name) in [("organization", "The watch"), ("event", "The parade")] {
             page.press_new(kind, Some(&index));
             assert_eq!(page.new_fields(), ("", ""));
@@ -3966,7 +3673,6 @@ mod tests {
         assert_eq!(page.new_fields(), ("The watch", ""));
         page.cancel_new();
 
-        // Each link keeps its own name and type while another form is open.
         page.new_from_link("Court", &index);
         let court = page.new_id().unwrap();
         page.new_action(court, NewAction::Type("Guild"));
@@ -3982,7 +3688,6 @@ mod tests {
         page.press_new("note", Some(&index));
         assert_eq!(page.new_fields(), ("Tower", ""));
 
-        // Edit a second draft, then Undo the first discard. Both drafts survive.
         page.new_from_link("Court", &index);
         page.set_note_type("Guild");
         page.discard_new();
@@ -4011,7 +3716,6 @@ mod tests {
         page.recover(&mut drafts, &campaign, Some(&index));
         assert!(drafts.is_empty());
 
-        // A later selection or a change of campaign supersedes a pending reveal.
         page.press_note(story);
         assert_eq!(page.take_reveal(&index), None);
         page.press_note(rook);
@@ -4031,7 +3735,6 @@ mod tests {
         assert_eq!(page.take_reveal(&fresh), None);
     }
 
-    /// Every move of the held NPC from every state: the one table of `HeldNpc::step`.
     #[test]
     fn the_held_npc_moves_by_one_table() {
         let named = |name: &str| Held {
@@ -4043,7 +3746,6 @@ mod tests {
             problems: Vec::new(),
             sources: Vec::new(),
         };
-        // A state as words: its kind and its NPC's name.
         let words = |state: &HeldNpc| match state {
             HeldNpc::None => "none".to_owned(),
             HeldNpc::Card(card) => format!("card {}", card.current().npc.name),
@@ -4068,7 +3770,6 @@ mod tests {
             "undo discard",
             "drop",
         ];
-        // Each state, and its next state after each act, in the order of `acts`.
         let table = [
             (HeldNpc::None, "card B, none, none, none, none, none, none"),
             (
@@ -4100,7 +3801,6 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// Discard keeps the same NPC through a visit elsewhere. A new NPC replaces its Undo.
     #[test]
     fn iter15_d_ad1_discard_has_undo() {
         let dir = tempfile::tempdir().unwrap();
@@ -4112,7 +3812,6 @@ mod tests {
         let npc = held(&page).unwrap();
         let attributes = page.held.card().unwrap().npc.attributes.clone();
 
-        // The campaign gains a name table and a broken trait table after the initial roll.
         std::fs::write(
             dir.path().join("Tables.md"),
             "<!-- splat:rolls key=npc-name dice=1d2 -->\n\n| d2 | Name |\n|---|---|\n| 1-2 | Ferryman |\n\n<!-- splat:rolls key=npc-want dice=1d6 -->\n\n| d6 | Want |\n|---|---|\n| 1 | Tally |\n",
@@ -4164,7 +3863,6 @@ mod tests {
         assert!(page.card(&index).is_some());
         assert!(!footer(&mut page, &index, &campaign).contains(&notice));
 
-        // A visit elsewhere leaves the NPC's Undo available.
         page.card_act(CardAct::Discard, &campaign, &index);
         assert!(footer(&mut page, &index, &campaign).contains(&notice));
         page.press_check_row(View::Problems);
@@ -4174,7 +3872,6 @@ mod tests {
         );
         assert!(npc_files(dir.path()).is_empty(), "Discard writes nothing");
 
-        // A new NPC replaces a waiting Undo, so Undo never replaces an unsaved NPC.
         page.press_new("generate", Some(&index));
         page.card_act(CardAct::Discard, &campaign, &index);
         page.press_new("generate", Some(&index));
@@ -4210,8 +3907,6 @@ mod tests {
         );
     }
 
-    /// The list's groups are found once per load of the index and set of search words: a quiet
-    /// frame searches no note.
     #[test]
     fn groups_found_once_per_load_and_search() {
         let dir = tempfile::tempdir().unwrap();
@@ -4295,7 +3990,6 @@ mod tests {
                 .contains("Line 3 opens a list")
         );
 
-        // A changed index re-reads the note. Failure to read it uses its current indexed error.
         let mut unreadable = ContentIndex::load(&[], None).unwrap();
         unreadable
             .broken_world
@@ -4306,7 +4000,6 @@ mod tests {
             "The file cannot be opened"
         );
 
-        // A move, rename, deletion or repair removes the old row on the next index.
         let recovered = ContentIndex::load(&[], None).unwrap();
         page.refresh_checks(&recovered, |_| {
             panic!("A recovered index needs no repair reads")

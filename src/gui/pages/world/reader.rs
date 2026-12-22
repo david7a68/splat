@@ -1,7 +1,4 @@
 //! The note reader: the title line and its
-//! actions, the Log field, the file line, the note's faults with their repairs, the value rows
-//! with Change and their pickers, the note's text, what other notes say about it, and the pane's
-//! footer. Every act is the reader's own (`world::model`).
 mod relationships;
 mod sections;
 pub(in crate::gui::pages) mod visits;
@@ -24,14 +21,10 @@ use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The label column of a value row.
 const LABEL_COLUMN: f32 = 104.0;
 
-/// The widest value column.
 pub(super) const VALUE_COLUMN: gpui::Pixels = px(240.0);
 
-/// A handler that acts on the note `id` with the host's reader, its item, the notes and the
-/// campaign; the `Nav` an act returns goes to the host.
 fn on_item<E: ?Sized + 'static>(
     cx: &mut Context<SplatRoot>,
     host: Host,
@@ -49,15 +42,12 @@ fn on_item<E: ?Sized + 'static>(
     })
 }
 
-/// Open the note `to`. A press carries the note's identity, not its place in the index: a
-/// reload between the draw and the press moves places, and the note may be gone.
 fn go(
     to: Uuid,
 ) -> impl Fn(&mut crate::world::Reader, &Item, &ContentIndex, &Campaign) -> Option<Nav> {
     move |reader, _, index, _| reader.go_to(index.position(to)?)
 }
 
-/// Keep the specific occurrence, including for a Session in a read-only pane.
 fn go_excerpt(
     to: Uuid,
     origin: crate::world::lines::SourceLine,
@@ -69,7 +59,6 @@ fn go_excerpt(
     }
 }
 
-/// The open note's pane: the reader as the pane's body, its messages in the footer.
 pub(super) fn render(
     root: &mut SplatRoot,
     campaign: &Campaign,
@@ -137,8 +126,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// Whose note reader a view draws (one `world::Reader` each): the World page's, or
-/// Lookup's compact one beside any page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Host {
     World,
@@ -146,10 +133,6 @@ pub(crate) enum Host {
 }
 
 impl Host {
-    /// An element id of this host's reader: World's as given, Lookup's with `lookup-` before
-    /// its name. Both readers can be open at once, on the same note: a part that keeps state
-    /// by its own id (a Markdown roll table, a layer's anchor) or that the harness finds by it
-    /// must not be the other reader's (`both_readers::no_id_is_in_both_readers`).
     pub(crate) fn id(self, id: impl Into<gpui::ElementId>) -> gpui::ElementId {
         use gpui::ElementId;
         let id = id.into();
@@ -165,7 +148,6 @@ impl Host {
         }
     }
 
-    /// The host's reader.
     pub(crate) fn reader(self, root: &mut SplatRoot) -> &mut crate::world::Reader {
         match self {
             Host::World => &mut root.app.world_page.reader,
@@ -173,13 +155,9 @@ impl Host {
         }
     }
 
-    /// Go where a reader's act or link leads: World's page opens the note (or asks Lookup for a
-    /// missing one), Lookup shows it.
     pub(crate) fn take_nav(self, root: &mut SplatRoot, nav: Nav, index: &ContentIndex) {
         match self {
             Host::World => {
-                // Adding a member changes the NPC but leaves the guild open.
-                // Keep the picker’s focus when this is already the destination.
                 let follow = matches!(nav, Nav::Item(_))
                     || matches!(nav, Nav::Return { show, .. } if root.app.world_page.selected() != Some(show));
                 root.app.world_page.take_nav(nav, index);
@@ -191,7 +169,6 @@ impl Host {
         }
     }
 
-    /// The place of the host's editor of a world entry's text (`world::texts::Place`).
     pub(crate) fn place(self) -> Place {
         match self {
             Host::World => Place::World,
@@ -199,8 +176,6 @@ impl Host {
         }
     }
 
-    /// An inline field can be open on both surfaces. Only the field that has
-    /// the keyboard claims Ctrl+S, including when a button in it has focus.
     fn inline_context(self) -> &'static str {
         match self {
             Host::World => "WorldStatus",
@@ -220,7 +195,6 @@ impl Host {
         self.focused_field(window).is_some()
     }
 
-    /// The host's scroll and its heading jump.
     pub(crate) fn jump(self, root: &mut SplatRoot) -> &mut Jump {
         match self {
             Host::World => &mut root.pages.world.jump,
@@ -229,38 +203,24 @@ impl Host {
     }
 }
 
-/// A reader's scroll columns and the heading a link asked it to show (`asked`).
 #[derive(Default)]
 pub(crate) struct Jump {
     reveal_initiative: Option<Uuid>,
-    /// A follow or history step gives this note the keyboard when the reader draws it.
     pub(crate) resume_text: Option<Uuid>,
     log_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     inline_origin: kit::pane_step::Detour<(Uuid, Uuid)>,
     pub(super) copied: Option<kit::Copied<super::footer::CopyOwner>>,
     undo_widths: kit::messages::UndoWidths,
-    /// The reader's own snapshot, open only for the conflict that requested it.
     comparison: kit::comparison::Review,
     connections: Option<Connections>,
     connection_size: usize,
     campaign: Option<Uuid>,
-    /// A campaign may share a note ID with another campaign. Each pane keeps
-    /// its own places, including each passage visited within the same note.
     visits: Vec<(Reading, Visit)>,
-    /// Each reader can revisit different passages within one note.
     pub(super) passage: u64,
     destination: DestinationState,
-    /// This reader's typed jump to a heading: its own, so another reader of the same note never
-    /// takes it. It ends as `kit::markdown::jump` says, or when the reader no longer shows that
-    /// note (`pages::end_heading_asks`).
     pub(crate) asked: kit::markdown::PaneJump<Uuid>,
-    /// This reader's find in the note it shows (`kit::find`): the pane's bar and the note's
-    /// documents share it.
     pub(crate) find: kit::FindHandle,
-    /// The reader's Log, text and draft review controls, each with its own focus handle.
     fields: Vec<(Field, gpui::FocusHandle)>,
-    /// Keep the caret when following a link back from another note. Only the
-    /// current editor (last) can own the reader's keys. History belongs to the draft.
     editors: visits::Visits<(Uuid, Uuid, u64)>,
 }
 
@@ -275,16 +235,13 @@ enum DestinationState {
     Missing(Reading, BodyRevision, String),
 }
 
-/// Controls whose focus the reader checks when routing Escape or Save.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Field {
     Log,
     Review,
-    /// The world entry's text (its `NoteEditor`).
     Text,
 }
 
-/// The last item is the one on screen. A quiet frame leaves it in place.
 pub(in crate::gui::pages) fn recent<K: Eq, V: Clone>(
     items: &mut Vec<(K, V)>,
     key: K,
@@ -313,8 +270,6 @@ fn recent_mut<K: Eq, V>(
     &mut items.push_mut((key, value)).1
 }
 
-/// The scroll position, expanded excerpts and original session jump have
-/// the same lifetime. Each reader visit owns exactly one set.
 #[derive(Default)]
 struct Visit {
     scroll: gpui::ScrollHandle,
@@ -333,7 +288,6 @@ impl Jump {
         )
     }
 
-    /// Both readers keep the full name on a narrow Undo's hint and key path.
     pub(crate) fn footer_room(&mut self, width: gpui::Pixels) -> kit::messages::Room<'_> {
         self.undo_widths.frame();
         kit::messages::Room {
@@ -342,12 +296,10 @@ impl Jump {
         }
     }
 
-    /// The scroll column of note `id`, made at its top when the note has none.
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         self.visit(id).scroll.clone()
     }
 
-    /// The focus handle of `field`'s box, made once.
     pub(super) fn field(&mut self, field: Field, cx: &mut gpui::App) -> gpui::FocusHandle {
         if let Some((_, handle)) = self.fields.iter().find(|(kept, _)| *kept == field) {
             return handle.clone();
@@ -357,7 +309,6 @@ impl Jump {
         handle
     }
 
-    /// Access the reader's actual editor. A check must not create one.
     #[cfg(test)]
     pub(crate) fn editor(
         &self,
@@ -371,7 +322,6 @@ impl Jump {
         handle.clone()
     }
 
-    /// The campaign and note whose text editor has the keyboard, if one does.
     pub(crate) fn writing(&self, window: &Window, cx: &gpui::App) -> Option<(Uuid, Uuid)> {
         self.editors
             .current()
@@ -379,7 +329,6 @@ impl Jump {
             .map(|(&(campaign, id, _), _)| (campaign, id))
     }
 
-    /// Whether one of `fields` had the keyboard in the last frame drawn.
     fn focused(&self, fields: &[Field], window: &Window, cx: &gpui::App) -> bool {
         self.fields
             .iter()
@@ -387,7 +336,6 @@ impl Jump {
     }
 }
 
-/// Ctrl+S is local to the visible reader. A clean or blocked field still takes the key.
 fn field_save_key(root: &mut SplatRoot, host: Host, window: &Window, cx: &gpui::App) -> bool {
     let status = host.focused_field(window);
     let review = host.jump(root).focused(&[Field::Review], window, cx);
@@ -439,7 +387,6 @@ pub(crate) fn lookup_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::
     field_save_key(root, Host::Lookup, window, cx)
 }
 
-/// Save only the reader whose editor has the keyboard, before the rest of the page.
 pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::App) -> bool {
     for host in [Host::Lookup, Host::World] {
         let visible = match host {
@@ -454,9 +401,6 @@ pub(crate) fn text_save_key(root: &mut SplatRoot, window: &Window, cx: &gpui::Ap
     root.app.page == crate::Page::World && field_save_key(root, Host::World, window, cx)
 }
 
-/// A followed link's heading in the note `id`, as `host`'s reader keeps it: its jump asks for
-/// it once, and the text scrolls to it once its place is known. Every reader of a host's note
-/// calls this, with a campaign open or not.
 pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
     if host == Host::Lookup {
         root.pages.lookup.jump.campaign = root.app.campaigns.active_id();
@@ -473,8 +417,6 @@ pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
     }
 }
 
-/// The choice a link to several notes waits for (`world::Reader::choose_link`): its words and
-/// one link to each note. Lookup draws it with no entry open too.
 pub(crate) fn link_choices(
     root: &mut SplatRoot,
     host: Host,
@@ -513,7 +455,6 @@ pub(crate) fn link_choices(
             )
             .wrap()
             .on_click(kit::clicked(cx, move |root| {
-                // Reading a package does not require a writable campaign.
                 if let Some(index) = root.app.lookup.index()
                     && index.generation() == generation
                     && let Some(nav) = host.reader(root).choose_many(&index, position)
@@ -537,8 +478,6 @@ pub(crate) fn link_choices(
     )
 }
 
-/// Keep the route to the editable session visible at any excerpt, including
-/// the end of a long note. Recheck the session and the passage at the press.
 pub(crate) fn session_header(
     pane: kit::Pane,
     root: &mut SplatRoot,
@@ -605,7 +544,6 @@ pub(crate) fn session_header(
     }))]))
 }
 
-/// The reader's body for the note `item`, in `host`'s reader.
 pub(crate) fn render_reader(
     root: &mut SplatRoot,
     host: Host,
@@ -626,8 +564,6 @@ pub(crate) fn render_reader(
     let inline_focused = host.inline_focused(window);
     let text_focused = jump.focused(&[Field::Text], window, cx);
     let mut facts = host.reader(root).body_facts(item, index, Some(campaign));
-    // Keep the path and repair links on screen when they identify a problem.
-    // A clean typed note only needs them in its actions.
     let file = facts.file_line.take_if(|line| {
         !facts.plain_note
             && !line.shared_name
@@ -649,7 +585,6 @@ pub(crate) fn render_reader(
                 .is_some_and(|view| view.wide),
         |column| column.max_w(theme::READER_MEASURE).ml_auto(),
     );
-    // A link to several notes waits for the DM's choice, above the text.
     column = column.children(link_choices(root, host, index, cx));
     column = column
         .relative()
@@ -660,9 +595,6 @@ pub(crate) fn render_reader(
         .child(title_line(root, host, item, index, campaign, file, cx));
     let log = log_field(root, host, item, index, campaign, cx);
     let editing = host.reader(root).editing(id, campaign);
-    // While a field of the reader has the keyboard, Escape is the field's, not Lookup's. A
-    // field that this frame does not draw holds nothing, wherever the focus was left.
-    // A world entry the DM can edit: its text is written where it is read.
     let writable = crate::world::edit::editable_text(item, index);
     let inline_open = host.reader(root).has_open_fields();
     let status_active = inline_open && inline_focused;
@@ -686,13 +618,11 @@ pub(crate) fn render_reader(
     {
         column = column.children(super::stories::for_note(&shared, at, host, cx));
     }
-    // Empty value blocks add no blank band in either reader.
     let mut empty_value_block = false;
     if editing {
         column = column.child(super::panes::review_draft(
             root, host, item, index, campaign, cx,
         ));
-        // Leave the other fields open below the review in their usual order.
         let fields: Vec<_> = host.reader(root).open_fields().collect();
         for field in fields {
             column = column.child(inline_field(root, host, item, field, true, window, cx));
@@ -719,7 +649,6 @@ pub(crate) fn render_reader(
         );
         empty_value_block = false;
     }
-    // The note by its place in the shared index this frame reads (one load: one generation).
     let shared = root
         .app
         .lookup
@@ -791,10 +720,6 @@ pub(crate) fn render_reader(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// An entry's text as the reader shows every entry: its stat
-/// block or facts, its sections, then the tracker history of a house rule note in play and what
-/// other notes say about it, then the closed end sections. Its related, feature and spell links
-/// open their notes here; a note link in its words follows from this note; a dice number rolls.
 fn entry_text(
     host: Host,
     (index, at): (std::sync::Arc<ContentIndex>, usize),
@@ -811,15 +736,12 @@ fn entry_text(
 ) -> AnyElement {
     let item = &index.items[at];
     let id = item.entry.id;
-    // The words come from the index's item, and from the file's own parse when the reader
-    // reads that (`fault_entry`): the text is made again when either is new.
     let words = (
         fault
             .as_ref()
             .map_or(item.revision(), |fault| fault.revision()),
         item.revision(),
     );
-    // The entry by its id, at its place in the notes at the press.
     let go = kit::on_edit(
         cx,
         move |root, to: &crate::gui::pages::reader::entry::EntryLink| {
@@ -840,7 +762,6 @@ fn entry_text(
         words,
         move || {
             let item = &index.items[at];
-            // The item's reading is the one its title line reads.
             let (entry, reading) = match fault.as_deref() {
                 None => (&item.entry, item.reading().cloned()),
                 Some(fault) => (&**fault, fault.reading().ok().flatten()),
@@ -869,7 +790,6 @@ fn entry_text(
     .into_any_element()
 }
 
-/// Resolve each link from the note it belongs to, including links inside embeds.
 fn follow_destination(
     host: Host,
     cx: &Context<SplatRoot>,
@@ -883,7 +803,6 @@ fn follow_destination(
     })
 }
 
-/// World, Lookup and section tiles return the same draft's snapshot after each edit or step.
 pub(crate) fn text_edited(
     root: &SplatRoot,
     campaign: Uuid,
@@ -914,8 +833,6 @@ pub(crate) fn text_stepped(
     texts.snapshot(campaign, id)
 }
 
-/// A first line for the summary above the built-in headings. Opening a
-/// fresh note, in the reader or on a card, writes nothing until typing.
 pub(crate) const SUMMARY_LINE: splat_content_ui::note_editor::FreshLine =
     splat_content_ui::note_editor::FreshLine {
         at: 0,
@@ -923,7 +840,6 @@ pub(crate) const SUMMARY_LINE: splat_content_ui::note_editor::FreshLine =
         then: "\n\n",
     };
 
-/// An unfinished answer owns its source checkbox in every reader.
 pub(crate) fn resume_task(
     id: Uuid,
     cx: &Context<SplatRoot>,
@@ -954,7 +870,6 @@ pub(crate) fn resume_task(
     }
 }
 
-/// Keep the same editor and input handle when a file conflict pauses saving.
 fn text_editor(
     root: &mut SplatRoot,
     host: Host,
@@ -989,8 +904,6 @@ fn text_editor(
     let new_note = host.reader(root).take_text_focus(id);
     if new_note || resume {
         handle.follow(&view.snapshot, window, cx);
-        // Inline creation leaves the source editor active. On the first follow,
-        // offer the same summary line as New. A saved caret takes precedence.
         let first_follow = resume && handle.at_rest(cx) && {
             let kind = crate::world::world_type(&item.entry);
             kind.has_starter_sections(&view.words)
@@ -1012,8 +925,6 @@ fn text_editor(
             if let Some(bytes) = target.range(&view.snapshot) {
                 handle.follow(&view.snapshot, window, cx);
                 if target.heading().is_some() && view.snapshot.headings().holds(bytes.start) {
-                    // Leave the heading drawn for the reader's jump. A link
-                    // followed while writing puts the caret below its title.
                     if handle.focused(window, cx) {
                         let headings = view.snapshot.headings();
                         let list = headings.as_slice();
@@ -1036,8 +947,6 @@ fn text_editor(
                 }
                 None
             } else if target.heading().is_some() && !view.snapshot.words.is_empty() {
-                // Quotes and lists have drawn headings outside the outline.
-                // Let the complete drawing decide whether one is missing.
                 jump.destination =
                     DestinationState::Drawing(here, view.snapshot.revision, target.missing());
                 None
@@ -1063,7 +972,6 @@ fn text_editor(
             Some(warning)
         }
         DestinationState::Drawing(..) | DestinationState::Missing(..) => {
-            // A later edit must not satisfy a request for an earlier draft.
             jump.asked.shown(None);
             None
         }
@@ -1077,8 +985,6 @@ fn text_editor(
     }
     let focus = host.jump(root).field(Field::Text, cx);
     let missing = matches!(view.state, TextState::Missing);
-    // Links in the editable words resolve from this file. Each embedded note
-    // resolves its own links.
     let file = crate::lookup::NoteFile::of(&item.entry);
     if host == Host::World {
         super::repair_link(root, &file, &handle, window, cx);
@@ -1120,8 +1026,6 @@ fn text_editor(
         editor.on_table(move |act, window, cx| on_table(&act, window, cx))
     })
     .scroll_in(scroll)
-    // An empty input can take the keyboard, but has no reader rows to
-    // report a landing. The host ends its request when the visit changes.
     .when(!view.words.is_empty(), |editor| editor.lands(landing))
     .find(find)
     .on_note_link(follow)
@@ -1202,8 +1106,6 @@ fn text_editor(
             div()
                 .w_full()
                 .track_focus(&focus)
-                // Escape clears a selection first. Without a selection it leaves
-                // the reader's text and keeps Lookup open.
                 .on_key_down(
                     cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
                         if !selected
@@ -1223,7 +1125,6 @@ fn text_editor(
         .into_any_element()
 }
 
-/// Compare on request. Keep the review with this reader, even when both show the same draft.
 fn text_conflict(
     host: Host,
     item: &Item,
@@ -1320,7 +1221,6 @@ fn text_conflict(
         .into_any_element()
 }
 
-/// Keep the actions below the title. The unsaved mark never precedes a control.
 fn title_line(
     root: &mut SplatRoot,
     host: Host,
@@ -1333,7 +1233,7 @@ fn title_line(
     let id = item.entry.id;
     let unsaved = root.app.world_note_unsaved(id) || root.app.world_page.has_name_draft(id);
     let pin = if host == Host::Lookup && root.app.lookup.reading_section().is_some() {
-        None // Both buttons stay with the fixed Lookup controls.
+        None
     } else {
         crate::gui::pages::screen::placement::pin_button(root, id, host.id("world-pin"), cx)
     };
@@ -1446,7 +1346,6 @@ fn title_line(
     kit::v_flex()
         .w_full()
         .child(
-            // The title and kind line, with the note's picture beside them when it has one.
             div().min_w_0().max_w_full().child(
                 div()
                     .max_w(if host == Host::Lookup {
@@ -1482,8 +1381,6 @@ fn title_line(
         .into_any_element()
 }
 
-/// `Add to Log`'s field under the title, while it is open: the stamp, then the field. Enter adds
-/// the line. Escape leaves a typed draft in place.
 fn log_field(
     root: &mut SplatRoot,
     host: Host,
@@ -1526,7 +1423,6 @@ fn log_field(
     if view.select || view.focus {
         reader.log_selected(campaign_id, id);
     }
-    // Yield the keyboard to the page until the return control has been drawn.
     let enter = on_key(cx, move |root, campaign, index, window, cx| {
         let Some(at) = index.position(id) else {
             return;
@@ -1612,8 +1508,6 @@ fn log_field(
                     .track_focus(&host.jump(root).field(Field::Log, cx))
                     .child(field),
             )
-            // Keep both choices together when Lookup is narrow. Opening a Log
-            // line must bring the choices into view along with its field.
             .child(kit::button::inline_form_actions(cancel, add))
             .when(view.more, |row| {
                 row.child(
@@ -1646,7 +1540,6 @@ fn log_field(
     )
 }
 
-/// The file line, then every warning and repair of the note, at the reader measure.
 fn faults(
     facts: &BodyFacts,
     host: Host,
@@ -1784,7 +1677,6 @@ fn faults(
     column.into_any_element()
 }
 
-/// A message with its whole words on hover.
 fn with_hint(
     id: impl Into<gpui::ElementId>,
     message: kit::Message,
@@ -1797,8 +1689,6 @@ fn with_hint(
         .child(message)
 }
 
-/// Keep the common actions within one press, and offer the note type's other
-/// suggestions in Add field. Set fields always have their own Change action.
 fn values(
     root: &mut SplatRoot,
     host: Host,
@@ -1812,8 +1702,6 @@ fn values(
     let id = item.entry.id;
     let reader = &mut host.reader(root);
     let rows = reader.value_rows(item, index);
-    // One Change column (AI1): `L` after the widest value, which wraps in the column when it is
-    // wider than the reader's value room.
     let picker_key = reader.picker_view().map(|view| view.key);
     let mut column_width = px(0.);
     let rows = rows
@@ -1870,8 +1758,6 @@ fn values(
         let story_status = key == "status" && crate::world::stories::is_story(item);
         if writable && unset && !pending {
             add_picker |= picker_key == Some(key);
-            // Keep the NPC's combat and group shortcuts. A story needs its
-            // stage, and an event needs its dates. Other additions share one menu.
             let kind = crate::world::world_type(&item.entry);
             let quick = match key {
                 "status" | "when" | "until" | "creature" => true,
@@ -2022,7 +1908,6 @@ fn values(
     column.into_any_element()
 }
 
-/// Build each value once. Its width travels with the words and type that produced it.
 fn display_value(
     host: Host,
     item: &Item,
@@ -2116,7 +2001,6 @@ fn display_value(
     }
 }
 
-/// A missing value: its name with the warning mark, then ` · Not found`, in the warning colour.
 fn missing(name: &str, window: &Window) -> (gpui::Pixels, AnyElement) {
     let warning = theme::colors().result.warning;
     let mut width = px(0.);
@@ -2139,7 +2023,6 @@ fn missing(name: &str, window: &Window) -> (gpui::Pixels, AnyElement) {
     (width, row.into_any_element())
 }
 
-/// Both readers use the same label column.
 pub(super) fn value_label(label: &str) -> gpui::Div {
     let label = match label {
         "Disposition toward party" => "Disposition",
@@ -2152,7 +2035,6 @@ pub(super) fn value_label(label: &str) -> gpui::Div {
         .child(kit::secondary_text(label.to_owned()))
 }
 
-/// A labelled value: the muted label column, the value, then its Change `L` after it.
 fn value_row(
     label: &str,
     value: AnyElement,
@@ -2175,8 +2057,6 @@ fn value_row(
         )
 }
 
-/// The place link's chooser: each file it matches, with `Always use this one` in the Change
-/// column while the pane has room, else under the file.
 fn place_chooser(
     host: Host,
     item: &Item,
@@ -2198,10 +2078,6 @@ fn place_chooser(
         column = column.child(
             kit::wrapping_row()
                 .child(
-                    // The file fills the value column, so its action starts in the Change
-                    // column. Where the row has no room for both (Lookup's panel), the action
-                    // takes the next line rather than run over the file: a link does not wrap
-                    // inside a row (kit `Link::wrap`).
                     div().flex_none().min_w(width).child(
                         kit::Link::object(
                             host.id(("world-place-file", at)),
@@ -2236,10 +2112,6 @@ fn place_chooser(
     column.into_any_element()
 }
 
-/// The open picker of a value: a `kit::Picker` over the campaign's notes (Place, Part of) or
-/// creatures (Stat block). A blank search starts with Clear value. When a new note
-/// can be created, put matches first, then Clear value and Create. Part of also shows
-/// Remove and Cancel. The other pickers close as their search closes.
 fn picker(
     root: &mut SplatRoot,
     host: Host,
@@ -2261,9 +2133,6 @@ fn picker(
         reader.picker_focused();
         kit::picker::open(picker_id.clone(), window, cx);
     } else if !is_link_list(key) && !kit::menu::is_open(&picker_id, window, cx) {
-        // Its search closed with no choice (Escape, a press outside): so does the picker, and
-        // its trigger with it. The picker gives the keyboard back to the Change button or empty row
-        // that opened it.
         reader.escape();
         window.refresh();
         return div().into_any_element();
@@ -2295,9 +2164,6 @@ fn picker(
     .search_name(view.label)
     .placeholder(placeholder)
     .clear("Clear value");
-    // The value now: the note's place or stat block. Part of has several: its first group
-    // stands for them, so `Clear value` is not marked while it has one (the groups are left
-    // out of the rows, so no row is marked either).
     let now = if is_link_list(key) {
         leave_out.get(1).and_then(|group| index.position(*group))
     } else {
@@ -2403,13 +2269,11 @@ fn change_id(host: Host, key: &str) -> gpui::ElementId {
 
 pub(crate) const NEEDS_TYPE: &str = "Give this note a type in World before linking it here.";
 
-/// The indexed choices, excluding the note itself and its existing groups.
 struct ValueChoices {
     key: &'static str,
     leave_out: Vec<Uuid>,
 }
 
-/// A parent for a new note must be a location that still resolves.
 pub(crate) fn place_choices(note: Uuid) -> impl kit::PickerSource<SplatRoot, Key = Uuid> {
     ValueChoices {
         key: "new_parent",
@@ -2417,8 +2281,6 @@ pub(crate) fn place_choices(note: Uuid) -> impl kit::PickerSource<SplatRoot, Key
     }
 }
 
-/// A search or generated card has no source note to exclude. Its parent
-/// stays with that search or card, independent of the open World note.
 pub(crate) fn creation_place(
     id: &'static str,
     current: Option<&crate::world::SuggestedPlace>,
@@ -2459,7 +2321,6 @@ impl ValueChoices {
     }
 }
 
-/// Blank lists keep their order. Typed searches rank names before picking.
 enum ValueMatches {
     Listed(Found),
     Ranked(Vec<usize>),
@@ -2487,8 +2348,6 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
             return Some(ValueMatches::Ranked(ranked));
         }
         if !words.is_empty() {
-            // The filter's index includes aliases, paths and plain notes. Only
-            // the title and aliases can choose a match for a relationship.
             let names = index.filter_options(crate::lookup::filters::Op::Mentions);
             let found = names.find(words, &[]);
             let list = self.list(&index);
@@ -2660,8 +2519,6 @@ impl kit::PickerSource<SplatRoot> for ValueChoices {
     }
 }
 
-/// Enter, the focused shortcut and the button commit this field only. Escape leaves
-/// unfinished words where the DM can return to them.
 fn inline_field(
     root: &mut SplatRoot,
     host: Host,
@@ -2681,8 +2538,6 @@ fn inline_field(
     let select = reader.take_inline_select(key);
     let unsaved = reader.field_unsaved(key);
     let id = item.entry.id;
-    // A choice commits just this value. Keep a rejected save in the normal
-    // draft editor below, with its retry and discard actions.
     if key == InlineField::Visibility && !unsaved {
         let menu_id = host.id("world-visibility-menu");
         if select {
@@ -2852,7 +2707,6 @@ fn inline_field(
         .into_any_element()
 }
 
-/// The form that adds an NPC with no stat block to the run.
 fn join_form(
     root: &mut SplatRoot,
     host: Host,
@@ -3003,7 +2857,6 @@ fn join_form(
     Some(form.into_any_element())
 }
 
-/// A duplicate note's values, read only.
 fn duplicate_values(
     host: Host,
     item: &Item,
@@ -3019,10 +2872,6 @@ fn duplicate_values(
     column.into_any_element()
 }
 
-/// A plain note's text, by its sections (the first heading is the title).
-/// A note link follows from this note (a link to several notes
-/// waits for the DM's choice); a web link opens, a bold name goes to Lookup, a dice number rolls;
-/// a followed link's heading scrolls into view.
 fn note_text(
     root: &mut SplatRoot,
     host: Host,
@@ -3036,8 +2885,6 @@ fn note_text(
         return column.child(editor).into_any_element();
     }
     let follow = follow_destination(host, cx);
-    // Each host's own id: a table's typed roll and result belong to the reader that asked
-    // (`roll_table::roll_state`), so Lookup never shows World's.
     let name = match host {
         Host::World => "world-text",
         Host::Lookup => "lookup-text",
@@ -3070,8 +2917,6 @@ fn note_text(
         .into_any_element()
 }
 
-/// The acts under a roll table in note `id`'s words, which the host's reader takes
-/// (`world::Reader::press_table`): `Add to roll tables` and `Add to Log`.
 fn table_acts(host: Host, id: Uuid, cx: &mut Context<SplatRoot>) -> OnTable {
     std::rc::Rc::new(cx.listener(
         move |root: &mut SplatRoot, act: &crate::roll_table::TableAct, _, cx| {
@@ -3091,11 +2936,9 @@ fn table_acts(host: Host, id: Uuid, cx: &mut Context<SplatRoot>) -> OnTable {
     ))
 }
 
-/// A handler of a press under a roll table.
 pub(crate) type OnTable =
     std::rc::Rc<dyn Fn(&crate::roll_table::TableAct, &mut Window, &mut gpui::App)>;
 
-/// A pane navigates to headings and searches. A pinned note follows names through its tile.
 enum NoteHost {
     Pane {
         landing: kit::markdown::Landing,
@@ -3109,12 +2952,6 @@ enum NoteHost {
     },
 }
 
-/// A read-only note or pinned copy shows one document of all its sections,
-/// each under its heading (where a followed link's jump lands), with its dice, roll tables and
-/// note links. One document has one placement and one Tab order, so a note of many sections
-/// builds only the rows near the view. Its words are made once for each version of the note
-/// (`Item::revision`) and given to the document as one shared string, so a quiet frame makes no
-/// text and compares none. Each reader has its own id so its table rolls stay with it.
 #[derive(IntoElement)]
 struct NoteSections {
     id: gpui::ElementId,
@@ -3125,7 +2962,6 @@ struct NoteSections {
     host: NoteHost,
 }
 
-/// The read-only note in a pin keeps its folds and roll tables. It has no write or log action.
 pub(crate) fn pinned_note(
     id: gpui::ElementId,
     index: Arc<ContentIndex>,
@@ -3149,9 +2985,6 @@ pub(crate) fn pinned_note(
     .into_any_element()
 }
 
-/// The reader removes storage sections and redraws heading text. Each
-/// section body is copied intact, so its byte offset is sufficient to
-/// locate an excerpt even if several sections have the same heading.
 struct ReadNote {
     words: SharedString,
     snapshot: Snapshot,
@@ -3169,8 +3002,6 @@ impl ReadNote {
         let body = &item.entry.body;
         for section in crate::library::presentation::reading_sections(body, &item.entry.name) {
             kit::markdown::push_section(&mut words, &section.title, section.body);
-            // reading_sections returns slices of this body. An empty
-            // section carries no source text and cannot supply a passage.
             if !section.body.is_empty()
                 && let Some(start) =
                     (section.body.as_ptr() as usize).checked_sub(body.as_ptr() as usize)
@@ -3281,7 +3112,6 @@ impl RenderOnce for NoteSections {
             ),
             None => (None, None),
         };
-        // A note with no sections (only its title) draws no document: no reader of it is painted.
         if words.is_empty() {
             return div().children(warning).into_any_element();
         }
@@ -3319,8 +3149,6 @@ impl RenderOnce for NoteSections {
     }
 }
 
-/// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
-/// section, each property a fact line. Its open state is the note's (its id is in the section's).
 fn properties(host: Host, item: &Item) -> Option<AnyElement> {
     let properties = item.properties()?.clone();
     Some(
@@ -3344,8 +3172,6 @@ fn properties(host: Host, item: &Item) -> Option<AnyElement> {
     )
 }
 
-/// A window of source notes, rebuilt on a change of selection, index or page only.
-/// One page bounds each section separately so a large town never hides recent play.
 struct Connections {
     id: Uuid,
     generation: u64,
@@ -3361,7 +3187,6 @@ struct Connections {
 
 impl Connections {
     fn size(height: gpui::Pixels) -> usize {
-        // Allow for the heading and page controls. A short window can still scroll.
         ((height - theme::XXL * 6.0) / theme::Density::Read.control())
             .floor()
             .max(24.0) as usize
@@ -3369,7 +3194,6 @@ impl Connections {
 
     fn new(item: &Item, index: &ContentIndex, size: usize, start: ConnectionPages) -> Self {
         let mut all = crate::world::related::related_facts(item, index);
-        // Omit only repeated kinds. A summary or the resident's location is useful.
         let compact = |pages: &mut [crate::world::related::PageFacts]| {
             if let Some(first) = pages.first()
                 && pages.len() > 1
@@ -3508,8 +3332,6 @@ fn connection_view<'a>(
     view
 }
 
-/// Keep the note's tasks in its own pane, even when Connections is hidden.
-/// The editable text already shows the questions. Expand only to act on them.
 fn note_questions(
     page: &crate::world::page::WorldPage,
     index: &ContentIndex,
@@ -3556,7 +3378,6 @@ fn note_questions(
     Some(section.default_open(page.answering_from_note()))
 }
 
-/// A short list is easier to read under the note than in a nearly empty column.
 pub(super) fn needs_column(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {
     let lines = connection_view(root, Host::World, item, index).lines;
     lines >= 4
@@ -3564,8 +3385,6 @@ pub(super) fn needs_column(root: &mut SplatRoot, item: &Item, index: &ContentInd
             && root.app.sessions.open_threads(index).is_some())
 }
 
-/// Decide before allocating the side column. Share the reader’s bounded cache,
-/// including when Directory or a hidden column leaves the note on its own.
 pub(super) fn has_connections(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {
     let view = connection_view(root, Host::World, item, index);
     if view.lines > 0 || crate::world::model::accepts_members(item, index) {
@@ -3925,8 +3744,6 @@ fn related(
     column.into_any_element()
 }
 
-/// The built-in types or one of the DM's own. Confirm the old and new
-/// types before writing, even when the choice came from a text field.
 fn make_type(
     root: &mut SplatRoot,
     host: Host,
@@ -4060,7 +3877,6 @@ mod both_readers {
     use crate::gui::harness::Shell;
     use crate::gui::kit::probe;
 
-    /// The `id:` targets drawn both left of Lookup's column (World's reader) and in it.
     fn in_both(shell: &mut Shell) -> Vec<String> {
         let edge = shell
             .expect_bounds("Resize Lookup column", "Lookup is open beside the page")
@@ -4078,9 +3894,6 @@ mod both_readers {
         twice
     }
 
-    /// World's reader and Lookup's, open on the same note at once, never share an element id:
-    /// a field, an editor or a roll table keyed by its id would show the other reader's words
-    /// (as Lookup once showed World's roll result), and the harness would find the wrong one.
     #[test]
     fn no_id_is_in_both_readers() {
         let mut shell = Shell::new("world-lookup-ids", Seed::Campaign);
@@ -4091,7 +3904,6 @@ mod both_readers {
         shell.click(&format!("id:world-note-{}", rook.as_u128() as u64));
         shell.press("ctrl-k");
         shell.type_text("Rook Ambry");
-        // The Log and Status fields open in both readers (the page's first).
         for act in ["Add to Log", "Change Status"] {
             let places = probe::find_all(act);
             assert_eq!(places.len(), 2, "{act} shows in both readers");

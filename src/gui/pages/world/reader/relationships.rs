@@ -12,8 +12,6 @@ pub(super) fn type_menu(host: Host) -> &'static str {
     }
 }
 
-/// An explicit World scope applies only in World. Lookup starts from the
-/// note it shows. A new parent must never be a child of its own source.
 pub(super) fn parent(
     root: &SplatRoot,
     host: Host,
@@ -32,8 +30,6 @@ pub(super) fn parent(
     Some(place)
 }
 
-/// Only an explicit Create writes. Choosing a type, changing the proposed
-/// parent or discarding leaves the field and the target folder untouched.
 pub(super) fn preview(
     host: Host,
     id: Uuid,

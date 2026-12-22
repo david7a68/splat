@@ -1,6 +1,4 @@
 //! The page's larger part: the held NPC's row, then
-//! the repair, an unreadable note, a creation form or the held NPC's card, a checks view, the
-//! open note, or no note. Each is a pane whose messages sit in its footer.
 use super::{SplatRoot, act, footer, on_key, on_words};
 use crate::design::DiskConflictChoice;
 use crate::design::save_row::{Changed, Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight};
@@ -14,7 +12,6 @@ use gpui::{
     px,
 };
 
-/// The pane the page shows now.
 pub(super) fn render(
     root: &mut SplatRoot,
     campaign: &Campaign,
@@ -50,7 +47,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// A separate draft above the reader. Its status comes before the NPC's name.
 fn held_row(name: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
     kit::npc_card::held_row(
         name,
@@ -60,20 +56,16 @@ fn held_row(name: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
     )
 }
 
-/// A pane with its footer lines.
 fn pane(
     id: impl Into<gpui::ElementId>,
     footer: Vec<AnyElement>,
     body: impl IntoElement,
 ) -> AnyElement {
     let pane = kit::Pane::form(id, &super::detail_scope()).messages(footer);
-    // A quiet action hangs its horizontal padding in this gutter. Keep the whole
-    // target inside the scroll clip, including the leftmost button on a wrapped row.
     pane.child(div().w_full().pl(theme::S).child(body))
         .into_any_element()
 }
 
-/// No note open: the advice, with the page's result and lost Log lines in the footer.
 fn empty(
     root: &mut SplatRoot,
     campaign: &Campaign,
@@ -109,7 +101,6 @@ fn empty(
     )
 }
 
-/// A creation form, the held NPC's card, or the page's error with its Dismiss button.
 fn creation(
     root: &mut SplatRoot,
     index: &ContentIndex,
@@ -140,7 +131,6 @@ fn creation(
     }
     let page = &root.app.world_page;
     if let Some((words, false)) = page.error_words() {
-        // M0607: the error in place of the page's body, with Dismiss at the message's words.
         column = column.child(
             kit::Message::new(kit::Tone::Error, words.to_owned()).action(
                 kit::Button::secondary("world-error-dismiss", "Dismiss")
@@ -154,7 +144,6 @@ fn creation(
     pane("world-creation", footer, column)
 }
 
-/// The parent belongs to this draft, even when the reader opens another note.
 fn suggested_place(
     root: &SplatRoot,
     index: &ContentIndex,
@@ -203,7 +192,6 @@ fn suggested_place(
     )
 }
 
-/// The fields, the help or destination, then the two actions.
 fn new_form(
     root: &mut SplatRoot,
     id: NewId,
@@ -247,7 +235,6 @@ fn new_form(
                 .world_page
                 .new_action(id, NewAction::Create(campaign, index));
         }));
-    // Enter creates. Escape puts this kind's draft away until the DM opens it again.
     let enter = |cx: &mut Context<SplatRoot>| {
         on_key(cx, move |root, campaign, index, _, _| {
             root.app
@@ -358,7 +345,6 @@ fn new_form(
         .into_any_element()
 }
 
-/// World keeps a place suggestion above the shared NPC controls and table details below.
 fn card_view(
     card: crate::world::page::CardView,
     shortcut: bool,
@@ -449,8 +435,6 @@ fn card_view(
     column.into_any_element()
 }
 
-/// A card's table file opens as a note link does (`markdown_view::send_note_link`):
-/// the frame logic's `Splat::route` opens it in Lookup, by its path, not by a search.
 pub(crate) fn open_note(root: &mut SplatRoot, path: &str) {
     crate::markdown_view::send_note_link(&root.ctx, path.to_owned(), None);
 }
@@ -561,7 +545,6 @@ fn answer_editor(
         .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
 }
 
-/// A question uses the same box and Answer command in the list and in the reader.
 pub(super) fn question_row(
     page: &crate::world::page::WorldPage,
     index: &ContentIndex,
@@ -627,7 +610,6 @@ pub(super) fn question_row(
     }
 }
 
-/// A separate cursor per section. The object name disambiguates controls on one page.
 fn problem_controls<K: Clone + 'static>(
     title: &'static str,
     previous: Option<K>,
@@ -651,7 +633,6 @@ pub(super) struct QuestionMatches {
     found: crate::world::checks::Findings,
 }
 
-/// The checks views: Open questions (with a box to tick each) and Things to check.
 fn checks(
     root: &mut SplatRoot,
     campaign: &Campaign,
@@ -686,7 +667,6 @@ fn checks(
     } else {
         theme::READER_MEASURE
     });
-    // One page's lines, then its name.
     let by_page = |column: gpui::Div,
                    found: &crate::world::checks::Findings,
                    current: usize,
@@ -895,7 +875,6 @@ fn checks(
             } else if next.is_none() {
                 total - found.groups_from(current).take(ROWS).count()
             } else {
-                // Page turns retain their source cursor even when another note changes.
                 offset
             };
             let previous = previous.map(|at| (at, start.saturating_sub(ROWS)));
@@ -997,8 +976,6 @@ fn checks(
             });
         for (row, ((lines, name), from)) in wanted.range(current.clone()..).take(ROWS).enumerate() {
             let name = name.clone();
-            // One source at a time. A commonly missing name can occur across the
-            // whole campaign, so never build a control for every note here.
             let source_at = root
                 .pages
                 .world
@@ -1173,8 +1150,6 @@ fn checks(
     pane("world-problems", footer, column)
 }
 
-/// A note that the system will not read: its file, how to recover it, `Try again` and
-/// `Close note`, and the system's words in Technical details. Nothing here writes the file.
 fn unread(
     root: &mut SplatRoot,
     campaign: &Campaign,
@@ -1227,8 +1202,6 @@ fn unread(
     pane("world-unread", Vec::new(), column)
 }
 
-/// The repair of a note that cannot be read: its file, then the source editor and its save row,
-/// or, when the file changed under the draft, the two versions and the choice.
 fn repair(
     root: &mut SplatRoot,
     campaign: &Campaign,
@@ -1321,10 +1294,8 @@ fn repair(
             root.app.world_page.repair_saved(campaign);
         }
     });
-    // One rule for the save row: a draft Save refuses is Invalid, changed or not; after Save
-    // failed on the disk it stays open to try again, with secondary emphasis.
     let mut state = DraftState::new(
-        DraftOrigin::Saved, // a repair edits a file on disk
+        DraftOrigin::Saved,
         Changed::from(view.dirty),
         Primary::Draft,
     )
@@ -1344,8 +1315,6 @@ fn repair(
             handle
         }
     };
-    // The field takes the spare height after the heading, save row and actual
-    // diagnostic. Long diagnostics scroll as a group below the field.
     let editor = div().flex_1().min_h(px(120.0)).child(
         kit::TextEditor::new(
             gpui::ElementId::Name(format!("world-repair-text-{}", view.path).into()),
@@ -1373,7 +1342,6 @@ fn repair(
             cx.notify();
         }),
     ));
-    // Keep the problem beside Invalid. A line number returns to the actual error in source.
     controls = controls.children(footer);
     if let Some(number) = view.line {
         controls = controls.child(kit::h_flex().child(kit::button::line([
@@ -1407,7 +1375,6 @@ fn repair(
         .into_any_element()
 }
 
-/// Copy and resolve a changed World file, including a repair or a field edit.
 pub(super) fn conflict_message(
     words: impl Into<SharedString>,
     (copy, overwrite, reload): (gpui::ElementId, gpui::ElementId, gpui::ElementId),
@@ -1453,10 +1420,6 @@ enum SaveFor {
     Recovered(super::reader::Host),
 }
 
-/// The save row: the draft's state word, Discard (or a clean form's Cancel), the reason, and
-/// Save at the row's end. Every part comes from the one rule of a save row
-/// (`design::save_row::DraftState`): the word and its tone, Save's weight and why it waits,
-/// Discard or Cancel, and the reason, with `host`'s ids.
 fn save_row(
     state: &DraftState<'_>,
     form: SaveFor,
@@ -1480,7 +1443,6 @@ fn save_row(
         .min_h(theme::Density::Scan.control())
         .child({
             let status = state.status();
-            // Named for the harness by its word (`Save row: Invalid`).
             kit::target(
                 kit::status(&kit::Status::of(&status))
                     .relative()
@@ -1492,16 +1454,12 @@ fn save_row(
         line =
             line.child(kit::Button::quiet(host.id("world-discard"), "Discard").on_click(discard));
     } else if state.cancel_shown() {
-        // A clean form loses nothing: Cancel always closes it. What waits for the form to close
-        // is the reason after it, not a lock on it.
         line = line.child(kit::Button::quiet(host.id("world-cancel"), "Cancel").on_click(discard));
     }
     let reason = state
         .row_reason()
         .map(|reason| kit::secondary_text(reason.to_owned()));
     if let SaveFor::Recovered(_) = form {
-        // Either reader can be narrow. Keep the reminder's line even on a clean form
-        // so the first edit moves neither Save nor the note below it.
         return kit::v_flex()
             .child(line.child(div().flex_1()).child(save))
             .child(div().min_h(theme::Type::Small.line_px()).children(reason))
@@ -1513,7 +1471,6 @@ fn save_row(
         .into_any_element()
 }
 
-/// Show a field conflict or the pending values of a recovered draft. Only the DM can apply it.
 pub(super) fn review_draft(
     root: &mut SplatRoot,
     host: super::reader::Host,
@@ -1557,7 +1514,6 @@ pub(super) fn review_draft(
                 }
             },
         ));
-        // What Overwrite does to each value, `L` under the choices, one line apart.
         if !conflict.effects.is_empty() {
             form = form.child(kit::v_flex().pt(theme::L).gap(theme::S).children(
                 conflict.effects.iter().map(|(label, words)| {

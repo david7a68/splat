@@ -1,5 +1,4 @@
 //! The templates in the session folder's `Templates`, and the names filled in them: `{{title}}`,
-//! `{{date}}`, `{{date:<format>}}`, `{{time}}` and the caller's own. Other names stay as written.
 use crate::world::properties::Properties;
 use jiff::{civil, fmt::strtime::BrokenDownTime};
 use serde_yaml_ng::{Mapping, Value};
@@ -85,7 +84,6 @@ impl<'a> Values<'a> {
 }
 
 fn format(words: &str, day: Option<Date>, time: Option<civil::Time>) -> Option<String> {
-    // The longest first, so `MMMM` is not read as `MM` twice.
     const TOKENS: [(&str, &str); 19] = [
         ("YYYY", "%Y"),
         ("MMMM", "%B"),
@@ -141,7 +139,6 @@ fn format(words: &str, day: Option<Date>, time: Option<civil::Time>) -> Option<S
     Some(out)
 }
 
-/// Adapt only the default heading at the start of the body, before filling any names.
 pub fn fill_world(mut template: String, title: &str, stamp: &str) -> String {
     let body = crate::session_notes::split_note(&template)
         .map_or(template.as_str(), |(_, body)| body)
@@ -197,7 +194,6 @@ pub fn note_from(filled: &str, own: &Mapping, name: &str) -> Result<String, Stri
         format!(" {name}")
     };
     if let Properties::Read(fields) = Properties::read(Some(front)) {
-        // A copy of a note holds its identity: the new note would be a second copy of it.
         let mut held = splat::content::IDENTITY_FIELDS.to_vec();
         held.retain(|field| fields.contains_key(*field));
         if !held.is_empty() {
@@ -239,7 +235,6 @@ mod tests {
             ),
             "# Rook 12\n2026-11-01 19:05 Sunday, November 1st 2026 Week of 1/11/26 7:05 PM {{unknown}} {{tp.date}} x {{"
         );
-        // A date field that is no date keeps its words, and a format of it stays as written.
         let session = Values {
             date_words: "Midsummer",
             date: None,

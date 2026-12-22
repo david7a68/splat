@@ -1,5 +1,4 @@
 //! The one rename of `[[links]]` across a campaign's notes. Each file is its own guarded write;
-//! a file that changed or cannot be written is kept and named.
 use crate::design::results::FileEvent;
 use crate::file_act::{self, WriteUndo};
 use std::path::{Path, PathBuf};
@@ -37,7 +36,6 @@ impl LinkReport {
     }
 }
 
-/// Whether a Markdown link in a note leads to the renamed file.
 type LeadsTo<'a> = &'a dyn Fn(&str, &str) -> bool;
 
 #[derive(Clone, Copy)]
@@ -106,12 +104,9 @@ impl PlannedEdits {
 struct Renamed {
     text: String,
     count: usize,
-    /// The changed properties would not read (a quote in the new name), so they stay.
     properties_stay: bool,
 }
 
-/// The byte order mark's length, the properties and the body. A code fence in one region cannot
-/// hide a link in the other.
 fn parts(text: &str) -> (usize, &str, &str) {
     let words = text.strip_prefix('\u{feff}').unwrap_or(text);
     let (front, body) = crate::session_notes::split_note(words).unwrap_or(("", words));
@@ -307,8 +302,6 @@ impl LinkEdits {
         self.written.iter().map(|file| file.undo.path())
     }
 
-    /// A file written again, or that holds other bytes on reload, leaves the Undo for good.
-    /// True while the Undo still owns a file.
     pub fn check(&mut self, event: &FileEvent<'_>) -> bool {
         self.written.retain(|file| {
             let moved = matches!(event, FileEvent::Reload)
@@ -379,7 +372,6 @@ mod tests {
             std::fs::write(root.join(path), text).unwrap();
         }
         let read: Vec<Linking> = files.iter().map(|(path, _)| linking(root, path)).collect();
-        // C changes after it was read, so its bytes are not the ones the rename read.
         #[allow(clippy::disallowed_methods, reason = "an outside edit")]
         std::fs::write(root.join("C.md"), "C meets [[Old]] again.\n").unwrap();
         let rule = by_name("Old", "New");
@@ -413,8 +405,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["C.md"]
         );
-        // A sync changes B after the rename, and a reload sees it: B leaves the Undo for good,
-        // even when it later holds the rename's bytes again (the sync is undone).
         #[allow(clippy::disallowed_methods, reason = "an outside edit")]
         std::fs::write(root.join("B.md"), "B meets [[New#^gate]] by boat.\n").unwrap();
         assert!(edits.check(&FileEvent::Reload), "A is still the rename's");
@@ -440,8 +430,6 @@ mod tests {
             !edits.check(&FileEvent::Reload),
             "the Undo owns no file now"
         );
-        // Rename A changes X and Y; an unrelated rename B then changes X too. Undo of A puts
-        // back Y, and X keeps B's change (and A's, which B's bytes hold): A names X.
         #[allow(clippy::disallowed_methods, reason = "a test's fixture")]
         std::fs::write(root.join("X.md"), "X: [[Old]] by [[Cave]].\n").unwrap();
         #[allow(clippy::disallowed_methods, reason = "a test's fixture")]
@@ -472,15 +460,11 @@ mod tests {
         );
         assert_eq!(kept[0].path, "X.md");
         assert_eq!(b.files(), 1);
-        // A refused check writes nothing.
         let read = vec![linking(root, "A.md")];
         assert!(LinkEdits::write(read, Vec::new(), names(&rule), || Err("No.".into())).is_err());
         assert_eq!(on_disk("A.md"), files[0].1);
     }
 
-    /// Properties whose changed lines would not read keep their bytes, and the note is named;
-    /// its words still change. A relative Markdown link that the caller's rule says leads to
-    /// the moved file takes the new file name, escaped, and its other parts stay.
     #[test]
     fn properties_that_would_not_read_stay_and_markdown_links_follow_the_file() {
         let rule = by_name("Old", "Rook's");

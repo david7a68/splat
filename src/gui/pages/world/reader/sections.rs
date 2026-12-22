@@ -1,5 +1,4 @@
 //! Jump within the current visit's note, from its headings or the search
-//! excerpts. Keep the clicked occurrence even when several lines read alike.
 use super::{Host, SplatRoot, kit};
 use crate::world::{Nav, Passage};
 use gpui::Context;

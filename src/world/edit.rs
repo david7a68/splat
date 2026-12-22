@@ -1,6 +1,5 @@
 //! The window keeps field edits by note and reader. An external change to a text field or a draft recovered
-//! with pending values waits for review. The note's text has its own autosave (`texts`).
-#![warn(deprecated)] // Its old message functions are gone; the parent file still allows them.
+#![warn(deprecated)]
 use super::{
     Change, ChangeKind, Go, InlineField, Nav, Reader, link_name, picked_link, reference,
     world_field,
@@ -21,18 +20,14 @@ use uuid::Uuid;
 pub(super) fn saved(name: &str, path: &str) -> String {
     format!("Saved “{name}” in {path}.")
 }
-/// The faint example in an empty Status field: the rule the value must follow.
 pub const STATUS_HINT: &str = "E.g. alive";
 
-/// Only the DM's own world entries change here. A shared identity must be fixed first.
 pub fn editable(item: &Item, index: &ContentIndex) -> bool {
     item.entry.kind == "world"
         && item.is_private()
         && !index.duplicate_world.contains_key(&item.entry.path)
 }
 
-/// Plain notes in the campaign share the body editor, but have no structured fields.
-/// A separate sessions folder can also supply notes from outside the campaign.
 pub fn editable_text(item: &Item, index: &ContentIndex) -> bool {
     editable(item, index)
         || (item.is_world_note()
@@ -41,8 +36,6 @@ pub fn editable_text(item: &Item, index: &ContentIndex) -> bool {
 }
 
 impl Reader {
-    /// The result belongs to the source file. Let the same reader show its
-    /// guarded Undo when the connection opens that source.
     pub fn link_mention(
         &mut self,
         campaign: &Campaign,
@@ -71,13 +64,9 @@ impl Reader {
     }
 }
 
-/// The front matter, and the title line that the reader shows as the entry's name, with the
-/// blank lines around them. The rest is the text the DM edits.
 pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
     let (front, body) =
         sessions::split_note(file).unwrap_or(("", file.trim_start_matches('\u{feff}')));
-    // Use the name in these bytes after an outside rename. Plain notes
-    // take their name from the file path and need no entry parse.
     let entry = if front.contains("splat_name") {
         Entry::parse("note.md", file).ok()
     } else {
@@ -88,7 +77,6 @@ pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
     Some((&file[..file.len() - text.len()], text))
 }
 
-/// The index and the editor count passage offsets from the same first byte.
 pub fn editor_body<'a>(body: &'a str, name: &str) -> &'a str {
     let mut text = body.trim_start_matches(['\r', '\n']);
     let end = text.find('\n').map_or(text.len(), |at| at + 1);
@@ -102,15 +90,12 @@ pub fn editor_body<'a>(body: &'a str, name: &str) -> &'a str {
     text
 }
 
-/// The note a value's link opens, as the reader finds it, else the note its key or id names.
 pub(super) fn value_target(index: &ContentIndex, value: &Value) -> Option<usize> {
     index
         .world_value_target(value)
         .or_else(|| reference(value).and_then(|reference| index.position_of(&reference)))
 }
 
-/// A value's name as the reader shows it: the name of the note its link opens, else the words
-/// written in the file.
 pub(super) fn value_name(index: &ContentIndex, value: &Value, label: &str) -> String {
     value_target(index, value)
         .map(|at| index.items[at].entry.name.clone())
@@ -123,7 +108,6 @@ pub(super) fn value_name(index: &ContentIndex, value: &Value, label: &str) -> St
         })
 }
 
-/// What the file keeps for a chosen entry: its key, or a link Obsidian can follow too.
 pub(super) fn stored_value(index: &ContentIndex, mut value: Value) -> Value {
     if let Value::Mapping(fields) = &mut value {
         fields.remove("link");
@@ -134,7 +118,6 @@ pub(super) fn stored_value(index: &ContentIndex, mut value: Value) -> Value {
         .unwrap_or(value)
 }
 
-/// The form's values. The note's text is not one of them (`texts`).
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Fields {
     field: InlineField,
@@ -148,7 +131,6 @@ struct Fields {
     groups_unread: Option<super::fields::Unread>,
 }
 
-/// Which values differ from where the form began. Text fields ignore outer spaces.
 struct Changed {
     words: bool,
     creature: bool,
@@ -176,15 +158,12 @@ impl Fields {
         }
     }
 
-    /// Parse a file read from disk. Nothing, when it cannot be read as an entry.
     fn read(path: &str, file: &str, field: InlineField) -> Option<Self> {
         Entry::parse(path, file)
             .ok()
             .map(|entry| Self::of(&entry, field))
     }
 
-    /// The groups Overwrite saves, from the form's start: the draft's additions and removals
-    /// applied to the disk list. An unread disk list stays as it is.
     fn overwritten_groups(&self, draft: &Self, disk: &Self, index: &ContentIndex) -> Vec<Value> {
         if disk.groups_unread.is_some() {
             return disk.groups.clone();
@@ -205,8 +184,6 @@ impl Fields {
 }
 
 impl super::Inputs {
-    /// A discard can also appear on another note when its file is gone.
-    /// Check the draft's own slot, including a backup held for Undo reload.
     pub(super) fn can_restore(
         &self,
         id: Uuid,
@@ -226,64 +203,43 @@ impl super::Inputs {
     }
 }
 
-/// One entry's form. A draft with changes stays while the DM reads other entries.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct EditDraft {
-    /// The campaign whose note this is. Its Undo discard and its lost-note warning show only
-    /// there: Lookup keeps its reader across a campaign change.
     pub campaign: Uuid,
-    /// The note the form edits: its Save writes only while the file is this note.
     id: Uuid,
     pub name: String,
     path: String,
-    /// The entry as the index read it, so a draft without changes can follow the file.
     #[serde(skip)]
     seen: (EntryFields, splat::content::SharedText, Vec<Flag>),
-    /// A clean form follows these bytes. A recovered dirty form compares only its original
-    /// fields (`start`), so a body edit does not stop it or get copied into recovery.
     #[serde(skip)]
     baseline: String,
     start: Fields,
     now: Fields,
-    /// The file on disk, with its values, when it changed under the draft.
     #[serde(skip)]
     disk: Option<(String, Option<Fields>)>,
-    /// The draft before Reload, with the values it started from (`start`, then `now`), until the
-    /// DM edits again. The start lets a later Overwrite count only the DM's own changes.
     #[serde(skip)]
     reloaded: Option<(Fields, Fields)>,
-    /// Overwrite kept the note's unread groups in place of the draft's group change.
     #[serde(skip)]
     groups_refused: bool,
-    /// The notes a create row asked for, each with the stand-in value the form holds for it
-    /// until Save makes the note (`NewNote::make`); a discarded form makes none.
     new_notes: Vec<(Value, super::NewNote)>,
 }
 
-/// What Save did.
 enum Saved {
-    /// The note changed on disk under the draft. The draft waits for the DM to choose.
     Waiting,
-    /// The note on disk already reads as the draft would write it, so nothing was written. It
-    /// holds that text.
     Unchanged(String),
     Written(Change),
 }
 
-/// Where a disk change under the draft stands.
 enum Conflict {
     None,
-    /// The DM chose their draft: save it now.
     Overwrite,
 }
 
 impl EditDraft {
-    /// Reload replaced the draft, and it keeps what `Undo reload` brings back.
     pub(super) fn was_reloaded(&self) -> bool {
         self.reloaded.is_some()
     }
 
-    /// `Undo reload`: the draft from before Reload.
     pub fn undo_reload(&mut self) {
         if let Some((_, previous)) = self.reloaded.take() {
             self.now = previous;
@@ -328,7 +284,6 @@ impl EditDraft {
         })
     }
 
-    /// Show the same comparison as a form where only the open text field changed.
     pub(super) fn inline_conflict(
         campaign: &Campaign,
         entry: &Entry,
@@ -349,21 +304,14 @@ impl EditDraft {
         Ok(draft)
     }
 
-    /// Whether the form is where it began, all its values.
     fn now_is_start(&self) -> bool {
         self.now == self.start
     }
 
-    /// The words the DM typed in the form, for `Copy draft text` of a draft whose
-    /// note is gone.
     pub(super) fn typed(&self) -> &str {
         self.now.words.trim()
     }
 
-    /// What the form's save row offers now. While the file changed on disk waits for the DM's
-    /// choice, the comparison's two choices take the save row's place: there is no Save. Else
-    /// Save works when the form has changes (an open Log line of the note says why it waits,
-    /// and does not hold Save). The row draws from this, and Ctrl+S saves only on `Save`.
     pub fn save_offer(&self) -> SaveOffer {
         if self.disk.is_some() {
             SaveOffer::Choosing
@@ -379,8 +327,6 @@ impl EditDraft {
         changed.words || changed.creature || changed.place || changed.home || changed.groups
     }
 
-    /// The index read the entry again since the form saw it. Shared fields avoid a front
-    /// matter comparison. Flags also change when repair removes an unread property.
     fn index_moved(&mut self, entry: &Entry) -> bool {
         if self.seen.2 != entry.flags {
             return true;
@@ -397,9 +343,6 @@ impl EditDraft {
         true
     }
 
-    /// Write every changed value in one write, with any unsaved words of the note's text
-    /// (`texts::Texts::write`). Values changed on disk under the form are kept, and the draft
-    /// waits for the DM to choose.
     fn save(
         &mut self,
         texts: &super::texts::Texts,
@@ -407,15 +350,9 @@ impl EditDraft {
         index: &ContentIndex,
         log_as: Option<&str>,
     ) -> Result<Saved, String> {
-        // A draft writes only into its own campaign's note.
         let campaign = super::owned(&*self, campaign)?.campaign();
-        // The text Splat holds for the note: the file, with any unsaved words of its text.
         let disk = texts.whole(campaign, &self.path, self.id)?;
         let changed = self.now.changed(&self.start);
-        // The form waits for the DM's choice only when what it edits changed under it: the
-        // values on disk are no longer the ones it began from. An unread Status can
-        // span several lines. The warning quotes only part of it, so a repair
-        // also checks the exact file the DM reviewed before replacing that value.
         let theirs = Fields::read(&self.path, &disk, self.now.field);
         let moved = theirs.as_ref().is_none_or(|theirs| *theirs != self.start);
         let repair_changed =
@@ -429,8 +366,6 @@ impl EditDraft {
         {
             return Err(unread.reason.clone());
         }
-        // The notes the form's create rows asked for, made now and set in place of their
-        // stand-ins. A failure from here on names them, since they stay.
         let made = self.make_new_notes(texts, campaign, index)?;
         let kept = |error: String| {
             let files: Vec<&str> = made.iter().map(super::Created::path).collect();
@@ -440,8 +375,6 @@ impl EditDraft {
                 files => format!("{error} {} were made and stay.", files.join(", ")),
             }
         };
-        // Each changed value, and a status, place or group that play changed with its Log line,
-        // made from the bytes it patches (`set_value`), as it is outside the form.
         let mut after = disk.clone();
         let null = Value::Null;
         let text = self.now.field.value(&self.now.words).map_err(&kept)?;
@@ -487,12 +420,9 @@ impl EditDraft {
                 after = next;
             }
         }
-        // For example, Overwrite adds a group that Obsidian added too. A write and an Undo
-        // would change nothing.
         if after == disk {
             return Ok(Saved::Unchanged(disk));
         }
-        // The one World write: the values and any unsaved words of the note's text together.
         let written = texts
             .write(campaign, &self.path, self.id, |now| {
                 if now == disk {
@@ -513,9 +443,6 @@ impl EditDraft {
             .map(|change| Saved::Written(change.with_created(made)))
     }
 
-    /// Make each note a create row asked for that the form still holds, and put its value in
-    /// place of its stand-in. One that fails keeps its stand-in, and the ones not yet made stay
-    /// asked for; the error names the notes already made.
     fn make_new_notes(
         &mut self,
         texts: &super::texts::Texts,
@@ -561,7 +488,6 @@ impl EditDraft {
         Ok(made)
     }
 
-    /// What Overwrite does to each field that differs between the draft and the note on disk.
     fn overwrite_effects(
         &self,
         theirs: &Fields,
@@ -573,8 +499,6 @@ impl EditDraft {
                 .as_ref()
                 .map_or_else(|| "not set".into(), |value| value_name(index, value, label))
         };
-        // A link names the note it opens and `not set` is no value, so neither has marks. Status
-        // words are the DM's own text, so they have curly marks (`status_effect` below).
         let effect = |draft_changed: bool, draft: String, disk: String| {
             if draft_changed {
                 format!("Overwrite saves {draft} in place of {disk}.")
@@ -590,7 +514,6 @@ impl EditDraft {
                 value.trim().to_owned()
             }
         };
-        // The Read order: Stat block, In, Part of, then Status.
         for (label, draft_changed, now, disk) in [
             (
                 "Stat block",
@@ -622,7 +545,6 @@ impl EditDraft {
                     .collect();
                 splat_campaign::and_list(&names)
             };
-            // Groups compare by target. Each list is resolved once per frame.
             let saved_keys = super::group_keys(index, &saved);
             let disk_keys = super::group_keys(index, &theirs.groups);
             let start_keys = super::group_keys(index, &self.start.groups);
@@ -691,7 +613,6 @@ impl EditDraft {
         effects
     }
 
-    /// Apply the DM's choice between the draft and the file on disk.
     fn resolve(
         &mut self,
         disk: String,
@@ -707,7 +628,6 @@ impl EditDraft {
                     self.reloaded = Some((self.start.clone(), previous));
                 }
                 design::DiskConflictChoice::Overwrite => {
-                    // Only what the DM changed overwrites. The disk version supplies the rest.
                     let changed = self.now.changed(&self.start);
                     let now = &mut self.now;
                     if !changed.words {
@@ -738,7 +658,6 @@ impl EditDraft {
     }
 }
 
-/// The campaign this index was read for; nil for an index with none.
 fn index_campaign(index: &ContentIndex) -> Uuid {
     index
         .campaign
@@ -746,7 +665,6 @@ fn index_campaign(index: &ContentIndex) -> Uuid {
         .map_or(Uuid::nil(), |campaign| campaign.id)
 }
 
-/// A gone Log line's notice: the entry's name and the DM's words, as they typed them.
 pub(super) fn gone_words(gone: &super::GoneLog) -> String {
     let result = match gone.field {
         super::GoneField::Status => "The status was not saved",
@@ -770,13 +688,11 @@ pub(super) fn gone_words(gone: &super::GoneLog) -> String {
 }
 
 impl Reader {
-    /// A waiting field can reach review without another keystroke.
     pub(super) fn start_review(&mut self, id: Uuid, draft: EditDraft) {
         self.end(super::Slot::Discarded(draft.campaign, id));
         self.held.inputs.borrow_mut().forms.insert(id, draft);
     }
 
-    /// A real edit ends this note's reload backup. Opening a field leaves it alone.
     pub(super) fn end_field_reload(&mut self, id: Uuid) {
         let campaign = self
             .held
@@ -792,7 +708,6 @@ impl Reader {
         }
     }
 
-    /// Seed a saved draft for the recovery tests.
     #[cfg(test)]
     pub(super) fn begin_edit(&mut self, campaign: &Campaign, item: &Item) {
         match EditDraft::open(campaign, &item.entry) {
@@ -806,16 +721,10 @@ impl Reader {
         }
     }
 
-    /// A form is open for this campaign's note. A draft from another campaign with the same
-    /// note id (a copied note) is never selected: Lookup keeps its reader across a change.
     pub fn editing(&self, id: Uuid, campaign: &Campaign) -> bool {
         self.held.inputs.borrow().reviewing((campaign.id, id))
     }
 
-    /// Whether this campaign's open form of the note would save now, as its `Save changes`
-    /// would: it has changes (a clean form's Save says `No changes to save.`). An open Log line
-    /// of the note does not hold the form's own Save (`LOG_WAITS_FOR_SAVE` is a sentence on the
-    /// save row, not a block), so it does not hold Ctrl+S. Ctrl+S follows this in both readers.
     pub fn draft_can_save(&self, id: Uuid, campaign: &Campaign) -> bool {
         self.held
             .inputs
@@ -827,16 +736,10 @@ impl Reader {
             })
     }
 
-    /// An edit form with changes, Status words, a Log line with typed words, or a world
-    /// entry's text with words its file does not hold, that is not saved.
     pub fn has_unsaved_edits(&self) -> bool {
         self.any_unsaved_field(|_, _| true) || self.held.texts.any_unsaved()
     }
 
-    /// Whether note `id` has work here that is not saved: its edit form, its Status words, a
-    /// typed Log line, or its text. The one answer for its list row, its title and the leave
-    /// question (`unsaved_edits` names the same sources). A look-up by the note's id over what
-    /// the DM has open, never over the notes.
     pub fn unsaved(&self, id: Uuid) -> bool {
         self.unsaved_in(id, self.place())
     }
@@ -865,16 +768,12 @@ impl Reader {
             })
     }
 
-    /// Reader-local drafts survive a move to another note. Both readers
-    /// must agree before a creation receipt can remove the file.
     pub(super) fn protects_note(&self, campaign: Uuid, id: Uuid) -> bool {
         self.unsaved_fields(id, Some(campaign))
             || self.other_types.contains_key(&id)
             || self.adding.keys().any(|(_, note)| *note == id)
     }
 
-    /// An Undo of New must also keep links the DM has not saved yet, including
-    /// a value chosen on another note's hidden Edit form.
     pub(super) fn protects(
         &self,
         target: &super::creation::Target,
@@ -911,8 +810,6 @@ impl Reader {
                 .any(|(id, draft)| linked(id, &draft.words))
     }
 
-    /// Stop at the first match. A closed rail needs only the first two
-    /// distinct destinations and never copies or sorts their names.
     pub fn any_edit_in_reader(
         &self,
         place: super::texts::Place,
@@ -939,7 +836,6 @@ impl Reader {
                 .any(|(id, draft)| found(id, &draft.name))
     }
 
-    /// Name every pending edit on an explicit request to choose or close.
     #[cfg(any(test, feature = "test-support"))]
     pub fn unsaved_edits(&self) -> Vec<(Uuid, String)> {
         self.unsaved_edits_in(self.place())
@@ -956,7 +852,6 @@ impl Reader {
         names
     }
 
-    /// Escape cancels a picker, and leaves a field of the form, before it closes a panel.
     pub fn takes_escape(&self) -> bool {
         self.picker.is_some() || self.form_focused
     }
@@ -971,7 +866,6 @@ impl Reader {
         next
     }
 
-    /// A campaign change keeps the reader's Log lines and results.
     pub fn keep_log_lines(&mut self) {
         {
             let mut inputs = self.held.inputs.borrow_mut();
@@ -982,11 +876,9 @@ impl Reader {
         *self = self.reset_view();
     }
 
-    /// Start again with nothing on show. Unsaved changes stay.
     pub fn clear(&mut self) {
         self.inline.leave(self.showing);
         *self = Self {
-            // The same forms still own their checkpoint, even between keystrokes and the next save.
             inline: std::mem::take(&mut self.inline),
             draft_editor: std::mem::take(&mut self.draft_editor),
             other_types: std::mem::take(&mut self.other_types),
@@ -996,10 +888,6 @@ impl Reader {
         };
     }
 
-    /// Drop the Log fields of this index's campaign whose entry is gone (deleted, or another
-    /// note took its ID), so no guard waits on words that no field can show. Typed words are
-    /// not lost without a word: the pane's footer says them, with `Copy text`, until the DM
-    /// dismisses them.
     pub fn forget_gone_log_lines(&mut self, index: &ContentIndex) {
         if self.held.inputs.borrow().logs.is_empty() {
             return;
@@ -1019,7 +907,6 @@ impl Reader {
                 if open.field.words.trim().is_empty() {
                     continue;
                 }
-                // Each lost draft keeps its own notice, also a second one from the same entry.
                 self.held.gone_log_lines.push(super::GoneLog {
                     field: super::GoneField::Log,
                     id: super::next_order(),
@@ -1031,11 +918,6 @@ impl Reader {
         }
     }
 
-    /// The words of Log lines whose entry is gone, as footer faults (they wait for the DM), for
-    /// the campaign that is open, each with `Copy text` and its close icon; then each one the DM
-    /// dismissed, with its Undo (ruling R3: typed words never go without an Undo). Each shows,
-    /// whatever the reader shows, until the DM dismisses it; another campaign's waits,
-    /// unseen, for its campaign.
     pub fn gone_log_messages<'f>(
         &self,
         frame: &'f PaneFrame,
@@ -1082,7 +964,6 @@ impl Reader {
         }
     }
 
-    /// The notices of Log lines whose entry is gone, in this campaign.
     pub(crate) fn gone_logs(&self, campaign: Uuid) -> impl Iterator<Item = &super::GoneLog> {
         self.held
             .gone_log_lines
@@ -1090,8 +971,6 @@ impl Reader {
             .filter(move |gone| gone.campaign == campaign)
     }
 
-    /// The close icon of a gone Log line's notice: the notice goes, and its words wait in
-    /// `dismissed` for `Undo dismiss` (ruling R3).
     pub(crate) fn dismiss_gone_log(&mut self, id: u64) {
         if let Some(at) = self
             .held
@@ -1104,8 +983,6 @@ impl Reader {
         }
     }
 
-    /// `Undo dismiss`: the notice and its words come back. A replaced or ended result does
-    /// nothing.
     pub fn undo_dismiss(&mut self, campaign: Uuid, ticket: crate::design::results::Ticket) {
         if let Some(super::DismissedLog(gone)) = self.held.dismissed.undo(&ticket, &campaign).take()
         {
@@ -1113,14 +990,12 @@ impl Reader {
         }
     }
 
-    /// A review pauses Log entries across the window.
     pub fn reviewing(&self, id: Uuid, campaign: &Campaign) -> bool {
         self.held
             .pending
             .any(|pane| pane.reviewing((campaign.id, id)))
     }
 
-    /// The Log's own footer explains the pause only while no review row says it.
     pub(super) fn footer_names_log(&self, key: super::LogKey) -> bool {
         let inputs = self.held.inputs.borrow();
         inputs.logs.contains_key(&key)
@@ -1131,26 +1006,15 @@ impl Reader {
                 .any(|pane| pane.visible != Some(key) && pane.reviewing(key))
     }
 
-    /// Keep the last complete frame's visibility while this frame draws, so
-    /// either reader can draw first.
     pub fn begin_draw(&mut self) {
         let mut inputs = self.held.inputs.borrow_mut();
         inputs.visible = inputs.drawn.take();
     }
 
-    /// Whether a field of this reader that owns Escape (Log, Status or Text) has the keyboard, as the view found it when it drew. While one has, Escape is
-    /// the field's, not Lookup's (`takes_escape`).
     pub fn set_fields_focused(&mut self, focused: bool) {
         self.form_focused = focused;
     }
 
-    /// Drafts whose note was deleted or given a new identity outside Splat, as footer notices
-    /// of the reader's pane (round 27 FE6): they are no note's state, so they never sit in the
-    /// body of the note on show. They cannot open again, so the DM copies the text or lets the
-    /// draft go (`FooterAct::LostCopy`, `FooterAct::LostDiscard`). Each shows for its own
-    /// campaign only, whatever note is open, in the order of the names. A draft let go stays in
-    /// `discarded` for one `Undo discard` in the pane's footer (`discarded_line`, the one place
-    /// for it) until the next Edit, the next Discard or the Undo.
     pub(super) fn lost_messages(
         &self,
         messages: &mut Messages<'_, super::FooterAct>,
@@ -1175,9 +1039,6 @@ impl Reader {
                 ),
             );
         }
-        // A world entry's text with unsaved words whose note no editor shows now: gone, not
-        // readable, or no longer the DM's to write. Its words wait here, in the reader where
-        // the DM last wrote them, until the DM saves or discards them.
         let here = index_campaign(index);
         let place = self.place();
         let writable = |id: Uuid| {
@@ -1209,7 +1070,6 @@ impl Reader {
         }
     }
 
-    /// This reader's place for a world entry's text: Lookup's compact reader, else World's.
     fn place(&self) -> super::texts::Place {
         if self.compact {
             super::texts::Place::Lookup
@@ -1218,7 +1078,6 @@ impl Reader {
         }
     }
 
-    /// The drafts of this index's campaign whose note is gone, by name.
     pub(super) fn lost_drafts(&self, index: &ContentIndex) -> Vec<(Uuid, String)> {
         let here = index_campaign(index);
         let mut lost: Vec<_> = self
@@ -1236,7 +1095,6 @@ impl Reader {
         lost
     }
 
-    /// `Discard draft` of a lost draft: it waits in the reader's store for `Undo discard`.
     pub(super) fn discard_lost(&mut self, id: Uuid) {
         if let Some(draft) = self.held.inputs.borrow_mut().forms.remove(&id) {
             self.held
@@ -1245,9 +1103,6 @@ impl Reader {
         }
     }
 
-    /// Whether the Undo of a Discard that dropped changes shows: while the DM reads that entry
-    /// again, or whatever entry is open when the draft's note is gone, in its own campaign. Its
-    /// draft's name, when it shows.
     #[cfg(test)]
     pub(super) fn discarded_shows(
         &self,
@@ -1255,8 +1110,6 @@ impl Reader {
         id: Uuid,
         index: &ContentIndex,
     ) -> Option<&str> {
-        // Its own note's draft by its owner; one whose note is gone from the campaign's index of
-        // drafts and texts let go (`kept::Kept::anywhere_in`).
         let own = self
             .held
             .results
@@ -1277,23 +1130,14 @@ impl Reader {
             })
     }
 
-    /// The draft follows its file: a rename in Obsidian keeps the identity, and a draft with no
-    /// changes takes a new load of the note; a file that changed again after Reload brings the
-    /// DM's held draft back with the choice.
     fn follow_file(&mut self, draft: &mut EditDraft, item: &Item, campaign: &Campaign) {
-        // A rename in Obsidian keeps the identity, so the draft follows the file.
         draft.path.clone_from(&item.entry.path);
         draft.name.clone_from(&item.entry.name);
         if !draft.dirty() && draft.disk.is_none() && draft.index_moved(&item.entry) {
             match EditDraft::open(campaign, &item.entry) {
-                // The draft already holds this file, as after a save conflict's reload. Keep it,
-                // so `Undo reload` stays until the file changes again.
                 Ok(fresh) if fresh.baseline == draft.baseline => draft.seen = fresh.seen,
-                // The file changed again after Reload. The DM's held draft comes back and the
-                // choice shows again, so it is not lost to a version the DM has not seen.
                 Ok(fresh) if draft.reloaded.is_some() => {
                     if let Some((start, previous)) = draft.reloaded.take() {
-                        // Its own start too, so changes on disk do not count as the DM's.
                         draft.start = start;
                         draft.now = previous;
                     }
@@ -1303,7 +1147,6 @@ impl Reader {
                 }
                 Ok(fresh) => *draft = fresh,
                 Err(error) => {
-                    // Try again when the index next changes, not on every frame.
                     draft.seen = (
                         item.entry.fields.clone(),
                         item.entry.body.clone(),
@@ -1315,7 +1158,6 @@ impl Reader {
         }
     }
 
-    /// Discard or Cancel of the form: a draft with changes waits for `Undo discard`.
     fn discard_taken(&mut self, id: Uuid, draft: EditDraft) {
         self.error = None;
         self.picker = None;
@@ -1327,9 +1169,6 @@ impl Reader {
         }
     }
 
-    /// Save of the form, with the draft out of `edits`: the write and its result, the note that
-    /// already held every change, or a disk change that the draft waits on. A failed write keeps
-    /// the draft and says why.
     fn save_taken(
         &mut self,
         id: Uuid,
@@ -1355,13 +1194,10 @@ impl Reader {
                 if let Some(at) = index.position(id) {
                     self.end_change_of(&index.items[at], campaign);
                 }
-                // A refused group change is not in the note. The note's own warning says why.
                 self.kept = (!draft.groups_refused).then(|| (draft.path.clone(), disk));
                 return Some(Go::Reload(id));
             }
             Ok(Saved::Waiting) => {
-                // The note changed on disk. Read it again for its list row and header count,
-                // as a refused Part of write does. The draft waits for the DM's choice.
                 self.held.inputs.borrow_mut().forms.insert(id, draft);
                 return Some(Go::Reload(id));
             }
@@ -1408,7 +1244,6 @@ mod tests {
                 "Keeps the gate.\n"
             ))
         );
-        // Another first heading is part of the text.
         let file = "---\na: 1\n---\n# Patrol\nAt midnight.\n";
         assert_eq!(
             split_text(file, "Rook").unwrap().1,
@@ -1462,7 +1297,6 @@ mod tests {
                 "splat_part_of:\n- '[[Zarel]]'\n- [[Verori]]\n".to_owned(),
                 None,
             ),
-            // A key with no value is an empty list, not an unread value.
             ("splat_part_of:\n".to_owned(), None),
         ] {
             let file = format!(
@@ -1476,12 +1310,10 @@ mod tests {
                 expected,
                 "FD2-{front}"
             );
-            // Neighbour: the flag and the message name the same line.
             if let Some(unread) = unread {
                 assert!(unread.reason.starts_with(&format!("Line {}: ", unread.line)));
             }
         }
-        // The last key's scan stops at the closing `---`: the note's text is never a value.
         for (front, expected) in [
             (
                 "splat_part_of:\n  x: 1\n",
@@ -1509,7 +1341,6 @@ mod tests {
                 "FD2-last-key-{front}"
             );
         }
-        // Neighbour: an unread Status keeps its own words and is not a Part of fault.
         let file = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_status: [alive] # Old.\naliases:\n- Rook\n- 17\n---\n",
             Uuid::new_v4()
@@ -1521,8 +1352,6 @@ mod tests {
             && flag.message
                 == "Line 7: Status “[alive]” was not read. Use a short word, such as alive."));
         assert!(InlineField::Status.unread(&entry).is_some());
-        // Contract F: World finds its flags by kind. Other words on every flag change nothing; a
-        // plain flag that has the old Status words is not a Status fault.
         let file = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Rook\nsplat_type: npc\nsplat_part_of: 17\nsplat_status: [alive]\n---\n",
             Uuid::new_v4()
@@ -1629,9 +1458,6 @@ mod tests {
         (dir, campaign, index, id, file)
     }
 
-    /// The Part of reason for `unread_group_note`: the object on line 9, and how to write a group.
-    /// The object is longer than 40 characters, so the reason quotes its first and last 12
-    /// characters around `…` (round 25 FD4).
     fn unread_reason(file: &str) -> String {
         let value: Vec<char> = format!(
             "{{id:{}",
@@ -1653,7 +1479,6 @@ mod tests {
     fn iter9_d_read_and_live_changes_keep_reported_unread_disk_bytes() {
         for played in [None, Some("[[Session 1]]".to_owned())] {
             let (dir, campaign, _, id, file) = unread_group_note();
-            // The picker opened on a readable file. The index is deliberately stale.
             let path = dir.path().join("NPCs/Rook.md");
             let start = file.find("- {id:").unwrap();
             let end = file[start..].find('\n').unwrap() + start;
@@ -1840,7 +1665,6 @@ mod tests {
                 "part_of",
                 Value::Sequence(vec!["[[Arena Guild]]".into()]),
             );
-            // Only an unread list reads the note again; a file that cannot be read stays put.
             assert_eq!(
                 result.is_some(),
                 fault == "two fields",
@@ -1873,7 +1697,6 @@ mod tests {
     #[test]
     fn iter12_d_ad2_overwrite_that_only_changes_unread_groups_writes_nothing() {
         let (dir, campaign, _, id, file) = unread_group_note();
-        // The form opens on a readable note. Obsidian then writes groups the app cannot read.
         let path = dir.path().join("NPCs/Rook.md");
         let start = file.find("- {id:").unwrap();
         let end = file[start..].find('\n').unwrap() + start;
@@ -1946,7 +1769,6 @@ mod tests {
     #[test]
     fn iter8_d2_clean_edit_notices_repair_when_another_field_is_still_unread() {
         let (dir, campaign, _, _, file) = unread_group_note();
-        // Two rejected lists: repairing Part of must work while Aliases is still unread.
         let file = file.replace("splat_part_of:", "aliases: [Rook, 17]\nsplat_part_of:");
         let path = dir.path().join("NPCs/Rook.md");
         fs::write(&path, &file).unwrap();
@@ -1967,7 +1789,6 @@ mod tests {
         );
     }
 
-    /// The readable note that `world-part-of-safety` reports, byte for byte.
     fn safe_rook() -> (
         tempfile::TempDir,
         Campaign,
@@ -2087,7 +1908,6 @@ mod tests {
                 Conflict::Overwrite
             ));
 
-            // Old enough to distinguish a write even on a file system with coarse timestamps.
             let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
             if expected == disk {
                 fs::File::options()
@@ -2131,7 +1951,6 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let entry = &index.items[index.position(id).unwrap()].entry;
         let mut draft = EditDraft::open(&campaign, entry).unwrap();
-        // Round 24 FD8: Status words have curly marks; an unset value has none.
         for (base, typed, disk, preview) in [
             (
                 "",
@@ -2163,15 +1982,12 @@ mod tests {
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let value = |text: &str| Value::String(text.into());
         let same = |a: &str, b: &str| super::super::has_group(&index, &[value(a)], &value(b));
-        // Found notes: the target decides, whatever the folder, alias or case.
         assert!(same("[[Added Guild]]", "[[Factions/Added Guild|Guild]]"));
         assert!(same("[[added guild]]", "[[Factions/Added Guild.md]]"));
         assert!(!same("[[Added Guild]]", "[[Outside Guild]]"));
-        // Missing notes: the link target, without alias or heading.
         assert!(same("[[Zarel|the Archdevil]]", "[[Zarel]]"));
         assert!(same("[[Zarel#Court]]", "[[zarel]]"));
         assert!(!same("[[Zarel]]", "[[Devils/Zarel]]"));
-        // Plain text compares as written.
         assert!(same("Night Market", "Night Market"));
         assert!(!same("Night Market", "night market"));
         assert!(!same("Zarel", "[[Zarel]]"));
@@ -2328,8 +2144,6 @@ mod tests {
 
     #[test]
     fn lead_review_a_discarded_draft_belongs_to_its_campaign() {
-        // Lookup keeps its reader across a campaign change. A draft let go in one campaign
-        // offers its Undo discard (and its lost-note warning) only there.
         let campaign = |dir: &std::path::Path| Campaign::local(Uuid::new_v4(), "Sample", dir);
         let (home_dir, other_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (home, other) = (campaign(home_dir.path()), campaign(other_dir.path()));
@@ -2343,7 +2157,6 @@ mod tests {
             .held
             .results
             .record(super::super::ReaderResult::Discarded(id, Box::new(draft)));
-        // Review finding 6: the edit form of another note (Vell) leaves Rook's draft let go.
         let vell =
             super::super::create_entry(&home, "Vell", &super::super::WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&home)).unwrap();
@@ -2356,27 +2169,20 @@ mod tests {
                 .is_some(),
             "finding-6-other-form-keeps-it"
         );
-        // The note goes in its own campaign: the Undo is offered there.
         fs::remove_file(home_dir.path().join(&entry.path)).unwrap();
         let home_index = ContentIndex::load(&[], Some(&home)).unwrap();
-        // R3f X42 and round 27 FC1: its Undo is in the pane's footer, whatever entry is open
-        // there, by the draft's own name, from one place (`discarded_shows`).
         let open = Uuid::new_v4();
         assert_eq!(
             reader.discarded_shows(&home, open, &home_index),
             Some("Rook"),
             "owner-home"
         );
-        // The lost draft's notices hold no second Undo of it.
         assert!(reader.lost_drafts(&home_index).is_empty(), "one-place");
-        // Another campaign has no such note either, but the draft is not its own.
         let other_index = ContentIndex::load(&[], Some(&other)).unwrap();
         assert!(
             reader.discarded_shows(&other, open, &other_index).is_none(),
             "owner-other"
         );
-        // A press queued before the campaign switch must leave the ticket
-        // available back home, even with a different note on screen.
         let ticket = |reader: &Reader| {
             reader
                 .held
@@ -2438,8 +2244,6 @@ mod tests {
         );
         draft.now.groups.clear();
         assert!(!draft.dirty());
-        // The text is not the form's: the DM writes it where it is read, and the form's Save
-        // saves its unsaved words first, then writes the values.
         let texts = crate::world::texts::Texts::new();
         let item = &index.items[index.position(id).unwrap()];
         let words = texts
@@ -2496,8 +2300,6 @@ mod tests {
         );
         assert!(after.contains("\n# Rook\n"));
         assert!(after.ends_with("Owes Nell a favour.\n"));
-        // What it undoes to: exactly the bytes the write replaced, which hold the typed words:
-        // they were saved first (`Texts::whole`), so Undo keeps them.
         assert_eq!(
             (change.before(), change.word.as_str()),
             (
@@ -2512,8 +2314,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), change.before());
         fs::write(&path, &after).unwrap();
 
-        // Words added on disk under a draft of values are not the form's: Save keeps them and
-        // writes the value.
         let entry = Entry::parse("NPCs/Rook.md", &after).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.words = "dead".into();
@@ -2525,8 +2325,6 @@ mod tests {
             .change();
         assert!(kept.after().ends_with("From Obsidian.\n") && kept.after().contains("dead"));
         assert_eq!(kept.before(), outside);
-        // X1: the file at the path now holds another note with the same values: the form is
-        // bound to its note's id, so its Save writes nothing there.
         let entry = Entry::parse("NPCs/Rook.md", kept.after()).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.words = "waiting".into();
@@ -2547,7 +2345,6 @@ mod tests {
             "X1: its bytes kept"
         );
         fs::write(&path, kept.after()).unwrap();
-        // A value changed on disk under the draft writes nothing: the DM chooses.
         let entry = Entry::parse("NPCs/Rook.md", kept.after()).unwrap();
         let mut draft = EditDraft::open(&campaign, &entry).unwrap();
         draft.now.words = "ready".into();
@@ -2576,38 +2373,26 @@ mod tests {
     }
 }
 
-/// The values on disk changed under the draft: what Overwrite would do to each.
 pub struct ConflictView {
-    /// `<name> changed on disk. Your draft is safe until you choose.`
     pub words: String,
     pub effects: Vec<(String, String)>,
 }
 
-/// What a pending draft allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveOffer {
-    /// The file changed on disk: the comparison's choices stand in the save row's place.
     Choosing,
-    /// Save is off: `No changes to save.`
     NoChanges,
-    /// Save writes the form.
     Save,
 }
 
 pub struct DraftView {
-    /// The values to review before applying a recovered draft.
     pub changes: Vec<(&'static str, String)>,
     pub conflict: Option<ConflictView>,
-    /// What the save row offers (`EditDraft::save_offer`): the one rule of its `Save changes`
-    /// and of Ctrl+S.
     pub save: SaveOffer,
-    /// A Log field of this note waits for the form.
     pub log_waits: bool,
 }
 
 impl Reader {
-    /// The open edit form of the note `item`, following its file first (`follow_file`). It
-    /// also ends `Undo reload` once the DM edits after a Reload.
     pub fn draft_view(
         &mut self,
         item: &Item,
@@ -2615,7 +2400,6 @@ impl Reader {
         campaign: &Campaign,
     ) -> Option<DraftView> {
         let id = item.entry.id;
-        // Borrow the draft for this draw without closing and reopening the form.
         let mut draft = self.held.inputs.borrow_mut().forms.remove(&id)?;
         if draft.campaign != campaign.id {
             self.held.inputs.borrow_mut().forms.insert(id, draft);
@@ -2706,8 +2490,6 @@ impl Reader {
         }
     }
 
-    /// A recovered draft can contain several edits. Keep testing their conflict handling
-    /// through the reader even though ordinary edits now commit one field at a time.
     #[cfg(any(test, feature = "test-support"))]
     pub fn restore_group_draft(
         &mut self,
@@ -2728,8 +2510,6 @@ impl Reader {
             .insert(item.entry.id, draft);
     }
 
-    /// The DM's choice between the draft and the note on disk: Overwrite saves the draft's own
-    /// changes over the file; Reload takes the file, with `Undo reload`.
     pub fn resolve_conflict(
         &mut self,
         item: &Item,
@@ -2760,7 +2540,6 @@ impl Reader {
         None
     }
 
-    /// `Save changes`.
     pub fn save_draft(
         &mut self,
         item: &Item,
@@ -2777,7 +2556,6 @@ impl Reader {
         self.settle(go)
     }
 
-    /// `Discard` (a form with changes, which waits for its Undo) or `Cancel` (a clean form).
     pub fn discard_draft(&mut self, id: Uuid) {
         let draft = self.held.inputs.borrow_mut().forms.remove(&id);
         if let Some(draft) = draft {

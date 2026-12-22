@@ -1,11 +1,4 @@
 //! The list column: the search
-//! field, the filter, the two check rows, the notes by group, the notes that cannot be read and
-//! the repair drafts. Each group's heading folds it (`kit::FoldHeading`).
-//!
-//! The list can hold thousands of notes, so it is a virtual list (`kit::Keys::measured`):
-//! its rows are data (`Flat`), made again only when what they say changes (a new load of the
-//! notes, new search words, a check or repair row), and only the rows in view are laid out. A
-//! row reads whether it is chosen from the page when it draws, so a press moves nothing.
 mod branches;
 
 use super::{SplatRoot, on_words};
@@ -24,13 +17,10 @@ use gpui::{
 use splat::content::creature_filter::Filter;
 use std::rc::Rc;
 
-/// One row of the list, as data.
 #[derive(Clone, PartialEq)]
 enum Flat {
     Nothing(String),
     Check(View, &'static str, String),
-    /// The place of a check row that is not shown: no height, no stop for the keys. Each check
-    /// row keeps its place, so one that comes or goes moves no other row (`follow_rows`).
     Gap(View),
     Heading {
         key: (u8, String),
@@ -38,7 +28,6 @@ enum Flat {
         count: usize,
         folder: bool,
         first: bool,
-        /// Whether the group is open; None while a search shows every group open.
         open: Option<bool>,
     },
     Note(Rc<ListRowData>),
@@ -53,7 +42,6 @@ enum Flat {
 }
 
 impl Flat {
-    /// The row's id in the list, for the place the window keeps (`kit::list_place`).
     fn key(&self) -> kit::RowKey {
         match self {
             Self::Nothing(_) => kit::RowKey::of(&"nothing"),
@@ -69,7 +57,6 @@ impl Flat {
     }
 }
 
-/// A note's row words.
 #[derive(Clone, PartialEq)]
 struct ListRowData {
     id: uuid::Uuid,
@@ -78,19 +65,13 @@ struct ListRowData {
     detail: String,
     depth: usize,
     path: String,
-    /// The fault or file that stays beside the match line (`ListRow::kept`).
     kept: String,
-    /// The search's words, marked in the name and the match line.
     terms: Rc<Vec<String>>,
-    /// The second line with the words around the match in the note's text, read the first time
-    /// the row is drawn (`ContentIndex::match_line`): rows are made again for new words, so it
-    /// is never stale.
     line: std::cell::OnceCell<Option<(String, Option<crate::world::Passage>)>>,
 }
 
 #[cfg(test)]
 thread_local! {
-    /// Note rows made (`ListRowData::new`), for a check that a fold makes only its group's.
     pub(super) static ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -111,9 +92,6 @@ impl ListRowData {
         }
     }
 
-    /// The row's second line: while a search has words, the words around its match in the
-    /// note's text after the fault or file the row keeps (`kept`); else its detail (a fault,
-    /// dates or status).
     fn excerpt(
         &self,
         index: Option<&ContentIndex>,
@@ -158,21 +136,16 @@ impl ListRowData {
     }
 }
 
-/// What the rows were made from: when it is the same, the rows are too.
 #[derive(Clone, PartialEq, Default)]
 struct Key {
     layout: Layout,
     generation: u64,
     search: String,
     filter: Filter,
-    /// The check rows' places, above the notes.
     before: Vec<Flat>,
-    /// The unreadable notes and the repair drafts, below them.
     after: Vec<Flat>,
 }
 
-/// The measured list and the keyboard see exactly the same rows. A collapsed
-/// place keeps its children's data and IDs but gives them no visible row.
 #[derive(Clone, Default)]
 struct Rows {
     all: Vec<Flat>,
@@ -224,14 +197,11 @@ impl kit::RowIds for Rows {
     }
 }
 
-/// The list's rows and its virtual state.
 pub(super) struct ListCache {
     key: Option<Key>,
-    /// The page's fold count the rows were made at (`WorldPage::fold_count`).
     folds: u64,
     rows: Rc<Rows>,
     state: ListState,
-    /// The list's keys (`kit::KeyList`): its active row, by the row's note or file.
     keys: kit::KeyList,
 }
 
@@ -255,7 +225,6 @@ impl Default for ListCache {
     }
 }
 
-/// The rows of checks, unreadable notes and repair drafts: few, so they are made each frame.
 fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Flat>) {
     let page = &mut root.app.world_page;
     let mut before = Vec::new();
@@ -288,7 +257,6 @@ fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Fla
     (before, after)
 }
 
-/// Before the index reloads, the old rows still give us the order the DM saw.
 pub(super) fn after_delete(root: &mut SplatRoot, id: uuid::Uuid) {
     let list = &root.pages.world.list;
     let Some(at) = list.rows.row_of(&id.to_string()) else {
@@ -307,7 +275,6 @@ pub(super) fn after_delete(root: &mut SplatRoot, id: uuid::Uuid) {
     }
 }
 
-/// Only the free words can produce a match line or marks in a title.
 fn terms(search: &str) -> Rc<Vec<String>> {
     Rc::new(crate::matching::search_terms(
         &Query::parse(search).text,
@@ -315,9 +282,6 @@ fn terms(search: &str) -> Rc<Vec<String>> {
     ))
 }
 
-/// Group order is useful for browsing, but the best name may be in a later
-/// group. Keep the first excerpt for prose searches. Wait for a choice if two
-/// files have exactly the requested title or alias.
 fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize> {
     let words = Query::parse(search).text.trim().to_lowercase();
     let mut best = None;
@@ -343,7 +307,6 @@ fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize
     best.map(|(_, row)| row)
 }
 
-/// The list column.
 pub(super) fn render(
     root: &mut SplatRoot,
     index: &ContentIndex,
@@ -351,7 +314,6 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    // A note opened by any way in shows its row: the filter lets it in, its group opens.
     root.pages.world.list.keys.retain_copy(|id, link| {
         uuid::Uuid::parse_str(id.strip_prefix("title:").unwrap_or(id))
             .ok()
@@ -374,8 +336,6 @@ pub(super) fn render(
     let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
         .view(&(layout, page.search()));
     let folds = page.fold_count();
-    // A patch of the index changed some notes only (`ContentIndex::changed_since`): with no
-    // words and no filter, their rows and the check rows change in place.
     let query_changed = root.pages.world.list.key.as_ref().is_none_or(|old| {
         old.search != key.search || old.layout != layout || old.filter != key.filter
     });
@@ -416,7 +376,6 @@ pub(super) fn render(
             }
         }
     } else {
-        // The splice below moves the list to its top: its kept place comes back.
         root.pages.lists.rebuilt(&place);
         let cache = &mut root.pages.world.list;
         let searching = !key.search.trim().is_empty();
@@ -469,16 +428,12 @@ pub(super) fn render(
     }
     let rows = root.pages.world.list.rows.clone();
     let state = root.pages.world.list.state.clone();
-    // The list's place in the window, by the row at its top: a change to the notes keeps it.
-    // It comes first; a note opened by a way in then moves the list to its row.
     root.pages
         .lists
         .keep(&place, &state, rows.len(), |at| rows.get(at).map(Flat::key));
     if let Some(id) = reveal
         && let Some(at) = root.pages.world.list.rows.row_of(&id.to_string())
     {
-        // A new or restored note can move the old keyboard row. Follow the
-        // requested note before the list follows that old row on layout.
         let keys = keys(rows.len());
         if keys.active(root).is_some() {
             keys.set_active(root, at);
@@ -500,8 +455,6 @@ pub(super) fn render(
             });
         }
         let first = search_row(index, &rows.all, search);
-        // The first note is already visible below the checks. A reveal before
-        // layout would put that row at the top and hide them.
         let reveal = first.is_some_and(|at| {
             rows.all[..at]
                 .iter()
@@ -512,7 +465,6 @@ pub(super) fn render(
     let entity = cx.entity().downgrade();
     let search = root.app.world_page.search().to_owned();
     let filter = root.app.world_page.filter();
-    // The choices are read from the index's facts only while the menu is open.
     let filter_bar = kit::FilterBar::new(
         "world-filter",
         &filter,
@@ -673,8 +625,6 @@ pub(super) fn render(
                 }
             }))])
         });
-    // Opening Lookup can shrink the column below its requested width. Measure inside
-    // the gutter before the virtual list builds this frame's rows in prepaint.
     let row_width = Rc::new(std::cell::Cell::new(gpui::Pixels::ZERO));
     let measured = row_width.clone();
     kit::v_flex()
@@ -720,10 +670,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// The rows after a patch of the index that changed the notes at `changed` only. A patch keeps
-/// each note's group and its order in it (`ContentIndex::follow_step`), so each changed note's
-/// row is made again where it is, and each check row takes its own place (`Flat::Gap`): no work
-/// here grows with the notes.
 fn follow_rows(cache: &mut ListCache, index: &ContentIndex, changed: &[usize], before: &[Flat]) {
     let rows = Rc::make_mut(&mut cache.rows);
     let state = &cache.state;
@@ -742,7 +688,6 @@ fn follow_rows(cache: &mut ListCache, index: &ContentIndex, changed: &[usize], b
     let terms = Rc::new(Vec::new());
     for &position in changed {
         let id = index.items[position].entry.id.to_string();
-        // Patch hidden children too. They keep their rows until the branch reopens.
         let Some(at) = rows.ids.row_of(&id) else {
             continue;
         };
@@ -754,7 +699,6 @@ fn follow_rows(cache: &mut ListCache, index: &ContentIndex, changed: &[usize], b
     }
 }
 
-/// In a flat list, only an opening group's rows need to be made.
 fn refold(root: &mut SplatRoot, index: &ContentIndex) {
     let cache = &mut root.pages.world.list;
     let page = &mut root.app.world_page;
@@ -795,7 +739,6 @@ fn refold(root: &mut SplatRoot, index: &ContentIndex) {
             Vec::new()
         };
         cache.state.splice(from..to, made.len());
-        // The heading takes part in the state's splice: its height may change with its caret.
         cache.state.splice(at..at + 1, 1);
         at = from + made.len();
         rows.splice(from..to, made);
@@ -804,8 +747,6 @@ fn refold(root: &mut SplatRoot, index: &ContentIndex) {
     cache.folds = page.fold_count();
 }
 
-/// The list's rows as the keys see them: a note, a check row, a file that cannot be read and
-/// a repair draft are each a stop, known by its note or file; a heading is not.
 fn row_id(flat: &Flat) -> Option<SharedString> {
     match flat {
         Flat::Check(_, title, _) => Some(format!("check:{title}").into()),
@@ -820,7 +761,6 @@ fn row_id(flat: &Flat) -> Option<SharedString> {
     }
 }
 
-/// The same branches are available to the pointer and the arrow keys.
 fn branch(root: &SplatRoot, index: &ContentIndex, note: &ListRowData) -> Option<bool> {
     (index.has_contents(note.id) && !index.in_place_loop(note.id))
         .then(|| root.app.world_page.place_open(note.id))
@@ -835,7 +775,6 @@ fn tree_node(root: &SplatRoot, at: usize) -> Option<kit::key_list::TreeNode> {
     if !root.app.world_page.in_place_tree(&index, note.position) {
         return None;
     }
-    // A place in a loop is a root even though the note has a parent link.
     let parent = if note.depth == 0 {
         None
     } else {
@@ -871,9 +810,6 @@ fn copy_link(
     }
 }
 
-/// The list's keys (`kit::Keys`): Up and Down move over the rows (headings are no stop), Enter
-/// opens the row as a press does. A note's row copies its `[[link]]` on Ctrl+C and opens in
-/// Lookup on Ctrl+click or a middle click. Its menu also offers Rename and Delete.
 fn keys(count: usize) -> kit::Keys<SplatRoot> {
     let rows = |root: &mut SplatRoot| root.pages.world.list.rows.clone();
     kit::Keys::new(
@@ -932,7 +868,6 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
     )
 }
 
-/// One row, laid out when it is in view.
 fn row(
     flat: &Flat,
     at: usize,
@@ -1037,8 +972,6 @@ fn row(
     }
 }
 
-/// A group's heading: a folder's (its icon, the folder's words and its count, muted `Small`) or a
-/// type's (`Label` capitals and its count). With no search it folds the group (`FoldHeading`).
 fn heading(
     (key, title, count): (&(u8, String), &str, usize),
     (folder, first, open): (bool, bool, Option<bool>),
@@ -1073,10 +1006,6 @@ fn note_kind(item: &crate::lookup::Item) -> String {
     }
 }
 
-/// A note's row: its name, and under it a muted second line: while a search has words, the words
-/// around the match in the note's text (`ListRowData::second_line`), else its detail, whose
-/// warning mark has the warning's colour. The search's words are marked (`kit::marked`). A row
-/// with no second line is one `Read` row tall.
 fn note_row(
     note: &ListRowData,
     (window, room): (&Window, gpui::Pixels),
@@ -1112,8 +1041,6 @@ fn note_row(
     } else {
         match second {
             None => row.height(theme::Density::Read.row()).child(title),
-            // Use the selected type and allow for an unsaved mark even on a clean row.
-            // Neither moving the selection nor typing then changes the row's height.
             Some(detail)
                 if note.terms.is_empty()
                     && note.kept.is_empty()
@@ -1133,16 +1060,12 @@ fn note_row(
     }
 }
 
-/// A second line: a leading warning mark in the warning colour, the words muted with the search's
-/// words marked, cut to one line.
 fn marked_line(detail: &str, terms: &[String]) -> impl IntoElement {
     kit::list::detail(detail, |words, color| {
         kit::marked(theme::Type::Small, color, words.to_owned(), terms)
     })
 }
 
-/// A note that cannot be read: its path whole (it wraps), and under it the error mark and its
-/// cause, each wrapped line at the cause's first word. The whole cause on hover.
 fn broken_row(
     at: usize,
     path: &str,

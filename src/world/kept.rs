@@ -1,7 +1,4 @@
 //! The reader's kept results, by owner (`Slot`): one store per owner, so a draw looks up the
-//! shown note's results and scans no other note's. Results that show on every note of their
-//! campaign (a text or an edit draft let go) have their own index by campaign, so the footer
-//! reads those and no others. A disk check reads the owners of the one campaign it read.
 
 use super::{ReaderResult, Slot};
 use crate::design::{
@@ -15,17 +12,13 @@ use uuid::Uuid;
 #[derive(Default)]
 pub(super) struct Kept {
     stores: HashMap<Slot, Results<Slot, ReaderResult>>,
-    /// The owners whose result may show on any note of their campaign, by campaign, oldest
-    /// result first.
     anywhere: Revised<HashMap<Uuid, Vec<Slot>>>,
     visible: FooterIndex<(Uuid, Option<Uuid>, u64), Vec<Slot>>,
-    /// Each owner's place in the order its last result came (newest highest), for the checks.
     #[cfg(test)]
     seq: HashMap<Slot, u64>,
 }
 
 impl Kept {
-    /// A new result: it replaces its owner's last one.
     pub(super) fn record(&mut self, value: ReaderResult) {
         let slot = design_owner(&value);
         if let Some(campaign) = slot.shows_anywhere_in() {
@@ -44,13 +37,10 @@ impl Kept {
         self.stores.entry(slot).or_default().record(value);
     }
 
-    /// The owner's result.
     pub(super) fn get(&self, slot: &Slot) -> Option<Shown<'_, ReaderResult>> {
         self.stores.get(slot)?.get(slot)
     }
 
-    /// A text discard shows on every note. A discarded edit shows on its
-    /// own note, or on every note while its note is missing.
     pub(super) fn anywhere_in(
         &self,
         frame: &PaneFrame,
@@ -79,7 +69,6 @@ impl Kept {
             .collect()
     }
 
-    /// The owner's result ends (its owner changed).
     pub(super) fn end(&mut self, slot: &Slot) {
         if let Some(store) = self.stores.get_mut(slot) {
             store.owner_changed(slot);
@@ -87,7 +76,6 @@ impl Kept {
         self.prune(slot);
     }
 
-    /// Locate a ticket at a press, including a result shown on another note.
     pub(super) fn get_by(&self, ticket: &Ticket) -> Option<Shown<'_, ReaderResult>> {
         self.stores.values().find_map(|store| store.get_by(ticket))
     }
@@ -114,7 +102,6 @@ impl Kept {
         });
     }
 
-    /// The results of `campaign` that `ends` names end (a rare event: a repair).
     pub(super) fn end_where(
         &mut self,
         campaign: Uuid,
@@ -148,7 +135,6 @@ impl Kept {
         }
     }
 
-    /// A press is rare. Find the ticket's owner, then let its store check the campaign.
     pub(super) fn undo<R, E>(
         &mut self,
         ticket: &Ticket,
@@ -168,9 +154,6 @@ impl Kept {
         done
     }
 
-    /// The files of `campaign` were read again: each of its owners' results stays while
-    /// `holds` says its files still hold what its action wrote. Another campaign's stay as
-    /// they are: their files were not read.
     pub(super) fn disk_changed_in(
         &mut self,
         campaign: Uuid,
@@ -190,7 +173,6 @@ impl Kept {
         }
     }
 
-    /// Every result, newest first (the checks).
     #[cfg(test)]
     pub(super) fn newest_first(&self) -> Vec<Shown<'_, ReaderResult>> {
         let mut slots: Vec<_> = self.stores.keys().collect();
@@ -201,7 +183,6 @@ impl Kept {
             .collect()
     }
 
-    /// An owner with no result left has no store and no place in the index.
     fn prune(&mut self, slot: &Slot) {
         if self.stores.get(slot).is_some_and(Results::is_empty) {
             self.stores.remove(slot);
@@ -221,7 +202,6 @@ impl Kept {
     }
 }
 
-/// The owner of a result, by its kind's one rule (`Kept::owner`).
 fn design_owner(value: &ReaderResult) -> Slot {
     crate::design::results::Kept::owner(value)
 }

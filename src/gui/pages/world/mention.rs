@@ -8,8 +8,6 @@ use splat_content_ui::note_editor::{NoteModel, parse};
 use std::ops::Range;
 use uuid::Uuid;
 
-/// Select the first whole name in plain prose on this line. At the same
-/// position, prefer the longer name so that "Ash" leaves "Ash Hill" intact.
 fn name_range(body: &str, line: SourceLine, names: &[&str]) -> Option<Range<usize>> {
     let within = line.range(body)?;
     let hidden = splat_content_ui::note_editor::comments::comments(body);

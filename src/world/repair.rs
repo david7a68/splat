@@ -1,5 +1,5 @@
 //! The same source editor for broken notes in Campaign and World.
-#![warn(deprecated)] // Its old message functions are gone; the parent file still allows them.
+#![warn(deprecated)]
 use super::file_fault::FileFault;
 use crate::design::memo::Revised;
 use crate::design::text_draft::{DraftKey, KeptCompare, TextDraft};
@@ -15,23 +15,15 @@ use crate::{
 };
 use uuid::Uuid;
 
-/// The repair editor's accessible name. It names the file, so a DM who tabs between two open
-/// repairs hears which is which. Selectors that ask for `Note text` still find it.
 pub fn editor_name(path: &str) -> String {
     format!("Note text: {path}")
 }
 
-/// Why Save would not write this draft: a path outside its folder, a fault in its text and the
-/// line to fix, or an identity that the campaign does not allow. It writes nothing and reads no
-/// file: a refusal from the disk (read only, missing, a write error) is Save's own failure. Save, the save row's state, its cause
-/// and Save's availability all use it, so `Unsaved` always means that Save would write.
 pub fn refusal(
     campaign: &Campaign,
     path: &str,
     draft: &TextDraft,
 ) -> (Option<String>, Option<usize>) {
-    // The save row asks on every frame; a parse of a long note takes about 1 ms. The result is
-    // kept by the draft's key (layout PR 9b): a quiet frame hashes none of its words.
     static REFUSALS: splat::memo::Memo<(Option<String>, Option<usize>)> =
         splat::memo::Memo::new(64);
     REFUSALS.get_or(
@@ -63,18 +55,14 @@ pub fn refusal(
     )
 }
 
-/// Why Save refuses a note that would claim a package, or another campaign, as its identity.
 pub const OWNERSHIP: &str = "Keep campaign ownership consistent with settings.";
 
-/// Why a repair did not open.
 #[derive(Debug)]
 pub enum OpenError {
-    /// The file is there, but the system will not read it as text.
     Unread(FileFault),
     Words(String),
 }
 
-/// The repair whose draft a kept result belongs to: one file of one campaign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RepairOwner {
     campaign: Uuid,
@@ -83,9 +71,6 @@ struct RepairOwner {
 
 design::results::result_scope!(RepairOwner, campaign: Uuid);
 
-/// A result of the repair's draft with a live Undo: the draft that Discard or Reload let go.
-/// One per draft: a Discard after a Reload replaces it (`Results::record`). It ends at an edit
-/// or a Save (`owner_changed`), at a newer file on disk (`disk_changed`), and at its Undo.
 enum RepairUndo {
     Discard { owner: RepairOwner, draft: String },
     Reload { owner: RepairOwner, draft: String },
@@ -113,13 +98,8 @@ impl design::results::Kept for RepairUndo {
     }
 }
 
-/// Why the repair's Save would not write, or did not: the footer's one reason. Its kind gives
-/// its tone: a draft Save's check refuses is a note that cannot be read; a write the disk refused
-/// is not saved.
 enum RepairFault {
-    /// Save's own check: a path rule, a fault in the text, an identity the campaign refuses.
     Refused(String),
-    /// The disk refused the last Save of this draft.
     NotSaved(String),
 }
 
@@ -145,7 +125,6 @@ impl Fault for RepairFault {
     }
 }
 
-/// What the DM can press in the repair's footer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepairAct {
     Undo,
@@ -154,24 +133,15 @@ pub enum RepairAct {
 pub struct Repair {
     pub path: String,
     campaign: Uuid,
-    /// The text on disk, with its revision (layout PR 9b-C): set when the repair loads, saves or
-    /// follows the file, so `dirty` compares two revisions on a quiet frame.
     baseline: Revised<String>,
     draft: TextDraft,
-    /// The last answer of `dirty`'s compare, by the draft's and the baseline's revisions.
     same: KeptCompare,
-    /// The Undo of the last Discard or Reload of this draft.
     undos: design::Results<RepairOwner, RepairUndo>,
     disk: Option<String>,
-    /// Save's failure on the disk (read only, missing, a write error): the draft it tried to
-    /// write and Save's reason. This draft owns it. Each end event clears it: an edit, Discard
-    /// or its Undo, Reload or its Undo, the file followed from disk, and a successful Save.
     failed: Option<(DraftKey, String)>,
 }
 
 impl Repair {
-    /// The note's text in the source editor. A file the system will not read keeps its fault
-    /// whole, so the page can name the file, the recovery and the system's words apart.
     pub fn open(campaign: &Campaign, path: &str) -> Result<Self, OpenError> {
         let file = crate::library::note_path(&campaign.path, path).map_err(OpenError::Words)?;
         let text = std::fs::read_to_string(file)
@@ -183,8 +153,6 @@ impl Repair {
         ))
     }
 
-    /// Reopen against the original bytes. The ordinary comparison shows an outside change,
-    /// even if that change repaired the file and removed it from the broken notes list.
     pub fn from_draft(
         campaign: &Campaign,
         path: String,
@@ -230,7 +198,6 @@ impl Repair {
             .same_as(self.baseline.revision(), &self.baseline, &self.same)
     }
 
-    /// Save's last failure on the disk, while the draft is still the one it tried to write.
     fn failure(&self) -> Option<&str> {
         self.failed
             .as_ref()
@@ -238,8 +205,6 @@ impl Repair {
             .map(|(_, reason)| reason.as_str())
     }
 
-    /// The file on disk, read again: a draft with no changes follows it, and a changed draft
-    /// keeps it for the DM's choice. A failure on the disk ends with any change of the draft.
     pub fn follow_disk(&mut self, campaign: &Campaign) {
         if let Ok(path) = crate::library::note_path(&campaign.path, &self.path)
             && let Ok(text) = std::fs::read_to_string(path)
@@ -250,14 +215,10 @@ impl Repair {
             } else {
                 self.baseline = Revised::new(text.clone());
                 let _ = self.draft.replace(text);
-                // A newer file ends the Undo of Discard and of Reload, so Undo never hides that
-                // change.
                 self.undos.disk_changed(|_| false);
                 self.failed = None;
             }
         }
-        // Save's failure on the disk belongs to the draft it tried to write. Any change ends it,
-        // so it never comes back with the same words later.
         if self
             .failed
             .as_ref()
@@ -267,8 +228,6 @@ impl Repair {
         }
     }
 
-    /// The pane's footer (round 26 FA1): a result with a live Undo (Undo discard or Undo
-    /// reload), then Save's reason. The comparison of a changed file owns the pane alone.
     fn footer_lines<'f>(
         &self,
         frame: &'f PaneFrame,
@@ -283,22 +242,17 @@ impl Repair {
                 .unwrap_or(&self.path)
                 .to_owned();
             if let Some(shown) = self.undos.get(&self.owner()) {
-                messages.kept(shown.outcome(frame, |undo| {
-                    match undo {
-                        RepairUndo::Discard { .. } => KeptOutcome::Notice(
-                            Notice::new(crate::design::outcome::discarded_draft(&name)),
-                            // `Undo discard of Broken.md`: the name every discarded draft's Undo
-                            // has in the app.
-                            UndoStep::of(Verb::Discard, name.clone()).pressed_as(RepairAct::Undo),
-                        ),
-                        RepairUndo::Reload { .. } => KeptOutcome::Notice(
-                            Notice::new(crate::sentence!(
-                                "Reloaded from disk. Your draft is kept until you edit."
-                            )),
-                            // `Undo reload Broken.md`, the name its discard's Undo has (M0548).
-                            UndoStep::of(Verb::Reload, name.clone()).pressed_as(RepairAct::Undo),
-                        ),
-                    }
+                messages.kept(shown.outcome(frame, |undo| match undo {
+                    RepairUndo::Discard { .. } => KeptOutcome::Notice(
+                        Notice::new(crate::design::outcome::discarded_draft(&name)),
+                        UndoStep::of(Verb::Discard, name.clone()).pressed_as(RepairAct::Undo),
+                    ),
+                    RepairUndo::Reload { .. } => KeptOutcome::Notice(
+                        Notice::new(crate::sentence!(
+                            "Reloaded from disk. Your draft is kept until you edit."
+                        )),
+                        UndoStep::of(Verb::Reload, name.clone()).pressed_as(RepairAct::Undo),
+                    ),
                 }));
             }
             let fault = match (problem, self.failure()) {
@@ -312,8 +266,6 @@ impl Repair {
         }
     }
 
-    /// The DM's choice after the file changed on disk under a changed draft. True when an
-    /// Overwrite saved. `refused`: Save's own check refuses the draft.
     fn choose(
         &mut self,
         texts: &super::texts::Texts,
@@ -327,18 +279,13 @@ impl Repair {
         match choice {
             design::DiskConflictChoice::Reload => {
                 let draft = self.draft.replace(self.baseline.as_str());
-                // Reload replaces Discard's Undo: one Undo per draft.
                 self.undos.record(RepairUndo::Reload {
                     owner: self.owner(),
                     draft,
                 });
-                // Reload ends the failure even when the file holds the draft's words.
                 self.failed = None;
                 false
             }
-            // An unfinished repair stays editable; only valid text can be written. The disk
-            // did not fail, so the editor shows only the cause, from the same check as the
-            // state word: `Not saved.` is for a disk failure.
             design::DiskConflictChoice::Overwrite if refused => {
                 self.undos.owner_changed(&self.owner());
                 false
@@ -355,7 +302,6 @@ impl Repair {
         match result {
             Ok(_) => {
                 self.baseline = Revised::new(self.draft.as_str().to_owned());
-                // A saved draft ends its Undo results.
                 self.undos.owner_changed(&self.owner());
                 self.failed = None;
                 true
@@ -368,24 +314,18 @@ impl Repair {
     }
 }
 
-/// The repair as data, for the GPUI reader.
 pub struct RepairView {
-    /// The file's name, the pane's title.
     pub file: String,
     pub path: String,
     pub text: String,
-    /// The file on disk changed under a changed draft: its text, for the DM's choice.
     pub disk: Option<String>,
-    /// Why Save would not write, and the line to fix.
     pub problem: Option<String>,
     pub line: Option<usize>,
     pub dirty: bool,
-    /// Save failed on the disk for this draft.
     pub failed: bool,
 }
 
 impl Repair {
-    /// The repair as it stands, after following its file (`follow_disk`).
     pub fn view(&mut self, campaign: &Campaign) -> RepairView {
         self.follow_disk(campaign);
         let (problem, line) = refusal(campaign, &self.path, &self.draft);
@@ -405,7 +345,6 @@ impl Repair {
         }
     }
 
-    /// The footer's lines as data.
     pub fn footer_plain(
         &self,
         campaign: &Campaign,
@@ -417,7 +356,6 @@ impl Repair {
         messages.into_plain()
     }
 
-    /// The DM's words in the editor: an edit ends both Undo results.
     pub fn set_text(&mut self, words: &str) {
         if self.draft.as_str() != words {
             let _ = self.draft.replace(words);
@@ -426,13 +364,11 @@ impl Repair {
         }
     }
 
-    /// `Save repaired note`. True when it saved.
     pub fn press_save(&mut self, texts: &super::texts::Texts, campaign: &Campaign) -> bool {
         let (problem, _) = refusal(campaign, &self.path, &self.draft);
         problem.is_none() && self.dirty() && self.save(texts, campaign)
     }
 
-    /// `Discard`: the draft goes back to the file, with its Undo.
     pub fn press_discard(&mut self) {
         let draft = self.draft.replace(self.baseline.as_str());
         self.undos.record(RepairUndo::Discard {
@@ -442,7 +378,6 @@ impl Repair {
         self.failed = None;
     }
 
-    /// The choice after the file changed under the draft. True when an Overwrite saved.
     pub fn press_choice(
         &mut self,
         texts: &super::texts::Texts,
@@ -456,7 +391,6 @@ impl Repair {
         self.choose(texts, campaign, choice, disk, problem.is_some())
     }
 
-    /// A footer press: the Undo of Discard or Reload, by its ticket.
     pub fn press_footer(&mut self, press: design::outcome::Press<RepairAct>) {
         let Some(ticket) = press.ticket else {
             return;
@@ -482,9 +416,6 @@ mod tests {
         Campaign::local(uuid::Uuid::new_v4(), "Repair checks", root)
     }
 
-    /// The repair as its pane shows it (`Repair::view` and its footer), in the one rule of a
-    /// save row (`DraftState`): whether Save is primary, and the state word and the footer's
-    /// words, one per line.
     fn painted(repair: &mut Repair, campaign: &Campaign, other_owner: bool) -> (bool, String) {
         let view = repair.view(campaign);
         let mut state = DraftState::new(
@@ -534,10 +465,10 @@ mod tests {
             uuid::Uuid::new_v4()
         );
         for row in [
-            "| Enemies |",                                      // Short row.
-            "| Enemies | 1 | Goblin | | | | extra |",           // Extra cell.
-            "| Enemies | 1 | | | | |",                          // Empty value.
-            "| Enemies | 1 | [[Missing]] | | not a change | |", // Unreadable value.
+            "| Enemies |",
+            "| Enemies | 1 | Goblin | | | | extra |",
+            "| Enemies | 1 | | | | |",
+            "| Enemies | 1 | [[Missing]] | | not a change | |",
         ] {
             let text = format!(
                 "{header}\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n{row}\n"
@@ -586,12 +517,6 @@ mod tests {
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Kept\n---\n\nMy unsent text.\n",
             uuid::Uuid::new_v4()
         );
-        // Round 22 FD3: one weight for a save row. Save is primary while the draft has changes
-        // it can save, and secondary when unchanged, still invalid, or when another form owns the primary action.
-        // Round 23 FF2: the state word. A changed draft that still cannot be read is Invalid,
-        // as in Library; Unsaved means Save would write.
-        // Round 24 FD2, AC3, SC2: an unchanged draft that Save refuses is Invalid too, with
-        // its cause above; `No changes` is only for a readable unchanged draft (below).
         let (primary, words) = painted(&mut repair, &campaign, false);
         assert!(!primary, "FD3-clean");
         assert!(
@@ -614,9 +539,6 @@ mod tests {
             words.contains("Unsaved") && !words.contains("Invalid"),
             "FF2-changed\n{words}"
         );
-        // Round 23 review: a draft that parses, but that Save refuses (another campaign's
-        // identity), is Invalid with Save's reason, before and after a Save attempt. Save is
-        // not primary and writes nothing.
         let other = splat::content::formats::fixture(
             "Fixture.md",
             &format!(
@@ -664,12 +586,7 @@ mod tests {
             "FD3-other-primary"
         );
         assert_eq!(repair.draft.as_str(), draft);
-        // Round 23 re-check: before Save the state comes from the draft's own checks, with no
-        // disk read. A Save that fails on the disk shows Save's own reason and `Not saved` in
-        // place of `Unsaved` until the draft changes. The expected reason is the one the write
-        // gives, which refuses before it writes anything.
         let failed_save = |repair: &mut Repair, case: &str| {
-            // The repair is bound to the bytes the DM inspected.
             let expected = crate::world::texts::Texts::new()
                 .repair(&campaign, "Broken.md", before, &draft)
                 .unwrap_err();
@@ -690,7 +607,6 @@ mod tests {
                     && !words.contains("Unsaved"),
                 "recheck-{case}-after: {expected}\n{words}"
             );
-            // Another frame keeps it: only the draft or a successful Save ends it.
             let (_, words) = painted(repair, &campaign, false);
             assert!(words.contains("Not saved"), "recheck-{case}-kept\n{words}");
             expected
@@ -707,7 +623,6 @@ mod tests {
             assert!(!path.exists());
             assert_eq!(repair.draft.as_str(), draft);
             std::fs::write(&path, before).unwrap();
-            // The file coming back is not an edit of the draft: the cause stays until one.
             let (_, words) = painted(&mut repair, &campaign, false);
             assert!(
                 words.contains("Not saved"),
@@ -717,7 +632,6 @@ mod tests {
             show(&mut repair, &campaign);
             let _ = repair.draft.replace(draft.clone());
         }
-        // A read-only file: Save refuses, the bytes stay, and the next edit ends the cause.
         let mut permissions = std::fs::metadata(&path).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&path, permissions.clone()).unwrap();
@@ -733,9 +647,7 @@ mod tests {
             words.contains("Unsaved") && !words.contains("Not saved") && !words.contains(&reason),
             "recheck-read-only-edit-ends\n{words}"
         );
-        // Round 24 contract: one key after the disk failure gives Save the primary back.
         assert!(primary, "iter-24-D-read-only-key-primary");
-        // Going back to the same words does not bring the old cause back.
         let _ = repair.draft.replace(draft.clone());
         let (_, words) = painted(&mut repair, &campaign, false);
         assert!(
@@ -745,9 +657,6 @@ mod tests {
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
         std::fs::set_permissions(&path, permissions.clone()).unwrap();
-        // Review repair 4: after a failed Save, the file outside Splat comes to hold the draft's
-        // exact words, and the DM chooses Reload. Reload ends the old disk failure although the
-        // text is equal: the state says No changes and the old reason is gone.
         permissions.set_readonly(true);
         std::fs::set_permissions(&path, permissions.clone()).unwrap();
         let reason = failed_save(&mut repair, "reload");
@@ -775,8 +684,6 @@ mod tests {
                 && !words.contains(&reason),
             "review-4-reload-equal-text\n{words}"
         );
-        // A path outside the campaign folder is refused by the draft's own checks, with no disk
-        // read: Invalid, Save's reason, and nothing written.
         let mut outside = Repair {
             path: "../Outside.md".into(),
             campaign: campaign.id,
@@ -805,7 +712,6 @@ mod tests {
         assert!(repair.save(&crate::world::texts::Texts::new(), &campaign));
         assert!(!repair.dirty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), draft);
-        // The lookalike: a readable unchanged draft says `No changes`, not Invalid.
         let (primary, words) = painted(&mut repair, &campaign, false);
         assert!(
             !primary && words.contains("No changes") && !words.contains("Invalid"),

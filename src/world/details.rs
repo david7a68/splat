@@ -1,12 +1,10 @@
 //! Typed World properties. A list of names is edited on one line. Links to
-//! other notes have pickers, except when the DM supplies the relationship name.
 use super::{Entry, Item, Value, WorldDefinition, WorldType, stories, world_field, world_type};
 
 pub const VISIBILITY: &[&str] = &["DM only", "Known to party", "Partially revealed"];
 
 macro_rules! text_fields {
     ($($id:ident: $key:literal, $name:literal, $hint:expr;)+) => {
-        /// Stable order for property editors and keyboard movement.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
         pub enum InlineField { $($id,)+ }
 
@@ -129,7 +127,6 @@ fn escape_item(words: &str) -> String {
     words.replace('\\', "\\\\").replace(';', "\\;")
 }
 
-/// Complete the last role with a picker link. Leave the next role ready to type.
 pub fn add_relationship(words: &str, link: &str) -> Option<String> {
     let words = words.trim_end();
     let completed = format!("{words} {}; ", escape_item(link));
@@ -137,7 +134,6 @@ pub fn add_relationship(words: &str, link: &str) -> Option<String> {
     Some(completed)
 }
 
-// Preserve a literal semicolon in an existing alias or a link's file name.
 fn list_items(words: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut current = String::new();
@@ -161,7 +157,6 @@ fn list_items(words: &str) -> Vec<String> {
     items
 }
 
-/// One directed relationship. Keep the target's full path, heading and display name.
 pub fn named_relationship(words: &str) -> Option<(&str, &str)> {
     let words = words.trim();
     let (name, link) = words.split_at(words.find("[[")?);
@@ -204,7 +199,6 @@ macro_rules! link_fields {
     ($($key:literal => $label:literal, $inverse:literal, $suggested:ident,)+) => {
         pub const EXTRA_LINKS: &[&str] = &[$($key,)+];
         pub(super) const CREATION_FIELDS: &[&str] = &["in", "home", "part_of", $($key,)+];
-        /// Every relationship offers its most common target type first.
         pub fn field_creation(key: &str) -> Option<WorldDefinition> {
             Some(match key {
                 "in" | "home" => WorldDefinition::LOCATION,

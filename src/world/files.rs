@@ -1,6 +1,4 @@
 //! The two World row commands that change a note's file. The row supplies the
-//! campaign, id, path and exact revision. A check on a worker supplies a plan,
-//! never permission to write. The window checks the drafts again on its return.
 use super::{
     FileRename, FooterAct, NoteOwner, Reader, ReaderFault, ReaderResult, RenamePlan, Slot, batch,
     creation::{Checked, Refusal, Target},
@@ -37,7 +35,6 @@ pub struct Note {
 }
 
 impl Note {
-    /// Made when the menu opens, never by resolving its row number at the press.
     pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
         let campaign = index.campaign.as_ref()?;
         let item = &index.items[index.position(id)?];
@@ -128,7 +125,6 @@ impl results::Kept for Deleted {
     }
 }
 
-/// Only one result is drawn, even after deleting a large group of notes.
 #[derive(Default)]
 struct History {
     deleted: Results<Owner, Deleted>,
@@ -569,8 +565,6 @@ impl Files {
         {
             let mut message = FaultMessage::new(&ReaderFault::Action(fault.reason.clone()));
             if let Some(links) = &fault.links {
-                // Keep long lists out of the footer. A byte cursor reaches the
-                // next paths without scanning the earlier pages again.
                 let mut next = fault.offset;
                 for path in links[fault.offset..].lines().take(3) {
                     next += path.len() + 1;
@@ -765,8 +759,6 @@ impl Files {
 }
 
 impl FileRename {
-    /// As for a repaired file name, with the note's own link edits, stored
-    /// name and matching title in one guarded write and one exact Undo.
     fn plan_name(
         campaign: &Campaign,
         item: &Item,
@@ -780,8 +772,6 @@ impl FileRename {
             .edits
             .take_after(&campaign.path, to)
             .unwrap_or_else(|| splat_content::normalise_line_endings(&plan.seen).into_owned());
-        // Only the title hidden by the body editor belongs to the name. A
-        // matching heading later in prose belongs to the DM.
         let body = crate::session_notes::split_note(&after)
             .map_or_else(|| after.trim_start_matches('\u{feff}'), |(_, body)| body)
             .trim_start_matches(['\r', '\n']);
@@ -811,8 +801,6 @@ impl FileRename {
     }
 }
 
-/// Both directions use the same no-replace move. If the title write fails,
-/// put the original file back only while it still holds our exact bytes.
 pub(super) fn move_retitled(
     root: &std::path::Path,
     from: &str,
@@ -979,7 +967,6 @@ mod tests {
         case.start_delete();
         assert!(matches!(case.finish(), Some(Change::Deleted(_))));
         assert!(!case.path().exists());
-        // A link can resolve to a sibling, but the removed path is still free.
         let sibling = case.path().with_file_name("Rok.md.md");
         fs::write(&sibling, "A different note").unwrap();
         #[cfg(target_os = "linux")]
