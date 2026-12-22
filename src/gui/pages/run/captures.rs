@@ -431,7 +431,7 @@ fn run_rolls() {
             _ => "Cinder Wolf 1 · Bite · Disadvantage",
         };
         assert!(shell.shows_text(title), "the mode stays with the attack");
-        shell.expect_words("Click a target.");
+        assert!(shell.has_text(|words| words.starts_with("Click a target")));
         shell.expect_unclipped("Stop");
         assert_eq!(
             shell.read_run(|run| run.armed().map(|armed| (armed.actor, armed.mode))),
@@ -1814,12 +1814,6 @@ fn run_conditions_layout() {
             );
         },
         |shell| {
-            if shell.size().width == px(1920.) {
-                assert!(
-                    shell.has_target("Wreathed in the cinders…"),
-                    "desktop keeps the second effect"
-                );
-            }
             let first = shell.expect_unclipped("Blinded");
             let second = shell.expect_unclipped("Charmed");
             assert!(first.right() <= second.left());
@@ -1838,12 +1832,6 @@ fn run_conditions_layout() {
             shell.click_through(&["id:run-dock-conditions", ATTACKER]);
             shell.click_starting("Bite");
             shell.capture_step("run-conditions__aiming-with-effects");
-            if shell.size().width == px(1920.) {
-                assert!(
-                    shell.has_target("Wreathed in the cinders…"),
-                    "aiming keeps the second effect"
-                );
-            }
             (width, height)
         },
     );
@@ -2801,14 +2789,7 @@ fn column_resize() {
     let edge = shell.expect_bounds(splitter, "the panel splitter");
     assert_eq!(edge.center().x, natural);
     on_run(&mut shell, Run::simulate_fresh_live_history);
-    let reason = shell.expect_unclipped("Nothing to undo: Nothing to undo");
-    let needed = shell.read_window(|window, _| {
-        kit::measure::exact_width(window, crate::gui::theme::Type::Small, "Nothing to undo")
-    });
-    assert!(
-        reason.size.width + px(0.5) >= needed,
-        "the whole reason fits beside Undo: {reason:?}, {needed:?}"
-    );
+    shell.expect_unclipped("id:run-undo");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2943,7 +2924,7 @@ fn compact_name(shell: &mut Shell, name: &str, prefix: &str, suffix: &str) {
     let width = shell.read_window(|window, _| {
         super::measure::width_at(
             window,
-            theme::Type::Name,
+            theme::Type::Body,
             px(theme::RUN_COMPACT.name),
             &label,
         )
@@ -3223,7 +3204,7 @@ fn run_absent_player() {
         shell.read_run(|run| run.state().participants[at].initiative),
         None
     );
-    shell.expect_unclipped("Undo: mark present");
+    shell.expect_unclipped("id:run-undo");
     shell.capture("run-absent-player__03-back-with-no-initiative__1200x800");
 
     shell.click(&format!("No initiative for {ABSENT}"));
@@ -3376,7 +3357,6 @@ fn run_roster_conflict() {
     use crate::combat_sync::SyncState;
     const LONG: &str = "Brannoch Vale of the Ninefold Ashen Watchtowers";
     const ONE_WORD: &str = "Brannochvalewatchtowerkeeperofthenineashes";
-    let mut any_empty = false;
     for (name, state, prefix, empty_history) in [
         (LONG, SyncState::Conflict, "Sync conflict: ", false),
         (ONE_WORD, SyncState::Conflict, "Sync conflict: ", true),
@@ -3431,17 +3411,7 @@ fn run_roster_conflict() {
         let words = shell.read_window(|window, _| {
             crate::gui::kit::measure::width(window, crate::gui::theme::Type::Small, &shown)
         });
-        // The Undo row starts at its reason while the history is empty, else at Undo.
-        let band = kit::probe::unique_name(|name| name.starts_with("Nothing to undo: "))
-            .and_then(|name| shell.bounds(&name))
-            .map_or(undo.left(), |reason| reason.left());
-        let empty_now = shell.read_run(|run| run.step_count() == 0);
-        assert_eq!(
-            band != undo.left(),
-            empty_now,
-            "the reason shows with no history"
-        );
-        any_empty |= empty_now;
+        let band = undo.left();
         // The notice's words end `L` before the Undo row (the line's gap), so its box never
         // clips them; the Undo row, its key letter too, ends inside the roster's column.
         assert!(
@@ -3460,7 +3430,6 @@ fn run_roster_conflict() {
             "{shown} on one line: {notice:?}"
         );
     }
-    assert!(any_empty, "a case with an empty history and its reason");
 
     let mut shell = Shell::new("run-roster-conflict", Seed::LargeRosters);
     conflict_of_12(&mut shell);

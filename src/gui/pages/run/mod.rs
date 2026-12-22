@@ -276,6 +276,11 @@ fn with_panel(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let page = kit::flex_row().size_full().child(main);
+    if let Some(run) = root.app.encounters.run_mut()
+        && run.page.panel == Panel::Groups
+    {
+        run.refresh_arrivals();
+    }
     let creatures = arrivals::creature_list(root, cx);
     let Some(run) = root.app.encounters.run().filter(|run| !run.page.hide_panel) else {
         return page.into_any_element();

@@ -393,7 +393,7 @@ impl Run {
     pub fn leave_total(&mut self, index: usize) {
         if self.page.live_initiative == Some(index) && !Self::invalid_total(&self.total_text(index))
         {
-            self.page.live_initiative = None;
+            self.cancel_total(index);
         }
     }
 

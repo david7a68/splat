@@ -80,7 +80,7 @@ pub(crate) fn render_strip(
     } else {
         crate::gui::live_rolls::space(&root.app.party.reader, cx).into_any_element()
     };
-    let review = super::header::review_link(run, "run-strip-review", room / 4.0, window, cx);
+    let review = super::header::review_link(run, "run-strip-conflict", room / 4.0, window, cx);
     let stopped = (strip.sync_stopped && !root.app.party.sync_stopped)
         .then(|| kit::status(&kit::Status::of(&party::SyncStopped::rail())));
     let unsaved = run.save_problem().filter(|_| strip.not_saved).map(|why| {

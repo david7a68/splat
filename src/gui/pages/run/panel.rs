@@ -71,15 +71,16 @@ pub(super) fn render(
                 .child(kit::rule());
         }
         if panel == Panel::Reference {
-            let mut actions = !run.chips(index).is_empty();
+            let chips = || !run.chips(index).is_empty();
+            let actions;
             if sheet {
-                actions &= run.page.sheet_page == 1;
+                actions = run.page.sheet_page == 1 && chips();
             } else {
                 let mut reading = root.pages.run.card.borrow_mut();
                 reading.select(run.id(), &p.key, run.revision().revision());
                 let links = run.content.as_deref();
                 let links = links.map(crate::library::view::Links::revision);
-                actions = reading.has_actions(links, || actions);
+                actions = reading.has_actions(links, chips);
                 top = top.children(reading.shortcuts(&scroll, |name| {
                     kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
                 }));
@@ -763,14 +764,15 @@ pub(super) fn compact_actions(
         let action = rolls::link_label(&armed.link);
         let title = format!("{} · {action}{mode}", actor.shown_name());
         let words = kit::text::one_line(Type::Strong, colors().text, title.clone());
-        return kit::h_flex()
-            .flex_none()
-            .flex_wrap()
+        let line = kit::h_flex()
             .gap(theme::S)
             .min_h(px(rolls::BAR_BUTTONS + 4.0))
-            .child(super::cut("run-compact-armed", words, title).max_w(room))
-            .child(kit::roll_link::armed_hint(&armed).min_w_0())
-            .child(armed_controls(&armed, cx))
+            .child(super::cut("run-compact-armed", words, title).flex_1())
+            .child(armed_controls(&armed, cx));
+        return kit::v_flex()
+            .flex_none()
+            .child(line)
+            .child(kit::secondary_text(armed.status))
             .into_any_element();
     }
     let chips = run.chips(row);

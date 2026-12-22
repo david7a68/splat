@@ -60,8 +60,10 @@ pub(super) fn render(
             let next = run.next_up().and_then(place) == Some(at + 1);
             let bottom = top + plan.height * if next { 2.0 } else { 1.0 };
             let now = -f32::from(handle.offset().y);
+            // The first row in view starts at the view's top.
+            let least = ((bottom - view) / plan.height).ceil() * plan.height;
             let wanted = now
-                .max(bottom - view)
+                .max(least)
                 .min(top)
                 .clamp(0.0, (total - view).max(0.0));
             if (wanted - now).abs() > 0.5 {

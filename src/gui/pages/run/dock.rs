@@ -245,13 +245,20 @@ pub(super) fn dice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         .on_click(on_run(cx, roll));
     let answer = match (&run.dice_error, run.dock_roll()) {
         (Some(reason), _) => Some(
-            kit::text(Type::Small, c.result.warning, reason.clone())
-                .flex_1()
-                .min_w_0()
-                .into_any_element(),
+            kit::target(
+                kit::text(Type::Small, c.result.warning, reason.clone())
+                    .flex_1()
+                    .min_w_0(),
+                reason.clone(),
+            )
+            .into_any_element(),
         ),
         (None, Some((total, line, name))) => {
-            let words = kit::text::one_line(Type::Small, c.muted, line.clone());
+            let shown = match run.recharge_result() {
+                Some(_) => "Recharge d6".to_owned(),
+                None => line.clone(),
+            };
+            let words = kit::text::one_line(Type::Small, c.muted, shown);
             Some(
                 kit::h_flex()
                     .gap(theme::XS)
@@ -289,6 +296,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
     let conditions = kit::Button::quiet("run-dock-conditions", "Conditions")
         .icon(icons::OUTLINE)
         .density(Density::Read)
+        .name("Conditions for this participant")
         .hint("Conditions for this participant (C)")
         .when(keys, |button| button.key("C"))
         .selected(open)

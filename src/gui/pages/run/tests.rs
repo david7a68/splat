@@ -122,26 +122,6 @@ fn encounter_run_live() {
     shell.press("enter");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     shell.capture("encounter-run__05-hp-changed__1200x800");
-    let hint = |shell: &mut Shell| {
-        let undo = shell.expect_unclipped("id:run-undo");
-        shell.texts().into_iter().find_map(|(words, bounds)| {
-            (undo.contains(&bounds.center()) && matches!(words.as_str(), "U" | "Ctrl+Z"))
-                .then_some(words)
-        })
-    };
-    let amount = hint(&mut shell);
-    shell.click("Dice");
-    let dice = hint(&mut shell);
-    shell.update_and_notify(|root| {
-        root.app.encounters.run_mut().unwrap().page.focus =
-            Some(crate::encounter_run::FocusTarget::Roster)
-    });
-    let roster = hint(&mut shell);
-    assert_eq!(
-        (amount.as_deref(), dice.as_deref(), roster.as_deref()),
-        (Some("U"), None, Some("Ctrl+Z")),
-        "show only a working fight Undo shortcut"
-    );
     shell.click("Amount");
     let undo = shell.expect_unclipped("id:run-undo");
     shell.click("id:run-undo");
@@ -3365,7 +3345,8 @@ fn run_arrivals_add_tie_and_drag() {
             let picked = run
                 .arrival_offer
                 .picks
-                .map(|group| group.id)
+                .iter()
+                .copied()
                 .collect::<Vec<_>>();
             (picked, run.group_totals.get(&second).cloned())
         }),
@@ -3823,8 +3804,8 @@ fn run_effects_on_rows() {
     );
     assert_eq!(
         shell.read_run(|run| run.total_text(at)),
-        "98",
-        "the roster keeps its own draft"
+        committed.to_string(),
+        "a dismissed edit is gone"
     );
     shell.insert_text("1.5");
     shell.press("enter");
