@@ -738,6 +738,11 @@ fn undo_puts_back_only_what_its_act_left() {
     assert_eq!(desk.page.typed(&guard, "count"), None);
     assert_eq!(desk.undo("Undo remove Guard"), None);
     assert_eq!(desk.page.typed(&guard, "count"), Some("2d"));
+    desk.page.duplicate_row(&guard);
+    let copy = desk.keys()[3].clone();
+    desk.page.set_count(&copy, &Err("3d".into()));
+    assert!(desk.undo("Undo add Guard").is_some());
+    assert_eq!(desk.page.typed(&copy, "count"), Some("3d"));
 }
 
 #[test]
@@ -764,17 +769,20 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
 
     // A saved group joins the roster with its side.
     let mut desk = Desk::patrol();
-    desk.page.group.as_mut().unwrap().more.side = "rivals".into();
+    let team = &mut desk.page.group.as_mut().unwrap().more;
+    team.side = "rivals".into();
+    team.sides.set("rivals", false);
     assert!(desk.page.save_group());
+    desk.read();
     desk.page.new_encounter();
     desk.page.add_creature(Roster::Encounter, scout, true);
     let group = desk.page.find_groups("Patrol").remove(0);
     let sides = desk.draft().more.sides.clone();
     for changed in [false, true] {
         desk.page.add_saved_group(&group);
-        assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(true));
+        assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
         if changed {
-            desk.page.set_hostility(Table::Roster, "rivals", false);
+            desk.page.set_hostility(Table::Roster, "rivals", true);
         }
         assert_eq!(desk.undo("Undo add Patrol to the roster"), None);
         assert_eq!(desk.draft().more.sides == sides, !changed);
@@ -804,7 +812,7 @@ fn a_discarded_draft_comes_back_only_over_a_clean_editor() {
         assert!(desk.undo(&label).is_some(), "{editor:?}");
         assert!(desk.page.group.as_ref().unwrap().baseline.is_none());
         desk.page.discard_group();
-        // A read keeps the Undo; another campaign ends it.
+        // A read keeps the Undo, and so does a visit to another campaign.
         desk.read();
         assert_eq!(desk.undo(&label), None);
         assert_eq!(editor.words(&mut desk), "My words");
@@ -813,6 +821,9 @@ fn a_discarded_draft_comes_back_only_over_a_clean_editor() {
         let other = Desk::new();
         desk.page.refresh_now(&other.active, &[]);
         assert!(desk.page.acts.is_empty() && !desk.page.editor_open());
+        desk.read();
+        assert_eq!(desk.undo(&label), None);
+        assert_eq!(editor.words(&mut desk), "My words");
     }
 }
 
@@ -881,8 +892,12 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     desk.page.new_group_in_plan();
     assert!(!desk.page.save_group() && desk.page.save_error().is_none());
     assert!(desk.page.group_open_in_plan() && desk.page.saved_for_plan.is_none());
-    // Its Undo stands beside the plan while the encounter editor is open and clean.
     desk.page.group.as_mut().unwrap().name = "Ash Pack".into();
+    for act in [ListAction::OpenGroup, ListAction::Edit] {
+        desk.page.list_act(act(path.into()), &active);
+        assert!(desk.page.take_refusal().is_some());
+        assert_eq!(desk.page.draft_name().unwrap(), "Ash Pack");
+    }
     desk.page.discard_group();
     assert!(!desk.page.group_open_in_plan());
     assert_eq!(desk.undo("Undo discard of Ash Pack"), None);

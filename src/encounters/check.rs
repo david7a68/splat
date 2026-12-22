@@ -3,7 +3,6 @@
 use super::*;
 use splat::content::layout::Flag;
 use splat::content::list_formats::{self, UnreadGroupMember};
-use splat::content::loot;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fault {
@@ -88,7 +87,8 @@ impl RosterFault {
 }
 
 pub fn roster_faults(entry: &Entry, known: &BTreeMap<String, String>) -> Vec<RosterFault> {
-    let Some(owned) = list_formats::owned_table(&entry.body, false) else {
+    let table = || list_formats::owned_table(&entry.body, false);
+    let Some(owned) = (!entry.flags.is_empty()).then(table).flatten() else {
         return Vec::new();
     };
     let mut read = 0;
@@ -207,14 +207,13 @@ impl Encounter {
         if let Some(fault) = self.unfinished(snapshot) {
             return Err(fault);
         }
-        let entry = Entry::parse(&self.path, &self.source)?;
-        if let Some(words) = unread_roster(&entry, &snapshot.known_names) {
+        if let Some(words) = unread_roster(self.entry()?, &snapshot.known_names) {
             return Err(words.into());
         }
         if self.title().is_empty() {
             return Err(Fault::missing("Enter an encounter name.", At::Note));
         }
-        if self.loot_owned() && loot::has_section(&self.notes) {
+        if self.loot_owned() && self.notes_have_loot() {
             return Err("Read-aloud and notes has a Loot heading. Put those lines in the Loot list, or rename the heading.".to_owned().into());
         }
         let sides = &self.more.sides;

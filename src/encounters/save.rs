@@ -226,12 +226,12 @@ impl Encounters {
             return Err(None);
         }
         draft.save(&campaign, snapshot)?;
-        let entry = Entry::parse(&draft.path, &draft.source)?;
-        let row = snapshot.template(&entry, Some(&draft.source));
+        let entry = draft.entry()?;
+        let row = snapshot.template(entry, Some(&draft.source));
         snapshot.templates.put(row);
         snapshot.revision = Revised::new(()).revision();
         if let Some(run) = &mut self.run
-            && run.follow_prep(entry.id, &splat::content::list_formats::prose(&entry))
+            && run.follow_prep(entry.id, &splat::content::list_formats::prose(entry))
         {
             run.autosave();
         }

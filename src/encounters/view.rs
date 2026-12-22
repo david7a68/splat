@@ -53,8 +53,9 @@ impl Encounters {
         };
         match table {
             Table::Roster => self.draft.as_ref().map_or_else(Vec::new, |draft| {
-                Entry::parse(&draft.path, &draft.source)
-                    .map(|entry| roster_faults(&entry, &snapshot.known_names))
+                draft
+                    .entry()
+                    .map(|entry| roster_faults(entry, &snapshot.known_names))
                     .unwrap_or_default()
             }),
             Table::Group(id) => {
@@ -74,7 +75,7 @@ impl Encounters {
     pub fn file_notes(&self) -> Vec<(String, Tone)> {
         let faults = self.unread_rows(Table::Roster);
         let notes = self.draft.as_ref().and_then(|draft| {
-            let entry = Entry::parse(&draft.path, &draft.source).ok()?;
+            let entry = draft.entry().ok()?;
             Some(check::file_notes(&draft.path, &entry.flags, &faults))
         });
         let groups = self.draft.iter().flat_map(|draft| &draft.group_faults);
