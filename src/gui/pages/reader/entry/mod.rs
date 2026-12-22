@@ -1,35 +1,37 @@
 //! The one entry reader: the Library, Lookup, the run's side panel and
 //! campaign entries call [`EntryView`], so an entry looks the same everywhere.
-#![allow(
-    dead_code,
-    reason = "the Library, Lookup and Run pages call the entry view when their ports merge; tests call it now"
-)]
 use crate::state_context::StateContext;
 pub(crate) mod combat;
 mod details;
 pub mod parts;
 mod stat_block;
 mod text;
-pub mod tiles;
 pub use text::EntryText;
 
 use crate::design::memo::{Memo, Revision};
+use crate::design::reader::human_label;
 use crate::gui::kit;
-use crate::gui::theme::{L, M, READER_MEASURE, Type, XL, XXL, colors};
+use crate::gui::kit::{event_handler, markdown::FOCUSED};
+use crate::gui::theme::{L, M, READER_MEASURE, S, Type, XL, XXL, colors};
 use crate::library::spells::Resolved;
 use crate::library::view::{Links, RunValues};
 use crate::library::{class, presentation};
-use crate::lookup::{ContentIndex, Folder};
+use crate::lookup::{ContentIndex, Folder, Item, NoteFile, card::Destination};
+use crate::markdown_view::LinkTarget;
 use gpui::{
-    AnyElement, App, ElementId, IntoElement, ObjectFit, ParentElement, RenderOnce, ScrollHandle,
-    SharedString, Styled, StyledImage, Window, div, img, prelude::*,
+    AnyElement, App, ElementId, FocusHandle, IntoElement, ObjectFit, ParentElement, Pixels,
+    RenderOnce, ScrollHandle, SharedString, Styled, StyledImage, Window, div, img, prelude::*,
 };
 use splat::content::{Entry, Reference};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub use crate::gui::kit::markdown::OnNote;
 pub type OnOpen = Rc<dyn Fn(&EntryLink, &mut Window, &mut App)>;
+pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnFixLine = Rc<dyn Fn(&usize, &mut Window, &mut App)>;
+type Resolve = Rc<dyn Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination>>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntryLink {
@@ -39,23 +41,11 @@ pub struct EntryLink {
 }
 
 impl EntryLink {
-    pub fn place_in(&self, index: &crate::lookup::ContentIndex) -> Option<usize> {
+    pub fn place_in(&self, index: &ContentIndex) -> Option<usize> {
         let at = index.position(self.id)?;
         (index.items[at].entry.path == self.path).then_some(at)
     }
 }
-
-pub use crate::gui::kit::markdown::OnNote;
-
-pub type OnNamed = Rc<dyn Fn(&str, &mut Window, &mut App)>;
-
-pub type Written = Rc<
-    dyn Fn(
-        &crate::markdown_view::LinkTarget,
-        Option<&crate::lookup::NoteFile>,
-        &App,
-    ) -> Option<crate::lookup::card::Destination>,
->;
 
 #[derive(Clone, Debug, Default)]
 pub struct Source {
@@ -79,11 +69,11 @@ impl Source {
     }
 }
 
-pub fn index_links(index: Arc<crate::lookup::ContentIndex>) -> Rc<dyn Links> {
+pub fn index_links(index: Arc<ContentIndex>) -> Rc<dyn Links> {
     Rc::new(IndexLinks(index))
 }
 
-struct IndexLinks(Arc<crate::lookup::ContentIndex>);
+struct IndexLinks(Arc<ContentIndex>);
 
 impl Links for IndexLinks {
     fn find(&self, reference: &Reference) -> Option<(usize, String)> {
@@ -116,7 +106,7 @@ impl Links for IndexLinks {
 pub struct EntryView {
     id: ElementId,
     words: (Revision, Revision),
-    make: Box<dyn FnOnce() -> EntryText>,
+    make: Option<Box<dyn FnOnce() -> EntryText>>,
     links: Rc<dyn Links>,
     empty_value_block: bool,
     values: Option<RunValues>,
@@ -127,7 +117,7 @@ pub struct EntryView {
     on_note: Option<OnNote>,
     on_own_note: Option<OnNamed>,
     on_named: Option<OnNamed>,
-    destinations: Option<Written>,
+    destinations: Option<Resolve>,
     jump: Option<ScrollHandle>,
     landing: Option<kit::markdown::Landing>,
     find: Option<kit::FindHandle>,
@@ -151,15 +141,15 @@ pub(crate) enum LibraryWidth {
 }
 
 impl LibraryWidth {
-    pub(crate) fn pair() -> gpui::Pixels {
+    pub(crate) fn pair() -> Pixels {
         READER_MEASURE * 2. + XL + crate::gui::theme::SCROLL_BAR_WIDTH
     }
 
-    fn triple() -> gpui::Pixels {
+    fn triple() -> Pixels {
         Self::pair() + XL + READER_MEASURE
     }
 
-    pub(crate) fn limit(self) -> Option<gpui::Pixels> {
+    pub(crate) fn limit(self) -> Option<Pixels> {
         match self {
             Self::Pair => Some(Self::pair()),
             Self::Triple => Some(Self::triple()),
@@ -196,23 +186,6 @@ pub(crate) fn pinned(
     view.into_any_element()
 }
 
-impl Layout {
-    fn heading(self, title: SharedString, first: bool) -> gpui::Div {
-        match self {
-            Self::Tile => kit::TileProse::heading(&title, first),
-            Self::Reader | Self::Editor | Self::Library => parts::section_heading(title, first),
-        }
-    }
-
-    fn prose(self, document: kit::Markdown) -> AnyElement {
-        match self {
-            Self::Tile => kit::TileProse::show(document),
-            Self::Reader | Self::Editor => document.into_any_element(),
-            Self::Library => document.wide_tables().into_any_element(),
-        }
-    }
-}
-
 impl EntryView {
     pub fn new(
         id: impl Into<ElementId>,
@@ -223,7 +196,7 @@ impl EntryView {
         Self {
             id: id.into(),
             words,
-            make: Box::new(make),
+            make: Some(Box::new(make)),
             links,
             empty_value_block: false,
             values: None,
@@ -245,26 +218,18 @@ impl EntryView {
 
     pub fn of_item(
         id: impl Into<ElementId>,
-        index: Arc<crate::lookup::ContentIndex>,
+        index: Arc<ContentIndex>,
         at: usize,
         links: Rc<dyn Links>,
     ) -> Self {
         let revision = index.items[at].revision();
-        Self::new(
-            id,
-            (revision, revision),
-            move || {
-                let item = &index.items[at];
-                EntryText::read(
-                    &item.entry.name,
-                    Some(&item.entry),
-                    item.reading().cloned(),
-                    &item.entry.body,
-                    Source::of_item(&index, at),
-                )
-            },
-            links,
-        )
+        let make = move || {
+            let entry = &index.items[at].entry;
+            let reading = index.items[at].reading().cloned();
+            let source = Source::of_item(&index, at);
+            EntryText::read(&entry.name, Some(entry), reading, &entry.body, source)
+        };
+        Self::new(id, (revision, revision), make, links)
     }
 
     #[cfg(test)]
@@ -276,13 +241,14 @@ impl EntryView {
         links: Rc<dyn Links>,
     ) -> Self {
         let (name, entry, body) = (name.to_owned(), entry.cloned(), body.to_owned());
-        Self::new(
-            id,
-            (words, words),
-            move || EntryText::new(&name, entry.as_ref(), &body, source),
-            links,
-        )
+        let make = move || EntryText::new(&name, entry.as_ref(), &body, source);
+        Self::new(id, (words, words), make, links)
     }
+
+    event_handler!(on_open(&EntryLink));
+    event_handler!(on_fix_line(&usize));
+    event_handler!(on_note(&Destination));
+    event_handler!(on_own_note(&str));
 
     pub fn library(mut self) -> Self {
         self.layout = Layout::Library;
@@ -321,26 +287,11 @@ impl EntryView {
 
     pub fn destinations(
         mut self,
-        resolve: impl Fn(
-            &crate::markdown_view::LinkTarget,
-            Option<&crate::lookup::NoteFile>,
-            &App,
-        ) -> Option<crate::lookup::card::Destination>
-        + 'static,
+        resolve: impl Fn(&LinkTarget, Option<&NoteFile>, &App) -> Option<Destination> + 'static,
     ) -> Self {
         self.destinations = Some(Rc::new(resolve));
         self
     }
-
-    crate::gui::kit::event_handler!(on_open(&EntryLink));
-
-    crate::gui::kit::event_handler!(on_fix_line(&usize));
-
-    crate::gui::kit::event_handler!(on_note(&crate::lookup::card::Destination));
-
-    crate::gui::kit::event_handler!(on_own_note(&str));
-
-    crate::gui::kit::event_handler!(on_named(&str));
 
     pub fn jump_in(mut self, handle: &ScrollHandle) -> Self {
         self.jump = Some(handle.clone());
@@ -360,336 +311,101 @@ impl EntryView {
     pub(crate) fn render_with(
         self,
         links: &dyn Links,
-        room: gpui::Pixels,
+        room: Pixels,
         window: &mut Window,
         cx: &mut App,
     ) -> (AnyElement, LibraryWidth) {
-        let (body, width) = self.build(links, room >= LibraryWidth::triple(), window, cx);
+        self.build(links, room >= LibraryWidth::triple(), window, cx)
+    }
+
+    fn build(
+        mut self,
+        links: &dyn Links,
+        three: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, LibraryWidth) {
+        let make = self.make.take();
+        let library = self.layout == Layout::Library;
+        let (text, width) = window
+            .use_keyed_state(
+                parts::child(&self.id, if three { "wide" } else { "text" }),
+                cx,
+                |_, _| Memo::<(Revision, Revision), (Arc<EntryText>, LibraryWidth)>::new(),
+            )
+            .update(cx, |kept, _| {
+                kept.get_or(self.words, || {
+                    let mut text = make.expect("an entry view is drawn once")();
+                    let width = if library && !text.stat_head {
+                        details::library_columns(&mut text.parts, three)
+                    } else {
+                        LibraryWidth::Pair
+                    };
+                    (Arc::new(text), width)
+                })
+                .clone()
+            });
+        let resolved = match &text.entry {
+            Some(entry) if text.stat_head => window
+                .use_keyed_state(parts::child(&self.id, "spells"), cx, |_, _| {
+                    Memo::<(Revision, Revision, Revision), Arc<Resolved>>::new()
+                })
+                .update(cx, |kept, _| {
+                    let key = (self.words.0, self.words.1, links.revision());
+                    kept.get_or(key, || crate::library::spells::resolve(entry, links))
+                        .clone()
+                }),
+            _ => Arc::default(),
+        };
+        let keys = window
+            .use_keyed_state(parts::child(&self.id, "keyboard"), cx, |_, _| {
+                Keys::default()
+            })
+            .read(cx)
+            .clone();
+        let (caller, related) = (self.text.take(), self.related.take());
+        let mut out = Out {
+            view: self,
+            text: &text,
+            window,
+            app: cx,
+            keys,
+            links,
+            ctx: host(cx),
+            items: Vec::new(),
+            count: 0,
+        };
+        out.flags();
+        let flagged = !out.items.is_empty();
+        let lead_gap = flagged || (!out.view.empty_value_block && out.view.layout != Layout::Tile);
+        if lead_gap && (caller.is_some() || text.summary.is_some() || !text.stat_head) {
+            out.push(kit::gap(L));
+        }
+        match caller {
+            Some(caller) => out.items.push(caller),
+            None => out.content(resolved),
+        }
+        out.items
+            .extend(related.map(|related| out.measured(related)));
+        if text.entry.is_some() {
+            out.push(kit::gap(L));
+            out.push_wide(parts::rule());
+            out.end_sections();
+        }
+        let body = kit::v_flex()
+            .w_full()
+            .when(out.view.layout == Layout::Reader, |column| {
+                column.max_w(READER_MEASURE)
+            })
+            .relative()
+            .child(kit::markdown::select::body(
+                out.view.id,
+                text.document.clone(),
+            ))
+            .children(out.items)
+            .child(kit::markdown::select::end());
         (body.into_any_element(), width)
     }
-}
-
-fn host(cx: &App) -> Option<StateContext> {
-    cx.try_global::<kit::markdown::Host>()
-        .map(|host| host.0.clone())
-}
-
-pub(super) struct Out<'w> {
-    combat: Option<combat::Card>,
-    pub id: ElementId,
-    pub text: &'w EntryText,
-    pub window: &'w Window,
-    pub links: &'w dyn Links,
-    pub ctx: Option<StateContext>,
-    pub on_open: Option<OnOpen>,
-    pub on_note: Option<OnNote>,
-    pub on_own_note: Option<OnNamed>,
-    pub on_named: Option<OnNamed>,
-    pub destinations: Option<Written>,
-    pub jump: Option<ScrollHandle>,
-    pub landing: Option<kit::markdown::Landing>,
-    pub find: Option<kit::FindHandle>,
-    layout: Layout,
-    items: Vec<AnyElement>,
-    count: usize,
-    pub app: &'w App,
-    keys: Rc<std::cell::RefCell<Keys>>,
-}
-
-#[derive(Default)]
-struct Keys {
-    handles: std::collections::HashMap<String, gpui::FocusHandle>,
-    shown: std::collections::HashMap<String, bool>,
-}
-
-pub struct Keyboard {
-    find: Option<kit::FindHandle>,
-    pub focus: gpui::FocusHandle,
-    pub ring: bool,
-    pub reveal: Option<AnyElement>,
-}
-
-impl Keyboard {
-    pub fn on<E>(self, element: E, name: &str) -> E
-    where
-        E: InteractiveElement + ParentElement + gpui::Styled,
-    {
-        let ring = if self.ring {
-            kit::focus::Ring::Border
-        } else {
-            kit::focus::Ring::None
-        };
-        let element =
-            kit::focus::tab_stop_due(element, &self.focus, ring, false).children(self.reveal);
-        if self.ring {
-            kit::target(element, format!("{}{name}", kit::markdown::FOCUSED))
-        } else {
-            element
-        }
-    }
-
-    pub fn quiet(self, id: impl Into<gpui::ElementId>, name: &str) -> kit::Button {
-        self.quiet_named(id, name, name)
-    }
-
-    pub fn quiet_named(
-        self,
-        id: impl Into<gpui::ElementId>,
-        label: &str,
-        name: &str,
-    ) -> kit::Button {
-        let button = kit::Button::quiet(id, label.to_owned())
-            .when(label != name, |button| button.name(name.to_owned()));
-        self.button(button, name)
-    }
-
-    pub fn secondary_named(
-        self,
-        id: impl Into<gpui::ElementId>,
-        label: &str,
-        name: &str,
-    ) -> kit::Button {
-        let button = kit::Button::secondary(id, label.to_owned()).name(name.to_owned());
-        self.button(button, name)
-    }
-
-    fn button(self, button: kit::Button, name: &str) -> kit::Button {
-        let over = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .children(self.reveal);
-        let over = if self.ring {
-            kit::target(over, format!("{}{name}", kit::markdown::FOCUSED))
-        } else {
-            over
-        };
-        button.track(&self.focus).mark(over)
-    }
-}
-
-impl Out<'_> {
-    pub fn keyboard(&self, name: &str) -> Keyboard {
-        let focus = self.control_focus(name);
-        let mut keys = self.keys.borrow_mut();
-        let ring = focus.is_focused(self.window) && self.window.last_input_was_keyboard();
-        let was = keys.shown.insert(name.to_owned(), ring).unwrap_or(false);
-        let reveal = (ring && !was)
-            .then_some(self.jump.as_ref())
-            .flatten()
-            .map(|_| kit::reveal::reveal(kit::reveal::Align::Least).into_any_element());
-        Keyboard {
-            find: self.find.clone(),
-            focus,
-            ring,
-            reveal,
-        }
-    }
-
-    fn control_focus(&self, name: &str) -> gpui::FocusHandle {
-        self.keys
-            .borrow_mut()
-            .handles
-            .entry(name.to_owned())
-            .or_insert_with(|| self.app.focus_handle().tab_stop(true))
-            .clone()
-    }
-
-    fn columns(&mut self, start: usize, splits: &[usize]) {
-        let end = self.items.len();
-        let mut parts = self.items.split_off(start).into_iter();
-        let mut row = kit::flex_row().flex_wrap().items_start().gap_x(XL);
-        let mut from = start;
-        for to in splits.iter().copied().chain([end]) {
-            row = row.child(
-                kit::v_flex()
-                    .w(READER_MEASURE)
-                    .max_w_full()
-                    .min_w_0()
-                    .children(parts.by_ref().take(to - from)),
-            );
-            from = to;
-        }
-        self.items.push(row.into_any_element());
-    }
-
-    fn fact_mark(&mut self, words: impl FnOnce() -> String) -> Option<AnyElement> {
-        let id = self.next_id("fact");
-        kit::find::row_mark(self.find.as_ref(), &id, words)
-    }
-
-    pub fn push(&mut self, element: impl IntoElement) {
-        let element = if self.layout != Layout::Reader {
-            div()
-                .w_full()
-                .max_w(READER_MEASURE)
-                .child(element)
-                .into_any_element()
-        } else {
-            element.into_any_element()
-        };
-        self.items.push(element);
-    }
-
-    fn push_reference(&mut self, element: impl IntoElement) {
-        if self.layout == Layout::Library {
-            self.items.push(element.into_any_element());
-        } else {
-            self.push(element);
-        }
-    }
-
-    pub fn push_prose(&mut self, element: AnyElement) {
-        self.items.push(element);
-    }
-
-    pub fn prose(&mut self, text: &SharedString) {
-        let id = self.next_id("prose");
-        let markdown = self.markdown(id, text);
-        self.push_prose(markdown);
-    }
-
-    pub fn sections(&mut self, text: &SharedString) {
-        let at_top = self.items.is_empty();
-        let id = self.next_id("sections");
-        let markdown = self.document_of(
-            kit::Markdown::new(id, text.clone())
-                .when(
-                    self.text
-                        .entry
-                        .as_ref()
-                        .is_some_and(|entry| entry.kind == "world"),
-                    |reader| reader.read_note().spelling(Default::default()),
-                )
-                .sections(kit::markdown::SectionLook::Entry, at_top),
-        );
-        self.push_prose(markdown);
-    }
-
-    pub fn next_id(&mut self, name: &str) -> ElementId {
-        self.count += 1;
-        parts::child(&self.id, format!("{name}-{}", self.count))
-    }
-
-    pub fn heading(&mut self, title: impl Into<SharedString>) {
-        self.section_heading(title, self.items.is_empty());
-    }
-
-    fn section_heading(&mut self, title: impl Into<SharedString>, first: bool) {
-        let title = title.into();
-        if let Some(landing) = &self.landing
-            && landing.wants(self.document_id(), &title)
-        {
-            self.items.push(
-                kit::markdown::jump_here(landing.clone(), self.document_id(), title.clone())
-                    .into_any_element(),
-            );
-        }
-        self.push(self.layout.heading(title, first));
-    }
-
-    fn document_id(&self) -> Option<uuid::Uuid> {
-        self.text.document.as_ref().map(crate::lookup::NoteFile::id)
-    }
-
-    pub fn markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
-        self.document_of(kit::Markdown::new(id, text.clone()))
-    }
-
-    fn entry_markdown(&self, markdown: kit::Markdown) -> kit::Markdown {
-        markdown
-            .document(self.text.document.clone())
-            .entry(self.text.name.clone())
-            .roll_source(
-                self.text.rolls.clone(),
-                self.ctx.as_ref().and_then(crate::rolls::roller),
-            )
-    }
-
-    fn document_of(&self, markdown: kit::Markdown) -> AnyElement {
-        let mut markdown = self.entry_markdown(markdown);
-        if let Some(handle) = &self.jump {
-            markdown = markdown.jump_in(handle);
-        }
-        if let Some(landing) = &self.landing {
-            markdown = markdown.lands(landing);
-        }
-        if let Some(find) = &self.find {
-            markdown = markdown.find(find);
-        }
-        self.layout.prose(self.notes_to_caller(markdown))
-    }
-
-    pub fn compact_markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
-        let markdown = self
-            .entry_markdown(kit::Markdown::new(id, text.clone()).fields())
-            .when_some(self.find.as_ref(), |markdown, find| markdown.find(find));
-        self.notes_to_caller(markdown).into_any_element()
-    }
-
-    fn notes_to_caller(&self, markdown: kit::Markdown) -> kit::Markdown {
-        let markdown = match self.destinations.clone() {
-            Some(written) => {
-                markdown.destinations(move |target, from, cx| written(target, from, cx))
-            }
-            None => markdown,
-        };
-        let markdown = match self.on_note.clone() {
-            Some(on_note) => markdown.on_note(move |to, window, cx| on_note(to, window, cx)),
-            None => markdown,
-        };
-        let markdown = match self.on_own_note.clone() {
-            Some(on_own) => markdown.on_own_note(move |note, window, cx| on_own(note, window, cx)),
-            None => markdown,
-        };
-        match self.on_named.clone() {
-            Some(on_named) => {
-                markdown.on_named(move |words, window, cx| on_named(words, window, cx))
-            }
-            None => markdown,
-        }
-    }
-
-    pub fn entry_id(&self, place: usize) -> Option<EntryLink> {
-        self.links.entry(place).map(|entry| EntryLink {
-            id: entry.id,
-            path: entry.path.clone(),
-            owner: self.links.owner(place),
-        })
-    }
-
-    pub fn link(&self, name: String, words: String, target: usize) -> kit::Link {
-        let on_open = self.on_open.clone();
-        let id = self.entry_id(target);
-        let keys = self.keyboard(&format!("link-{name}"));
-        let ring = keys
-            .ring
-            .then(|| SharedString::from(format!("{}{words}", kit::markdown::FOCUSED)));
-        let to = id
-            .as_ref()
-            .filter(|_| self.links.has_card(target))
-            .and_then(|entry| {
-                let index = self.ctx.as_ref()?.get(crate::requests::LINK_INDEX)?;
-                Some(index.entry_link(entry.id, &entry.path))
-            });
-        let link = kit::Link::object(parts::child(&self.id, name), words, to);
-        link.keyboard(keys.focus, keys.reveal, ring)
-            .on_click(move |_, window, cx| {
-                if let (Some(on_open), Some(id)) = (&on_open, &id) {
-                    on_open(id, window, cx);
-                }
-            })
-    }
-}
-
-pub(super) struct SpellLinks<'a> {
-    entry: &'a Entry,
-    resolved: Arc<Resolved>,
-    links: &'a dyn Links,
-    next_list: usize,
-    next_cast: usize,
-    shown: Vec<usize>,
 }
 
 impl RenderOnce for EntryView {
@@ -699,335 +415,401 @@ impl RenderOnce for EntryView {
     }
 }
 
-pub(super) fn prose_text(text: &str) -> SharedString {
-    crate::library::presentation::printed_prose(text).into()
+fn host(cx: &App) -> Option<StateContext> {
+    cx.try_global::<kit::markdown::Host>()
+        .map(|host| host.0.clone())
 }
 
-impl EntryView {
-    fn build(
-        self,
-        links: &dyn Links,
-        three: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::Div, LibraryWidth) {
-        let make = self.make;
-        let layout = if three { "text-three" } else { "text" };
-        let (text, width) = window
-            .use_keyed_state(parts::child(&self.id, layout), cx, |_, _| {
-                Memo::<(Revision, Revision), (Arc<EntryText>, LibraryWidth)>::new()
-            })
-            .update(cx, |kept, _| {
-                kept.get_or(self.words, || {
-                    let mut text = make();
-                    let mut width = LibraryWidth::Pair;
-                    if self.layout == Layout::Library
-                        && let text::Content::Common {
-                            stat_head: false,
-                            parts,
-                        } = &mut text.content
-                    {
-                        width = details::library_columns(parts, three);
-                    }
-                    (Arc::new(text), width)
-                })
-                .clone()
-            });
-        let spells = match (&text.content, text.entry.as_ref()) {
-            (text::Content::Styled(_), Some(entry)) => {
-                let key = (self.words.0, self.words.1, links.revision());
-                let kept = window.use_keyed_state(parts::child(&self.id, "spells"), cx, |_, _| {
-                    Memo::<(Revision, Revision, Revision), Arc<Resolved>>::new()
-                });
-                Some(kept.update(cx, |kept, _| {
-                    kept.get_or(key, || crate::library::spells::resolve(entry, links))
-                        .clone()
-                }))
-            }
-            _ => None,
-        };
-        let ctx = host(cx);
-        let entry = text.entry.as_ref();
-        let keys = window
-            .use_keyed_state(parts::child(&self.id, "keyboard"), cx, |_, _| {
-                Rc::new(std::cell::RefCell::new(Keys::default()))
-            })
-            .read(cx)
-            .clone();
-        let mut out = Out {
-            combat: self.combat,
-            id: self.id.clone(),
-            text: &text,
-            window,
-            app: cx,
-            keys,
-            links,
-            ctx,
-            on_open: self.on_open.clone(),
-            on_note: self.on_note.clone(),
-            on_own_note: self.on_own_note.clone(),
-            on_named: self.on_named.clone(),
-            destinations: self.destinations.clone(),
-            jump: self.jump.clone(),
-            landing: self.landing.clone(),
-            find: self.find.clone(),
-            layout: self.layout,
-            items: Vec::new(),
-            count: 0,
-        };
-        let lead_gap = (!self.empty_value_block && self.layout != Layout::Tile)
-            || entry.is_some_and(|entry| !entry.flags.is_empty());
-        if let Some(entry) = entry
-            && !entry.flags.is_empty()
-        {
-            out.push(kit::gap(L));
-            for (at, flag) in entry.flags.iter().enumerate() {
-                let mut warning = kit::Message::new(kit::Tone::Warning, flag.message.clone());
-                if let Some(fix) = self.on_fix_line.clone() {
-                    let line = flag.line;
-                    warning = warning.action(
-                        kit::Button::secondary(
-                            parts::child(&self.id, format!("fix-{at}")),
-                            "Fix in editor",
-                        )
-                        .name(format!("Fix line {line} in editor"))
-                        .on_click(move |_, window, cx| fix(&line, window, cx)),
-                    );
-                }
-                out.push(parts::item(warning));
-            }
-        }
-        match self.text {
-            Some(caller) => {
-                if lead_gap {
-                    out.push(kit::gap(L));
-                }
-                out.push_prose(caller);
-            }
-            None => content(
-                &mut out,
-                &text,
-                spells,
-                links,
-                self.values.as_ref(),
-                lead_gap,
-            ),
-        }
-        if let Some(related) = self.related {
-            out.push(related);
-        }
-        if entry.is_some() {
-            out.push(kit::gap(L));
-            out.push_reference(parts::rule());
-            reference(&mut out, &text);
-        }
-        let body = kit::v_flex()
-            .w_full()
-            .when(self.layout == Layout::Reader, |column| {
-                column.max_w(READER_MEASURE)
-            })
-            .relative()
-            .child(kit::markdown::select::body(
-                self.id,
-                out.text.document.clone(),
-            ))
-            .children(out.items)
-            .child(kit::markdown::select::end());
-        (body, width)
-    }
+type Keys = Rc<std::cell::RefCell<HashMap<String, (FocusHandle, bool)>>>;
+
+struct Out<'w> {
+    view: EntryView,
+    text: &'w EntryText,
+    window: &'w Window,
+    app: &'w App,
+    links: &'w dyn Links,
+    ctx: Option<StateContext>,
+    items: Vec<AnyElement>,
+    count: usize,
+    keys: Keys,
 }
 
-fn content(
-    out: &mut Out<'_>,
-    text: &EntryText,
-    spells: Option<Arc<Resolved>>,
-    links: &dyn Links,
-    values: Option<&RunValues>,
-    lead_gap: bool,
-) {
-    let entry = text.entry.as_ref();
-    let reading = text.reading.as_ref();
-    if let Some(summary) = &text.summary {
-        if lead_gap {
-            out.push(kit::gap(L));
-        }
-        let id = out.next_id("summary");
-        let summary = out.markdown(id, summary);
-        out.push_prose(summary);
-    }
-    let start = out.items.len();
-    let has_stats = match &text.content {
-        text::Content::Styled(_) => true,
-        text::Content::Common { stat_head, .. } => *stat_head,
-    };
-    if has_stats && let Some(entry) = entry {
-        stat_block::stat_head(out, entry, values);
-    }
-    let after_stats = out.items.len();
-    match (&text.content, entry, spells) {
-        (text::Content::Styled(sections), Some(entry), Some(resolved)) => {
-            let mut spells = SpellLinks {
-                entry,
-                resolved,
-                links,
-                next_list: 0,
-                next_cast: 0,
-                shown: Vec::new(),
-            };
-            stat_block::show(out, sections, values, &mut spells);
-        }
-        (text::Content::Common { parts, .. }, _, _) => {
-            details::draw(out, parts, text.summary.is_some(), lead_gap && !has_stats);
-        }
-        (text::Content::Styled(_), _, _) => {}
-    }
-    if out.layout == Layout::Library && start < after_stats && after_stats < out.items.len() {
-        out.columns(start, &[after_stats]);
-    }
-    if let Some(entry) = entry.filter(|entry| class::lists_features(entry)) {
-        details::class_features(out, entry, links);
-    }
-    if let Some(reading) = reading {
-        reading_view(out, reading, links);
-    }
+struct Keyboard {
+    focus: FocusHandle,
+    ring: bool,
+    reveal: Option<AnyElement>,
 }
 
-fn reading_view(out: &mut Out<'_>, reading: &splat::content::Reading, links: &dyn Links) {
-    if reading.related.is_empty() {
-        out.push(kit::gap(M));
-        return;
-    }
-    out.heading(reading.related_heading.clone());
-    for (at, (target, label)) in reading.related.iter().enumerate() {
-        let reference = uuid::Uuid::parse_str(target)
-            .map_or_else(|_| Reference::Key(target.clone()), Reference::Id);
-        if let Some((index, _)) = links.find(&reference) {
-            let link = out.link(format!("reading-{at}"), label.clone(), index);
-            out.push(parts::item(link));
+impl Keyboard {
+    fn on<E>(self, element: E, name: &str) -> E
+    where
+        E: InteractiveElement + ParentElement + Styled + gpui::prelude::FluentBuilder,
+    {
+        let ring = if self.ring {
+            kit::focus::Ring::Border
         } else {
-            out.push(parts::item(kit::secondary_text(format!(
-                "{label} (unavailable)"
-            ))));
-        }
+            kit::focus::Ring::None
+        };
+        kit::focus::tab_stop_due(element, &self.focus, ring, false)
+            .children(self.reveal)
+            .when(self.ring, |element| {
+                kit::target(element, format!("{FOCUSED}{name}"))
+            })
+    }
+
+    fn button(self, button: kit::Button, name: &str) -> kit::Button {
+        let over = div().absolute().top_0().left_0().size_full();
+        let over = over.children(self.reveal).when(self.ring, |over| {
+            kit::target(over, format!("{FOCUSED}{name}"))
+        });
+        button.name(name.to_owned()).track(&self.focus).mark(over)
     }
 }
 
-fn reference(out: &mut Out<'_>, text: &EntryText) {
-    let entry = text.entry.as_ref();
-    let source = &text.source;
-    let styled = text.reference.styled;
-    out.push(kit::gap(M));
-    if let Some(words) = &text.reference.source_text {
-        let id = out.next_id("source-text");
-        let markdown = out.markdown(id, words);
-        let section = kit::QuietSection::new(out.next_id("source-text-section"), "Source text")
-            .child(markdown);
-        out.push_reference(section);
+impl Out<'_> {
+    fn control_focus(&self, name: &str) -> FocusHandle {
+        let mut keys = self.keys.borrow_mut();
+        let made = || (self.app.focus_handle().tab_stop(true), false);
+        keys.entry(name.to_owned()).or_insert_with(made).0.clone()
     }
-    let c = colors();
-    let line = |words: String| parts::item(kit::body_text(words));
-    let mono = |words: String| parts::item(kit::text(Type::Mono, c.text, words));
-    let mut applies: Vec<AnyElement> = Vec::new();
-    if let Some(entry) = entry.filter(|entry| !["world", "package"].contains(&entry.kind.as_str()))
-    {
-        let conversion = entry.fields.get("splat_conversion");
-        let status = conversion
-            .and_then(|c| c.get("status"))
-            .and_then(|s| s.as_str());
-        let gap_list = |key: &'static str| {
-            conversion
-                .and_then(move |c| c.get(key))
-                .and_then(|v| v.as_sequence())
-                .into_iter()
-                .flatten()
-                .filter_map(|gap| gap.as_str())
-        };
-        let open_gaps: Vec<&str> = gap_list("engine_gaps")
-            .filter(|gap| !source.is_builtin() || !splat::content::adapters::is_implemented(gap))
-            .collect();
-        let support = match status {
-            Some("specified") if open_gaps.is_empty() => "Splat applies the listed rules.",
-            Some("specified") => "Apply the rules below by hand.",
-            Some("informational") => "Read this entry for reference. Apply its rules by hand.",
-            Some("partial") => "Some rules are missing. Check the source text.",
-            _ => "Splat cannot tell which rules it applies here.",
-        };
-        applies.push(line(support.to_owned()).into_any_element());
-        for gap in gap_list("conversion_gaps").chain(open_gaps.iter().copied()) {
-            applies.push(line(crate::design::reader::human_label(gap)).into_any_element());
+
+    fn keyboard(&self, name: &str) -> Keyboard {
+        let focus = self.control_focus(name);
+        let ring = focus.is_focused(self.window) && self.window.last_input_was_keyboard();
+        let was = self
+            .keys
+            .borrow_mut()
+            .get_mut(name)
+            .is_some_and(|(_, shown)| std::mem::replace(shown, ring));
+        let reveal = (ring && !was && self.view.jump.is_some())
+            .then(|| kit::reveal::reveal(kit::reveal::Align::Least).into_any_element());
+        Keyboard {
+            focus,
+            ring,
+            reveal,
         }
     }
-    let item_details = entry.map_or_else(Vec::new, |entry| details::item_details(out, entry));
-    let has_item_details = !item_details.is_empty();
-    applies.extend(item_details);
-    if !styled || has_item_details {
-        for (title, words) in &text.reference.technical {
-            let id = out.next_id("technical");
-            let markdown = out.compact_markdown(id, words);
-            applies.push(
-                kit::QuietSection::new(out.next_id("technical-section"), title.clone())
-                    .child(markdown)
-                    .into_any_element(),
-            );
+
+    fn child(&self, name: impl Into<SharedString>) -> ElementId {
+        parts::child(&self.view.id, name)
+    }
+
+    fn next_id(&mut self, name: &str) -> ElementId {
+        self.count += 1;
+        self.child(format!("{name}-{}", self.count))
+    }
+
+    fn fact_mark(&mut self, words: impl FnOnce() -> String) -> Option<AnyElement> {
+        let id = self.next_id("fact");
+        kit::find::row_mark(self.view.find.as_ref(), &id, words)
+    }
+
+    fn measured(&self, element: impl IntoElement) -> AnyElement {
+        if self.view.layout == Layout::Reader {
+            return element.into_any_element();
+        }
+        div()
+            .w_full()
+            .max_w(READER_MEASURE)
+            .child(element)
+            .into_any_element()
+    }
+
+    fn push(&mut self, element: impl IntoElement) {
+        let element = self.measured(element);
+        self.items.push(element);
+    }
+
+    fn push_wide(&mut self, element: impl IntoElement) {
+        if self.view.layout == Layout::Library {
+            self.items.push(element.into_any_element());
+        } else {
+            self.push(element);
         }
     }
-    if !applies.is_empty() {
-        let section = kit::QuietSection::new(out.next_id("applies"), "Automatic and manual rules")
-            .children(applies);
-        out.push_reference(section);
+
+    fn columns(&mut self, start: usize, splits: &[usize]) {
+        let end = self.items.len();
+        let mut parts = self.items.split_off(start).into_iter();
+        let mut row = kit::flex_row().flex_wrap().items_start().gap_x(XL);
+        let mut from = start;
+        for to in splits.iter().copied().chain([end]) {
+            let column = kit::v_flex().w(READER_MEASURE).max_w_full().min_w_0();
+            row = row.child(column.children(parts.by_ref().take(to - from)));
+            from = to;
+        }
+        self.items.push(row.into_any_element());
     }
-    let Some(entry) = entry else {
-        return;
-    };
-    let mut body: Vec<AnyElement> = Vec::new();
-    body.push(line(source.owner.clone()).into_any_element());
-    body.push(line(source.path.clone()).into_any_element());
-    body.push(
-        line(format!(
-            "{} ID {}",
-            crate::design::reader::human_label(&entry.kind),
-            entry.id
-        ))
-        .into_any_element(),
-    );
-    if let Some(key) = &entry.key {
-        body.push(mono(key.clone()).into_any_element());
+
+    fn heading(&mut self, title: impl Into<SharedString>) {
+        self.section_heading(title.into(), self.items.is_empty());
     }
-    if let Some(sources) = entry
-        .fields
-        .get("splat_sources")
-        .and_then(|v| v.as_sequence())
-    {
-        for source in sources {
-            if let Some(text) = source.as_str() {
-                body.push(line(text.to_owned()).into_any_element());
-                continue;
+
+    fn section_heading(&mut self, title: SharedString, first: bool) {
+        let document = self.text.document.as_ref().map(NoteFile::id);
+        if let Some(landing) = &self.view.landing
+            && landing.wants(document, &title)
+        {
+            let jump = kit::markdown::jump_here(landing.clone(), document, title.clone());
+            self.items.push(jump.into_any_element());
+        }
+        let heading = self.ruled(title, first);
+        self.push(heading);
+    }
+
+    fn ruled(&self, title: SharedString, first: bool) -> gpui::Div {
+        match self.view.layout {
+            Layout::Tile => kit::TileProse::heading(&title, first),
+            _ => kit::ruled_heading(title, first),
+        }
+    }
+
+    fn prose(&mut self, text: &SharedString) {
+        let id = self.next_id("prose");
+        let markdown = self.document_of(kit::Markdown::new(id, text.clone()));
+        self.items.push(markdown);
+    }
+
+    fn sections(&mut self, text: &SharedString) {
+        let at_top = self.items.is_empty();
+        let id = self.next_id("sections");
+        let note = self.text.entry.as_ref().is_some_and(|e| e.kind == "world");
+        let markdown = kit::Markdown::new(id, text.clone())
+            .when(note, |reader| {
+                reader.read_note().spelling(Default::default())
+            })
+            .sections(kit::markdown::SectionLook::Entry, at_top);
+        let markdown = self.document_of(markdown);
+        self.items.push(markdown);
+    }
+
+    fn entry_markdown(&self, markdown: kit::Markdown) -> kit::Markdown {
+        let roller = self.ctx.as_ref().and_then(crate::rolls::roller);
+        markdown
+            .document(self.text.document.clone())
+            .entry(self.text.name.clone())
+            .roll_source(self.text.rolls.clone(), roller)
+    }
+
+    fn document_of(&self, markdown: kit::Markdown) -> AnyElement {
+        let view = &self.view;
+        let markdown = self
+            .linked(markdown)
+            .when_some(view.jump.as_ref(), kit::Markdown::jump_in)
+            .when_some(view.landing.as_ref(), kit::Markdown::lands);
+        match view.layout {
+            Layout::Tile => kit::TileProse::show(markdown),
+            Layout::Library => markdown.wide_tables().into_any_element(),
+            Layout::Reader | Layout::Editor => markdown.into_any_element(),
+        }
+    }
+
+    fn linked(&self, markdown: kit::Markdown) -> kit::Markdown {
+        let view = &self.view;
+        self.entry_markdown(markdown)
+            .when_some(view.find.as_ref(), kit::Markdown::find)
+            .when_some(view.destinations.clone(), |markdown, resolve| {
+                markdown.destinations(move |target, from, cx| resolve(target, from, cx))
+            })
+            .when_some(view.on_note.clone(), |markdown, on_note| {
+                markdown.on_note(move |to, window, cx| on_note(to, window, cx))
+            })
+            .when_some(view.on_own_note.clone(), |markdown, on_own| {
+                markdown.on_own_note(move |note, window, cx| on_own(note, window, cx))
+            })
+            .when_some(view.on_named.clone(), |markdown, on_named| {
+                markdown.on_named(move |words, window, cx| on_named(words, window, cx))
+            })
+    }
+
+    fn entry_link(&self, place: usize) -> Option<EntryLink> {
+        self.links.entry(place).map(|entry| EntryLink {
+            id: entry.id,
+            path: entry.path.clone(),
+            owner: self.links.owner(place),
+        })
+    }
+
+    fn link(&self, name: String, words: String, target: usize) -> kit::Link {
+        let on_open = self.view.on_open.clone();
+        let link = self.entry_link(target);
+        let keys = self.keyboard(&format!("link-{name}"));
+        let ring = keys.ring.then(|| format!("{FOCUSED}{words}").into());
+        let to = link
+            .as_ref()
+            .filter(|_| self.links.has_card(target))
+            .and_then(|entry| {
+                let index = self.ctx.as_ref()?.get(crate::requests::LINK_INDEX)?;
+                Some(index.entry_link(entry.id, &entry.path))
+            });
+        kit::Link::object(self.child(name), words, to)
+            .keyboard(keys.focus, keys.reveal, ring)
+            .on_click(move |_, window, cx| {
+                if let (Some(on_open), Some(link)) = (&on_open, &link) {
+                    on_open(link, window, cx);
+                }
+            })
+    }
+
+    fn flags(&mut self) {
+        let flags = self.text.entry.as_ref().map_or(&[][..], |e| &e.flags);
+        if !flags.is_empty() {
+            self.push(kit::gap(L));
+        }
+        for (at, flag) in flags.iter().enumerate() {
+            let mut warning = kit::Message::new(kit::Tone::Warning, flag.message.clone());
+            if let Some(fix) = self.view.on_fix_line.clone() {
+                let line = flag.line;
+                let button =
+                    kit::Button::secondary(self.child(format!("fix-{at}")), "Fix in editor")
+                        .name(format!("Fix line {line} in editor"));
+                warning =
+                    warning.action(button.on_click(move |_, window, cx| fix(&line, window, cx)));
             }
-            let title = source
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Source");
-            let locator = source.get("locator").and_then(|v| v.as_str()).unwrap_or("");
-            body.push(line(format!("{title} · {locator}")).into_any_element());
+            self.push(parts::item(warning));
         }
     }
-    let section =
-        kit::QuietSection::new(out.next_id("identifiers"), "File and source").children(body);
-    out.push_reference(section);
+
+    fn content(&mut self, resolved: Arc<Resolved>) {
+        let text = self.text;
+        if let Some(summary) = &text.summary {
+            self.prose(summary);
+        }
+        let start = self.items.len();
+        if let Some(entry) = text.entry.as_ref().filter(|_| text.stat_head) {
+            stat_block::stat_head(self, entry);
+            let after = self.items.len();
+            self.push(kit::gap(S));
+            details::draw(self, &text.parts, resolved);
+            if self.view.layout == Layout::Library {
+                self.columns(start, &[after]);
+            }
+        } else {
+            details::draw(self, &text.parts, resolved);
+        }
+        if let Some(entry) = text.entry.as_ref().filter(|e| class::lists_features(e)) {
+            details::class_features(self, entry);
+        }
+        let Some(reading) = &text.reading else {
+            return;
+        };
+        if reading.related.is_empty() {
+            self.push(kit::gap(M));
+            return;
+        }
+        self.heading(reading.related_heading.clone());
+        for (at, (target, label)) in reading.related.iter().enumerate() {
+            let reference = uuid::Uuid::parse_str(target)
+                .map_or_else(|_| Reference::Key(target.clone()), Reference::Id);
+            let line = match self.links.find(&reference) {
+                Some((index, _)) => {
+                    parts::item(self.link(format!("reading-{at}"), label.clone(), index))
+                }
+                None => parts::help(format!("{label} (unavailable)")),
+            };
+            self.push(line);
+        }
+    }
+
+    fn quiet_section(&mut self, title: impl Into<SharedString>, rows: Vec<AnyElement>) {
+        if !rows.is_empty() {
+            let id = self.next_id("end-section");
+            self.push_wide(kit::QuietSection::new(id, title).children(rows));
+        }
+    }
+
+    fn end_sections(&mut self) {
+        let Some(entry) = &self.text.entry else {
+            return;
+        };
+        self.push(kit::gap(M));
+        if let Some(words) = &self.text.source_text {
+            let id = self.next_id("source-text");
+            let markdown = self.document_of(kit::Markdown::new(id, words.clone()));
+            self.quiet_section("Source text", vec![markdown]);
+        }
+        let rules = self.rules(entry);
+        self.quiet_section("Automatic and manual rules", rules);
+        let source = &self.text.source;
+        let mut file: Vec<AnyElement> = [
+            source.owner.clone(),
+            source.path.clone(),
+            format!("{} ID {}", human_label(&entry.kind), entry.id),
+        ]
+        .map(body_line)
+        .into();
+        file.extend(
+            entry.key.clone().map(|key| {
+                parts::item(kit::text(Type::Mono, colors().text, key)).into_any_element()
+            }),
+        );
+        let sources = entry.fields.get("splat_sources");
+        for source in sources.and_then(|v| v.as_sequence()).into_iter().flatten() {
+            let part = |key| source.get(key).and_then(|v| v.as_str());
+            file.push(body_line(match source.as_str() {
+                Some(text) => text.to_owned(),
+                None => format!(
+                    "{} · {}",
+                    part("title").unwrap_or("Source"),
+                    part("locator").unwrap_or_default()
+                ),
+            }));
+        }
+        self.quiet_section("File and source", file);
+    }
+
+    fn rules(&mut self, entry: &Entry) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        if !["world", "package"].contains(&entry.kind.as_str()) {
+            let conversion = entry.fields.get("splat_conversion");
+            let gaps = |key: &'static str| {
+                let list = conversion.and_then(|c| c.get(key)?.as_sequence());
+                list.into_iter().flatten().filter_map(|gap| gap.as_str())
+            };
+            let builtin = self.text.source.is_builtin();
+            let open: Vec<&str> = gaps("engine_gaps")
+                .filter(|gap| !builtin || !splat::content::adapters::is_implemented(gap))
+                .collect();
+            let support = match conversion.and_then(|c| c.get("status")?.as_str()) {
+                Some("specified") if open.is_empty() => "Splat applies the listed rules.",
+                Some("specified") => "Apply the rules below by hand.",
+                Some("informational") => "Read this entry for reference. Apply its rules by hand.",
+                Some("partial") => "Some rules are missing. Check the source text.",
+                _ => "Splat cannot tell which rules it applies here.",
+            };
+            rows.push(body_line(support.to_owned()));
+            let gaps = gaps("conversion_gaps").chain(open);
+            rows.extend(gaps.map(|gap| body_line(human_label(gap))));
+        }
+        rows.extend(details::item_details(self, entry));
+        for (title, words) in &self.text.technical {
+            let id = self.next_id("technical");
+            let markdown = self.linked(kit::Markdown::new(id, words.clone()).fields());
+            let id = self.next_id("technical-section");
+            let section = kit::QuietSection::new(id, title.clone()).child(markdown);
+            rows.push(section.into_any_element());
+        }
+        rows
+    }
 }
 
-pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> AnyElement {
+fn body_line(words: String) -> AnyElement {
+    parts::item(kit::body_text(words)).into_any_element()
+}
+
+pub(super) fn prose_text(text: &str) -> SharedString {
+    presentation::printed_prose(text).into()
+}
+
+pub(crate) fn lookup_head(item: &Item, title: &str, cx: &App) -> AnyElement {
+    let spell = item.entry.fields.get("splat_spell");
     let mut subtitle = crate::library::rule_kind(
         &item.subtitle,
-        item.entry
-            .fields
-            .get("splat_spell")
-            .and_then(crate::library::spell_kind),
+        spell.and_then(crate::library::spell_kind),
         item.is_builtin(),
     );
     if !item.is_builtin() && !item.owner.is_empty() {
-        subtitle.push_str(" · ");
-        subtitle.push_str(&item.owner);
+        subtitle.push_str(&format!(" · {}", item.owner));
     }
     div()
         .max_w(READER_MEASURE)
@@ -1036,46 +818,40 @@ pub(crate) fn lookup_head(item: &crate::lookup::Item, title: &str, cx: &App) -> 
 }
 
 pub fn title_with_art(title: &str, subtitle: &str, entry: Option<&Entry>, cx: &App) -> AnyElement {
-    let subtitle = if let Some(entry) = entry {
-        let rarity = entry
-            .fields
-            .get("splat_item")
-            .and_then(|item| item.get("rarity"))
-            .and_then(|value| value.as_str());
-        let spell_fact = presentation::spell_subtitle_fact(entry);
-        let mut parts_of = subtitle.split(" · ");
+    let mut words: Vec<&str> = subtitle.split(" · ").collect();
+    if let Some(entry) = entry {
         if !entry.flags.is_empty() && subtitle.starts_with(crate::design::icons::WARN) {
-            parts_of.next();
+            words.remove(0);
         }
-        parts_of
-            .enumerate()
-            .filter(|(at, part)| *at != 1 || Some(*part) != spell_fact.as_deref())
-            .map(|(_, part)| part)
-            .filter(|part| rarity.is_none_or(|rarity| *part != presentation::book_case(rarity)))
-            .collect::<Vec<_>>()
-            .join(" · ")
-    } else {
-        subtitle.to_owned()
-    };
-    let art = entry.and_then(|entry| host(cx).and_then(|ctx| crate::art::entry_art(&ctx, entry)));
+        let item = entry.fields.get("splat_item");
+        let rarity = item
+            .and_then(|item| item.get("rarity")?.as_str())
+            .map(presentation::book_case);
+        if words.get(1).copied() == presentation::spell_subtitle_fact(entry).as_deref()
+            && words.len() > 1
+        {
+            words.remove(1);
+        }
+        words.retain(|part| Some(*part) != rarity.as_deref());
+    }
+    let art = entry.and_then(|entry| crate::art::entry_art(&host(cx)?, entry));
+    let words = kit::v_flex()
+        .flex_1()
+        .min_w(XXL)
+        .child(parts::item(kit::text(
+            Type::Display,
+            colors().text,
+            title.to_owned(),
+        )))
+        .child(parts::help(words.join(" · ")));
     kit::flex_row()
         .items_start()
         .gap(M)
-        .child(
-            kit::v_flex()
-                .flex_1()
-                .min_w(XXL)
-                .child(parts::title(title.to_owned()))
-                .child(parts::subtitle(subtitle)),
-        )
+        .child(words)
         .children(art.map(|path| {
-            kit::target(
-                div()
-                    .size(XXL * 2.0)
-                    .flex_none()
-                    .child(img(path).size(XXL * 2.0).object_fit(ObjectFit::Contain)),
-                title.to_owned(),
-            )
+            let size = XXL * 2.0;
+            let art = img(path).size(size).object_fit(ObjectFit::Contain);
+            kit::target(div().size(size).flex_none().child(art), title.to_owned())
         }))
         .into_any_element()
 }
