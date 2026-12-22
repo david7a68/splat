@@ -433,7 +433,11 @@ impl Shell {
         self.settle();
         self.read_app(|app| {
             let page = &app.encounters;
-            let acts = page.open.row_acts.newest_first().chain(page.acts.newest_first());
+            let acts = page
+                .open
+                .row_acts
+                .newest_first()
+                .chain(page.acts.newest_first());
             let acts = acts.map(|act| {
                 let refused = act.object == "\0refused";
                 let tone = if refused { Tone::Error } else { Tone::Info };
@@ -460,7 +464,11 @@ impl Shell {
     }
 
     fn member_key(&mut self, at: usize) -> String {
-        self.read_app(|app| app.encounters.open.group.as_ref().unwrap().rows[at].key.clone())
+        self.read_app(|app| {
+            app.encounters.open.group.as_ref().unwrap().rows[at]
+                .key
+                .clone()
+        })
     }
 
     fn stat(&mut self, key: &str, label: &str) -> Option<Change> {
@@ -955,7 +963,8 @@ fn a_group_is_edited_and_saved() {
     let notes = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.encounters
-                .open.group
+                .open
+                .group
                 .as_ref()
                 .unwrap()
                 .notes
@@ -1643,11 +1652,21 @@ fn the_encounters_loot_list() {
         preview,
         ["A smoky quartz (50 gp)", "A smoky quartz (50 gp)"]
     );
-    assert_eq!(loot(&mut shell), before, "a preview leaves the draft alone");
-    shell.click("id:encounter-back");
+    assert_eq!(loot(&mut shell), before, "a preview adds no line");
+    // The results are part of the draft: they hold Save and come back with it.
+    shell.click("Save encounter");
+    assert!(shown(&mut shell, "Add or clear the rolled loot first."));
+    shell.show_page(crate::Page::Timeline);
+    shell.show_page(crate::Page::Encounters);
+    assert_eq!(results(&mut shell), preview);
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    assert_eq!(results(&mut shell), preview);
+    shell.click_through(&["Clear roll", "id:encounter-back"]);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
-    shell.expect_no_target("Add to loot", "the preview belongs to Bridge Ambush");
+    shell.expect_no_target("Roll now", "the picker belongs to Bridge Ambush");
     shell.click("id:encounter-back");
     ready(&mut shell);
     open_encounter(&mut shell, crate::fixtures::RUN);
@@ -1736,6 +1755,21 @@ fn the_encounters_loot_list() {
     shell.click("Undo change loot");
     assert_eq!(loot(&mut shell), rolled);
     shell.click("Back to participants");
+    // The second of two equal rolls is the one that its results replace.
+    shell.type_in("Add loot to the encounter", "roll");
+    shell.click(&gems);
+    let second = format!("Remove the encounter loot line {}", rolled.len() + 1);
+    shell.click_starting(&format!(
+        "Roll gems now for the encounter loot line {}",
+        rolled.len() + 1
+    ));
+    shell.click("Replace roll");
+    let replaced = loot(&mut shell);
+    assert_eq!(replaced[..rolled.len()], rolled);
+    assert_ne!(replaced[rolled.len()], "Roll gems");
+    shell.click("Back to participants");
+    shell.click(&second);
+    assert_eq!(loot(&mut shell), rolled);
     shell.click("Remove the encounter loot line 1");
     assert_eq!(loot(&mut shell), ["Roll gems"]);
     shell.replace_in("Add loot to the encounter", "2× silk scarves");
@@ -1744,9 +1778,14 @@ fn the_encounters_loot_list() {
     let quantity = format!("Quantity for the encounter loot line {at}");
     shell.type_in("Add loot to the encounter", "a painted token");
     shell.replace_in(&quantity, "many");
+    shell.replace_in("loot quantity", "several");
     shell = shell.reopen("run-loot");
     ready(&mut shell);
     assert_eq!(loot(&mut shell).last().unwrap(), "2× silk scarves");
+    shell.click("loot quantity");
+    shell.press("ctrl-a ctrl-c");
+    shell.expect_clipboard("several", "a rejected quantity is part of the draft");
+    shell.replace_in("loot quantity", "1");
     shell.click("Add loot to the encounter");
     shell.press("enter");
     assert_eq!(loot(&mut shell).last().unwrap(), "a painted token");
@@ -1792,7 +1831,11 @@ fn browse_loot_sources() {
         shell.click_through(&["Choose gems", "Roll now"]);
         shell.scroll_into_view("Add to loot");
         shell.capture(&format!("loot-sources__00-preview__{width}x{height}"));
-        shell.click_through(&["Add item to the encounter", "Filter loot by rarity"]);
+        shell.click_through(&[
+            "Clear roll",
+            "Add item to the encounter",
+            "Filter loot by rarity",
+        ]);
         shell.click_starting("Uncommon (");
         shell.type_in("Add loot to the encounter", "Veilglass");
         shell.expect_no_target(
@@ -1928,6 +1971,16 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.click_through(&[menu, "Move up"]);
     let (now, moved) = target(&mut shell);
     assert_ne!(was, now);
+    // The source changed after the copy was made: the DM decides before the old text is written.
+    let source = crate::gui::pages::library::tests::package_folder(&mut shell)
+        .join("Creatures/Ember Cultist.md");
+    let later = std::fs::read_to_string(&source).unwrap() + "\nA later correction.\n";
+    std::fs::write(&source, later).unwrap();
+    reload(&mut shell);
+    shell.click("Save creature");
+    assert!(shell.creature_open());
+    let why = "Ember Cultist changed since you copied it.";
+    assert!(shell.has_text(|words| words.starts_with(why)));
     shell.click("Save creature");
     assert!(!shell.creature_open(),);
     assert_eq!(walk_md(&campaign).len(), notes + 1, "Save writes the copy");
@@ -2520,8 +2573,11 @@ fn an_npc_is_found_and_added_by_its_name() {
     reload(&mut shell);
     reads_done(&mut shell);
     shell.click_through(&["New encounter", "Find a creature or party member"]);
+    let read = splat_content::matching::POSTINGS_READ.get();
     shell.type_text("Rook");
     reads_done(&mut shell);
+    let read = splat_content::matching::POSTINGS_READ.get() - read;
+    assert!(read > 0, "the finder asks the index, not each creature");
     shell.click_starting("Make Rook copy.md a separate note");
     let separated = std::fs::read_to_string(&copy).unwrap();
     assert_ne!(separated, text, "the copy has an identity of its own");
@@ -2537,6 +2593,19 @@ fn an_npc_is_found_and_added_by_its_name() {
         "Other words.",
         "Undo keeps words written after the separation"
     );
+    // An NPC without its stat block stays in the search and cannot join.
+    std::fs::remove_file(&copy).unwrap();
+    let guard = walk_md(&campaign.path)
+        .into_iter()
+        .find(|path| path.ends_with("Guard.md"))
+        .expect("the stat block of Rook");
+    std::fs::remove_file(guard).unwrap();
+    reload(&mut shell);
+    reads_done(&mut shell);
+    shell.replace_in("Find a creature or party member", "Rook");
+    reads_done(&mut shell);
+    assert!(shown(&mut shell, "Rook Ambry"));
+    shell.expect_no_target("Add Rook Ambry", "its stat block is gone");
 }
 
 /// The search offers a creature of a package that the campaign does not use, with Undo.

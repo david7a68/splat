@@ -548,7 +548,8 @@ impl Snapshot {
         let mut notes = notes.filter(|e| e.entry.kind.starts_with("encounter"));
         notes.any(|e| {
             let rows = rows(&e.entry).unwrap_or_default();
-            rows.iter().any(|row| row.id_in(&self.catalogue) == Some(id))
+            rows.iter()
+                .any(|row| row.id_in(&self.catalogue) == Some(id))
         })
     }
 

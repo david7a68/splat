@@ -51,7 +51,10 @@ impl Open {
 
     pub(super) fn name(&self) -> Option<String> {
         let group = self.group.as_ref().map(|group| group.name.clone());
-        self.draft.as_ref().map(|draft| draft.name.clone()).or(group)
+        self.draft
+            .as_ref()
+            .map(|draft| draft.name.clone())
+            .or(group)
     }
 
     /// The object that the result of a discard belongs to.
@@ -196,9 +199,14 @@ impl Encounters {
             let draft = kept.draft.iter_mut();
             for draft in draft {
                 draft.doc.resume(snapshot);
-                draft.groups.iter_mut().for_each(|group| group.resume(snapshot));
+                draft
+                    .groups
+                    .iter_mut()
+                    .for_each(|group| group.resume(snapshot));
             }
-            kept.group.iter_mut().for_each(|group| group.resume(snapshot));
+            kept.group
+                .iter_mut()
+                .for_each(|group| group.resume(snapshot));
             let creature = kept.creature.take().filter(CreatureDraft::dirty);
             kept.creature = creature.and_then(|form| form.resume(snapshot));
             let creature = kept.creature.is_some();

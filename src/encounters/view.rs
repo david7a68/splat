@@ -133,7 +133,11 @@ impl Encounters {
 
     /// The sides that the open encounter names.
     pub fn sides(&self) -> impl Iterator<Item = &str> {
-        let sides = self.open.draft.iter().flat_map(|draft| draft.more.sides.keys());
+        let sides = self
+            .open
+            .draft
+            .iter()
+            .flat_map(|draft| draft.more.sides.keys());
         sides.filter_map(Value::as_str)
     }
 

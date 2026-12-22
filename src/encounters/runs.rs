@@ -466,7 +466,8 @@ impl Encounters {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
         let draft = self
-            .open.draft
+            .open
+            .draft
             .as_ref()
             .ok_or("Select a saved encounter first.")?;
         if draft.dirty() {
@@ -571,14 +572,14 @@ impl Encounters {
         });
         let mut templates = HashMap::new();
         for template in snapshot.templates.iter() {
-            templates.entry(template.name.to_lowercase()).or_insert(template);
+            templates
+                .entry(template.name.to_lowercase())
+                .or_insert(template);
         }
-        let chosen = names.find_map(|name| {
-            match templates.get(&name.to_lowercase()).copied() {
-                None => Some((name, None)),
-                Some(template) if same(template) => Some((name, Some(template.path.clone()))),
-                Some(_) => None,
-            }
+        let chosen = names.find_map(|name| match templates.get(&name.to_lowercase()).copied() {
+            None => Some((name, None)),
+            Some(template) if same(template) => Some((name, Some(template.path.clone()))),
+            Some(_) => None,
         });
         let (name, existing) = chosen.unwrap_or_default();
         let path = match existing {

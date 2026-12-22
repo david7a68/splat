@@ -120,7 +120,12 @@ impl Snapshot {
         let found = Postings::narrowest(filters, |limit| words.matching(typed, true, limit));
         found.map_or_else(
             || self.creatures.iter().collect(),
-            |found| found.iter().map(|&at| &self.creatures[at as usize]).collect(),
+            |found| {
+                found
+                    .iter()
+                    .map(|&at| &self.creatures[at as usize])
+                    .collect()
+            },
         )
     }
 
@@ -193,7 +198,10 @@ impl Snapshot {
             })
             .collect();
         found.sort_by_key(|(rank, _)| *rank);
-        found.into_iter().map(|(_, found)| Arc::clone(found)).collect()
+        found
+            .into_iter()
+            .map(|(_, found)| Arc::clone(found))
+            .collect()
     }
 
     fn creature_of_file(&self, file: &EntryFile) -> Result<&Arc<Creature>, &'static str> {

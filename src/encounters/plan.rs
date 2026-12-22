@@ -548,7 +548,8 @@ impl Encounters {
         let row = row?;
         let alone = templates.named_count(&row.name) < 2
             && self
-                .open.draft
+                .open
+                .draft
                 .as_ref()
                 .is_none_or(|draft| draft.name != row.name);
         Some(if alone {

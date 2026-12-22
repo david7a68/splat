@@ -31,7 +31,11 @@ pub(super) type Typed = BTreeMap<String, String>;
 
 /// Whether this row holds words that are not a value yet.
 pub(super) fn half_typed(typed: &Typed, key: &str) -> bool {
-    let mine = |field: &String| field.strip_prefix(key).is_some_and(|rest| rest.starts_with(':'));
+    let mine = |field: &String| {
+        field
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.starts_with(':'))
+    };
     typed.keys().any(mine)
 }
 
@@ -65,7 +69,11 @@ impl Encounters {
     }
 
     fn all_groups_mut(&mut self) -> impl Iterator<Item = &mut Doc<Team>> {
-        let owned = self.open.draft.iter_mut().flat_map(|draft| &mut draft.groups);
+        let owned = self
+            .open
+            .draft
+            .iter_mut()
+            .flat_map(|draft| &mut draft.groups);
         self.open.group.iter_mut().chain(owned)
     }
 
@@ -189,13 +197,23 @@ impl Encounters {
     pub fn typed(&self, key: &str, field: &str) -> Option<&str> {
         let name = format!("{key}:{field}");
         let groups = self.all_groups().map(|group| &group.typed);
-        let mut all = self.open.draft.iter().map(|draft| &draft.typed).chain(groups);
+        let mut all = self
+            .open
+            .draft
+            .iter()
+            .map(|draft| &draft.typed)
+            .chain(groups);
         all.find_map(|typed| typed.get(&name)).map(String::as_str)
     }
 
     fn half_typed(&self, key: &str) -> bool {
         let groups = self.all_groups().map(|group| &group.typed);
-        let mut all = self.open.draft.iter().map(|draft| &draft.typed).chain(groups);
+        let mut all = self
+            .open
+            .draft
+            .iter()
+            .map(|draft| &draft.typed)
+            .chain(groups);
         all.any(|typed| half_typed(typed, key))
     }
 
@@ -628,7 +646,9 @@ impl Encounters {
 
     /// A new group for this encounter, with a copy of `source`.
     pub fn start_owned_group(&mut self, source: Option<&RunGroup>) {
-        let Some(draft) = &mut self.open.draft else { return };
+        let Some(draft) = &mut self.open.draft else {
+            return;
+        };
         let base = source.map_or("New group", |source| &source.name);
         let taken: BTreeSet<_> = draft
             .groups
@@ -684,7 +704,9 @@ impl Encounters {
     }
 
     pub fn add_here(&mut self, id: Uuid) {
-        let Some(draft) = &mut self.open.draft else { return };
+        let Some(draft) = &mut self.open.draft else {
+            return;
+        };
         draft.add_to = (draft.add_to != Some(id)).then_some(id);
         if draft.add_to.is_some() {
             self.ask_focus_search();
@@ -725,7 +747,9 @@ impl Encounters {
 
     /// The group's file goes with the next save.
     pub fn delete_owned(&mut self, id: Uuid) {
-        let Some(draft) = &mut self.open.draft else { return };
+        let Some(draft) = &mut self.open.draft else {
+            return;
+        };
         let Some(at) = draft.groups.iter().position(|group| group.id == id) else {
             return;
         };

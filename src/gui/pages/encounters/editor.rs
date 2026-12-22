@@ -236,10 +236,18 @@ fn head(
     let page = &root.app.encounters;
     let group = which == Roster::Group;
     let (id, title, doc) = if group {
-        let doc = page.open.group.as_ref().map(|doc| (doc.key, doc.name.clone()));
+        let doc = page
+            .open
+            .group
+            .as_ref()
+            .map(|doc| (doc.key, doc.name.clone()));
         ("group", "Group name", doc)
     } else {
-        let doc = page.open.draft.as_ref().map(|doc| (doc.key, doc.name.clone()));
+        let doc = page
+            .open
+            .draft
+            .as_ref()
+            .map(|doc| (doc.key, doc.name.clone()));
         ("encounter", "Encounter name", doc)
     };
     let Some((key, name)) = doc else {
@@ -263,7 +271,13 @@ fn head(
             cx,
             move |root: &mut SplatRoot, words: &str| {
                 let page = &mut root.app.encounters;
-                match page.open.group.as_ref().map(|open| open.id).filter(|_| group) {
+                match page
+                    .open
+                    .group
+                    .as_ref()
+                    .map(|open| open.id)
+                    .filter(|_| group)
+                {
                     Some(id) => page.edit_group(id, |group| words.clone_into(&mut group.name)),
                     None => page.edit_encounter(|draft| words.clone_into(&mut draft.name)),
                 }
@@ -595,7 +609,8 @@ fn roster(
     let Some((key, words)) = root
         .app
         .encounters
-        .open.draft
+        .open
+        .draft
         .as_ref()
         .map(|draft| (draft.key, draft.notes.as_str().to_owned()))
     else {
@@ -607,7 +622,8 @@ fn roster(
     let loot = if root
         .app
         .encounters
-        .open.draft
+        .open
+        .draft
         .as_ref()
         .is_some_and(|draft| draft.loot_owned())
     {
@@ -687,7 +703,8 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         options = options.child(tick).children(line);
     }
     let keep = page
-        .open.draft
+        .open
+        .draft
         .as_ref()
         .is_some_and(|draft| draft.more.repeatable);
     let keep = kit::Checkbox::new("encounter-repeatable", "Keep in Ready when played", keep)

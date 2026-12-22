@@ -185,7 +185,8 @@ impl Desk {
         }
         let all = self
             .page
-            .open.row_acts
+            .open
+            .row_acts
             .newest_first()
             .chain(self.page.acts.newest_first());
         panic!(
@@ -726,6 +727,24 @@ fn a_draft_with_a_fault_writes_nothing_and_says_where() {
     assert!(words.starts_with("Another group is named PATROL."));
     let folder = desk.dir.path().join("Encounter Groups");
     assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+    desk.page.open.group.as_mut().unwrap().name = "Relief".into();
+    assert!(desk.page.fault().is_none(), "the correction ends it");
+
+    // A saved row that its creature's file makes wrong is named when it opens.
+    let mut desk = Desk::arena();
+    let hp = yaml("{max_hp: {add: -5}}");
+    desk.draft().rows[1].overrides = hp.as_mapping().unwrap().clone();
+    desk.saves();
+    let guard = desk.text("Guard.md");
+    desk.write(
+        "Guard.md",
+        &guard.replace("| Hit Points | 10 |", "| Hit Points | 5 |"),
+    );
+    desk.read();
+    desk.open(ARENA);
+    let fault = desk.page.fault().expect("no hit points are left");
+    assert!(fault.words.starts_with("Row 2 (Guard)"), "{}", fault.words);
+    assert_eq!(fault.at, check::At::Row(desk.keys()[1].clone()));
 }
 
 #[test]
@@ -781,6 +800,15 @@ fn a_new_note_takes_a_free_name_in_the_folder_of_campaign_md() {
     desk.page.set_folder(CombatFolder::Groups, "Combat/Groups");
     desk.page.save_folder(CombatFolder::Groups, &active);
     assert!(desk.page.save() && desk.holds("Combat/Groups/Relief.md"));
+    // A note that is saved already stays where it is.
+    desk.page.set_folder(CombatFolder::Encounters, "Combat");
+    desk.page.save_folder(CombatFolder::Encounters, &active);
+    desk.read();
+    desk.open("Encounters/Bridge.md");
+    desk.draft().notes.loaded("Later");
+    desk.saves();
+    assert!(desk.text("Encounters/Bridge.md").contains("Later"));
+    assert!(!desk.holds("Combat/Bridge.md"));
 }
 
 #[test]
@@ -845,7 +873,10 @@ fn undo_puts_back_only_what_its_act_left() {
     assert_eq!(names(&desk), ["Guard", "Scout"]);
     desk.page.move_row(&scout, &RowMove::Up);
     desk.page.set_count(&scout, &Ok(4));
-    assert!(desk.page.open.row_acts.is_empty(), "an edit ends the result");
+    assert!(
+        desk.page.open.row_acts.is_empty(),
+        "an edit ends the result"
+    );
     desk.page.set_count(&scout, &Ok(1));
     assert_eq!(desk.draft().rows, start);
 
@@ -960,7 +991,8 @@ fn undo_of_a_group_act_keeps_the_other_edits() {
     let later = add(&mut desk, "Later");
     desk.saves();
     let first = desk.group().id;
-    desk.page.edit_group(later, |group| group.notes.loaded("My words"));
+    desk.page
+        .edit_group(later, |group| group.notes.loaded("My words"));
     desk.page.disk_choice(later, false);
     desk.page.delete_owned(first);
     add(&mut desk, "Third");
@@ -1109,7 +1141,16 @@ fn a_group_of_a_session_plan_is_saved_discarded_and_renamed_there() {
     assert!(desk.page.save());
     let renamed = Some(("Patrol".into(), "Scouts".into()));
     assert_eq!(desk.plan_asks(), (None, renamed), "it is linked already");
-    assert_eq!(desk.page.draft_name().unwrap(), "Scouts", "as the file is now");
+    assert_eq!(
+        desk.page.draft_name().unwrap(),
+        "Scouts",
+        "as the file is now"
+    );
+    // Saved on its own page, a group makes no link, and its new name goes to the plans.
+    desk.page.open.group.as_mut().unwrap().name = "Watch".into();
+    assert!(desk.page.save());
+    let renamed = Some(("Scouts".into(), "Watch".into()));
+    assert_eq!(desk.plan_asks(), (None, renamed));
     // The old name also means something else now: the links stay as they are.
     let twin = desk.text(path);
     let twin = twin.replace(
@@ -1476,6 +1517,19 @@ fn a_start_needs_the_saved_encounter_as_it_is_on_disk() {
     );
     desk.refuses_start(&active);
     assert_eq!(desk.text(ARENA), flagged);
+    // A row with missing cells, and one whose creature has no known name.
+    desk.write(ARENA, &saved.replace(link, "| enemies |"));
+    desk.read();
+    refused(&mut desk, "line");
+    let unknown = Uuid::new_v4();
+    desk.write(
+        ARENA,
+        &saved.replace(link, &format!("| enemies | 1 | [[{unknown}]] | | | |")),
+    );
+    desk.read();
+    refused(&mut desk, "Choose a replacement");
+    let words = desk.page.run_path(ARENA, &active).unwrap_err();
+    assert!(!words.contains(&unknown.to_string()), "{words}");
     // Changed after it was opened.
     desk.write(ARENA, &saved);
     desk.read();
@@ -1539,7 +1593,11 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     assert!(runs[1].contains("Duplicate identity:"), "{runs:?}");
     fs::remove_file(&copy).unwrap();
     desk.page.read_runs_again(&active);
-    assert_eq!(desk.runs().len(), 1);
+    let runs = desk.runs();
+    assert!(
+        runs.len() == 1 && !runs[0].contains("Duplicate"),
+        "{runs:?}"
+    );
     let run = desk.page.run_mut().unwrap();
     run.apply(Command::End("Won".into())).unwrap();
     // The end is not on disk yet: another fight does not take its place.
@@ -1708,7 +1766,11 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     desk.page.note_act(NoteAct::MoveRuns);
     assert!(desk.page.folder_unsaved(CombatFolder::Runs));
     assert_eq!(fs::read(&path).unwrap(), changed);
-    // Reviewed again: only this campaign’s runs move.
+    // Reviewed again: only this campaign’s runs move, and only at a press.
+    desk.page.set_folder(CombatFolder::Runs, "Elsewhere");
+    desk.page.set_folder(CombatFolder::Runs, "Moved");
+    desk.page.save_folder(CombatFolder::Runs, &active);
+    assert!(desk.page.folder_unsaved(CombatFolder::Runs) && path.exists());
     desk.page.note_act(NoteAct::MoveRuns);
     assert!(!desk.page.folder_unsaved(CombatFolder::Runs));
     let moved = desk
@@ -1754,7 +1816,14 @@ impl Desk {
 fn what_belonged_to_a_deleted_encounter_stays_usable_and_never_takes_another() {
     let mut desk = Desk::arena();
     let active = desk.active.clone();
+    desk.draft().more.repeatable = true;
+    desk.saves();
     desk.paused();
+    // While the encounter is there, its fight keeps it, also when it is ready to play again.
+    let ledger = desk.ledger();
+    let at = ledger.row_of(&format!("encounter:{ARENA}")).unwrap();
+    let mut items = ledger.rows[at].items.iter();
+    assert!(items.any(|item| item.removes && item.blocked.is_some()));
     let id = note_id(&desk.text(ARENA)).unwrap().to_string();
     let twin = desk.text(ARENA).replace(&id, &Uuid::new_v4().to_string());
     desk.write(ARENA, &twin);

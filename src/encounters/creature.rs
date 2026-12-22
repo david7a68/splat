@@ -272,7 +272,10 @@ impl Encounters {
     }
 
     pub fn creature_dirty(&self) -> bool {
-        self.open.creature.as_ref().is_some_and(CreatureDraft::dirty)
+        self.open
+            .creature
+            .as_ref()
+            .is_some_and(CreatureDraft::dirty)
     }
 
     /// The row that the copy goes to. `Choose` when that row is gone or changed.
@@ -412,7 +415,9 @@ impl Encounters {
             false => form.path.clone(),
         };
         #[allow(clippy::disallowed_methods, reason = "this form owns the draft")]
-        let act = save_entry(root, &path, baseline.as_deref(), &text)?.1.into_act();
+        let act = save_entry(root, &path, baseline.as_deref(), &text)?
+            .1
+            .into_act();
         self.open.creature = None;
         self.read_after_write();
         self.focus_search = true;

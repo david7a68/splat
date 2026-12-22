@@ -427,7 +427,8 @@ impl Encounters {
     /// The groups of the open encounter are read once, when nothing else is read.
     pub fn read_owned_groups(&mut self) {
         let root = self.active.as_ref().map(|active| active.path.clone());
-        if let (Some(root), Some(snapshot), Some(draft)) = (root, &self.snapshot, &mut self.open.draft)
+        if let (Some(root), Some(snapshot), Some(draft)) =
+            (root, &self.snapshot, &mut self.open.draft)
             && !draft.groups_read
             && !self.reading.busy()
         {

@@ -552,7 +552,10 @@ fn read_note(root: &std::path::Path, path: &str, kind: &str) -> Result<(String, 
     Ok((text, entry))
 }
 
-pub(super) fn setup_of<T: serde::de::DeserializeOwned>(entry: &Entry, field: &str) -> Result<T, String> {
+pub(super) fn setup_of<T: serde::de::DeserializeOwned>(
+    entry: &Entry,
+    field: &str,
+) -> Result<T, String> {
     let path = &entry.path;
     let data = entry.fields.get(field).cloned().unwrap_or_default();
     serde_yaml_ng::from_value(data)
