@@ -1722,6 +1722,18 @@ fn settings_are_the_edited_fields_over_the_file() {
     let form = desk.page.run_form().unwrap();
     let now = (form.roster_ties, form.grouping);
     assert_eq!(now, (!ties, Grouping::Individual));
+    // A choice that Splat cannot read is no edit of the DM. Save replaces it.
+    let text = manifest(&desk);
+    let (before, after) = text.split_once("| Campaign initiative %%").unwrap();
+    let after = after.split_once('\n').unwrap().1;
+    desk.write("Campaign.md", &format!("{before}| Nobody |\n{after}"));
+    desk.read();
+    let save = desk.page.run_save(&active).unwrap();
+    assert_eq!(save.status().word, "Save replaces the unread choice");
+    assert!(save.can_save() && !save.changed);
+    desk.page.save_run_settings(&active);
+    let save = desk.page.run_save(&active).unwrap();
+    assert_eq!((save.status().word, save.can_save()), ("Saved", false));
     // A value that both sides changed waits for the DM, also when the file’s is not valid.
     for theirs in ["Theirs", "12", "13"] {
         desk.page.set_folder(CombatFolder::Groups, "Mine");

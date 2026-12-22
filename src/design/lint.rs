@@ -156,7 +156,7 @@ const RULES: &[Rule] = &[
             "rule ( ) . mt ( LINE_GAP",
             "rule ( ) . mt ( theme :: LINE_GAP",
         ]),
-        fix: "Use `kit::page_header` or `kit::title::page_header_for`",
+        fix: "Use `kit::page_header` or `kit::page_header_with`",
         bad: &["fn f() { kit::rule().mt(LINE_GAP); }"],
         good: &["fn f() { kit::rule().mt(S); }"],
     },

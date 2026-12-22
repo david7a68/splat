@@ -497,7 +497,8 @@ impl Encounters {
     pub fn run_save(&self, active: &Campaign) -> Option<Save<'static>> {
         let snapshot = self.snapshot.as_ref()?;
         let draft = &self.settings.rules;
-        let changed = self.settings_unsaved() || !unread_choices(snapshot, active.id).is_empty();
+        let changed = self.settings_unsaved();
+        let repairs = !unread_choices(snapshot, active.id).is_empty();
         let waits = if let Some(wait) = self.settings_wait(self.draft_dirty(), true) {
             Some(wait)
         } else if draft
@@ -508,7 +509,11 @@ impl Encounters {
         } else {
             (!draft.typed.is_empty()).then_some("Correct the fallback party numbers first.")
         };
-        Some(self.form_save(RULES, changed, waits))
+        Some(Save {
+            changed,
+            repair: repairs.then(|| "Save replaces the unread choice".into()),
+            ..self.form_save(RULES, changed || repairs, waits)
+        })
     }
 
     pub fn save_run_settings(&mut self, active: &Campaign) {
