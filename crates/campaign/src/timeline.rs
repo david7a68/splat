@@ -194,17 +194,10 @@ pub struct PartyState {
     pub fights: Vec<(Uuid, String)>,
 }
 
-pub fn party_state(events: &[Event], session: Option<Uuid>) -> PartyState {
+/// `played`: the events of one session, each with its day.
+pub fn party_state<'a>(played: impl Iterator<Item = (&'a Event, u64)>) -> PartyState {
     let mut state = PartyState::default();
-    if session.is_none() {
-        return state;
-    }
-    let days = day_numbers(events);
-    let mut played: Vec<(&Event, u64)> = events
-        .iter()
-        .zip(days)
-        .filter(|(event, _)| event.is_in(session))
-        .collect();
+    let mut played: Vec<_> = played.collect();
     played.sort_by_key(|(event, _)| event.starting_hp_order());
     for (event, day) in played {
         if let Some(run) = event.run {
@@ -349,10 +342,6 @@ pub fn road_words(
 
 pub const CHANGED_UNDER_DRAFT: &str =
     "Timeline.md changed on disk. Your draft is safe until you choose.";
-
-pub fn day_now(events: &[Event]) -> Option<u64> {
-    clock_and_now(events).1.map(|minute| minute / DAY + 1)
-}
 
 pub fn clock_words(minute: u64) -> String {
     format!("Day {}, {}", minute / DAY + 1, time_of_day(minute))

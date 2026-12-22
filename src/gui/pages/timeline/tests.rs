@@ -4,6 +4,7 @@
 )]
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
+use crate::gui::pages::library::tests::second_campaign;
 use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
 use crate::timeline::{Event, Kind};
 use gpui::{px, size};
@@ -176,6 +177,15 @@ fn the_kind_gives_the_usual_length_and_its_undo_keeps_a_typed_one() {
     shell.click("How long");
     shell.press("ctrl-z");
     assert!(events(&mut shell)[1].duration.is_empty());
+
+    shell.click("Record fight");
+    shell.type_text("Brawl at the inn");
+    shell.press("ctrl-s");
+    let path = file(&mut shell);
+    let fight = events(&mut shell).remove(2);
+    assert_eq!((fight.kind, fight.run), (Kind::Encounter, None));
+    assert_eq!(on_disk(&path, &fight.id), fight);
+    shell.expect_bounds("Kind of event", "no run gives the kind");
 }
 
 #[test]
@@ -244,6 +254,9 @@ fn session_notes_link_to_events() {
     shell.click_through(&["More actions for Rest at the mill", "Delete event"]);
     shell.expect_contains("still link");
     shell.capture("session-notes__22-timeline-removed__1200x800");
+    shell.click_starting("Open “");
+    assert_eq!(shell.page(), crate::Page::Sessions);
+    assert_eq!(shell.selected_session(), Some(session));
 }
 
 /// New events go to the chosen session, and play stays in its own.
@@ -354,6 +367,9 @@ fn a_failed_save_and_a_disk_conflict_keep_both_versions() {
     shell.expect_unclipped("Use disk version");
     shell.capture("timeline__02-disk-conflict__1200x800");
     shell.click("Overwrite with my draft");
+    assert_eq!(fs::read_to_string(&path).unwrap(), river, "it asks first");
+    shell.capture("timeline__03-replace-file__1200x800");
+    shell.click("Replace file");
     let written = fs::read_to_string(&path).unwrap();
     assert!(written.contains("Rest at the old mill") && !written.contains("river"));
 
@@ -418,6 +434,18 @@ fn a_search_reads_days_and_shows_the_line_that_it_found() {
     assert_eq!(rows(&mut shell).len(), 4);
     shell.click("Days");
     assert_eq!(rows(&mut shell), [0]);
+    shell.update(super::focus_list);
+    shell.press("home alt-down");
+    assert_eq!(self::ids(&mut shell), ids, "the next event is hidden");
+    shell.press("shift-f10");
+    shell.expect_contains("The next event is hidden. Clear the filters first.");
+    shell.press("escape");
+    shell.click("Add Travel");
+    assert_eq!(
+        rows(&mut shell),
+        [0, 4],
+        "the new event shows in the filter"
+    );
 }
 
 #[test]
@@ -504,7 +532,21 @@ fn notes_save_while_the_dm_types_and_at_the_close() {
     assert!(notes.ends_with(" [[Cinder Wolf]]"), "{notes}");
     shell.press("ctrl-z");
     assert!(event(&mut shell, &day).notes.ends_with("[[cinder wolf"));
-    shell.press("ctrl-shift-z");
+    shell.press("ctrl-shift-z ctrl-s");
+
+    // A copy of the campaign has an event with the same id.
+    let here = shell.campaign();
+    let copy = second_campaign(&mut shell, "Copy", "copy");
+    let folder = crate::sessions::folder(&copy).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(&path, folder.join(crate::timeline::FILE)).unwrap();
+    for (campaign, words) in [(&copy, &notes), (&here, &notes)] {
+        shell.update_and_notify(|root| root.app.campaigns.open_for_test(campaign));
+        open(&mut shell, &day);
+        shell.click(NOTES);
+        shell.press("ctrl-z");
+        assert_eq!(&event(&mut shell, &day).notes, words, "no typing here yet");
+    }
     let mut shell = shell.reopen("timeline-autosave");
     assert_eq!(on_disk(&path, &day).notes, notes);
     assert_eq!(event(&mut shell, &day).notes, notes);
@@ -718,10 +760,8 @@ fn a_rest_after_a_fight_counts_for_its_session() {
     let fight = fights.find(|event| event.run.is_some() && event.session.is_some());
     let fight = fight.unwrap().clone();
     shell.click(&row(&fight.id));
-    let fights = |shell: &mut Shell| {
-        let events = self::events(shell);
-        crate::timeline::party_state(&events, fight.session).fights
-    };
+    let fights =
+        |shell: &mut Shell| shell.read_app(|app| app.timeline.party_state(fight.session).fights);
     let before = fights(&mut shell);
     assert!(!before.is_empty());
     shell.click_through(&["Add long rest after fight", "Count for starting HP"]);

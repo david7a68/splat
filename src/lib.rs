@@ -624,7 +624,7 @@ impl Splat {
             .is_some_and(|last| last.0 != session)
             && (session.is_some() || self.sessions.live_place().is_none());
         self.carry_key = Some(key);
-        let state = timeline::party_state(self.timeline.events(), session);
+        let state = self.timeline.party_state(session);
         let tonight = active
             .filter(|_| state.rested || !state.fights.is_empty())
             .map(|_| {
@@ -781,7 +781,7 @@ impl Splat {
         }
         self.sessions
             .relink_log_sessions([&mut self.world_page.reader, &mut self.lookup.reader]);
-        let day = timeline::day_now(self.timeline.events());
+        let day = self.timeline.shape().day_now();
         let start_blocked = self.encounters.plan_blocked();
         // A Log line whose entry is gone waits for no one; the footer says its words.
         if let Some(index) = self.lookup.index() {
@@ -990,14 +990,11 @@ impl Splat {
             format!("Added “{title}” to the Timeline."),
             format!("Undo add {title}"),
             {
-                let (event, made) = (event.clone(), made.clone());
-                move |app| {
-                    app.remove_tracker_event(&event, ticket)?;
-                    app.trackers.event_removed(&made);
-                    Ok(())
-                }
+                let event = event.clone();
+                move |app| app.remove_tracker_event(&event, ticket)
             },
         );
+        self.trackers.event_added(made.clone(), event);
         self.tracker_events.offer("Show event", move |app| {
             app.trackers.wants_event = Some(shown.clone());
         });
@@ -1636,7 +1633,8 @@ impl Splat {
         if std::mem::take(&mut self.timeline_page.play_current) {
             self.sessions.play_current();
         }
-        if let Some(session) = self.timeline_page.open_session.take() {
+        let wanted = self.timeline_page.open_session.take();
+        if let Some(session) = wanted.or_else(|| self.timeline.wants_session.take()) {
             self.sessions.open(session);
             self.page = Page::Sessions;
         }

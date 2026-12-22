@@ -9,7 +9,7 @@ pub fn clock(book: &Book) -> Clock<'_> {
         changes: book.changes(),
         conflict: book.conflict(),
         unreadable: book.unreadable(),
-        events: book.events(),
+        day: book.shape().day_now(),
     }
 }
 
@@ -32,6 +32,9 @@ pub(super) fn poll(
         played,
         clock(timeline),
     );
+    if timeline.unreadable().is_none() {
+        trackers.follow_events(|event| timeline.position(event).is_some());
+    }
 }
 
 #[cfg(test)]
