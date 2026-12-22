@@ -4499,7 +4499,7 @@ pub use splat_session_records::encounters::PlanFight;
 /// What the page needs from the story: where each run's event is, and which sessions exist.
 pub struct Story<'a> {
     /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
-    pub events: crate::timeline::RunEvents<'a>,
+    pub events: &'a crate::timeline::Book,
     /// The session notes' links (`Sessions::links`), made only when the ledger is made again:
     /// a frame whose `revision` is the kept one makes none.
     pub sessions: &'a dyn Fn() -> Vec<crate::timeline::SessionLink>,
@@ -12446,7 +12446,7 @@ mod tests {
         // No action can pair the old summary with the ID of the file now at its path.
         let history_id = |editor: &mut Encounters, played: &mut crate::timeline::Book| {
             let story = Story {
-                events: played.run_events(),
+                events: played,
                 sessions: &Vec::new,
                 planned: &Default::default(),
                 revision: None,
@@ -13109,7 +13109,7 @@ mod tests {
         page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
         let book = crate::timeline::Book::default();
         let story = Story {
-            events: book.run_events(),
+            events: &book,
             sessions: &Vec::new,
             planned: &Default::default(),
             revision: None,

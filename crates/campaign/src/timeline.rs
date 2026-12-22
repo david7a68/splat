@@ -29,17 +29,6 @@ impl Kind {
         Self::Event,
     ];
 
-    pub fn wire(self) -> &'static str {
-        match self {
-            Self::Day => "day",
-            Self::Encounter => "encounter",
-            Self::ShortRest => "short_rest",
-            Self::LongRest => "long_rest",
-            Self::Travel => "travel",
-            Self::Event => "event",
-        }
-    }
-
     pub fn word(self) -> &'static str {
         match self {
             Self::Day => "Day",
@@ -62,7 +51,7 @@ pub struct Event {
     pub place: String,
     pub notes: String,
     pub result: String,
-    session: Option<Uuid>,
+    pub session: Option<Uuid>,
     pub run: Option<Uuid>,
     pub marker: String,
     pub restores: bool,
@@ -123,20 +112,12 @@ impl Event {
         }
     }
 
-    pub fn own_session(&self) -> Option<Uuid> {
-        self.session
-    }
-
     pub fn starting_hp_order(&self) -> u64 {
         if self.kind == Kind::LongRest && self.run.is_none() && self.played_order == 0 {
             self.hp_order
         } else {
             self.played_order
         }
-    }
-
-    pub fn set_own_session(&mut self, session: Option<Uuid>) {
-        self.session = session;
     }
 
     pub fn move_run_to(&mut self, session: Uuid) {
@@ -180,6 +161,15 @@ impl Event {
             (kind, None) => kind.word().to_owned(),
             (_, Some(title)) => title.to_owned(),
         }
+    }
+
+    /// Its kind, length, place and `result`, without its title.
+    pub fn facts(&self, result: &str) -> String {
+        let named = self.kind != Kind::Day && self.own_title().is_some();
+        let kind = if named { self.kind.word() } else { "" };
+        let parts = [kind, &self.duration, &self.place, result].into_iter();
+        let parts = parts.filter(|part| !part.trim().is_empty());
+        parts.collect::<Vec<_>>().join(" · ")
     }
 
     pub fn minutes(&self) -> u64 {
@@ -343,8 +333,18 @@ pub fn road_day(
 ) -> Option<String> {
     let (event, road) = (events.get(fight)?, events.get(journey)?);
     let offset = inside_journey(road, event).filter(|_| journey < fight)?;
+    road_words(events, starts, journey, offset)
+}
+
+pub fn road_words(
+    events: &[Event],
+    starts: &[Option<u64>],
+    journey: usize,
+    offset: u64,
+) -> Option<String> {
     let minute = starts.get(journey)?.unwrap_or(0) + offset;
-    Some(format!("Day {} · {}", minute / DAY + 1, road.label(0)))
+    let road = events[journey].label(0);
+    Some(format!("Day {} · {road}", minute / DAY + 1))
 }
 
 pub const CHANGED_UNDER_DRAFT: &str =
@@ -471,8 +471,7 @@ fn each_marker(text: &str, mut found: impl FnMut(usize, usize, Marker)) {
             return;
         };
         let body = &text[inner..end];
-        let kind = attribute(body, "kind");
-        if let Some(kind) = Kind::ALL.into_iter().find(|known| known.wire() == kind) {
+        if let Ok(kind) = serde_json::from_value(attribute(body, "kind").into()) {
             found(
                 start,
                 end + MARKER_END.len(),

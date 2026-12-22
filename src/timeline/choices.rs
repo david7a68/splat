@@ -19,10 +19,6 @@ impl Session {
             Self::Unassigned => None,
         }
     }
-
-    pub fn includes(self, event: &Event) -> bool {
-        event.is_in(self.id())
-    }
 }
 
 pub fn sessions<'a>(
@@ -33,11 +29,7 @@ pub fn sessions<'a>(
         .peek()
         .map(|_| (Session::Unassigned, "Unassigned".to_owned(), None));
     ChoiceList::new(unassigned.into_iter().chain(notes.map(|(id, path, label)| {
-        let file = path
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
+        let file = path.to_string_lossy().replace('\\', "/");
         (Session::Named(id), label, Some(file))
     })))
 }
@@ -46,7 +38,7 @@ pub fn events(book: &Book, sessions: &ChoiceList<Session>) -> ChoiceList<String>
     ChoiceList::new(
         book.events()
             .iter()
-            .zip(book.shape().days())
+            .zip(&book.shape().days)
             .map(|(event, &day)| (event.id.clone(), event_label(event, day, sessions), None)),
     )
 }
@@ -57,7 +49,7 @@ pub fn event_label(event: &Event, day: u64, sessions: &ChoiceList<Session>) -> S
         label.push_str(&format!(" · Day {day}"));
     }
     if let Some(session) = event
-        .own_session()
+        .session
         .and_then(|id| sessions.get(&Session::Named(id)))
     {
         label.push_str(&format!(

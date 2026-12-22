@@ -3,10 +3,8 @@ use super::pickers::session_words;
 use crate::gui::kit::list_place::Scroller as _;
 use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::timeline::page::{
-    RowTint, long_rest_status, matching_passage, row_words, short_session,
-};
-use crate::timeline::{Event, Kind, Place, kind_icon, time_of_day};
+use crate::timeline::page::{matching_passage, row_words, short_session};
+use crate::timeline::{Event, Kind, kind_icon, time_of_day};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, ScrollStrategy,
     SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div, prelude::*, px,
@@ -22,7 +20,6 @@ fn view(root: &mut SplatRoot) -> Arc<Vec<usize>> {
     root.app.timeline_page.view(&root.app.timeline)
 }
 
-/// The row of an event, while the filters show it.
 fn row_of(root: &mut SplatRoot, id: &str) -> Option<usize> {
     let at = root.app.timeline.position(id)?;
     view(root).binary_search(&at).ok()
@@ -60,7 +57,6 @@ pub(super) fn keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
     .rows(index, commands)
 }
 
-/// The id of each row, for the keys of the list.
 fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
     let view = view(root);
     let events = root.app.timeline.events();
@@ -83,8 +79,7 @@ pub(crate) fn render(
         let all = kit::Link::new("timeline-show-all", "Show all events").on_click(kit::clicked(
             cx,
             |root| {
-                let page = &mut root.app.timeline_page;
-                page.edit_filters(|filters| *filters = Default::default());
+                root.app.timeline_page.filters = Default::default();
             },
         ));
         return kit::empty_state(
@@ -119,7 +114,7 @@ pub(crate) fn render(
 
 /// Keep the reader's place when the events or the filters change.
 fn follow_place(root: &mut SplatRoot, rows: &[usize]) {
-    let filters = root.app.timeline_page.filters().clone();
+    let filters = root.app.timeline_page.filters.clone();
     let campaign = root.app.campaigns.active_id();
     let key = kit::PlaceKey::new("timeline-list", campaign).view(&filters);
     let last = root.pages.timeline.last_list.take();
@@ -173,7 +168,6 @@ pub(super) fn delete_event(
     super::focus_list(root, window, cx);
 }
 
-/// The acts on a row, in its menu and on its keys.
 fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     let Some(row) = row_of(root, id) else {
         return Vec::new();
@@ -188,10 +182,10 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
         let hidden = next.is_some_and(|next| rows.binary_search(&next).is_err());
         let hidden = hidden.then_some("The next event is hidden. Clear the filters first.");
         let after = if up { at.checked_sub(2) } else { next };
-        let place = after.map_or(Place::Start, |after| Place::After(events[after].id.clone()));
+        let after = after.map(|after| events[after].id.clone());
         let id = id.to_owned();
         kit::RowCommand::keyed(action, words, move |root: &mut SplatRoot, _, cx| {
-            super::detail::place(root, &id, &place, cx);
+            super::detail::place(root, &id, after.as_deref(), cx);
         })
         .blocked(kit::key_list::move_blocked(up, next.is_none()).or(hidden))
     };
@@ -199,7 +193,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
     vec![
         kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
-            super::copy_label(event.kind),
+            super::copy_words(false, event.kind),
             move |root: &mut SplatRoot, window, cx| super::copy_event(root, &copied, window, cx),
         ),
         move_one(true, kit::RowAction::Earlier, "Move up"),
@@ -216,7 +210,7 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
 /// The first session of an event, and the last one of a fight that went on in another.
 fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
     let name = |id| Some(short_session(&session_words(root, id)?).to_owned());
-    let first = event.own_session().and_then(name);
+    let first = event.session.and_then(name);
     let Some(last) = event.sessions().skip(1).flatten().last() else {
         return first;
     };
@@ -230,7 +224,7 @@ fn session_label(root: &SplatRoot, event: &Event) -> Option<String> {
 /// The line of the notes to show: the one that the search found, else the first if there is
 /// room.
 fn preview(root: &SplatRoot, event: &Event, wide: bool) -> Option<String> {
-    let search = root.app.timeline_page.filters().search.trim();
+    let search = root.app.timeline_page.filters.search.trim();
     let hit = matching_passage(event, &search.to_lowercase()).map(|(_, line)| line);
     let first = || event.notes.lines().next().map(str::to_owned);
     let line = hit.or_else(|| first().filter(|_| wide))?;
@@ -254,7 +248,7 @@ fn row_element(
     let session = session_label(root, event);
     let words = row_words(book, &page.plan_names.saved_runs, at, session);
     let selected = page.selected.as_deref() == Some(id);
-    let start = book.shape().starts()[at].filter(|_| !day && clock);
+    let start = book.shape().starts[at].filter(|_| !day && clock);
     let time = start.map(time_of_day);
     let spine = |line: gpui::Div| line.w(HAIRLINE_WIDTH).when(!day, |line| line.bg(c.rule));
     let icon_color = if day { c.text } else { c.muted };
@@ -274,7 +268,7 @@ fn row_element(
     };
     let mut first = kit::h_flex().gap(S).min_w_0().child(title.min_w_0());
     if super::copied(root, id) {
-        first = first.child(kit::secondary_text(super::copy_done(event.kind)).flex_none());
+        first = first.child(kit::secondary_text(super::copy_words(true, event.kind)).flex_none());
     }
     let mut second = kit::h_flex()
         .gap(S)
@@ -292,26 +286,17 @@ fn row_element(
         })));
     }
     let mut runs = Vec::new();
-    for (at, (part, tint)) in words.detail.iter().enumerate() {
-        let color = match tint {
-            RowTint::Muted => c.muted,
-            RowTint::Warning => c.result.warning,
-            RowTint::Ruling(full) => crate::gui::theme::color(long_rest_status(*full).color),
-        };
+    for (at, (part, color)) in words.detail.iter().enumerate() {
         let last = at + 1 == words.detail.len();
         runs.push(TextRun {
             len: part.len() + if last { 0 } else { " · ".len() },
             font: Type::Small.font(),
-            color,
+            color: crate::gui::theme::color(*color),
             background_color: None,
             underline: None,
             strikethrough: None,
         });
     }
-    let warned = words
-        .detail
-        .iter()
-        .any(|(_, tint)| *tint == RowTint::Warning);
     let detail: Vec<_> = words.detail.into_iter().map(|(part, _)| part).collect();
     let detail = detail.join(" · ").replace(['\n', '\r'], " ");
     if !detail.is_empty() {
@@ -348,7 +333,7 @@ fn row_element(
     let hover = ElementId::Name(format!("timeline-row-hover-{id}").into());
     let element = div().id(hover).h(ROW + ROW_GAP).pb(ROW_GAP).child(element);
     element
-        .when(warned && event.time_not_read(), |row| {
+        .when(event.time_not_read(), |row| {
             row.tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into()))
         })
         .into_any_element()

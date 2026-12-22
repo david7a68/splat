@@ -861,7 +861,7 @@ fn escape_in_the_field_closes() {
                 panic!("expected an event")
             };
             let at = app.timeline.position(id).unwrap();
-            crate::timeline::reference(&app.timeline.events()[at], app.timeline.shape().days()[at])
+            crate::timeline::reference(&app.timeline.events()[at], app.timeline.shape().days[at])
         })
     };
     assert_eq!(

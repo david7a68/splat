@@ -1396,7 +1396,7 @@ fn a_party_made_by_hand() {
         }
         assert!(matches!(
             splat_campaign::file_batch::remove_read(&root.join(copy), original.as_bytes()),
-            splat_campaign::file_batch::Written::Done(_)
+            Ok(_)
         ));
         shell.synced_change_of(path, original.as_bytes(), |root| {
             root.app.party.by_hand.members().len() == 1

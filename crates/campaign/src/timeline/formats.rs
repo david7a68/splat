@@ -189,13 +189,10 @@ impl Row {
         let mut words = text[self.range()].to_owned();
         let end = self.head.value.len();
         if self.missing_id && self.event.kind == Kind::Day {
-            if let Some(line) = self.owned(Field::Machine).next() {
-                let at = line.range.start - self.head.range.start + line.value.len()
-                    - line.value.trim_start().len()
-                    + "%% splat ".len();
-                words.insert_str(at, &format!("id={} ", self.event.id));
-            } else {
-                words.insert_str(end, &format!("\n%% splat id={} %%", self.event.id));
+            let id = format!("%% splat id={}", self.event.id);
+            match self.owned(Field::Machine).next() {
+                Some(_) => words = words.replacen("%% splat", &id, 1),
+                None => words.insert_str(end, &format!("\n{id} %%")),
             }
         } else if self.missing_id {
             words.insert_str(end, &format!(" ^{}", self.event.id));
@@ -487,7 +484,6 @@ pub fn parse(text: &str) -> (Vec<Event>, Vec<Flag>) {
     (read.events, read.flags)
 }
 
-/// An event and its exact words in the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
     pub event: Event,
@@ -497,7 +493,7 @@ pub struct Piece {
 /// The file as pieces and the words between them, which Splat never writes.
 #[derive(Clone, Debug)]
 pub struct Story {
-    pieces: Vec<Piece>,
+    pub pieces: Vec<Piece>,
     gaps: Vec<String>,
     saved: HashMap<String, Arc<str>>,
 }
@@ -605,14 +601,6 @@ impl Story {
         true
     }
 
-    pub fn piece(&self, at: usize) -> &Piece {
-        &self.pieces[at]
-    }
-
-    pub fn set(&mut self, at: usize, piece: Piece) {
-        self.pieces[at] = piece;
-    }
-
     pub fn insert(&mut self, at: usize, piece: Piece) {
         self.pieces.insert(at, piece);
         self.gaps.insert(at.max(1), "\n".into());
@@ -658,11 +646,14 @@ impl Story {
         let exact = |at: &usize| self.gaps[*at] == removed.joined;
         let at = places.find(exact).unwrap_or(first);
         let [before, after] = removed.around.clone();
-        let outside = self.gaps[at].strip_suffix(&*after).map(str::to_owned);
-        let before = match outside {
-            _ if self.gaps[at] == removed.joined => Some(before),
+        let before = if exact(&at) {
+            Some(before)
+        } else {
             // The DM changed the words before it: they stay before it.
-            outside => outside.filter(|words| words.ends_with('\n')),
+            let outside = self.gaps[at].strip_suffix(&*after);
+            outside
+                .filter(|words| words.ends_with('\n'))
+                .map(str::to_owned)
         };
         if let Some(before) = before {
             self.pieces.insert(at, removed.piece.clone());
@@ -706,7 +697,6 @@ impl Story {
         self.saved = self.pieces.iter().map(words).collect();
     }
 
-    /// `file` holds what is on disk.
     pub fn compare(&mut self, file: &Self) {
         self.saved.clone_from(&file.saved);
     }

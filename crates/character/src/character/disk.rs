@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 /// replaces.
 pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
     if let Err(error) = point() {
-        return Written::Refused(Refusal::Io(splat_campaign::file_batch::Failed::new(
+        return Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
             splat_campaign::file_batch::Act::Save,
         )(error)));
     }
@@ -31,13 +31,13 @@ pub(super) fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Writt
 /// Remove only a note whose exact bytes were archived and are still on disk.
 pub(super) fn remove(path: &Path, expected: &[u8], archive: &super::campaign::Archive) -> Written {
     if let Err(error) = point() {
-        return Written::Refused(Refusal::Io(splat_campaign::file_batch::Failed::new(
+        return Err(Refusal::Io(splat_campaign::file_batch::Failed::new(
             splat_campaign::file_batch::Act::Save,
         )(error)));
     }
     // The archive must hold the words now, or the removal waits: the next read archives again.
     if !archive.holds(expected) {
-        return Written::Refused(Refusal::Changed);
+        return Err(Refusal::Changed);
     }
     let written = file_batch::remove_read(path, expected).map(drop);
     noted(path, &written, || Before::Bytes(expected.to_vec()), None);
@@ -47,11 +47,11 @@ pub(super) fn remove(path: &Path, expected: &[u8], archive: &super::campaign::Ar
 /// Adds a write's outcome to the open record.
 fn noted(path: &Path, written: &Written, before: impl FnOnce() -> Before, after: Option<&[u8]>) {
     match written {
-        Written::Done(()) => {
+        Ok(()) => {
             let before = before();
             record(|writes| writes.note(path, before, after, Made::File));
         }
-        Written::Refused(_) => {}
+        Err(_) => {}
     }
 }
 
@@ -279,9 +279,9 @@ impl Writes {
                 continue;
             };
             match file_batch::remove_read(path, made) {
-                Written::Done(_) => {}
-                Written::Refused(Refusal::Changed | Refusal::Exists) => kept.push(path.clone()),
-                outcome => faults.extend(outcome.words(path)),
+                Ok(_) => {}
+                Err(Refusal::Changed | Refusal::Exists) => kept.push(path.clone()),
+                Err(why) => faults.push(why.words(path)),
             }
         }
         Undone::Done { kept, faults }
@@ -495,7 +495,7 @@ mod tests {
         std::fs::write(&one, "A").unwrap();
         std::fs::write(&two, "B").unwrap();
         std::fs::write(&record, "old place").unwrap();
-        let done = |written: Written| assert!(matches!(written, Written::Done(())));
+        let done = |written: Written| assert!(matches!(written, Ok(())));
         let gone_copy = super::super::campaign::archive_copy(&gone, "held").unwrap();
         let ((), outer) = recording(|| {
             done(write(&one, Some(b"A"), b"X"));

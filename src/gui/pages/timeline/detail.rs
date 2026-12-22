@@ -5,7 +5,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{DetailReveal, PlaceHelp, Session, saving, short_session};
-use crate::timeline::{Event, EventDisplay as _, Kind, Place, TIME_REPAIR, clock_words};
+use crate::timeline::{Event, Kind, TIME_REPAIR, clock_words, time_warning};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -20,10 +20,14 @@ fn part(id: &str, name: &str) -> ElementId {
     ElementId::Name(format!("timeline-event-{id}-{name}").into())
 }
 
-/// Move an event, or say why it stays.
-pub(super) fn place(root: &mut SplatRoot, id: &str, to: &Place, cx: &mut Context<SplatRoot>) {
+pub(super) fn place(
+    root: &mut SplatRoot,
+    id: &str,
+    after: Option<&str>,
+    cx: &mut Context<SplatRoot>,
+) {
     let app = &mut root.app;
-    let refused = app.timeline.place(id, to).err();
+    let refused = app.timeline.place(id, after).err();
     if refused.is_none() {
         app.timeline_page.scroll_to = app.timeline.position(id);
     }
@@ -31,7 +35,6 @@ pub(super) fn place(root: &mut SplatRoot, id: &str, to: &Place, cx: &mut Context
     cx.notify();
 }
 
-/// A field on one line of words of an event.
 pub(crate) fn event_field(
     id: &str,
     name: &'static str,
@@ -73,7 +76,7 @@ pub(super) fn render(
         false => (Some(notes), None),
     };
     let field_width = (width - SCROLL_BAR_WIDTH - M).min(FORM_WIDTH);
-    let form = form(root, id, index, field_width, notes, window, cx);
+    let form = form(root, id, index, field_width, notes, cx);
     let inside = div().pr(M).pt(M).child(form);
     let scroll = &root.pages.timeline.form;
     let scroller = kit::scroll::scroll_column_with(part(id, "form"), scroll, inside);
@@ -101,13 +104,13 @@ fn header(
     let menu_focus = kit::focus::own_handle(&more, window, cx);
     root.pages.timeline.menu_focus = Some(menu_focus.clone());
     let book = &root.app.timeline;
-    let (event, day) = (&book.events()[index], book.shape().days()[index]);
+    let (event, day) = (&book.events()[index], book.shape().days[index]);
     let open_run = event.run.is_some() && event.run == book.open_id();
     let (copied, removed) = (id.to_owned(), id.to_owned());
     let more = kit::IconButton::more(more, &event.label(day)).track(&menu_focus);
     let menu = kit::MenuButton::icon(part(id, "menu"), more)
         .item(
-            kit::MenuItem::new(super::copy_label(event.kind))
+            kit::MenuItem::new(super::copy_words(false, event.kind))
                 .detail(crate::timeline::reference(event, day))
                 .on_click(cx.listener(move |root, _, window, cx| {
                     super::copy_event(root, &copied, window, cx);
@@ -126,7 +129,7 @@ fn header(
         kind => kind.word().to_owned(),
     };
     let state = match super::copied(root, id) {
-        true => kit::secondary_text(super::copy_done(event.kind)).into_any_element(),
+        true => kit::secondary_text(super::copy_words(true, event.kind)).into_any_element(),
         false => kit::status(&kit::Status::of(&saving(book, id))).into_any_element(),
     };
     let close = kit::IconButton::new(part(id, "close"), icons::CLOSE, "Close details")
@@ -161,28 +164,22 @@ fn form(
     index: usize,
     width: Pixels,
     notes: Option<gpui::Div>,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let c = colors();
     let focus_title = std::mem::take(&mut root.app.timeline_page.focus_title);
     let event = root.app.timeline.events()[index].clone();
-    let start = root.app.timeline.shape().starts()[index];
-    let title = event_field(
-        id,
-        "Title",
-        |event| &mut event.title,
-        event.title.clone(),
-        cx,
-    )
-    .focus(focus_title)
-    .on_enter(kit::on_window_act(cx, |root, window, cx| {
-        if root.app.timeline_page.narrow {
-            super::close_details(root, window, cx);
-        } else {
-            super::focus_list(root, window, cx);
-        }
-    }));
+    let start = root.app.timeline.shape().starts[index];
+    let words = event.title.clone();
+    let title = event_field(id, "Title", |event| &mut event.title, words, cx)
+        .focus(focus_title)
+        .on_enter(kit::on_window_act(cx, |root, window, cx| {
+            if root.app.timeline_page.narrow {
+                super::close_details(root, window, cx);
+            } else {
+                super::focus_list(root, window, cx);
+            }
+        }));
     let numbered = (event.kind == Kind::Day).then(|| "Optional. Days number themselves.".into());
     let mut form = kit::v_flex()
         .w_full()
@@ -215,7 +212,7 @@ fn form(
     form = form.children(clock(root, &event, index, start, cx));
     if event.kind == Kind::LongRest {
         let (owner, restores) = (id.to_owned(), event.restores);
-        let assigned = event.own_session().is_some();
+        let assigned = event.session.is_some();
         let press = kit::clicked(cx, move |root| {
             root.app.timeline.set_restores(&owner, !restores);
         });
@@ -241,20 +238,15 @@ fn form(
         crate::timeline::checks::offered(&event, &tables.tables)
     };
     if crate::timeline::checks::shown(&event) || tables.is_some_and(offered) {
-        form = form.child(checks::render(root, id, index, start, window, cx));
+        form = form.child(checks::render(root, id, cx));
     } else {
         form = form.children(checks::setup_hint(root, id));
     }
     let mentions = root.app.sessions.mentioning(id);
     if !mentions.is_empty() {
         let links = mentions.iter().map(|(target, label)| {
-            open_session(
-                part(id, &format!("mention-{target}")),
-                label.clone(),
-                *target,
-                cx,
-            )
-            .wrap()
+            let key = part(id, &format!("mention-{target}"));
+            open_session(key, label.clone(), *target, cx).wrap()
         });
         let links = kit::v_flex().items_start().children(links);
         let links = kit::field("Mentioned in", None, None, links);
@@ -294,7 +286,7 @@ fn kind_field(
     let continued = event.sessions().nth(1).is_some();
     let session = match continued {
         true => root.app.sessions.timeline_destination(),
-        false => event.own_session(),
+        false => event.session,
     };
     let name = session.and_then(|id| pickers::session_words(root, id));
     let to = match &name {
@@ -324,7 +316,7 @@ fn clock(
     let (day, id) = (event.kind == Kind::Day, event.id.clone());
     if let Some(start) = start.filter(|_| !day) {
         let starts = kit::secondary_text(format!("Starts: {}", clock_words(start)));
-        let end = match event.time_warning() {
+        let end = match time_warning(event) {
             Some(warning) => div()
                 .id(part(&id, "time-warning"))
                 .child(kit::text(Type::Small, colors().result.warning, warning))
@@ -346,9 +338,9 @@ fn clock(
         let words = "Move day 1 before the first event";
         Some(
             kit::link(part(&id, "move-clock"), words)
-                .on_click(cx.listener(move |root, _, _, cx| place(root, &id, &Place::Start, cx))),
+                .on_click(cx.listener(move |root, _, _, cx| place(root, &id, None, cx))),
         )
-    } else if book.shape().now().is_none() && book.unreadable().is_none() {
+    } else if book.shape().now.is_none() && book.unreadable().is_none() {
         let words = "Add day 1 before the first event";
         Some(
             kit::link(part(&id, "start-clock"), words).on_click(kit::clicked(cx, |root| {
@@ -397,17 +389,18 @@ fn open_session(
 }
 
 fn session_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let (id, own) = (event.id.as_str(), event.own_session());
+    let (id, own) = (event.id.as_str(), event.session);
     if own.is_none() && root.app.timeline_page.session_choices.is_empty() {
         let none = kit::secondary_text("No sessions yet");
         return kit::field("Session", None, None, none);
     }
     let owner = id.to_owned();
-    let choose = move |root: &mut SplatRoot, to| {
+    let choose = move |root: &mut SplatRoot, to: Option<Session>| {
+        let to = to.and_then(Session::id);
         root.app.timeline.set_session(&owner, to);
     };
     let name = "Session of this event";
-    let mut picker = pickers::one_session(part(id, "session"), name, choose, cx)
+    let mut picker = pickers::session(part(id, "session"), name, false, choose, cx)
         .clear("No session")
         .placeholder("Not in the session list");
     let words = own.and_then(|own| Some((own, pickers::session_words(root, own)?)));
@@ -417,13 +410,8 @@ fn session_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -
         picker = picker.chosen("No session", None);
     }
     let link = words.map(|(own, words)| {
-        open_session(
-            part(id, "open-session"),
-            "Open this session".into(),
-            own,
-            cx,
-        )
-        .hint(words)
+        let key = part(id, "open-session");
+        open_session(key, "Open this session".into(), own, cx).hint(words)
     });
     let continued: Vec<_> = event.sessions().skip(1).flatten().collect();
     let label = match continued.is_empty() {
@@ -443,7 +431,6 @@ fn session_field(root: &SplatRoot, event: &Event, cx: &mut Context<SplatRoot>) -
     field
 }
 
-/// Where it happened, with the World place that the words name.
 fn place_field(
     root: &mut SplatRoot,
     id: &str,
@@ -451,10 +438,8 @@ fn place_field(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let lookup = root.app.lookup.index();
-    let help = root
-        .app
-        .timeline_page
-        .place_help_of(words, lookup.as_deref());
+    let page = &mut root.app.timeline_page;
+    let help = page.place_help_of(words, lookup.as_deref());
     let (names, link) = match help {
         PlaceHelp::None => (Vec::new(), None),
         PlaceHelp::Close(names) => (names, None),
@@ -489,24 +474,20 @@ fn after_field(root: &SplatRoot, id: &str, index: usize, cx: &mut Context<SplatR
     let refused = refused.map(|(_, words)| (*words).into());
     let owner = id.to_owned();
     let source = pickers::place_after(id.to_owned());
-    let picker = kit::Picker::new(
-        part(id, "place-after"),
-        "Place this event after",
-        source,
-        cx,
-    )
-    .search_name("Find an event")
-    .clear(START)
-    .chosen(words, before.clone())
-    .on_pick(move |root, pick, _, cx| {
-        let after = match pick {
-            kit::Pick::Row(after) => Some(after),
-            kit::Pick::Clear | kit::Pick::Create(_) => None,
-        };
-        if after != before {
-            place(root, &owner, &after.map_or(Place::Start, Place::After), cx);
-        }
-        kit::Answer::Took
-    });
+    let key = part(id, "place-after");
+    let picker = kit::Picker::new(key, "Place this event after", source, cx)
+        .search_name("Find an event")
+        .clear(START)
+        .chosen(words, before.clone())
+        .on_pick(move |root, pick, _, cx| {
+            let after = match pick {
+                kit::Pick::Row(after) => Some(after),
+                kit::Pick::Clear | kit::Pick::Create(_) => None,
+            };
+            if after != before {
+                place(root, &owner, after.as_deref(), cx);
+            }
+            kit::Answer::Took
+        });
     kit::field("Place after", None, refused, picker)
 }

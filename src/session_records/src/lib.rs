@@ -16,7 +16,7 @@ pub mod difficulty;
 pub mod timeline;
 
 /// The count of the Encounters ledger's other rows that a walk looked at: encounter notes
-/// (`encounters::Templates`), groups and Timeline events (`timeline::RunEvents`) (issue #1048).
+/// (`encounters::Templates`), groups and Timeline events (`timeline::Book::of_run`) (issue #1048).
 /// The saved runs have their own count (`saved_runs::rows_walked`).
 pub mod walks {
     #[cfg(any(test, feature = "test-support"))]

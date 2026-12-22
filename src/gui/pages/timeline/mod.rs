@@ -83,24 +83,19 @@ fn close_details(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<Spl
 }
 
 /// Obsidian has no block for a day's heading, so its link works in Splat only.
-pub(super) fn copy_label(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Day => "Copy link · Splat only",
-        _ => "Copy link",
-    }
-}
-
-pub(super) fn copy_done(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Day => "Copied · Splat only",
-        _ => "Copied",
+pub(super) fn copy_words(done: bool, kind: Kind) -> &'static str {
+    match (done, kind == Kind::Day) {
+        (false, false) => "Copy link",
+        (false, true) => "Copy link · Splat only",
+        (true, false) => "Copied",
+        (true, true) => "Copied · Splat only",
     }
 }
 
 pub(super) fn event_reference(root: &SplatRoot, id: &str) -> Option<String> {
     let book = &root.app.timeline;
     let at = book.position(id)?;
-    let day = book.shape().days()[at];
+    let day = book.shape().days[at];
     Some(timeline::reference(&book.events()[at], day))
 }
 
@@ -128,7 +123,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     root.app.timeline.save();
 }
 
-/// Each frame, on any page.
 pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRoot>) {
     let on_page = root.app.page == Page::Timeline;
     let state = &mut root.pages.timeline;
@@ -136,9 +130,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
         root.app.sessions.follow_play_for_events();
     }
     state.shown = on_page;
-    if !on_page || !root.app.timeline.conflict() {
-        state.comparison = None;
-    }
     let Some(campaign) = root.app.campaigns.active_id() else {
         return;
     };
@@ -150,7 +141,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     if !on_page {
         return;
     }
-    let (page, encounters) = (&mut app.timeline_page, &app.encounters);
+    let (page, encounters) = (&mut app.timeline_page, &mut app.encounters);
     if let Some(id) = app.timeline.undone.take()
         && let Some(at) = app.timeline.position(&id)
     {
@@ -159,16 +150,12 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
             page.select(Some(id));
         }
     }
-    let runs = Some(encounters.saved_runs_revision());
-    if page.plan_names.saved_runs_revision != runs {
-        page.plan_names.saved_runs = encounters.saved_runs();
-        page.plan_names.saved_runs_revision = runs;
-    }
-    let revision = app.encounters.plan_revision();
-    if page.plan_names.revision != revision {
-        page.plan_names.revision = revision;
-        page.plan_names.targets = app.encounters.plan_kept().names;
-    }
+    page.plan_names = timeline::page::PlanNames {
+        revision: encounters.plan_revision(),
+        targets: encounters.plan_kept().names,
+        saved_runs: encounters.saved_runs(),
+        saved_runs_revision: Some(encounters.saved_runs_revision()),
+    };
     page.dated = app.sessions.current_dated();
     page.tables = app.lookup.index().map(|index| index.loot_sources());
 }
@@ -193,12 +180,12 @@ pub(crate) fn render(
 fn follow(root: &mut SplatRoot) {
     let app = &mut root.app;
     let (page, sessions) = (&mut app.timeline_page, &mut app.sessions);
-    let gone = page.filters().session.is_some_and(|session| match session {
+    let gone = page.filters.session.is_some_and(|session| match session {
         Session::Named(id) => sessions.gv_note_of(id).is_none(),
         Session::Unassigned => sessions.gv_notes().is_empty(),
     });
     if gone {
-        page.edit_filters(|filters| filters.session = None);
+        page.filters.session = None;
     }
     let open = page.selected.as_deref();
     if (page.reveal_detail.as_ref()).is_some_and(|(id, _)| open != Some(id)) {
@@ -337,15 +324,20 @@ fn detail_scope() -> kit::UndoScope {
     kit::UndoScope::new("timeline-detail")
 }
 
-fn file_link(id: String, file: kit::OpenFile) -> kit::Link {
-    let name = file.path().file_name().unwrap_or_default();
-    let name = name.to_string_lossy().into_owned();
-    file.footer_link(ElementId::Name(id.into()), &name)
+fn file_links(message: kit::Message, id: &str, path: &std::path::Path) -> kit::Message {
+    use kit::OpenFile::{Edit, Show};
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let link = |message: kit::Message, (part, file): (_, kit::OpenFile)| {
+        let id = ElementId::Name(format!("timeline-{id}-{part}").into());
+        message.action(file.footer_link(id, &name))
+    };
+    let files = [("edit", Edit(path.into())), ("show", Show(path.into()))];
+    files.into_iter().fold(message, link)
 }
 
 /// What the Timeline's file needs from the DM, for each page that shows its events.
 pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
-    use kit::{OpenFile, Tone};
+    use kit::Tone;
     let book = &root.app.timeline;
     let mut messages = Vec::new();
     let error = book.error.as_ref();
@@ -358,31 +350,14 @@ pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<An
     for (at, flag) in book.flags.iter().enumerate() {
         let mut message = kit::Message::new(Tone::Warning, flag.message.clone());
         if let Some(path) = book.path().filter(|_| at + 1 == book.flags.len()) {
-            message = message
-                .action(file_link(
-                    "timeline-flag-edit".into(),
-                    OpenFile::Edit(path.into()),
-                ))
-                .action(file_link(
-                    "timeline-flag-show".into(),
-                    OpenFile::Show(path.into()),
-                ));
+            message = file_links(message, "flag", path);
         }
         messages.push(message);
     }
     if let Some(copy) = &book.duplicate {
         let words = "Another timeline file exists. Compare its events with Timeline.md before removing either file.";
-        messages.push(
-            kit::Message::new(Tone::Warning, words)
-                .action(file_link(
-                    "timeline-copy-edit".into(),
-                    OpenFile::Edit(copy.clone()),
-                ))
-                .action(file_link(
-                    "timeline-copy-show".into(),
-                    OpenFile::Show(copy.clone()),
-                )),
-        );
+        let message = kit::Message::new(Tone::Warning, words);
+        messages.push(file_links(message, "copy", copy));
     }
     messages
         .into_iter()
@@ -390,7 +365,6 @@ pub(super) fn file_messages(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<An
         .collect()
 }
 
-/// The results of the acts on the events that `shown` picks.
 pub(super) fn acts(
     root: &SplatRoot,
     id: &'static str,
@@ -559,7 +533,7 @@ fn added(root: &mut SplatRoot, id: Option<String>) {
     let app = &mut root.app;
     app.timeline_page.reveal_new(&id, &app.timeline);
     let at = app.timeline.position(&id);
-    let to = at.and_then(|at| app.timeline.events()[at].own_session());
+    let to = at.and_then(|at| app.timeline.events()[at].session);
     let to = to.and_then(|id| pickers::session_words(root, id));
     let app = &mut root.app;
     let runs = &app.timeline_page.plan_names.saved_runs;
@@ -576,11 +550,7 @@ fn add_kind(root: &mut SplatRoot, kind: Kind) {
 /// The session of new events, with the way back to the one that plays.
 fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     if root.app.timeline_page.session_choices.is_empty() {
-        let new = kit::Link::new("timeline-create-session", "New session…")
-            .name("New session")
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.gv_start_new_session()
-            }));
+        let new = pickers::new_session("timeline-create-session", cx);
         let none = kit::secondary_text("No sessions yet");
         return kit::h_flex()
             .gap(S)
@@ -596,10 +566,11 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
             short_session(&words).to_owned()
         })
     };
-    let picker = pickers::one_session(
+    let picker = pickers::session(
         "timeline-new-events-session",
         "Session for new events",
-        |root, chosen| root.app.sessions.send_next_event_to(chosen),
+        false,
+        |root, to| (root.app.sessions).send_next_event_to(to.and_then(Session::id)),
         cx,
     )
     .clear("No session")
@@ -641,12 +612,9 @@ fn add_controls(
     let button = |kind: Kind| {
         let (label, name) = match crate::rests::Rest::of_kind(kind) {
             _ if kind == Kind::Encounter => ("Record fight", "Record fight".to_owned()),
+            _ if kind == Kind::Day && empty => ("Day 1", "Start with day 1".to_owned()),
             Some(rest) => (kind.word(), rest.record_label().to_owned()),
             None => (kind.word(), format!("Add {}", kind.word())),
-        };
-        let (label, name) = match kind {
-            Kind::Day if empty => ("Day 1", "Start with day 1".to_owned()),
-            _ => (label, name),
         };
         kit::Button::primary_when(empty && kind == Kind::Day, id(kind), label)
             .icon(icons::ADD)
@@ -686,12 +654,11 @@ fn filters(
     const SESSION_WIDTH: Pixels = px(150.0);
     let keys = list::keys(root);
     let page = &root.app.timeline_page;
-    let filters = page.filters();
+    let filters = &page.filters;
     let labels = FILTERS.map(|(label, _)| label);
     let tabs = kit::Segmented::new("timeline-filter", labels, filters.kind).on_select(
         kit::on_edit(cx, |root, index: &usize| {
-            let page = &mut root.app.timeline_page;
-            page.edit_filters(|filters| filters.kind = *index);
+            root.app.timeline_page.filters.kind = *index;
         }),
     );
     let search_width = px(160.0).min(width - S - SESSION_WIDTH);
@@ -702,8 +669,7 @@ fn filters(
         .name("Search the timeline")
         .width(search_width)
         .on_change(kit::on_edit(cx, |root, words: &str| {
-            let page = &mut root.app.timeline_page;
-            page.edit_filters(|filters| filters.search = words.to_owned());
+            root.app.timeline_page.filters.search = words.to_owned();
         }));
     let listed = filters.session;
     let listed = listed.and_then(|key| Some((page.session_choices.get(&key)?.words, key)));
@@ -711,22 +677,18 @@ fn filters(
         (words, Some(key))
     });
     let session = (!page.session_choices.is_empty()).then(|| {
-        let sessions = pickers::sessions();
-        kit::Picker::new("timeline-session-filter", "Show one session", sessions, cx)
-            .search_name("Find a session")
-            .clear("All sessions")
-            .width(SESSION_WIDTH)
-            .chosen(words, key)
-            .on_pick(|root, pick, _, cx| {
-                let session = match pick {
-                    kit::Pick::Row(id) => Some(id),
-                    kit::Pick::Clear | kit::Pick::Create(_) => None,
-                };
-                let page = &mut root.app.timeline_page;
-                page.edit_filters(|filters| filters.session = session);
-                cx.notify();
-                kit::Answer::Took
-            })
+        pickers::session(
+            "timeline-session-filter",
+            "Show one session",
+            true,
+            |root, session| {
+                root.app.timeline_page.filters.session = session;
+            },
+            cx,
+        )
+        .clear("All sessions")
+        .width(SESSION_WIDTH)
+        .chosen(words, key)
     });
     let controls = kit::h_flex()
         .gap(S)

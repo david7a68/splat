@@ -23,7 +23,6 @@ pub struct Change<'a> {
     pub after: Side<'a>,
 }
 
-/// Whether a list reads anything that this change touches.
 pub type Concern = fn(&Change<'_>) -> bool;
 
 pub const ANY: Concern = |_| true;
@@ -60,7 +59,6 @@ fn log() -> MutexGuard<'static, Log> {
     LOG.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// It ends when Splat writes the file again.
 #[derive(Clone, Debug)]
 pub struct Receipt {
     path: PathBuf,
@@ -143,18 +141,10 @@ impl Seen {
         Self(folders.collect())
     }
 
-    pub fn also(&mut self, root: &Path, concern: Concern) {
-        self.0.extend(Self::begin([(root, concern)]).0);
-    }
-
     pub fn holds(&self) -> bool {
         self.0
             .iter()
             .all(|(folder, seen)| folder.count.load(SeqCst) == *seen)
-    }
-
-    pub fn watches(&self, root: &Path) -> bool {
-        self.0.iter().any(|(folder, _)| folder.root == root)
     }
 }
 
@@ -217,8 +207,7 @@ mod tests {
             "a change under the folder after the read began"
         );
 
-        let mut seen = Seen::begin([(campaign.as_path(), NOTES)]);
-        seen.also(&runs, ANY);
+        let seen = Seen::begin([(campaign.as_path(), NOTES), (&runs, ANY)]);
         let open = runs.join("a.json");
         let window = Live::hold(open.clone(), Some(b"a"));
         drop(Live::hold(open.clone(), Some(b"a")));

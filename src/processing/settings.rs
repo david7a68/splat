@@ -11,7 +11,7 @@ use crate::{
     design::outcome::{Fault, FaultMessage, Messages, Notice, Sentence, Severity},
     recording::{self, Probe},
 };
-use splat_campaign::file_batch::{self, Written};
+use splat_campaign::file_batch;
 use std::{fs, path::PathBuf, sync::mpsc};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -230,12 +230,12 @@ impl Store {
         let bytes =
             serde_json::to_vec_pretty(&object).map_err(|e| NotWritten::Failed(e.to_string()))?;
         match file_batch::write(path, self.baseline.as_deref(), &bytes) {
-            Written::Done(()) => {
+            Ok(()) => {
                 self.baseline = Some(bytes);
                 Ok(())
             }
-            Written::Refused(reason) if reason.changed() => Err(NotWritten::Outside),
-            Written::Refused(reason) => Err(NotWritten::Failed(reason.words(path))),
+            Err(reason) if reason.changed() => Err(NotWritten::Outside),
+            Err(reason) => Err(NotWritten::Failed(reason.words(path))),
         }
     }
 }

@@ -3675,7 +3675,7 @@ fn an_encounters_own_groups() {
         use splat_encounters_ui::encounters::{Story, model::Body};
         let app = &mut root.app;
         let story = Story {
-            events: app.timeline.run_events(),
+            events: &app.timeline,
             sessions: &|| app.sessions.links(),
             planned: app.sessions.planned(),
             revision: None,

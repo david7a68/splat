@@ -470,11 +470,11 @@ fn answer(
     written: splat_campaign::file_batch::Written,
     words: &'static str,
 ) -> Result<bool, CampaignCopyError> {
-    use splat_campaign::file_batch::{Refusal, Written};
+    use splat_campaign::file_batch::Refusal;
     match written {
-        Written::Done(()) => Ok(true),
-        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
-        Written::Refused(Refusal::Io(_)) => Err(words.into()),
+        Ok(()) => Ok(true),
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
+        Err(Refusal::Io(_)) => Err(words.into()),
     }
 }
 /// An archive that holds a campaign copy's exact bytes (`archive_copy`): what keeps its words

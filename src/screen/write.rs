@@ -264,17 +264,17 @@ pub(super) fn write_checked(
     expected: Option<Vec<u8>>,
     bytes: Option<Vec<u8>>,
 ) -> Checked {
-    use splat_campaign::file_batch::{Written, remove_read, write};
+    use splat_campaign::file_batch::{remove_read, write};
     let written = match (bytes.as_deref(), expected.as_deref()) {
         (Some(bytes), expected) => write(path, expected, bytes),
         // Only an Undo removes the file: it takes back the file its act made, while the file
         // holds the bytes that act wrote.
         (None, Some(expected)) => remove_read(path, expected).map(drop),
-        (None, None) => Written::Done(()),
+        (None, None) => Ok(()),
     };
     let error = match written {
-        Written::Done(()) => return Checked::Written,
-        Written::Refused(refusal) => refusal.words(path),
+        Ok(()) => return Checked::Written,
+        Err(refusal) => refusal.words(path),
     };
     on_disk(path, expected.as_deref())
         .err()

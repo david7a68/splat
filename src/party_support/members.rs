@@ -1649,7 +1649,7 @@ impl ByHand {
     /// its form has unsaved values (the row's Delete waits with [`SAVE_OR_DISCARD`]). A note
     /// that changed since Splat read it stays, and the reason shows.
     pub fn delete(&mut self, id: Uuid) {
-        use splat_campaign::file_batch::{Print, Written, remove_seen};
+        use splat_campaign::file_batch::{Print, remove_seen};
         let Some((_, root)) = self.root.clone() else {
             return;
         };
@@ -1675,25 +1675,25 @@ impl ByHand {
             return;
         };
         let path = root.join(&member.path);
-        let outcome = remove_seen(&path, &Print::of(member.text.as_bytes()));
-        if let Written::Done(bytes) = outcome {
-            self.deleted.record(Deleted {
-                id,
-                name: member.facts.name.clone(),
-                path,
-                bytes: bytes,
-            });
-            self.dropped.owner_changed(&FormOf::Member(id));
-            // The form and the selection have their own owners: the form closes only when it
-            // is this member's (a new character's form stays, with its typed values).
-            if self.form.as_ref().map(Draft::of) == Some(FormOf::Member(id)) {
-                self.form = None;
+        match remove_seen(&path, &Print::of(member.text.as_bytes())) {
+            Ok(bytes) => {
+                self.deleted.record(Deleted {
+                    id,
+                    name: member.facts.name.clone(),
+                    path,
+                    bytes,
+                });
+                self.dropped.owner_changed(&FormOf::Member(id));
+                // The form and the selection have their own owners: the form closes only when it
+                // is this member's (a new character's form stays, with its typed values).
+                if self.form.as_ref().map(Draft::of) == Some(FormOf::Member(id)) {
+                    self.form = None;
+                }
+                if self.selected == Some(id) {
+                    self.selected = None;
+                }
             }
-            if self.selected == Some(id) {
-                self.selected = None;
-            }
-        } else if let Some(words) = outcome.words(&path) {
-            self.delete_error = Some((id, words));
+            Err(why) => self.delete_error = Some((id, why.words(&root.join(&member.path)))),
         }
         self.reload();
     }
@@ -1713,7 +1713,7 @@ impl ByHand {
         use crate::design::results::{
             Cause, FailedAct, Fallback, File, Folder, Kind, Name, Recovery, Refusal, Step, Thing,
         };
-        use splat_campaign::file_batch::{Refusal as Refused, Written, write};
+        use splat_campaign::file_batch::{Refusal as Refused, write};
         self.delete_error = None;
         // Read the folder first: a note that holds the member's id again (a sync brought a
         // copy back) refuses the Undo, so no two notes hold one character.
@@ -1738,12 +1738,12 @@ impl ByHand {
                 return Err(refused(Cause::CharacterElsewhere(name), Step::MoveAside));
             }
             match write(&deleted.path, None, &deleted.bytes) {
-                Written::Done(()) => Ok(()),
-                Written::Refused(Refused::Exists | Refused::Changed) => Err(refused(
+                Ok(()) => Ok(()),
+                Err(Refused::Exists | Refused::Changed) => Err(refused(
                     Cause::Occupied(File::CharacterNote),
                     Step::MoveAside,
                 )),
-                Written::Refused(_) => Err(refused(
+                Err(_) => Err(refused(
                     Cause::FolderNotWritable(Folder::Characters),
                     Step::FixOutside(Folder::Characters),
                 )),

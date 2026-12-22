@@ -2654,15 +2654,13 @@ pub(super) fn replace(
     )
 }
 fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result<(), String> {
-    use splat_campaign::file_batch::{Refusal, Written};
+    use splat_campaign::file_batch::Refusal;
     match outcome {
-        Written::Done(()) => Ok(()),
-        Written::Refused(Refusal::Changed | Refusal::Exists) => {
+        Ok(()) => Ok(()),
+        Err(Refusal::Changed | Refusal::Exists) => {
             Err(format!("{} changed during the save.", path.display()))
         }
-        Written::Refused(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => {
-            Err(refusal.words(path))
-        }
+        Err(refusal @ (Refusal::Unreadable(_) | Refusal::Io(_))) => Err(refusal.words(path)),
     }
 }
 

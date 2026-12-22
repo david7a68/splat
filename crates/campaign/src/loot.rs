@@ -25,12 +25,9 @@ impl Sources {
     }
 
     pub fn roll(&self, key: &str) -> Result<TableRoll, String> {
-        if let Some(problem) = self.problem(key) {
-            return Err(problem);
-        }
-        self.table(key)
-            .ok_or("No roll table has this key.")?
-            .roll(None)
+        let table = self.table(key);
+        let gone = || format!("No roll table has the key “{key}”.");
+        table.ok_or_else(gone)?.roll(None)
     }
 
     pub fn table(&self, key: &str) -> Option<&Table> {
@@ -38,10 +35,7 @@ impl Sources {
     }
 
     pub fn problem(&self, key: &str) -> Option<String> {
-        match self.table(key) {
-            None => Some(format!("No roll table has the key “{key}”.")),
-            Some(table) => table.fault(),
-        }
+        self.roll(key).err()
     }
 
     pub fn missing<'a>(&self, lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {

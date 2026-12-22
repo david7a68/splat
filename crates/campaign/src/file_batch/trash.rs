@@ -40,7 +40,7 @@ impl Bin {
 }
 
 #[derive(Debug)]
-pub(super) struct Slot {
+pub struct Slot {
     pub(super) file: PathBuf,
     info: PathBuf,
 }

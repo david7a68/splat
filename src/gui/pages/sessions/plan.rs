@@ -473,7 +473,7 @@ fn body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut travel = travel_block(root, window, cx);
+    let mut travel = travel_block(root, cx);
     let mut fight = fight_block(root, measures.width, window, cx);
     let probes = measures.probes;
     let split = (!measures.beside && root.app.sessions.gv_event_open()).then(|| {
@@ -1388,11 +1388,7 @@ fn event_row(
 /// The open journey's checks block (`travel_block`): **How long** with its range or help, then
 /// the Timeline's checks view in the plan's hands (`timeline::checks::Host::Plan`). `None`
 /// when the open row is not a journey.
-fn travel_block(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<(String, AnyElement)> {
+fn travel_block(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<(String, AnyElement)> {
     use crate::gui::pages::timeline::checks::{Host, render_in};
     let index = root.app.lookup.index();
     let view = with_plan(root, |sessions, _, book, plan| {
@@ -1414,10 +1410,7 @@ fn travel_block(
         root,
         Host::Plan,
         &view.id,
-        view.index,
-        view.start,
         (&tables, &|name: &str| view.plan.get(name)),
-        window,
         cx,
     );
     let element = kit::v_flex()

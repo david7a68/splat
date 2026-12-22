@@ -250,11 +250,9 @@ impl Fight {
     ) -> Result<(), WriteFault> {
         use file_batch::Refusal as FileRefusal;
         match result {
-            Written::Done(()) => Ok(()),
-            Written::Refused(FileRefusal::Changed | FileRefusal::Exists) => {
-                Err(WriteFault::Changed)
-            }
-            Written::Refused(refusal) => Err(WriteFault::failed(refusal.words(path))),
+            Ok(()) => Ok(()),
+            Err(FileRefusal::Changed | FileRefusal::Exists) => Err(WriteFault::Changed),
+            Err(refusal) => Err(WriteFault::failed(refusal.words(path))),
         }
     }
 
@@ -345,7 +343,7 @@ mod tests {
                     } else {
                         run.fight
                             .writes
-                            .push_back(Some(Written::Refused(file_batch::Refusal::Exists)));
+                            .push_back(Some(Err(file_batch::Refusal::Exists)));
                         if run.write_recovery_copy().is_ok() {
                             failures.push("refused copy published".to_owned());
                         }

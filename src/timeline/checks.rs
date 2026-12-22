@@ -18,20 +18,12 @@ pub enum Act {
     Plan(Planned),
 }
 
-/// Put the encounter `name` from the result `check` in the plan.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     pub name: String,
     pub check: Check,
 }
 
-impl Planned {
-    pub fn words(&self) -> String {
-        format!("“{}” is in the plan.", self.name)
-    }
-}
-
-/// A plan line's note of the check that gave its fight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoadMark {
     journey: String,
@@ -42,21 +34,12 @@ pub struct RoadMark {
 pub const ROAD_CHANGED: &str = "Its travel check changed, so this fight follows the last event.";
 const ROAD_MARK: &str = "<!-- splat:check ";
 
-pub struct MarkedLine {
-    pub words: String,
-    pub mark: Option<RoadMark>,
-}
-
-/// A plan line without its mark, and the mark.
-pub fn marked(line: &str) -> MarkedLine {
+pub fn marked(line: &str) -> (String, Option<RoadMark>) {
     let whole = line
         .split_once(ROAD_MARK)
         .and_then(|(before, rest)| Some((before, rest.split_once("-->")?)));
     let Some((before, (inner, after))) = whole else {
-        return MarkedLine {
-            words: line.to_owned(),
-            mark: None,
-        };
+        return (line.to_owned(), None);
     };
     let read = |key: &str| {
         let mut terms = inner.split_whitespace();
@@ -69,15 +52,12 @@ pub fn marked(line: &str) -> MarkedLine {
             sum: read("sum")?.to_owned(),
         })
     })();
-    MarkedLine {
-        words: format!("{before}{after}"),
-        mark,
-    }
+    (format!("{before}{after}"), mark)
 }
 
 pub fn without_marks(text: &str) -> String {
     text.split_inclusive('\n')
-        .map(|line| marked(line).words)
+        .map(|line| marked(line).0)
         .collect()
 }
 
@@ -128,12 +108,7 @@ impl RoadMark {
     ) -> Option<String> {
         let within = self.place(events, session).ok()?;
         let at = events.iter().position(|event| event.id == within.journey)?;
-        let minute = starts.get(at)?.unwrap_or(0) + within.at * HOUR;
-        Some(format!(
-            "Day {} · {}",
-            minute / DAY + 1,
-            events[at].label(0)
-        ))
+        super::road_words(events, starts, at, within.at * HOUR)
     }
 }
 
@@ -195,7 +170,6 @@ fn waiting(event: &Event, schedule: &[u64]) -> Vec<u64> {
     open.collect()
 }
 
-/// Do an act on a journey's checks. Answers whether it changed anything.
 pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<bool, String> {
     let index = book
         .position(id)
@@ -206,30 +180,25 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
     }
     let mut table = event.checks_table.clone();
     let mut rolls = event.checks.clone();
-    let (words, label): (String, String) = match act {
+    let said = |words: &str, label: &str| (words.to_owned(), label.to_owned());
+    let (words, label) = match act {
         Act::Start => {
             if !offered(event, tables) {
                 return Ok(false);
             }
             table = Some(first_table(book.events(), id, tables));
-            (
-                "Encounter checks added to this journey.".into(),
-                "checks".into(),
-            )
+            said("Encounter checks added to this journey.", "checks")
         }
         Act::Choose(Some(key)) => {
             table = Some(key.clone());
-            ("Changed the encounter table.".into(), "change table".into())
+            said("Changed the encounter table.", "change table")
         }
         Act::Choose(None) if !event.checks.is_empty() => {
             return Err("Clear the results first.".to_owned());
         }
         Act::Choose(None) => {
             table = None;
-            (
-                "Removed encounter checks.".into(),
-                "remove encounter checks".into(),
-            )
+            said("Removed encounter checks.", "remove encounter checks")
         }
         Act::Roll(wanted) => {
             let table = chosen(event, tables).ok_or("Choose a table first.")?;
@@ -317,7 +286,6 @@ impl State {
         self.typed.insert(at, words.to_owned());
     }
 
-    /// The roll of one check: its typed number, else the dice.
     pub fn roll(&mut self, at: u64) -> Option<Act> {
         let typed = self.typed.get(&at).map_or("", |typed| typed.trim());
         let value = design::parse_signed(typed);
@@ -329,7 +297,6 @@ impl State {
         Some(Act::Roll(vec![(at, value)]))
     }
 
-    /// The checks that have no result and no typed number.
     pub fn empty(&self, waiting: &[u64]) -> Vec<(u64, Option<i64>)> {
         let empty = |at: &&u64| self.typed(**at).trim().is_empty();
         let empty = waiting.iter().filter(empty);
@@ -337,7 +304,6 @@ impl State {
     }
 }
 
-/// The checks of a journey as they show.
 pub struct Block<'a> {
     pub table: Option<&'a Table>,
     pub rows: Vec<(String, Option<&'a Check>, u64)>,
@@ -389,23 +355,19 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     }
 }
 
-/// The name of each table, with its file or its key where two have one name.
+/// The name of each table, with its file and its key where two have one name.
 pub fn table_labels(tables: &[Table]) -> Vec<String> {
     let mut names = HashMap::new();
-    let mut files = HashMap::new();
     for table in tables {
         *names.entry(table.name()).or_insert(0) += 1;
-        *files.entry((table.name(), &table.path)).or_insert(0) += 1;
     }
     let label = |table: &Table| match table.name() {
         name if names[name] == 1 => name.to_owned(),
-        name if files[&(name, &table.path)] == 1 => format!("{name} · {}", table.path),
         name => format!("{name} · {} · {}", table.path, table.key),
     };
     tables.iter().map(label).collect()
 }
 
-/// The chosen table's label, and its dice.
 pub fn table_words(view: &View<'_>) -> (String, Option<String>) {
     if let Some(table) = chosen(view.event, view.tables) {
         let at = view.tables.iter().position(|entry| entry.key == table.key);
@@ -470,7 +432,7 @@ mod tests {
     fn a_road_mark_places_the_fight_only_at_the_check_it_read() {
         let session = Some(uuid::Uuid::from_u128(1));
         let mut road = journey("t-road", Some("road"));
-        road.set_own_session(session);
+        road.session = session;
         road.duration = "2 days".into();
         road.checks = vec![Check::new(24, "16 · [[Wolf Pack]] waits.".into())];
         let mark = RoadMark::new("t-road", &road.checks[0]).unwrap();
@@ -491,7 +453,7 @@ mod tests {
             ),
         ] {
             let found = marked(&line);
-            assert_eq!((found.words.as_str(), found.mark.as_ref()), (words, read));
+            assert_eq!((found.0.as_str(), found.1.as_ref()), (words, read));
         }
         let mut day = journey("t-day", None);
         day.kind = Kind::Day;
@@ -503,7 +465,7 @@ mod tests {
             |road| road.checks[0].words = "16 · Another roll.".into(),
             |road| road.checks.clear(),
             |road| road.duration = "1 day".into(),
-            |road| road.set_own_session(None),
+            |road| road.session = None,
             |road| road.id = "t-other".into(),
         ];
         for change in changes {

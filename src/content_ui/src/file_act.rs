@@ -454,8 +454,8 @@ fn save<B: file_batch::FileBytes>(
 
 fn completed<T>(outcome: Written<T>) -> Result<T, Refusal> {
     let result = match outcome {
-        Written::Done(value) => value,
-        Written::Refused(error) => return Err(Refusal::Disk(error)),
+        Ok(value) => value,
+        Err(error) => return Err(Refusal::Disk(error)),
     };
     #[cfg(any(test, feature = "test-support"))]
     crate::note_draft::WRITES.with(|writes| writes.set(writes.get() + 1));

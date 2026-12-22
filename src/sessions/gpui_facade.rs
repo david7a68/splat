@@ -10,7 +10,6 @@ use crate::design::outcome::{PaneFrame, Press, plain};
 use crate::resolved::Resolved;
 use crate::state_context::StateContext;
 use crate::timeline::Book;
-use crate::timeline::EventDisplay as _;
 use splat_campaign::file_batch::Print;
 use splat_content_ui::note_editor::FreshLine;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
@@ -2255,8 +2254,6 @@ pub struct EventDetails {
 /// and what a check result can offer to this session's plan.
 pub struct TravelView {
     pub id: String,
-    pub index: usize,
-    pub start: Option<u64>,
     pub length: String,
     pub help: Option<String>,
     pub focus_length: bool,
@@ -2707,11 +2704,12 @@ impl Sessions {
                 .map(|&at| plan.fights[at].path.clone());
             // One recipe for every kind's row: the day, then the event's own facts, then its
             // state (`EventRow::facts`, `EventRow::summary`).
-            let warning = event.time_warning().filter(|_| event.run.is_none());
-            let own = event.facts("", warning.is_some());
+            let warning = crate::timeline::time_warning(event).filter(|_| event.run.is_none());
+            let own = event.facts("");
             let facts = [
                 (event.kind != crate::timeline::Kind::Day && day > 0).then(|| format!("Day {day}")),
                 (!own.is_empty()).then_some(own),
+                warning.clone(),
             ]
             .into_iter()
             .flatten()
@@ -3332,8 +3330,6 @@ impl Sessions {
             .collect();
         Some(TravelView {
             id: open,
-            index: at,
-            start,
             length,
             help,
             focus_length: std::mem::take(&mut self.travel.focus_length),
@@ -3748,7 +3744,7 @@ impl Sessions {
         let recovery = self.recording_recovery_row();
         let primary_at = recovery.or_else(|| self.process_row(settings));
         let shape = book.shape();
-        let days = shape.days();
+        let days = &shape.days;
         recordings
             .iter()
             .enumerate()
@@ -3931,7 +3927,7 @@ impl Sessions {
                     .markers
                     .iter()
                     .map(|suggestion| {
-                        let marker = suggestion.source.marker();
+                        let marker = &suggestion.source.marker;
                         let added = book.suggested_event(&suggestion.source).map(|event| event.id.clone());
                         let placement = added.as_ref().map_or_else(String::new, |id| {
                             let at = book.position(id);
@@ -4083,8 +4079,7 @@ impl Sessions {
                 } else if book.unreadable().is_none()
                     && book.add_marker(
                         &suggestion.source,
-                        Self::session_name(&self.notes, Some(suggestion.source.session()))
-                            .as_deref(),
+                        Self::session_name(&self.notes, Some(suggestion.source.session)).as_deref(),
                     )
                 {
                     self.event_act = book.acts.newest_first().next().map(|act| act.id);
@@ -4126,7 +4121,7 @@ impl Sessions {
             } else {
                 MarkerAction::Add(suggestion.clone())
             };
-            let marker = suggestion.source.marker();
+            let marker = &suggestion.source.marker;
             MarkerLine {
                 facts: [&marker.at, &marker.place, &marker.duration]
                     .into_iter()

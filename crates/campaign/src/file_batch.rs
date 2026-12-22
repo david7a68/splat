@@ -38,27 +38,15 @@ pub trait FileBytes {
     fn bytes(&self) -> Option<&[u8]>;
 }
 
-impl FileBytes for Option<&[u8]> {
+impl<T: AsRef<[u8]>> FileBytes for Option<T> {
     fn bytes(&self) -> Option<&[u8]> {
-        *self
-    }
-}
-
-impl FileBytes for Option<Vec<u8>> {
-    fn bytes(&self) -> Option<&[u8]> {
-        self.as_deref()
+        self.as_ref().map(T::as_ref)
     }
 }
 
 impl FileBytes for String {
     fn bytes(&self) -> Option<&[u8]> {
         Some(self.as_bytes())
-    }
-}
-
-impl FileBytes for Option<String> {
-    fn bytes(&self) -> Option<&[u8]> {
-        self.as_deref().map(str::as_bytes)
     }
 }
 
@@ -90,8 +78,9 @@ impl Identity {
     }
 }
 
+/// What Splat read at a path.
 #[derive(Clone, Copy)]
-enum Seen<'a> {
+pub enum Seen<'a> {
     Absent,
     Bytes(&'a [u8]),
     Print(&'a Print),
@@ -188,67 +177,30 @@ pub fn holds(path: &Path, expected: Option<&[u8]>) -> Result<(), Refusal> {
     Seen::from(expected).check(path).map(drop)
 }
 
-#[must_use]
-#[derive(Debug)]
-pub enum Written<T = ()> {
-    Done(T),
-    Refused(Refusal),
-}
+pub type Written<T = ()> = Result<T, Refusal>;
 
-impl<T> Written<T> {
-    /// The file went away between the read and the write: for one file, that is a change.
-    fn of(result: Result<T, Refusal>) -> Self {
-        match result {
-            Ok(value) => Self::Done(value),
-            Err(refusal) if refusal.missing() => Self::Refused(Refusal::Changed),
-            Err(refusal) => Self::Refused(refusal),
-        }
-    }
-
-    pub fn map<U>(self, change: impl FnOnce(T) -> U) -> Written<U> {
-        match self {
-            Self::Done(value) => Written::Done(change(value)),
-            Self::Refused(refusal) => Written::Refused(refusal),
-        }
-    }
-
-    pub fn words(&self, path: &Path) -> Option<String> {
-        match self {
-            Self::Done(_) => None,
-            Self::Refused(refusal) => Some(refusal.words(path)),
-        }
-    }
-
-    pub fn done(self, path: &Path) -> Result<T, String> {
-        match self {
-            Self::Done(value) => Ok(value),
-            Self::Refused(refusal) => Err(refusal.words(path)),
-        }
+/// The file went away between the read and the write: for one file, that is a change.
+fn one_file(refusal: Refusal) -> Refusal {
+    match refusal.missing() {
+        true => Refusal::Changed,
+        false => refusal,
     }
 }
 
 pub fn write(path: &Path, expected: Option<&[u8]>, after: &[u8]) -> Written {
-    Written::of(replace(path, expected.into(), Some(after), None)).map(drop)
+    replace(path, expected.into(), Some(after), None).map(drop)
 }
 
 pub fn replace_seen(path: &Path, seen: &Print, after: &[u8]) -> Written {
-    Written::of(replace(path, Seen::Print(seen), Some(after), None)).map(drop)
+    replace(path, Seen::Print(seen), Some(after), None).map(drop)
 }
 
 pub fn remove_read(path: &Path, read: &[u8]) -> Written<Vec<u8>> {
-    Written::of(replace(path, Seen::Bytes(read), None, None))
+    replace(path, Seen::Bytes(read), None, None)
 }
 
 pub fn remove_seen(path: &Path, seen: &Print) -> Written<Vec<u8>> {
-    Written::of(replace(path, Seen::Print(seen), None, None))
-}
-
-pub fn discard_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written {
-    Written::of(discard(path, Seen::Print(seen), bin)).map(drop)
-}
-
-pub fn discard_identified(path: &Path, seen: &Identity, bin: &trash::Bin) -> Written {
-    Written::of(discard(path, Seen::Identity(seen), bin)).map(drop)
+    replace(path, Seen::Print(seen), None, None)
 }
 
 /// A file in the Trash that can go back to its place.
@@ -271,7 +223,7 @@ pub fn trash_seen(path: &Path, seen: &Print, bin: &trash::Bin) -> Written<Option
         slot,
         print: *seen,
     };
-    Written::of(discard(path, Seen::Print(seen), bin)).map(|slot| slot.map(trashed))
+    discard(path, Seen::Print(seen), bin).map(|slot| slot.map(trashed))
 }
 
 pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
@@ -290,8 +242,9 @@ pub fn take_back(trashed: &Trashed) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Result<Option<trash::Slot>, Refusal> {
-    seen.check(path)?;
+/// To the Trash if there is one, else for good.
+pub fn discard(path: &Path, seen: Seen<'_>, bin: &trash::Bin) -> Written<Option<trash::Slot>> {
+    seen.check(path).map_err(one_file)?;
     let slot = bin.slot(path).map_err(|e| Refusal::io(Act::Trash, e))?;
     let into = slot.as_ref().map(|slot| slot.file.as_path());
     if let Err(refusal) = replace(path, seen, None, into) {
@@ -367,7 +320,8 @@ fn replace(
     after: Option<&[u8]>,
     into: Option<&Path>,
 ) -> Result<Vec<u8>, Refusal> {
-    let held = commit(path, expected, stage(path, expected, after)?, into)?;
+    let staged = stage(path, expected, after).map_err(one_file)?;
+    let held = commit(path, expected, staged, into).map_err(one_file)?;
     completed(path);
     sync_parent(path);
     Ok(held)
@@ -458,7 +412,8 @@ impl<B: FileBytes, A: FileBytes> FileAct<B, A> {
 
 impl FileAct {
     pub fn delete_seen(path: &Path, seen: &Print) -> Result<Self, String> {
-        let before = Some(remove_seen(path, seen).done(path)?);
+        let removed = remove_seen(path, seen);
+        let before = Some(removed.map_err(|why| why.words(path))?);
         Ok(Self::completed(vec![Change {
             path: path.into(),
             before,
@@ -486,11 +441,11 @@ impl FileAct<String, String> {
             return None;
         };
         if self.superseded() {
-            return Some(Written::Refused(Refusal::Changed));
+            return Some(Err(Refusal::Changed));
         }
         let (now, back) = (file.after.as_bytes(), file.before.as_bytes());
         let back = replace(path, Seen::Bytes(now), Some(back), None);
-        Some(back.map_or_else(Written::Refused, |_| Written::Done(())))
+        Some(back.map(drop))
     }
 }
 
@@ -699,7 +654,7 @@ mod tests {
     }
 
     fn changed_on_disk<T>(outcome: Written<T>) -> bool {
-        matches!(outcome, Written::Refused(Refusal::Changed))
+        matches!(outcome, Err(Refusal::Changed))
     }
 
     #[test]
@@ -790,15 +745,12 @@ mod tests {
             let seen = Identity::of(&audio).unwrap();
             let refused = with_hook(
                 |path| sync_installs(path, "another recording"),
-                || changed_on_disk(discard_identified(&audio, &seen, bin)),
+                || changed_on_disk(discard(&audio, Seen::Identity(&seen), bin)),
             );
             assert!(refused && names(&data.join("Trash/files")).is_empty());
             assert_eq!(names(&data.join("Trash/info")), [""; 0]);
             let seen = Identity::of(&audio).unwrap();
-            assert!(matches!(
-                discard_identified(&audio, &seen, bin),
-                Written::Done(())
-            ));
+            assert!(discard(&audio, Seen::Identity(&seen), bin).is_ok());
             assert!(names(&folder).is_empty());
         }
         let info = fs::read_to_string(data.join("Trash/info/night 1.wav.trashinfo")).unwrap();
@@ -808,7 +760,7 @@ mod tests {
         )));
         fs::write(&audio, "the next recording").unwrap();
         let seen = Print::of(b"the next recording");
-        let moved = trash_seen(&audio, &seen, &kept).done(&audio).unwrap();
+        let moved = trash_seen(&audio, &seen, &kept).unwrap();
         assert_eq!(
             names(&data.join("Trash/files")),
             ["night 1.2.wav", "night 1.wav"]
@@ -824,7 +776,7 @@ mod tests {
         let top = bin(None, folder.parent());
         fs::write(&audio, "on a second drive").unwrap();
         let seen = Print::of(b"on a second drive");
-        discard_seen(&audio, &seen, &top).done(&audio).unwrap();
+        discard(&audio, Seen::Print(&seen), &top).unwrap();
         let uid = rustix::process::getuid().as_raw();
         let info = format!(".Trash-{uid}/info/night 1.wav.trashinfo");
         let info = fs::read_to_string(dir.path().join(info)).unwrap();
@@ -839,13 +791,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for name in ["Note.md".to_owned(), format!("{}.md", "n".repeat(247))] {
             let note = dir.path().join(&name);
-            write(&note, None, b"first").done(&note).unwrap();
+            write(&note, None, b"first").unwrap();
             let again = write(&note, None, b"again");
-            assert!(matches!(again, Written::Refused(Refusal::Exists)));
-            write(&note, Some(b"first"), b"second").done(&note).unwrap();
+            assert!(matches!(again, Err(Refusal::Exists)));
+            write(&note, Some(b"first"), b"second").unwrap();
             assert_eq!(names(dir.path()), [name]);
             assert!(changed_on_disk(remove_read(&note, b"first")));
-            let removed = remove_read(&note, b"second").done(&note).unwrap();
+            let removed = remove_read(&note, b"second").unwrap();
             assert_eq!(removed, b"second");
             assert!(changed_on_disk(remove_read(&note, b"second")));
         }
@@ -855,7 +807,7 @@ mod tests {
         assert!(changed_on_disk(remove_seen(&run, &seen)));
         fs::write(&run, "A\n").unwrap();
         assert!(changed_on_disk(remove_read(&run, b"A\r\n")));
-        assert_eq!(remove_seen(&run, &seen).done(&run).unwrap(), b"A\n");
+        assert_eq!(remove_seen(&run, &seen).unwrap(), b"A\n");
         let (new, other) = (dir.path().join("new.md"), dir.path().join("other.md"));
         create(&new, b"first").unwrap();
         fs::write(&other, "other words").unwrap();

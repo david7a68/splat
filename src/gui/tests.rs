@@ -4185,16 +4185,8 @@ fn a_list_keeps_its_place_after_a_visit() {
     // The Timeline keeps a place for each set of filters: a search, then the list without it.
     let name = first(&mut shell, Page::Timeline);
     let place = shell.bounds(&name).expect("the Timeline row");
-    shell.update_and_notify(|root| {
-        root.app
-            .timeline_page
-            .edit_filters(|filters| filters.search = "Road 1".into())
-    });
-    shell.update_and_notify(|root| {
-        root.app
-            .timeline_page
-            .edit_filters(|filters| filters.search.clear())
-    });
+    shell.update_and_notify(|root| root.app.timeline_page.filters.search = "Road 1".into());
+    shell.update_and_notify(|root| root.app.timeline_page.filters.search.clear());
     assert_eq!(
         shell.bounds(&name),
         Some(place),

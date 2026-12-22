@@ -1,6 +1,6 @@
 //! What the Timeline page shows: its filters, its rows and the open event.
-use super::{Book, Event, EventDisplay, FightStatus, Kind, checks, choices, clock_words};
-use crate::design::{self, Status, colors, icons, memo::Revision, outcome::Sentence};
+use super::{Book, Event, FightStatus, Kind, checks, choices, clock_words};
+use crate::design::{self, Color, Status, colors, icons, memo::Revision, outcome::Sentence};
 use crate::saved_runs::SavedRuns;
 use splat_content::matching::LiteralIndex;
 use std::{path::Path, sync::Arc};
@@ -20,7 +20,6 @@ pub const FILTERS: [(&str, &[Kind]); 6] = [
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Filters {
-    /// The place in `FILTERS`.
     pub kind: usize,
     pub search: String,
     pub session: Option<Session>,
@@ -33,7 +32,7 @@ impl Filters {
 
     fn shows(&self, event: &Event) -> bool {
         FILTERS[self.kind].1.contains(&event.kind)
-            && self.session.is_none_or(|session| session.includes(event))
+            && self.session.is_none_or(|session| event.is_in(session.id()))
     }
 
     fn holds(&self, event: &Event, day: u64) -> bool {
@@ -67,7 +66,6 @@ fn searched(event: &Event, day: u64, add: &mut dyn FnMut(&str)) {
 /// How far a copy of the events' words has followed the book.
 type Seen = (Revision, usize);
 
-/// The encounters and the runs that the plan of a session can name.
 #[derive(Default)]
 pub struct PlanNames {
     pub revision: Option<Uuid>,
@@ -80,9 +78,7 @@ pub struct PlanNames {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DetailReveal {
     Length,
-    /// The notes, from this byte.
     Notes(usize),
-    /// The saved check at this place.
     Check(usize),
 }
 
@@ -99,41 +95,24 @@ pub fn matching_passage(event: &Event, needle: &str) -> Option<(DetailReveal, St
     }
     passages(event).find_map(|(field, text)| {
         let (at, line) = crate::sessions::folder_read::matching_passage(text, needle, 7)?;
-        match field {
-            DetailReveal::Notes(_) => Some((DetailReveal::Notes(at), line)),
-            other => Some((other, line)),
-        }
+        let field = match field {
+            DetailReveal::Notes(_) => DetailReveal::Notes(at),
+            other => other,
+        };
+        Some((field, line))
     })
 }
 
-/// All the words of an event, for Lookup, and the part that holds the byte `position`.
-pub fn written_text(event: &Event, position: Option<usize>) -> (String, Option<DetailReveal>) {
-    let mut written = String::new();
-    let mut target = None;
-    let short = [event.place.as_str(), event.result.as_str()].map(|text| (None, text));
-    let long = passages(event).map(|(field, text)| (Some(field), text));
-    for (field, text) in short.into_iter().chain(long) {
-        if text.trim().is_empty() {
-            continue;
-        }
-        if !written.is_empty() {
-            written.push_str("\n\n");
-        }
-        let start = written.len();
-        written.push_str(text);
-        if let Some(at) = position.filter(|at| (start..written.len()).contains(at)) {
-            target = match field {
-                Some(DetailReveal::Notes(_)) => Some(DetailReveal::Notes(at - start)),
-                other => other,
-            };
-        }
-    }
-    (written, target)
+pub fn written_text(event: &Event) -> String {
+    let short = [event.place.as_str(), event.result.as_str()].into_iter();
+    let texts = short.chain(passages(event).map(|(_, text)| text));
+    let texts: Vec<_> = texts.filter(|text| !text.trim().is_empty()).collect();
+    texts.join("\n\n")
 }
 
 #[derive(Default)]
 pub struct TimelinePage {
-    filters: Filters,
+    pub filters: Filters,
     /// The places of the events that the filters show, and what they were made from. An edit of
     /// words keeps the list, so a row does not go away while the DM types.
     rows: Option<(Revision, Filters, Arc<Vec<usize>>)>,
@@ -158,7 +137,7 @@ pub struct TimelinePage {
     pub session_choices: choices::ChoiceList<Session>,
     pub session_choices_of: Option<u64>,
     pub event_choices: choices::ChoiceList<String>,
-    event_choices_of: Option<(Seen, u64)>,
+    pub event_choices_of: Option<(Seen, u64)>,
     pub place_refused: Option<(String, &'static str)>,
 }
 
@@ -194,7 +173,7 @@ impl TimelinePage {
         match self.event_choices_of {
             Some(((of, seen), old)) if of == shape && old == listing => {
                 for &at in &edited[seen..] {
-                    let (event, day) = (&book.events()[at], book.shape().days()[at]);
+                    let (event, day) = (&book.events()[at], book.shape().days[at]);
                     let label = choices::event_label(event, day, &self.session_choices);
                     self.event_choices.set_words(&event.id, label);
                 }
@@ -204,21 +183,6 @@ impl TimelinePage {
         self.event_choices_of = Some(((shape, edited.len()), listing));
     }
 
-    /// The version of `event_choices`.
-    pub fn event_choices_key(&self) -> Option<(Revision, usize, u64)> {
-        self.event_choices_of
-            .map(|((shape, seen), listing)| (shape, seen, listing))
-    }
-
-    pub fn filters(&self) -> &Filters {
-        &self.filters
-    }
-
-    pub fn edit_filters(&mut self, edit: impl FnOnce(&mut Filters)) {
-        edit(&mut self.filters);
-    }
-
-    /// The places of the rows in the book's events.
     pub fn view(&mut self, book: &Book) -> Arc<Vec<usize>> {
         let shape = book.shape_revision();
         if let Some((of, filters, rows)) = &self.rows
@@ -228,7 +192,7 @@ impl TimelinePage {
             return rows.clone();
         }
         let (events, days) = (book.events(), book.shape());
-        let days = days.days();
+        let days = &days.days;
         let phrase = self.filters.search.trim().to_lowercase();
         let rows: Vec<usize> = if phrase.is_empty() {
             let shown = (0..events.len()).filter(|&at| self.filters.shows(&events[at]));
@@ -267,7 +231,7 @@ impl TimelinePage {
         if !self.filters.all() {
             words = format!("{} of {words}", self.view(book).len());
         }
-        if let Some(now) = book.shape().now() {
+        if let Some(now) = book.shape().now {
             words.push_str(&format!(" · Now: {}", clock_words(now)));
         }
         words
@@ -280,7 +244,6 @@ impl TimelinePage {
         self.selected = selected;
     }
 
-    /// Open a row, at the words that the search found.
     pub fn open_match(&mut self, id: String, book: &Book) {
         let search = self.filters.search.trim().to_lowercase();
         let event = book.position(&id).map(|at| &book.events()[at]);
@@ -294,7 +257,7 @@ impl TimelinePage {
     pub fn reveal(&mut self, id: &str, book: &Book) {
         self.scroll_to = book.position(id);
         if let Some(at) = self.scroll_to {
-            let (event, day) = (&book.events()[at], book.shape().days()[at]);
+            let (event, day) = (&book.events()[at], book.shape().days[at]);
             if !self.filters.shows(event) || !self.filters.holds(event, day) {
                 self.filters = Filters::default();
             }
@@ -320,17 +283,15 @@ impl TimelinePage {
             return;
         };
         let event = &book.events()[at];
-        let target = if let Some(excerpt) = excerpt {
-            let (text, target) = written_text(event, Some(excerpt.at));
-            target.filter(|_| text == excerpt.text.as_ref())
-        } else {
-            let lower = query.trim().to_lowercase();
-            let mut words = splat_content::matching::words(&lower);
-            matching_passage(event, &lower)
-                .or_else(|| words.find_map(|word| matching_passage(event, word)))
-                .map(|(target, _)| target)
-        };
-        self.reveal_detail = target.map(|target| (id.to_owned(), target));
+        let line = excerpt.map(|shown| {
+            let start = shown.text[..shown.at].rfind('\n').map_or(0, |end| end + 1);
+            shown.text[start..].lines().next().unwrap_or_default()
+        });
+        let lower = line.unwrap_or(query).trim().to_lowercase();
+        let mut words = splat_content::matching::words(&lower).filter(|_| line.is_none());
+        let target = matching_passage(event, &lower)
+            .or_else(|| words.find_map(|word| matching_passage(event, word)));
+        self.reveal_detail = target.map(|(target, _)| (id.to_owned(), target));
     }
 
     /// The World place that an event's words name, else the names that are close.
@@ -360,7 +321,6 @@ impl TimelinePage {
         help
     }
 
-    /// Do an act on the checks of a journey, in the Timeline.
     pub fn act_on_checks(
         &mut self,
         book: &mut Book,
@@ -403,7 +363,6 @@ pub fn long_rest_status(restores: bool) -> Status<'static> {
     Status { icon, word, color }
 }
 
-/// Whether the file has the words of the open event.
 pub fn saving(book: &Book, id: &str) -> Status<'static> {
     let c = colors();
     let blocked = book.error.is_some() || book.conflict() || book.unreadable().is_some();
@@ -416,17 +375,9 @@ pub fn saving(book: &Book, id: &str) -> Status<'static> {
     Status { icon, word, color }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RowTint {
-    Muted,
-    Warning,
-    Ruling(bool),
-}
-
-/// The words of a row, in order.
 pub struct RowWords {
     pub title: String,
-    pub detail: Vec<(String, RowTint)>,
+    pub detail: Vec<(String, Color)>,
     /// The state of a fight that is open now.
     pub open: Option<String>,
 }
@@ -438,10 +389,11 @@ pub fn row_words(
     session: Option<String>,
 ) -> RowWords {
     let (event, shape) = (&book.events()[at], book.shape());
-    let day = shape.days()[at];
+    let day = shape.days[at];
     let status = book.fight_status(event, saved_runs);
     let summary = status.summary(false);
     let open = matches!(status, FightStatus::Live(_)).then(|| summary.clone());
+    let c = colors();
     let mut detail = Vec::new();
     let mut add = |words: String, tint| {
         if !words.trim().is_empty() {
@@ -449,28 +401,28 @@ pub fn row_words(
         }
     };
     if event.kind != Kind::Day && day > 0 {
-        add(format!("Day {day}"), RowTint::Muted);
+        add(format!("Day {day}"), c.muted);
     }
     let result = if open.is_some() { "" } else { &summary };
-    add(event.facts(result, false), RowTint::Muted);
-    add(event.time_warning().unwrap_or_default(), RowTint::Warning);
-    add(session.unwrap_or_default(), RowTint::Muted);
+    add(event.facts(result), c.muted);
+    add(
+        super::time_warning(event).unwrap_or_default(),
+        c.result.warning,
+    );
+    add(session.unwrap_or_default(), c.muted);
     let journey = event.within.as_ref();
     let journey = journey.and_then(|within| book.position(&within.journey));
     let on_road =
-        journey.and_then(|journey| super::road_day(book.events(), shape.starts(), at, journey));
-    add(on_road.unwrap_or_default(), RowTint::Muted);
+        journey.and_then(|journey| super::road_day(book.events(), &shape.starts, at, journey));
+    add(on_road.unwrap_or_default(), c.muted);
     if event.kind == Kind::LongRest {
-        let counts = event.own_session().is_some() && event.restores;
+        let counts = event.session.is_some() && event.restores;
         let status = long_rest_status(counts);
-        add(
-            format!("{} {}", status.icon, status.word),
-            RowTint::Ruling(counts),
-        );
+        add(format!("{} {}", status.icon, status.word), status.color);
     }
     if let Some(written) = book.days_written.get(&event.id) {
         let words = format!("{} Written as Day {written}", icons::WARN);
-        add(words, RowTint::Warning);
+        add(words, c.result.warning);
     }
     RowWords {
         title: event.label(day),
@@ -545,20 +497,18 @@ mod tests {
             (0, "day 2", None, vec![4, 5]),
             (2, "toll", None, vec![]),
         ] {
-            page.edit_filters(|filters| {
-                *filters = Filters {
-                    kind,
-                    search: search.into(),
-                    session: of.map(|of| Session::Named(Uuid::from_u128(of))),
-                }
-            });
+            page.filters = Filters {
+                kind,
+                search: search.into(),
+                session: of.map(|of| Session::Named(Uuid::from_u128(of))),
+            };
             assert_eq!(*page.view(&book), rows, "{kind} {search} {of:?}");
         }
         let search = |page: &mut TimelinePage, words: &str| {
-            page.edit_filters(|filters| {
-                *filters = Filters::default();
-                filters.search = words.into();
-            });
+            page.filters = Filters {
+                search: words.into(),
+                ..Default::default()
+            };
         };
         search(&mut page, "toll gate");
         assert_eq!(*page.view(&book), [5]);
@@ -578,7 +528,7 @@ mod tests {
         search(&mut page, "toll gate");
         assert!(page.view(&book).is_empty());
         page.reveal(&gate, &book);
-        assert!(page.filters().all(), "an event from another page shows");
+        assert!(page.filters.all(), "an event from another page shows");
     }
 
     #[test]
@@ -591,24 +541,25 @@ mod tests {
             ("wolf", Some(DetailReveal::Check(0))),
             ("old road", None),
         ] {
-            page.edit_filters(|filters| filters.search = search.into());
+            page.filters.search = search.into();
             page.open_match(road.clone(), &book);
             assert_eq!(page.selected.as_deref(), Some(road.as_str()));
             assert!(page.reveal_detail.take() == target.map(|target| (road.clone(), target)));
             page.open_written(&road, &book, search, None);
             assert!(page.reveal_detail.take() == target.map(|target| (road.clone(), target)));
         }
-        let (text, _) = written_text(&book.events()[1], None);
+        let text: Arc<str> = written_text(&book.events()[1]).into();
         for (words, target) in [
             ("Old road", None),
-            ("The *Toll", Some(DetailReveal::Notes(6))),
+            ("*Toll", Some(DetailReveal::Notes(6))),
             ("[[Wolf", Some(DetailReveal::Check(0))),
         ] {
             let at = text.find(words).unwrap();
-            assert!(
-                written_text(&book.events()[1], Some(at)).1 == target,
-                "{words}"
-            );
+            let text = text.clone();
+            let shown = crate::lookup::panel_view::Excerpt { text, at };
+            page.open_written(&road, &book, "", Some(&shown));
+            let target = target.map(|target| (road.clone(), target));
+            assert!(page.reveal_detail.take() == target, "{words}");
         }
     }
 

@@ -530,7 +530,7 @@ pub fn commit(
         Err(error) => return Err(Fault::NotSaved(error)),
     };
     let written = crate::file_batch::write(path, before.as_deref(), text.as_bytes());
-    written.done(path).map_err(Fault::NotSaved)?;
+    written.map_err(|why| Fault::NotSaved(why.words(path)))?;
     Ok((text.into_bytes(), next, op))
 }
 

@@ -590,7 +590,7 @@ impl Output {
     /// `text` at the file's path (`None`: no file there), as `base` allows.
     fn put(&mut self, text: Option<&str>) {
         use splat_campaign::file_batch::{
-            Refusal, Written, discard_seen, remove_read, replace_seen, write,
+            Refusal, Seen, discard, remove_read, replace_seen, write,
         };
         let after = text.map(str::as_bytes);
         let written = match &self.base {
@@ -612,14 +612,14 @@ impl Output {
                 Some(bytes) => replace_seen(&self.path, print, bytes),
                 // The DM's file (a review edited by hand) goes to the Trash, or for good as
                 // the dialog said.
-                None => discard_seen(&self.path, print, bin),
+                None => discard(&self.path, Seen::Print(print), bin).map(drop),
             },
         };
         self.base = match written {
-            Written::Done(()) => after.map_or(Base::Absent, |bytes| Base::Wrote(bytes.to_vec())),
-            Written::Refused(Refusal::Changed) => Base::Kept(Kept::Changed),
-            Written::Refused(Refusal::Exists) => Base::Kept(Kept::There),
-            outcome => Base::Kept(Kept::Fault(outcome.words(&self.path).unwrap_or_default())),
+            Ok(()) => after.map_or(Base::Absent, |bytes| Base::Wrote(bytes.to_vec())),
+            Err(Refusal::Changed) => Base::Kept(Kept::Changed),
+            Err(Refusal::Exists) => Base::Kept(Kept::There),
+            Err(why) => Base::Kept(Kept::Fault(why.words(&self.path))),
         };
         self.held_back = matches!(self.base, Base::Kept(_));
     }
@@ -762,11 +762,11 @@ impl Transcript {
             self.body
         );
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Written, write};
+        use splat_campaign::file_batch::write;
         match write(path, baseline, text.as_bytes()) {
             // The next part must still find these bytes before writing.
-            Written::Done(()) => Ok(text.into_bytes()),
-            Written::Refused(reason) => Err(reason.words(path)),
+            Ok(()) => Ok(text.into_bytes()),
+            Err(reason) => Err(reason.words(path)),
         }
     }
 
@@ -2339,7 +2339,9 @@ mod tests {
         for prompt in [default_clean_prompt(), default_review_prompt()] {
             assert!(prompt.contains("<!-- splat:event kind="));
             for kind in crate::timeline::Kind::ALL {
-                assert!(prompt.contains(&format!("- {}:", kind.wire())), "{kind:?}");
+                let word = serde_json::to_value(kind).unwrap();
+                let word = format!("- {}:", word.as_str().unwrap());
+                assert!(prompt.contains(&word), "{kind:?}");
             }
         }
         // A marker the prompt shows must be one the app reads.

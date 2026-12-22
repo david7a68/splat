@@ -606,7 +606,7 @@ fn transfer_file(
     before_delete();
     // The one conditional write: the source goes only while it holds the bytes copied
     // (`file_batch`), checked on the very file it removes.
-    use splat_campaign::file_batch::{Refusal, Written, remove_read};
+    use splat_campaign::file_batch::{Refusal, remove_read};
     let remove_failed = |error: std::io::Error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             gone_after_copy()
@@ -619,19 +619,17 @@ fn transfer_file(
         return Err(remove_failed(error));
     }
     match remove_read(source, &bytes) {
-        Written::Done(_) => Ok(()),
-        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_))
-            if !source.exists() =>
-        {
+        Ok(_) => Ok(()),
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) if !source.exists() => {
             Err(gone_after_copy())
         }
-        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
             Err(TransferFault::Changed {
                 source: source.to_owned(),
                 target: target.to_owned(),
             })
         }
-        Written::Refused(Refusal::Io(failed)) => Err(remove_failed(failed.error)),
+        Err(Refusal::Io(failed)) => Err(remove_failed(failed.error)),
     }
 }
 
@@ -1181,7 +1179,7 @@ impl RecordingShown {
 /// system refuses stops the delete there: the files after it stay. The result names each file
 /// by what became of it, so its words say what moved.
 pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
-    use file_batch::{Refusal, Written};
+    use file_batch::{Refusal, Seen};
     let summary = crate::processing::summary_path(&shown.path);
     let trashed = shown.bin.is_trash();
     let mut result = RecordingDeleted {
@@ -1226,9 +1224,9 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             return result;
         }
         let removed = match (print, &shown.audio) {
-            (Some(print), _) => file_batch::discard_seen(path, print, &shown.bin),
+            (Some(print), _) => file_batch::discard(path, Seen::Print(print), &shown.bin),
             (None, Some(audio)) if path == &shown.path => {
-                file_batch::discard_identified(path, audio, &shown.bin)
+                file_batch::discard(path, Seen::Identity(audio), &shown.bin)
             }
             // Nothing was there at the ask: a file there now is not what the DM chose.
             (None, _) => {
@@ -1239,16 +1237,16 @@ pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
             }
         };
         match removed {
-            Written::Done(()) => {
+            Ok(_) => {
                 result.summary_removed |= path == &summary;
                 put(&mut result.gone, path);
             }
             // Changed since the ask: it keeps its words. Gone since the ask: named.
-            Written::Refused(Refusal::Changed | Refusal::Exists) if path.exists() => {
+            Err(Refusal::Changed | Refusal::Exists) if path.exists() => {
                 put(&mut result.kept, path);
             }
-            Written::Refused(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
-            Written::Refused(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
+            Err(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
+            Err(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
                 let words = refusal.words(path);
                 stop(&mut result, words);
                 return result;
@@ -2033,7 +2031,7 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
                     done,
                     // What a reader shows and copies: the mark of a travel check is no word.
                     words: crate::timeline::checks::marked(words)
-                        .words
+                        .0
                         .trim_end()
                         .to_owned(),
                 }),

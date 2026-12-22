@@ -2177,10 +2177,9 @@ impl UnmakeError {
 }
 
 fn removed_creation(path: &Path, removed: batch::Written<Vec<u8>>) -> Result<(), UnmakeError> {
-    use batch::Written;
     match removed {
-        Written::Done(_) => Ok(()),
-        Written::Refused(reason) => {
+        Ok(_) => Ok(()),
+        Err(reason) => {
             let words = reason.words(path);
             if matches!(reason, batch::Refusal::Changed) || reason.missing() {
                 Err(UnmakeError::Ended(words))
@@ -3706,11 +3705,11 @@ fn move_note_with(
             Ok(()) => {
                 let seen = batch::Print::of(expected.as_bytes());
                 let why = match (moves.remove)(&source, &seen) {
-                    batch::Written::Done(_) => return Ok(()),
-                    batch::Written::Refused(reason) => reason.words(Path::new(from)),
+                    Ok(_) => return Ok(()),
+                    Err(reason) => reason.words(Path::new(from)),
                 };
                 match (moves.remove)(&target, &seen) {
-                    batch::Written::Done(_) => Err(why),
+                    Ok(_) => Err(why),
                     _ => Err(two_names(from, to)),
                 }
             }
@@ -6202,9 +6201,7 @@ mod tests {
             link: |source, target| std::fs::hard_link(source, target),
             remove: |path, seen| {
                 if path.ends_with("Broken.md") {
-                    batch::Written::Refused(batch::Refusal::Io(batch::Failed::new(
-                        batch::Act::Delete,
-                    )(
+                    Err(batch::Refusal::Io(batch::Failed::new(batch::Act::Delete)(
                         std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                     )))
                 } else {
@@ -6231,7 +6228,7 @@ mod tests {
             rename: einval,
             link: |source, target| std::fs::hard_link(source, target),
             remove: |_, _| {
-                batch::Written::Refused(batch::Refusal::Io(batch::Failed::new(batch::Act::Delete)(
+                Err(batch::Refusal::Io(batch::Failed::new(batch::Act::Delete)(
                     std::io::Error::from(std::io::ErrorKind::PermissionDenied),
                 )))
             },

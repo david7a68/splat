@@ -104,7 +104,7 @@ fn events_are_added_edited_moved_and_deleted() {
     shell.click_through(&[ADD_TO, "No session", "Add long rest to Timeline"]);
     let rest = events(&mut shell)[1].clone();
     assert_eq!(rest.kind, Kind::LongRest);
-    assert!(!rest.restores && rest.own_session().is_none());
+    assert!(!rest.restores && rest.session.is_none());
     assert_eq!(selected(&mut shell), Some(rest.id.clone()));
     shell.expect_no_target("Count for starting HP", "the rest has no session");
     shell.expect_contains("This rest has no session, so it does not change starting HP.");
@@ -193,7 +193,7 @@ fn a_journey_can_start_the_clock_before_existing_events() {
     ] {
         shell.click(action);
         assert_eq!(kinds(&mut shell), order, "{action}");
-        let clock = shell.read_app(|app| app.timeline.shape().now());
+        let clock = shell.read_app(|app| app.timeline.shape().now);
         assert_eq!(clock, now, "{action}");
     }
 }
@@ -212,13 +212,13 @@ fn session_notes_link_to_events() {
     ]);
     shell.update_app(|app| app.sessions.flush());
     let rest = events(&mut shell)[0].clone();
-    assert_eq!(rest.own_session(), Some(session));
+    assert_eq!(rest.session, Some(session));
     shell.click_through(&["Timeline", "Add Day"]);
     shell.click_through(&["Session of this event", "No session"]);
     let day = selected(&mut shell).unwrap();
-    assert_eq!(event(&mut shell, &day).own_session(), None);
+    assert_eq!(event(&mut shell, &day).session, None);
     shell.click("Undo change to Session");
-    assert_eq!(event(&mut shell, &day).own_session(), Some(session));
+    assert_eq!(event(&mut shell, &day).session, Some(session));
     shell.click_through(&["Session of this event", "No session"]);
     shell.type_in("Show one session", "ash");
     shell.press("enter");
@@ -263,7 +263,7 @@ fn add_to_keeps_the_live_session() {
     assert_eq!(destination(&mut shell), Some(other));
     assert_eq!(current_session(&mut shell), Some(playing));
     shell.click("Add Travel");
-    assert_eq!(events(&mut shell)[1].own_session(), Some(other));
+    assert_eq!(events(&mut shell)[1].session, Some(other));
 
     shell.update_and_notify(|root| {
         let app = &mut root.app;
@@ -558,7 +558,7 @@ fn a_journeys_checks() {
         );
         shell.click("Use roll for Day 2");
         assert_eq!(checks(&mut shell).len(), 1, "{host}: a d20 has no 25");
-        shell.expect("Use roll for Day 2");
+        shell.expect_bounds("Use roll for Day 2", "a refused roll keeps its number");
         shell.click("Use roll for Day 1");
         let first = event(&mut shell, &journey).checks[0].clone();
         assert!(first.words.starts_with("16 · [[Bridge Ambush]]"));
@@ -713,12 +713,12 @@ fn a_rest_after_a_fight_counts_for_its_session() {
     shell.click("Timeline");
     let events = events(&mut shell);
     let mut fights = events.iter().rev();
-    let fight = fights.find(|event| event.run.is_some() && event.own_session().is_some());
+    let fight = fights.find(|event| event.run.is_some() && event.session.is_some());
     let fight = fight.unwrap().clone();
     shell.click(&row(&fight.id));
     let fights = |shell: &mut Shell| {
         let events = self::events(shell);
-        crate::timeline::party_state(&events, fight.own_session()).fights
+        crate::timeline::party_state(&events, fight.session).fights
     };
     let before = fights(&mut shell);
     assert!(!before.is_empty());

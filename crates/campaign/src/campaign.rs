@@ -28,10 +28,12 @@ impl Campaign {
     }
 
     pub fn same_metadata(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.name == other.name
-            && self.dndbeyond_campaign_id == other.dndbeyond_campaign_id
-            && self.dndbeyond_campaign_name == other.dndbeyond_campaign_name
+        let path = self.path.clone();
+        *self
+            == Self {
+                path,
+                ..other.clone()
+            }
     }
 
     pub fn storage_folder(&self, name: &str, kind: StorageFolder) -> Result<PathBuf, String> {

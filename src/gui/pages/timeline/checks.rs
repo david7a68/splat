@@ -1,9 +1,9 @@
 //! The encounter checks of a journey, in the Timeline and in a session's plan.
-use crate::gui::theme::{Density, L, S, Type, XS, colors};
+use crate::gui::theme::{Density, L, S, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::roll_table::Table;
 use crate::timeline::checks::{self as logic, Act, Planned, View};
-use crate::timeline::{Check, Kind, page::DetailReveal};
+use crate::timeline::{Check, Kind, page::DetailReveal, page::Session};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div, px,
 };
@@ -13,6 +13,8 @@ pub(crate) enum Host {
     Timeline,
     Plan,
 }
+
+const LABEL: Pixels = px(96.);
 
 fn part(host: Host, id: &str, name: &str) -> ElementId {
     let place = match host {
@@ -53,7 +55,6 @@ fn press(
     kit::clicked(cx, move |root| act(root, host, &owner, action.clone()))
 }
 
-/// How to get a table, for a journey in a campaign that has none.
 pub(crate) fn setup_hint(root: &SplatRoot, id: &str) -> Option<gpui::Div> {
     let book = &root.app.timeline;
     let event = &book.events()[book.position(id)?];
@@ -66,44 +67,31 @@ pub(crate) fn setup_hint(root: &SplatRoot, id: &str) -> Option<gpui::Div> {
     })
 }
 
-pub(super) fn render(
-    root: &mut SplatRoot,
-    id: &str,
-    index: usize,
-    start: Option<u64>,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(super) fn render(root: &mut SplatRoot, id: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
     let app = &mut root.app;
-    let (names, sources) = (
-        &app.timeline_page.plan_names,
-        app.timeline_page.tables.clone(),
-    );
+    let page = &app.timeline_page;
+    let (names, sources) = (&page.plan_names, page.tables.clone());
     let plan = app.sessions.journey_plan(&app.timeline, id, names);
     let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
     let sources: Sources<'_> = (tables, &|name| plan.get(name));
-    render_in(root, Host::Timeline, id, index, start, sources, window, cx)
+    render_in(root, Host::Timeline, id, sources, cx)
 }
 
-/// The tables, and whether the plan has an encounter.
 pub(crate) type Sources<'a> = (&'a [Table], &'a dyn Fn(&str) -> Option<bool>);
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_in(
     root: &mut SplatRoot,
     host: Host,
     id: &str,
-    index: usize,
-    start: Option<u64>,
     (tables, planned): Sources<'_>,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let event = root.app.timeline.events().get(index);
-    let Some(event) = event.filter(|event| event.id == id).cloned() else {
+    let book = &root.app.timeline;
+    let Some(at) = book.position(id) else {
         return div().into_any_element();
     };
+    let (event, start) = (book.events()[at].clone(), book.shape().starts[at]);
     state(root, host).follow(id);
     let page = &mut root.app.timeline_page;
     let wanted = |(of, at): &mut (String, DetailReveal)| {
@@ -111,9 +99,8 @@ pub(crate) fn render_in(
     };
     let reveal = page.reveal_detail.take_if(wanted).map(|(_, at)| at);
     let reveal = |check: &Check| {
-        let at = event.checks.iter().position(|found| found == check);
-        let show = at.is_some() && reveal == at.map(DetailReveal::Check);
-        show.then_some(kit::reveal::Align::Least)
+        let at = event.checks.iter().position(|found| found == check)?;
+        (reveal == Some(DetailReveal::Check(at))).then_some(kit::reveal::Align::Least)
     };
     let view = View {
         event: &event,
@@ -140,16 +127,9 @@ pub(crate) fn render_in(
     if !logic::shown(&event) {
         return column.into_any_element();
     }
-    let rows = block.rows.iter().map(|(label, _, _)| label);
-    let labels = rows.chain(block.outside.iter().map(|(label, _)| label));
-    let measure = |label| crate::gui::pages::trackers::measure::width(window, Type::Small, label);
-    let label_width = labels
-        .map(|label| measure(label))
-        .fold(px(0.0), Pixels::max)
-        + S;
     let line = |label: &str, inside: AnyElement| {
         let label = div()
-            .w(label_width)
+            .min_w(LABEL)
             .flex_none()
             .min_h(Density::Read.control())
             .flex()
@@ -294,7 +274,6 @@ fn roll(
         .into_any_element()
 }
 
-/// The words of a result, with the fights that it offers.
 fn result(
     root: &SplatRoot,
     host: Host,
@@ -307,7 +286,7 @@ fn result(
     let words = kit::body_text(crate::sessions::plain_links(&check.words));
     let mut column = kit::v_flex().flex_1().min_w_0().pt(XS).child(words);
     for (name, in_plan) in logic::offers(check, view) {
-        if host == Host::Timeline && view.event.own_session().is_none() {
+        if host == Host::Timeline && view.event.session.is_none() {
             column = column.child(assign(root, id, &check.label, cx));
             break;
         }
@@ -336,16 +315,14 @@ fn result(
 fn assign(root: &SplatRoot, id: &str, check: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
     let key = part(Host::Timeline, id, &format!("assign-{check}"));
     if root.app.timeline_page.session_choices.is_empty() {
-        let new = kit::clicked(cx, |root| root.app.sessions.gv_start_new_session());
-        return kit::Link::new(key, "New session…")
-            .on_click(new)
-            .into_any_element();
+        return super::pickers::new_session(key, cx).into_any_element();
     }
     let owner = id.to_owned();
-    let choose = move |root: &mut SplatRoot, to| {
+    let choose = move |root: &mut SplatRoot, to: Option<Session>| {
+        let to = to.and_then(Session::id);
         root.app.timeline.set_session(&owner, to);
     };
-    super::pickers::one_session(key, "Assign session", choose, cx)
+    super::pickers::session(key, "Assign session", false, choose, cx)
         .placeholder("Assign session")
         .into_any_element()
 }

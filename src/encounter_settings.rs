@@ -639,15 +639,10 @@ pub(crate) fn move_runs(
                 ));
             }
             // The one write path: a first creation, refused where a file has the path.
-            match crate::file_batch::write(&destination, None, &bytes) {
-                crate::file_batch::Written::Done(()) => {}
-                outcome => {
-                    return Err(format!(
-                        "Could not move runs. No existing file was replaced: {}",
-                        outcome.words(&destination).unwrap_or_default()
-                    ));
-                }
-            }
+            crate::file_batch::write(&destination, None, &bytes).map_err(|why| {
+                let why = why.words(&destination);
+                format!("Could not move runs. No existing file was replaced: {why}")
+            })?;
             copied.push((source.clone(), destination, bytes));
         }
         review.check(&source_folder, &target)?;
@@ -655,7 +650,7 @@ pub(crate) fn move_runs(
     })();
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
-    use crate::file_batch::{Written, remove_read};
+    use crate::file_batch::remove_read;
     let manifest = match result {
         Ok((_, manifest)) => manifest,
         Err(error) => {
@@ -694,8 +689,8 @@ pub(crate) fn move_runs(
             continue;
         }
         match remove_read(&source, &bytes) {
-            Written::Done(_) => {}
-            Written::Refused(reason) => warnings.push(reason.words(&source)),
+            Ok(_) => {}
+            Err(reason) => warnings.push(reason.words(&source)),
         }
     }
     Ok((!warnings.is_empty())

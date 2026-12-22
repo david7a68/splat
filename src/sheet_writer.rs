@@ -148,7 +148,7 @@ fn only_splats(text: &str) -> bool {
 /// `file_batch::write`. `Ok(false)`: the note changed since the read (a sync carried another
 /// claim). That is no fault: it stays, and the next renewal reads it again.
 fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, String> {
-    use splat_campaign::file_batch::{Refusal, Written};
+    use splat_campaign::file_batch::Refusal;
     let path = path(campaign);
     use splat_content::file_fault::FileFault;
     let fault = |fault: FileFault| {
@@ -161,10 +161,10 @@ fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, 
         fs::create_dir_all(folder).map_err(|e| fault(FileFault::make_folder(folder, &e)))?;
     }
     match splat_campaign::file_batch::write(&path, read, text_of(holder).as_bytes()) {
-        Written::Done(()) => Ok(true),
-        Written::Refused(Refusal::Changed | Refusal::Exists) => Ok(false),
-        Written::Refused(Refusal::Io(failed)) => Err(fault(failed.fault(FILE))),
-        Written::Refused(Refusal::Unreadable(e)) => Err(fault(FileFault::read(FILE, &e))),
+        Ok(()) => Ok(true),
+        Err(Refusal::Changed | Refusal::Exists) => Ok(false),
+        Err(Refusal::Io(failed)) => Err(fault(failed.fault(FILE))),
+        Err(Refusal::Unreadable(e)) => Err(fault(FileFault::read(FILE, &e))),
     }
 }
 

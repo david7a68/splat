@@ -1553,15 +1553,15 @@ impl Run {
     /// stays, which is right for a file that holds nothing of the run. `Some(words)`: a fault
     /// the page shows, including the path of a file it could not put back.
     pub fn remove_untouched_setup(&self, pending_forms: bool) -> Option<String> {
-        use splat_campaign::file_batch::{Refusal, Written, remove_read};
+        use splat_campaign::file_batch::{Refusal, remove_read};
         if !self.untouched_setup(pending_forms) {
             return None;
         }
         let storage = self.fight.storage()?;
         let bytes = storage.baseline()?;
         match remove_read(&storage.path, bytes) {
-            Written::Done(_) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
-            outcome => outcome.words(&storage.path),
+            Ok(_) | Err(Refusal::Changed | Refusal::Exists) => None,
+            Err(why) => Some(why.words(&storage.path)),
         }
     }
     /// A row with explicit starting HP never enters this list, even if
@@ -3637,9 +3637,9 @@ impl Run {
 impl Run {
     #[cfg(test)]
     pub(crate) fn fail_next_write(&mut self) {
-        use splat_campaign::file_batch::{Act, Failed, Refusal, Written};
+        use splat_campaign::file_batch::{Act, Failed, Refusal};
         let failed = Failed::new(Act::Save)(std::io::ErrorKind::StorageFull.into());
-        let failed = Written::Refused(Refusal::Io(failed));
+        let failed = Err(Refusal::Io(failed));
         self.fight.fixture_writes().push_back(Some(failed));
     }
 
@@ -6091,9 +6091,7 @@ mod tests {
         let original = run.id;
         run.fight
             .fixture_writes()
-            .push_back(Some(splat_campaign::file_batch::Written::Refused(
-                splat_campaign::file_batch::Refusal::Exists,
-            )));
+            .push_back(Some(Err(splat_campaign::file_batch::Refusal::Exists)));
         let refused = run.save_as_new_run().is_err()
             && run.id == original
             && run.path() == Some(path.as_path())
@@ -6142,9 +6140,7 @@ mod tests {
         run.play(Command::Next);
         run.fight.fixture_writes().extend([
             None,
-            Some(splat_campaign::file_batch::Written::Refused(
-                splat_campaign::file_batch::Refusal::Changed,
-            )),
+            Some(Err(splat_campaign::file_batch::Refusal::Changed)),
         ]);
         let add = run.join_from_plan(guard_group("Reserve", 1));
         let words = footer_words(&run);
@@ -11524,9 +11520,7 @@ mod tests {
         fs::write(&path, &before).unwrap();
         run.fight.fixture_writes().extend([
             None,
-            Some(splat_campaign::file_batch::Written::Refused(
-                splat_campaign::file_batch::Refusal::Changed,
-            )),
+            Some(Err(splat_campaign::file_batch::Refusal::Changed)),
         ]);
         run.add_group_from_panel(id);
         let pending = fs::read(&path).unwrap();

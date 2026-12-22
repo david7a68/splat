@@ -5392,7 +5392,8 @@ fn plan_order(shell: &mut Shell) {
     shell.type_in("Where", "Mill");
     // Finish the Timeline write before the session-folder timer checks below.
     shell.press("ctrl-s");
-    let saved = shell.read_app(|app| app.timeline.on_disk()).unwrap();
+    let path = shell.read_app(|app| app.timeline.path().unwrap().to_owned());
+    let saved = crate::timeline::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(
         saved.iter().find(|event| event.id == rest).unwrap().place,
         "Mill"
@@ -6265,9 +6266,7 @@ fn session_delete_and_undo() {
     // C: Gate, the newest session, with a fight's rest in it. A Timeline filter
     // by it shows every session once it is gone, without starting another game.
     shell.update_app(move |app| {
-        app.timeline_page.edit_filters(|filters| {
-            filters.session = Some(crate::timeline::page::Session::Named(gate))
-        })
+        app.timeline_page.filters.session = Some(crate::timeline::page::Session::Named(gate));
     });
     open(&mut shell, gate);
     shell.click_through(&["More actions for this session", "Delete session"]);
@@ -6279,7 +6278,7 @@ fn session_delete_and_undo() {
     );
     shell.click("Timeline");
     assert_eq!(
-        shell.read(|root| root.app.timeline_page.filters().session),
+        shell.read(|root| root.app.timeline_page.filters.session),
         None,
         "a filter by a deleted session shows every session"
     );
@@ -6297,7 +6296,7 @@ fn session_delete_and_undo() {
         app.timeline
             .events()
             .iter()
-            .map(|event| event.own_session())
+            .map(|event| event.session)
             .collect::<Vec<_>>()
     });
     assert!(
@@ -13036,7 +13035,7 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
         shell.press("escape");
         shell.click_through(&["id:nav-Timeline", "Start with day 1"]);
         assert_eq!(
-            shell.read_app(|app| app.timeline.events()[0].own_session()),
+            shell.read_app(|app| app.timeline.events()[0].session),
             Some(ferry)
         );
         shell.click_through(&["DM screen", "End play"]);

@@ -113,11 +113,11 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     });
     let target = root.join(&paths[1]);
     let words = fs::read(&target).unwrap();
-    use splat_campaign::file_batch::{Written, write};
+    use splat_campaign::file_batch::write;
     let _ = write(&target, Some(b"stale"), &words);
     library = route(campaigns, library, &StateContext::new());
     let after_refusal = library.kept.marks();
-    let Written::Done(()) = write(&target, Some(&words), &words) else {
+    let Ok(()) = write(&target, Some(&words), &words) else {
         panic!("replace the fixture with the same bytes");
     };
     library = route(campaigns, library, &StateContext::new());

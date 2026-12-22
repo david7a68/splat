@@ -182,7 +182,6 @@ pub(crate) fn field(
     }
 }
 
-/// The results of the links and the spelling in the open notes.
 pub(super) fn footer(
     root: &SplatRoot,
     id: &str,

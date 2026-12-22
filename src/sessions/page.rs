@@ -24,7 +24,7 @@ use crate::{
     persistence::Campaign,
     processing::{self, Job, Request, settings::ProcessingSettings},
     recording::{Health, Recorder},
-    timeline::{self, Book, EventDisplay, page::SessionLink},
+    timeline::{self, Book, page::SessionLink},
 };
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
@@ -783,7 +783,7 @@ impl ShownPart {
             .filter(|marker| marker.part == reading.part)
             .and_then(|marker| {
                 let start = Self::offset(text, body.len(), marker.offset);
-                let words = marker.suggestion.source.marker().reading_words();
+                let words = marker.suggestion.source.marker.reading_words();
                 let after = body.get(start..)?.strip_prefix(&words)?;
                 before = &body[..start];
                 Some(ShownMarker {
@@ -1795,7 +1795,7 @@ fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
 
 fn links_for_event(body: &str, book: &Book, only: Option<&str>) -> (String, usize) {
     let shape = book.shape();
-    let days = shape.days();
+    let days = &shape.days;
     let mut out = String::new();
     let mut copied = 0;
     let mut count = 0;
@@ -1993,7 +1993,7 @@ fn compact_plan(
             }
         })
         .filter(|line| !line.trim().is_empty())
-        .map(|line| crate::timeline::checks::marked(line).words)
+        .map(|line| crate::timeline::checks::marked(line).0)
         .collect();
     let mut fight_count = 0;
     let mut group_rows = std::collections::HashSet::new();
@@ -3601,7 +3601,7 @@ impl Sessions {
     pub fn shown_link_offer(&mut self, book: &Book, event: &str) -> Option<LinkOffer<()>> {
         let renamed = book.renamed_links.get(event)?;
         let at = book.position(event)?;
-        let title = timeline::reference_label(&book.events()[at], book.shape().days()[at]);
+        let title = timeline::reference_label(&book.events()[at], book.shape().days[at]);
         let links = self.timeline_links(event)?;
         let mut count = 0;
         let mut old = Vec::new();
@@ -3723,7 +3723,7 @@ impl Sessions {
         }
         // Issue #569: the result and a refused Undo name the links' own words (the reference
         // label, never blank), not the event's title, which a rename can leave blank.
-        let day = book.shape().days()[at];
+        let day = book.shape().days[at];
         (count > 0).then(|| LinkOffer {
             event: event.to_owned(),
             changes,
@@ -5782,15 +5782,15 @@ impl Sessions {
 
     fn written_event(book: &Book, at: usize) -> Written {
         let event = &book.events()[at];
-        let summary = event.facts(event.result.trim(), false);
+        let summary = event.facts(event.result.trim());
         Written {
-            title: event.label(book.shape().days()[at]),
+            title: event.label(book.shape().days[at]),
             detail: if summary.is_empty() {
                 "Timeline".to_owned()
             } else {
                 format!("Timeline · {summary}")
             },
-            text: timeline::page::written_text(event, None).0.into(),
+            text: timeline::page::written_text(event).into(),
             place: WrittenIn::Event(event.id.clone()),
         }
     }
@@ -6460,11 +6460,9 @@ impl Sessions {
     /// Why the session cannot be deleted now: a fight of it is open (one that started in it or
     /// went on in it, `Event::is_in`), it is recording, or a recording of it is processing.
     pub fn delete_blocked(&self, book: &Book, id: Uuid) -> Option<&'static str> {
-        let open_fight = book.open_id().is_some_and(|run| {
-            book.run_events()
-                .of_run(run)
-                .any(|(_, event)| event.is_in(Some(id)))
-        });
+        let open_fight = book
+            .open_id()
+            .is_some_and(|run| book.of_run(run).any(|(_, event)| event.is_in(Some(id))));
         if open_fight {
             Some("Not deleted. A fight of this session is open. Close the fight first.")
         } else if self.live.as_ref().is_some_and(|live| live.session == id) {
@@ -6533,7 +6531,7 @@ impl Sessions {
                 return;
             }
         }
-        use splat_campaign::file_batch::{Print, Refusal, Written, trash_seen};
+        use splat_campaign::file_batch::{Print, Refusal, trash_seen};
         let (mut trashed, mut gone) = (Vec::new(), 0);
         let mut error = None;
         for (path, print) in &ask.files {
@@ -6550,8 +6548,8 @@ impl Sessions {
                 break;
             }
             let slot = match trash_seen(path, &seen, &ask.bin) {
-                Written::Done(slot) => slot,
-                Written::Refused(refusal) => {
+                Ok(slot) => slot,
+                Err(refusal) => {
                     error = Some(super::not_deleted_by(path, &refusal));
                     break;
                 }
@@ -9990,8 +9988,8 @@ mod tests {
         let fight = book.add(Kind::Encounter, Some(old));
         book.edit_event(&fight, |event| event.run = Some(run));
         page.move_run_to_session(&mut book, run, new);
-        assert_eq!(book.events()[0].own_session(), Some(new));
+        assert_eq!(book.events()[0].session, Some(new));
         assert!(book.undo(page.gv_event_act().unwrap()));
-        assert_eq!(book.events()[0].own_session(), Some(old));
+        assert_eq!(book.events()[0].session, Some(old));
     }
 }

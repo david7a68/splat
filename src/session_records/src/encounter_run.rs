@@ -357,10 +357,10 @@ impl DeletedRun {
         let saved_at = fs::metadata(&info.path)
             .and_then(|metadata| metadata.modified())
             .ok();
-        use splat_campaign::file_batch::{Refusal, Written, remove_seen};
+        use splat_campaign::file_batch::{Refusal, remove_seen};
         let bytes = match remove_seen(&info.path, seen) {
-            Written::Done(removed) => removed,
-            Written::Refused(reason) => return Err(reason.words(&info.path)),
+            Ok(removed) => removed,
+            Err(reason) => return Err(reason.words(&info.path)),
         };
         Ok(Self {
             path: info.path.clone(),

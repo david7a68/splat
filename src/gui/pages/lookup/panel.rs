@@ -933,7 +933,7 @@ fn result_commands(root: &mut SplatRoot, id: &str, row: usize) -> Vec<kit::RowCo
         let key = SharedString::from(id.to_owned());
         return vec![kit::RowCommand::keyed(
             kit::RowAction::CopyLink,
-            timeline::copy_label(kind),
+            timeline::copy_words(false, kind),
             move |root: &mut SplatRoot, window, cx| {
                 if shown == root.app.lookup.results()
                     && let Some(link) = timeline::event_reference(root, &event)
@@ -1276,9 +1276,9 @@ fn written(
     let copy = match &note.place {
         crate::lookup::WrittenIn::Event(id) => event_kind(root, id).map(|kind| {
             let owner = id.clone();
-            let name = timeline::copy_label(kind);
+            let name = timeline::copy_words(false, kind);
             let label = if timeline::copied(root, id) {
-                timeline::copy_done(kind)
+                timeline::copy_words(true, kind)
             } else {
                 name
             };

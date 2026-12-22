@@ -18,7 +18,7 @@ use super::{Sessions, kept};
 use crate::{
     design::{self, Tone},
     sessions::{ActFault, Apply},
-    timeline::{self, Book},
+    timeline::Book,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -445,20 +445,18 @@ fn place_event(
     {
         return Err("The plan changed. Nothing moved.");
     }
-    let place = if up {
+    let after = if up {
         let events = book.events();
         let Some(at) = events.iter().position(|event| event.id == target) else {
             return Err("That event is no longer in the timeline. Nothing moved.");
         };
         // The event before it in the story, the moved one left out.
-        match events[..at].iter().rev().find(|event| event.id != id) {
-            Some(event) => timeline::Place::After(event.id.clone()),
-            None => timeline::Place::Start,
-        }
+        let before = events[..at].iter().rev().find(|event| event.id != id);
+        before.map(|event| event.id.clone())
     } else {
-        timeline::Place::After(target.to_owned())
+        Some(target.to_owned())
     };
-    book.place(id, &place)
+    book.place(id, after.as_deref())
 }
 
 /// Whether a plan line is a task line (a scene's box).

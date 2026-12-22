@@ -244,7 +244,7 @@ fn unlink(body: &str, link: &crate::sessions::PlanLink) -> String {
     if matches!(
         prefix,
         "" | "-" | "*" | "- [ ]" | "- [x]" | "- [X]" | "* [ ]" | "* [x]"
-    ) && checks::marked(&line[end..]).words.trim().is_empty()
+    ) && checks::marked(&line[end..]).0.trim().is_empty()
     {
         out.replace_range(link.line.clone(), "");
     } else {
@@ -1433,7 +1433,7 @@ fn road_day(
     session: Option<Uuid>,
 ) -> Option<String> {
     checks::marked(&link.words)
-        .mark
+        .1
         .and_then(|mark| mark.day_words(events, starts, session))
 }
 
@@ -1651,7 +1651,7 @@ impl design::results::Kept for PlannedLine {
 fn plan_line_words(planned: &PlannedLine, several: bool) -> (Sentence, UndoStep) {
     if !several {
         return (
-            as_sentence(&planned.chosen.words()),
+            as_sentence(&format!("“{}” is in the plan.", planned.chosen.name)),
             UndoStep::of(Verb::Add, planned.chosen.name.as_str()),
         );
     }
@@ -2209,7 +2209,7 @@ fn reward_event(book: &mut Book, run: Uuid) -> Result<Option<usize>, String> {
     if let Some(why) = book.unreadable() {
         return Err(why.to_owned());
     }
-    let mut entries = book.run_events().of_run(run);
+    let mut entries = book.of_run(run);
     let first = entries.next().map(|(at, _)| at);
     if entries.next().is_some() {
         return Err(
@@ -2825,7 +2825,7 @@ impl Sessions {
         let (link, _, _) = plan_links(&text, events, session, &fight.targets, &fight.runs)
             .into_iter()
             .find(|(_, found, waiting)| *waiting && *found == target)?;
-        checks::marked(&link.words).mark
+        checks::marked(&link.words).1
     }
 
     /// F9, W5-D1, at `Begin combat`: where a fight that enters the Timeline now is played. One
@@ -3295,7 +3295,7 @@ impl Sessions {
         let Some(at) = book.position(journey) else {
             return Arc::default();
         };
-        let Some(note) = book.events()[at].own_session() else {
+        let Some(note) = book.events()[at].session else {
             return Arc::new(JourneyPlan {
                 targets: names.targets.clone(),
                 ..Default::default()
@@ -3347,7 +3347,7 @@ impl Sessions {
     ) -> Result<(), String> {
         let session = book
             .position(journey)
-            .and_then(|at| book.events()[at].own_session());
+            .and_then(|at| book.events()[at].session);
         let Some((note, path, number)) = session
             .and_then(|id| self.gv_note_of(id))
             .map(|note| (note.id, note.path.clone(), note.number))
@@ -3712,7 +3712,7 @@ impl Sessions {
 
     pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book, runs: &SavedRuns) {
         let at = book.position(id);
-        let session = at.and_then(|at| book.events()[at].own_session());
+        let session = at.and_then(|at| book.events()[at].session);
         let to = Self::session_name(&self.notes, session);
         book.record_added(id, to.as_deref(), runs);
         self.open_event = None;
