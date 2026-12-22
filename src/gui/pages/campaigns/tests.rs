@@ -220,7 +220,7 @@ fn packages_choose_and_discard() {
     shell.click("Add package…");
     assert_eq!(shell.page(), Page::Library);
     assert!(
-        shell.read_app(|app| app.library.forms().0),
+        shell.read_app(|app| app.library.form == crate::library::Form::Packages),
         "Manage packages is open"
     );
     assert!(
@@ -230,34 +230,26 @@ fn packages_choose_and_discard() {
     shell.type_text("pending-folder");
     shell.settle();
     shell.update_app(|app| {
-        assert_eq!(
-            app.library.package_form_view(&app.campaigns).path,
-            "pending-folder"
-        );
+        assert_eq!(app.library.package.path, "pending-folder");
         app.library.set_package_path("");
     });
     let parent = shell.home().join("pending-choices");
     let before = std::fs::read(shell.campaign().path.join("Campaign.md")).unwrap();
     shell.update_app(move |app| {
-        app.library.set_package_name("Pending choices");
-        app.library
-            .set_package_folder(&parent.to_string_lossy(), &app.campaigns);
-        let form = app.library.package_form_view(&app.campaigns);
+        app.library.edit_new_package(|form| {
+            form.name = "Pending choices".into();
+            form.folder = Some(parent.clone());
+            form.folder_changed = true;
+        });
         assert_eq!(
-            form.creation.reason(),
+            app.library.new_package(&app.campaigns).1,
             Some("Save or discard your changes in Campaign → Packages first.")
         );
         app.library.create_package(&mut app.campaigns);
         assert!(!parent.exists());
-        app.library.toggle_package_used();
-        assert!(
-            app.library
-                .package_form_view(&app.campaigns)
-                .creation
-                .reason()
-                .is_none()
-        );
-        app.library.discard_package(&app.campaigns);
+        app.library.edit_new_package(|form| form.not_used = true);
+        assert_eq!(app.library.new_package(&app.campaigns).1, None);
+        app.library.discard_package();
     });
     assert_eq!(
         std::fs::read(shell.campaign().path.join("Campaign.md")).unwrap(),

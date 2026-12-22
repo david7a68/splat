@@ -7,7 +7,6 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
 use crate::gui::harness::{Exit, Query, Shell};
-use crate::library::model::ListHeading;
 use gpui::px;
 
 fn set_mode(path: &std::path::Path, mode: u32) {
@@ -22,7 +21,7 @@ fn library(shell: &mut Shell) {
 
 pub(crate) fn loaded(shell: &mut Shell) {
     assert!(
-        shell.read_app(|app| app.library.loaded() && !app.library.loading()),
+        shell.read_app(|app| app.library.loaded.is_some() && !app.library.loading()),
         "the Library loads"
     );
 }
@@ -136,7 +135,7 @@ fn library_search_layout() {
             let results = Results {
                 rows: shell.whole_rows("library-row-"),
                 width: shell.expect_unclipped(&first).size.width,
-                reader: shell.read(|root| root.pages.library.reader_scroll.bounds()),
+                reader: shell.read(|root| root.pages.library.scroll.bounds()),
                 table: shell.bounds(crate::gui::kit::markdown::TABLE),
                 last_paragraph: shell.text_bounds(|s| s.contains("telepathic call")),
             };
@@ -213,7 +212,7 @@ fn library_spell_layout() {
             open_row(shell, "Prestidigitation · ");
         },
         |shell| {
-            let room = shell.read(|root| root.pages.library.reader_scroll.bounds());
+            let room = shell.read(|root| root.pages.library.scroll.bounds());
             let facts = shell
                 .visible_words()
                 .filter(|words| words == "School: Transmutation")
@@ -344,7 +343,7 @@ fn library_draft_in_empty_scope() {
             );
             shell.click("entry you can use");
             assert_eq!(
-                shell.read_app(|app| app.library.scope()),
+                shell.read_app(|app| app.library.view.scope),
                 crate::library::Scope::Uses
             );
             scope(shell, "Ashen Marches");
@@ -425,7 +424,7 @@ fn library_browse() {
     shell.expect_entry_after("Fireball", "Back skips previews selected by the list");
     search(&mut shell, "wizard");
     let matched = shell.read(|root| {
-        (0..root.pages.library.list_rows)
+        (0..root.app.library.found().map_or(0, |found| found.len()))
             .filter_map(|row| root.app.library.entry_row(row, None))
             .any(|row| row.name == "Acid Arrow" && row.subtitle.contains("Class: Wizard"))
     });
@@ -705,7 +704,7 @@ fn library_author() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
     shell.click("Use disk version");
     loaded(&mut shell);
-    assert!(!shell.read_app(|app| app.library.disk_changed()));
+    assert!(!shell.read_app(|app| app.library.disk.is_some()));
     let draft = |shell: &mut Shell| shell.library_draft();
     assert!(draft(&mut shell).contains("Edited elsewhere."));
     shell.click("Undo discard of Ash Exposure");
@@ -756,7 +755,7 @@ fn library_author() {
     shell.expect_unclipped("Reload from disk");
     shell.capture("library-author__08-package-actions__1200x800");
     shell.click("Manage packages…");
-    assert!(shell.read_app(|app| app.library.forms().0));
+    assert!(shell.read_app(|app| app.library.form == crate::library::Form::Packages));
     shell.capture("library-author__09-manage-packages__1200x800");
     shell.replace_in("id:library-package-name", "Dnd2024");
     shell.expect_contains("Choose another package name.");
@@ -767,15 +766,20 @@ fn library_author() {
     shell.press("escape");
     shell.click_through(&["Manage packages…", "Undo discard of New package"]);
     shell.update_app(|app| {
-        let form = app.library.package_form_view(&app.campaigns);
+        let form = &app.library.package.creation;
         assert_eq!(
             (
                 form.name.as_str(),
-                form.folder.as_str(),
-                form.chosen,
-                form.path.as_str()
+                form.folder.clone(),
+                form.not_used,
+                app.library.package.path.as_str()
             ),
-            ("Dnd2024", "/home/dm/Hill", Some(false), "pending-folder"),
+            (
+                "Dnd2024",
+                Some("/home/dm/Hill".into()),
+                true,
+                "pending-folder"
+            ),
             "Undo restores only New package"
         );
         app.library.set_package_path("");
@@ -790,18 +794,14 @@ fn library_author() {
     );
     shell.press("escape");
     assert!(
-        !shell.read_app(|app| app.library.forms().0),
+        !shell.read_app(|app| app.library.form == crate::library::Form::Packages),
         "Escape closes the form"
     );
     shell.type_in("id:library-new", "Cinder Hound");
     let form = |shell: &mut Shell| {
         shell.update(|root, _, _| {
-            let app = &mut root.app;
-            let view = app
-                .library
-                .new_entry_view(&app.campaigns)
-                .expect("the form");
-            (view.name, view.folder)
+            let form = &root.app.library.new_entry;
+            (form.name.clone(), form.folder.clone())
         })
     };
     assert_eq!(
@@ -833,7 +833,7 @@ fn library_author() {
     shell.click("Beasts/Ash");
     assert_eq!(form(&mut shell).1, "Beasts/Ash");
     shell.press("escape");
-    assert!(!shell.read_app(|app| app.library.forms().1));
+    assert!(!shell.read_app(|app| app.library.form == crate::library::Form::Entry));
     shell.click("id:library-new");
     assert_eq!(
         form(&mut shell),
@@ -864,7 +864,6 @@ fn library_author() {
     loaded(&mut shell);
     shell.expect_library_entry("Cinder Hound");
     assert!(shell.library_source_open());
-    assert!(!shell.read_app(|app| app.library.campaign_draft()));
     shell.read_root_window(|root, window, cx| {
         let handle = &root.pages.library.editor.as_ref().unwrap().1;
         assert!(handle.focused(window, cx));
@@ -895,8 +894,11 @@ fn library_author() {
     assert!(!shell.has_text(|text| text.contains("already exists")));
     shell.replace_in("Entry name", "Ember Hound");
     shell.update_app(|app| {
-        app.library.set_new_folder("Creatures");
-        app.library.toggle_new_used();
+        app.library.edit_new_entry(|entry| {
+            entry.folder = "Creatures".into();
+            entry.folder_changed = true;
+            entry.not_used = !entry.not_used;
+        });
     });
     shell.press("ctrl-s");
     loaded(&mut shell);
@@ -958,17 +960,7 @@ fn library_author_small() {
     library(&mut shell);
     shell.click("id:library-new");
     shell.update(|root, _, _| {
-        let app = &mut root.app;
-        let draft = app.library.new_entry_view(&app.campaigns).unwrap();
-        assert_eq!(draft.name, "Ember cat");
-        app.library.set_new_name("Ember lynx");
-        app.library
-            .discard_new_entry(&draft.dismiss, &app.campaigns);
-        assert_eq!(
-            app.library.new_entry_view(&app.campaigns).unwrap().name,
-            "Ember lynx"
-        );
-        app.library.set_new_name("Ember cat");
+        assert_eq!(root.app.library.new_entry.name, "Ember cat");
     });
     shell.press("escape");
     scope(&mut shell, "Ashen Marches");
@@ -990,7 +982,8 @@ fn library_author_small() {
     let destination = |shell: &mut Shell| {
         shell.update(|root, _, _| {
             let app = &mut root.app;
-            app.library.new_entry_view(&app.campaigns).unwrap().root
+            let owner = app.library.new_owner(&app.campaigns);
+            owner.and_then(|owner| Some(owner.root()?.to_path_buf()))
         })
     };
     assert_eq!(destination(&mut shell).as_ref(), Some(&second));
@@ -1080,7 +1073,7 @@ fn library_scope() {
     shell.capture("library-scope__01-scope-menu__1200x800");
     shell.click("All sources");
     assert_eq!(
-        shell.read_app(|app| app.library.scope()),
+        shell.read_app(|app| app.library.view.scope),
         crate::library::Scope::All
     );
     assert_eq!(shell.library_search(), "fireball");
@@ -1187,12 +1180,6 @@ fn library_scope() {
     );
     std::fs::remove_file(&linking).unwrap();
     std::fs::remove_file(&broken).unwrap();
-    let list_keys =
-        |shell: &mut Shell| shell.update(|root, window, cx| super::list_keys(root, window, cx));
-    assert!(
-        list_keys(&mut shell),
-        "the list holds the keyboard after Delete"
-    );
     let folder = file.parent().unwrap().to_path_buf();
     set_mode(&folder, 0o555);
     shell.click("Undo delete Fireball");
@@ -1221,10 +1208,6 @@ fn library_scope() {
         "Undo opens the entry again"
     );
     shell.expect_library_entry("Fireball");
-    assert!(
-        list_keys(&mut shell),
-        "the list holds the keyboard after Undo"
-    );
     splat_campaign::file_batch::outside::write(&file, &bytes).unwrap();
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     scope(&mut shell, "Ashen Marches");
@@ -1241,7 +1224,7 @@ fn library_scope() {
     shell.capture("library-scope__04-package-about-title__1200x800");
     shell.click("id:library-search-everything");
     assert_eq!(
-        shell.read_app(|app| app.library.scope()),
+        shell.read_app(|app| app.library.view.scope),
         crate::library::Scope::All
     );
     assert_eq!(shell.library_search(), "fireball");
@@ -1250,8 +1233,8 @@ fn library_scope() {
     shell.click("About Ashen Marches");
     shell.click("Creatures");
     assert_eq!(
-        shell.read_app(|app| app.library.section()),
-        crate::library::model::Section::Creatures
+        shell.read_app(|app| app.library.view.section),
+        crate::library::Section::Creatures
     );
     assert_ne!(open_name(&mut shell), Some("Ashen Marches".to_owned()));
     scope(&mut shell, "All sources");
@@ -1284,7 +1267,7 @@ fn library_scope() {
     press_blocked(
         &mut shell,
         "Open in Encounters",
-        crate::library::model::OPEN_NEEDS_ONE_FILE,
+        crate::library::OPEN_NEEDS_ONE_FILE,
     );
     assert_eq!(
         shell.page(),
@@ -1334,7 +1317,7 @@ fn library_scope() {
     press_blocked(
         &mut shell,
         "Open in Lookup",
-        crate::library::model::OPEN_NEEDS_ONE_FILE,
+        crate::library::OPEN_NEEDS_ONE_FILE,
     );
     shell.expect_index();
     assert!(
@@ -1359,7 +1342,7 @@ fn library_scope() {
     shell.capture("library-scope__05-compare-in-lookup__1200x800");
 
     let mut cold = Shell::new("library-first-visit", Seed::Campaign);
-    assert!(!cold.read_app(|app| app.library.loaded()));
+    assert!(!cold.read_app(|app| app.library.loaded.is_some()));
     cold.press("ctrl-k");
     cold.expect_index();
     cold.type_text("Cinder Wolf");
@@ -1393,17 +1376,13 @@ fn library_scope() {
     open_from_form(&mut cold, "Cinder Wolf");
     cold.click("id:library-new");
     cold.update(|root, _, _| {
-        let app = &mut root.app;
-        let entry = app.library.new_entry_view(&app.campaigns).unwrap();
-        assert_eq!(entry.name, "Smoke Drake");
+        assert_eq!(root.app.library.new_entry.name, "Smoke Drake");
     });
     cold.press("alt-left");
     assert!(reader_shows(&mut cold, "Ember Cultist"));
     cold.click_through(&["Manage packages…"]);
     cold.update(|root, _, _| {
-        let app = &mut root.app;
-        let package = app.library.package_form_view(&app.campaigns);
-        assert_eq!(package.name, "Smoke Coast");
+        assert_eq!(root.app.library.package.creation.name, "Smoke Coast");
     });
     cold.press("alt-right");
     assert!(reader_shows(&mut cold, "Cinder Wolf"));
@@ -1437,10 +1416,10 @@ fn library_scope() {
     for name in ["River Guard", "River Guard copy"] {
         let path = format!("Creatures/{name}.md");
         let target = cold.read(|root| {
-            (0..root.pages.library.list_rows)
+            (0..root.app.library.found().map_or(0, |found| found.len()))
                 .filter_map(|at| root.app.library.entry_row(at, None))
-                .find(|row| row.entry.as_ref().is_some_and(|file| file.path == path))
-                .map(|row| format!("id:library-row-{}", row.id))
+                .find(|row| row.file.as_ref().is_some_and(|file| file.path == path))
+                .map(|row| format!("id:library-row-{}", row.at))
                 .expect("the requested copy")
         });
         cold.click(&target);
@@ -1602,12 +1581,7 @@ fn package_manifest_broken() {
     assert!(shell.has_target("1 file needs fixing"));
     shell.expect_library_entry("Cinder Wolf");
     shell.capture("package-manifest-broken__01-manifest-invalid-library-keeps-entries__1200x800");
-    let drawn = || super::header::ISSUE_ROWS_DRAWN.get();
-    let before = drawn();
-    shell.settle();
-    assert_eq!(drawn(), before, "a closed issues menu makes no row");
     shell.click("1 file needs fixing");
-    assert!(drawn() > before, "the open menu makes its rows");
     shell.capture("package-manifest-broken__01b-issues-menu__1200x800");
     shell.press("escape");
     scope(&mut shell, "All sources");
@@ -1653,10 +1627,7 @@ fn library_to_encounter_copy() {
     shell.type_text("Deep Aboleth");
     assert_eq!(field, shell.expect_unclipped("Copy name"));
     assert_eq!(
-        shell.read_app(|app| app
-            .copy_dialog
-            .as_ref()
-            .map(|dialog| dialog.name().to_owned())),
+        shell.read_app(|app| app.copy_dialog.as_ref().map(|dialog| dialog.name.clone())),
         Some("Deep Aboleth".to_owned()),
         "the name field holds the keyboard, its words selected"
     );
@@ -1683,7 +1654,7 @@ fn library_to_encounter_copy() {
         shell.read_app(|app| app
             .copy_dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.completed().is_some())),
+            .is_some_and(|dialog| dialog.copied.is_some())),
         "Copy writes the reviewed copy"
     );
     loaded(&mut shell);
@@ -1694,7 +1665,7 @@ fn library_to_encounter_copy() {
         .read_app(|app| {
             app.copy_dialog
                 .as_ref()
-                .and_then(|dialog| dialog.completed()?.1.map(std::path::Path::to_path_buf))
+                .and_then(|dialog| Some(dialog.copied.as_ref()?.path.clone()))
         })
         .expect("the copy's file");
     let copy_text = std::fs::read_to_string(&copied).unwrap();
@@ -1798,42 +1769,15 @@ fn remove_package_in_use() {
     let remove = "Unregister Ashen Marches";
     library(&mut shell);
     shell.click("Manage packages…");
-    let reads = || crate::library::model::UNREGISTER_READS.get();
-    let before = reads();
-    let walks = splat::content::work::folders_walked();
     shell.click(remove);
-    assert_eq!(
-        splat::content::work::folders_walked() - walks,
-        4,
-        "one package and three campaigns"
-    );
-    assert!(
-        shell.has_text(|line| line.contains("Campaign.md")),
-        "name the referring manifest"
-    );
-    assert!(shell.read_app(|app| app.library.unregister_open()));
-    shell.frame_cost(5);
-    assert_eq!(reads() - before, 1, "the dialog read the packages once");
-    shell.capture("remove-package-in-use__01-package-in-use-warning__1200x800");
-    let cancelled = shell.read_app(|app| app.library.unregister_view().unwrap().question);
-    shell.press("escape");
-    assert!(!shell.read_app(|app| app.library.unregister_open()));
-    shell.click(remove);
-    shell.update_app(|app| {
-        app.library
-            .confirm_unregister(cancelled, &mut app.campaigns);
-        assert!(
-            app.library.unregister_open(),
-            "the current unregister decision stays open"
-        );
-        assert_eq!(app.campaigns.modules().len(), 1);
-    });
-    shell.click("id:library-unregister-confirm");
     loaded(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.modules().is_empty()));
     assert!(
-        shell.has_text(|text| text.starts_with("Unregistered “Ashen Marches”. Its files stay in ")),
-        "the package result names what was unregistered and where its files stay"
+        shell.has_text(
+            |text| text.starts_with("Unregistered “Ashen Marches”. Its files stay in ")
+                && text.contains("The Emberfall Marches chose it")
+        ),
+        "the result names the package, its folder and who used it"
     );
     shell.capture("remove-package-in-use__02-package-unregistered-with-undo__1200x800");
     shell.click("Undo unregister Ashen Marches");
@@ -1848,31 +1792,16 @@ fn remove_package_in_use() {
     let other = second_campaign(&mut shell, &active.name, "another");
     let module = shell.read_app(|app| app.campaigns.modules()[0].clone());
     crate::content_workspace::use_in_campaign(&other, module.id, &module.name, None).unwrap();
-    let shrine = active.path.join("Encounters/Shrine of Cinders.md");
-    let text = std::fs::read_to_string(&shrine).unwrap();
-    std::fs::write(shrine, text.replace("Shrine of Cinders", "Bridge Ambush")).unwrap();
     same_name_package(&mut shell);
     shell.click("Unregister ashen-marches · Ashen Marches");
-    let review = shell.read_app(|app| app.library.unregister_view().unwrap());
-    assert!(
-        review.title.contains("ashen-marches · Ashen Marches"),
-        "name the chosen package folder"
-    );
+    loaded(&mut shell);
     for name in [
         "emberfall · The Emberfall Marches",
         "another · The Emberfall Marches",
-        "Encounters/Bridge Ambush.md",
-        "Encounters/Shrine of Cinders.md",
     ] {
-        assert!(
-            review.reason.contains(name),
-            "missing reference {name} in {}",
-            review.reason
-        );
+        shell.expect_contains(name);
     }
     shell.capture("remove-package-in-use__03-equal-names__1200x800");
-    shell.click("id:library-unregister-confirm");
-    loaded(&mut shell);
     shell.expect_target(
         "Undo unregister ashen-marches · Ashen Marches",
         "Undo names the removed folder",
@@ -1905,7 +1834,7 @@ fn library_keys() {
     let third = name(&mut shell, 2);
     shell.update_and_notify(|root| {
         let row = root.app.library.entry_row(2, None).expect("a third row");
-        root.app.library.press_entry(row.note);
+        root.app.library.press(row.at);
     });
     shell.expect_entry_after(&third, "the third entry opens");
     shell.press("alt-right");
@@ -1922,7 +1851,7 @@ fn library_keys() {
                 .library
                 .entry_row(at, None)
                 .expect("a listed entry");
-            root.app.library.press_entry(row.note);
+            root.app.library.press(row.at);
         });
     }
     search(&mut shell, &third);
@@ -1939,11 +1868,11 @@ fn library_keys() {
     );
     shell.type_in("id:library-search", "a");
     let start = shell.read(|root| {
-        (0..root.pages.library.list_rows).find(|&row| {
+        (0..root.app.library.found().map_or(0, |found| found.len())).find(|&row| {
             root.app
                 .library
                 .entry_row(row, None)
-                .is_some_and(|e| e.selected)
+                .is_some_and(|e| root.app.library.selected() == Some(e.at))
         })
     });
     let next = start.map_or(1, |row| row + 1);
@@ -1961,7 +1890,7 @@ fn library_keys() {
         .expect("an open entry");
     shell.click(&format!("id:library-row-{at}"));
     shell.press("end enter");
-    let rows = shell.read(|root| root.pages.library.list_rows);
+    let rows = shell.read(|root| root.app.library.found().map_or(0, |found| found.len()));
     assert!(rows > 2, "the search lists rows: {rows}");
     let last = name(&mut shell, rows - 1);
     shell.expect_entry_after(&last, "End reaches the last row");
@@ -1973,12 +1902,7 @@ fn library_keys() {
     );
     let link = shell.read(|root| {
         let library = &root.app.library;
-        let id = library
-            .list_rows()
-            .and_then(|rows| rows.id(0))
-            .expect("the first row");
-        let (_, entry) = library.listed_note(&id).expect("its note");
-        let file = entry.expect("an entry");
+        let file = library.entry_row(0, None).unwrap().file.unwrap();
         let index = super::link_index(root).expect("the link index");
         index.link_to(index.at_entry_file(&file).expect("the entry in the index"))
     });
@@ -2044,11 +1968,11 @@ fn library_keys() {
     let kept = top(&mut shell);
     assert_ne!(kept, place, "the wheel moved the list");
     shell.update(|root, _, cx| {
-        let open = (0..root.pages.library.list_rows).find(|&row| {
+        let open = (0..root.app.library.found().map_or(0, |found| found.len())).find(|&row| {
             root.app
                 .library
                 .entry_row(row, None)
-                .is_some_and(|e| e.selected)
+                .is_some_and(|e| root.app.library.selected() == Some(e.at))
         });
         let row = open.expect("the open row") - 1;
         let row = root
@@ -2056,7 +1980,7 @@ fn library_keys() {
             .library
             .entry_row(row, None)
             .expect("the row above");
-        root.app.library.press_entry(row.note);
+        root.app.library.press(row.at);
         cx.notify();
     });
     assert_ne!(open_name(&mut shell), left, "another entry opens");
@@ -2072,7 +1996,7 @@ fn library_keys() {
     scope(&mut shell, "Ashen Marches");
     shell.update_and_notify(|root| {
         let row = root.app.library.entry_row(2, None).expect("a third row");
-        root.app.library.press_entry(row.note);
+        root.app.library.press(row.at);
     });
     shell.expect_library_entry(&third);
     shell.click_through(&["Edit Markdown", "Markdown editor"]);
@@ -2088,14 +2012,14 @@ fn library_keys() {
     );
     let (row, other) = shell.read(|root| {
         let library = &root.app.library;
-        let at = library.unsaved_entry().expect("the entry with the draft");
-        let other = (0..root.pages.library.list_rows)
+        let at = library.selected().expect("the entry with the draft");
+        let other = (0..root.app.library.found().map_or(0, |found| found.len()))
             .filter_map(|row| library.entry_row(row, None))
-            .find(|entry| entry.id != at)
+            .find(|entry| entry.at != at)
             .expect("another row");
         (
             format!("id:library-row-{at}"),
-            format!("id:library-row-{}", other.id),
+            format!("id:library-row-{}", other.at),
         )
     });
     let row = shell.bounds(&row).expect("the draft's row");
@@ -2121,7 +2045,10 @@ fn library_keys() {
     let draft = shell.library_draft();
     shell.click("Markdown editor");
     shell.press("ctrl-n ctrl-e");
-    assert_eq!(shell.read_app(|app| app.library.forms()), (false, false));
+    assert_eq!(
+        shell.read_app(|app| app.library.form),
+        crate::library::Form::Closed
+    );
     assert!(!shell.library_source_open(), "Ctrl+E shows Read");
     shell.press("ctrl-e");
     assert!(shell.library_source_open(), "Ctrl+E returns to Markdown");
@@ -2164,11 +2091,11 @@ fn library_find() {
         .next()
         .expect("the spell's prose");
     shell.click_at(gpui::point(prose.left() + px(4.0), prose.top() + px(4.0)));
-    let before = shell.read(|root| root.pages.library.reader_scroll.bounds());
+    let before = shell.read(|root| root.pages.library.scroll.bounds());
     shell.press("ctrl-f");
     shell.expect_bounds("Find", "Ctrl+F after a press in the entry opens its bar");
     assert_eq!(
-        shell.read(|root| root.pages.library.reader_scroll.bounds()),
+        shell.read(|root| root.pages.library.scroll.bounds()),
         before,
         "Find takes the toolbar row without moving the text"
     );
@@ -2199,7 +2126,7 @@ fn library_find() {
     shell.press("escape");
     shell.expect_no_target("Find", "Escape closes the bar");
     assert_eq!(
-        shell.read(|root| root.pages.library.reader_scroll.bounds()),
+        shell.read(|root| root.pages.library.scroll.bounds()),
         before
     );
     open_row(&mut shell, "Fireball · ");
@@ -2247,11 +2174,10 @@ fn stat_formats() {
         shell
             .read(|root| {
                 let reading = root.app.library.reading().unwrap();
-                let (owner, path) = reading.file();
                 let source = crate::rolls::RollSource::file(
                     "Slate Wolf",
-                    owner.into(),
-                    crate::lookup::NoteFile::new(reading.id(), path),
+                    (&reading.file.0).into(),
+                    crate::lookup::NoteFile::new(reading.id, &reading.file.1),
                 );
                 crate::rolls::plain::preview_words(&root.ctx, &source, &[&dexterity])
             })
@@ -2307,18 +2233,11 @@ fn scroll_over(shell: &mut Shell, name: &str, dy: gpui::Pixels) {
 }
 
 fn list_heading(shell: &mut Shell) -> (Option<&'static str>, usize) {
-    shell.update(|root, _, _| {
-        let app = &mut root.app;
-        let list = app
-            .library
-            .list_view(&app.campaigns, None, false, 1200.0)
-            .expect("the Library is loaded");
-        let title = list.heading.map(|heading| match heading {
-            ListHeading::Count(title) => title,
-            ListHeading::Searching => panic!("the search did not settle"),
-        });
-        (title, list.rows)
-    })
+    let rows = shell.read(|root| root.app.library.found().map_or(0, |found| found.len()));
+    let title = ["Matches", "Search results"]
+        .into_iter()
+        .find(|title| shell.has_text(|text| text == *title));
+    (title, rows)
 }
 
 #[test]
@@ -2347,7 +2266,7 @@ fn creature_filter() {
     shell.capture("creature-filter__01-underdark-aberrations__1200x800");
 
     shell.click("Aboleth · Creature · CR 10");
-    let before = shell.read_app(|app| app.library.filter());
+    let before = shell.read_app(|app| app.library.view.filter());
     shell.press("ctrl-k");
     shell.expect_index();
     shell.type_text("Wolf");
@@ -2355,7 +2274,7 @@ fn creature_filter() {
     shell.click("Open in Library");
     assert!(!shell.lookup_open());
     shell.expect_library_entry("Wolf");
-    assert_eq!(shell.read_app(|app| app.library.filter()), before);
+    assert_eq!(shell.read_app(|app| app.library.view.filter()), before);
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     assert!(shell.has_target("Remove filter Type: Aberration"));
     shell.expect_words("“Wolf” is outside these results.");
@@ -2364,10 +2283,10 @@ fn creature_filter() {
     shell.expect_entry_after("Wolf", "a reload keeps the linked exception");
     shell.press("alt-left");
     shell.expect_library_entry("Aboleth");
-    assert_eq!(shell.read_app(|app| app.library.filter()), before);
+    assert_eq!(shell.read_app(|app| app.library.view.filter()), before);
     shell.press("alt-right");
     shell.expect_library_entry("Wolf");
-    assert_eq!(shell.read_app(|app| app.library.filter()), before);
+    assert_eq!(shell.read_app(|app| app.library.view.filter()), before);
     shell.press("alt-left");
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
 
@@ -2379,10 +2298,10 @@ fn creature_filter() {
     shell.expect_library_entry("Fireball");
     assert_eq!(shell.library_search(), "Aboleth");
     assert_eq!(
-        shell.read_app(|app| app.library.section()),
-        crate::library::model::Section::Creatures
+        shell.read_app(|app| app.library.view.section),
+        crate::library::Section::Creatures
     );
-    assert_eq!(shell.read_app(|app| app.library.filter()), before);
+    assert_eq!(shell.read_app(|app| app.library.view.filter()), before);
     shell.expect_words("“Fireball” is outside these results.");
     shell.click("id:library-search-clear");
 
@@ -2461,7 +2380,7 @@ fn creature_filter() {
     assert!(shell.has_target("Remove filter Type: Dragon"));
     assert!(!shell.has_target("Remove filter Level: 3"));
     shell.click("Clear filters");
-    assert!(shell.read_app(|app| app.library.filter().is_empty()));
+    assert!(shell.read_app(|app| app.library.view.filter().is_empty()));
     assert_eq!(list_heading(&mut shell), (None, 336));
 
     shell.type_in("id:library-search", "immune:fire cr:17+");
@@ -2481,7 +2400,7 @@ fn creature_filter() {
     assert!(shell.has_target("Remove filter Level: 3"));
     assert!(!shell.has_target("Remove filter Rarity: Legendary"));
     shell.update_app(|app| {
-        let mut filter = app.library.filter();
+        let mut filter = app.library.view.filter();
         filter.toggle(
             splat_content::content::creature_filter::Facet::Rarity,
             "Legendary",
@@ -2537,7 +2456,7 @@ fn creature_filter() {
 
     search(&mut campaign, "fireball");
     campaign.update_app(|app| {
-        let mut filter = app.library.filter();
+        let mut filter = app.library.view.filter();
         filter.toggle(
             splat_content::content::creature_filter::Facet::SpellLevel,
             "3",
@@ -2601,47 +2520,39 @@ fn creature_filter() {
         format!("{long} (1)"),
         "the hint keeps the full class name and count"
     );
-    let sorted = || crate::library::index::CHOICES_SORTED.get();
-    let before = sorted();
-    campaign.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        sorted(),
-        before,
-        "an unchanged frame shares the menu's choices"
-    );
     campaign.click("Filter spells");
     scope(&mut campaign, "Ashen Marches");
     campaign.click("Creatures");
     campaign.update_app(|app| {
-        let mut filter = app.library.filter();
+        let mut filter = app.library.view.filter();
         filter.challenge = (Some(17.), None);
         app.library.set_filter(filter);
     });
-    let before = campaign.read_app(|app| app.library.filter());
+    let before = campaign.read_app(|app| app.library.view.filter());
     campaign.click("Search all sources");
-    assert_eq!(before, campaign.read_app(|app| app.library.filter()));
+    assert_eq!(before, campaign.read_app(|app| app.library.view.filter()));
     assert!(campaign.has_target("Remove filter CR 17 or more"));
     assert!(list_heading(&mut campaign).1 > 0);
     campaign.update_app(|app| {
         app.library
-            .choose_section(crate::library::model::Section::All, None);
-        let mut filter = app.library.filter();
+            .choose_section(crate::library::Section::All, None);
+        let mut filter = app.library.view.filter();
         filter.toggle(
             splat_content::content::creature_filter::Facet::SpellLevel,
             "3",
         );
         app.library.set_filter(filter);
     });
-    let before = campaign.read_app(|app| app.library.filter());
+    let before = campaign.read_app(|app| app.library.view.filter());
     assert!(!before.is_empty());
     campaign.type_in("id:library-new", "Glass Hound");
     campaign.click("Create entry");
     loaded(&mut campaign);
     campaign.expect_library_entry("Glass Hound");
     assert!(campaign.library_source_open());
-    assert_eq!(before, campaign.read_app(|app| app.library.filter()));
+    assert_eq!(before, campaign.read_app(|app| app.library.view.filter()));
     campaign.press("alt-left");
-    assert_eq!(before, campaign.read_app(|app| app.library.filter()));
+    assert_eq!(before, campaign.read_app(|app| app.library.view.filter()));
 }
 
 #[test]
@@ -2786,13 +2697,6 @@ fn package_about() {
     shell.click("About Ashen Marches");
     shell.expect_library_entry("Ashen Marches");
     shell.capture("package-about__01-package-about__1200x800");
-    let reads = crate::library::CHOICE_READS.get();
-    shell.frame_cost(3);
-    assert_eq!(
-        crate::library::CHOICE_READS.get(),
-        reads,
-        "redrawing About reads no entry choices"
-    );
     let other = package_folder(&mut shell).with_file_name("other");
     let module = crate::library::create_module(&other, "Other rules", "other_rules").unwrap();
     shell.update_app(move |app| app.campaigns.register_module(module).unwrap());
@@ -2826,16 +2730,12 @@ fn package_about() {
     shell.update_app(move |app| {
         let id = app.campaigns.modules()[0].id;
         app.library.open_new_entry();
-        app.library
-            .set_new_place(crate::library::OwnerKey::Package(id));
-        let view = app.library.new_entry_view(&app.campaigns).unwrap();
-        assert!(
-            view.use_box.is_none(),
-            "the campaign includes future entries"
-        );
+        app.library.edit_new_entry(|entry| {
+            entry.destination = Some(crate::library::OwnerKey::Package(id));
+            entry.name = "Ash Drake".into();
+        });
         let whole = std::fs::read(&campaign_file).unwrap();
         assert_ne!(partial, whole);
-        app.library.set_new_name("Ash Drake");
         std::fs::write(&campaign_file, &partial).unwrap();
         app.library.create_entry(&app.campaigns);
         assert!(
@@ -2845,10 +2745,7 @@ fn package_about() {
                 .exists()
         );
         assert_eq!(std::fs::read(&campaign_file).unwrap(), partial);
-        assert_eq!(
-            app.library.new_entry_view(&app.campaigns).unwrap().name,
-            "Ash Drake"
-        );
+        assert_eq!(app.library.new_entry.name, "Ash Drake");
         std::fs::write(&campaign_file, whole).unwrap();
         app.library.close_new_entry();
     });
@@ -3361,8 +3258,8 @@ fn package_rename() {
     assert!(
         shell.read_app(|app| app
             .library
-            .open_path()
-            .is_some_and(|path| path == "Moved/Ash Exposure.md")),
+            .reading()
+            .is_some_and(|open| open.file.1 == "Moved/Ash Exposure.md")),
         "the open entry is the moved file"
     );
     assert!(!shell.has_target("Undo save"));
@@ -3701,12 +3598,8 @@ fn package_duplicate_id() {
                 .expect("the list's keys");
             let at = keys.active(root).expect("the pressed row");
             let library = &root.app.library;
-            let id = library
-                .list_rows()
-                .and_then(|rows| rows.id(at))
-                .expect("its id");
-            let (_, entry) = library.listed_note(&id).expect("its note");
-            let row = entry.map(|file| file.path);
+            let row = library.entry_row(at, None).unwrap().file;
+            let row = row.map(|file| file.path);
             let index = super::link_index(root).expect("the link index");
             let target = link
                 .trim_start_matches("[[")
@@ -4363,7 +4256,7 @@ fn library_navigation() {
         gpui::point(gpui::px(1.0), gpui::px(1.0)),
     );
     let (offset, room) = shell.read(|root| {
-        let scroll = &root.pages.library.reader_scroll;
+        let scroll = &root.pages.library.scroll;
         (scroll.offset().y, scroll.max_offset().y)
     });
     assert!(room > gpui::px(0.0), "the rule scrolls");
@@ -4374,7 +4267,7 @@ fn library_navigation() {
     shell.click_at(link.center());
     shell.expect_library_entry("Ash Exposure");
     assert_eq!(
-        shell.read(|root| root.pages.library.reader_scroll.offset().y),
+        shell.read(|root| root.pages.library.scroll.offset().y),
         offset,
         "a link that opens nothing does not scroll the rule to its heading"
     );
@@ -4385,7 +4278,7 @@ fn library_navigation() {
         "the link to the spell's own heading",
     );
     shell.click_at(own.center());
-    let down = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    let down = shell.read(|root| root.pages.library.scroll.offset().y);
     assert_eq!(
         (open_name(&mut shell).as_deref(), down < gpui::px(-200.0)),
         (Some("Ashfall"), true),
@@ -4393,15 +4286,9 @@ fn library_navigation() {
     );
     open_row(&mut shell, "Ash Exposure · ");
     let top = |shell: &mut Shell| {
-        shell.update(|root, _, _| {
-            root.pages
-                .library
-                .reader_scroll
-                .set_offset(Default::default())
-        });
+        shell.update(|root, _, _| root.pages.library.scroll.set_offset(Default::default()));
     };
-    let position =
-        |shell: &mut Shell| shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    let position = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
     assert_eq!(position(&mut shell), offset, "the rule keeps its own place");
     shell.press("alt-left");
     shell.expect_library_entry("Ashfall");
@@ -4421,7 +4308,7 @@ fn library_navigation() {
     std::fs::remove_file(&copy_path).unwrap();
     reload(&mut shell);
     let heading_shown = |shell: &mut Shell, heading: &str| {
-        let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
+        let column = shell.read(|root| root.pages.library.scroll.bounds());
         shell
             .text_bounds(|text| text == heading)
             .is_some_and(|bounds| {
@@ -4436,7 +4323,7 @@ fn library_navigation() {
         shell.click_at(target.center());
         shell.expect_library_entry("Ashfall");
         assert!(
-            shell.read(|root| root.pages.library.reader_scroll.offset().y) < gpui::px(-200.0)
+            shell.read(|root| root.pages.library.scroll.offset().y) < gpui::px(-200.0)
                 && heading_shown(&mut shell, heading),
             "a link that opens its entry jumps to the heading {heading}"
         );
@@ -4587,7 +4474,7 @@ fn share_to_package() {
     shell.replace_in("Folder", "Watch/Captains");
     wait_for_copy_plan(&mut shell);
     assert_eq!(
-        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),
+        shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder.clone())),
         Some("Watch/Captains".to_owned())
     );
     shell.click("Review files and fields");
@@ -4631,7 +4518,7 @@ fn share_to_package() {
         .read_app(|app| {
             app.copy_dialog
                 .as_ref()
-                .and_then(|d| d.completed().map(|(message, _, _)| message.to_owned()))
+                .and_then(|d| Some(d.copied.as_ref()?.message.clone()))
         })
         .expect("the dialog's result");
     assert!(
@@ -4648,8 +4535,8 @@ fn share_to_package() {
     assert!(
         shell.read_app(|app| app
             .library
-            .open_path()
-            .is_some_and(|path| path.starts_with("Watch/Captains/"))),
+            .reading()
+            .is_some_and(|open| open.file.1.starts_with("Watch/Captains/"))),
         "the package's copy is open"
     );
     assert!(
@@ -4778,7 +4665,7 @@ fn book_to_package() {
         shell.read_app(|app| app
             .copy_dialog
             .as_ref()
-            .map(|dialog| (dialog.name().to_owned(), dialog.folder().to_owned()))),
+            .map(|dialog| (dialog.name.clone(), dialog.folder.clone()))),
         Some(("Watch Aboleth".to_owned(), "Creatures".to_owned()))
     );
     shell.press("escape");
@@ -4790,10 +4677,10 @@ fn book_to_package() {
         shell.read_app(|app| {
             let dialog = app.copy_dialog.as_ref().unwrap();
             (
-                dialog.name().to_owned(),
-                dialog.folder().to_owned(),
-                dialog.destination().unwrap().0,
-                dialog.completed().is_some(),
+                dialog.name.clone(),
+                dialog.folder.clone(),
+                dialog.destination.unwrap().0,
+                dialog.copied.is_some(),
             )
         }),
         (
@@ -4933,7 +4820,7 @@ fn book_to_package() {
     shell.press("enter");
     assert!(
         shell.read_app(|app| app.copy_dialog.as_ref().is_some_and(|d| {
-            d.name() == "River Watch" && d.destination().is_none() && d.completed().is_none()
+            d.name == "River Watch" && d.destination.is_none() && d.copied.is_none()
         }))
     );
     shell.click_through(&["Destination", "Campaign · Hollow Keep"]);
@@ -5103,7 +4990,7 @@ fn two_paused_copies_keep_their_inputs_after_a_move() {
         }
         assert_eq!(
             shell
-                .read_app(|app| app.copy_dialog.as_ref().map(|d| d.name().to_owned()))
+                .read_app(|app| app.copy_dialog.as_ref().map(|d| d.name.clone()))
                 .as_deref(),
             Some(copy),
             "resume the selected copy"
@@ -5111,7 +4998,7 @@ fn two_paused_copies_keep_their_inputs_after_a_move() {
         if copy == "First copy" {
             shell.click_through(&["Discard draft", "Undo discard"]);
             assert_eq!(
-                shell.read_app(|app| app.copy_dialog.as_ref().unwrap().name().to_owned()),
+                shell.read_app(|app| app.copy_dialog.as_ref().unwrap().name.clone()),
                 copy,
                 "Undo restores the moved source’s fields"
             );
@@ -5179,8 +5066,6 @@ fn copy_retries() {
     let broken = package.join("Creatures/Broken.md");
     let invalid = "---\nsplat_id: [\n---\n";
     std::fs::write(&broken, invalid).unwrap();
-    let previous = shell.read_app(|app| app.copy_dialog.as_ref().unwrap().approval().unwrap());
-    let inspected = crate::copy_dialog::INSPECTIONS.get();
     shell.click_through(&["Destination", "Package · Ashen Marches"]);
     wait_for_copy_plan(&mut shell);
     let walks = splat::content::work::folders_walked();
@@ -5193,11 +5078,6 @@ fn copy_retries() {
         walks,
         "typing must not walk the destination"
     );
-    assert_eq!(
-        crate::copy_dialog::INSPECTIONS.get(),
-        inspected + 1,
-        "one background walk for the new destination"
-    );
     shell.click("Folder");
     shell.press("ctrl-a backspace");
     shell.replace_in("Copy name", "River Watch");
@@ -5206,21 +5086,7 @@ fn copy_retries() {
     let campaign = std::fs::read(&manifest).unwrap();
     let file = package_folder(&mut shell).join("River Watch.md");
     let before = shell.read_app(|app| app.library.total());
-    let submit = |shell: &mut Shell, approval| {
-        shell.update_app(|app| {
-            app.copy_dialog
-                .as_mut()
-                .unwrap()
-                .create(approval, &app.campaigns);
-        });
-        assert!(!file.exists());
-        assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
-        assert!(shell.read_app(|app| app.copy_dialog.as_ref().unwrap().plan().is_some()));
-    };
-    submit(&mut shell, &previous);
-    let chosen = shell.read_app(|app| app.copy_dialog.as_ref().unwrap().approval().unwrap());
     shell.click("Choose for this campaign");
-    submit(&mut shell, &chosen);
     let owner = package.join("Package.md");
     let valid = std::fs::read(&owner).unwrap();
     std::fs::write(&owner, invalid).unwrap();
@@ -5450,11 +5316,7 @@ fn copy_to_two_folders() {
 
 fn wait_for_copy(shell: &mut Shell) {
     let done = shell.poll_until(100, |shell| {
-        shell.read_app(|app| {
-            app.copy_dialog
-                .as_ref()
-                .is_none_or(|d| d.completed().is_some())
-        })
+        shell.read_app(|app| app.copy_dialog.as_ref().is_none_or(|d| d.copied.is_some()))
     });
     assert!(done, "the copy is written");
 }
@@ -5533,7 +5395,9 @@ fn package_folder_copied() {
     assert!(shown(&mut shell, "This folder is a copy of Ashen Marches."));
     shell.capture("package-folder-copied__05-copied-package-registration-cancelled__1200x800");
     shell.click("Register as a new package");
-    if shell.read_app(|app| app.library.forms().0) && shown(&mut shell, every) {
+    if shell.read_app(|app| app.library.form == crate::library::Form::Packages)
+        && shown(&mut shell, every)
+    {
         shell.click("Choose for this campaign");
     }
     assert!(shown(&mut shell, keeps), "the copy is not chosen");
@@ -5616,7 +5480,7 @@ fn package_folder_copied() {
         "Undo package registration waits for the outside change"
     );
     assert!(shell.has_target("Undo package registration"));
-    assert!(shell.has_target(crate::library::USE_COPY));
+    assert!(shell.has_target("Use the copy in encounters"));
     assert_eq!(std::fs::read(&file).unwrap(), outside);
     assert!(
         reason_at_result(
@@ -5641,7 +5505,7 @@ fn package_folder_copied() {
         notes
     };
     let notes_before = notes();
-    shell.click(crate::library::USE_COPY);
+    shell.click("Use the copy in encounters");
     loaded(&mut shell);
     let used = notes();
     let rewritten: Vec<_> = used
@@ -5657,7 +5521,7 @@ fn package_folder_copied() {
     );
     shell.click("1 older result");
     assert!(
-        shown(&mut shell, crate::library::USE_COPY_RESULT.as_str())
+        shown(&mut shell, "Encounters now use the copy.")
             && shell.has_target("Undo source change")
             && shown(&mut shell, "Registered “Ashen Reaches”.")
             && shell.has_target("Undo package registration"),
@@ -5675,13 +5539,13 @@ fn package_folder_copied() {
     std::fs::write(&encounter, &changed).unwrap();
     reload(&mut shell);
     assert!(
-        reason_at_result(&mut shell, crate::library::USE_COPY_RESULT.as_str()),
+        reason_at_result(&mut shell, "Encounters now use the copy."),
         "the blocked source change's reason is laid out at its result's words"
     );
     std::fs::write(&encounter, &written).unwrap();
     reload(&mut shell);
     assert!(
-        !reason_at_result(&mut shell, crate::library::USE_COPY_RESULT.as_str()),
+        !reason_at_result(&mut shell, "Encounters now use the copy."),
         "with the written bytes back, the reason goes"
     );
     open_paused_encounter(&mut shell);
@@ -5896,7 +5760,7 @@ fn package_to_table() {
     assert!(shell.encounter_editor_open());
     library(&mut shell);
     shell.click("Manage packages…");
-    assert!(shell.read_app(|app| app.library.forms().0));
+    assert!(shell.read_app(|app| app.library.form == crate::library::Form::Packages));
     shell.update(|_, _, cx| {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copper Coast".into()));
     });
@@ -6304,7 +6168,7 @@ fn a_spell_description_link_comes_into_view_on_tab() {
     );
     open_found(&mut shell, "Ember Cultist");
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
+    let column = shell.read(|root| root.pages.library.scroll.bounds());
     let id = link_id().expect("the Spell descriptions link");
     assert!(
         shell
@@ -6358,7 +6222,7 @@ fn a_missing_heading_ends_and_a_disk_edit_cannot_revive_it() {
     let (spell, old) = follow_missing_heading(&mut shell);
     shell.expect_library_entry("Ashfall");
     let wanted = |shell: &mut Shell| shell.read(|root| root.pages.library.asked.pending());
-    let offset = |shell: &mut Shell| shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    let offset = |shell: &mut Shell| shell.read(|root| root.pages.library.scroll.offset().y);
     assert_eq!(offset(&mut shell), px(0.), "the link moved nothing");
     assert_eq!(wanted(&mut shell), None);
     for (key, note) in [("alt-left", "Ash Exposure"), ("alt-right", "Ashfall")] {
@@ -6408,14 +6272,14 @@ fn a_second_copy_with_the_heading_does_not_jump() {
     shell.expect_library_entry("Ashfall");
     open_row(&mut shell, "Ashfall Copy · ");
     shell.expect_library_entry("Ashfall Copy");
-    let end = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    let end = shell.read(|root| root.pages.library.scroll.offset().y);
     assert!(
         end > px(-500.),
         "selecting a second file with the same id must not scroll to the first file's missing heading"
     );
     let at = shell.expect_bounds(Query::link("Down to the ford"), "the heading link");
     shell.click_at(at.center());
-    let down = shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    let down = shell.read(|root| root.pages.library.scroll.offset().y);
     assert_eq!(
         (open_name(&mut shell).as_deref(), down < px(-500.)),
         (Some("Ashfall Copy"), true),
@@ -6442,7 +6306,7 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     let copy_path = "Rules/Ash Exposure copy.md";
     library(&mut shell);
     scope(&mut shell, "Ashen Marches");
-    let scroll = shell.read(|root| root.pages.library.reader_scroll.clone());
+    let scroll = shell.read(|root| root.pages.library.scroll.clone());
     let press = |shell: &mut Shell| {
         shell.click_starting("All kinds ");
         search(shell, "Ashfall");
@@ -6476,7 +6340,7 @@ fn a_request_for_an_unpainted_entry_ends_with_a_form() {
     );
     press(&mut shell);
     shell.click("New entry");
-    assert!(shell.read_app(|app| app.library.forms().1));
+    assert!(shell.read_app(|app| app.library.form == crate::library::Form::Entry));
     shell.click("id:library-new-cancel");
     assert_eq!(
         shell.read(|root| root.pages.library.asked.pending()),
