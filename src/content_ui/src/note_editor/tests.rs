@@ -235,6 +235,16 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
     assert!(doc.step(true) && doc.step(true));
     assert_eq!(doc.words.as_str(), "Roadabcd\nef.\n\nWolves.\n");
     assert!(doc.step(false));
+    // A link whose file could not be made goes again, and Redo stays.
+    let ferry = doc.words.to_string();
+    let link = doc.model.pick(9..9, "[[Oak]]", LinkEdit::Insert).unwrap();
+    let cancel = LinkEdit::Cancel(link.before);
+    doc.hand(link);
+    let gone = doc.model.pick(9..16, "", cancel).unwrap();
+    doc.hand(gone);
+    assert!(doc.words.as_str() == ferry && doc.step(false));
+    assert_eq!(doc.words.as_str(), "Roadabcd\ng.\n\nWolves.\n");
+    assert!(doc.step(true));
     doc.type_words("h");
     assert!(!doc.step(false), "a new edit ends Redo");
 
@@ -262,6 +272,22 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
     assert!(doc.step(true));
     assert_eq!(doc.words.as_str(), "Old");
     assert_eq!(doc.model.selection(), Some(select(0..3, true)));
+    // A step takes a word after 79 bytes, and never more than 128 bytes.
+    let words = "a".repeat(79);
+    let keys = vec!["é"; 65];
+    for (typed, first) in [
+        (vec![&*words, " y"], 81),
+        (vec![&*words, "b", " y"], 80),
+        (keys, 128),
+    ] {
+        let mut doc = Doc::new("");
+        doc.model.open();
+        typed.iter().for_each(|key| doc.type_words(key));
+        while doc.words.steps().0 > 1 {
+            doc.step(true);
+        }
+        assert_eq!(doc.words.as_str().len(), first);
+    }
 }
 
 fn hits(source: &str, word: &str) -> Vec<Range<usize>> {

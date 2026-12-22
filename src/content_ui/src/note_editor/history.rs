@@ -249,9 +249,8 @@ pub(crate) enum Open {
 
 impl Open {
     pub fn of(joining: Joining, old: &str, new: &str) -> Self {
-        let typed = matches!(joining, Joining::Continues | Joining::AfterMove)
-            && !new.contains('\n')
-            && new.len() <= TYPED_BYTES;
+        let typed =
+            matches!(joining, Joining::Continues | Joining::AfterMove) && !new.contains('\n');
         if joining == Joining::NewThought || (typed && !new.is_empty()) {
             Self::Typing(Instant::now())
         } else if typed && !old.contains('\n') {
@@ -264,8 +263,7 @@ impl Open {
 
 const TYPING_PAUSE: Duration = Duration::from_millis(1_500);
 const WORD_BREAK_BYTES: usize = 80;
-/// A longer insert is a paste: a step of its own.
-const TYPED_BYTES: usize = 32;
+const JOINED_BYTES: usize = 128;
 
 impl Step {
     pub fn join(&mut self, next: &Self) -> bool {
@@ -276,6 +274,7 @@ impl Step {
             (Open::Typing(last), Open::Typing(now))
                 if next.old.is_empty()
                     && now.duration_since(last) < TYPING_PAUSE
+                    && self.new.len() + next.new.len() <= JOINED_BYTES
                     && (self.new.len() < WORD_BREAK_BYTES
                         || !next.new.starts_with(char::is_whitespace))
                     // The caret can be inside the mark that closes a span.

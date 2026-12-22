@@ -169,15 +169,17 @@ impl File {
         let (encode, path) = (self.drafts.writer(), self.path.clone());
         let (held, before) = (held(&self.drafts), self.before.take());
         let write = move || {
-            let result = encode()
-                .map_err(|error| format!("Could not save drafts in {}. {error}", path.display()))
+            let not_saved = |why| format!("Could not save drafts in {}. {why}", path.display());
+            let (bytes, fault) = encode();
+            let result = bytes
+                .map_err(|error| not_saved(error.to_string()))
                 .and_then(|bytes| {
                     file_batch::write(&path, before.as_deref(), &bytes)
                         .map(|_| bytes)
                         .map_err(|why| why.words(&path))
                 });
             let (bytes, error) = match result {
-                Ok(bytes) => (Some(bytes), None),
+                Ok(bytes) => (Some(bytes), fault.map(not_saved)),
                 Err(error) => (before, Some(error)),
             };
             Written { bytes, error, held }
@@ -398,6 +400,21 @@ mod tests {
             .unchanged(&mut file.drafts);
         file.save(None);
         assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
+        // Words that cannot be encoded: the file keeps its last copy, and the DM hears of it.
+        let file = recovery.campaign.as_mut().unwrap();
+        file.drafts
+            .open(&editor, Kind::SESSION_NOTE)
+            .unwrap()
+            .update(
+                &mut file.drafts,
+                std::collections::BTreeMap::from([((), "")]),
+            );
+        file.save(None);
+        assert!(file.at_risk());
+        assert_eq!(recovery.status().unwrap().word, NOT_SAVED);
+        let mut reopened = File::read(&store, Some(Uuid::from_u128(1))).unwrap();
+        let kept = reopened.drafts.claim::<String>(&editor, Kind::SESSION_NOTE);
+        assert_eq!(kept.1.as_deref(), Some("The party waits"));
     }
 
     #[test]
@@ -416,7 +433,7 @@ mod tests {
         let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_SCENES);
         let other = |drafts: &mut Drafts| drafts.claim::<u32>(&editor, Kind::WORLD_NPC);
         let incomplete = serde_json::json!([Uuid::from_u128(3), "Note.md", {
-            "displaced": false, "words": "keep these words"
+            "source": "original", "displaced": false, "words": "keep these words"
         }]);
         file.drafts
             .claim::<serde_json::Value>(&editor, Kind::SESSION_NOTE)

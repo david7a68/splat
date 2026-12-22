@@ -75,7 +75,9 @@ pub struct Drafts {
     changed: bool,
 }
 
-type Words = LazyLock<Value, Box<dyn FnOnce() -> Value + Send>>;
+/// The work, or the last copy of it that could be encoded, with the fault of the newer one.
+type Encoded = (Option<Value>, Option<String>);
+type Words = LazyLock<Encoded, Box<dyn FnOnce() -> Encoded + Send>>;
 
 #[derive(Clone)]
 struct Entry {
@@ -90,7 +92,7 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(value: impl FnOnce() -> Value + Send + 'static, owner: Weak<()>) -> Self {
+    fn new(value: impl FnOnce() -> Encoded + Send + 'static, owner: Weak<()>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             value: Arc::new(LazyLock::new(Box::new(value))),
@@ -101,6 +103,10 @@ impl Entry {
         }
     }
 
+    fn value(&self) -> Option<&Value> {
+        self.value.0.as_ref()
+    }
+
     fn open(&self) -> bool {
         self.owner.strong_count() > 0
     }
@@ -108,19 +114,15 @@ impl Entry {
 
 impl Serialize for Entry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.value.serialize(serializer)
+        self.value().serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for Entry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
-        Ok(Self::new(move || value, Weak::new()))
+        Ok(Self::new(move || (Some(value), None), Weak::new()))
     }
-}
-
-fn encode(work: impl Serialize) -> Value {
-    serde_json::to_value(work).unwrap_or_default()
 }
 
 pub struct Claim {
@@ -153,12 +155,12 @@ impl Claim {
         if !self.can_write(drafts) {
             return;
         }
-        let value = encode(work);
+        let value = serde_json::to_value(work);
         let old = drafts.entries.get(self.key.as_ref());
-        if old.is_some_and(|old| **old.value == value) {
+        if old.is_some_and(|old| old.value.1.is_none() && old.value() == value.as_ref().ok()) {
             self.unchanged(drafts);
         } else {
-            drafts.insert(self.key, Entry::new(move || value, self.editor));
+            drafts.write(self.key, || value, self.editor);
         }
     }
 
@@ -168,7 +170,7 @@ impl Claim {
         work: impl FnOnce() -> T + Send + 'static,
     ) {
         if self.can_write(drafts) {
-            drafts.insert(self.key, Entry::new(|| encode(work()), self.editor));
+            drafts.write(self.key, || serde_json::to_value(work()), self.editor);
         }
     }
 
@@ -240,10 +242,28 @@ impl Drafts {
         self.changed = true;
     }
 
+    fn write(
+        &mut self,
+        key: Key,
+        work: impl FnOnce() -> serde_json::Result<Value> + Send + 'static,
+        owner: Weak<()>,
+    ) {
+        let last = self.entries.get(key.as_ref());
+        let last = last.map(|entry| entry.value.clone());
+        let words = move || match work() {
+            Ok(value) => (Some(value), None),
+            Err(error) => {
+                let last = last.and_then(|last| last.0.clone());
+                (last, Some(error.to_string()))
+            }
+        };
+        self.insert(key, Entry::new(words, owner));
+    }
+
     pub fn multiple_owners(&self, key: &str) -> bool {
-        let rows = |entry: &Entry| match &**entry.value {
-            Value::Array(rows) => rows.len(),
-            Value::Object(rows) => rows.len(),
+        let rows = |entry: &Entry| match entry.value() {
+            Some(Value::Array(rows)) => rows.len(),
+            Some(Value::Object(rows)) => rows.len(),
             _ => 0,
         };
         self.entries.get(key).map_or(0, rows) > 1
@@ -285,15 +305,15 @@ impl Drafts {
     pub fn pending_source<'a, T: Deserialize<'a>>(&'a self, slot: usize) -> Option<T> {
         let key = key::source(slot);
         let entry = self.entries.get(&key).filter(|_| self.is_pending(&key))?;
-        T::deserialize(&**entry.value).ok()
+        T::deserialize(entry.value()?).ok()
     }
 
     pub fn restore_source(&mut self, source: impl Serialize) {
-        let (slot, value) = (self.free_source(), encode(source));
-        self.insert(
-            key::source(slot).into(),
-            Entry::new(move || value, Weak::new()),
+        let (key, value) = (
+            key::source(self.free_source()),
+            serde_json::to_value(source),
         );
+        self.write(key.into(), || value, Weak::new());
     }
 
     pub fn free_source(&self) -> usize {
@@ -325,9 +345,9 @@ impl Drafts {
             Some(entry) if entry.invalid => None,
             Some(entry) if entry.open() => entry.owner.ptr_eq(&editor).then_some(entry.revision),
             Some(entry) => {
-                work = T::deserialize(&**entry.value).ok();
-                entry.invalid = work.is_none();
-                work.is_some().then_some(entry.revision)
+                work = entry.value().and_then(|value| T::deserialize(value).ok());
+                entry.invalid = work.is_none() && entry.value().is_some();
+                (!entry.invalid).then_some(entry.revision)
             }
         };
         let claim = Claim {
@@ -353,9 +373,20 @@ impl Drafts {
         }
     }
 
-    pub fn writer(&self) -> impl FnOnce() -> serde_json::Result<Vec<u8>> + Send + use<> {
-        let file = self.clone();
-        move || serde_json::to_vec(&file)
+    /// Makes the file's bytes, with the fault of an entry that they hold an older copy of or not
+    /// at all.
+    pub fn writer(
+        &self,
+    ) -> impl FnOnce() -> (serde_json::Result<Vec<u8>>, Option<String>) + Send + use<> {
+        let mut file = self.clone();
+        move || {
+            let fault = file
+                .entries
+                .values()
+                .find_map(|entry| entry.value.1.clone());
+            file.entries.retain(|_, entry| entry.value().is_some());
+            (serde_json::to_vec(&file), fault)
+        }
     }
 
     pub fn changed(&self) -> bool {
@@ -393,7 +424,7 @@ mod tests {
         let (editor, other) = (Editor::default(), Editor::default());
         let note = |drafts: &mut Drafts, editor: &Editor| drafts.claim::<String>(editor, "note");
         let saved = |drafts: &Drafts| {
-            let file: Value = serde_json::from_slice(&drafts.writer()().unwrap()).unwrap();
+            let file: Value = serde_json::from_slice(&drafts.writer()().0.unwrap()).unwrap();
             file["entries"]["note"].clone()
         };
         note(&mut drafts, &editor).0.update(&mut drafts, "before");
@@ -432,5 +463,30 @@ mod tests {
             .update(&mut drafts, "other words");
         capture(&mut drafts);
         assert_eq!(saved(&drafts), "same words", "another editor wrote it");
+
+        // Work that JSON cannot hold leaves the last copy, and stops no other entry.
+        let bad = || std::collections::BTreeMap::from([((), "new words")]);
+        for later in [false, true] {
+            for key in ["note", "map"] {
+                let claim = drafts.claim::<String>(&editor, key).0;
+                if later {
+                    claim.defer(&mut drafts, bad);
+                } else {
+                    claim.update(&mut drafts, bad());
+                }
+            }
+            let (file, fault) = drafts.writer()();
+            let file: Value = serde_json::from_slice(&file.unwrap()).unwrap();
+            assert_eq!(file["entries"], serde_json::json!({"note": "same words"}));
+            assert!(fault.is_some() && drafts.changed());
+        }
+        note(&mut drafts, &editor)
+            .0
+            .update(&mut drafts, "same words");
+        drafts
+            .claim::<String>(&editor, "map")
+            .0
+            .update(&mut drafts, 1);
+        assert!(drafts.writer()().1.is_none(), "the next good copy");
     }
 }

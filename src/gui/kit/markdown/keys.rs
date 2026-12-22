@@ -3,7 +3,7 @@ use gpui::App;
 use pulldown_cmark::{Event, Tag, TagEnd};
 use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{Declared, LinkProposal, Proposal};
-use splat_content_ui::note_editor::{Managed, parse};
+use splat_content_ui::note_editor::{Managed, callout::callout, comments::comments, parse};
 use std::ops::Range;
 
 /// A character of the note's words, of a link's destination or of a rule, or a list item's mark.
@@ -108,6 +108,26 @@ fn shown(words: &str) -> Vec<Shown> {
     out
 }
 
+/// Words that no mark can style: comments, link titles, definitions and a callout's first line.
+fn hidden(words: &str) -> Vec<String> {
+    let comments = comments(words).into_iter();
+    let mut out: Vec<_> = comments.map(|at| words[at].to_owned()).collect();
+    let events = parse(words);
+    let definitions = events.reference_definitions().iter();
+    out.extend(definitions.map(|(_, definition)| words[definition.span.clone()].to_owned()));
+    out.extend(events.filter_map(|(event, range)| match event {
+        Event::Start(Tag::Link { title, .. } | Tag::Image { title, .. }) => Some(title.to_string()),
+        Event::Start(Tag::BlockQuote(_)) => {
+            let quote = &words[range];
+            let callout = callout(quote)?;
+            Some(quote[callout.marker.start..callout.line_end].to_owned())
+        }
+        _ => None,
+    }));
+    out.sort_unstable();
+    out
+}
+
 fn applied(words: &str, edit: &Edit) -> String {
     let mut after = words.to_owned();
     after.replace_range(edit.range.clone(), &edit.text);
@@ -117,7 +137,13 @@ fn applied(words: &str, edit: &Edit) -> String {
 fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
     let edit = &proposal.edit;
     let selected = edit.before.range();
-    let (mut before, mut after) = (shown(words), shown(&applied(words, edit)));
+    let changed = applied(words, edit);
+    let (mut before, mut after) = (shown(words), shown(&changed));
+    if matches!(proposal.declared, Declared::Style { .. } | Declared::Pair)
+        && hidden(words) != hidden(&changed)
+    {
+        return None;
+    }
     if !matches!(
         proposal.declared,
         Declared::Style { .. } | Declared::Pair | Declared::Nest { .. }
@@ -136,6 +162,8 @@ fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
             strong,
             on,
         } => {
+            let comments = comments(words);
+            let unseen = |at| comments.iter().any(|comment| comment.contains(&at));
             let style = |shown: &mut Shown, within: &Range<usize>| {
                 let words = !matches!(shown.kind, Some(TagEnd::Link | TagEnd::Item));
                 let inside = within.contains(&shown.at) && words;
@@ -150,17 +178,23 @@ fn same_but_declared(words: &str, proposal: &Proposal) -> Option<bool> {
                 }
                 right
             };
+            let mut changes = false;
             for shown in &mut before {
-                style(shown, from);
+                changes |= !style(shown, from) && !unseen(shown.at);
             }
-            if !after.iter_mut().all(|shown| style(shown, to)) {
+            if !changes || !after.iter_mut().all(|shown| style(shown, to)) {
                 return None;
             }
         }
         Declared::Pair => {
             let own = edit.range.start..edit.range.start + edit.text.len();
-            before.retain(|shown| shown.char != '*' || !edit.range.contains(&shown.at));
-            after.retain(|shown| shown.char != '*' || !own.contains(&shown.at));
+            for (all, own) in [(&mut before, &edit.range), (&mut after, &own)] {
+                let count = all.len();
+                all.retain(|shown| shown.char != '*' || !own.contains(&shown.at));
+                if count - all.len() != own.len() {
+                    return None;
+                }
+            }
         }
         Declared::Nest { moved, out, .. } => {
             for shown in before.iter_mut().filter(|shown| moved.contains(&shown.at)) {

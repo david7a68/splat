@@ -8,6 +8,7 @@ use std::{cell::OnceCell, ops::Range, sync::Arc};
 pub mod callout;
 pub mod comments;
 mod display;
+pub(crate) use display::normalised_at;
 pub use display::{CopiedNote, NotePaste};
 pub mod folds;
 pub mod history;
@@ -106,7 +107,7 @@ impl Selection {
         self.head < self.anchor
     }
 
-    fn map(self, at: impl Fn(usize) -> usize) -> Self {
+    pub(crate) fn map(self, at: impl Fn(usize) -> usize) -> Self {
         Self {
             anchor: NoteByte(at(self.anchor.0)),
             head: NoteByte(at(self.head.0)),
