@@ -130,8 +130,8 @@ pub fn load_snapshot(
     modules: &[Module],
     unregistered: &[Module],
 ) -> Result<Snapshot, String> {
-    let file = CampaignDocument::load_with_modules(campaign, modules)?;
-    let mut snapshot = Snapshot::new(file, Catalogue::load(modules, Some(campaign))?);
+    let (file, catalogue) = Catalogue::load_with_document(modules, campaign)?;
+    let mut snapshot = Snapshot::new(file, catalogue);
     for choice in &snapshot.file.selections {
         let known = modules.iter().chain(unregistered);
         let mut known = known.filter(|module| Some(module.id) == choice.package.id);

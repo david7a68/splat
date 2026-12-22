@@ -527,8 +527,9 @@ impl Shell {
             }
             assert!(pass < 10, "background reads did not settle");
             self.update_root(|root, _, _| {
-                let busy = reads.iter().filter(|(busy, _)| *busy);
-                busy.for_each(|(_, wait)| wait(&mut root.app));
+                // The next frame can take this result and start its own work before the others end.
+                let next = reads.iter().find(|(busy, _)| *busy);
+                next.expect("a read is busy").1(&mut root.app);
             });
             self.cx.run_until_parked();
         }

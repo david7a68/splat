@@ -448,6 +448,14 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     assert!(!shell.has_target("Copy 279"));
     select(&mut shell, "Copy 279");
     assert!(shell.has_target("Copy 279") && !shell.has_target("Copy 50"));
+    let copies = (0..280).filter_map(|at| shell.bounds(&format!("Copy {at}")));
+    let copies = copies.collect::<Vec<_>>();
+    let seen = (copies.iter()).filter(|row| row.bottom() > view.top() && row.top() < view.bottom());
+    assert!(
+        copies.len() <= seen.count() + 2,
+        "{} rows are built: those in view and one on each side",
+        copies.len()
+    );
     shell.capture("run-large-roster__05-last-row-selected__960x640");
     // A row reached by key is built, and its rule opens and closes by key.
     select(&mut shell, "Copy 51");

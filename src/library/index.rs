@@ -1,6 +1,7 @@
 //! The Library's lists and its search. A changed note changes only its own words here.
 use super::{Loaded, Note, Owner, Scope, Section};
 use crate::design::memo::{Revised, Revision};
+use crate::lookup::Origin;
 use crate::matching::{Postings, Rank, SearchIndex, Typed};
 use crate::state_context::StateContext;
 use splat::content::creature_filter::{Choices, Facet, Facets, FactIndex, Filter, Query};
@@ -18,6 +19,11 @@ pub(super) fn searched_path(path: &str) -> String {
 
 fn number(at: usize) -> u32 {
     u32::try_from(at).expect("fewer than 2^32 notes")
+}
+
+fn origin(note: &Note) -> Origin {
+    let campaign = matches!(note.owner, Owner::Campaign(_));
+    crate::lookup::entry_origin(note.entry.as_ref(), campaign)
 }
 
 fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
@@ -41,9 +47,9 @@ pub struct LibraryIndex {
     facts: FactIndex,
     facets: Vec<Option<Facets>>,
     sections: Vec<Section>,
+    origins: Vec<Origin>,
     keys: Vec<Vec<(String, u64)>>,
     order: Vec<u32>,
-    rank: Vec<u32>,
     lists: HashMap<Place, Arc<[u32]>>,
     abouts: HashMap<Uuid, usize>,
     packages: HashMap<Uuid, PackageCount>,
@@ -54,7 +60,7 @@ pub struct LibraryIndex {
 /// The rows of a list or a search.
 pub struct Found {
     notes: Arc<[u32]>,
-    rows: HashMap<u32, usize>,
+    rows: Vec<Option<u32>>,
     excerpts: HashMap<usize, OnceLock<Option<String>>>,
     terms: Vec<String>,
     typo_from: usize,
@@ -75,7 +81,7 @@ impl Found {
     }
 
     pub fn row_of(&self, note: usize) -> Option<usize> {
-        self.rows.get(&number(note)).copied()
+        self.rows.get(note)?.map(|row| row as usize)
     }
 
     /// The first row that only a close name brought in.
@@ -213,12 +219,12 @@ impl LibraryIndex {
             facts: FactIndex::new(facts.filter_map(|(at, f)| Some((number(at), f.as_ref()?)))),
             facets,
             sections: notes.iter().map(Note::section).collect(),
+            origins: notes.iter().map(origin).collect(),
             keys: notes
                 .iter()
                 .map(|note| super::natural_key(note.name()))
                 .collect(),
             order: (0..notes.len()).map(number).collect(),
-            rank: Vec::new(),
             lists: HashMap::new(),
             abouts: HashMap::new(),
             packages: HashMap::new(),
@@ -235,6 +241,7 @@ impl LibraryIndex {
         if at == self.facets.len() {
             self.facets.push(None);
             self.sections.push(Section::All);
+            self.origins.push(Origin::Book);
             self.keys.push(Vec::new());
             self.order.push(number(at));
         }
@@ -245,6 +252,7 @@ impl LibraryIndex {
         self.facts
             .apply(number(at), self.facets[at].as_ref(), facets.as_ref());
         self.facets[at] = facets;
+        self.origins[at] = origin(note);
         self.choices = Mutex::default();
         if moved {
             self.sections[at] = note.section();
@@ -258,13 +266,11 @@ impl LibraryIndex {
         let keys = &self.keys;
         self.order
             .sort_by(|&a, &b| (&keys[a as usize], a).cmp(&(&keys[b as usize], b)));
-        self.rank = vec![0; self.order.len()];
         let mut lists = HashMap::<Place, Vec<u32>>::new();
         self.abouts.clear();
         self.packages.clear();
-        for (row, &number) in self.order.iter().enumerate() {
+        for &number in &self.order {
             let at = number as usize;
-            self.rank[at] = u32::try_from(row).expect("as many rows as notes");
             let note = &loaded.notes[at];
             let own = match &note.owner {
                 Owner::Builtin => Scope::Builtin,
@@ -347,13 +353,18 @@ impl LibraryIndex {
         self.find_with_text(loaded, place, query, filter, bodies)
     }
 
+    /// The row of each note in a list.
+    fn rows_of(&self, list: &[u32]) -> Vec<Option<u32>> {
+        let mut rows = vec![None; self.order.len()];
+        for (row, &at) in list.iter().enumerate() {
+            rows[at as usize] = Some(number(row));
+        }
+        rows
+    }
+
     fn found(&self, notes: Arc<[u32]>, terms: Vec<String>, typo_from: usize) -> Found {
         Found {
-            rows: notes
-                .iter()
-                .enumerate()
-                .map(|(row, &at)| (at, row))
-                .collect(),
+            rows: self.rows_of(&notes),
             notes,
             excerpts: HashMap::new(),
             terms,
@@ -396,37 +407,31 @@ impl LibraryIndex {
             (found.len() < limit).then_some(found)
         })
         .expect("the scope is a source");
-        let kept = |at: usize| {
-            loaded.in_scope(at, scope)
-                && (section == Section::All || self.sections[at] == section)
-                && (filter.is_empty()
-                    || self.facets[at].as_ref().is_some_and(|f| filter.matches(f)))
-        };
-        let origin = |at: usize| {
-            let note = &loaded.notes[at];
-            let campaign = matches!(note.owner, Owner::Campaign(_));
-            crate::lookup::entry_origin(note.entry.as_ref(), campaign)
+        let listed = self.rows_of(&list);
+        let row = |at: usize| {
+            let facets = self.facets[at].as_ref();
+            let kept = filter.is_empty() || facets.is_some_and(|f| filter.matches(f));
+            listed[at].filter(|_| kept)
         };
         let mut found: Vec<_> = smallest
             .iter()
             .filter_map(|&number| {
                 let at = number as usize;
-                let facets = self.facets[at].as_ref();
+                let (row, facets) = (row(at)?, self.facets[at].as_ref());
                 let rank = loaded.notes[at].search_rank(section, &parsed, &typed, facets)?;
                 let rank = bodies.remove(&at).map_or(rank, |body| rank.min(body));
-                kept(at).then(|| (rank, origin(at), self.rank[at], number))
+                Some((rank, self.origins[at], row, number))
             })
             .collect();
-        bodies.retain(|&at, _| kept(at) && parsed.accepts_facts(self.facets[at].as_ref()));
-        found.extend(
-            bodies
-                .iter()
-                .map(|(&at, &rank)| (rank, origin(at), self.rank[at], number(at))),
-        );
+        bodies.retain(|&at, rank| {
+            let row = row(at).filter(|_| parsed.accepts_facts(self.facets[at].as_ref()));
+            found.extend(row.map(|row| (*rank, self.origins[at], row, number(at))));
+            row.is_some()
+        });
         if parsed.words.is_empty() {
             found.sort_unstable_by_key(|&(_, _, row, _)| row);
         } else {
-            found.sort_unstable_by(|a, b| (a.0, &a.1, a.2).cmp(&(b.0, &b.1, b.2)));
+            found.sort_unstable();
         }
         let typo_from = found.iter().position(|(rank, ..)| rank.typo);
         let notes: Arc<[u32]> = found.into_iter().map(|(.., at)| at).collect();
