@@ -24,7 +24,7 @@ use splat_content_ui::requests::Ask;
 pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -108,7 +108,7 @@ enum Agenda {
 pub struct Plan<'a> {
     pub targets: Arc<plan::Targets>,
     pub fights: &'a [PlanFight],
-    pub fight_of_run: &'a std::collections::HashMap<Uuid, usize>,
+    pub fight_of_run: &'a HashMap<Uuid, usize>,
     pub saved_runs: &'a crate::saved_runs::SavedRuns,
     pub saved_runs_revision: design::memo::Revision,
     pub fights_revision: design::memo::Revision,
@@ -127,8 +127,8 @@ pub struct Plan<'a> {
 #[cfg(test)]
 impl Plan<'_> {
     fn empty(revision: design::memo::Revision) -> Self {
-        static NO_FIGHTS: std::sync::LazyLock<std::collections::HashMap<Uuid, usize>> =
-            std::sync::LazyLock::new(std::collections::HashMap::new);
+        static NO_FIGHTS: std::sync::LazyLock<HashMap<Uuid, usize>> =
+            std::sync::LazyLock::new(HashMap::new);
         Self {
             targets: Default::default(),
             fights: &[],
@@ -177,7 +177,7 @@ struct TonightLinks {
 pub struct Sessions {
     pub acts: design::acts::Acts<Sessions>,
     pub thread_acts: design::acts::Acts<Sessions>,
-    left: std::collections::HashMap<String, (files::Left, u64)>,
+    left: HashMap<Option<Uuid>, HashMap<String, (files::Left, u64)>>,
 
     campaign: Option<Campaign>,
     folder: Option<PathBuf>,
@@ -188,7 +188,7 @@ pub struct Sessions {
     folder_read: super::folder_read::SessionFolder,
     notes: design::memo::Revised<Vec<Note>>,
     notes_revision: u64,
-    ids: design::memo::Memo<design::memo::Revision, Arc<std::collections::HashMap<Uuid, usize>>>,
+    ids: design::memo::Memo<design::memo::Revision, Arc<HashMap<Uuid, usize>>>,
     disk_checks: u64,
     last_check: Option<f64>,
     last_scan: Option<f64>,
@@ -311,6 +311,7 @@ impl Sessions {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
             self.open_campaign(active);
         }
+        self.acts.open(self.page_shown());
         self.link_book(book);
         book.open(self.folder.as_deref());
         self.follow_fight(book);
@@ -390,11 +391,13 @@ impl Sessions {
     fn open_campaign(&mut self, active: Option<&Campaign>) {
         self.flush();
         self.draft_editor = Default::default();
-        self.draft = None;
+        if let (Some(id), Some(draft)) = (self.selected, self.draft.take()) {
+            self.rewards.park(id, draft);
+        }
         self.template_draft = None;
-        self.acts.clear();
-        self.thread_acts.clear();
-        self.left.clear();
+        let id = active.map(|campaign| campaign.id);
+        self.acts.campaign(id);
+        self.thread_acts.campaign(id);
         self.deleting = None;
         self.selected = None;
         self.before_panel = None;
@@ -405,7 +408,7 @@ impl Sessions {
         self.other_forms.clear();
         self.scenes = Default::default();
         self.scene_drafts = Default::default();
-        self.rewards = Default::default();
+        self.rewards.close();
         self.reads = Default::default();
         self.travel = Default::default();
         self.threads = threads::State::default();
@@ -659,7 +662,6 @@ impl Sessions {
         if self.selected != session {
             self.scene_drafts.select(session);
             self.scenes = Default::default();
-            self.end_refusal();
         }
         self.deleting = None;
         self.reads.forget();
@@ -679,17 +681,6 @@ impl Sessions {
         self.asks_to_record = false;
         self.confirm_again = None;
         self.refresh_recordings();
-    }
-
-    fn end_refusal(&mut self) {
-        let refusal = self
-            .acts
-            .newest_first()
-            .find(|act| design::acts::Acts::is_refusal(act));
-        let refusal = refusal.map(|act| act.id);
-        if let Some(id) = refusal {
-            self.acts.dismiss(id);
-        }
     }
 
     pub fn chosen_session(&self) -> Option<Option<Uuid>> {
@@ -761,7 +752,7 @@ impl Sessions {
 
     pub fn set_on_page(&mut self, on_page: bool) {
         if self.on_page && !on_page {
-            self.end_refusal();
+            self.acts.take_refusal();
         }
         self.on_page = on_page;
     }
@@ -1312,7 +1303,7 @@ mod tests {
     }
 
     #[test]
-    fn a_deleted_template_waits_for_its_folder_and_ends_with_its_campaign() {
+    fn a_deleted_template_waits_for_its_folder_and_its_campaign() {
         let (_dirs, [a, b]) = two_campaigns();
         let (mut sessions, mut book) = opened(&a);
         sessions.select_template("Mine");
@@ -1330,6 +1321,9 @@ mod tests {
         sessions.gv_delete_template("Mine");
         sessions.poll(&StateContext::new(), Some(&b), &mut book);
         assert!(sessions.acts.is_empty() && !path.exists());
+        sessions.poll(&StateContext::new(), Some(&a), &mut book);
+        assert_eq!(undo(&mut sessions, "Undo delete Mine"), None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "Mine");
     }
 
     #[test]

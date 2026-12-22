@@ -122,8 +122,8 @@ pub struct Encounters {
     pub row_acts: Acts<Encounters>,
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
-    /// The results of the other campaigns: an Undo can hold the only copy of the DM's words.
-    parked: HashMap<Uuid, (Acts<Encounters>, settings::Settings)>,
+    /// The unsaved settings of the other campaigns.
+    parked: HashMap<Uuid, settings::Settings>,
     save_failed: Option<String>,
     pub expanded: Option<String>,
     pub row_focus: Option<String>,
@@ -235,10 +235,7 @@ impl Encounters {
 
     /// Why the last act did nothing, for the page that asked for it.
     pub fn take_refusal(&mut self) -> Option<String> {
-        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act))?;
-        let (id, words) = (refusal.id, refusal.words.clone());
-        self.acts.dismiss(id);
-        Some(words)
+        self.acts.take_refusal()
     }
 
     // Reading.
@@ -260,11 +257,9 @@ impl Encounters {
         self.show(None, None);
         if !same {
             self.recent.clear();
-            let (acts, settings) = self.parked.remove(&campaign.id).unwrap_or_default();
-            let kept = (
-                std::mem::replace(&mut self.acts, acts),
-                std::mem::replace(&mut self.settings, settings),
-            );
+            self.acts.campaign(Some(campaign.id));
+            let settings = self.parked.remove(&campaign.id).unwrap_or_default();
+            let kept = std::mem::replace(&mut self.settings, settings);
             if let Some(old) = &self.active {
                 self.parked.insert(old.id, kept);
             }

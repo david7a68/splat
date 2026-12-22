@@ -115,7 +115,7 @@ impl Party {
         if local != self.campaign {
             self.campaign = local;
             self.linked.clear();
-            self.acts.clear();
+            self.acts.campaign(local);
             self.stopping = None;
             self.sync_stopped = false;
             self.wants_combat_sync = false;

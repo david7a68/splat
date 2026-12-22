@@ -278,23 +278,15 @@ fn messages(
     let plan = sessions.agenda_open();
     let mut rows = Vec::new();
     if !plan || sessions.gv_editing_group_here(group_open) {
-        rows = super::acts(
-            root,
-            "session-acts",
-            scope,
-            crate::sessions::page::Sessions::act_here,
-            cx,
-        );
+        rows = super::acts(root, "session-acts", scope, cx);
     }
     let standing = dated.into_iter().chain(elsewhere);
     rows.extend(standing.map(IntoElement::into_any_element));
     let act = root.app.sessions.event_act.filter(|_| !plan);
-    let shown = |found: &crate::design::acts::Act<_>| Some(found.id) == act;
     rows.extend(timeline::acts(
-        root,
         "session-timeline-acts",
         scope,
-        shown,
+        act.and_then(|id| root.app.timeline.act(id)),
         cx,
     ));
     rows
@@ -674,13 +666,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
     let has_draft = root.app.sessions.gv_has_draft();
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx));
     let scope = kit::UndoScope::new("session-gone");
-    let footer = super::acts(
-        root,
-        "session-gone-acts",
-        &scope,
-        crate::sessions::page::Sessions::act_here,
-        cx,
-    );
+    let footer = super::acts(root, "session-gone-acts", &scope, cx);
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
     kit::Pane::editor(
         "session-gone",

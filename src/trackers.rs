@@ -147,13 +147,9 @@ pub struct Trackers {
     pub acts: Acts<Trackers>,
     /// The results of deletions from a history, by house rule note and entry.
     pub deleted: Acts<Trackers>,
-    /// The house rule note of the last deletion: a refusal shows there.
-    pub deleted_in: Option<Uuid>,
     made: HashMap<String, Rc<Made>>,
     /// By object: the act that the DM added to the Timeline, its event, and whether it is there.
     added: HashMap<String, (Rc<Made>, String, bool)>,
-    /// The results of the campaigns that were open before.
-    shelved: HashMap<PathBuf, (Acts<Trackers>, Acts<Trackers>)>,
     /// Where the last act was made: Ctrl+Z works there.
     pub pressed_in: AskedIn,
     pub asking: Option<Asking>,
@@ -215,24 +211,15 @@ impl Trackers {
     }
 
     fn change_campaign(&mut self, campaign: Option<&Campaign>) {
-        let mut shelved = std::mem::take(&mut self.shelved);
-        if let Some(old) = &self.campaign {
-            let results = (
-                std::mem::take(&mut self.acts),
-                std::mem::take(&mut self.deleted),
-            );
-            shelved.insert(old.path.clone(), results);
-        }
-        let (acts, deleted) = campaign
-            .and_then(|campaign| shelved.remove(&campaign.path))
-            .unwrap_or_default();
+        let id = campaign.map(|campaign| campaign.id);
+        self.acts.campaign(id);
+        self.deleted.campaign(id);
         *self = Self {
             campaign: campaign.cloned(),
             played: self.played,
             next_id: self.next_id,
-            acts,
-            deleted,
-            shelved,
+            acts: std::mem::take(&mut self.acts),
+            deleted: std::mem::take(&mut self.deleted),
             ..Self::default()
         };
         self.revision.revise(|_| Changed::Yes);

@@ -253,7 +253,7 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
         let outside = hob().replace("calm", "calm # From a sync.");
         desk.put(HOB, &outside);
         write(&mut desk);
-        assert_eq!(desk.reader.error(), None, "{name}");
+        assert_eq!(desk.reader.acts.refusal(), None, "{name}");
         let written = desk.read(HOB);
         assert!(
             written.contains("calm # From a sync.\n"),
@@ -306,7 +306,7 @@ fn every_write_keeps_the_words_of_others_and_undo_gives_back_the_exact_bytes() {
                 Some(FieldState::Failed(_))
             );
             assert!(
-                failed || desk.reader.error().is_some(),
+                failed || desk.reader.acts.refusal().is_some(),
                 "{name}: it says so"
             );
             assert_eq!(
@@ -336,8 +336,11 @@ fn a_change_belongs_to_its_campaign_and_the_last_one_has_the_undo() {
     let other = Campaign::local(Uuid::from_u128(78), "Copy", copy.dir.path());
     let index = Arc::new(ContentIndex::load(&[], Some(&other)).unwrap());
     (desk.reader).follow_index(Some(&other), Some(&index), false);
-    assert!(desk.undo().unwrap_err().contains("another campaign"));
+    assert_eq!(desk.undo().unwrap_err(), "No Undo.");
     assert_eq!((copy.read(HOB), desk.read(HOB)), (written.clone(), written));
+    desk.load();
+    desk.undo().unwrap();
+    assert_eq!(desk.read(HOB), first, "its campaign has the Undo again");
 }
 
 #[test]
@@ -668,7 +671,7 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     let before = desk.read(story);
     desk.put(story, &changed);
     desk.reader.save_log();
-    assert!(desk.reader.error().is_some());
+    assert!(desk.reader.acts.refusal().is_some());
     assert_eq!(desk.read(story), changed);
     assert_eq!(
         desk.reader.log_view(item, &index).unwrap().words,
@@ -722,6 +725,14 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
         let why = desk.file_error();
         assert!(why.contains(words), "{why} does not name {words}");
         assert!(desk.exists(HOB));
+        for (open, shown) in [(note.id, 1), (Uuid::from_u128(77), 0)] {
+            let on_page = |owner: &str| desk.files.shows_act(owner, Some(open), true);
+            assert_eq!(
+                desk.files.acts.shown(on_page).count(),
+                shown,
+                "its own note"
+            );
+        }
     };
     // Each file is read at the click, not at the last load.
     let board = r#"{"nodes":[{"type":"file","id":"a","x":0,"y":0,"width":240,"height":180,"file":"NPCs/Hob.md"}],"edges":[]}"#;
@@ -746,6 +757,9 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
     refused(&mut desk, "2 files");
     let offers = &desk.files.acts.newest_first().next().unwrap().offers;
     assert_eq!(offers.len(), 3, "both files and the list");
+    desk.files.follow(None, None, false);
+    desk.load();
+    assert_eq!(desk.files.acts.refusal(), None, "it ends with its campaign");
     for path in ["A.md", "B.md"] {
         fs::remove_file(desk.dir.path().join(path)).unwrap();
     }
@@ -1044,7 +1058,7 @@ fn two_files_with_one_id_are_two_notes_after_a_choice() {
     let other = typed(8, "Sparrow", "splat_type: npc", "");
     desk.put(copy, &other);
     desk.reader.separate(twin);
-    assert!(desk.reader.error().is_some());
+    assert!(desk.reader.acts.refusal().is_some());
     assert_eq!(desk.read(copy), other);
     let later = hob() + "Later words.\n";
     desk.put(copy, &later);

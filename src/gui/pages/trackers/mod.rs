@@ -159,14 +159,9 @@ pub(crate) fn results(
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let app = &root.app;
-    // Another campaign's events wait for their Timeline.
-    let events = app.tracker_events.newest_first().filter(|act| {
-        let own = app.timeline.path().zip(act.object.split_once('\n'));
-        own.is_some_and(|(path, (file, event))| {
-            let there = act.refused.is_some() || app.timeline.position(event).is_some();
-            there && path.to_string_lossy() == file
-        })
-    });
+    let events = app.tracker_events.newest_first();
+    let events =
+        events.filter(|act| act.refused.is_some() || app.timeline.position(&act.object).is_some());
     let mut lines = kit::acts(
         "tracker-events",
         scope,

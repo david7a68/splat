@@ -49,10 +49,13 @@ pub fn guarded<'a, W: ?Sized + 'static>(
     store: fn(&mut W) -> &mut Acts<W>,
     Guard { blocked, allow }: Guard,
 ) -> Vec<AnyElement> {
-    let mut lines = acts.into_iter().map(|act| {
+    let (mut shown, mut older, mut newest) = (Vec::new(), Vec::new(), true);
+    for act in acts {
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
         let refusal = Acts::is_refusal(act);
+        // A refusal does not hide the result under it.
+        let first = refusal || (std::mem::take(&mut newest) && !act.dismissed);
         let (tone, words) = match &act.refused {
             _ if refusal => (Tone::Warning, act.words.clone()),
             Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
@@ -79,24 +82,15 @@ pub fn guarded<'a, W: ?Sized + 'static>(
                     .on_click(super::clicked(cx, move |root| run(world(root)))),
             );
         }
-        let line = message
-            .dismiss(
-                IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message").on_click(
-                    super::clicked(cx, move |root| store(world(root)).dismiss(order)),
-                ),
-            )
-            .into_any_element();
-        (refusal, line)
-    });
-    let mut shown = Vec::new();
-    // A refusal does not hide the result under it.
-    for (refusal, line) in lines.by_ref() {
-        shown.push(line);
-        if !refusal {
-            break;
+        if first || act.undo.is_none() {
+            let close = IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message");
+            message = message.dismiss(close.on_click(super::clicked(cx, move |root| {
+                store(world(root)).dismiss(order);
+            })));
         }
+        let lines = if first { &mut shown } else { &mut older };
+        lines.push(message.into_any_element());
     }
-    let older: Vec<_> = lines.map(|(_, line)| line).collect();
     if !older.is_empty() {
         let title = match older.len() {
             1 => "1 older result".to_owned(),

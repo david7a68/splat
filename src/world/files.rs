@@ -393,6 +393,7 @@ impl Files {
         let moved = generation(self.index.as_ref()) != generation(index);
         if self.campaign.as_ref() != campaign {
             self.campaign = campaign.cloned();
+            self.acts.campaign(campaign.map(|campaign| campaign.id));
             self.rename = None;
         }
         if moved {
@@ -442,6 +443,13 @@ impl Files {
     fn read_again(&mut self, path: &str) {
         if let Some(campaign) = &self.campaign {
             self.reload.add(Changed::note(campaign.id, path));
+        }
+    }
+
+    fn refuse(&mut self, note: &Note, why: String) {
+        self.acts.refuse(why);
+        if let Some(campaign) = &self.campaign {
+            self.acts.owned_by(Self::object(campaign, note.id));
         }
     }
 
@@ -521,7 +529,7 @@ impl Files {
     pub fn delete(&mut self, note: &Note) {
         if let Err(used) = self.try_delete(note) {
             self.read_again(&note.path);
-            self.acts.refuse(used.why);
+            self.refuse(note, used.why);
             let Some(index) = &self.index else { return };
             for path in used.links.iter().take(3) {
                 if let Some(at) = index.at_path(path) {
@@ -606,7 +614,7 @@ impl Files {
         });
         if let Err(why) = moved {
             self.read_again(&note.path);
-            self.acts.refuse(why);
+            self.refuse(note, why);
         }
     }
 

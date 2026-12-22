@@ -1,7 +1,7 @@
 //! The Notes panel beside another page (`Sessions::notes_panel`, Ctrl+J): the note of the session
 //! being played, from its `## What happened` on, with its title, date, state and close icon.
 use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::{NotesPanel, Sessions};
+use crate::sessions::page::NotesPanel;
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
 use theme::{S, Type, colors};
 
@@ -73,7 +73,7 @@ pub(super) fn render(
         }
     };
     let scope = kit::UndoScope::new("notes-panel");
-    let footer = super::acts(root, "notes-panel-acts", &scope, Sessions::act_here, cx);
+    let footer = super::acts(root, "notes-panel-acts", &scope, cx);
     let header = kit::v_flex().child(head).child(kit::rule().my(S));
     let panel = kit::Pane::editor("notes-panel", &scope, header, body)
         .inset()
