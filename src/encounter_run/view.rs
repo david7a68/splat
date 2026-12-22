@@ -311,22 +311,6 @@ impl Run {
         }
     }
 
-    pub fn row_click_words(&self, index: usize) -> &'static str {
-        match &self.armed() {
-            Some(_) if self.save_caster().is_some() => {
-                "Click to add or remove this target. Shift: its save has advantage. Ctrl: disadvantage. Right-click or Shift+F10 to record the save."
-            }
-            Some(armed) if armed.actor == index => "This row is acting. Click another row.",
-            Some(armed) if self.player(armed.actor) => {
-                "Click and type the player’s damage. Shift or Ctrl sets advantage or disadvantage for Roll for them."
-            }
-            Some(_) => {
-                "Click to roll against it. Shift+click: advantage. Ctrl+click: disadvantage."
-            }
-            None => "Ctrl+click adds it to the targets, or takes it back.",
-        }
-    }
-
     pub fn toggle_half(&mut self, index: usize) {
         if !self.can_toggle_half(index) {
             return;
@@ -693,12 +677,6 @@ pub fn presence_action(present: bool) -> (&'static str, &'static str) {
     } else {
         ("Mark present", "Give this participant turns again")
     }
-}
-
-pub fn death_save_words(successes: u8, failures: u8) -> String {
-    let s = if successes == 1 { "" } else { "es" };
-    let f = if failures == 1 { "" } else { "s" };
-    format!("{successes} success{s} · {failures} failure{f}")
 }
 
 pub fn concentration_mark() -> (String, crate::design::Color) {

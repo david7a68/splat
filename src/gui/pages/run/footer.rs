@@ -163,10 +163,10 @@ fn close_dialog(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (verb, closing, now) = if super::is_running(run) {
-        ("Pause", "Pausing", "pause")
+    let (verb, closing) = if super::is_running(run) {
+        ("Pause", "Pausing")
     } else {
-        ("Close", "Closing", "close")
+        ("Close", "Closing")
     };
     let not_saved = run.save_problem();
     let loses_draft = super::loses_draft(root);
@@ -233,11 +233,7 @@ fn close_dialog(
     let lose = (not_saved || loses).then(|| {
         kit::Button::destructive("run-close-lose", format!("{verb} and lose changes"))
             .blocked(block)
-            .on_click(close(
-                move |run| not_saved || run.close_run().is_ok(),
-                true,
-                cx,
-            ))
+            .on_click(close(not_saved, true, cx))
     });
     let keep = kit::Button::secondary("run-close-keep", crate::encounters::BACK_TO_FIGHT);
     let keep = keep.on_click(on_run(cx, move |run| {
@@ -247,24 +243,13 @@ fn close_dialog(
         }
     }));
     let last = if not_saved {
-        let words = if loses {
-            "Save as a new file".to_owned()
-        } else {
-            format!("Save as a new file and {now}")
-        };
-        let save = move |run: &mut Run| {
-            let saved = run.save_as_new_run().is_ok();
-            if saved && loses {
-                run.dismiss_dialog();
-            }
-            saved && !loses && run.close_run().is_ok()
-        };
-        let button = kit::Button::primary("run-close-save-new", words);
-        Some(button.on_click(close(save, false, cx)))
+        let save = kit::Button::primary("run-close-save-new", "Save as a new file");
+        Some(save.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+            root.app.with_run_file(|run| run.save_as_new_run().is_ok());
+        })))
     } else {
         let button = kit::Button::secondary("run-close-now", format!("{verb} now"));
-        let button = button.on_click(close(|run| run.close_run().is_ok(), false, cx));
-        (!loses).then_some(button)
+        (!loses).then(|| button.on_click(close(false, false, cx)))
     };
     let last = last.map(|button| button.blocked(block));
     let actions = lose.into_iter().chain([keep]).chain(last);
@@ -273,18 +258,14 @@ fn close_dialog(
         .present(window, cx)
 }
 
-fn close(
-    act: impl Fn(&mut Run) -> bool + 'static,
-    discard: bool,
-    cx: &Context<SplatRoot>,
-) -> super::OnClick {
-    let root = cx.entity();
-    Box::new(move |_, _, cx| {
-        root.update(cx, |root, cx| {
-            if root.app.with_run_file(&act).unwrap_or(false) {
-                super::closed(root, discard, cx);
-            }
-            cx.notify();
-        });
-    })
+fn close(unsaved: bool, discard: bool, cx: &Context<SplatRoot>) -> super::OnClick {
+    Box::new(cx.listener(move |root: &mut SplatRoot, _, _, cx| {
+        let done = root
+            .app
+            .with_run_file(|run| run.close_run().is_ok() || unsaved);
+        if done == Some(true) {
+            super::closed(root, discard, cx);
+        }
+        cx.notify();
+    }))
 }

@@ -165,7 +165,6 @@ pub(super) fn add_to_fight(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Butto
     kit::Button::quiet("run-add-to-fight", "Add to fight")
         .opens_form()
         .icon(icons::ADD)
-        .name("Add to fight")
         .hint("Add an encounter group or a creature (Ctrl+G)")
         .density(Density::Read)
         .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)

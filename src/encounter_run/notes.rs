@@ -239,24 +239,19 @@ impl Run {
             let name = rows.find(bad)?.shown_name();
             Some(format!("Enter a whole initiative total for {name}."))
         };
-        let faults = !self.roster_faults.is_empty();
-        faults
-            .then(|| "Fix the unread row first.".to_owned())
-            .or_else(typed)
-            .or_else(|| self.state.not_ready())
+        if !self.roster_faults.is_empty() {
+            return Some("Fix the unread row first.".to_owned());
+        }
+        typed().or_else(|| self.state.not_ready())
     }
 
     pub fn close_note(&self, pending_forms: bool) -> &'static str {
-        match self.state.phase {
-            Phase::Setup if self.untouched_setup(pending_forms) => {
-                "Nothing was done, so no run is kept."
-            }
-            Phase::Setup => "The fight stays saved, in setup.",
-            Phase::Running if self.syncs.values().any(|sync| sync.enabled) => {
-                "The fight stays saved. Sync stops."
-            }
-            Phase::Running => "The fight stays saved. Resume it from Encounters.",
-            Phase::Ended { .. } => "The fight stays saved.",
+        if self.untouched_setup(pending_forms) {
+            "Nothing was done, so no run is kept."
+        } else if self.syncs.values().any(|sync| sync.enabled) {
+            "The fight stays saved. Sync stops."
+        } else {
+            "The fight stays saved."
         }
     }
 }

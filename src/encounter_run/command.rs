@@ -163,19 +163,7 @@ impl Run {
         });
         (self.dock.reroll, self.dock.offer) = (None, None);
         self.error = None;
-        self.notice = typed.filter(|_| !setup).map(|(index, total)| {
-            let name = self.rows()[index].shown_name();
-            let waits = self.current() == Some(index) && self.state.moves_after_turn().is_some();
-            let when = if waits {
-                " It moves when this turn ends."
-            } else {
-                ""
-            };
-            format!("{name} is at\u{a0}{}.{when}", display(total))
-        });
-        if rolled {
-            self.notice = Some(line);
-        }
+        self.notice = rolled.then_some(line);
         if cast_done {
             self.end_cast();
         }
@@ -512,7 +500,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
                 return Err("Death save counts must be from zero to three.".into());
             }
             (p.successes, p.failures) = (successes, failures);
-            let words = view::death_save_words(successes, failures);
+            let words = format!("successes {successes}, failures {failures}");
             (format!("death saves of {name}"), format!(": {words}"))
         }
         C::Note(_, note) => {

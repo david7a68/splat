@@ -89,7 +89,7 @@ fn top(
         .name("Roll NPC initiative another way")
         .density(Density::Glance);
     let mut modes = kit::MenuButton::new("run-roll-npcs-menu", more).heading("This roll only");
-    for mode in run.roll_choices() {
+    for mode in Grouping::ALL {
         let item = kit::MenuItem::new(mode.label()).checked(mode == grouping);
         modes = modes.item(item.on_click(roll(cx, mode)));
     }

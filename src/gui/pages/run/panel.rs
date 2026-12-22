@@ -1,7 +1,7 @@
 //! The panel beside the list: a participant's card, Conditions and Correct, or the fight's Log,
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
-use super::{arrivals, correct, on_command, on_run, on_value};
-use crate::encounter_run::{Command, Panel, Phase, RowFocus, Run, view};
+use super::{arrivals, correct, on_run, on_value};
+use crate::encounter_run::{Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sheet::{self as party_sheet, Reader, SpellHost, page_body};
 use crate::gui::pages::party::sync_editor;
@@ -82,7 +82,7 @@ pub(super) fn render(
                     kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
                 }));
             }
-            top = top.child(action_status(run, actions, sheet, cx));
+            top = top.child(action_status(run, actions, cx));
         }
         let other = index != run.page.selected;
         top = match panel {
@@ -105,7 +105,7 @@ pub(super) fn render(
         body = body.children(sync_block(run, cx));
     }
     if !fight && panel != Panel::Record && p.shows_death_saves() {
-        body = body.child(death_saves(run, index, cx));
+        body = body.child(correct::death_saves(run, index, cx));
     }
     if live
         && !fight
@@ -210,23 +210,12 @@ fn setup_top(
         (Panel::Conditions, "Conditions"),
         (Panel::Record, "Correct"),
     ];
-    let syncs = run.syncs().values();
-    let conflicts = syncs
-        .filter(|sync| sync.state() == SyncState::Conflict)
-        .count();
     kit::v_flex()
         .child(line)
         .when(!fight, |top| {
             top.child(tabs(run, "run-panel-tabs", views, cx))
         })
         .child(kit::rule())
-        .when(conflicts > 0 && run.state().phase == Phase::Setup, |top| {
-            let label = crate::design::count(conflicts, "sync conflict", "sync conflicts");
-            top.child(
-                kit::Link::new("run-setup-conflicts", format!("Review {label}"))
-                    .on_click(kit::clicked(cx, |root| super::review_conflict(root, None))),
-            )
-        })
 }
 
 pub(super) fn fight_title(panel: Panel) -> &'static str {
@@ -292,120 +281,44 @@ fn tabs<const N: usize>(
     }))
 }
 
-fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let p = &run.state().participants[index];
-    let (successes, failures) = (p.successes, p.failures);
-    let name = p.name.clone();
-    let button = |id, words: &'static str, name: &'static str| {
-        kit::Button::quiet(id, words)
-            .name(name)
-            .density(Density::Read)
-    };
-    let words = view::death_save_words(successes, failures);
-    let words = kit::text(Type::Small, colors().text, words);
-    let buttons = kit::button::inline_line([
-        button("run-death-success", "+ Success", "Add a death save success")
-            .blocked((successes >= 3).then_some("Three successes are recorded."))
-            .on_click(on_command(
-                cx,
-                Command::DeathSaves(index, successes + 1, failures),
-            )),
-        button("run-death-failure", "+ Failure", "Add a death save failure")
-            .blocked((failures >= 3).then_some("Three failures are recorded."))
-            .on_click(on_command(
-                cx,
-                Command::DeathSaves(index, successes, failures + 1),
-            )),
-        button("run-death-roll", "Roll", "Roll a death save")
-            .icon(icons::DICE)
-            .on_click(on_run(cx, move |run| {
-                use splat::content::dice_text::{D20, RollLink};
-                run.roll_link(Ask {
-                    intent: rolls::Intent::Action,
-                    link: RollLink::d20(D20::DeathSave, 0, ""),
-                    occurrence: None,
-                    mode: Mode::Normal,
-                    roller: Some(index),
-                    entry: rolls::RollSource::text(&name),
-                    inspired: false,
-                });
-            })),
-    ]);
-    let line = kit::wrapping_row()
-        .gap(theme::XS)
-        .min_h(Density::Read.control())
-        .child(div().w(px(150.0)).flex_none().child(words))
-        .child(buttons);
-    kit::v_flex()
-        .child(kit::group_heading("Death saves", 0, true))
-        .child(line)
-        .child(kit::help(
-            "Roll records the die only. Mark the result yourself. Use Correct to change a count.",
-        ))
-}
-
 pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let name = |index: usize| Some(run.state().participants.get(index)?.shown_name());
     let ended = run.ended();
-    let mut open: Vec<_> = run
-        .syncs()
-        .iter()
-        .filter(|(_, sync)| sync.blocks_close())
-        .filter_map(|(index, sync)| Some((*index, sync, name(*index)?)))
+    let syncs = run.syncs().iter();
+    let mut open: Vec<_> = syncs
+        .filter(|(_, sync)| sync.blocks_close() || (ended && sync.failed_action()))
         .collect();
-    open.sort_by_key(|(index, sync, _)| {
+    open.sort_by_key(|(index, sync)| {
         let conflict = sync.state() == SyncState::Conflict;
-        (!ended && *index != run.page.selected, !ended && !conflict)
+        (**index != run.page.selected, !conflict)
     });
-    let failed: Vec<_> = run
-        .syncs()
-        .iter()
-        .filter(|(_, sync)| ended && sync.failed_action())
-        .filter_map(|(index, sync)| Some((*index, sync, name(*index)?)))
-        .collect();
-    if open.is_empty() && failed.is_empty() {
-        return None;
-    }
-    let mut block =
-        kit::v_flex()
-            .gap(theme::XS)
-            .child(kit::group_heading("D&D Beyond sync", 0, false));
-    if !open.is_empty() {
-        let conflict = |(_, sync, _): &(usize, &splat_party::combat_sync::CombatSync, String)| {
-            sync.state() == SyncState::Conflict
-        };
-        let help = if open.iter().any(conflict) {
-            "Splat and D&D Beyond differ. Choose which values to keep."
-        } else {
-            "D&D Beyond has not confirmed these requests."
-        };
-        let stop = super::footer::sync_party(run, cx).filter(|_| ended);
-        block = block.children(stop).child(kit::secondary_text(help));
-    }
-    for (index, sync, name) in open {
+    let waits = open.iter().any(|(_, sync)| sync.blocks_close());
+    let stop = super::footer::sync_party(run, cx).filter(|_| ended && waits);
+    let mut block = kit::v_flex()
+        .gap(theme::XS)
+        .child(kit::group_heading("D&D Beyond sync", 0, false))
+        .children(stop);
+    for &(&index, sync) in &open {
+        let name = run.state().participants.get(index)?.shown_name();
+        let (host, state) = (sync_editor::Host::Run(index), sync.state());
         block = block.child(kit::gap(theme::S));
-        let state = sync.state();
         if state == SyncState::Conflict {
-            let host = sync_editor::Host::Run(index);
             block = block.child(sync_editor::conflicts(host, sync, &name, false, cx));
             continue;
         }
         let mut status = super::roster::sync_status(state);
         status.word = format!("{name} · {}", status.word).into();
-        block = block.child(kit::status(&status));
-        if state == SyncState::Pending {
-            block = block.child(kit::help(view::pending_words(sync)));
-        }
-    }
-    for (index, sync, name) in failed {
-        let host = sync_editor::Host::Run(index);
-        let result = sync_editor::result(host, Some(sync), &super::page_scope(), cx);
+        let pending = (state == SyncState::Pending).then(|| kit::help(view::pending_words(sync)));
         block = block
-            .child(kit::gap(theme::S))
-            .child(kit::text(Type::Strong, colors().text, name))
-            .children(result);
+            .child(kit::status(&status))
+            .children(pending)
+            .children(sync_editor::result(
+                host,
+                Some(sync),
+                &super::page_scope(),
+                cx,
+            ));
     }
-    Some(block.child(kit::rule()).into_any_element())
+    (!open.is_empty()).then(|| block.child(kit::rule()).into_any_element())
 }
 
 fn reference(
@@ -423,28 +336,9 @@ fn reference(
         .w_full()
         .children(super::ended::card_loot(run, index, cx));
     if p.definition.path == MADE_UP {
-        let known =
-            |value: Option<i64>| value.map_or_else(|| "Unknown".to_owned(), |n| n.to_string());
-        let hp = splat_party::combat_sync::fraction(known(p.hp()), known(p.max_hp));
-        let vital = |(label, value): (&'static str, String)| {
-            kit::v_flex()
-                .child(kit::text(Type::Label, c.text, label))
-                .child(kit::text(Type::Stat, c.text, value))
-        };
-        let vitals = [
-            ("ARMOR CLASS", known(p.armor_class)),
-            ("HIT POINTS", hp),
-            ("INITIATIVE", known(p.initiative)),
-        ];
         let words = "Made up in this fight. It has no stat block.";
         return column
             .child(kit::text(Type::Body, c.muted, words))
-            .child(
-                kit::flex_row()
-                    .gap(theme::XL)
-                    .py(theme::S)
-                    .children(vitals.map(vital)),
-            )
             .into_any_element();
     }
     if let Some(record) = run.sheet.clone().filter(|_| sheet) {
@@ -478,21 +372,16 @@ fn linked_sheet(
         death_saves_shown: p.shows_death_saves(),
     };
     let freshness = crate::party::freshness(record, run.connected);
-    let sync = run.syncs().get(&index);
-    let known = |words| kit::Status::new(freshness.icon, words, theme::color(freshness.color));
-    let status = match sync {
-        Some(sync)
-            if matches!(
-                sync.state(),
-                SyncState::Error | SyncState::Conflict | SyncState::ReadOnly
-            ) =>
-        {
-            super::roster::sync_status(sync.state())
-        }
-        Some(sync) if sync.ready() => known("Combat sync"),
-        _ if run.connected => known("Connected"),
-        _ => known("Not connected"),
+    let known = || {
+        let words = if run.connected {
+            "Connected"
+        } else {
+            "Not connected"
+        };
+        kit::Status::new(freshness.icon, words, theme::color(freshness.color))
     };
+    let state = run.row_sync_word(index);
+    let status = state.map_or_else(known, super::roster::sync_status);
     let age = splat_party::party::record_age(record);
     let facts = kit::flex_row()
         .flex_wrap()
@@ -577,7 +466,7 @@ fn tile_list(
     for (at, chip) in chips.into_iter().enumerate() {
         let (detail, facts) = rolls::tile_words(&chip);
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
-        let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
+        let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at)).into());
         let style = kit::action_tile::appearance(marked);
         let ask = chip_ask(&chip, index, &name);
         let icon = if marked {
@@ -631,16 +520,8 @@ fn tile_list(
     (count, column.into_any_element())
 }
 
-fn chip_key(run: &Run, row: usize, at: usize, chip: &rolls::Chip) -> String {
-    let owner = &run.state().participants[row].key;
-    let label = &chip.label;
-    match chip.spell_occurrence {
-        Some(spell) => {
-            let (paragraph, line, item) = (spell.paragraph, spell.line, spell.item);
-            format!("{owner}-{paragraph}-{line}-{item}-{label}")
-        }
-        None => format!("{owner}-{at}-{label}"),
-    }
+fn chip_key(run: &Run, row: usize, at: usize) -> String {
+    format!("{}-{at}", run.state().participants[row].key)
 }
 
 fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
@@ -651,44 +532,23 @@ fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
     }
 }
 
-fn action_status(
-    run: &Run,
-    actions: bool,
-    sheet: bool,
-    cx: &mut Context<SplatRoot>,
-) -> impl IntoElement {
+fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
-    let actor = run.panel_row();
-    let mut feedback = super::dock::amount_feedback(run, Panel::Reference, cx);
+    let feedback = super::dock::amount_feedback(run, Panel::Reference, cx);
     let armed = run.armed_view();
     let slot = kit::v_flex().when(armed.is_some() || actions, |column| {
         column.min_h(Type::Small.line_px() * 3.0 + theme::XS + Density::Read.control())
     });
     if let Some(armed) = armed {
-        let hint = if run.amount_refusal().is_some() {
-            kit::v_flex()
-                .min_h(Type::Small.line_px() * 2.0)
-                .children(feedback.take())
-        } else {
-            kit::roll_link::armed_hint(&armed).pl(theme::S)
-        };
-        let actor = (actor != run.page.selected).then(|| {
-            let kind = if sheet { "sheet" } else { "stat block" };
-            let label = format!("{} · {kind}", run.state().participants[actor].shown_name());
-            let words = kit::text::one_line(Type::Small, c.accent, label.clone());
-            kit::target(super::cut("run-actor", words, label.clone()), label)
-        });
-        return slot
-            .child(hint.pb(theme::XS))
-            .child(
-                kit::h_flex()
-                    .flex_wrap()
-                    .gap(theme::S)
-                    .pl(theme::S)
-                    .child(armed_controls(&armed, cx))
-                    .children(feedback),
-            )
-            .children(actor);
+        let hint = kit::roll_link::armed_hint(&armed).pl(theme::S);
+        return slot.child(hint.pb(theme::XS)).child(
+            kit::h_flex()
+                .flex_wrap()
+                .gap(theme::S)
+                .pl(theme::S)
+                .child(armed_controls(&armed, cx))
+                .children(feedback),
+        );
     }
     let slot = slot.children(feedback);
     if let Some(roll) = run.card_roll() {
@@ -718,10 +578,7 @@ fn action_status(
     }
     slot.when(actions, |slot| {
         slot.child(kit::secondary_text(
-            "Choose an action, then click its target.",
-        ))
-        .child(kit::secondary_text(
-            "Click an underlined number to roll it separately.",
+            "Choose an action, then click its target. Click an underlined number to roll only that.",
         ))
     })
 }
@@ -789,7 +646,7 @@ pub(super) fn compact_actions(
     room -= more(chips.len()).width(window);
     let mut menu = None;
     for (at, chip) in chips.iter().enumerate() {
-        let id = chip_key(run, row, at, chip);
+        let id = chip_key(run, row, at);
         let ask = chip_ask(chip, row, &actor.name);
         let button = ElementId::Name(format!("run-compact-{id}").into());
         let button = kit::Button::secondary(button, chip.label.clone())

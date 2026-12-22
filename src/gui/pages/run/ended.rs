@@ -212,49 +212,17 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
     column
 }
 
-pub(super) fn card_loot(
-    run: &Run,
-    index: usize,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let c = colors();
+pub(super) fn card_loot(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
     let p = &run.state().participants[index];
-    let lines = p.loot_lines();
-    if lines.is_empty() {
-        return None;
-    }
     let holder = Holder {
         key: p.key.clone(),
         name: p.shown_name(),
-        lines,
+        lines: p.loot_lines(),
         open: p.hp() == Some(0),
     };
-    if !holder.open {
-        let summary: Vec<String> = holder
-            .lines
-            .iter()
-            .map(|line| splat_encounters_ui::loot_editor::plain(line))
-            .collect();
-        return Some(
-            kit::flex_row()
-                .gap(theme::XS)
-                .pb(theme::S)
-                .child(kit::icon(icons::LOOT, Type::Small, c.muted))
-                .child(kit::secondary_text(format!(
-                    "Loot · {}",
-                    summary.join(", ")
-                )))
-                .into_any_element(),
-        );
-    }
-    Some(
-        kit::v_flex()
-            .gap(theme::XS)
-            .pb(theme::S)
-            .child(kit::text::group_label("Loot", 0))
-            .child(loot_list(run, &holder, cx))
-            .into_any_element(),
-    )
+    let heading = kit::text::group_label("Loot", 0);
+    let column = kit::v_flex().gap(theme::XS).pb(theme::S).child(heading);
+    (!holder.lines.is_empty()).then(|| column.child(loot_list(run, &holder, cx)))
 }
 
 pub(crate) fn xp_choice(
@@ -311,30 +279,18 @@ pub(crate) fn reward_row(
     };
     let mut row = kit::h_flex().flex_wrap().gap(theme::S);
     if let Some(choices) = choices {
-        let root = cx.entity();
-        let trigger = kit::Button::secondary("rewards-session-choice", "Choose session")
-            .icon_after(icons::DOWN)
-            .density(Density::Read);
+        let choose = kit::on_edit(cx, move |root: &mut SplatRoot, note: &uuid::Uuid| {
+            root.app.sessions.gv_choose_reward_session(id, *note);
+        });
         row = row.child(
-            kit::MenuButton::new("rewards-sessions", trigger)
-                .heading("Session for rewards")
-                .items_when_open(move || {
-                    choices
-                        .iter()
-                        .map(|(note, label)| {
-                            let note = *note;
-                            let root = root.clone();
-                            kit::MenuItem::keyed(note.to_string(), label.clone()).on_click(
-                                move |_, _, cx| {
-                                    root.update(cx, |root, cx| {
-                                        root.app.sessions.gv_choose_reward_session(id, note);
-                                        cx.notify();
-                                    });
-                                },
-                            )
-                        })
-                        .collect()
-                }),
+            kit::Dropdown::keyed(
+                "rewards-sessions",
+                "Session for rewards",
+                choices.iter().cloned(),
+                None,
+            )
+            .placeholder("Choose session")
+            .on_select(choose),
         );
     }
     let Some(mut shown) = shown else {

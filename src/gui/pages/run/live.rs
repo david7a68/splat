@@ -47,13 +47,17 @@ pub(super) fn render(
         if let Some(at) = place(run.key_row()) {
             let top = at as f32 * plan.height;
             let next = run.next_up().and_then(place) == Some(at + 1);
-            let bottom = top + plan.height * if next { 2.0 } else { 1.0 };
-            let now = -f32::from(handle.offset().y);
-            let least = ((bottom - shown) / plan.height).ceil() * plan.height;
-            let wanted = now.max(least).min(top).clamp(0.0, (total - shown).max(0.0));
-            if (wanted - now).abs() > 0.5 {
-                handle.set_offset(gpui::point(px(0.0), px(-wanted)));
-            }
+            let height = plan.height * if next { 2.0 } else { 1.0 };
+            let now = handle.offset();
+            let bounds = |top: gpui::Pixels, height: f32| {
+                let size = gpui::size(width, px(height));
+                gpui::Bounds::new(gpui::point(px(0.0), top), size)
+            };
+            let row = bounds(px(top) + now.y, height);
+            let most = px((total - shown).max(0.0));
+            let align = kit::reveal::Align::Least;
+            let y = kit::reveal::offset_for(row, bounds(px(0.0), shown), now.y, most, align);
+            handle.set_offset(gpui::point(px(0.0), y));
         }
     }
     let rows = plan.rows(root, run, &order, &handle, shown, true, window, cx);

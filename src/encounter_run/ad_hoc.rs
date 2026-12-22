@@ -393,11 +393,6 @@ impl Run {
             label.push_str(&format!("{} × ", grouped_number(checked.count)));
         }
         label.push_str(form.name());
-        match &ready {
-            Ok((_, Some(total))) => label.push_str(&format!(" at {total}")),
-            Ok((_, None)) if blank == BlankInitiative::Roll => label.push_str(" and roll"),
-            _ => {}
-        }
         CreatureAdd {
             label,
             blank,

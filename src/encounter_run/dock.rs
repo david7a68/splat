@@ -109,38 +109,31 @@ impl Run {
     }
 
     pub fn target_hint(&self, panel: Panel) -> Option<String> {
-        let words = self.dock.amount.trim_start();
+        let armed = self.armed().is_some() && panel == Panel::Reference;
+        let (row, words) = (self.page.selected, self.dock.amount.trim_start());
         let set = words.starts_with('=');
-        if self.page.also.is_empty() {
-            let row = self.page.selected;
-            let damage = Amount::read(words).ok().and_then(Amount::damage);
-            if let Some(amount) = damage.filter(|_| self.takes_half(row))
-                && (self.armed().is_none() || panel != Panel::Reference)
-            {
-                let (name, share) = (
-                    self.rows()[row].shown_name(),
-                    self.damage_share(row, amount),
-                );
-                return Some(format!("Enter deals {share} damage to {name}."));
-            }
-            return set.then(|| "Enter sets current HP.".to_owned());
-        }
         let count = self.page.also.len() + 1;
-        if panel == Panel::Reference && !set && self.save_caster().is_some() {
-            return None;
+        let many = count > 1 && !(armed && self.save_caster().is_some());
+        let half = Amount::read(words).ok().and_then(Amount::damage);
+        let half = half.filter(|_| count == 1 && !armed && self.takes_half(row));
+        if set {
+            let on = if many {
+                format!(" on {count} targets")
+            } else {
+                String::new()
+            };
+            Some(format!("Enter sets current HP{on}."))
+        } else if let Some(amount) = half {
+            let (name, share) = (
+                self.rows()[row].shown_name(),
+                self.damage_share(row, amount),
+            );
+            Some(format!("Enter deals {share} damage to {name}."))
+        } else if many && words.starts_with('+') {
+            Some(format!("Enter heals {count} targets."))
+        } else {
+            many.then(|| format!("{count} targets. Enter deals damage. H halves one share."))
         }
-        let share = if self.page.lookup_open {
-            "Click a mark for half or full damage."
-        } else {
-            "H halves one share."
-        };
-        Some(if set {
-            format!("Enter sets current HP on {count} targets.")
-        } else if words.starts_with('+') {
-            format!("Enter heals {count} targets.")
-        } else {
-            format!("{count} targets. Enter deals damage. {share}")
-        })
     }
 
     pub fn dock_roll(&self) -> Option<&crate::rolls::Rolled> {

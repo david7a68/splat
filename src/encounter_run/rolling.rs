@@ -68,7 +68,7 @@ impl Save {
 
 /// The part of the damage that a target takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Share {
+pub enum Share {
     Full,
     Half,
     Zero,
@@ -260,28 +260,10 @@ fn defended(entry: &Entry, kinds: &[(i64, Option<String>)]) -> Option<Defended> 
     })
 }
 
-#[derive(Clone, Debug)]
-pub struct RowAction {
-    pub words: String,
-    pub spoken: Option<String>,
-    key: String,
-    choice: RowChoice,
-}
-
-impl RowAction {
-    pub fn press(&self, run: &mut Run) {
-        if let Some(row) = run.row_of(&self.key) {
-            run.row_choice(row, self.choice.clone());
-        }
-    }
-
-    pub fn is_counter(&self) -> bool {
-        matches!(self.choice, RowChoice::Counter(..))
-    }
-}
+type RowMenu = Vec<(String, Vec<(String, RowChoice)>)>;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum RowChoice {
+pub enum RowChoice {
     Roll(Mode, bool),
     Hit(bool),
     Save(bool),
@@ -827,43 +809,7 @@ impl Run {
         true
     }
 
-    pub fn row_menu(&self, index: usize) -> Vec<(String, Vec<RowAction>)> {
-        let name = self.rows()[index].shown_name();
-        let sections = match self.asking().filter(|asking| asking.row == index) {
-            Some(asking) => {
-                let choices = asking.choices.iter().enumerate();
-                let choices =
-                    choices.map(|(at, (words, _))| (words.clone(), RowChoice::Damage(at)));
-                let cancel = ("Cancel".to_owned(), RowChoice::Cancel);
-                vec![(
-                    "Which applies?".to_owned(),
-                    choices.chain([cancel]).collect(),
-                )]
-            }
-            None => self.row_menu_sections(index),
-        };
-        let bind = |heading: &str, words: String, choice: RowChoice| RowAction {
-            spoken: match choice {
-                RowChoice::Counter(..) => Some(format!("{name} · {words}")),
-                RowChoice::Save(_) | RowChoice::ConcSave(_) | RowChoice::Hit(_) => {
-                    Some(format!("{heading} · {words}"))
-                }
-                _ => None,
-            },
-            key: self.rows()[index].key.clone(),
-            words,
-            choice,
-        };
-        let bind = |(heading, items): (String, Vec<(String, RowChoice)>)| {
-            let items = items.into_iter();
-            let items = items.map(|(words, choice)| bind(&heading, words, choice));
-            let items = items.collect();
-            (heading, items)
-        };
-        sections.into_iter().map(bind).collect()
-    }
-
-    pub(super) fn row_choice(&mut self, row: usize, choice: RowChoice) {
+    pub fn row_choice(&mut self, row: usize, choice: RowChoice) {
         let saves = self.save_caster().is_some();
         let result = match choice {
             RowChoice::Cancel => return self.cancel_question(),
@@ -980,7 +926,16 @@ impl Run {
         items
     }
 
-    fn row_menu_sections(&self, row: usize) -> Vec<(String, Vec<(String, RowChoice)>)> {
+    pub fn row_menu(&self, row: usize) -> RowMenu {
+        if let Some(asking) = self.asking().filter(|asking| asking.row == row) {
+            let choices = asking.choices.iter().enumerate();
+            let choices = choices.map(|(at, (words, _))| (words.clone(), RowChoice::Damage(at)));
+            let cancel = ("Cancel".to_owned(), RowChoice::Cancel);
+            return vec![(
+                "Which applies?".to_owned(),
+                choices.chain([cancel]).collect(),
+            )];
+        }
         let mut sections = Vec::new();
         let p = &self.rows()[row];
         let name = p.shown_name();
@@ -1353,11 +1308,6 @@ impl Run {
 
     pub fn armed_view(&self) -> Option<ArmedView> {
         let armed = self.armed()?;
-        let stop = if self.page.lookup_open || self.page.notes_open {
-            "Choose Stop to finish."
-        } else {
-            "Escape stops."
-        };
         let mut actions = Vec::new();
         let mut status = match &armed.link {
             RollLink::SaveDc { damage, .. } => {
@@ -1372,11 +1322,12 @@ impl Run {
                     actions.push((roll, ArmedAction::RollDamage));
                 }
                 if targets.is_empty() {
-                    format!("Click each target. {stop}")
+                    "Click each target.".to_owned()
                 } else {
                     let count = crate::design::count(targets.len(), "target", "targets");
                     let hint = if self.has_save_amount() {
-                        self.save_hint()
+                        let each = "Enter applies the damage shown for each target.";
+                        self.pending_save().unwrap_or_else(|| each.to_owned())
                     } else if damage.is_empty() {
                         "Click more or stop.".to_owned()
                     } else {
@@ -1389,12 +1340,12 @@ impl Run {
                 if self.page.selected != armed.actor {
                     actions.push(("Roll for them", ArmedAction::RollForThem));
                 }
-                format!("Click a target, then type the player’s damage. {stop}")
+                "Click a target, then type the player’s damage.".to_owned()
             }
             _ if self.hit_offer().is_some() => {
                 "If it hits, take the offered damage (I), then press Enter.".to_owned()
             }
-            _ => format!("Click a target to roll against it. {stop}"),
+            _ => "Click a target to roll against it.".to_owned(),
         };
         match self.target_mode() {
             Some(Mode::Advantage) => status.insert_str(0, "With advantage. "),
@@ -1408,15 +1359,6 @@ impl Run {
             status,
             actions,
         })
-    }
-
-    fn save_hint(&self) -> String {
-        if Amount::read(&self.dock.amount).is_ok_and(|amount| amount.damage().is_some()) {
-            let each = "Enter applies the damage shown for each target.";
-            self.pending_save().unwrap_or_else(|| each.into())
-        } else {
-            "Check Amount before applying damage.".into()
-        }
     }
 
     pub fn save_caster(&self) -> Option<usize> {

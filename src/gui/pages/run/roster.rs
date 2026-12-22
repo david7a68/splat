@@ -2,7 +2,7 @@
 use super::{measure, on_run, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::{Move, Time};
-use crate::encounter_run::rolling::RowAction;
+use crate::encounter_run::rolling::RowChoice;
 use crate::encounter_run::view;
 use crate::encounter_run::{
     Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
@@ -511,13 +511,6 @@ impl States {
 fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
     let c = colors();
     let (name, who) = (condition.name().to_owned(), p.shown_name());
-    let first_words = |words: String| {
-        let list: Vec<&str> = words.split_whitespace().collect();
-        match list.get(..4) {
-            Some(first) if list.len() > 4 => format!("{}…", first.join(" ")),
-            _ => words,
-        }
-    };
     let color = c.participant.condition;
     let count = condition.count();
     let words = if count.is_some() {
@@ -527,7 +520,7 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
     };
     let base = name.split(" (").next().unwrap_or(&name).trim();
     let mut official = crate::encounter_run::effect::CONDITIONS.iter();
-    let title = part(first_words(words.clone()), color);
+    let title = part(words.clone(), color);
     let title = if official.any(|(_, official)| official.eq_ignore_ascii_case(base)) {
         let rule = name.clone();
         title.press(format!("Rule: {name}"), move |root, index, window, cx| {
@@ -687,38 +680,20 @@ fn row_name(run: &Run, index: usize, states: &[String]) -> String {
     parts.join(", ")
 }
 
-fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let c = colors();
+fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconButton {
     let p = &run.state().participants[index];
     let half = run.takes_half(index);
-    let action = if half {
-        "Half damage, rounded down. Press for full damage"
+    let (icon, action) = if half {
+        ("½", "Half damage, rounded down. Press for full damage")
     } else {
-        "Press for half damage, rounded down"
+        (icons::OK, "Press for half damage, rounded down")
     };
-    let key_hint = if run.page.lookup_open { "" } else { " (H)" };
-    let mark = div()
-        .id(named(format!("run-row-{}-half", p.key)))
-        .map(kit::row_control)
-        .aria_toggled(half.into())
-        .size(theme::MIN_TARGET)
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .ty(Type::Heading)
-        .text_color(c.accent)
-        .map(|mark| {
-            if half {
-                mark.child("½")
-            } else {
-                mark.child(kit::icon(icons::OK, Type::Heading, c.accent))
-            }
-        })
+    let key = if run.page.lookup_open { "" } else { " (H)" };
+    let id = named(format!("run-row-{}-half", p.key));
+    kit::IconButton::new(id, icon, format!("Half damage for {}", p.name))
+        .toggled(half)
+        .hint(format!("{action}{key}."))
         .on_click(alone(on_row(cx, p, Run::toggle_half)))
-        .with_tooltip(format!("{action}{key_hint}."));
-    let name = format!("Half damage for {}", p.name);
-    kit::named_target(mark, gpui::Role::CheckBox, name).into_any_element()
 }
 
 fn initiative(
@@ -994,7 +969,12 @@ fn row(
 
     let mut hover = vec![shown, p.side.clone(), state_words.join(" · ")];
     if live {
-        hover.push(run.row_click_words(index).to_owned());
+        let words = if run.armed().is_some() {
+            "Click to use the armed action on it. Shift+click: advantage. Ctrl+click: disadvantage."
+        } else {
+            "Ctrl+click adds it to the targets, or takes it back."
+        };
+        hover.push(words.to_owned());
     }
     hover.retain(|line| !line.is_empty());
     let row = div()
@@ -1092,34 +1072,25 @@ fn row_menu(
     let name = p.shown_name();
     let mut menu =
         kit::LayerMenu::new(id.clone()).height_limit(window.viewport_size().height * 0.75);
-    let sections = run.row_menu(index);
     let asked = run.asking().is_some_and(|asking| asking.row == index);
-    let counters = sections
-        .last()
-        .and_then(|(_, items)| items.first())
-        .is_some_and(RowAction::is_counter);
-    for (heading, items) in sections {
-        for (at, action) in items.into_iter().enumerate() {
-            let words = action.words.clone();
-            let mut item = kit::MenuItem::keyed(format!("{key}:{heading}:{at}:{words}"), words);
-            if let Some(spoken) = action.spoken.clone() {
-                item = item.accessible_name(spoken);
+    for (heading, items) in run.row_menu(index) {
+        for (at, (words, choice)) in items.into_iter().enumerate() {
+            use RowChoice as C;
+            let mut item =
+                kit::MenuItem::keyed(format!("{key}:{heading}:{at}:{words}"), words.clone());
+            if let C::Counter(..) | C::Save(_) | C::ConcSave(_) | C::Hit(_) = choice {
+                item = item.accessible_name(format!("{heading} · {words}"));
             }
-            if at == 0 && !heading.is_empty() {
+            if at == 0 {
                 item = item.heading_before(heading.clone());
             }
-            menu = menu.item(item.on_click(on_run(cx, move |run| action.press(run))));
+            let press = move |run: &mut Run, row| run.row_choice(row, choice.clone());
+            menu = menu.item(item.on_click(on_row(cx, p, press)));
         }
     }
     if asked {
         return Some(menu.on_row().into_any_element());
     }
-    let conditions = kit::MenuItem::new("Conditions");
-    let conditions = if counters {
-        conditions.rule_before()
-    } else {
-        conditions.heading_before(name)
-    };
     let (presence, hint) = view::presence_action(p.present);
     let (present, on) = (p.present, p.concentrates());
     let mark = if on {
@@ -1130,7 +1101,8 @@ fn row_menu(
     let inspect = |field| on_row(cx, p, move |run, index| run.inspect_record(index, field));
     menu = menu
         .item(
-            conditions
+            kit::MenuItem::new("Conditions")
+                .heading_before(name)
                 .key("C")
                 .on_click(on_row(cx, p, Run::conditions_for)),
         )

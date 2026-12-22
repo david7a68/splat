@@ -223,14 +223,11 @@ enum Side {
 impl Side {
     fn column(self, room: Pixels, window: Pixels) -> kit::EdgeColumn {
         let share = px(design::side_panel_width(f32::from(window)));
+        let wide = share.max(room - px(theme::RUN_LARGE.max_width) - theme::M);
         let (id, natural) = match self {
             Self::Live => (kit::edge::RUN, share),
-            Self::Setup => (kit::edge::SETUP, share),
-            Self::Ended => (kit::edge::LOG, share),
-        };
-        let natural = match self {
-            Self::Live => natural,
-            _ => natural.max(room - px(theme::RUN_LARGE.max_width) - theme::M),
+            Self::Setup => (kit::edge::SETUP, wide),
+            Self::Ended => (kit::edge::LOG, wide),
         };
         kit::EdgeColumn::new(
             id,

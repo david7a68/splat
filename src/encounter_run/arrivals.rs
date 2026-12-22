@@ -104,11 +104,7 @@ impl BlankInitiative {
             };
         }
         let total = design::parse_signed(text.trim()).map(Some);
-        total.ok_or(match self {
-            Self::Roll => "Enter a whole number, or clear the field to roll.",
-            Self::Side => "Enter a whole number, or clear the field to use the side’s initiative.",
-            Self::Required => "Enter a whole number.",
-        })
+        total.ok_or("Enter a whole number, or clear the field.")
     }
 }
 

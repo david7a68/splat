@@ -125,11 +125,6 @@ impl Run {
     }
 
     pub fn ask_end(&mut self) {
-        if self.outcome.is_empty()
-            && let Some(outcome) = self.outcome_before_continue()
-        {
-            self.outcome = outcome.to_owned();
-        }
         self.open_dialog(Dialog::End);
     }
 
@@ -733,15 +728,6 @@ impl Run {
 
     pub(crate) const UNSETTLED: &'static str = CONTINUE_DISK_CHANGED;
 
-    fn outcome_before_continue(&self) -> Option<&str> {
-        let mut steps = self.steps.iter();
-        let step = steps.rfind(|step| step.label == CONTINUE_STEP)?;
-        match &step.state.phase {
-            Phase::Ended { outcome } if !outcome.is_empty() => Some(outcome),
-            _ => None,
-        }
-    }
-
     pub fn log_text(&self) -> String {
         format!("{}\n\n{}", self.name, self.state.log.join("\n"))
     }
@@ -847,15 +833,6 @@ impl Run {
         self.page.scroll = true;
         self.clear_targets();
         self.dock = rolling::Dock::default();
-    }
-
-    pub fn roll_choices(&self) -> Vec<Grouping> {
-        let grouped = |p: &Participant| p.npc && p.initiative_group.is_some();
-        let has_group = self.rows().iter().any(grouped);
-        Grouping::ALL
-            .into_iter()
-            .filter(|mode| *mode != Grouping::Explicit || has_group)
-            .collect()
     }
 
     fn name_of(&self, row: Option<usize>) -> Option<String> {

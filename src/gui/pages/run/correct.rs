@@ -6,10 +6,12 @@ use crate::encounter_run::{
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::rolls::{self, Ask};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
     Window, div, prelude::*, px,
 };
+use splat::content::dice_text::{D20, RollLink};
 use splat_party::combat_sync::CONDITIONS;
 use theme::{Density, Type, colors};
 
@@ -226,23 +228,6 @@ pub(super) fn render(
             Command::TempHp(index, value.unwrap_or_default())
         };
         column = column.child(temp.row(cx, set, index));
-        if p.shows_death_saves() {
-            let successes = number("Successes", Some(i64::from(p.successes)), 0..=3);
-            let failures = number("Failures", Some(i64::from(p.failures)), 0..=3);
-            let count = |value: Option<i64>| value.unwrap_or_default() as u8;
-            column = column
-                .child(kit::group_heading("Death saves", 0, false))
-                .child(successes.row(
-                    cx,
-                    move |p, value| Command::DeathSaves(index, count(value), p.failures),
-                    index,
-                ))
-                .child(failures.row(
-                    cx,
-                    move |p, value| Command::DeathSaves(index, p.successes, count(value)),
-                    index,
-                ));
-        }
     }
     column = column
         .child(kit::help(
@@ -340,6 +325,45 @@ fn initiative_rows(
 fn labelled(label: &'static str) -> gpui::Div {
     let label = div().w(LABEL).flex_none().child(kit::secondary_text(label));
     kit::h_flex().gap(theme::XS).child(label)
+}
+
+pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    let p = &run.state().participants[index];
+    let name = p.name.clone();
+    let roll = kit::Button::quiet("run-death-roll", "Roll")
+        .name("Roll a death save")
+        .density(Density::Read)
+        .icon(icons::DICE)
+        .on_click(on_run(cx, move |run| {
+            let save = RollLink::d20(D20::DeathSave, 0, "");
+            let entry = rolls::RollSource::text(&name);
+            let ask = Ask::action(None, &entry, save, None);
+            run.roll_link(Ask {
+                roller: Some(index),
+                ..ask
+            });
+        }));
+    let counts = [("Successes", p.successes), ("Failures", p.failures)];
+    let counts = counts.map(|(label, count)| {
+        let id = ElementId::Name(format!("run-death-{label}-{}", p.key).into());
+        let set = on_value(cx, move |run, to: &i64| {
+            let p = &run.state().participants[index];
+            let to = *to as u8;
+            run.run_command(match label {
+                "Successes" => Command::DeathSaves(index, to, p.failures),
+                _ => Command::DeathSaves(index, p.successes, to),
+            });
+        });
+        let stepper = kit::Stepper::new(id, label, count.into(), 0..=3).on_change(set);
+        labelled(label).child(run_field(stepper))
+    });
+    let help = "Roll records the die only. Mark the result yourself.";
+    kit::v_flex()
+        .gap(theme::XS)
+        .child(kit::group_heading("Death saves", 0, true))
+        .children(counts)
+        .child(kit::button::line([roll]))
+        .child(kit::help(help))
 }
 
 struct Words {
