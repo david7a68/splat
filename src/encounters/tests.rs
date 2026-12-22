@@ -261,7 +261,7 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     desk.open(ARENA);
     assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
     let notes = desk.draft().notes.as_str().to_owned();
-    assert!(!notes.contains("Splat data"), "{notes}");
+    assert!(notes.contains("Mine, before.") && !notes.contains("Splat data"));
     let key = desk.draft().key;
     desk.page.edit_notes(key, |notes| {
         notes.own(|text| text.push_str("\n\nLast words."));
@@ -567,6 +567,14 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
     desk.write(RIVALS, &original);
     desk.saves();
     assert!(!desk.holds(RIVALS) && desk.text(ARENA).contains("splat_name: Pit"));
+    // A write that failed belongs to its note. Another editor does not say it.
+    save::FAIL_NEXT_WRITE.set(Some("The disk is full.".into()));
+    desk.draft().name = "Arena".into();
+    desk.refuses();
+    assert_eq!(desk.page.save_error(), Some("The disk is full."));
+    desk.draft().name = "Pit".into();
+    desk.page.new_group();
+    assert_eq!(desk.page.save_error(), None);
 }
 
 #[test]
@@ -1534,11 +1542,6 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     let runs = desk.runs();
     assert_eq!(runs.len(), 2, "{runs:?}");
     assert!(runs[1].contains("Duplicate identity:"), "{runs:?}");
-    fs::remove_file(&copy).unwrap();
-    desk.page.read_runs_again(&active);
-    let runs = desk.runs();
-    assert_eq!(runs.len(), 1);
-    assert!(!runs[0].contains("Duplicate"), "{runs:?}");
     let run = desk.page.run_mut().unwrap();
     run.apply(Command::End("Won".into())).unwrap();
     // The end is not on disk yet: another fight does not take its place.
@@ -1702,8 +1705,11 @@ fn a_move_of_the_runs_takes_only_the_files_the_dm_reviewed() {
     desk.page.note_act(NoteAct::MoveRuns);
     assert!(desk.page.folder_unsaved(CombatFolder::Runs) && path.exists());
     assert!(words(&mut desk).contains("Resolve duplicate run IDs"));
+    desk.page.read_runs_again(&active);
+    assert!(desk.runs()[0].contains("Duplicate identity:"));
     fs::remove_file(&twin).unwrap();
     desk.page.read_runs_again(&active);
+    assert!(!desk.runs()[0].contains("Duplicate identity:"));
     run.campaign = active.id;
     run.name = "Changed".into();
     let changed = serde_json::to_vec(&run).unwrap();

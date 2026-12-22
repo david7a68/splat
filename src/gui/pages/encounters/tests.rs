@@ -1606,6 +1606,7 @@ fn loot(shell: &mut Shell) -> Vec<String> {
 /// The encounter's loot: words, items and rolls, each with Undo, and unfinished text that stays.
 #[test]
 fn the_encounters_loot_list() {
+    use splat_encounters_ui::loot_editor;
     // The loot ends the roster's column: a tall window shows it and its suggestions whole.
     let mut shell = Shell::sized("run-loot", Seed::Loot, 1200.0, 1400.0);
     ready(&mut shell);
@@ -1616,11 +1617,8 @@ fn the_encounters_loot_list() {
     shell.type_in("Add loot to the encounter", "Veilglass");
     shell.press("enter");
     let link = loot(&mut shell).last().unwrap().clone();
-    assert!(splat_encounters_ui::loot_editor::single_target(&link).is_some());
-    assert_eq!(
-        splat_encounters_ui::loot_editor::Reward::parse(&link).count,
-        2
-    );
+    assert!(loot_editor::single_target(&link).is_some());
+    assert_eq!(loot_editor::Reward::parse(&link).count, 2);
     shell.click("Undo add loot");
     let words = "a key wrapped in blue thread";
     shell.type_in("Add loot to the encounter", words);
@@ -1628,11 +1626,8 @@ fn the_encounters_loot_list() {
     shell = shell.reopen("run-loot");
     ready(&mut shell);
     reads_done(&mut shell);
-    assert_eq!(
-        loot(&mut shell),
-        before,
-        "recovery does not submit the description"
-    );
+    // Recovery does not submit the description.
+    assert_eq!(loot(&mut shell), before);
     shell.click("Add as text");
     assert_eq!(loot(&mut shell).last().map(String::as_str), Some(words));
     shell.click("Undo add loot");
@@ -1695,27 +1690,21 @@ fn the_encounters_loot_list() {
     shell.press("enter");
     let added = loot(&mut shell);
     assert_eq!(added.len(), before.len() + 1, "Enter adds a line");
-    assert_eq!(
-        added.last().map(String::as_str),
-        Some("120 gp in a locked coffer")
-    );
+    assert_eq!(added.last().unwrap(), "120 gp in a locked coffer");
     shell.type_text("roll");
     let gems = "Add gems to loot".to_owned();
     shell.capture("run-loot__04-loot-table-suggestion__1200x1400");
     shell.click(&gems);
     let rolled = loot(&mut shell);
-    assert_eq!(
-        rolled.last().map(String::as_str),
-        Some("Roll gems"),
-        "{rolled:?}"
-    );
+    assert_eq!(rolled.last().unwrap(), "Roll gems");
     shell.click("Remove the encounter loot line 1");
     assert_eq!(loot(&mut shell).len(), rolled.len() - 1,);
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
     // Typing 25 sends two separate changes. Neither blur nor Save accepts its prefix.
     let rolls = format!("Rolls on gems, the encounter loot line {}", rolled.len());
-    let items = format!("Quantity for the encounter loot line {}", rolled.len() - 1);
+    let last = rolled.len() - 1;
+    let items = format!("Quantity for the encounter loot line {last}");
     shell.replace_in(&rolls, "2");
     shell.type_text("5");
     shell.press("tab");
@@ -1732,15 +1721,8 @@ fn the_encounters_loot_list() {
     shell.click(&rolls);
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some("25"));
-    shell.click(&format!(
-        "Remove the encounter loot line {}",
-        rolled.len() - 1
-    ));
-    let shifted = format!(
-        "Rolls on gems, the encounter loot line {}",
-        rolled.len() - 1
-    );
-    shell.click(&shifted);
+    shell.click(&format!("Remove the encounter loot line {last}"));
+    shell.click(&format!("Rolls on gems, the encounter loot line {last}"));
     shell.press("ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some("25"));
     shell.click("Undo remove loot");
@@ -1763,17 +1745,14 @@ fn the_encounters_loot_list() {
     // The second of two equal rolls is the one that its results replace.
     shell.type_in("Add loot to the encounter", "roll");
     shell.click(&gems);
-    let second = format!("Remove the encounter loot line {}", rolled.len() + 1);
-    shell.click_starting(&format!(
-        "Roll gems now for the encounter loot line {}",
-        rolled.len() + 1
-    ));
+    let at = rolled.len() + 1;
+    shell.click_starting(&format!("Roll gems now for the encounter loot line {at}"));
     shell.click("Replace roll");
     let replaced = loot(&mut shell);
     assert_eq!(replaced[..rolled.len()], rolled);
     assert_ne!(replaced[rolled.len()], "Roll gems");
     shell.click("Back to participants");
-    shell.click(&second);
+    shell.click(&format!("Remove the encounter loot line {at}"));
     assert_eq!(loot(&mut shell), rolled);
     shell.click("Remove the encounter loot line 1");
     assert_eq!(loot(&mut shell), ["Roll gems"]);
