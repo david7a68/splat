@@ -2976,13 +2976,12 @@ fn run_correct_sync_editor() {
     });
     shell.click("id:run-sheet-pages-Spells");
     shell.click_through(&["Filter spells", "Concentration"]);
-    shell.type_in("Filter this page", "fire");
+    shell.replace_in("Filter this page", "concentration: fire");
     shell.expect_no_target("Fire Bolt", "Concentration excludes a matching spell name");
-    shell.replace_in("Filter this page", "ash");
+    shell.replace_in("Filter this page", "concentration: ash");
     shell.expect_unclipped("Ash Veil");
     shell.expect_no_target("Fire Bolt", "Run applies both spell filters");
-    shell.click("Clear spell filter");
-    shell.expect_no_target("Clear spell filter", "the menu choice is gone");
+    shell.click_through(&["Filter spells", "All spells"]);
     shell.expect_no_target("Fire Bolt", "clearing the choice keeps the search for ash");
     shell.expect_unclipped("Ash Veil");
     shell.click("Clear sheet search");
