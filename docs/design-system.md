@@ -2992,820 +2992,318 @@ says why one is blocked. Splat reads the campaign list when the block first show
 
 ### Lists and searches
 
-While the index loads, say `Loading notes…`. An empty World says `Choose a type or start with a plain note.`
-and shows a single primary **New** menu and a **Canvases** button. Use **Dismiss** for a creation
-error that has replaced the form. World starts in **Outline**. Its view tabs use `Segmented`.
-Tab reaches the selected view. Left and Right switch views. Keep the open note when switching views.
-Each view remembers its own search and filters. Outline and Storylines also remember their grouping.
-**Places** nests entries under their current place. Align sibling names at every level.
-Indent the arrow and name together. Keep the hover and selection fills the full width of the row.
-The selection bar stays at the left edge. Brighten the arrow when the pointer is over its 24 px target.
-Click the arrow to fold or expand the branch. Click `⋯` for the note’s menu.
-Click anywhere else on the row to open the note.
-Reserve the fold column for leaves too. A group heading folds across its whole width.
-In the tree, Left collapses a branch or moves to the parent. Right expands a branch or moves to
-its first child. Enter opens the note. The tree takes one Tab stop. Search keeps its own arrow keys.
-Omit that column in the flat **No place** group after the tree.
-Opening or closing a location or group keeps the list in place and the same note open.
-Omit the **Places** heading when the tree stands alone. With other groups, count all notes in
-the tree, including those under folded places. **Types** groups entries by kind or folder.
-**Directory** shows summaries, types and immediate places in a wider list. **Only here** filters to
-the selected place. **Include nested locations** includes its descendants. **Show all places** ends that filter.
-Omit the Directory group heading. Show every group without a heading even if the DM folded it earlier.
-Search gives the matching alias, file path or line of prose. Filtered **Places** also
-names the immediate parent. In every grouping, Enter opens the best matching title or
-alias. Exact names precede prefixes, whole words, partial words and prose. When two
-files share the exact name, wait for the DM to choose a row. For a prose-only search,
-keep the first excerpt active. For a valid, unused file name in an unfiltered search
-with no matching title or alias, offer **Create “name”…**. Give that name its own draft.
-Keep the search field and grouping controls in place when the clear button or filter chips appear.
-Keep one line for chips and **Show in list**. Without chips, add `Outside these results`
-when the open note is outside the list. A search starts at the check rows and keeps the
-heading indent even while folding is off.
-**Show in list** reveals the note. **Back** restores the earlier list.
-While creating the first note, the empty list says `No world notes yet.`
-When no note matches the search, say `No notes match. Try fewer words.` With filters alone,
-say `No notes match. Clear the filters to see all notes.` Otherwise name the empty view.
+World has a list on the left and one pane on the right. The view tabs are **Outline**, **Directory**,
+**Storylines** and **Canvases**. Each view remembers its search and filters. The open note stays when the DM
+changes the view. While the index loads, say `Loading notes…`. An empty World says `No world notes yet` and
+`Choose a type or start with a plain note.` with **New** and a **Canvases** button.
 
-A value row moves its action to the next line if the reader is narrow.
+Show **New** once, in the empty state or in the header. Its menu lists `Note…`, `NPC…`, `Location…`,
+`Organization…`, `Event…`, `Storyline…` and `Generate NPC`. The ellipsis marks a choice that asks for a name.
+Beside it, `N notes need fixing` opens a menu of notes with a fault. `N notes cannot be read` opens the one
+file, or a menu of their paths.
+
+- **Outline** groups notes by **Places** or **Types**. Places nests each note under its current place. A press
+  on the arrow folds the branch and a press on the rest of the row opens the note. The arrow keeps its own 24 px
+  target. The tree is one Tab stop: Left folds a branch or goes to the parent, Right opens it or goes to the
+  first child, and Enter opens the note. Fold and open keep the list in place.
+- **Directory** shows each note's place, type and summary. **Only here** keeps the notes of the selected place,
+  **Include nested locations** adds the places in it, and **Show all places** ends that filter.
+- **Storylines** has **Journal**, grouped by the party's stage, and **Reminders**, which lists the notes that
+  reminders name.
+
+Above the notes, the rows **Questions** and **Things to check** open their lists. The notes that Splat cannot
+read stand under `Cannot be read`, each with its cause. An unfinished repair of a readable file stands under
+`Repair drafts`. Use `kit::FoldHeading` for each group heading that folds. Folds last until the window closes.
+
+**Search and filters.** `Find a note…` reads names, aliases, paths and lines of prose. Exact names come before
+prefixes, whole words, partial words and prose. Show the line that matched on the row's second line, with the
+words marked (`kit::marked`). Enter opens the best name or alias. When two notes have the same exact name, wait
+for the DM to choose, and show the type and path of each. For a search with no such name and no filter, offer
+**Create “name”…**. The filter menu uses `kit::FilterBar`, and the search also reads terms such as `in:` and
+`type:`. Every way into a note shows its row: open its group, scroll to it, and widen a filter that hides it
+with `Filter widened to show <name>.` When a search leaves out the open note, say `Outside these results` with
+**Show in list**. An empty list says why: `No notes match. Try fewer words.` or
+`No notes match. Clear the filters to see all notes.`
+
+**Rows.** The selected note has bold words and the selected fill only while its reader is open. A short detail
+follows the name when both fit. A longer one goes on the second line. A row shows its first fault in place of
+its detail: `Same note in two files`, `2 values not read`, `1 table fault`, `Place not found`,
+`Place has 2 matches`, `Place loop`, `Home base not found`, `Stat block not found`, `Group not found` or
+`File name differs`. Several link faults are `2 links need fixing`. The header count holds the same notes.
+Folder groups show the path with a `/` after it, and notes directly in the campaign folder are under
+`Campaign folder`. A middle click opens a note in Lookup.
 
 ### Canvases
 
-Use the card surface and a quiet edge to group its contents. Reserve the accent outline for
-selection and keep the title with the words below it. Session and World use the same card.
-Keep the height of the **Place** row fixed when a card is selected or used as
-an arrow target. Show **Not set** until the DM selects a card with no place.
+**Canvases** takes the space of both World columns. The Session page shows the same canvases in its **Canvas**
+panel, with the same cards, selection, position, edits and Undo. A canvas works before the first session. On a
+page change, scroll just enough to show the selected card.
 
-**Canvases** takes the space of both World columns. Keep the view tabs and
-file warnings in the header. Put **New canvas** beside the canvas names and
-**Add note** on the canvas. A note and its row both offer **Add to canvas**
-in their menus. Name the destination. **Choose canvas…** offers another
-board or a new one. Use the canvas menu to rename, reload or remove a
-board. Keep unfinished labels through a rename. Removing a board leaves
-the World notes in place and offers Undo. If that canvas already has the note,
-reveal its card. If no canvas exists, show the note’s name while asking
-for the new canvas name. Keep the World list’s position, search and open
-note when the DM goes to a canvas.
+Put the canvas names and **New canvas** in one row. The canvas menu has **Rename canvas…**, **Reload canvases**
+and **Remove canvas**, which keeps all World notes and has an Undo. A name field keeps its words only while it
+is open.
 
-Share the board, card selection, position, edits, drafts and Undo with the
-Session **Canvas** panel. When switching pages, scroll just enough to show the
-selected card. Show **Insert link** only beside the session draft. The canvas works before
-the first session.
+**Add a note.** **Add note** becomes **Cancel** while the picker is open. Show the picker as a card at the place
+of the new card, and keep the board's size and scroll position. When that place is off screen, put the picker in
+the upper right. Use the accent outline only when the picker stands at the new card's place. Mark a note that is
+already `On canvas`, and go to its card when the DM chooses it. Only a unique best name is chosen before the DM
+presses Down. An interrupted search waits with its canvas until the DM places a card or presses **Cancel**. With
+a name in the field, offer **Create note** for a plain note and a menu of World types, with the same place
+picker as the World form. A double-click on empty space adds the note at that point. In World, Ctrl+N opens
+**Add note**, or **New canvas** when there is none.
 
-In World, Ctrl+N on a canvas opens **Add note**. With no board, it opens
-**New canvas**. Focus **Add note** after making an empty canvas.
-In both World and Session, **Add note** becomes **Cancel**. Focus search
-inside a temporary card where the new note will go. Keep the board at its
-current size and scroll position, even when it has no cards. Fit the picker
-inside the visible canvas and clear of its scroll bars. Use the accent outline
-only when the picker occupies the new card’s position. If the destination
-is off screen, keep search in the upper right until the DM chooses a note.
-Keep the results scrolling inside the card. Put active filters in its
-Filter menu so they leave room for matches. Preselect only a unique best
-name or alias. For tied names or a match in prose alone, let the DM choose
-a row before Enter can place a card. Keep an interrupted search with its
-board, including the chosen Place, until the DM resumes it, places a card or cancels. Keep filters
-after placing a card so **Add note** can find the next match. Cancel
-clears the search and its filters.
+A World note's menu names the canvas in **Add to canvas**, and **Choose canvas…** offers another or a new one.
+When the canvas has the note, go to its card.
 
-Use **Find or create a note** for Add. In an empty campaign, invite the DM
-to type a name. Keep commands for a selected card out of search. When
-the selection leaves the screen, name it beside its actions.
-Mark matches already **On canvas**. Choosing one brings its card forward
-and keeps the last Undo. **Reconnect** always acts on the broken card.
-When a moved file has a unique matching note ID, suggest its current name
-in **Reconnect**. Wait for the DM to choose a file before changing the card.
-Give search and **Overview** temporary scroll positions so leaving them
-can restore the reading view.
+**Cards.** Use the raised card surface with a quiet edge, and keep the accent outline for selection. Show the
+title, the type, the Place and the prose. A press in the prose opens the editor at those words. Enter on the
+title edits the note, and **Done** or Escape returns to the title. The card owns its place and its arrows. World
+owns the words. **Open in World** opens that exact file, and Back returns to the card. Show **Insert link** only
+beside the session draft.
 
-Show a note’s type on its card and before its path in search results.
-With a title in **Add note**, offer **Create note** for a plain note and
-**Create by type** for the built-in World types. Use the same choices and
-descriptions as the note editor. Let the DM choose a place for a typed note.
-Block only the choices whose files are
-already taken. **Another type…** searches the campaign’s own types and
-accepts a new one. Keep filtered searches and **Reconnect**
-free of creation actions. Start a new NPC above its built-in headings so
-its first paragraph is the summary. Start other types and campaign templates
-at the first empty heading. A World event leaves the play Timeline unchanged.
+Drag the title to move a card. Save one move on release, and cancel on Escape or a release outside the canvas.
+Keys act on the title: arrows move the card, Shift+arrows move it five steps, Ctrl+Alt+arrows go to the next
+card, A draws an arrow, Delete removes the card and Shift+F10 opens its menu. A held arrow key previews the move
+and its release saves it. The card menu has **Copy note** (the full Markdown with unsaved edits), **Copy note
+file**, **Copy note link** and **Remove from canvas**. To remove a card removes its arrows and keeps the note.
+Focus then goes to the nearest card or **Add note**.
 
-Undo on an added card keeps the note. Undo on a newly created note
-also removes its original, unchanged card. Another placement or an edited
-board can still use the note. Name that board and ask the DM to remove
-the card first. When World renames a note, update matching file references
-on every canvas. Undo restores each unchanged canvas with its exact bytes.
+A card whose file is gone says `Check the note path` with **Reconnect**. When a moved note has the same ID,
+write its name in that search and wait for the DM to choose. Never find a card by its title alone: two files can
+share a name.
 
-Show complete lines of prose and an ellipsis when more follows. Offer
-an unset Place beside the note type without moving the prose. A click
-in the preview opens the editor at those words. Enter on a title returns to
-that card’s saved caret, or the start of the note on the first visit.
+**Arrows.** **Draw arrow** becomes **Cancel**, and the next card is the target. A press on **Draw arrow** with
+the keyboard opens the list of cards. Put the form for the optional label near the target, inside the visible
+canvas. List a card's arrows at its foot, each with its label, target, **Edit label** and **Remove arrow**. A
+press on one goes to the target. When the label changed in the file, say so and keep the DM's words for the next
+save.
 
-Drag a card’s title to move the whole card and its arrows. Keep the point
-where the DM pressed under the pointer. Save one move on release over the
-canvas. Hide the title hint during the drag and after release until the
-pointer leaves the title. Escape or a release outside the canvas cancels the move.
-On a title, arrows move the card and Ctrl+Alt+arrows go to a neighbour.
-Holding an arrow previews the move. Release it to save the whole move
-as one action, or press Escape to cancel.
-Press A to choose an arrow target by name. Keep the board still while
-choosing a target and typing the label. Float the form next to the target,
-or near the source if the target is off screen. Keep the form inside the board.
-Check the visible board on return and while it stays open. If a parked label
-differs from a new version on disk, show both and ask which to use.
-Offer **Discard draft** with Undo for a missing arrow or removed canvas name.
-A proposed name returns with its board on Undo. A new board starts fresh.
+**Move around.** Drag empty space to pan. **Cards** finds a card by name. **Overview** fits the layout to the
+window with readable titles, and a press on a card returns to it at reading size. The search and the overview
+have their own scroll positions, so the reading view stays. When the selected card is off screen, its name
+beside the actions goes back to it. Back and Forward retrace jumps between cards.
 
-Right-click a card or press Shift+F10 or Menu on its title. **Copy note**
-copies the full Markdown behind the preview, including unsaved edits.
-**Copy note file** puts the saved Markdown file on the clipboard.
-**Copy note link** copies the link to this file. **Remove from canvas**
-removes the card and its arrows and keeps the World note. Delete on the
-card title does the same. After removal, focus the nearest remaining card
-or **Add note**. Undo restores the card and arrows together.
-The editor keeps its own text menu and uses Delete for text.
-
-Drag empty space to pan. Double-click it to start **Add note** at that
-point. Keep that point even if the picker must move to fit.
-Double-click another point to move the destination without retyping the name.
-Use it only for this search and only for a new placement.
-**Overview** fits the card layout and arrows to
-the available space, down to a quarter scale. Keep the text at a readable
-size. Give the title up to three lines before adding the note type. On
-larger boards, keep panning and **Cards** available. Hover or focus a
-card to read its outgoing labels. Edit a label at its arrow. Name both
-ends and the board for a parked label, even if one end is missing.
-Keep the text available for copying. Selecting a card here,
-choosing it in **Cards** or following an arrow label returns to the title
-at reading size. Back and Forward retrace these jumps, including the initial
-view with no selected card. Follow a renamed board and skip removed cards.
-A click to select a card
-leaves history alone. **Open in World** opens that exact file in the World
-reader. Back returns to the card.
+An Undo of an added card keeps the note. An Undo of a new note also removes its unchanged card, and refuses when
+another canvas uses the note. A rename in World updates the file cards on every canvas.
 
 ### Storylines
 
-**Storylines** opens a **Journal** grouped by party status. **Reminders** lists the people and
-places with reminders. The story, its linked note and the current scene all offer **Log outcome…**.
-Include the story, target and prompt in the accessible name and in **More reminders**. If the link
-matches no note or several, explain how to fix it beside the prompt. The DM can still log the
-outcome from the story. Only a link to one note gives a reminder in play.
-**Linked notes** in Connections lists the World notes named in the story, once each. In
-**From other notes**, skip reminders already visible in the reader. Keep other mentions.
-On a story, put **Log outcome…** beside **Add to Log**. Show the story name once above its
-choices, then the target, prompt and any link warning. Keep each reminder in the editable text.
-While a composer is open, **Resume Log** returns to it. Reopening the same reminder keeps
-its draft and the note that started the action. On a linked note, keep up to three reminders visible even
-while the Log field is open. Show one in a live scene. **More reminders** and **Next**
-reach the rest. Keep the selected prompt while it remains in this scene, including after
-an edit elsewhere in the session. Keep **Next** at the start of the live row so a longer reminder cannot move it.
-**Log and clear** saves the DM's account and removes only the selected reminder.
-If that exact reminder moved, ask before clearing it. Keep changed or repeated reminders intact.
-Return to the note that started the action. Name both changes in the result. **Undo log and clear** restores both. Changing the party's
-status leaves reminders alone.
-While a new storyline still has its empty starter sections, explain what belongs under
-Party plan, Waiting for, Reminders and Log. Keep the hint out of the saved note.
-The DM writes each reminder as a single bullet under `## Reminders`, for example
-`- [[Court]]: Ask about the seal.` Keep these private prompts separate from the party's status.
-An unfinished outcome keeps its original reminder through a restart. Saving it checks that
-the reminder still matches and keeps its block ID on the Log entry.
-Under **Open threads**, a story without a task offers to add a link to the session in play.
+A story has a **Party status**: `Lead`, `Pursuing`, `Waiting`, `Set aside` or `Resolved`, or the DM's own word.
+The DM writes each reminder as one bullet under `## Reminders`, for example `- [[Court]]: Ask about the seal.` A
+reminder is a private prompt. A change of the status leaves it alone. While the sections of a new story are
+empty, explain what belongs in each one. Keep that help out of the note.
 
-When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
-the cursor. The DM gives the story a title. The story starts with the task’s words. Keep
-links to the original passages when copying them. Append a link to the story after the
-task’s words. Keep the original links, checkbox and any block ID. Omit the final block ID
-when showing the thread. Resolve each reminder and scene link from the note that contains it.
+The story, the note that the reminder names and the current scene all offer **Log outcome…**. A story keeps its
+choices in one menu beside **Add to Log**. On another note, show up to three reminders and put the rest in
+**More reminders**. A live scene shows one, with **Next** at the start of its row so that a long reminder cannot
+move it. Include the story, the target and the prompt in each accessible name. When the link names no note or
+several, say how to fix it beside the prompt. The story still offers the outcome.
 
-### Passages in World and Lookup
+**Log and clear** adds the DM's account to the story's Log and removes that reminder, in one write with one
+**Undo log and clear**. When that exact reminder is not in the file, write nothing and say so. Keep its block ID
+on the Log line. Then return to the note where the action started.
 
-Offer **Sections** beside the title actions for an editable note. Show the word count,
-the search matches by heading and line when a search is active, and the draft’s headings.
-Use the source range of the chosen excerpt for search, Questions and Connections.
-**Open in World** keeps the passage that Lookup opened. Reveal folded text and briefly
-mark the destination. Place a caret without selecting words. If the source changed,
-tell the DM that the passage changed. Identify a missing heading or block by name.
-
-### Connections
-
-Show **Connections** only when the note has some. Put short lists below the note.
-For longer lists or open threads, put the column beside the note when both fit.
-Put **Hide** beside the Connections heading and **Show connections** on the note.
-Give taller windows more rows. Each long section has its own Previous and Next controls
-followed by its range, such as `25–48 of 82`. Paging Here leaves Residents and the other
-sections in place. World remembers each section’s first row with the visit. On resize or
-a change to the list, show the page that holds that row or the last page if the list shrank.
-Omit repeated kind labels in a uniform list. Keep summaries and locations. Use the extra width of larger windows for the list,
-the editor and Connections. Keep the two reading panes close together. Here, Residents, Members,
-History and From other notes have separate sources. Recent play links to the session or Log that
-holds each line. When a session note saves, update that file's index entry and refresh its
-excerpts in World and Lookup. Keep the open entry and scroll position. While an index update
-waits or runs, show `Recent play · Updating…` above the previous excerpts.
-Under **From other notes**, group excerpts with a link to this note under **Backlinks**
-and plain references under **Mentions**. One source can appear in both. Offer **Link mention**
-on an editable source. Show the first three excerpts per source with an action to see all
-of them. Page long lists. Opening an excerpt goes to that occurrence in the source.
-
-Show open threads from the session in play beside Recent play in both readers. Link to
-the source session. World offers completion and addition. Each has one Undo on
-that session, available on each linked entry until the session note changes.
-
-Window history restores the World note or list of questions with its search and filters.
-Opening a different note after Back clears Forward.
-
-### Questions and drafts
-
-**Questions** and **Things to check** are rows above the notes. Questions counts open
-and resolved tasks separately. Filter by question or source. Page by source note, show
-the range of notes and use spare width for their summaries. Each task has a checkbox and a link to its source. **Answer…**
-opens the answer field. Saving adds the decision and ticks the task. A checked box in **Resolved** reopens that task.
-Each change has Undo. Keep a note’s own questions out of Connections. Above the note text,
-put **Answer questions (N)** in a closed quiet section. Open it to show up to eight questions
-with the same words, checkboxes and **Answer…** actions as the list. Offer **All questions**
-when more remain or an answer is in progress. Leaving an untouched answer frees the field.
-Keep a separate draft for each question. In a note, expand the field below the question.
-**Back to note**, **All questions** or Escape returns to the note or list and keeps the draft.
-Offer **Resume…** on that question. Above the list, show the source, question and
-**Resume answer**. Page through unfinished answers there, even if the source changed
-or disappeared. In filtered or resolved results, show the count and a link to all unfinished
-answers. A source checkbox resumes a pending answer. If the task moved, confirm its new
-position before saving. Only saving the answer ticks a question with a draft. The DM can still
-tick or answer other questions.
-Enter and Ctrl+S in an answer or thread field save that field. **Save answer** or its
-shortcut returns to the originating note or list after a successful save.
-**Add to Log** accepts the DM's own account of a discovery and links it to the session in play.
-In World, show a place picker for each new typed note and generated NPC. Offer **Clear place**
-when a place is set. Use the Directory scope first, then the current note’s place. For a missing
-link, use only its source. A held NPC keeps its choice. A plain note has no suggestion.
-Show the file and template before creation. Offer **Open existing note** for a path in use.
-Each kind of new note keeps its own draft, even when only Type has been filled in.
-Opening a note or pressing Escape hides the form and keeps its fields. **Discard draft**
-offers **Undo**. An empty form has **Cancel**. A link in **Notes to write** opens its
-own draft and offers **Continue** for another unfinished note, including its type.
-An unfinished thread stays with the entry and the session in play when it was started.
-When that session is out of play, show the draft with the session name and **Copy thread**
-on the entry. Escape or Cancel closes an untouched thread. Escape keeps any words the DM entered.
-For any thread or unfinished answer, **Discard** removes that draft and offers **Undo**.
-Keep each result with its question or its note and session. Discard changes no other draft or campaign note.
-
-Show **New** once, in the empty state or in the header. Its menu lists `Note…`, `NPC…`,
-`Location…`, `Organization…`, `Event…`, `Storyline…` and `Generate NPC`. The ellipsis marks a choice that asks for a name.
-Generate NPC makes its card at once. Reuse a name offered by **Create** in **New**.
-Keep any other unfinished form.
-The optional Type field accepts text and offers the same types as **Create by type**.
-Use **Organization** for a guild. Keep a campaign’s own `faction` type available.
-For a quest, choose **Storyline** under **Type** to keep the name already entered.
-Use **New** → **Storyline** to start a fresh one.
-
-Keep the source editor open while a linked note is created. Read the written paths
-after creation, rename and restore. Refresh searches, pickers, missing links and
-connections together. A name used on many pages can require a new pass over the
-connections in memory. Read the catalogue again when the change affects ownership,
-duplicate identities, session labels or dependencies that the catalogue resolves.
+In a session, **Make storyline…** in the scene outline takes the open task at the cursor, starts a story with
+its words and adds a link to the story after the task.
 
 ### Note reader
 
-Readers offer the relative path, **Edit in Obsidian** and **Show file** for every text note.
-For an editable typed World note, put these in the title menu to keep the prose near
-the title. Keep the file line visible for duplicate names, warnings and repairs. Its path
-shortens from the front and keeps its file name whole; when `…/<file name>` does not fit beside the links, the path
-takes its own Read row and the links the row below, as in Library. Duplicate readers keep
-the path on this file line only; search results keep paths to distinguish names. A duplicate Lookup row
-puts the path right after the name, so the part that differs is cut last. Plain notes use
-one-line rows. A plain note's `Give this note a type` section says what a type gives the DM, and does not repeat the heading:
-`A type adds the fields for that kind of note, such as an NPC's place and stat block. Its text stays the same.` How Splat stores the type waits in Technical details at the end of the section. Help
-under a field or section (`design::help`) wraps at the reader measure. A plain note's properties (its front matter,
-which Splat does not write) wait in a closed `Properties` quiet section above its text, one fact line each
-(`kit::fact::fact_line`). Its open state is the note's. The reader formats values only when the section opens.
-The index reuses the parse while the note's front matter stays the same. Properties that do not parse are a warning line that names
-the line, and the note's text still shows. Help
-text states the purpose in the DM's words; file formats and field names go to Technical details. Typed names that match show each filename on the second line. Copied typed notes remain
-visible with duplicate warnings. A duplicate NPC still has its existing name-only roster override; its
-warning does not imply changed stats. Encounter repair opens World for World notes. An empty editable note shows the editor hint.
-An empty read-only note shows `Nothing written yet.` The file line keeps the one `Edit in Obsidian` link.
-A History list gives its dates one column, as wide as the widest date in the list plus an `S` gap, so event
-names share one left edge and a wrapped summary stays right of the dates. The column takes at most a third of
-the width; a longer date wraps in it, with its first line on the name's line. A row without a date keeps the
-column empty. A row in Here, Members or History is one paragraph: the name's link, then what the note is, wrapping at
-the name's edge with one `Small` line pitch; the link keeps its 24 px target on the first line, with that room above and
-below the paragraph. Lookup's `Use your own names` never replaces an unsaved NPC on the World page. World opens on its own card,
-which says `<Lookup’s NPC> is not saved. It is in Lookup. Save or discard <this card’s NPC> to show <Lookup’s NPC> here.`
-while Lookup holds that NPC, so each of the two NPCs has its name. It is a state, so it is an info `small_message` with
-its icon and bar.
-Keep Previous and Next in the same places while paging through Connections, Questions
-or Things to check. Each section of Things to check has its own controls. In Notes to write,
-the missing name comes before **New note…**. Show the source sentence and **Repair in**
-with the file path. Include Session notes. Page through the files when several notes link
-to the same missing name. Open the link picker in the selected source. Under **Nothing points here**, explain that
-the notes have no links, place or group. When two notes have the same name, show the
-shortest distinct folder beside it in the checks and the header menu. Use the full path
-if the folder alone does not identify the note.
-Block Previous on the first page and Next on the last. Keep the range after both buttons
-so a change in digit count cannot move either target. A single page needs no buttons.
+The title line has the name, the kind line and the note's actions: **Start fight** or **Add to fight**, the pin
+for the DM screen, **Add to Log**, **Log outcome…** on a story, **Sections** and the file menu `⋯`. The actions
+wrap as whole buttons and the menu stays beside them. Keep the unsaved mark last. World and Lookup show the same
+rows in the same order, and Lookup's file menu has the file commands only.
 
-The DM can edit the name, look, manner and want on a generated NPC card. Show a name conflict
-by Name and the destination by Save. A conflict blocks Save NPC. Save the short summary without
-empty starter headings. Keep any campaign template. Keep Discard, Save NPC and Reroll all
-in that order, with Undo reroll after them.
-Use `kit::npc_card` for the fields, destination, actions and held row. World lists table
-sources below the actions. In Lookup, keep the path and actions just under the details.
-When the details are long, scroll the fields and sources together above the actions. The note
-editor keeps the card beside the command. A table warning names its source in the message
-and the accessible name of **Open note**.
-New and Save NPC put the caret in the new note's text in the reader that made it. Enter in any
-card field or Ctrl+S on the card saves the NPC. New and Save NPC leave a creation result
-and Undo in the note’s footer. Each note keeps its
-own Undo for this session while its file stays as Splat made it. When the full label will not fit, show
-`Undo`. Keep the full label in the hint and accessible name.
+**Sections** shows the word count, the lines that match the list's search and the note's headings. A search row,
+a question and a connection open the note at their passage: open the folds above it, mark it for a moment and
+put the caret there without a selection. When the source changed, say
+`The passage changed. Search the note again.` For a missing heading or block, name it.
+
+**The order.** Under the title stand the note's own faults, the values, then the text, and last the connections
+when they are short. An empty note that the DM can edit shows the editor's hint. An empty note that the DM
+cannot edit says `Nothing written yet.` A plain note's front matter waits in a closed `Properties` section,
+because Splat does not write it.
+
+**Values.** Each row is a muted label, the value and `Change`. The value is a link when it names a note, so the
+DM can follow it or change it. Show the values that the note has. Offer the common unset ones as quick buttons
+with a plus, and the rest in **Add field**, which starts with **Edit text fields**. The type decides what to
+offer. Values that the DM wrote on another type stay. In a narrow pane, the label stands above its value.
+
+- A link that names no note is `⚠ <name> · Not found` in the warning tone. It keeps the name.
+- A place that matches several notes says `<name> · 2 matches. Choose one.` and lists the files, each with
+  **Always use this one**, which writes the path.
+- A value that Splat cannot read is `not read`. The warning names the field, the line and the repair, and only
+  that row's `Change` is blocked. The other fields stay editable.
+- An empty optional link is an unset one and gives no warning.
+
+**Change a link.** `Change` opens a `kit::Picker` under the value with the notes that can be chosen: locations
+first for Place and Home base, creatures for Stat block. An exact match that cannot be assigned, such as a plain
+note, shows as unavailable. **Clear value** comes first. With words in the search, offer **Create** with the
+field's type, and **Create by type…** for another one. That form shows the path, the template and the place, and
+only **Create and link** writes. A list field, such as Part of, has `Remove <name>` for each link. A write to a
+list keeps the raw text of the other links, and refuses when the list changed since the DM saw it. Refuse a
+place loop. The value, its Log line and the new note have one Undo.
+
+An organization shows **Add member** also with an empty list. It writes the NPC's Part of, and the result shows
+on the group.
+
+**Change words.** A text field opens in its own row with the words selected. **Edit text fields** opens all of
+them. They save after two idle seconds or ten seconds from the first edit, and at once on Enter, Ctrl+S or
+`Save <label>`. During play, a Status waits for one of these acts, because it also writes a Log line. Escape
+closes an unchanged field and leaves changed words in place. **Discard** has an Undo. When the file holds
+another value, say so in that row, with **Use disk version** and **Overwrite with my draft**. Only that field
+waits.
+
+While a session is played, a change of Place, Home base, Part of or Status also adds a line to the note's Log,
+such as `Place Ashfall Keep → not set.`
+
+**The Log.** `Add to Log` opens one line, named `Log line for <name>`, with the stamp of the session and day
+before it. A press on the stamp takes the session and day of the moment, or removes them. A scene's line keeps
+its scene's session. The first typed words fix the stamp, so a line that waits keeps its date. **Add** or Enter
+writes the line at the end of `## Log` and makes the heading when there is none. Escape closes an empty line
+only. A line that the DM did not add waits through a page change and a restart. A new line opens in front of it
+and **Next Log draft** goes to the next one. The same reminder opens once.
+
+**Type.** Under the text, **Give this note a type** and **Change type** are menus that act at once and have an
+Undo. Keep the ID, the path, the text and the other values, also those that the new type does not show.
+
+**Faults of the file.**
+
+- When the file and the note have different names, offer `Rename the note to <file name>` and
+  `Rename the file to <name>.md`. A rename never replaces a file, not even one that arrives during the move.
+- Two files with one ID are both readable and neither is editable. `Make <file> a separate note` gives one of
+  them a new ID. Put the consequence for existing links under each choice.
+- Notes in a place loop name each step:
+  `North Gate is in Ashfall Keep, and Ashfall Keep is in North Gate. Change one of them.`
+
+**The fight.** With no run open, a creature or an NPC has `Start fight`. It saves `Fight with <name>` with the
+party and starts its run. When an encounter of that name has the same roster and no run, start that one. An NPC
+without a stat block opens the run's form for a made-up creature, with the name filled in. While a run is open,
+the action is `Add to fight`: one press adds one enemy and rolls initiative, and an NPC joins under its own
+name. For an NPC without a stat block, it opens a form under the values for the stat block, the side and the
+initiative. The DM can save that stat block to the note there. When the run refuses, keep the form and show the
+reason. An NPC in the fight has a link to its row. Splat keeps no draft of this form.
+
+### The note's text
+
+The DM edits the text of a plain note or a World note in the reader, with the [note
+editor](#notes-and-templates). World, Lookup, a card and a screen tile show one text with one typing history.
+Ctrl+Z in either editor steps that history. The properties and a first `# <name>` title stay out of the editor
+and in the file. Package entries, copies with one ID, notes outside the campaign folder and unreadable notes are
+read only.
+
+The words save on the [autosave deadlines](#keeping-a-draft), on Ctrl+S and when the DM leaves the note. Show
+`Text saved to file` only after a confirmed write. A failed save offers **Retry save**. For a file or folder
+that is read only, warn before the DM types that the words stay in a local draft. When the file is gone, say
+`<path> is gone from its folder. Your text waits here until it is back.`
+
+Every write to the note's file goes through `texts::Texts::write`. It saves the unsaved words first, then makes
+the change on what that save wrote, so Splat never makes its own conflict. A failed save stops the change and
+says why. A write goes only to a file that holds this note's ID.
+
+When the file changes under unsaved words, write nothing and keep the editor open. Say
+`<name> changed on disk. Your draft is safe until you choose.` with **Copy my draft**, **Compare changes**,
+**Use disk version** and **Overwrite with my draft**. Both choices have an Undo. Overwrite keeps the file's
+properties, and when the file changed again, it writes nothing and shows the new version. On a card or a screen
+tile, offer **Choose in Lookup**.
+
+**Edit in Obsidian** saves the words of that file first. When it cannot, it opens the file and says why the
+draft stays. Words whose note is gone or cannot be written wait in the pane's footer with **Copy my draft** and
+**Discard**, whatever note is open.
+
+### Connections
+
+Show connections only when the note has some. Put a short list under the text. Put a longer one, or open
+threads, in a column beside it when both fit. **Hide** closes the column and **Show connections** on the title
+line opens it.
+
+The sections are Relationships, Linked notes, Here, Residents, Members, Open threads, Recent play and History.
+Under **From other notes**, `Backlinks` holds excerpts with a link to this note and `Mentions` holds plain
+names. Group them by type. Each group opens on its own, shows 24 notes and offers `Show N more`. A source shows
+its first three excerpts. A press on an excerpt opens the source at those words. **Link mention** turns a plain
+name in an editable note into a link. A copy of the note, or another note with its name, shows under its path.
+
+**History** holds the events with a date, and its dates have one column so that the names share one left edge.
+**Recent play** links to the session or Log that holds each line. While the index reads a change, keep the
+excerpts and say `Updating…`.
+
+**Open threads** lists the open tasks of the session in play that link to this note. World can tick a task and
+add one with **Add thread…**. A story also offers `Add to <session>`. Lookup only shows them. An unfinished
+thread stays with its note and its session. When that session is not in play, show the words with **Copy** and
+**Discard**.
+
+Back and Forward restore the note or the list with its search and filters. To open another note after Back
+clears Forward.
+
+### Questions and checks
+
+**Questions** lists the tasks of the World notes, `Open` or `Resolved`, with a filter for the words and the
+source. The checkbox `Resolve: <question>` ticks the task in its file. **Answer…** opens a field under the
+question. **Save answer** adds the decision and ticks the task. Each act has an Undo. Every write needs the line
+to be as it was read. If it is not, say `This question changed in <note>. Nothing was written.`
+
+A note shows its own questions in a closed section, **Answer questions (N)**, above its text. It shows the first
+eight, with **All questions** for the rest. The list and the note share one draft per question. When a question
+with a draft changed or went, show the answer above the list with **Move to another question** and **Discard**.
+
+**Things to check** is one list of advice, so its row says `suggestions`. It has `Dates outside events`,
+`Notes to write` (names that links use and no note has), `No summary`, `Nothing points here`,
+`One name on two notes` and `Said twice`. Under Notes to write, **New note…** starts the note, and
+`Repair in <path>` opens the link in its source, Session notes included. A note with no words yet raises no
+suggestion.
+
+### New notes and NPCs
+
+The creation form asks for a name, a place and, for a plain note, an optional type. It shows the file and the
+template before the DM creates the note. Suggest the Directory's place first, then the place of the note that is
+open. A plain note has no suggestion. For a path that is taken, offer **Open existing note**. The button names
+the type (`Create NPC`). Escape hides the form, and a row above the pane, `Unsaved note <name> · Show`, brings
+it back. One form exists at a time: `Create or discard this note to start another.` The new note opens with the
+caret in its text.
+
+**Generate NPC** makes a card at once with a name, look, manner and want. World, Lookup and the note editor draw
+it with `kit::npc_card`. The DM edits each field or presses its **Reroll**. **Reroll all** makes a new person.
+**Undo reroll** brings the previous card back with the DM's words until the next edit or roll. Show
+`Will save <path>`, or the reason that blocks **Save NPC**. Use the folder that holds most of the campaign's
+NPCs, or `NPCs/`. Name the roll tables that gave the words, and put each fault of a table beside **Open note**.
+With no such table, say `Built-in names.` and let the DM copy the marker line for a names table.
+
+Only **Save NPC** and **Discard** end a card. Discard has an Undo. In every other case World shows
+`Unsaved NPC <name> · Show` above its pane, and the card waits through a restart. World and Lookup can each hold
+one. When World has its own card, name both and say which one to save or discard first.
 
 ### Files and repairs
 
-A writable World note’s row and title menus offer **Copy link**, **Open in Lookup**,
-`Rename…` (F2) and `Delete note` (Delete).
-Rename selects the current name in a dialog and shows the destination in the same folder.
-Escape or `Keep draft` keeps a changed name for the next F2 on that note while the window is open.
-Mark the row while a name is pending. Show a refusal beside the field and keep the dialog
-open for correction. **Discard draft** offers Undo for this name.
-**Rename and keep alias** also saves the old name as an alias. Enter in the field
-still uses **Rename**. The new name, the matching title, the file move, the alias,
-links and matching file cards on every canvas share one Undo in the reader.
-Keep each card’s position, arrows and other data. Leave a card alone when it has
-another note’s ID. Name each file that changed during the check or before Undo.
-If a property or Timeline event uses the name as plain text, name the file and keep the note in place.
-If several links could not change, show the first file and the number left. Offer `Copy file list`
-for all the paths and reasons. A saved name draft blocks removal, Undo create and Undo rename
-on its note until the DM finishes or discards the name.
-If the stored name and file name already differ, resolve the warning below the file line first.
-Delete checks the same links and drafts as Undo create. For several linking files, show
-the count, first path and **Copy file list**. Offer direct links to identifiable sources. On deletion, open the next listed note or
-the previous one if the deleted note was last. Keep a result per campaign and deleted
-note, including the last note in an empty World. The footer names the note and file and offers
-Undo, with `Older` and `Newer` when there are several deletions. Undo restores the original
-bytes only while the path is free and the note’s ID has not reappeared.
+The menu of a writable note has **Copy link**, **Open in Lookup**, `Rename…` (F2) and `Delete note` (Delete). An
+unsaved text or field blocks the last two with its reason.
 
-The count of unreadable notes opens a single file directly or a menu of their paths.
-Keep the search. The repair editor uses the height left by its file name, actions and
-diagnostic. **Close note** leaves the repair without losing a draft.
+**Rename** asks for the name in a dialog, with the current name selected. It moves the file in its folder and
+updates the title, the links (also those in `Timeline.md`) and the cards on every canvas in one act with one
+Undo. **Rename and keep alias** also keeps the old name as an alias. A refusal shows beside the field and the
+dialog stays open. When a property or a Timeline event uses the name as plain text, name that file and move
+nothing.
 
-During Undo, say `Checking notes for links.` Keep the file if it changed or moved, another file has the
-same ID, a note links to it or a draft needs it. Say why it stays. Undo of Save NPC brings the card
-back where the DM saved it, with its name, attributes and suggested place. Keep a newer card or its
-Undo discard in that place instead.
+**Delete** refuses while another note, a session or a draft uses the note. Show the first three files as links,
+with **Copy file list** for all of them. Then open the next note of the list, or the previous one. An Undo of a
+delete puts back the exact bytes while the path is free and no other note has the ID. An Undo of a new note
+makes the same checks as a delete.
 
-An unsaved generated NPC on the World page is a held draft. Only Save NPC and Discard end it. Every other path keeps
-it: Things to check, Open questions, another note, a repair, New, a reveal from another page and Lookup's link. While another
-view is open, put the draft icon and `Unsaved NPC` in the unsaved colour first, then the name
-and `Show`. A rule separates the row from the view below it. On the card, a failed save hides
-the `Will save` preview. Keep the error across rerolls while the proposed path stays the same.
-Show, Generate NPC and Lookup's link reopen the card. If Generate NPC finds a draft,
-tell the DM to save or discard it before generating another. World, Lookup and a note editor's
-`/` command draw the same fields with `kit::npc_card::npc_parts`. Put each Reroll beside
-its caption. Let traits wrap across the field. Show two to four lines, then scroll.
-After a single Reroll or Reroll all, `Undo reroll` restores the previous card, including any
-custom wording, table sources and warnings. Another edit, successful roll or ending the card ends that Undo.
-Keep the whole card and its Undo through Show, searches, Trackers, closing Lookup and opening names help in World.
-Discard leaves an Undo in the World footer or Lookup panel. It restores the whole NPC
-through visits to other notes and views until a new roll, a campaign change or the end
-of the session. A held NPC blocks a campaign switch and returns after a restart.
-The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
-it is a link that opens the NPC's card on World from any page. An NPC that Lookup holds (generated there, not saved) is
-named in the rail the same way, also while Lookup is closed; its link opens Lookup, which shows the NPC's card or its
-`✎ Unsaved NPC <name> · Show` row.
+The results of the reader are in the pane's message footer, so nothing above them moves. A result belongs to its
+campaign and its note, and shows only there. It names both values:
+`Set Place to “North Gate”. It was “Watch House”.` The faults of the note itself are not results: they stay
+under the title.
 
-Every World result with an Undo (a value, name, edit, identity or file change, and a discarded edit draft) and every
-reloaded field draft with its `Undo reload` belong to the campaign and note that made them. Lookup keeps its reader across a campaign change, and the result shows, and its Undo acts,
-only in that campaign. A note's result is that note's own (one per note): an action on another note, opening another note or
-another page leaves it, and the next action on the note, a change of its file or the end of the session ends it. Its owner is
-`world::NoteOwner` (the campaign, the note's id and its path), made by one function from the item on screen
-(`NoteOwner::of`); a package entry has none, and a note with the same path but another id is another owner. The results
-are kept by owner (`world::kept::Kept`): the footer asks for the open note's owner, and a draft or text let go is found
-through its campaign's index, so a draw reads no other result. A new load of a campaign's notes reads the files of that
-campaign's results only; another campaign's results wait, unchanged, until their campaign is read again. A file rename's
-result ends when its file no longer holds the note and the bytes the rename left. A discarded edit draft is its note's:
-a change to another note leaves it. The footer shows the
-open note's result only, so it holds at most one per note, besides an identity repair's and a draft let go. Every World and Lookup result, and the error of the last action, sits in one place: the pane's message footer (Widgets,
-Message footer), pinned below the reader, so the title, the file line, the value rows, `Add to fight` and the prose
-never move when a result comes or goes (round 26). That holds for `<file> is now a separate note.`, `Note repaired.`,
-`<name> draft discarded.`, a recovered draft's save result (`Changes saved.` with `Undo changes`, or `Your changes are
-already in the note.`), a name or file rename, and every value change. During draft review and with no note open, the
-result is in the same footer. A later result on the same note replaces `Note repaired.`. Results with a live Undo come
-first, then the error. An older Undo whose file a newer result wrote refuses and leaves the bytes; the newer Undo goes
-first. The note's own faults (unread values, a place loop, a duplicate's repair) are the note's state, not
-results: they stay below the file line. A draft whose note is gone is no note's state: its warning, with `Copy text`
-and `Discard draft`, and then its `<name> draft discarded.` with `Undo discard of <name>`, sit in the pane's footer of the
-campaign that owns the draft, whatever note is open, including during draft review.
-A finished change has the success tone. Show `Saved “<name>” in <path>.` for an edited note, a value change
-(`Stat block set to Guard.`, `Place set to North Gate. It was Watch House.`, `Place cleared. It was Ashfall Keep.`: the
-row's label, the result and its Undo, `Undo change to Place`, say one name, `Place`, as Status and Part of do; a Log
-line says it too), `Name changed to <name>.`, `Note repaired.` and
-`<file> is now a separate note.` (`world::CHANGED`). Encounters' finished changes have it too: a replacement
-(`Replaced Unknown creature with Ember Cultist.`, `2 Cinder Wolf rows replaced with Guard.`), a removed member or
-group, a group moved or deleted on save, a removed encounter (`Removed encounter <name>.`), and a deleted run. A result that wrote nothing keeps the info tone:
-`Your changes are already in the note.` and `<name> draft discarded.`. The unread `Part of` warning is a body fault
-(`BodyFault`). In a reader without a file line, put the bordered `Edit in Obsidian` button at the
-warning's text edge.
+**Repair.** A note that does not parse opens as source text in `Repair text`, with the line and the reason and
+**Go to line N**. **Save repaired note** is blocked while the draft is still wrong. **Close note** keeps the
+draft. A disk change shows both versions. To overwrite there has no Undo, so it asks first. A file that is not
+text opens in no editor: name the file and its fault in the footer.
 
-In World and Lookup, `Reader::value_rows` supplies the same inline fields in the same order.
-Show the values the note has, with a visible `Change` action beside each. Keep the label,
-value and action level. Edit a populated field in its own row. Use **Disposition** for
-the visible label and **Disposition toward party** for the action and field name.
-For Relationships, enter a role and use **Link a note** to choose a target by name
-and path. Keep direct entry of roles and links. A storyline calls its field `Party status` and keeps its menu of stages.
-Below the set values, keep the common actions on a wrapping line of quiet plus
-buttons. Put the other unset fields in **Add field** on that line. Hide the menu
-when it has no choices. A note's type determines which fields to offer. Keep
-values the DM supplied on other types. Use the inline editor for words, the
-three visibility choices for Visibility and a searchable note picker for links.
-Offer Remove for each link in a list. **Create by type** keeps the proposed name, type and
-place with this field on this note, separately in World and Lookup. **Hide**, Escape
-and a detour keep the proposal. **Resume** opens it again, even after a restart. **Discard draft**
-offers Undo. Only **Create and link** writes the proposal.
-Render the campaign image at its field
-and name the field Portrait, Map or Emblem on an NPC, location or organization.
-Show links from other entries under Relationships with the role and a link back
-to the entry that owns the fact. Page these links like other related notes.
-Offer Stat block on NPCs and Home base on NPCs and organizations. Events start with
-empty When and Until fields. Offer both even when the file omits them. Save these
-dates like Status. Keep existing dates, stat blocks and home bases on other types.
-Only an entry with a nonblank When appears in History.
-Offer Place, Group and Status where they apply. Each action has one Tab stop and an
-accessible name such as `Change Home base`. Both readers offer the same file commands.
-Show Status once. Where there is no row, a package or built-in entry keeps it on the kind line.
-Use `Body` for values and `Small` for prompts. Keep the label column and a 32 px row pitch.
+### Roll tables in a note
 
-Keep a link and its `Change` action separate so the DM can follow the link or change the value.
-Place `Change` one `L` after the widest value, up to the value measure. Wrap values inside the
-column with `Change` level with the first line. Keep `not read` in the warning colour. In a compact
-reader, name a duplicate's file in the kind line while its repair message shows.
-Missing links retain names and keep `Not found` on one line beside a label column. A missing link's icon and name
-are in `Body` in the warning tone, as large as a set link; only ` · Not found` is `Small`. In a narrow pane (Lookup beside World), each label stands
-above its value with an `S` gap above the label. The value then keeps the label column's room, and only Change and its
-`L` gap come off its width; there a missing link's name keeps its line, wrapping by whole words only when it must, and
-`Not found` has its own line directly below it. The value column measures each value as it is drawn, including a
-missing group's icon and ` · Not found`, and each wrapped line of Part of apart: Change follows the widest drawn line,
-and a group is measured by the name its link shows, not the words in the file. Empty or whitespace-only place, stat block and group values, and a Part of key with no value, are unset and give no warning. Broken links have a
-warning icon, list warning and count in the header. A Part of target that is not found is a broken link
-(`Group not found`); the header counts its note once, and the count's menu opens it. A place link that
-matches more than one note also needs fixing: its list row says `Place has 2 matches`, and the header
-count and its menu include the note until `Always use this one` picks one. A note whose file name is not its name
-(`The file is Mara Vell.md, but the name is Rook Ambry.`) says `File name differs` on its list row (the fault, which fits a narrow list whole; the reader's warning names both names and offers the two renames; while another note has the same name, its own file follows, `File name differs · Mara Vell.md`, as a same-name row's file name tells the rows apart, and where those words do not fit the row whole, the row keeps the file alone after the warning mark, `⚠ Mara Vell.md`), and the header
-count and its menu include it. A note whose `Place` chain leads back to it is in a place loop: each note in the
-loop says `Place loop` on its list row, the header count and its menu include it, and its reader says
-`Loop One is in Loop Two, and Loop Two is in Loop One. Change one of them.` A row with more than one link
-problem says `2 broken links` only when every target is missing; when one of them waits for a choice or is in
-a loop, it says `2 links need fixing`. Table faults use the
-same list warning and header repair link. Unread values name field, bad value, source line and repair, in
-the form `Line N: <Field> "<text on that line>" was not read. <How to write it>.` In World and Lookup, a value
-longer than 40 characters is quoted by its first and last 12 characters with `…` between
-(`"{id: 32f6c87…the lost]]'}"`); the line number says where to look, and the warning's hover and accessible
-description keep the whole sentence. The warning includes its own `Line N:` prefix. When the shape is not
-obvious, the repair gives an example: Hit Points says `Start with a number, such as 22 (4d8 + 4).` Every unread-value warning
-sits in one place: below the file line, above the value rows. It wraps at the reader measure. Every other World warning sits below the file
-line too and wraps at the reader measure: a draft whose note is gone, and a place loop. The file line and its links
-keep their place when a warning comes or goes. Folder groups use normal-case paths after
-type groups, each with `/` after it (`Places/`); notes directly in the campaign folder are the group `Campaign folder`, with
-no `/`, as no folder of that name exists. `folder_group_heading` takes a `FolderGroup`, built only by `FolderGroup::of_path` (a
-path relative to the campaign folder; `/` at its ends and `./` before it are dropped, and empty or `.` is the root), so
-the root's name is decided in one place. A real folder named `Campaign folder` shows as `Campaign folder/`. The empty Status field shows the faint placeholder `E.g. alive`
-
-Change pickers focus search. Rank titles and aliases as in World. Show a matched
-alias beside the note’s name. Include the type and file for names that tie. Enter
-accepts only a clear name. Let the DM choose with the arrows or a click when names
-tie. Show an exact match that cannot be assigned, such as a plain note, as
-unavailable and hide Create for that name.
-Place choices start at the value column beside Place, in World and in Lookup, with one file link and a
-bordered `Always use this one` action on each row; the link centres on the action's line. Change and the choice actions share one column: the
-widest value or file link in the block plus an `L` gap. A saved choice changes only its key and has Undo,
-which checks the file before writing. Always use this one saves a path with Undo. Change messages are
-sentences that name both values as the rows show them: the name of the note a link opens, else the words in the file
-(`Place cleared. It was Ashfall Keep.`, not the alias written in the file). Only the note's Log lines keep the arrow form
-(`Place Ashfall Keep → not set.`; a Log line written before round 29 says `In`, and still reads). When another World note has the same name, a result and a picker name the folder too
-(`Place set to Watch House (Locations). It was Watch House.`), so the DM can tell which file the change chose. They sit in the pane's footer, as every World result does. Clearing a value restores the empty row's action. A place that matches more than one
-note is the link `⚠ <name> · N matches`: the warning icon is its own glyph in the warning colour before the link
-words, so the underline covers only the words, as in `status_link`. Its accessible name keeps the icon. Different file and
-stored names offer two safe repairs under the warning's words, one per line (ruling M23: round 24's two choices `L`
-apart on one line give way to the typed repairs): `Rename the note to <file name>`, with a
-guarded update and `Undo name change`, then `Rename the file to <name>.md`, which keeps the name the DM typed. The file
-move never replaces a file, not even one that arrives during the move, and checks that the note still holds the text the
-reader came from: the whole file the index read, byte order mark, line ends and comments included. Where the folder's
-file system offers no move that refuses an existing file, a hard link and the removal of the old name move it; if the
-old name cannot be removed, the new one goes again and nothing moved; if neither can, the message names both files and
-says to delete the new one by hand. Where the file system offers neither move, the choice says `Splat cannot rename
-files safely in this folder, so nothing was moved.`; its result `The file is now
-<name>.md.` has `Undo file rename`, which checks the same before it moves the file back, and only in the campaign that made the move. The file choice is left out
-while the note has a field draft for review, or when the name cannot be a file name.
-In every World creation form, put the file path or the
-reason Create is blocked below the fields. Place Create on the next line, after `Cancel` on an
-empty form or `Discard draft` when the DM has entered a name or type. Discard closes the
-form and leaves Undo in the World footer. Escape keeps the draft for this kind of note.
-Reopening the same kind in this window restores its name, type and suggested place.
-Each missing link can open its own note draft. Show `Continue “<name>”` for the other drafts.
-Editing or discarding one note draft keeps the others and their Undo.
-Lookup's NPC reader shows World's value rows.
-A missing link there reads as its other values: the muted label, then `⚠ <name>` in the warning tone on Change's line,
-with `Not found` on its own line directly below it, as in every narrow reader (`Place` `⚠ Watch House`, then
-`Not found`). Round 24's one-line form for Lookup is replaced: with Change on the row it cut Change.
-
-With no run open, the title line of a creature or NPC in World and Lookup has a quiet `Start fight`
-with the run icon, below the kind line, named `Start a fight with <name>` and
-blocked as the encounter editor's `Start fight` is. While the encounter editor is the page, Lookup's reader has
-no `Start fight`: the editor's own primary `Start fight` is the one there. While a run is open, a creature's or an NPC's reader has a
-quiet `Add to fight` action with the plus icon. Name it `Add <name> to the fight`.
-With a known stat block, one press adds one enemy and rolls initiative. An NPC joins under its own
-name. The run header offers `Undo: add <name>`.
-If the run refuses, give the reason in the reader’s footer. Link an NPC already in the fight to its
-row. Omit the action during draft review.
-For an NPC without a stat block, use `Add to fight…`. Open a form under the reader’s values
-for the stat block, side and initiative. The DM can also save the stat block to a campaign
-note. Leave a package note unchanged. Hide the title action until the form closes.
-Check that the action still applies to the displayed NPC and stat block before adding it.
-Use the shared stat block picker and show the chosen source. Enter in
-Initiative submits the form. If the stat block cannot be saved, keep the form open. Show how
-to join without saving it. If the run refuses the addition, keep the form and show the reason in
-the reader. A stat block already saved to the note keeps its own Undo. Retry adds to the fight
-without saving that link again. Open Run only when the form succeeds. A campaign World entry also has a quiet **Add to Log** with its icon.
-Group the actions on a row below the kind line, starting at the text edge. Wrap whole actions,
-keeping each icon and label together. Keep the unsaved mark after the title.
-**Start fight** saves `Fight with <name>` with the party and the creature and starts its run; an encounter of that name (or of
-that name with a number) that was never run and holds the same roster starts instead. An NPC with no stat block
-opens the run's made-up form in Arrivals, with the name filled in and the keyboard in HP. `Add to Log` opens one
-`add_field` under the kind line, named `Log line for <name>`, with the placeholder
-`Who heard what, and from whom?` or, for a Storyline reminder, `What happened?` and the
-keyboard in it; the line's stamp (`Session 12, Day 3:`, the stamp of a Change at that moment, or the day alone
-when no session is being played) stands before it in `Type::Small` `muted`, on the field's line while the field
-keeps 224 px (the field's width as the form gives it back) and the words it holds fit whole, else above it, so a done scene's long words are never cut. Stamp and field end at the reader's measure
-(`READER_MEASURE`, 488 px), as its rules do. Enter or `Add` adds one line at the end of the entry's `## Log`
-(Splat makes the heading when the note has none) and closes the field. For a reminder, `Log and clear`
-also clears that reminder. Escape or `Cancel` closes an empty field. With words in the field, Escape
-returns the keyboard to the window and keeps the draft with its source. A second Escape can close Lookup.
-An empty line stays open on Enter. Keep Cancel or Discard before Add.
-`Discard` keeps the whole Log draft, including its source and return note, for Undo in this reader.
-The result of a regular addition, `Added to <name>’s Log.`
-with `Undo Log line`, sits in the pane's message footer, as every World and Lookup result does; Undo removes
-that line only while the file holds what the act wrote, and ends when the entry's text changes or the reader
-shows another entry. A failed read or write is the error of the last action, also in the footer: it names the
-file, and the field keeps its words. Keep the words with their campaign and entry. From the first words, keep the displayed
-session and day, even if either is absent. Follow a renamed session by ID, including
-after Undo of a discard. When the current stamp changes, offer it explicitly for a
-manual line or reminder outcome. If both are now absent, offer `Remove session and day`.
-A scene keeps its source session. If a different Log request arrives while the field holds
-words, show both prompts and stamps. Offer **Resume draft** or **Start new line** before
-Enter can submit either one. **Next Log draft** returns to a parked line for this note.
-Drafts wait across note and campaign changes. The campaign switch's guard counts them. A restart restores the line for the DM to add.
-When the entry is gone
-(deleted, or another note took its ID), its draft waits for nothing, and the pane's footer says
-`“<name>” was deleted. The Log line was not added: “<words>”` with `Copy Log text` and `Dismiss`.
-Copy shows `Copied` for two seconds and leaves the words available until the DM dismisses them.
-This also applies while Lookup shows no entry. A package's entry has no `Add to Log`.
-
-In both readers, `Change` opens a `kit::Picker` directly below the value. The search takes the keyboard.
-Use the indexed World lists (`ContentIndex::world_lists`). Place and Home base list locations first.
-Stat block lists creatures. Part of omits this note and its existing groups. `Clear value` comes first in an empty search. When creation is available, show matches, then Clear and Create.
-Part of also has `Remove <group>` and `Cancel` below the picker. Escape clears the words first
-and closes an empty search. Keep
-those group actions until Cancel. Other pickers give the keyboard back to the row that opened them.
-Selecting an entry commits the field. A search alone makes no file. Show the destination
-beside Create. Offer **Create location** for Place, **Create NPC** for Leader and
-**Create organization** for Part of. Use the same templates as **New**.
-`Create by type…` keeps the words and offers built-in and campaign types. Show the path,
-template and proposed place before `Create and link`. Let the DM change the place and
-refuse a place loop. Check the source note and its unsaved text before making
-the new file. A refused name stays in the picker. Undo reverses the field, its Log line
-when in play and the creation together. Keep the usual file checks on Undo.
-
-On an organization or a campaign faction, show `Add member` even when the list is empty.
-Choosing an NPC adds the group to that NPC’s Part of list. Keep the group open and offer
-Undo there. The NPC’s file owns the result. Preserve other groups and refuse a duplicate.
-
-Open each text field in its own row, with the words selected. Keep the field in the value
-column or below its label if narrow. **Edit text fields** comes first in **Add field** and
-opens the note's text fields together. Show it directly when no optional field remains.
-An outside change to one field leaves other inputs and their carets in place.
-Enter finishes one and moves to the next open field.
-Save and Ctrl+S act on the current field in this reader. Leave other forms and unfinished
-Log lines alone. Put Cancel or Discard and Save on the field's line when they fit.
-Enter, Escape or Cancel closes an unchanged field. Keep the last Undo through an inspection.
-With changes, Escape leaves the words in place. Discard offers Undo for that field.
-
-Free text saves after two idle seconds or ten seconds from the first edit, whichever comes
-first. During play, keep Status as a local draft until Enter, **Save status** or Ctrl+S commits the
-value and one Log line together. Keep the editor open through a timer save. World and Lookup
-keep separate drafts and save deadlines for the same property. Both readers check for a review
-before adding a Log entry. A relationship or visibility choice still needs
-an explicit action. Restore unfinished words with their original values so the next save can
-detect an outside change. Only a new edit restarts the timer after recovery. The note's prose
-keeps its own autosave throughout.
-
-Only a recovered field draft or a disk conflict needs a review. Show the changed values and offer
-`Apply draft` and `Discard`, or the disk choices when versions differ. Undo can restore a discarded
-review until the next field edit or review of that note in the same reader and campaign.
-Opening a field keeps Undo. Undo never replaces another review or its reload backup. During
-review a Log field for the same entry waits with its words, in either reader. Say why once on the
-review's save row or, if the review is out of sight, in the reader's footer.
-A draft whose note is gone (deleted, or another note took its place outside Splat) warns below the open note's file line, with
-`Copy text` (quiet, with its icon) and, an `L` gap after it, `Discard draft` with the secondary border, as every
-message action without an icon has. Discard draft lets the words go with `<name> draft discarded.`
-and `Undo discard of <name>`, a result of the pane: it sits in the pane's message footer, whatever entry is open, first among
-its messages while its Undo is live.
-The rail's `World draft` opens the edited note in its own reader. For several edits, list each
-note once per reader with `World` or `Lookup` after its name. Show `World repair draft` once
-for an unsaved repair. Open it by path. When several repairs wait, let the DM choose a file.
-If World and Lookup both hold generated NPCs, list each name with its reader under `Unsaved NPC`.
-Applying a recovered draft writes its changes with one Undo. If the note on disk already reads as the save would write it
-(for example, Overwrite adds a group that Obsidian added too), write nothing, add no Undo, and close the
-review with the Info message `Your changes are already in the note.` A group change refused because Part of
-could not be read closes without that message; the reason shows instead. A disk change uses the shared conflict choices.
-The save that finds the disk change reads the note again for its list row and header count, as a refused Part of
-write does; the draft stays as it is until the DM chooses. Below the
-choices, one Small line for each field that differs says what Overwrite does to it, including the groups it
-adds, removes and keeps.
-If Part of could not be read, block its Change action with the unread-value message, for example
-`Line 9: Part of "{link: '[[Lost Guild]]'}" was not read. Write each group as a link, such as [[Arena Guild]].`
-A list written below its key names its first value that is not text, and that value's line.
-The file line keeps its `Edit in Obsidian` link. A reader without a file line puts the repair below
-the reason. Show Part of as `not read` and block only that action. Other fields stay editable.
-Every Part of write checks the current disk parse flag before it changes anything. A refused write closes
-its picker, keeps every disk byte and reads the note again, so its list row and the header count the fault. Adding or removing a readable group keeps the raw text of the
-other groups. Overwrite keeps unread disk groups, saves other draft fields and shows the reason. With a readable disk
-list, Overwrite applies the draft's group additions and removals to that list, so a group added outside
-Splat stays. Groups compare by target, not spelling: a link Obsidian respelled (another alias, a folder
-path) is the same group, and a group both sides have keeps the note's spelling on one line. A link to no
-single note compares by its link target; plain text compares as written.
-Null, empty and whitespace-only optional links show the empty row's action. Saving other fields keeps their
-source text. World calls each file a note in related-note headings, Things to check and conflict messages.
-`Also linked from` and the page links under `From other notes` name a copy of the note, or another note with the same
-name, by its path (`NPCs/Rook Ambry copy.md`), as search rows do.
-A duplicate note's values read as every reader's rows do: a muted label, then the value as a link that opens it. Only
-Change is left out until the repair is done. Each duplicate-note repair has a muted Small consequence below it, including the first repair's retained
-link target. An `L` gap separates the choices, and an `M` gap follows the last consequence.
-
-A list in the Reader hangs: each item's mark stands in its own column and the words wrap at their own left edge
-(`list_item`, `XL` a level, in every reader of Markdown). The space after a block groups an item with the items
-under it: `XS` before an item of an inner list, `S` between a list's own items, as between paragraphs, and `M`
-after the whole list (`S` in a compact reader). A plan row's words are one line of their row, so a mark there stays
-in the line.
-
-Task marks at the start of a list item show an empty box for `[ ]` and a checked box for `[x]`, with the accessible names `Open` and `Done`. Stored Markdown stays unchanged. Other brackets stay as text.
-
-Use `kit::FoldHeading` for each foldable World list heading. Put the caret before the group’s
-words and count. Give it a 24 px target. A press, Enter or Space toggles it. Left folds and
-Right opens. The folds are the window's state for each
-campaign (`WorldPage`'s list view by campaign id), never saved; a new window opens every group. A fold or an open makes
-or drops that group's rows only (`list::refold`). While the search has words every group shows its matches and its
-heading has no caret. Under the search line, `Filter notes`
-(`kit::FilterBar`, the Library's filter part) filters by Type, Status and Tag; its choices and counts come from the
-index's facts of the World notes (`ContentIndex::world_choices`), read only while the menu is open, and a filter reads
-only the notes of its narrowest fact (`world_groups_filtered`), each chosen value found by its key. A status or tag has
-one spelling, the World type's normal form (`world::facets`), so `Missing` and `missing` are one choice. Every way into
-the list (a press, Open in World, New, a link, Back) shows the note's row (`WorldPage::take_reveal`): a filter that
-hides it takes the note's own values, or drops a fact the note lacks, and a muted line under the bar says so; its group
-opens; the row scrolls into view. While the search has words, a note row's second line holds the words around the match
-in the note's text after its fault or the campaign-relative path that tells two notes apart (`ListRowData::second_line`, read once for
-each drawn row), else its detail; the search's words are marked as in Lookup (`kit::marked`).
-
-A selected note uses bold text and selected fill only while its reader is open. Put a short
-date or status after the name in muted text if it fits. Give a longer detail, a file name, a warning
-or a search match its own line. Show the campaign-relative path for plain and typed notes
-that share a name. Questions, Things to check, creation and repair
-keep the remembered note without selected fill. Open questions answers "which questions are open?": each question is
-`Body` first and opens its note at its heading; `In <note>` follows in `Small`. Dates outside events use the same form.
-Plain notes in the campaign folder and the campaign’s own typed World entries use the same editor
-in World and Lookup (`world::edit::editable_text`, `NoteEditor` with `scroll_in`, `world::texts`).
-Fold multiline comments to one line. Keep a registered roll table’s marker in the source
-without shifting the table. Up and Down skip folded Splat data. A click still opens its source.
-Use written spacing, edit formatted words in place and draw `##` headings as section headings.
-The editor reads the file’s Markdown. It keeps the properties and a matching first `# <name>` title
-outside the editable text (`edit::split_text`). On a fresh load, blank lines around that title and
-at the start of the body belong to the file header. While the note keeps its typing history,
-keep the same header boundary so Undo can reach a title typed in the body.
-The original bytes stay in the file.
-A plain note uses its campaign-relative path for identity. Editing its text adds no fields.
-In World and Lookup, ask before giving a plain note a type, with **Keep plain note** first.
-Confirming saves the text before assigning an ID. For a typed note, **Change type** previews
-the current and proposed types, with **Keep current type** first. Preserve its ID, file path,
-text and other values, including fields the new type hides. Both actions offer Undo.
-An answer draft needs the note’s current ID. Before giving a plain note a type or
-undoing that change, ask the DM to finish or discard that note’s answers in **Questions**.
-Typed entries keep their ID through a move.
-Package and Library entries, notes outside the campaign folder, duplicate entries and unreadable
-notes keep their read-only views. The note open in World and in Lookup is one
-text with two editors and one history: Ctrl+Z and Ctrl+Y in either step the note's one history, and the
-other editor follows the change and keeps its caret on the same words: only the editor that asked for the step
-takes the step's selection. The words follow the [autosave deadlines](#keeping-a-draft) (`FileDraft::deadline`).
-They also save at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
-page, Lookup closed); the search index reads them when the DM leaves the note, not at each save.
-Every `Edit in Obsidian` link tries once to save eligible World text for that exact file before
-opening it. If the save fails, open the file for repair and show why Splat kept the draft, for
-example `Splat kept your draft because the file changed outside Splat.` A failed write shows
-`Splat could not save before opening Obsidian.` with the writer’s full reason below it.
-The warning follows the draft’s current state until the DM resolves or dismisses it.
-Offer **Retry save** for failed writes. Show the reason once, at the file warning
-during an external edit or above the affected text in the reader.
-`Show file` and checks of the warning never try a save.
-When the DM closes Splat, try each pending or failed World text save once before checking for
-work that needs a decision. Leave conflicts and missing files for the DM to resolve. Every World write to
-the note's file (a value, a Log line, a tick, a rename, applying a recovered draft, an Undo) goes through
-`texts::Texts::write`: the unsaved words are saved first, as an ordinary save, and then the change is written over
-what that save wrote, so Splat never makes its own disk conflict. A failed save stops the change and says why.
-While the text is in conflict, no act writes the note: it refuses until the DM chooses. An act's Undo is made from
-what the guarded writer did (`note_draft::WriteUndo`, also the session note's): it looks at the file, never the
-draft, puts back exactly the bytes the act's write replaced, and refuses while the note has words not saved. Words
-typed before the act were saved before its write, so the bytes its Undo puts back hold them. When
-the file changes on disk under unsaved words, keep the editor, caret and typing history.
-Pause writes to that file and keep the draft locally. Below the text show
-`<name> changed on disk. Your draft is safe until you choose.` Offer `Copy my draft`,
-`Compare changes`, `Use disk version` and `Overwrite with my draft`.
-Compare opens a scrollable snapshot of the draft beside the file (`DraftComparison`).
-Let it grow with the window. Typing marks it `Out of date` until `Refresh comparison`.
-Copy and Overwrite use the latest words in the editor. Overwrite keeps the file’s
-properties and offers Undo. Reload offers `Undo reload` until the next edit.
-Return focus to the editor after a choice. Show `Text saved to file` only after a confirmed write.
-Check for a read-only file or campaign folder when opening a note and at the normal disk check.
-Warn before typing that changes stay in a local draft. On a canvas or screen tile, keep
-the editor and offer `Choose in Lookup`. Overwrite replaces only the bytes the
-comparison shows: when the file changed again since, nothing is written, the footer says `The file changed again.
-Nothing was written. Look at its words below, then choose.`, and the comparison shows the new bytes (the session
-note's Overwrite has the same guard, in the shared `note_draft::FileDraft`). Every write of a note's file goes through
-one guarded writer (`file_act::write_guarded`): a read-only file keeps its bytes, and the text keeps its words with
-`This file is read only. Make it writable, then Save again.`. Every World write names its note and writes only while
-the file is that note: a file at the path that holds another note is not this one (`<file> now holds another note.
-Nothing was written.`), also for recovered fields. A note that went comes back, at its path or another, and its waiting
-words save again. Escape first clears a selection. With no selection it leaves the text
-and keeps Lookup open. A moved typed entry keeps its words. Words whose note is gone or cannot be read wait in the footer of the reader where
-the DM wrote them, whatever note is open: `The note for your unsaved text of <name> is gone from its folder. It was
-deleted or moved out of the campaign.` or `Your unsaved text of <name> waits: its note changed on disk and cannot be
-written now. Copy the text, or repair the note.`, with `Copy draft text` and `Discard draft`; `<name> draft discarded.`
-has `Undo discard of <name>`, which puts the draft back whole, its words with the bytes they were based on: when
-the note's file came back with other bytes, the DM gets the conflict choice above. A second copy of the note offers no
-editor; words typed before it are saved to the file
-Splat read while it still holds the bytes Splat read. The close and campaign-switch guards count unsaved text, once.
-Splat reads `\r\n` and a lone `\r` as `\n`. Opening a note leaves the file untouched. Saving text or a property
-writes `\n` throughout the note. The conflict view compares the texts as read. The write check and file Undo
-use the original bytes.
-
-Each question has a box before its words, the theme's checkbox with a 24 px target and an `S` gap, named
-`Resolve: <words>` for an open question or `Reopen: <words>` for a resolved one. A tick writes `[x]` into that line of its note at once, through the World's write path, only while
-the line is as it was read; otherwise it writes nothing and the pane's footer says `This question changed in <note>.
-Nothing was written.` Its result, `“<words>” ticked in <note>.` with `Undo tick “<words>” in <note>` (`Undo tick` where the line has no room for it), sits in the pane's footer, kept by
-the note and the line, newest first. An open draft review for this note blocks it (`Save or discard your edit of <note>
-first.`). A question in a note without properties, which Splat does not write, keeps the box's room and has no box.
-`Things to check` lists advice (no summary, nothing points here, pages to write), not faults: its row counts
-suggestions (`3 suggestions`), and `needs fixing` stays for faults only. An entry with nothing written yet (a title
-and no words: its body is still what New writes, `world::new_body`) waits to be written (`checks::Page::Unwritten`); a
-heading the DM added or a picture alone is written. No check of an unwritten entry's text or ties
-reads it, so a new note raises no suggestion.
-
-Broken notes stay under Cannot be read. A note that cannot be read is an error in its row, the header count (and
-Lookup's) and its pane: each row's second line is the error icon in the error colour, then the cause in muted words; a
-long path wraps and is never cut. Every other World row fault (a broken link, `Same note in two files`, unread values,
-table faults) is the warning icon in the warning colour before the muted words, as Library's rows are. The group uses the same gap as folder headings. They use the Campaign repair source editor.
-In World the editor and its save row fill the pane and end together before the scroll bar.
-The two-version comparison after an outside change also fills the pane. The save row says `Invalid` while Save would refuse the draft, changed or not (the
-message above it names the cause), as Campaign's and Library's do: a path outside the folder, text that cannot be read,
-or an identity the campaign does not allow. These checks read no file. A readable unchanged draft says `No changes`;
-otherwise it says `Unsaved`. An Overwrite that these checks refuse writes nothing and shows only the cause: `Not
-saved.` is only for a failure on the disk. A Save that then fails on the disk
-(read only, missing, a write error) says `Not saved` with Save's reason, and Save is no longer
-primary. Nothing above the editor comes and goes: the repair's reason (Save's refusal or the disk's failure) and its
-results (`<file> draft discarded.` with Undo discard, the reload result with Undo reload) share the one message space
-below the save row (`design::message_space`, two text lines high, scrolling inside), so the editor never moves. A
-result with a live Undo comes first, so its Undo is on the space's first line, and the reason follows it in the same
-part; with no such result, the reason leads. An edit ends both Undo results, and then the reason leads. That cause belongs to the draft: an edit, Discard, Reload (also when the file holds the draft's words), the
-file followed from disk, or a successful Save ends it. Keep a [local draft](#keeping-a-draft) for each
-unfinished repair. A campaign switch waits for the repairs. The unreadable count in the header opens the first broken
-note's repair, keeping other repair drafts. A note that the system will not read (not UTF-8 text, or no
-permission) cannot open in the source editor. Its pane keeps the title and a file line with only `Show file`: no
-editor link, because no editor can open the file either. When a change such as Part of finds an open note that can no
-longer be read, its error and the note's file line also offer no editor link until the file reads again. Its pane leads with an error that
-names the file only as `this note`, because the title and file line name it (`Splat cannot read this note as text.`),
-then gives the recovery in plain words at the reader measure, with `Try again` and `Close note` (which closes the pane;
-nothing is in progress), each with the secondary border, the first border at the message text and the second the
-typed choices' shared gap after it (a `PagePlaceholder`; ruling M23: round 18's `L` gives way). Technical details below holds the system's words. Its row's cause is short
-(`Not a text file`). Try again reads the folder again: a fixed note opens in the reader, a note that is
-still broken opens its repair, and a file moved or deleted outside Splat ends the pane. Splat never writes that file.
-Every other World message about a file that the system will not read or write, away from that file's pane, names the
-file and the recovery, never the system's words. A rolled table selects the matching row, marks it with dice and
-states the result below in UI sans, on one line reserved under the Roll row from the start, the paragraph gap `S`
-under the row, so a roll moves nothing below the table. Reveal the full result on hover. A longer result ends in `…`; its hover keeps it whole.
-Show Copy and Add to Log next to a matched result. An invalid roll keeps the typed words
-for correction, clears the highlight and offers neither action.
-**Roll** and the field for the DM's own dice (`Your roll`, named `Your roll for <table>`) are one control high,
-side by side. While the field holds a value, show Enter inside it. Roll still rolls randomly.
-Typed rolls use well fill, a centred placeholder and dice as the column heading. A marker's optional `per` word (`day`, `watch`, or hours such as `4h`) says how often a journey's
-encounter checks roll the table; a word that Splat cannot read adds the warning `Splat cannot read how often to
-check (“per fortnight”). It rolls one check each day. Use day, watch or hours such as 4h.` under that table, which
-still rolls. Every warning under a table is a `Body` message, the interval warning and a fault in the rows alike.
-`Cannot roll` stays the words for a fault in the dice or the rows. Fixed headers cover passing rows with page fill
-and a hairline; a cell whose first lines pass under the header shows from its first whole line below the hairline,
-so no cut line of text shows there and a tall wrapped cell still reads to its end.
-
-When the name is valid, show `Will save <path>` on every generated NPC card. Use the folder
-that holds most of the campaign’s NPCs, or `NPCs/` when it has none. World and Lookup name
-the tables used and show any warnings.
-With no table sources or warnings, put `Built-in names.` after the actions. In World, follow it
-with `Copy the marker` and explain how to set up a names table below that row. Copy the exact
-marker line and show `Copied` for two seconds in the same space. In Lookup, `Use your own names`
-moves the same NPC to World. The note editor omits table setup. Keep the marker out of the card.
-Table warnings name the affected part. Show the marker key on hover.
+A table with a dice marker has a **Roll** button and a field, `Your roll`, for the DM's own dice. The result has
+a line of its own under the button from the start, so a roll moves nothing. Mark the row that matched, and offer
+**Copy** and **Add to Log** beside the result. Words that are not a number stay in the field. Put a fault of the
+table, or of its `per` word, under the table. The table with a wrong `per` word still rolls. **Add to roll
+tables** writes a marker line above a table that has dice as its first heading.
 
 ## The encounter ledger and editor
 
