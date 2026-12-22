@@ -180,7 +180,6 @@ pub(super) fn row(
         let name = format!("How many of {}", line.name);
         kit::Stepper::new(id("count"), name, line.count as i64, 1..=most as i64)
             .well(kit::stepper::well_for(window, 3))
-            .grouped()
             .review(root.app.encounters.typed(key, "count"), change)
     });
 

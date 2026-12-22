@@ -293,7 +293,7 @@ pub(crate) fn open(
         rows: Rows::default(),
         at: 0,
         origin: window.focused(cx),
-        focus: kit::KeyList::default().focus_handle(cx, true),
+        focus: kit::KeyList::default().focus_handle(cx),
         error: None,
         scroll: Default::default(),
         reveal: Default::default(),
@@ -611,11 +611,7 @@ fn map(
     let area = div()
         .id("pin-map-keys")
         .h((row * count).min(room) + theme::FOCUS_WIDTH * 2.)
-        .child(kit::scroll::scroll_column_with(
-            "placement-map",
-            &picker.scroll,
-            map,
-        ))
+        .child(kit::scroll_column("placement-map", map).tracked(&picker.scroll))
         .on_key_down(keys);
     let focus = Some(picker.focus.clone());
     kit::focus::stop(area, "pin-map-keys".into(), focus, kit::focus::Ring::Border)

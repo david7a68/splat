@@ -410,7 +410,7 @@ pub(super) fn record_control(
         .icon(icons::RECORD)
         .name("Record this session")
         .blocked(blocked);
-    let popover = kit::Popover::new(RECORD_POPUP, button, content);
+    let popover = kit::MenuButton::popover(RECORD_POPUP, button, content);
     kit::h_flex().gap(S).child(popover).children(settings)
 }
 

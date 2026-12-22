@@ -203,14 +203,13 @@ fn arrow(
                 let key = &event.keystroke;
                 let ctrl = key.modifiers.secondary(cx);
                 let row = kit::key_table::find(kit::ROW_KEYS, &key.key, key.modifiers, ctrl);
-                if row == Some(kit::RowGesture::Menu) {
+                if row == Some(kit::RowAction::Menu) {
                     cx.stop_propagation();
                     kit::menu::open_popup(menu, window, cx);
                 }
             });
     }
-    let height = window.viewport_size().height / 2.;
-    let mut layer = kit::LayerMenu::new(menu.into()).height_limit(height);
+    let mut layer = kit::LayerMenu::new(menu.into());
     let visits: Vec<_> = root.places.visits(step, &mut root.app).collect();
     let visits = visits
         .into_iter()
@@ -220,7 +219,6 @@ fn arrow(
     for (label, visit) in &visits {
         let (title, page) = label;
         let mut item = kit::MenuItem::keyed(format!("{}:{title}", visit.0), title.clone())
-            .one_line()
             .on_click(go(Some((visit.0, visit.1.clone()))));
         if let Some(page) = *page {
             item = item.accessible_name(format!("{title} · {page}"));

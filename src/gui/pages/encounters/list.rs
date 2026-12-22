@@ -230,18 +230,19 @@ pub(super) fn render(
                 }
             }))
     };
-    let reload = kit::title::Reload::new(
+    let reload = kit::title::reload(
         "encounters-reload",
         "Read encounters and fights from disk again",
-        page.reload_blocked(),
         page_act(cx, |page| page.reload()),
-    );
+    )
+    .blocked(page.reload_blocked());
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
     if !matches!(body, Body::Empty(_)) {
         actions.push(new("encounters-new", false, cx).into());
         actions.push(new("encounters-new-group", true, cx).into());
     }
+    actions.push(reload.into());
     let fixed = matches!(body, Body::Ledger(_));
     let content = match body {
         Body::Reading => kit::h_flex()
@@ -283,12 +284,7 @@ pub(super) fn render(
     let context = reading.then(|| "Reading encounters…".into());
     kit::v_flex()
         .size_full()
-        .child(kit::title::with_reload(
-            "Encounters",
-            context,
-            actions,
-            Some(reload),
-        ))
+        .child(kit::page_header("Encounters", context, actions))
         .child(div().flex_1().min_h_0().child(pane))
         .into_any_element()
 }
@@ -465,7 +461,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             }
         },
     )
-    .rows_with_controls(
+    .rows(
         |root: &mut SplatRoot| {
             let column = root.pages.encounters.list.column.as_ref();
             column
@@ -479,6 +475,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                 .unwrap_or_default()
         },
     )
+    .no_menus()
 }
 
 fn command(item: &RowItem) -> kit::RowCommand<SplatRoot> {

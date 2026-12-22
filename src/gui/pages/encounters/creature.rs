@@ -227,7 +227,7 @@ pub(super) fn disk(
         let both = (disk.draft.clone(), text.clone());
         let comparison = name_id(format!("{id}-comparison"));
         let comparison = kit::DraftComparison::new(comparison, both.0, both.1)
-            .compare_with(DiskView::compare)
+            .compare(DiskView::compare)
             .source();
         let section =
             kit::QuietSection::new(name_id(format!("{id}-source")), "Compare source text")

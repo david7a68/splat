@@ -147,8 +147,7 @@ fn comparison(
 ) -> kit::Dialog {
     use crate::gui::theme::{DIALOG_INSET, READER_MEASURE};
     let height = (window.viewport_size().height - DIALOG_INSET * 2.) * 0.65;
-    let sides = kit::DraftComparison::new("recording-diff", mine.clone(), file.clone())
-        .headings("Your draft", "In the file");
+    let sides = kit::DraftComparison::new("recording-diff", mine.clone(), file.clone());
     let choice = |press| kit::clicked(cx, move |root| file_choice(root, press));
     let close = Button::secondary("close-comparison", "Close");
     let keep = Button::secondary("comparison-keep", "Keep mine");
@@ -227,7 +226,7 @@ pub(super) fn save(root: &mut SplatRoot) {
     }
 }
 
-fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Section {
     let open = root.pages.settings.recording.services_open;
     let mut section = kit::QuietSection::new("saved-services", "Saved keys")
         .open(open)
@@ -467,7 +466,7 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
     column.into_any_element()
 }
 
-fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::Section {
     let open = root.pages.settings.recording.prompts_open;
     let mut prompts =
         kit::QuietSection::new("recording-prompts", "Transcript and summary instructions")

@@ -67,18 +67,12 @@ impl Compare {
         if self == Self::Hide {
             return Review::default();
         }
-        let lines = draft.lines().count().max(disk.lines().count());
-        let first = draft
-            .lines()
-            .zip(disk.lines())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let last = draft
-            .lines()
-            .rev()
-            .zip(disk.lines().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let (mine, theirs) = (draft.lines(), disk.lines());
+        let lines = mine.clone().count().max(theirs.clone().count());
+        let first = mine.clone().zip(theirs.clone());
+        let first = first.take_while(|(a, b)| a == b).count();
+        let last = mine.rev().zip(theirs.rev());
+        let last = last.take_while(|(a, b)| a == b).count();
         let changed = lines.saturating_sub(first + last);
         Review(Some(Compared {
             seen_at,
@@ -93,7 +87,6 @@ impl Compare {
 pub struct DraftComparison {
     id: ElementId,
     texts: [SharedString; 2],
-    headings: [SharedString; 2],
     source: bool,
     compare: fn([&str; 2]) -> Aligned,
 }
@@ -107,31 +100,15 @@ impl DraftComparison {
         Self {
             id: id.into(),
             texts: [draft.into(), disk.into()],
-            headings: ["Your draft".into(), "In the file now".into()],
             source: false,
             compare: aligned,
         }
     }
 
-    pub fn compare_with(mut self, compare: fn([&str; 2]) -> Aligned) -> Self {
-        self.compare = compare;
-        self
-    }
-
-    properties! { source, }
-
-    pub fn headings(
-        mut self,
-        draft: impl Into<SharedString>,
-        disk: impl Into<SharedString>,
-    ) -> Self {
-        self.headings = [draft.into(), disk.into()];
-        self
-    }
+    properties! { source, compare(fn([&str; 2]) -> Aligned), }
 }
 
 struct Kept {
-    compare: fn([&str; 2]) -> Aligned,
     texts: [SharedString; 2],
     aligned: Rc<Aligned>,
     list: ListState,
@@ -145,17 +122,17 @@ impl Kept {
     fn of(texts: [SharedString; 2], compare: fn([&str; 2]) -> Aligned) -> Self {
         let aligned = Rc::new(compare([texts[0].as_ref(), texts[1].as_ref()]));
         let list = ListState::new(aligned.rows.len(), ListAlignment::Top, px(200.0)).measure_all();
-        let current = aligned.groups.first().copied();
-        Self {
+        let mut kept = Self {
             texts,
-            compare,
-            current,
-            summary: aligned.summary_at(current.unwrap_or_default()).into(),
-            copied: None,
-            aligned,
             list,
+            current: None,
+            summary: SharedString::default(),
+            copied: None,
             room: None,
-        }
+            aligned,
+        };
+        kept.show_change(kept.aligned.groups.first().copied());
+        kept
     }
 
     fn show_change(&mut self, current: Option<usize>) {
@@ -176,13 +153,13 @@ fn change_text(aligned: &Aligned, start: usize, side: usize) -> String {
 
 impl RenderOnce for DraftComparison {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let texts = self.texts.clone();
-        let state =
-            window.use_keyed_state(self.id.clone(), cx, |_, _| Kept::of(texts, self.compare));
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
+            Kept::of(self.texts.clone(), self.compare)
+        });
         state.update(cx, |kept, _| {
-            if kept.texts != self.texts || !std::ptr::fn_addr_eq(kept.compare, self.compare) {
+            if kept.texts != self.texts {
                 let current = kept.current;
-                *kept = Kept::of(self.texts.clone(), self.compare);
+                *kept = Kept::of(self.texts, self.compare);
                 // The same change stays shown while it still is one.
                 if current.is_some_and(|line| kept.aligned.groups.binary_search(&line).is_ok()) {
                     kept.show_change(current);
@@ -208,30 +185,24 @@ impl RenderOnce for DraftComparison {
             && aligned.groups.len() > 1
             && let Ok(at) = aligned.groups.binary_search(&start)
         {
-            let step = |back| {
+            let count = aligned.groups.len();
+            let step = |id, icon, name, by| {
                 let state = state.clone();
-                let (id, icon, name) = if back {
-                    ("previous", icons::PREVIOUS, "Previous difference")
-                } else {
-                    ("next", icons::NEXT, "Next difference")
-                };
                 IconButton::new(child(id), icon, name).on_click(move |_, _, cx| {
                     state.update(cx, |kept, cx| {
-                        let groups = &kept.aligned.groups;
-                        let step = if back { groups.len() - 1 } else { 1 };
-                        kept.show_change(groups.get((at + step) % groups.len()).copied());
+                        kept.show_change(Some(kept.aligned.groups[(at + by) % count]));
                         cx.notify();
                     });
                 })
             };
+            let (previous, next) = (icons::PREVIOUS, icons::NEXT);
             line = line
-                .child(step(true))
+                .child(step("previous", previous, "Previous difference", count - 1))
                 .child(super::secondary_text(format!(
-                    "Change {} of {}",
-                    at + 1,
-                    aligned.groups.len()
+                    "Change {} of {count}",
+                    at + 1
                 )))
-                .child(step(false));
+                .child(step("next", next, "Next difference", 1));
         }
         let line = line.child(super::target(
             super::secondary_text(summary.clone())
@@ -243,33 +214,23 @@ impl RenderOnce for DraftComparison {
             summary,
         ));
         let mut headings = flex_row().gap(S).pr(SCROLL_BAR_WIDTH);
-        for (side, heading) in self.headings.into_iter().enumerate() {
-            let mut column = flex_row().flex_1().min_w_0().gap(XS).child(super::target(
-                label(heading.clone(), 0).flex_1().min_w_0(),
-                heading.clone(),
-            ));
+        for (side, heading) in ["Your draft", "In the file now"].into_iter().enumerate() {
+            let words = label(heading, 0).flex_1().min_w_0();
+            let mut column = flex_row().flex_1().min_w_0().gap(XS);
+            column = column.child(super::target(words, heading));
             if let Some(start) = current
                 && aligned.rows[start].sides[side].is_some()
             {
-                let rows = aligned.clone();
                 let state = state.clone();
+                let id = child(["copy-draft", "copy-disk"][side]);
                 let done = copied == Some((start, side));
-                column = column.child(
-                    IconButton::new(
-                        child(if side == 0 { "copy-draft" } else { "copy-disk" }),
-                        if done { icons::OK } else { icons::COPY },
-                        format!("Copy change · {heading}"),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let receipt = Copied::write(
-                            (start, side),
-                            change_text(&rows, start, side),
-                            window,
-                            cx,
-                        );
-                        state.update(cx, |kept, _| kept.copied = Some(receipt));
-                    }),
-                );
+                let icon = if done { icons::OK } else { icons::COPY };
+                let copy = IconButton::new(id, icon, format!("Copy change · {heading}"));
+                column = column.child(copy.on_click(move |_, window, cx| {
+                    let text = change_text(&state.read(cx).aligned, start, side);
+                    let receipt = Copied::write((start, side), text, window, cx);
+                    state.update(cx, |kept, _| kept.copied = Some(receipt));
+                }));
             }
             headings = headings.child(column);
         }
@@ -306,25 +267,18 @@ fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::
             })
             .pl(M)
             .pr(XS);
-        match &row.sides[side] {
-            Some(words) => cell
-                .child(text(ty, c.text, words.clone()))
-                .into_any_element(),
-            None => super::target(
-                cell.id(("comparison-no-line", (at * 2 + side) as u64))
-                    .relative()
-                    .role(gpui::Role::Label)
-                    .aria_label("No line")
-                    .with_tooltip("No line")
-                    .child(div().absolute().inset_0().bg(gpui::pattern_slash(
-                        c.rule,
-                        HAIRLINE_WIDTH.into(),
-                        S.into(),
-                    ))),
-                "No line",
-            )
-            .into_any_element(),
-        }
+        let Some(words) = &row.sides[side] else {
+            let slashes = gpui::pattern_slash(c.rule, HAIRLINE_WIDTH.into(), S.into());
+            let cell = cell
+                .id(("comparison-no-line", (at * 2 + side) as u64))
+                .relative()
+                .with_tooltip("No line")
+                .child(div().absolute().inset_0().bg(slashes));
+            let cell = super::named_target(cell, gpui::Role::Label, "No line");
+            return cell.into_any_element();
+        };
+        cell.child(text(ty, c.text, words.clone()))
+            .into_any_element()
     };
     super::flex_row()
         .w_full()

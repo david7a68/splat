@@ -1,6 +1,6 @@
 use super::focus::Ring;
 use super::message::{Choices, MessageAction};
-use super::{OnClick, target, tooltip::tip};
+use super::{OnClick, target, target_as, tooltip::tip};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,
@@ -26,87 +26,56 @@ enum Start {
     Flush,
 }
 
-#[derive(Default)]
-pub(super) enum Primary {
-    #[default]
-    Available,
-    Reserved(ElementId),
-    Taken,
-}
-
-impl Primary {
-    fn take(&mut self, id: &ElementId) -> bool {
-        match self {
-            Self::Taken => return false,
-            Self::Reserved(owner) if owner != id => return false,
-            _ => {}
-        }
-        *self = Self::Taken;
-        true
-    }
-}
-
 #[derive(IntoElement)]
-pub struct ActionButton<const ICON: bool> {
-    listed: bool,
-    id: ElementId,
+pub struct Button {
+    press: Press,
     label: SharedString,
-    reserve_label: Option<SharedString>,
-    name: Option<SharedString>,
+    /// The label is one glyph.
+    glyph: bool,
     kind: Kind,
+    height: Pixels,
+    start: Start,
+    listed: bool,
+    reserve_label: Option<SharedString>,
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
-    blocked: Option<SharedString>,
-    help: Option<SharedString>,
-    height: Pixels,
     key: Option<(SharedString, bool)>,
-    key_before: Option<(SharedString, bool)>,
     selected: Option<bool>,
     expanded: Option<bool>,
     compact: bool,
-    start: Start,
     full_width: bool,
     fit: bool,
-    focus: Option<gpui::FocusHandle>,
-    ring_always: bool,
-    on_click: Option<OnClick>,
     mark: Option<gpui::AnyElement>,
 }
 
-pub type Button = ActionButton<false>;
-pub type IconButton = ActionButton<true>;
+pub type IconButton = Button;
 
-impl<const ICON: bool> ActionButton<ICON> {
+impl Button {
     fn make(kind: Kind, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        let label = label.into();
         Self {
-            id: id.into(),
-            label: label.into(),
+            press: Press::new(id, label.clone(), gpui::Role::Button),
+            label,
+            glyph: false,
+            kind,
+            height: CONTROL_HEIGHT,
+            start: Start::Normal,
             listed: false,
             reserve_label: None,
-            name: None,
-            kind,
             icon: None,
             icon_after: None,
-            blocked: None,
-            help: None,
-            height: CONTROL_HEIGHT,
             key: None,
-            key_before: None,
             selected: None,
             expanded: None,
             compact: false,
-            start: Start::Normal,
             full_width: false,
             fit: false,
-            focus: None,
-            ring_always: false,
-            on_click: None,
             mark: None,
         }
     }
 
     pub(super) fn element_id(&self) -> &ElementId {
-        &self.id
+        &self.press.id
     }
 
     pub(super) fn has_key(&self) -> bool {
@@ -119,16 +88,15 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
-        self.ring_always = true;
+        self.press.ring_always = true;
         self.track(handle)
     }
 
     pub fn track(mut self, handle: &gpui::FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+        self.press.keyboard = Some(handle.clone());
         self
     }
-}
-impl Button {
+
     pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::make(Kind::Primary, id, label)
     }
@@ -142,15 +110,12 @@ impl Button {
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
     ) -> Self {
-        Self::make(
-            if primary {
-                Kind::Primary
-            } else {
-                Kind::Secondary
-            },
-            id,
-            label,
-        )
+        let kind = if primary {
+            Kind::Primary
+        } else {
+            Kind::Secondary
+        };
+        Self::make(kind, id, label)
     }
 
     pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
@@ -168,18 +133,8 @@ impl Button {
     }
 
     properties! { icon_after(&'static str), icon(&'static str), }
-}
-impl<const ICON: bool> ActionButton<ICON> {
-    properties! {
-        name(text),
-        reserve_label(text),
-        blocked(reason),
-    }
-
-    pub fn hint(mut self, words: impl Into<SharedString>) -> Self {
-        self.help = Some(words.into());
-        self
-    }
+    properties! { in press: name(impl Into<SharedString>), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
+    properties! { reserve_label(text), selected(bool), fit, full_width, compact, }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -194,13 +149,6 @@ impl<const ICON: bool> ActionButton<ICON> {
         self.key = Some((key.into(), shown));
         self
     }
-
-    pub fn key_before(mut self, key: Option<impl Into<SharedString>>, shown: bool) -> Self {
-        self.key_before = key.map(|key| (key.into(), shown));
-        self
-    }
-
-    properties! { selected(bool), }
 
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
@@ -225,13 +173,6 @@ impl<const ICON: bool> ActionButton<ICON> {
         self
     }
 
-    properties! {
-        fit,
-        full_width,
-    }
-
-    event_handler!(on_click(&gpui::ClickEvent));
-
     pub(super) fn is_primary(&self) -> bool {
         self.kind == Kind::Primary
     }
@@ -240,7 +181,7 @@ impl<const ICON: bool> ActionButton<ICON> {
         self.kind == Kind::Destructive
     }
 
-    pub(super) fn font(&self) -> Type {
+    fn font(&self) -> Type {
         match self.kind {
             Kind::Primary => Type::Heading,
             Kind::Destructive => Type::Strong,
@@ -249,13 +190,11 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     pub fn opens_form(mut self) -> Self {
-        self.name.get_or_insert_with(|| self.label.clone());
         self.label = format!("{}…", self.label).into();
         self
     }
 
     pub fn copied(mut self, copied: bool) -> Self {
-        self.name.get_or_insert_with(|| self.label.clone());
         let mut alternate = SharedString::new_static("Copied");
         if copied {
             std::mem::swap(&mut self.label, &mut alternate);
@@ -263,7 +202,7 @@ impl<const ICON: bool> ActionButton<ICON> {
         self.reserve_label(alternate)
     }
 
-    pub(super) fn padding(&self) -> Pixels {
+    fn padding(&self) -> Pixels {
         if self.compact {
             XS
         } else if self.kind == Kind::Quiet {
@@ -274,59 +213,40 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     pub fn width(&self, window: &gpui::Window) -> Pixels {
-        let keys = self
-            .key_before
-            .iter()
-            .chain(&self.key)
-            .fold(px(0.), |sum, (key, _)| {
-                sum + Self::key_room(super::measure::width(window, Type::Small, key))
-            });
-        let after = self.icon_after.map_or(px(0.), |icon| {
-            XS + super::measure::icon_width(window, Type::Body, icon)
-        });
-        let width = |words| super::measure::width(window, self.font(), words);
-        let mut words = width(&self.label);
-        if let Some(reserve) = &self.reserve_label {
-            words = words.max(width(reserve));
-        }
-        self.measured_width(words + keys + after)
-    }
-
-    fn measured_width(&self, words: Pixels) -> Pixels {
-        let icon = self.icon.map_or(px(0.), |_| ICON_SLOT);
+        use super::measure::{icon_width, width};
+        let words = [Some(&self.label), self.reserve_label.as_ref()].into_iter();
+        let words = words
+            .flatten()
+            .map(|words| width(window, self.font(), words));
+        let key = self.key.as_ref();
+        let key = key.map(|(key, _)| S + width(window, Type::Small, key));
+        let after = self.icon_after;
+        let after = after.map(|icon| XS + icon_width(window, Type::Body, icon));
+        let icon = self.icon.map(|_| ICON_SLOT);
+        let edged = self.reserve_label.is_some() || self.outside_border();
+        let edges = edged.then_some(HAIRLINE_WIDTH * 2.);
+        let around = [key, after, icon, edges].into_iter().flatten();
         let sides = self.padding() * if self.start == Start::Flush { 1. } else { 2. };
-        let edges = if self.reserve_label.is_some() || self.outside_border() {
-            HAIRLINE_WIDTH * 2.
-        } else {
-            px(0.)
-        };
-        (sides + icon + words + edges).max(self.height)
+        let whole = words.fold(px(0.), Pixels::max) + sides;
+        around.fold(whole, |sum, part| sum + part).max(self.height)
     }
 
     fn outside_border(&self) -> bool {
         matches!(self.kind, Kind::Secondary | Kind::Destructive)
     }
 
-    pub(super) fn key_room(words: Pixels) -> Pixels {
-        S + words
-    }
-
     pub(super) fn hang(&self) -> Pixels {
-        if self.start != Start::Hanging {
-            return px(0.0);
+        match self.start {
+            Start::Hanging => self.lead_in(),
+            _ => px(0.0),
         }
-        self.lead_in()
     }
 
     fn lead_in(&self) -> Pixels {
-        if !self.is_quiet() || self.full_width || self.start == Start::Flush {
+        if self.glyph || !self.is_quiet() || self.full_width || self.start == Start::Flush {
             return px(0.);
         }
         self.padding() + self.icon.map_or(px(0.), |_| ICON_SLOT)
-    }
-
-    pub fn leading_width(&self, window: &Window) -> Pixels {
-        self.width(window) - self.lead_in()
     }
 }
 
@@ -343,35 +263,83 @@ pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> 
         })
 }
 
-pub(super) fn action(
-    element: Control,
-    focus: gpui::FocusHandle,
-    ring: Ring,
-    blocked: Option<SharedString>,
-    window: &Window,
-    cx: &App,
-    enabled: impl FnOnce(Control) -> Control,
-) -> Control {
-    let focus = focus.tab_stop(true);
-    let element = super::focus::tab_stop(element, &focus, ring, window, cx);
-    let Some(reason) = blocked else {
-        return enabled(element);
-    };
-    let show = focus.is_focused(window) && window.last_input_was_keyboard();
-    with_hint(element, reason, show).when(!show, |el| el.opacity(DISABLED_OPACITY))
+/// What every control has: a stop for the keyboard with its ring, a hint or the reason why it is
+/// blocked, a press, and the names that find it.
+pub(super) struct Press {
+    pub id: ElementId,
+    pub name: SharedString,
+    pub role: gpui::Role,
+    pub keyboard: Option<gpui::FocusHandle>,
+    pub ring: Ring,
+    /// The page moves the keyboard here, so the ring also shows after a mouse press.
+    pub ring_always: bool,
+    pub hint: Option<SharedString>,
+    pub blocked: Option<SharedString>,
+    pub on_click: Option<OnClick>,
 }
 
-impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
+impl Press {
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, role: gpui::Role) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            role,
+            keyboard: None,
+            ring: Ring::Border,
+            ring_always: false,
+            hint: None,
+            blocked: None,
+            on_click: None,
+        }
+    }
+
+    /// The control's stop, and whether the keyboard is on it.
+    pub fn keyboard(&mut self, window: &mut Window, cx: &mut App) -> (gpui::FocusHandle, bool) {
+        let own = || super::focus::own_handle(&self.id, window, cx);
+        let keyboard = self.keyboard.get_or_insert_with(own).clone();
+        let shown = super::link_card::keyboard_on(&keyboard, window);
+        (keyboard.tab_stop(true), shown)
+    }
+
+    pub fn on(mut self, element: Control, window: &mut Window, cx: &mut App) -> Control {
+        let (keyboard, shown) = self.keyboard(window, cx);
+        let marked = self.ring_always && !shown && keyboard.is_focused(window);
+        let element = super::focus::tab_stop(element, &keyboard, self.ring, window, cx);
+        let element = element.when(marked, |element| element.child(self.ring.stroke()));
+        self.without_stop(element, shown)
+    }
+
+    /// A control in a list: the list has the keyboard.
+    pub fn without_stop(self, element: Control, focused: bool) -> Control {
+        let blocked = self.blocked.is_some();
+        let press = self.on_click.filter(|_| !blocked);
+        let element = element
+            .role(self.role)
+            .aria_label(self.name.clone())
+            .when_some(self.blocked.or(self.hint), |element, words| {
+                with_hint(element, words, focused)
+            })
+            .when(blocked && !focused, |element| {
+                element.opacity(DISABLED_OPACITY)
+            })
+            .when_some(press, |element, press| {
+                element
+                    .cursor_pointer()
+                    .on_click(move |event, window, cx| press(event, window, cx))
+            });
+        let element = target_as(element, self.name, Some(self.role));
+        target(element, element_name(&self.id))
+    }
+}
+
+impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let enabled = self.blocked.is_none();
+        let enabled = self.press.blocked.is_none();
         let selected = self.selected.unwrap_or_default();
-        if self.kind == Kind::Primary
-            && enabled
-            && !selected
-            && !super::layer::of(window, cx).primary.take(&self.id)
-        {
-            self.kind = Kind::Secondary;
+        let mut primary = self.kind == Kind::Primary && enabled && !selected;
+        if primary && !takes_primary(&self.press.id, window, cx) {
+            (self.kind, primary) = (Kind::Secondary, false);
         }
         let clear = gpui::transparent_black();
         let (fill, edge, words) = match self.kind {
@@ -382,126 +350,66 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             Kind::Quiet => (clear, None, c.muted),
             Kind::Destructive => (clear, Some(c.destructive), c.destructive),
         };
-        let primary = self.kind == Kind::Primary && enabled && !selected;
-        let ring = if primary { c.on_accent } else { c.focus };
+        let quiet = self.is_quiet();
         let padding = if !self.outside_border() && edge.is_some() {
             self.padding() - HAIRLINE_WIDTH
         } else {
             self.padding()
         };
-        let name = self.name.clone().unwrap_or_else(|| self.label.clone());
-        let hang = self.hang();
-        let keyboard = self
-            .focus
-            .clone()
-            .unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx));
-        let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
-        let quiet = self.is_quiet();
-        let required = if self.fit && focused {
-            self.width(window)
-        } else {
-            px(0.)
-        };
+        let (_, focused) = self.press.keyboard(window, cx);
+        let width = self.width(window);
+        let glyph = |icon: &'static str| div().icon_font(Type::Body).flex_none().child(icon);
         let mut button = super::h_flex()
-            .id(self.id.clone())
+            .id(self.press.id.clone())
             .flex_none()
             .when(self.fit, |button| button.flex_shrink(1.0))
             .h(self.height)
             .min_w(self.height)
-            .pr(if ICON { px(0.) } else { padding })
-            .pl(if ICON || self.start == Start::Flush {
-                px(0.0)
-            } else {
-                padding
-            })
-            .ml(-hang)
+            .ml(-self.hang())
             .rounded(RADIUS_CONTROL)
             .bg(fill)
             .ty(self.font())
-            .when(ICON, |s| {
-                s.w(IconButton::SIZE)
-                    .justify_center()
-                    .icon_font(Type::Heading)
-            })
             .text_color(if quiet && focused { c.text } else { words })
             .whitespace_nowrap()
-            .when(!ICON, |s| s.overflow_hidden())
-            .when(
-                self.ring_always
-                    && keyboard.is_focused(window)
-                    && !window.last_input_was_keyboard(),
-                |button| button.child(super::focus::stroke(ring)),
-            )
-            .role(gpui::Role::Button)
+            .when_some(edge, |button, edge| {
+                button.border(HAIRLINE_WIDTH).border_color(edge)
+            })
             .when_some(self.selected, |button, on| button.aria_toggled(on.into()))
-            .when_some(self.expanded, super::menu::trigger)
-            .aria_label(name.clone());
+            .when_some(self.expanded, super::menu::trigger);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
         } else if self.reserve_label.is_some() {
-            button = button.w(self.width(window)).justify_center();
+            button = button.w(width).justify_center();
         }
-        if let Some(edge) = edge {
-            button = button.border(HAIRLINE_WIDTH).border_color(edge);
-        }
-        if let Some(icon) = self.icon {
-            button = button.child(
-                div()
-                    .icon_font(Type::Body)
-                    .w(ICON_SLOT)
-                    .flex_none()
-                    .child(icon),
-            );
-        }
-        if let Some((key, shown)) = self.key_before.clone() {
-            let ink = if shown { c.muted } else { c.faint };
-            button = button.child(div().pr(S).ty(Type::Small).text_color(ink).child(key));
-        }
-        button = if ICON {
-            button.child(self.label.clone())
+        button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
+        button = if self.glyph {
+            let button = button.w(IconButton::SIZE).justify_center();
+            button.icon_font(Type::Heading).child(self.label.clone())
         } else {
+            let start = if self.start == Start::Flush {
+                px(0.)
+            } else {
+                padding
+            };
             let label = super::markdown::select::label(self.label.clone());
+            let button = button.pl(start).pr(padding).overflow_hidden();
             button.child(div().min_w_0().truncate().child(label))
         };
-        if let Some(icon) = self.icon_after {
-            button = button.child(div().icon_font(Type::Body).pl(XS).flex_none().child(icon));
-        }
-        if let Some((key, visible)) = self.key.clone() {
-            let key_color = if primary {
+        button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
+        if let Some((key, visible)) = self.key.take() {
+            let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {
                 c.faint
             };
-            let shown = div()
-                .pl(S)
-                .ty(Type::Small)
-                .text_color(key_color)
-                .when(!visible, |hint| hint.invisible());
+            let shown = div().pl(S).ty(Type::Small).text_color(ink);
             #[cfg(test)]
             let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
+            // The hint is no part of a text that the DM selects.
+            let shown = shown.when(!visible, |hint| hint.invisible());
             button = button.child(shown.child(key));
         }
-
-        let enable = |mut button: Control| {
-            button = match self.help {
-                Some(words) => with_hint(button, words, focused),
-                None if ICON => with_hint(button, name, focused),
-                None if self.fit => {
-                    let button = button.tooltip(tip(self.label.clone()));
-                    let label = self.label.clone();
-                    button.when(focused, |button| {
-                        button
-                            .relative()
-                            .child(super::on_prepaint(move |rect, window, cx| {
-                                if rect.size.width + px(0.5) < required {
-                                    let tip = super::tooltip::anchored("button-hint", label);
-                                    super::tooltip::show_at(rect, tip, window, cx);
-                                }
-                            }))
-                    })
-                }
-                None => button,
-            };
+        if enabled {
             let (hover, pressed) = if primary {
                 (c.accent_hover, c.accent_hover)
             } else if selected {
@@ -509,45 +417,43 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             } else {
                 (c.hover, c.selected)
             };
+            let listed = self.listed;
             button = button
                 .cursor_pointer()
                 .hover(move |s| {
-                    let s = if self.listed { s } else { s.bg(hover) };
+                    let s = if listed { s } else { s.bg(hover) };
                     if quiet { s.text_color(c.text) } else { s }
                 })
                 .active(move |s| s.bg(pressed));
-            if let Some(on_click) = self.on_click {
-                button = button.on_click(move |event, window, cx| on_click(event, window, cx));
-            }
-            button
-        };
-        let stroke = if primary {
-            Ring::OnAccent
-        } else {
-            Ring::Border
-        };
-        let mut button = if self.listed && enabled {
-            enable(button)
-        } else {
-            action(button, keyboard, stroke, self.blocked, window, cx, enable)
-        };
-        if let Some(mark) = self.mark {
-            button = button.relative().child(mark);
         }
-        #[cfg(test)]
-        let button = if primary {
-            target(button, format!("primary:{}", self.label))
+        let (name, hint) = (&self.press.name, &mut self.press.hint);
+        if self.glyph {
+            hint.get_or_insert_with(|| name.clone());
         } else {
-            button
+            if self.fit && enabled && hint.is_none() {
+                // The button can cut its label.
+                button = button.tooltip(tip(self.label.clone()));
+            }
+            if *name != self.label {
+                button = target_as(button, self.label.clone(), Some(gpui::Role::Button));
+            }
+        }
+        if primary {
+            #[cfg(test)]
+            {
+                button = target(button, format!("primary:{}", self.label));
+            }
+            self.press.ring = Ring::OnAccent;
+        }
+        let button = if self.listed {
+            self.press.without_stop(button, false)
+        } else {
+            self.press.on(button, window, cx)
         };
-        let button = button.when(!ICON, |b| {
-            super::target_as(b, self.label.clone(), Some(gpui::Role::Button))
-        });
-        let button = match self.name.clone().filter(|name| *name != self.label) {
-            Some(name) => super::target_as(button, name, Some(gpui::Role::Button)),
+        match self.mark {
+            Some(mark) => button.relative().child(mark),
             None => button,
-        };
-        target(button, element_name(&self.id))
+        }
     }
 }
 
@@ -561,23 +467,19 @@ pub fn create_actions(
     destination: Result<String, String>,
 ) -> gpui::Div {
     use super::WithTooltip as _;
-    let (line, create) = match destination {
-        Ok(path) => {
-            let id = ElementId::NamedChild(std::sync::Arc::new(create.id.clone()), "path".into());
-            let words = format!("Will create {path}");
-            let preview = super::text::path_line(Type::Small, colors().muted, words.clone())
-                .id(id)
-                .with_tooltip(words);
-            (preview.into_any_element(), create)
-        }
-        Err(reason) => (
-            super::secondary_text(reason.clone()).into_any_element(),
-            create.blocked(Some(reason)),
-        ),
+    let words = match &destination {
+        Ok(path) => format!("Will create {path}"),
+        Err(reason) => reason.clone(),
     };
+    let line = match destination {
+        Ok(_) => super::text::path_line(Type::Small, colors().muted, words.clone()),
+        Err(_) => super::secondary_text(words.clone()),
+    };
+    let line = line.id((create.press.id.clone(), "path"));
+    let create = create.blocked(destination.err());
     super::v_flex()
         .gap(S)
-        .child(line)
+        .child(line.with_tooltip(words))
         .child(form_actions(cancel, create))
 }
 
@@ -587,18 +489,14 @@ pub fn inset_toolbar(first: Button) -> gpui::Div {
 }
 
 pub fn form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
-    form_choices(cancel.at_text_edge(), commit)
+    inline_form_actions(cancel.at_text_edge(), commit)
 }
 
-fn form_choices(cancel: impl MessageAction, commit: Button) -> gpui::Div {
+pub fn inline_form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
     let mut choices = Choices::new();
     choices.push(cancel, |button| button.into_any_element());
     choices.push(commit, |button| button.fit().into_any_element());
     choices.row()
-}
-
-pub fn inline_form_actions(cancel: Button, commit: Button) -> gpui::Div {
-    form_choices(cancel, commit).flex_none()
 }
 
 pub fn form_with_hint(
@@ -654,18 +552,14 @@ pub fn element_name(id: &ElementId) -> SharedString {
     SharedString::from(format!("id:{id}"))
 }
 
-impl Button {
-    properties! { compact, }
+/// One control of a window can be the primary one: the first that is drawn, or the one that a
+/// dialog named.
+fn takes_primary(id: &ElementId, window: &Window, cx: &mut App) -> bool {
+    let owner = &mut super::layer::of(window, cx).primary;
+    owner.get_or_insert_with(|| id.clone()) == id
 }
 
-impl IconButton {
-    pub(super) fn compact(mut self, compact: bool) -> Self {
-        if compact {
-            self.height = crate::gui::theme::MIN_TARGET;
-        }
-        self
-    }
-
+impl Button {
     pub const SIZE: Pixels = Density::Read.control();
 
     pub fn history(
@@ -685,17 +579,14 @@ impl IconButton {
         icon: &'static str,
         name: impl Into<SharedString>,
     ) -> Self {
-        Self::make(Kind::Quiet, id, icon)
-            .name(name)
-            .density(Density::Read)
+        let mut button = Self::quiet(id, icon).name(name).density(Density::Read);
+        button.glyph = true;
+        button
     }
 
-    pub(super) fn listed(mut self, _: super::list::Listed) -> Self {
+    /// The list has the keyboard.
+    pub(super) fn listed(mut self) -> Self {
         self.listed = true;
         self
-    }
-
-    pub fn toggled(self, on: bool) -> Self {
-        self.selected(on)
     }
 }
