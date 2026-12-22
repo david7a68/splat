@@ -2,6 +2,7 @@
 use super::*;
 use crate::processing::{AudioPlan, Replace};
 use crate::sessions::{RecordingShown, Suggestion};
+use splat_content_ui::requests::Ask;
 
 const SAVED_WORD_FOR: Duration = Duration::from_secs(8);
 const MISSING_INPUT_ERROR: &str = "no such device";
@@ -516,15 +517,12 @@ impl Sessions {
                 status(icons::ERROR, "Not saving audio", c.result.error)
             }
             Health::Silent => status(icons::WARN, "Recording silence", c.result.warning),
-            Health::Starting | Health::Hearing => {
-                let kind = design::StatusKind::Recording;
-                RecordingStatus {
-                    icon: kind.icon(),
-                    word: "Recording",
-                    icon_color: kind.icon_color(),
-                    word_color: kind.word_color(),
-                }
-            }
+            Health::Starting | Health::Hearing => RecordingStatus {
+                icon: icons::RECORD,
+                word: "Recording",
+                icon_color: c.recording,
+                word_color: c.text,
+            },
         })
     }
 
@@ -623,7 +621,7 @@ impl Sessions {
     }
 
     pub fn open_recording(&mut self, session: Uuid, path: Option<PathBuf>) {
-        self.wants_sessions_page = true;
+        self.asks.push(Ask::SessionsPage);
         self.open(session);
         if self.selected == Some(session) {
             self.reading = None;
@@ -640,14 +638,6 @@ impl Sessions {
         } else {
             settings.ready_recorder().err().map(str::to_owned)
         }
-    }
-
-    pub fn open_processing_settings(&mut self, link: SettingsLink) {
-        self.wants_recording_settings = Some(RecordingDestination::Processing(link));
-    }
-
-    pub fn choose_recording_input(&mut self) {
-        self.wants_recording_settings = Some(RecordingDestination::Input);
     }
 
     pub fn ask_to_record(&mut self) {
@@ -747,7 +737,7 @@ impl Sessions {
                     self.start_recording(settings, session)
                 }),
             None => {
-                self.wants_sessions_page = true;
+                self.asks.push(Ask::SessionsPage);
                 self.open(session);
                 if self.selected == Some(session) {
                     self.ask_to_record();

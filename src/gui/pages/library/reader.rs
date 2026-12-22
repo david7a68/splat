@@ -1,5 +1,5 @@
 //! The open entry: its tools, its file, the reader or the editor, and what needs the DM's choice.
-use super::{AddedTo, forms, newest_step, results};
+use super::{forms, results};
 use crate::content_workspace::manifest_fault_tone;
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::{
@@ -9,8 +9,8 @@ use crate::gui::pages::{
 use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, READER_MEASURE, S, Type, TypeExt, XS};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::library::{
-    self, DiskChange, FileId, Focus, Library, Note, OPEN_NEEDS_ONE_FILE, OpenElsewhere, Owner,
-    Scope, view::NoLinks,
+    self, DiskChange, FileId, Focus, Library, Note, OPEN_NEEDS_ONE_FILE, Owner, Scope,
+    view::NoLinks,
 };
 use crate::lookup::{ContentIndex, NoteFile, card::Destination};
 use crate::markdown_view::LinkTarget;
@@ -159,21 +159,9 @@ fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
             if let Some(why) = root.app.add_from_reader(&index, &add) {
                 return root.app.library.report_error(why);
             }
-            let Some(step) = newest_step(root) else {
-                return;
-            };
-            let state = &mut root.pages.library;
-            state.added.clear();
-            state.added_to = Some(AddedTo::Fight(step.clone()));
-            let words = format!("Added “{name}” to the fight.");
-            let label = format!("Undo add {name}");
-            state.added.done("", words, label, move |root| {
-                let same = newest_step(root).as_ref() == Some(&step);
-                let run = root.app.encounters.run_mut().filter(|_| same);
-                run.ok_or("The fight went on. Undo this in the fight.")?
-                    .undo();
-                Ok(())
-            });
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.say_added("library", &name);
+            }
         }
     }
 }
@@ -206,10 +194,23 @@ impl Tool {
     }
 }
 
-fn open_elsewhere(root: &mut SplatRoot, to: fn(Uuid) -> OpenElsewhere) {
-    let library = &mut root.app.library;
-    let entry = library.open_note().and_then(|note| note.entry.as_ref());
-    library.open_elsewhere = entry.map(|entry| to(entry.id));
+fn open_id(root: &SplatRoot) -> Option<Uuid> {
+    let note = root.app.library.open_note()?;
+    note.entry.as_ref().map(|entry| entry.id)
+}
+
+fn open_in_world(root: &mut SplatRoot) {
+    if let Some(id) = open_id(root) {
+        root.app.show_in_world(id);
+    }
+}
+
+fn open_in_encounters(root: &mut SplatRoot) {
+    if let Some(id) = open_id(root)
+        && let Err(why) = root.app.edit_encounter(id, None)
+    {
+        root.app.library.report_error(why);
+    }
 }
 
 type Act = (&'static str, fn(&mut SplatRoot), Option<&'static str>);
@@ -232,17 +233,9 @@ fn acts(root: &SplatRoot) -> Vec<Act> {
     let kind = entry.kind.as_str();
     let campaign = matches!(note.owner, Owner::Campaign(_));
     if campaign && kind == "world" {
-        acts.push((
-            "Open in World",
-            |root| open_elsewhere(root, OpenElsewhere::World),
-            one_file.or(held),
-        ));
+        acts.push(("Open in World", open_in_world, one_file.or(held)));
     } else if campaign && kind == "encounter" {
-        acts.push((
-            "Open in Encounters",
-            |root| open_elsewhere(root, OpenElsewhere::Encounter),
-            one_file.or(held),
-        ));
+        acts.push(("Open in Encounters", open_in_encounters, one_file.or(held)));
     }
     if !["package", "campaign", "reference"].contains(&kind) {
         let nowhere = campaigns.modules().is_empty() && campaigns.all().is_empty();
@@ -338,8 +331,8 @@ fn toolbar(
         item,
     }));
     let mut last = Vec::new();
-    for (at, (label, act, blocked)) in acts(root).into_iter().enumerate() {
-        let button = kit::Button::quiet(named(format!("library-act-{at}")), label);
+    for (label, act, blocked) in acts(root) {
+        let button = kit::Button::quiet(named(format!("library-act-{label}")), label);
         let item = kit::MenuItem::new(label);
         let blocked = blocked.map(str::to_owned);
         if label == DELETE {
@@ -406,8 +399,10 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
     let (icon, words, color) = library.status(&root.app.campaigns);
     let link = |text| kit::text::width(window, Type::Body, text) + S;
     let gone = matches!(library.disk, Some(DiskChange::Missing)) || note.manifest_gone;
-    let obsidian =
-        library.obsidian() && !gone && !matches!(library.disk, Some(DiskChange::Unreadable(_)));
+    let obsidian = library.obsidian
+        && note.fault.is_none()
+        && !gone
+        && !matches!(library.disk, Some(DiskChange::Unreadable(_)));
     let mut needed = kit::text::width(window, Type::Small, &words) + Density::Read.control() + L;
     needed += link("Show file");
     if obsidian {
@@ -566,7 +561,7 @@ fn duplicates(
             let app = &mut root.app;
             app.library.separate(&all[at].copy, &app.campaigns);
         };
-        let id = format!("library-separate-{at}");
+        let id = format!("library-separate-{}", repair.label);
         let button = quiet_choice(id, repair.label.clone(), locked, press, cx);
         section = section
             .child(kit::button::line([button]))
@@ -583,9 +578,12 @@ fn link_choices(
 ) -> Option<impl IntoElement + use<>> {
     let choices = library.link_choices.as_ref()?;
     let mut line = kit::flex_row().flex_wrap().gap(S);
-    for (at, (words, target)) in choices.rows.iter().enumerate() {
+    for (words, target) in &choices.rows {
         let to = index.map(|index| index.entry_link(target.id, &target.file.1));
-        let (id, target) = (named(format!("library-link-choice-{at}")), target.clone());
+        let (id, target) = (
+            named(format!("library-link-choice-{words}")),
+            target.clone(),
+        );
         let press = kit::clicked(cx, move |root| {
             if let Some((id, heading)) = root.app.library.choose_link(&target) {
                 land_link(root, id, heading);

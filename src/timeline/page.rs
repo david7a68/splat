@@ -125,14 +125,10 @@ pub struct TimelinePage {
     pub scroll_to: Option<usize>,
     pub opened: bool,
     pub narrow: bool,
-    pub wants_back_to_run: bool,
     campaign: Option<Uuid>,
-    pub open_session: Option<Uuid>,
     /// Why new events go to a session that is not today's.
     pub dated: Option<String>,
-    pub play_current: bool,
     place_help: Option<(u64, String, PlaceHelp)>,
-    pub open_place: Option<Uuid>,
     pub tables: Option<Arc<splat_campaign::loot::Sources>>,
     pub plan_names: PlanNames,
     pub reveal_detail: Option<(String, DetailReveal)>,
@@ -341,7 +337,7 @@ impl TimelinePage {
     ) {
         self.checks.problem = None;
         let done = if let checks::Act::Plan(chosen) = &act {
-            notes.plan_from_timeline(book, id, chosen, &self.plan_names)
+            notes.plan_check(book, id, chosen, self.plan_names.files())
         } else {
             let sources = self.tables.clone();
             let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);

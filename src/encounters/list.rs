@@ -321,6 +321,9 @@ impl Encounters {
                 self.go_to_run = Some(RunEntry::Return);
                 Ok(())
             }
+            ListAction::OpenGroup(_) | ListAction::Edit(_) if self.draft_dirty() => {
+                Err(BLOCKED_BY_DRAFT.into())
+            }
             ListAction::OpenGroup(path) => {
                 self.open_group_file(&path, active, None);
                 Ok(())

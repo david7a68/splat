@@ -1,6 +1,6 @@
 //! The Encounters page: the list, and the editor of an encounter or a group.
 
-use crate::gui::theme::{S, Type, XS, colors};
+use crate::gui::theme::{M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -321,7 +321,9 @@ pub(super) fn unread_rows(
                 let file = root.join(path);
                 let show = Show(file.clone()).footer_link(name_id(format!("{id}-show-{at}")), path);
                 let edit = Edit(file).footer_link(name_id(format!("{id}-unread-{at}")), path);
-                message.after(show).after(edit).into_any_element()
+                message
+                    .after(kit::wrapping_row().gap_x(M).child(edit).child(show))
+                    .into_any_element()
             }
             None => message.into_any_element(),
         }

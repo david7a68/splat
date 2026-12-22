@@ -370,7 +370,7 @@ pub(super) fn entries_column(
     let handle = root.pages.library.keys.scroll().clone();
     let reveal = root.app.library.take_reveal();
     if let Some(Reveal::Place(Some(place))) = &reveal {
-        root.pages.lists.restore(place.clone());
+        root.pages.lists.restore(*place);
     }
     let library = &root.app.library;
     let key = kit::PlaceKey::new("library-entries", root.app.campaigns.active_id())

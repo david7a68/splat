@@ -1055,18 +1055,5 @@ fn move_note(root: &Path, from: &str, to: &str, expected: &str) -> Result<(), St
         std::io::ErrorKind::AlreadyExists => exists(),
         _ => file_fault::FileFault::write(from, &error).message(),
     };
-    // Some file systems cannot rename without replacing. The target was free just now.
-    let unsupported = |error: &std::io::Error| {
-        error.kind() == std::io::ErrorKind::Unsupported
-            || matches!(
-                error.raw_os_error(),
-                Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)
-            )
-    };
-    batch::move_new(&source, &target)
-        .or_else(|error| match unsupported(&error) {
-            true => fs::rename(&source, &target),
-            false => Err(error),
-        })
-        .map_err(failed)
+    batch::move_new(&source, &target).map_err(failed)
 }

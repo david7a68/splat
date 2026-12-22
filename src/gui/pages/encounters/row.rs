@@ -193,8 +193,7 @@ pub(super) fn row(
             kit::Button::quiet(id("repair"), label).on_click(kit::clicked(
                 cx,
                 move |root: &mut SplatRoot| {
-                    let slot = crate::requests::OPEN_LIBRARY_REPAIR;
-                    root.ctx.set(slot, repair.clone());
+                    root.app.repair(repair.clone());
                 },
             ))
         }
@@ -225,7 +224,7 @@ pub(super) fn row(
     }
     if let Some(creature) = line.creature {
         let peek = kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.encounters.peek = Some(creature);
+            root.app.peek_creature(creature);
         });
         items.push(kit::MenuItem::new("Open in Lookup").on_click(peek));
     }
@@ -995,7 +994,7 @@ fn replacement(
 pub(super) fn packages_link(id: ElementId, cx: &mut Context<SplatRoot>) -> kit::Link {
     kit::Link::new(id, "Open Campaign packages")
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true)
+            root.app.open_campaign(crate::CampaignTab::Packages)
         }))
 }
 

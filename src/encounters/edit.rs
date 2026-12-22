@@ -206,7 +206,14 @@ impl Encounters {
     }
 
     /// Put `rows` in the table with one result for all of them.
-    fn insert(&mut self, table: Table, at: usize, rows: Vec<Row>, words: String, name: &str) {
+    fn insert(
+        &mut self,
+        table: Table,
+        at: usize,
+        (rows, from): (Vec<Row>, &Sides),
+        words: String,
+        name: &str,
+    ) {
         let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
             return;
         };
@@ -217,12 +224,15 @@ impl Encounters {
             return;
         };
         list.splice(at..at, rows.iter().cloned());
-        self.keep_sides();
+        if let Some(draft) = &mut self.draft {
+            draft.doc.include_sides(from);
+        }
         let after = sides(self);
         self.row_added = Some(added);
         let undo = move |world: &mut Self| {
-            let (list, _) = world.rows_mut(table).ok_or(CHANGED)?;
-            if !rows.iter().all(|row| list.contains(row)) {
+            let (list, typed) = world.rows_mut(table).ok_or(CHANGED)?;
+            let half = |row: &Row| typed.keys().any(|field| field.starts_with(&row.key));
+            if !rows.iter().all(|row| list.contains(row) && !half(row)) {
                 return Err(CHANGED.into());
             }
             list.retain(|row| !rows.contains(row));
@@ -288,7 +298,8 @@ impl Encounters {
         let (copy, name) = (row.copy(), self.row_title(key));
         let at = index(self.rows(table), key).map_or(0, |at| at + 1);
         self.row_focus = Some(copy.key.clone());
-        self.insert(table, at, vec![copy], format!("Added “{name}”."), &name);
+        let rows = (vec![copy], &Sides::default());
+        self.insert(table, at, rows, format!("Added “{name}”."), &name);
     }
 
     pub fn move_row(&mut self, key: &str, to: &RowMove) {
@@ -463,7 +474,7 @@ impl Encounters {
         let Some(last) = last else {
             let words = format!("Added “{name}”{place}.");
             let at = rows.len();
-            self.insert(table, at, vec![new], words, name);
+            self.insert(table, at, (vec![new], &Sides::default()), words, name);
             return;
         };
         let mut row = last.clone();
@@ -497,9 +508,11 @@ impl Encounters {
         let uses = |row: &Row| row.creature.as_ref().is_some_and(|c| c.id == Some(id));
         if let Some(draft) = &mut self.draft {
             draft.rows.retain(|row| !uses(row));
+            draft.drop_lost_words();
         }
         for group in self.all_groups_mut() {
             group.rows.retain(|row| !uses(row));
+            group.drop_lost_words();
         }
     }
 
@@ -517,6 +530,7 @@ impl Encounters {
             .map(|id| Row::slot(id, "party"))
             .collect();
         let at = self.rows(Table::Roster).len();
+        let rows = (rows, &Sides::default());
         self.insert(Table::Roster, at, rows, "Added the party.".into(), "party");
         self.focus_search = true;
     }
@@ -537,7 +551,7 @@ impl Encounters {
                 self.insert(
                     Table::Roster,
                     at,
-                    vec![row],
+                    (vec![row], &Sides::default()),
                     format!("Added “{name}”."),
                     &name,
                 );
@@ -550,10 +564,7 @@ impl Encounters {
         if group.problem.is_some() || self.draft.is_none() {
             return;
         }
-        let rows = group_rows(group);
-        if let Some(draft) = &mut self.draft {
-            draft.more.include_sides(&rows, &group.sides);
-        }
+        let rows = (group_rows(group), &group.sides);
         let words = format!("Added “{}” to the roster.", group.name);
         let at = self.rows(Table::Roster).len();
         let name = format!("{} to the roster", group.name);

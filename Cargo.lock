@@ -6854,6 +6854,7 @@ dependencies = [
  "proptest",
  "quote",
  "serde_json",
+ "similar",
  "splat-assets",
  "splat-campaign",
  "splat-design",

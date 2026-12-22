@@ -168,9 +168,6 @@ pub struct Trackers {
     wants_timeline: Option<Rc<Made>>,
     /// The deletion that the DM looks at in place of a refused Undo.
     pub wants_review: Option<Rc<history::Deletion>>,
-    pub wants_event: Option<String>,
-    pub wants_rules: bool,
-    pub wants_house_rule_note: bool,
 }
 
 impl Trackers {

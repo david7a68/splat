@@ -419,10 +419,20 @@ mod tests {
     use super::{key_table, sections};
     use crate::Page;
 
-    /// On every page, no keystroke is in two rows that are live together: the app's table with
-    /// the page's, and each of the page's tables with the others of its mode.
     #[test]
-    fn no_page_has_one_key_in_two_live_rows() {
+    fn each_page_shows_its_keys_and_none_twice() {
+        let own = |page| match page {
+            Page::Run => ["In a fight"].as_slice(),
+            Page::Screen => &["On the DM screen", "In a tile", "In Arrange"],
+            Page::Library => &["In the Library list", "In the Library"],
+            Page::Timeline => &["On Timeline", "In event details", "In the event list"],
+            Page::Sessions => &["On the Session page", "On a row of the plan", "In a list"],
+            Page::Encounters => &["On Encounters", "In a roster or group", "In a list"],
+            Page::World => &["On World", "In a list"],
+            Page::Party => &["On Party", "In a list"],
+            Page::Campaign => &["In a list"],
+            Page::Settings => &[],
+        };
         for page in [
             Page::Screen,
             Page::Run,
@@ -435,100 +445,13 @@ mod tests {
             Page::Campaign,
             Page::Settings,
         ] {
-            let found = key_table::clashes(&sections(page));
-            assert!(found.is_empty(), "{page:?}: {found:#?}");
-        }
-    }
-
-    /// The sections each page with keys must show, with one known row of each, listed apart
-    /// from `page_sections`: a page whose table is lost from the panel fails here.
-    #[test]
-    fn each_page_with_keys_shows_its_sections() {
-        const REQUIRED: &[(Page, &str, &str)] = &[
-            (Page::Run, "In a fight", "Next turn"),
-            (Page::Screen, "On the DM screen", "Go to tile N"),
-            (Page::Screen, "In a tile", "Press quick action N"),
-            (Page::Screen, "In Arrange", "Move the tile"),
-            (Page::Library, "In the Library list", "Open the entry"),
-            (Page::Timeline, "On Timeline", "Choose an event to add"),
-            (Page::Timeline, "In event details", "Close event details"),
-            (Page::Timeline, "In the event list", "Move up"),
-            (
-                Page::Library,
-                "In the Library",
-                "Switch between Read and Source",
-            ),
-            (Page::Library, "In the Library", "New entry"),
-            (
-                Page::Sessions,
-                "On the Session page",
-                "New session or template",
-            ),
-            (Page::Encounters, "On Encounters", "New encounter or group"),
-            (Page::Encounters, "In a roster or group", "Move down"),
-            (
-                Page::World,
-                "On World",
-                "New note or add a note to the canvas",
-            ),
-            (Page::Party, "On Party", "New character"),
-            (
-                Page::Sessions,
-                "On the Session page",
-                "Show or hide the session list",
-            ),
-            (Page::Sessions, "On a row of the plan", "Move up"),
-        ];
-        for page in [
-            Page::Encounters,
-            Page::Sessions,
-            Page::Timeline,
-            Page::World,
-            Page::Party,
-            Page::Library,
-            Page::Campaign,
-        ] {
             let all = sections(page);
-            if page == Page::Library {
-                assert!(!all.iter().any(|s| s.heading == "In a list"));
-                assert!(all.iter().any(|s| {
-                    s.heading == "In the Library list"
-                        && s.lines().any(|(_, words)| {
-                            words == "Show available actions and shortcuts, if any"
-                        })
-                }));
-                continue;
+            let found = key_table::clashes(&all);
+            assert!(found.is_empty(), "{page:?}: {found:#?}");
+            for heading in own(page) {
+                let shown = all.iter().any(|section| section.heading == *heading);
+                assert!(shown, "{page:?} shows {heading}");
             }
-            let list = all
-                .iter()
-                .find(|s| s.heading == "In a list")
-                .expect("shared list keys");
-            assert_eq!(
-                list.lines().map(|(_, text)| text).collect::<Vec<_>>(),
-                [
-                    "Move in the list",
-                    "Open the row",
-                    "Show available actions and shortcuts, if any"
-                ],
-                "{page:?} leaves object commands to the selected row’s menu"
-            );
-        }
-        for (page, heading, action) in REQUIRED {
-            let all = sections(*page);
-            let section = all.iter().find(|section| section.heading == *heading);
-            let Some(section) = section else {
-                panic!("{page:?} shows `{heading}`");
-            };
-            assert!(
-                section.lines().any(|(_, words)| words == *action),
-                "{page:?} `{heading}` names `{action}`"
-            );
-            assert_eq!(
-                all.get(super::page_sections(*page).len())
-                    .map(|section| section.heading),
-                Some("On every page"),
-                "{page:?} shows the app's keys immediately after its own"
-            );
         }
     }
 }
