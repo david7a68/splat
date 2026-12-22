@@ -819,7 +819,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.click(&choice);
     assert_ne!(sync_of(&mut shell, HERO), Some(SyncState::Conflict));
 
-    // A changed sheet says what changed and where Undo stops; the next turn ends the notice.
+    // A changed sheet says what changed and what Undo lost; the next turn ends the notice.
     shell.update_app(|app| app.encounters.simulate_connection());
     shell.click("Start combat sync");
     let before = hp(&mut shell, HERO);
@@ -827,7 +827,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.update_app(|app| app.encounters.simulate_read(HERO, 3));
     let notice = format!("{HERO}’s sheet changed: HP {before} → {}.", before - 3);
     shell.expect_contains(&notice);
-    shell.expect_contains("Undo stops here");
+    shell.expect_contains("Undo no longer takes back");
     assert_eq!(shell.bounds(HERO), place, "a notice moves no row");
     shell.click("Next turn");
     assert!(!shell.has_text(|text| text.contains(&notice)));

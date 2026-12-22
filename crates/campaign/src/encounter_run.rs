@@ -67,7 +67,7 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 }
 pub const TAG_LIMIT: usize = 16;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Participant {
     pub key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +149,14 @@ impl SheetShadow {
 }
 
 impl Participant {
+    /// Whether these differ in what the DM can change, and not only in what a sheet confirmed.
+    pub fn edited(&self, now: &Self) -> bool {
+        let mut was = self.clone();
+        was.combat_values.clone_from(&now.combat_values);
+        was.started = now.started.clone();
+        was != *now
+    }
+
     pub fn concentrates(&self) -> bool {
         self.concentration
     }

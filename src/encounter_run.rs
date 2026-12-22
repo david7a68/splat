@@ -38,7 +38,7 @@ pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_en
 use splat_campaign::encounter_run::{Recovery, SheetShadow, read_saved_bytes};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 pub use sync::PartySync;
-use sync::{apply_sheet_values, edit_of, recognized_condition, remote_identity};
+use sync::{apply_sheet_values, recognized_condition, remote_identity};
 
 const UNDO_LIMIT: usize = 100;
 
@@ -431,7 +431,7 @@ impl Run {
                 if let Some(sync) = on(row) {
                     apply_sheet_values(&mut was, sync.values(), sync.max_hp());
                 }
-                edit_of(&was) == edit_of(now)
+                !was.edited(now)
             };
             rows.len() == self.rows().len()
                 && rows.iter().zip(self.rows()).enumerate().all(same)
@@ -2460,6 +2460,7 @@ mod tests {
         let (max, name) = (run.row(0).max_hp.unwrap(), run.row(0).name.clone());
         first_sync(&mut run, max, damage);
         run.notice = None;
+        run.steps.clear();
         (run, name, max)
     }
 
@@ -2773,11 +2774,8 @@ mod tests {
         run.play(Command::Damage(2, 1));
         read_sheet(&mut run, max, 12);
         assert_eq!(run.row(0).hp(), Some(max - 12));
-        assert_eq!(
-            step_labels(&run),
-            ["1 damage to Guard 3"],
-            "only the steps after it"
-        );
+        let others = ["1 damage to Guard 2", "1 damage to Guard 3"];
+        assert_eq!(step_labels(&run), others, "whatever came between");
         let notice = run.notice.clone().unwrap();
         let change = format!("HP {} → {}", max - 9, max - 12);
         assert!(
@@ -2791,6 +2789,28 @@ mod tests {
             run.undo();
             assert_eq!(run.row(0).hp(), Some(max - 12));
         }
+        assert_eq!(health(&run, 1), (Some(17), 3));
+        let ours = |line: &String| line.starts_with("4 damage to");
+        assert_eq!(run.state().log.iter().filter(|line| ours(line)).count(), 1);
+        // A step on two rows, and a turn that counted down on the row, end as a whole. What
+        // they did to the others stays, with no older Undo to take back a part of it.
+        run.play(Command::Condition(0, "Bless 3 rounds".into()));
+        run.play(Command::Damage(1, 5));
+        run.play(Command::Note(2, "Older".into()));
+        let both = vec![Command::Damage(0, 1), Command::Damage(1, 2)];
+        run.play(Command::Several(both));
+        run.play(Command::Next);
+        run.play(Command::Damage(1, 1));
+        connected_tick(&mut run);
+        read_sheet(&mut run, max, 13);
+        read_sheet(&mut run, max, 12);
+        assert_eq!(step_labels(&run), ["note on Guard 3", "1 damage to Guard 2"]);
+        let turn = (run.state().round, run.current());
+        run.undo();
+        run.undo();
+        assert_eq!((health(&run, 0), health(&run, 1)), ((Some(max - 12), 0), (Some(13), 0)));
+        assert_eq!((run.state().round, run.current()), turn);
+        run.undone.clear();
         // Undo with sync on goes out as an ordinary edit, and after a stop it keeps what the
         // sheet confirmed.
         let campaign = stored(&mut run, dir.path());
