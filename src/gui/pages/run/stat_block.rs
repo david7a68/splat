@@ -6,8 +6,8 @@ use crate::library::view::{NoLinks, RunValues};
 use crate::rolls;
 use crate::state_context::StateContext;
 use gpui::{
-    AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, Styled, Window, div,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
+    Window, div,
 };
 use splat::content::overrides::Row;
 use std::sync::Arc;
@@ -53,7 +53,7 @@ pub(super) fn render(
     let revision = run.revision().revision();
     let shared = std::sync::Arc::clone(definition);
     let view = EntryView::new(
-        ElementId::Name(format!("run-stat-block-{}", p.key).into()),
+        super::named(format!("run-stat-block-{}", p.key)),
         (revision, revision),
         move || {
             entry::EntryText::new(
@@ -91,24 +91,18 @@ pub(super) fn render(
     let view = if run.state().phase == crate::encounter_run::Phase::Running {
         column = column.pr(theme::XS);
         let key = p.key.clone();
-        let change = kit::on_edit(cx, move |root, press: &entry::combat::Change| {
-            let Some(run) = root.app.encounters.run_mut() else {
-                return;
-            };
-            let Some(row) = run.row_of(&key) else {
-                return;
-            };
-            let p = &run.state().participants[row];
-            let Some(at) = p.conditions.iter().position(|c| c == &press.condition) else {
-                return;
-            };
+        let change = super::on_value(cx, move |run, press: &entry::combat::Change| {
             use crate::encounter_run::{Command, effect::Move};
             let step = if press.restore {
                 Move::Refill
             } else {
                 Move::Spend
             };
-            run.run_command(Command::Counter(row, at, step));
+            if let Some(row) = run.row_of(&key) {
+                run.on_condition(row, &press.condition, |row, at| {
+                    Command::Counter(row, at, step)
+                });
+            }
         });
         view.combat(reading.card(&p.conditions, move |press, w, cx| change(press, w, cx)))
     } else {

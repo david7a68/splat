@@ -1,5 +1,5 @@
 //! The card's Conditions and Correct tabs.
-use super::{on_command, on_run, on_run_plain, on_value, run_field};
+use super::{named, on_command, on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::{
     Command, Field, MAX_FROM_SHEET, Participant, Phase, RowFocus, Run, view,
 };
@@ -8,8 +8,8 @@ use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rolls::{self, Ask};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
+    div, prelude::*, px,
 };
 use splat::content::dice_text::{D20, RollLink};
 use splat_party::combat_sync::CONDITIONS;
@@ -24,7 +24,7 @@ pub(super) fn conditions(
     focus: &[gpui::FocusHandle],
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let width = width.min(theme::FORM_WIDTH);
     let columns = if width >= px(280.0) { 2 } else { 1 };
     let choice = (width - theme::XS * (columns - 1) as f32) / columns as f32;
@@ -36,7 +36,7 @@ pub(super) fn conditions(
             grid_keys(root, columns, event, window, cx);
         }));
     let name_of = |key: &str| {
-        let mut people = run.state().participants.iter();
+        let mut people = run.rows().iter();
         people
             .find(|other| other.key == key)
             .map(Participant::shown_name)
@@ -47,7 +47,7 @@ pub(super) fn conditions(
         let counted = condition.filter(|condition| condition.count().is_some());
         let shown = counted.map_or_else(|| (*name).to_owned(), |condition| condition.words());
         let clock = counted.and_then(|condition| condition.clock_words(name_of));
-        let id = ElementId::Name(format!("run-condition-{name}").into());
+        let id = named(format!("run-condition-{name}"));
         let toggle = kit::Button::quiet(id, shown)
             .icon(if selected { icons::OK } else { icons::ADD })
             .name(*name)
@@ -64,12 +64,8 @@ pub(super) fn conditions(
                 .children(clock.map(kit::secondary_text)),
         );
     }
-    let exhaustion = p
-        .conditions
-        .iter()
-        .find(|c| c.name().starts_with("Exhaustion"));
-    let exhaustion = exhaustion.map(|condition| {
-        let level = view::exhaustion_level(condition.name());
+    let mut names = p.conditions.iter().map(|c| c.name());
+    let exhaustion = names.find_map(view::exhaustion).map(|level| {
         let step = |up: bool| on_run(cx, move |run| run.step_exhaustion(index, up));
         let down = kit::IconButton::new("run-exhaustion-down", icons::SUBTRACT, "Lower exhaustion");
         let up = kit::IconButton::new("run-exhaustion-up", icons::ADD, "Raise exhaustion")
@@ -84,7 +80,7 @@ pub(super) fn conditions(
     let others = view::other_effects(p, name_of)
         .into_iter()
         .map(|(at, words)| {
-            let id = ElementId::Name(format!("run-effect-remove-{at}").into());
+            let id = named(format!("run-effect-remove-{at}"));
             let remove = kit::Button::quiet(id, "Remove")
                 .density(Density::Read)
                 .on_click(on_command(cx, Command::RemoveCondition(index, at)));
@@ -164,7 +160,7 @@ pub(super) fn render(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let sync = run.syncs().get(&index);
     let connected = run.connected || run.simulate_connection;
     let synced = sync.is_some_and(|sync| sync.ready());
@@ -216,7 +212,9 @@ pub(super) fn render(
             index,
         ))
         .when(synced, |column| column.child(kit::help(MAX_FROM_SHEET)))
-        .when(setup, |column| column.child(heal_row(run, p, cx)));
+        .when(setup, |column| {
+            column.child(typed_row(run, p, Field::Heal, cx))
+        });
     let life = sync
         .filter(|sync| sync.ready() && connected)
         .and_then(|sync| sync_editor::run_life(index, sync, (LABEL + theme::XS, well), window, cx));
@@ -245,9 +243,9 @@ pub(super) fn render(
         column.children(initiative_rows(run, index, window, cx))
     };
     column = column
-        .child(tag_row(run, p, cx))
+        .child(typed_row(run, p, Field::Tag, cx))
         .child(kit::group_heading("DM notes", 0, false))
-        .child(note_row(run, p, cx));
+        .child(typed_row(run, p, Field::Note, cx));
     if !p.notes.is_empty() {
         column = column
             .child(kit::secondary_text("Notes so far"))
@@ -278,7 +276,7 @@ fn initiative_rows(
     cx: &mut Context<SplatRoot>,
 ) -> [AnyElement; 2] {
     let c = colors();
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let (words, color) = if p.initiative.is_none() {
         (
             "No initiative yet: last in the order until you set it. The current turn stays.",
@@ -298,7 +296,7 @@ fn initiative_rows(
     let same = total.is_none() || total == p.initiative;
     let reason = invalid.or(same.then_some("Type a new total first."));
     let set = move |run: &mut Run| run.submit_total(index);
-    let id = ElementId::Name(format!("run-correct-initiative-{}", p.key).into());
+    let id = named(format!("run-correct-initiative-{}", p.key));
     let field = kit::TextField::new(id, text)
         .placeholder("Total")
         .focus_selected(run.page.wants_row(&p.key, RowFocus::CorrectTotal))
@@ -330,7 +328,7 @@ fn labelled(label: &'static str) -> gpui::Div {
 }
 
 pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let name = p.name.clone();
     let roll = kit::Button::quiet("run-death-roll", "Roll")
         .name("Roll a death save")
@@ -347,9 +345,9 @@ pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) 
         }));
     let counts = [("Successes", p.successes), ("Failures", p.failures)];
     let counts = counts.map(|(label, count)| {
-        let id = ElementId::Name(format!("run-death-{label}-{}", p.key).into());
+        let id = named(format!("run-death-{label}-{}", p.key));
         let set = on_value(cx, move |run, to: &i64| {
-            let p = &run.state().participants[index];
+            let p = &run.rows()[index];
             let to = *to as u8;
             run.run_command(match label {
                 "Successes" => Command::DeathSaves(index, to, p.failures),
@@ -368,103 +366,56 @@ pub(super) fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) 
         .child(kit::help(help))
 }
 
-struct Words {
-    id: &'static str,
-    text: String,
-    placeholder: &'static str,
-    name: String,
-    focus: RowFocus,
-    field: Field,
-    width: Option<Pixels>,
-    button: (&'static str, String),
-    blocked: Option<String>,
-    set: fn(&mut Run, &str),
-}
-
-impl Words {
-    fn draw(self, run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> [gpui::Div; 2] {
-        let Self { field, set, .. } = self;
-        let id = |part: &str| ElementId::Name(format!("{}{part}-{}", self.id, p.key).into());
-        let on_key = |act: fn(&mut Run, &str)| {
-            let key = p.key.clone();
-            move |run: &mut Run| act(run, &key)
-        };
-        let key = p.key.clone();
-        let field = kit::TextField::new(id(""), self.text)
-            .placeholder(self.placeholder)
-            .name(self.name)
-            .focus(run.page.wants_row(&p.key, self.focus))
-            .on_change(on_value(cx, move |run, words: &str| {
-                run.type_in(&key, field, words);
-            }))
-            .on_enter(on_run_plain(cx, on_key(set)));
-        let button = kit::Button::secondary(id("-button"), self.button.0)
-            .name(self.button.1)
-            .density(Density::Read)
-            .blocked(self.blocked)
-            .on_click(on_run(cx, on_key(set)));
-        let field = run_field(field);
-        let field = match self.width {
-            Some(width) => field.w(width),
-            None => field.flex_1(),
-        };
-        [field, gpui::div().child(button)]
+/// Words for one participant, with the button that takes them.
+fn typed_row(run: &Run, p: &Participant, field: Field, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    type Set = fn(&mut Run, &str);
+    let own = if field == Field::Tag { &*p.tag } else { "" };
+    let text = run.typed(&p.key, field).unwrap_or(own);
+    let named = |part: &str| named(format!("run-correct-{field:?}{part}-{}", p.key));
+    let who = &p.name;
+    let empty = |hint: &str, now: &str| (text.trim() == now).then(|| hint.to_owned());
+    let (label, placeholder, name, width, focus, words, set, blocked): (_, _, _, _, _, _, Set, _);
+    match field {
+        Field::Heal => {
+            (label, placeholder, name) = ("Heal", "Amount", format!("Heal {who} by"));
+            (width, focus, words) = (px(72.0), RowFocus::Heal, "Heal");
+            (set, blocked) = (Run::heal_in_setup, run.setup_heal(&p.key).err());
+        }
+        Field::Tag => {
+            (label, placeholder, name) = ("Tag", "Red base", format!("Tag for {who}"));
+            (width, focus, words) = (px(160.0), RowFocus::Tag, "Set tag");
+            (set, blocked) = (Run::set_tag, empty("Type a new tag first.", &p.tag));
+        }
+        _ => {
+            (label, placeholder, name) = ("", "What happened", "DM note".to_owned());
+            (width, focus, words) = (px(0.0), RowFocus::Note, "Add note");
+            (set, blocked) = (Run::add_note, empty("Type a note first.", ""));
+        }
     }
-}
-
-fn heal_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let words = Words {
-        id: "run-correct-heal",
-        text: run.typed(&p.key, Field::Heal).unwrap_or_default().into(),
-        placeholder: "Amount",
-        name: format!("Heal {} by", p.name),
-        focus: RowFocus::Heal,
-        width: Some(px(72.0)),
-        button: ("Heal", format!("Heal {}", p.name)),
-        blocked: run.setup_heal(&p.key).err(),
-        field: Field::Heal,
-        set: Run::heal_in_setup,
+    let set = |cx| {
+        let key = p.key.clone();
+        on_run_plain(cx, move |run| set(run, &key))
     };
-    labelled("Heal").children(words.draw(run, p, cx))
-}
-
-fn tag_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let text = run.typed(&p.key, Field::Tag).unwrap_or(&p.tag);
-    let words = Words {
-        id: "run-correct-tag",
-        blocked: (text.trim() == p.tag).then(|| "Type a new tag first.".to_owned()),
-        text: text.to_owned(),
-        placeholder: "Red base",
-        name: format!("Tag for {}", p.name),
-        focus: RowFocus::Tag,
-        width: Some(px(160.0)),
-        button: ("Set tag", format!("Set the tag for {}", p.name)),
-        field: Field::Tag,
-        set: Run::set_tag,
+    let (key, press) = (p.key.clone(), set(cx));
+    let entry = kit::TextField::new(named(""), text.to_owned())
+        .placeholder(placeholder)
+        .name(name)
+        .focus(run.page.wants_row(&p.key, focus))
+        .on_change(on_value(cx, move |run, words: &str| {
+            run.type_in(&key, field, words);
+        }))
+        .on_enter(set(cx));
+    let button = kit::Button::secondary(named("-button"), words)
+        .density(Density::Read)
+        .blocked(blocked)
+        .on_click(move |_, window, cx| press(window, cx));
+    let entry = run_field(entry);
+    let row = if label.is_empty() {
+        kit::h_flex().gap(theme::XS).child(entry.flex_1())
+    } else {
+        labelled(label).child(entry.w(width))
     };
-    labelled("Tag").children(words.draw(run, p, cx))
-}
-
-fn note_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let text = run.typed(&p.key, Field::Note).unwrap_or_default();
-    let words = Words {
-        id: "run-note",
-        blocked: text
-            .trim()
-            .is_empty()
-            .then(|| "Type a note first.".to_owned()),
-        text: text.to_owned(),
-        placeholder: "What happened",
-        name: "DM note".to_owned(),
-        focus: RowFocus::Note,
-        width: None,
-        button: ("Add note", "Add note".to_owned()),
-        field: Field::Note,
-        set: Run::add_note,
-    };
-    kit::h_flex()
-        .gap(theme::XS)
-        .children(words.draw(run, p, cx))
+    row.child(button)
 }
 
 struct Number {
@@ -488,12 +439,12 @@ impl Number {
         let label = self.label;
         let locked = self.locked.then_some(MAX_FROM_SHEET);
         let set = move |run: &mut Run, value| {
-            let command = make(&run.state().participants[index], value);
+            let command = make(&run.rows()[index], value);
             run.run_command(command);
         };
         let button = |words: &'static str, to: Option<i64>| {
             let set = set.clone();
-            kit::Button::quiet(ElementId::Name(format!("{label}-{words}").into()), words)
+            kit::Button::quiet(named(format!("{label}-{words}")), words)
                 .name(format!("{words} {label}"))
                 .density(Density::Read)
                 .blocked(locked)
@@ -507,7 +458,7 @@ impl Number {
                 .child(button("Set", Some(first)));
         };
         let clear = self.can_clear.then(|| button("Clear", None));
-        let id = ElementId::Name(self.id.into());
+        let id = named(self.id);
         let stepper = kit::Stepper::new(id, label, number, self.range)
             .well(self.well)
             .blocked(locked)
