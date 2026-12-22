@@ -447,7 +447,8 @@ impl<M: Kind> Doc<M> {
     pub(super) fn unfinished(&self, snapshot: &Snapshot) -> Option<Fault> {
         let (key, field) = self.typed.keys().next()?.rsplit_once(':')?;
         let what: Cow<str> = match field {
-            "loot" => "Finish or clear the pending loot first.".into(),
+            "loot" | "quantity" => "Finish or clear the pending loot first.".into(),
+            "roll" => "Add or clear the rolled loot first.".into(),
             "effect" => "Add or clear the pending effect first.".into(),
             "side" | "changed side" => "Finish or clear the side name first.".into(),
             "count" => "Correct the count before saving.".into(),

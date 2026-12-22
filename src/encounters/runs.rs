@@ -569,9 +569,12 @@ impl Encounters {
             1 => base.clone(),
             n => format!("{base} {n}"),
         });
+        let mut templates = HashMap::new();
+        for template in snapshot.templates.iter() {
+            templates.entry(template.name.to_lowercase()).or_insert(template);
+        }
         let chosen = names.find_map(|name| {
-            let mut templates = snapshot.templates.iter();
-            match templates.find(|t| t.name.eq_ignore_ascii_case(&name)) {
+            match templates.get(&name.to_lowercase()).copied() {
                 None => Some((name, None)),
                 Some(template) if same(template) => Some((name, Some(template.path.clone()))),
                 Some(_) => None,
@@ -642,7 +645,7 @@ impl Snapshot {
         let reference = row.creature.as_ref().ok_or("needs one creature.")?;
         let id = self.catalogue.resolve_ref(reference)?;
         let none = Mapping::new();
-        let synced = sync && self.creature(id).is_some_and(Creature::synced);
+        let synced = sync && self.creature(id).is_some_and(|c| c.synced());
         let present = match row.extra.get("initial_presence").and_then(Value::as_str) {
             None | Some("active") => true,
             Some("absent" | "removed") => false,

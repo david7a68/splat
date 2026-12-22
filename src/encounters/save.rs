@@ -101,7 +101,7 @@ impl Encounter {
         if self.baseline.as_ref() != Some(&text) {
             changes.push(self.change(campaign, Some(&text))?);
         }
-        let mut texts = Vec::new();
+        let mut texts = HashMap::new();
         for group in &mut self.groups {
             if group.for_any() && !names.insert(links::fold(group.title())) {
                 return Err(format!(
@@ -114,7 +114,7 @@ impl Encounter {
                 taken.insert(group.path.clone());
                 let text = group.written(snapshot)?;
                 changes.push(group.change(campaign, Some(&text))?);
-                texts.push((group.id, text));
+                texts.insert(group.id, text);
             }
         }
         for group in &self.deleted {
@@ -124,8 +124,8 @@ impl Encounter {
         }
         let act = write(campaign, &self.path, changes)?;
         self.is_saved(text);
-        for (id, text) in texts {
-            if let Some(group) = self.groups.iter_mut().find(|group| group.id == id) {
+        for group in &mut self.groups {
+            if let Some(text) = texts.remove(&group.id) {
                 group.is_saved(text);
             }
         }

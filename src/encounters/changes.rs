@@ -368,7 +368,7 @@ impl Snapshot {
             creature: entry.map(|entry| entry.id),
             level: entry.and_then(|entry| self.scale.level(entry)).flatten(),
             count: row.number(),
-            can_repeat: creature.is_some_and(Creature::can_repeat),
+            can_repeat: creature.is_some_and(|c| c.can_repeat()),
             party: row_count::is_party(side),
             needs_cr: own.is_some()
                 && entry.is_some_and(|entry| crate::difficulty::creature_xp(entry).is_none()),

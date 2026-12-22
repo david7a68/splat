@@ -306,7 +306,7 @@ fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowComma
     let mut commands = Vec::new();
     if !row.in_roster {
         commands.push(kit::RowCommand::menu("Add", add(false)).blocked(row.unavailable.clone()));
-        if row.can_repeat {
+        if row.can_repeat() {
             commands.push(kit::RowCommand::menu("Add as a separate row", add(true)));
         }
     }

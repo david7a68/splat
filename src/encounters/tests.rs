@@ -244,6 +244,31 @@ fn a_save_keeps_every_word_that_splat_does_not_own() {
     let saved = desk.text(ARENA);
     assert!(saved.contains("Other words.") && !saved.contains("Kept by hand."));
     assert!(saved.contains(TAGGED) && saved.contains("| 3 |"));
+
+    // Splat owns only its call-out: the words before and after it stay in place.
+    desk.page.set_hostility(Table::Roster, "rivals", false);
+    desk.saves();
+    let saved = desk.text(ARENA);
+    let title = "> [!note]- Splat data";
+    let words = saved.replace(title, &format!("Mine, before.\n\n{title}"));
+    desk.write(ARENA, &format!("{words}\nMine, after.\n"));
+    desk.read();
+    desk.open(ARENA);
+    assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
+    let notes = desk.draft().notes.as_str().to_owned();
+    assert!(!notes.contains("Splat data"), "{notes}");
+    let key = desk.draft().key;
+    desk.page.edit_notes(key, |notes| {
+        notes.own(|text| text.push_str("\n\nLast words."));
+        Some(())
+    });
+    desk.saves();
+    let saved = desk.text(ARENA);
+    for words in ["Mine, before.", "Mine, after.", "Last words.", title] {
+        assert_eq!(saved.matches(words).count(), 1, "{words}: {saved}");
+    }
+    desk.open(ARENA);
+    assert_eq!(desk.page.hostility(Table::Roster, "rivals"), Some(false));
 }
 
 #[test]
@@ -874,7 +899,7 @@ fn undo_puts_back_only_what_its_act_left() {
 #[test]
 fn undo_of_a_group_act_keeps_the_other_edits() {
     let mut desk = Desk::arena();
-    let (id, scout) = (desk.group().id, desk.scout);
+    let id = desk.group().id;
     // The group brought a side; a later choice about that side is the DM’s.
     desk.page.new_owned_group();
     let second = desk.draft().groups[1].id;

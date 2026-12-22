@@ -60,7 +60,7 @@ use check::{NameIndex, matching_name, member_problem, shown_as, unread_member_na
 use doc::{GroupSetup, Setup, changed_name, notes_and_loot};
 use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
-use snapshot::{Creature, Snapshot};
+use snapshot::Snapshot;
 
 pub use changes::*;
 pub use check::{
@@ -79,7 +79,7 @@ pub use search::{DuplicateRepair, Found, ResultRow, ResultSort, UnusedCreature};
 pub use settings::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use snapshot::load_for_bench;
-pub use snapshot::{Participant, Preview};
+pub use snapshot::{Creature, Participant, Preview};
 pub use splat_session_records::encounters::PlanFight;
 pub use view::{Changing, Starting, SyncState};
 

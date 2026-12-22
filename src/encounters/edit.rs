@@ -358,7 +358,7 @@ impl Encounters {
         };
         let snapshot = self.snapshot.as_ref();
         let creature = snapshot.and_then(|s| s.creature(row.id_in(&s.catalogue)?));
-        if !creature.is_some_and(Creature::can_repeat) {
+        if !creature.is_some_and(|c| c.can_repeat()) {
             return;
         }
         let (copy, name) = (row.copy(), self.row_title(key));

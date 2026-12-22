@@ -142,7 +142,7 @@ impl Encounters {
         let (snapshot, draft) = (self.snapshot.as_ref()?, self.open.draft.as_ref()?);
         let row = draft.row(key)?;
         let entry = row.entry(&snapshot.catalogue)?;
-        let synced = snapshot.creature(entry.id).is_some_and(Creature::synced);
+        let synced = snapshot.creature(entry.id).is_some_and(|c| c.synced());
         let linked = self.active.as_ref()?.dndbeyond_campaign_id.is_some();
         if linked && draft.more.combat_sync && synced {
             return None;
