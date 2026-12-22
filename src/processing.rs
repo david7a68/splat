@@ -20,7 +20,7 @@ use splat_campaign::file_batch::{self, Print, Refusal, Seen, trash::Bin};
 use splat_content::file_fault::{self, FileFault};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -929,9 +929,9 @@ impl Run<'_> {
         let folder = tempfile::tempdir()
             .map_err(|e| FileFault::make_folder("a temporary folder for Codex", &e).message())?;
         let answer = folder.path().join("answer.md");
-        let errors = folder.path().join("errors.txt");
-        let stderr =
-            fs::File::create(&errors).map_err(|e| FileFault::write(ERRORS, &e).message())?;
+        let fault = |e| FileFault::write(ERRORS, &e).message();
+        let mut errors = tempfile::tempfile().map_err(fault)?;
+        let stderr = errors.try_clone().map_err(fault)?;
         let mut child = Command::new(&self.request.codex_program)
             .env_remove("LD_LIBRARY_PATH")
             .args(["exec", "--sandbox", "read-only", "--skip-git-repo-check"])
@@ -976,7 +976,9 @@ impl Run<'_> {
             std::thread::sleep(Duration::from_millis(200));
         };
         if !status.success() {
-            let text = fs::read_to_string(errors).unwrap_or_default();
+            let mut text = String::new();
+            let _ = errors.rewind();
+            let _ = errors.read_to_string(&mut text);
             let last = text.lines().rev().find(|line| !line.trim().is_empty());
             let detail: String = last.unwrap_or_default().chars().take(300).collect();
             return Err(format!("Codex stopped with {status}. {detail}"));

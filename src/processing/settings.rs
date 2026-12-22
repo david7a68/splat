@@ -191,6 +191,10 @@ enum Errand {
     Remove(KeyService),
 }
 
+type Reply = mpsc::Receiver<Result<Vec<KeyService>, String>>;
+/// The name of each input, and its words.
+type InputMenu = Vec<(Option<String>, String)>;
+
 /// The keyring can wait on a locked wallet, so no errand runs on the UI thread.
 #[derive(Default)]
 struct Keys {
@@ -200,7 +204,7 @@ struct Keys {
     saved: Vec<KeyService>,
     /// Keys that the keyring does not hold yet. They go when Splat closes.
     held: Vec<(KeyService, Secret)>,
-    errand: Option<(Errand, mpsc::Receiver<Result<Vec<KeyService>, String>>)>,
+    errand: Option<(Errand, Reply)>,
     fault: Option<(Errand, String)>,
 }
 
@@ -489,7 +493,7 @@ impl ProcessingSettings {
             .map_or(name, |input| &input.description)
     }
 
-    pub fn recorder(&self) -> (String, Option<Vec<(Option<String>, String)>>) {
+    pub fn recorder(&self) -> (String, Option<InputMenu>) {
         let Some(probe) = &self.probe else {
             return ("Looking for a recorder…".into(), None);
         };
