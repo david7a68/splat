@@ -404,7 +404,7 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
     let gone = note.manifest_gone
         || matches!(
             library.disk,
-            Some(DiskChange::Missing | DiskChange::Looking { .. })
+            Some(DiskChange::Missing | DiskChange::Looking(_))
         );
     let obsidian = library.obsidian
         && note.fault.is_none()

@@ -274,12 +274,18 @@ impl NewIdentities {
         })
     }
 
-    /// Point the encounters and groups of the campaign at the new notes. The answer has their
-    /// names, and the files that cannot be read.
+    /// Point the encounters and groups of the campaign at the new notes in `copy`. The answer
+    /// has their names, and the files that cannot be read.
     pub fn use_in_rosters(
         &self,
+        copy: &Path,
         campaign: &Campaign,
     ) -> Result<(ContentEdits, Vec<String>, Vec<String>), String> {
+        let copy = content::read_folder(copy)?;
+        let there: BTreeSet<_> = copy.entries.iter().map(|entry| entry.id).collect();
+        let made = self.edits.files.iter().zip(&self.redirects.replacements);
+        let gone = made.filter(|(_, id)| !there.contains(id));
+        let gone: Vec<_> = gone.map(|((_, path), id)| (path, id.to_string())).collect();
         let folder = content::read_folder(&campaign.path)?;
         let (mut files, mut names) = (Vec::new(), Vec::new());
         for entry in &folder.entries {
@@ -287,6 +293,12 @@ impl NewIdentities {
                 let before = copy_source(&folder, entry)?;
                 let after = self.redirects.apply(&before)?;
                 if before != after {
+                    if let Some((path, _)) = gone.iter().find(|(_, id)| after.contains(id)) {
+                        return Err(format!(
+                            "Splat cannot find {path} in the copy, and {} needs it. Nothing was changed.",
+                            entry.name
+                        ));
+                    }
                     names.push(entry.name.clone());
                     files.push((campaign.path.clone(), entry.path.clone(), before, after));
                 }
@@ -633,13 +645,11 @@ impl Campaigns {
             .registered_module(package)
             .ok_or("Package is no longer registered.")?;
         let mut document = CampaignDocument::load(&campaign)?;
-        let chosen = document.chosen(module.id);
         let before = document.text.clone();
         add_choice(&mut document, module.id, &module.name, entry)?;
         Ok(ChoiceWrite {
             campaign,
             module: module.clone(),
-            chosen: [chosen, document.chosen(module.id)],
             text: [before, document.text],
         })
     }
@@ -2142,13 +2152,6 @@ impl CampaignDocument {
         Ok((text, order))
     }
 
-    /// What the campaign uses of this package.
-    fn chosen(&self, package: Uuid) -> Option<Selection> {
-        let mut choices = self.selections.iter();
-        let choice = choices.find(|choice| choice.package.id == Some(package));
-        choice.map(|choice| choice.selection.clone())
-    }
-
     pub fn save(&mut self) -> Result<(), String> {
         let narrows = selections_in(&self.path, &self.text).map_or(true, |mut old| {
             old.retain(|s| !self.unresolved.iter().any(|(_, named)| named == s));
@@ -2839,38 +2842,23 @@ impl Made {
     }
 }
 
-/// What a campaign used of one package before and after an act, and its file then.
+/// A campaign file before and after an act that chose one package or an entry of it.
 #[derive(Clone, Debug)]
 pub struct ChoiceWrite {
     campaign: Campaign,
     module: Module,
-    chosen: [Option<Selection>; 2],
     text: [String; 2],
 }
 
 impl ChoiceWrite {
-    /// Put this one choice back. Everything else in the campaign file stays as it is now.
+    /// Put the row of this one package back. Everything else in the campaign file stays as it is now.
     pub fn undone(&self) -> Result<FileEdit, String> {
-        let modules = std::slice::from_ref(&self.module);
-        let mut now = CampaignDocument::load_with_modules(&self.campaign, modules)?;
-        let ([chosen, act], [before, after]) = (&self.chosen, &self.text);
-        let text = if now.text == *after {
-            before.clone()
-        } else if now.chosen(self.module.id) == *act {
-            let own = |choice: &&mut PackageSelection| choice.package.id == Some(self.module.id);
-            match (now.selections.iter_mut().find(own), chosen) {
-                (Some(choice), Some(chosen)) => choice.selection = chosen.clone(),
-                _ => now
-                    .selections
-                    .retain(|choice| choice.package.id != Some(self.module.id)),
-            }
-            now.package_edit(&now.selections)?.0
-        } else {
+        let now = CampaignDocument::load(&self.campaign)?;
+        let text = content::list_formats::undo_package_row(&now.text, &self.text, self.module.id);
+        let text = text.ok_or_else(|| {
             let name = &self.module.name;
-            return Err(format!(
-                "The campaign’s choice of {name} changed. Change it in Campaign → Packages."
-            ));
-        };
+            format!("The campaign’s choice of {name} changed. Change it in Campaign → Packages.")
+        })?;
         Ok((self.campaign.path.clone(), now.path, now.text, text))
     }
 

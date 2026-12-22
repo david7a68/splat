@@ -146,8 +146,10 @@ impl Bench {
     }
 
     fn press_offer(&mut self) {
-        let act = self.library.acts.newest_first().next().unwrap();
+        let mut acts = self.library.acts.newest_first();
+        let act = acts.find(|act| !act.offers.is_empty()).unwrap();
         let press = act.offers[0].1.clone();
+        drop(acts);
         press(self);
     }
 
@@ -159,7 +161,7 @@ impl Bench {
     fn disk(&self) -> &'static str {
         match self.library.disk {
             None => "none",
-            Some(DiskChange::Looking { .. }) => "looking",
+            Some(DiskChange::Looking(_)) => "looking",
             Some(DiskChange::Missing) => "missing",
             Some(DiskChange::Unreadable(_)) => "unreadable",
             Some(DiskChange::Changed(_)) => "changed",
@@ -223,9 +225,9 @@ fn a_file_that_changed_under_a_draft_keeps_both_versions_until_the_dm_chooses() 
                     assert_eq!((bench.disk(), bench.files()), (disk, files), "{case}");
                     continue;
                 }
+                bench.frame();
                 assert_eq!(bench.read(path), draft, "{case}");
                 assert_eq!(bench.file("Wolf.md").exists(), path == "Wolf.md", "{case}");
-                bench.frame();
                 assert_eq!(bench.disk(), "none", "{case}");
                 assert!(!bench.library.dirty(), "{case}");
                 continue;
@@ -285,6 +287,30 @@ fn a_draft_follows_its_file_to_one_place_only() {
     bench.library.save();
     bench.frame();
     assert_eq!(bench.read("Twin.md"), draft);
+
+    // The file is gone, and comes back in another folder before the DM saves the draft again.
+    fs::remove_file(bench.file("Bad.md")).unwrap();
+    bench.watch();
+    for newer in ["", "Outside.\n"] {
+        let draft = bench.draft("Twin.md", "Four.");
+        let text = bench.read("Twin.md") + newer;
+        fs::remove_file(bench.file("Twin.md")).unwrap();
+        bench.watch();
+        assert_eq!(bench.disk(), "missing");
+        fs::write(&moved, &text).unwrap();
+        bench.library.keep_draft();
+        bench.frame();
+        assert!(!bench.file("Twin.md").exists(), "one file for one entry");
+        if !newer.is_empty() {
+            assert_eq!(bench.disk(), "moved");
+            assert_eq!(fs::read_to_string(&moved).unwrap(), text);
+            bench.library.keep_draft();
+            bench.frame();
+        }
+        assert_eq!(fs::read_to_string(&moved).unwrap(), draft);
+        fs::rename(&moved, bench.file("Twin.md")).unwrap();
+        bench.watch();
+    }
 }
 
 #[test]
@@ -328,6 +354,7 @@ fn a_choice_for_an_older_change_does_not_touch_the_newer_one() {
     assert_eq!(bench.disk(), "missing");
     bench.write("Wolf.md", &newer);
     bench.library.keep_draft();
+    bench.frame();
     assert_eq!(bench.read("Wolf.md"), newer, "the file came back");
     assert_eq!(bench.library.draft_text(), draft);
 
@@ -727,17 +754,23 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         let mut choices = document.selections.into_iter();
         choices.any(|choice| choice.package.id == Some(id))
     };
-    for outside in [prose, ""] {
+    // The row of the package goes back as it was, also one with the DM's own label.
+    let id = bench.module.id;
+    let own = format!("## Packages\n- [ ] My rules ^{id}\n");
+    let own = before.replace("## Packages\n", &own);
+    assert_ne!(own, before);
+    for (before, outside) in [(&own, prose), (&own, ""), (&before, prose), (&before, "")] {
+        fs::write(&file, before).unwrap();
+        bench.frame();
         bench.open("Package.md");
         bench.library.choose_open(&bench.campaigns);
         assert!(chosen(&bench, bench.module.id));
         fs::write(&file, read(&file) + outside).unwrap();
         assert_eq!(bench.undo("Undo package choice"), None);
-        assert!(!chosen(&bench, bench.module.id) && read(&file).ends_with(outside));
-        assert!(!outside.is_empty() || read(&file) == before);
-        fs::write(&file, &before).unwrap();
-        bench.frame();
+        assert_eq!(read(&file), format!("{before}{outside}"));
     }
+    fs::write(&file, &before).unwrap();
+    bench.frame();
     // Create writes nothing when the package has another choice than the page shows.
     bench.open("Package.md");
     bench.library.choose_open(&bench.campaigns);
@@ -754,7 +787,6 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     bench.open("Ash.md");
     bench.library.choose_open(&bench.campaigns);
     let campaign = bench.campaign.clone();
-    let id = bench.module.id;
     crate::content_workspace::use_in_campaign(&campaign, id, "Test", None).unwrap();
     let whole = read(&file);
     assert!(
@@ -792,8 +824,14 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         fs::write(copy.join("Ash.md"), &ash).unwrap();
         bench.frame();
         let before = read(&fight);
+        let wolf = read(&copy.join("Wolf.md"));
+        fs::remove_file(copy.join("Wolf.md")).unwrap();
         bench.press_offer();
-        let wolf = note_id(&read(&copy.join("Wolf.md"))).unwrap().to_string();
+        assert!(bench.refusal().unwrap().contains("Wolf.md"));
+        assert_eq!(read(&fight), before, "no link to an entry that is gone");
+        fs::write(copy.join("Wolf.md"), &wolf).unwrap();
+        bench.press_offer();
+        let wolf = note_id(&wolf).unwrap().to_string();
         assert!(ash.contains(&wolf), "{ash}");
         let now = read(&fight);
         assert!(now.contains(&wolf) && now.contains("| Grey |") && now.contains("| 3 |"));
@@ -910,6 +948,7 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
     bench.frame();
     assert_eq!(bench.disk(), "missing");
     bench.library.keep_draft();
+    bench.frame();
     assert_eq!(bench.read("Package.md"), valid);
 }
 

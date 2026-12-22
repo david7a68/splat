@@ -1910,6 +1910,27 @@ fn task_lines(text: &str, mut flags: Option<&mut Vec<Flag>>) -> Vec<PackageTask>
     tasks
 }
 
+/// `now` with the package's row as it was `before` an act, or without a row that the act
+/// added. None: the row is not as the act left it.
+pub fn undo_package_row(now: &str, [before, after]: &[String; 2], package: Uuid) -> Option<String> {
+    let place = |text: &str| {
+        let mut tasks = package_tasks(text).into_iter();
+        tasks.position(|task| Uuid::parse_str(&task.id) == Ok(package))
+    };
+    let row = |text: &str, at: usize| {
+        let lines = package_tasks(text).into_iter().nth(at)?.lines;
+        Some(lines.first()?.start..lines.last()?.end)
+    };
+    // A new row goes under the others, so a row that was there has the same place in both.
+    let at = place(after)?;
+    let own = row(now, place(now)?)?;
+    if now[own.clone()] != after[row(after, at)?] {
+        return None;
+    }
+    let old = row(before, at).map_or("", |old| &before[old]);
+    Some([&now[..own.start], old, &now[own.end..]].concat())
+}
+
 fn package_list_end(text: &str) -> usize {
     let headings: Vec<_> = super::layout::content_lines(text)
         .into_iter()

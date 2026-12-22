@@ -120,7 +120,7 @@ impl Library {
         // A file that moved is listed beside the place that the draft knows.
         let one = matches!(
             self.disk,
-            Some(DiskChange::Moved { .. } | DiskChange::Looking { .. })
+            Some(DiskChange::Moved { .. } | DiskChange::Looking(_))
         );
         Some(Source {
             file: note.file(),
@@ -221,7 +221,7 @@ impl Library {
             Some(note) if !note.manifest_gone => Some(DiskChange::Changed((&*note.text).into())),
             None if source.unique_id.is_some() => {
                 self.stale = true;
-                Some(DiskChange::Looking { save: false })
+                Some(DiskChange::Looking(entry::Then::Ask))
             }
             _ => Some(DiskChange::in_place(&owner, &path)),
         };
