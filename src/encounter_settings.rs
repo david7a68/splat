@@ -231,16 +231,37 @@ pub const WEIGH_FOR_MOST: (u64, u64) = (10, 20);
 const WEIGH_FOR_KEYS: (&str, &str) = ("splat_weigh_for_characters", "splat_weigh_for_level");
 fn read_weigh_for(fields: &splat::content::Fields) -> Option<crate::difficulty::Stated> {
     let number = |key: &str, most: u64| {
-        fields
-            .get(key)
-            .and_then(Value::as_u64)
-            .filter(|n| (1..=most).contains(n))
+        let number = fields.get(key)?.as_u64()?;
+        (1..=most).contains(&number).then_some(number)
     };
     Some(crate::difficulty::Stated {
         count: number(WEIGH_FOR_KEYS.0, WEIGH_FOR_MOST.0)?,
         level: number(WEIGH_FOR_KEYS.1, WEIGH_FOR_MOST.1)?,
     })
 }
+
+fn to_yaml(value: impl serde::Serialize) -> Result<Value, String> {
+    serde_yaml_ng::to_value(value).map_err(|error| error.to_string())
+}
+
+/// The choice of `mechanic` in `Campaign.md`.
+fn chosen<'a>(entry: &'a Entry, mechanic: &str) -> Option<&'a Value> {
+    entry.fields.get("splat_rule_choices")?.get(mechanic)
+}
+
+fn choice(id: Uuid, name: &str) -> Result<Value, String> {
+    to_yaml(EntryRef {
+        id: Some(id),
+        key: None,
+        link: Some(name.into()),
+    })
+}
+
+fn rules_in_play(ids: &[Uuid]) -> Result<Value, String> {
+    let ids = ids.iter().map(|id| serde_json::json!({ "id": id }));
+    to_yaml(ids.collect::<Vec<_>>())
+}
+
 impl Rules {
     pub fn inspiration(&self) -> Option<Inspiration> {
         let rule = match self.inspiration_rules.as_slice() {
@@ -292,46 +313,28 @@ impl Options {
             group_folder: CombatFolder::Groups.read_note(entry, campaign),
             ..Default::default()
         };
-        if let Some(reference) = entry
-            .fields
-            .get("splat_rule_choices")
-            .and_then(|v| v.get(MECHANIC))
-        {
+        if let Some(reference) = chosen(entry, MECHANIC) {
             let reference: EntryRef =
                 serde_yaml_ng::from_value(reference.clone()).map_err(|e| e.to_string())?;
             let rule = &catalogue.entries[&catalogue.resolve_ref(&reference)?].entry;
-            let params = rule
-                .fields
-                .get("splat_rule")
-                .and_then(|v| v.get("parameters"))
+            let params = rule.fields.get("splat_rule");
+            let params = params
+                .and_then(|rule| rule.get("parameters"))
                 .ok_or("Selected initiative rule has no parameters.")?;
-            result.rules.initiative.grouping = match params.get("grouping").and_then(Value::as_str)
-            {
-                Some("identical") => Grouping::Identical,
-                Some("individual") => Grouping::Individual,
-                Some("by_side") => Grouping::BySide,
-                Some("explicit") => Grouping::Explicit,
-                None if params
-                    .get("identical_monster_group")
-                    .and_then(Value::as_str)
-                    == Some("one_shared_roll") =>
-                {
-                    Grouping::Identical
-                }
-                _ => {
-                    return Err(
-                        "The selected initiative grouping is not supported by the DM runner."
-                            .into(),
-                    );
-                }
-            };
-            result.rules.initiative.roster_ties = match params.get("tie").and_then(Value::as_str) {
+            let word = |key: &str| params.get(key).and_then(Value::as_str);
+            let grouping = params.get("grouping").cloned().or_else(|| {
+                let shared = word("identical_monster_group") == Some("one_shared_roll");
+                shared.then(|| "identical".into())
+            });
+            result.rules.initiative.grouping = grouping
+                .and_then(|name| serde_yaml_ng::from_value(name).ok())
+                .ok_or("The selected initiative grouping is not supported by the DM runner.")?;
+            result.rules.initiative.roster_ties = match word("tie") {
                 None | Some("core_rule") => false,
                 Some("roster") => true,
                 _ => return Err("The selected initiative tie rule is not supported.".into()),
             };
-            if let Some(value) = params.get("within_group").and_then(Value::as_str)
-                && !["roster", "controller"].contains(&value)
+            if word("within_group").is_some_and(|value| !["roster", "controller"].contains(&value))
             {
                 return Err("Unsupported initiative group order.".into());
             }
@@ -350,10 +353,7 @@ impl Options {
             }
         }
         result.rules.inspiration_choice = chosen_inspiration(
-            entry
-                .fields
-                .get("splat_rule_choices")
-                .and_then(|v| v.get(inspiration::CHOICE)),
+            chosen(entry, inspiration::CHOICE),
             catalogue,
             &result.rules.inspiration_rules,
         );
@@ -372,27 +372,35 @@ impl Options {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(splat_content::file_fault::on_read(&rule_path)(e)),
         };
-        let rule_id = if let Some(t) = &previous {
-            let rule = Entry::parse(relative, t)?;
-            if rule
-                .fields
-                .get("splat_run_settings")
-                .and_then(Value::as_bool)
-                != Some(true)
-            {
-                return Err("Rules/Encounter Initiative.md already contains another note. Move it before saving initiative settings.".into());
+        let rule_id = match &previous {
+            Some(text) => {
+                let rule = Entry::parse(relative, text)?;
+                if rule.fields.get("splat_run_settings") != Some(&true.into()) {
+                    return Err("Rules/Encounter Initiative.md already contains another note. Move it before saving initiative settings.".into());
+                }
+                rule.id
             }
-            rule.id
-        } else {
-            Uuid::new_v4()
+            None => Uuid::new_v4(),
         };
-        let grouping = match self.rules.initiative.grouping {
-            Grouping::Identical => "identical",
-            Grouping::Individual => "individual",
-            Grouping::BySide => "by_side",
-            Grouping::Explicit => "explicit",
+        let Initiative {
+            grouping,
+            roster_ties,
+        } = self.rules.initiative;
+        let (within, tie) = match roster_ties {
+            true => ("roster", "roster"),
+            false => ("controller", "core_rule"),
         };
-        let value: Value = serde_yaml_ng::from_str(&format!("mechanic: {MECHANIC}\nmode: replace\nimplementation: splat:manual_initiative\nparameters:\n  grouping: {grouping}\n  within_group: {}\n  tie: {}\n  group_bonus: first_npc_in_roster\n", if self.rules.initiative.roster_ties {"roster"}else{"controller"}, if self.rules.initiative.roster_ties {"roster"}else{"core_rule"})).map_err(|e|e.to_string())?;
+        let value = to_yaml(serde_json::json!({
+            "mechanic": MECHANIC,
+            "mode": "replace",
+            "implementation": "splat:manual_initiative",
+            "parameters": {
+                "grouping": grouping,
+                "within_group": within,
+                "tie": tie,
+                "group_bonus": "first_npc_in_roster",
+            },
+        }))?;
         let source = previous.clone().unwrap_or_else(|| format!("---\nsplat_schema: 2\nsplat_id: {rule_id}\nsplat_kind: rule\nsplat_name: Campaign initiative\nsplat_run_settings: true\nsplat_rule: {{}}\n---\n\nNPC group rolls use the first NPC in roster order as the group's initiative bonus and roll mode. Player initiative is entered separately.\n"));
         let rule = splat::content::formats::patch_model(
             &source,
@@ -410,39 +418,12 @@ impl Options {
             .and_then(Value::as_mapping)
             .cloned()
             .unwrap_or_default();
-        choices.insert(
-            MECHANIC.into(),
-            serde_yaml_ng::to_value(EntryRef {
-                id: Some(rule_id),
-                key: None,
-                link: Some("Campaign initiative".into()),
-            })
-            .map_err(|e| e.to_string())?,
-        );
-        match self
-            .rules
-            .inspiration_choice
-            .filter(|_| self.rules.inspiration_rules.len() > 1)
-            .and_then(|id| {
-                self.rules
-                    .inspiration_rules
-                    .iter()
-                    .find(|rule| rule.id == id)
-            }) {
-            Some(rule) => {
-                choices.insert(
-                    inspiration::CHOICE.into(),
-                    serde_yaml_ng::to_value(EntryRef {
-                        id: Some(rule.id),
-                        key: None,
-                        link: Some(rule.name.clone()),
-                    })
-                    .map_err(|e| e.to_string())?,
-                );
-            }
-            None => {
-                choices.remove(inspiration::CHOICE);
-            }
+        choices.insert(MECHANIC.into(), choice(rule_id, "Campaign initiative")?);
+        choices.remove(inspiration::CHOICE);
+        let rules = &self.rules.inspiration_rules;
+        let mut offered = rules.iter().filter(|_| rules.len() > 1);
+        if let Some(rule) = offered.find(|rule| Some(rule.id) == self.rules.inspiration_choice) {
+            choices.insert(inspiration::CHOICE.into(), choice(rule.id, &rule.name)?);
         }
         let mut fields = vec![("splat_rule_choices", Some(choices.into()))];
         if self.folder.problem().is_none() {
@@ -455,40 +436,20 @@ impl Options {
         if splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?
             != self.rules.in_play
         {
-            fields.push((
-                "splat_in_play",
-                (!self.rules.in_play.is_empty())
-                    .then(|| {
-                        serde_yaml_ng::to_value(
-                            self.rules
-                                .in_play
-                                .iter()
-                                .map(|id| serde_json::json!({ "id": id }))
-                                .collect::<Vec<_>>(),
-                        )
-                    })
-                    .transpose()
-                    .map_err(|e| e.to_string())?,
-            ));
+            let on = &self.rules.in_play;
+            let on = (!on.is_empty()).then(|| rules_in_play(on)).transpose()?;
+            fields.push(("splat_in_play", on));
         }
         let was = read_weigh_for(&entry.fields);
-        if was != self.rules.weigh_for {
-            let now = self.rules.weigh_for;
-            for (key, before, after) in [
-                (
-                    WEIGH_FOR_KEYS.0,
-                    was.map(|stated| stated.count),
-                    now.map(|stated| stated.count),
-                ),
-                (
-                    WEIGH_FOR_KEYS.1,
-                    was.map(|stated| stated.level),
-                    now.map(|stated| stated.level),
-                ),
-            ] {
-                if before != after || after.is_none() {
-                    fields.push((key, after.map(Value::from)));
-                }
+        type Part = fn(crate::difficulty::Stated) -> u64;
+        let parts: [(_, Part); 2] = [
+            (WEIGH_FOR_KEYS.0, |party| party.count),
+            (WEIGH_FOR_KEYS.1, |party| party.level),
+        ];
+        for (key, part) in parts {
+            let now = self.rules.weigh_for.map(part);
+            if was.map(part) != now {
+                fields.push((key, now.map(Value::from)));
             }
         }
         let text = splat::content::formats::patch_model(&document.text, &fields)?;
@@ -510,32 +471,19 @@ pub fn run_directory(folder: &str, campaign: &Campaign) -> Result<PathBuf, Strin
 }
 
 pub(crate) fn runs_left(from: &Path, to: &Path) -> Result<Vec<PathBuf>, String> {
-    if from == to
-        || !from
-            .try_exists()
-            .map_err(splat_content::file_fault::on_read(from))?
-    {
+    use splat_content::file_fault::on_read;
+    if same_folder(from, to) || !from.try_exists().map_err(on_read(from))? {
         return Ok(Vec::new());
     }
-    if same_folder(from, to) {
-        return Ok(Vec::new());
+    let mut runs = Vec::new();
+    for file in fs::read_dir(from).map_err(on_read(from))? {
+        let file = file.map_err(on_read(from))?;
+        let json = file.path().extension().is_some_and(|end| end == "json");
+        if json && file.file_type().map_err(on_read(from))?.is_file() {
+            runs.push(file.path());
+        }
     }
-    fs::read_dir(from)
-        .map_err(splat_content::file_fault::on_read(from))?
-        .map(|file| {
-            let file = file.map_err(splat_content::file_fault::on_read(from))?;
-            Ok((file
-                .file_type()
-                .map_err(splat_content::file_fault::on_read(from))?
-                .is_file()
-                && file
-                    .path()
-                    .extension()
-                    .is_some_and(|extension| extension == "json"))
-            .then(|| file.path()))
-        })
-        .collect::<Result<Vec<_>, String>>()
-        .map(|files| files.into_iter().flatten().collect())
+    Ok(runs)
 }
 
 pub(crate) fn same_folder(from: &Path, to: &Path) -> bool {
@@ -651,8 +599,7 @@ pub(crate) fn move_runs(
 }
 
 fn run_storage(folder: &str) -> Result<Value, String> {
-    serde_yaml_ng::to_value(serde_json::json!({ "directory": folder.trim() }))
-        .map_err(|e| e.to_string())
+    to_yaml(serde_json::json!({ "directory": folder.trim() }))
 }
 
 fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, String> {
@@ -700,7 +647,7 @@ fn chosen_inspiration(
     rules.iter().any(|rule| rule.id == id).then_some(id)
 }
 
-pub const HOUSE_RULE_NOTE: &str = "House rules";
+const HOUSE_RULE_NOTE: &str = "House rules";
 
 pub fn house_rule_note_text(id: Uuid, name: &str) -> String {
     format!(
@@ -742,43 +689,18 @@ pub struct MadeRule {
     pub(crate) act: crate::file_batch::FileAct,
 }
 
-impl MadeRule {
-    pub fn file_name(&self) -> String {
-        format!("{}.md", self.entry.name)
-    }
-}
-
 pub fn make_house_rule_note(campaign: &Campaign) -> Result<MadeRule, String> {
     let id = crate::hermetic::new_uuid();
-    let Some((name, note)) = (1..=99)
-        .map(|n| {
-            if n == 1 {
-                HOUSE_RULE_NOTE.to_owned()
-            } else {
-                format!("{HOUSE_RULE_NOTE} {n}")
-            }
-        })
-        .map(|name| {
-            let path = note_path(&campaign.path, &format!("{name}.md"));
-            (name, path)
-        })
-        .find(|(_, path)| path.as_ref().map_or(true, |path| !path.exists()))
-    else {
-        return Err("Splat could not find a free name for a house rule note. Rename one of the House rules notes, then try again.".to_owned());
-    };
-    let note = note?;
+    let path = |name: &str| note_path(&campaign.path, &format!("{name}.md"));
+    let taken = |name: &str| path(name).is_ok_and(|path| path.exists());
+    let name = crate::encounters::matching_name(HOUSE_RULE_NOTE, taken);
+    let note = path(&name)?;
     let note_text = house_rule_note_text(id, &name);
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
     let mut in_play = splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
     in_play.push(id);
-    let in_play = serde_yaml_ng::to_value(
-        in_play
-            .iter()
-            .map(|id| serde_json::json!({ "id": id }))
-            .collect::<Vec<_>>(),
-    )
-    .map_err(|e| e.to_string())?;
+    let in_play = rules_in_play(&in_play)?;
     let manifest_after =
         splat::content::formats::patch_model(&document.text, &[("splat_in_play", Some(in_play))])?;
     let manifest = note_path(&campaign.path, &document.path)?;

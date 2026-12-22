@@ -56,7 +56,7 @@ mod testing;
 mod tests;
 mod view;
 
-use check::{NameIndex, matching_name, member_problem, shown_as, unread_member_name};
+use check::{NameIndex, member_problem, shown_as, unread_member_name};
 use doc::{GroupSetup, Setup, changed_name, notes_and_loot};
 use plan::{GroupList, PlanKept, claimed_groups, group_list, plan_offer};
 use reading::{Basis, Reading};
@@ -66,7 +66,7 @@ pub use changes::*;
 pub use check::{
     At, Fault, NO_MAX_HP_CAUSE, PARTY_SOURCE, RosterFault, member_fault, roster_faults,
 };
-pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK};
+pub(crate) use check::{EDIT_GROUP, PACKAGES_LINK, matching_name};
 pub use creature::{CopyTo, CreatureDraft, CreatureField, CreatureFields};
 pub use disk::DiskView;
 pub use doc::{Doc, Encounter, Form, Kind, Plan, Row, Team};
@@ -102,6 +102,7 @@ pub enum NarrowPane {
 /// The runs that were read, and the open one with whether it ended.
 type RunFacts = (Option<Revision>, Option<(Uuid, bool)>);
 
+#[derive(Default)]
 pub struct Encounters {
     active: Option<Campaign>,
     modules: Vec<Module>,
@@ -161,57 +162,11 @@ pub struct Encounters {
     pub asks: Vec<Ask>,
 }
 
-#[cfg(test)]
-impl Default for Encounters {
-    fn default() -> Self {
-        Self::with_world_notes(&Default::default())
-    }
-}
-
 impl Encounters {
     pub fn with_world_notes(notes: &crate::world::texts::WorldNotes) -> Self {
         Self {
-            active: None,
-            modules: Vec::new(),
-            snapshot: None,
-            basis: None,
-            reading: Reading::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            hold_reads: false,
             world_texts: notes.texts().clone(),
-            draft_editor: Default::default(),
-            open: Open::default(),
-            aside: Open::default(),
-            acts: Acts::default(),
-            parked: HashMap::new(),
-            row_focus: None,
-            row_added: None,
-            focus_name: false,
-            focus_search: false,
-            focus_group: None,
-            pane: NarrowPane::Roster,
-            search: String::new(),
-            sort: ResultSort::Name,
-            recent: Vec::new(),
-            finder: Default::default(),
-            plan_read: Default::default(),
-            plan_kept: Default::default(),
-            run: None,
-            runs_known: None,
-            run_facts: Default::default(),
-            carry: None,
-            deleted_run: RunDeletions::default(),
-            reveal_run: None,
-            history_shown: None,
-            history_blocked: None,
-            continue_key: None,
-            ledger_inputs: Default::default(),
-            ledger: Default::default(),
-            ledger_clock: Default::default(),
-            settings: Default::default(),
-            run_folder_focus: false,
-            asks: Vec::new(),
-            go_to_run: None,
+            ..Self::default()
         }
     }
 
