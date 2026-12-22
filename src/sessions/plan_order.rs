@@ -1,215 +1,19 @@
-//! The plan's order: a plan row moves up, down, or to another row's place, by keys, its menu or a
-//! drag, through one function (`Sessions::move_plan_row`). The plan has two parts, and a row moves
-//! only within its own:
-//!
-//! - The session's events move in the Timeline's story order (`Book::place_with_undo`).
-//! - The note's plan items (a scene, or an item that plans fights) move among the plan's items. An
-//!   item is its whole Markdown list item: its line and every line nested under it (`item_span`).
-//!   A move puts the items in their new order and changes no other byte (`reorder`), through the
-//!   guarded note write (`Draft::apply`).
-//!
-//! Each move keeps its result with `Undo move`: the record of its write, not a
-//! second move. A note's Undo puts back the bytes from before, only while the file holds the
-//! bytes the move wrote (`NoteUndo`); an event's Undo puts back the story order from before, only
-//! while the order is still the one the move left (`Book::undo_placed`). Else it keeps the file,
-//! says why and stays. A later move that writes the same file ends the older moves' Undo for
-//! that file, because it could no longer work.
-use super::Sessions;
-use crate::{
-    sessions::{ActFault, Apply},
-    timeline::Book,
+//! The order of the plan's rows: keys, the menu and a drag move a row through one function. An
+//! event moves in the Timeline's order. An item of the note moves whole, with the lines nested
+//! under it, and no other byte changes.
+use super::{
+    Sessions, files,
+    plan::{Row, Rows},
 };
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-    rc::Rc,
-};
+use crate::timeline::Book;
+use std::{collections::HashMap, ops::Range, rc::Rc};
 use uuid::Uuid;
 
-/// A plan row that can move, as the view lists it: an event by its id, or a note's plan item by
-/// its line's number and the whole line, as the note held them when the plan was read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Mover {
-    Event(String),
-    Item { at: usize, line: String },
-}
-
-/// A movable row's identity, which two rows never share: an event's id; an item's line, with
-/// how many items of the same line come before it in the plan. Focus follows this identity.
+/// A row that can move: an event, or an item by its line and how many equal lines come before.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowId {
     Event(String),
     Item { line: String, nth: usize },
-}
-
-/// One part of the plan's order, as the view read it: the session's events, or the note's
-/// plan items (each line's number and the whole line).
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Part {
-    Events(Rc<[String]>),
-    Items(Rc<[(usize, String)]>),
-}
-
-impl Part {
-    fn len(&self) -> usize {
-        match self {
-            Self::Events(ids) => ids.len(),
-            Self::Items(items) => items.len(),
-        }
-    }
-
-    /// The identity of the row at `index` when the part's rows stand in `order` (indexes into
-    /// the part as read).
-    fn id(&self, order: &[usize], index: usize) -> RowId {
-        match self {
-            Self::Events(ids) => RowId::Event(ids[order[index]].clone()),
-            Self::Items(items) => {
-                let line = &items[order[index]].1;
-                let nth = order[..index]
-                    .iter()
-                    .filter(|&&other| items[other].1 == *line)
-                    .count();
-                RowId::Item {
-                    line: line.clone(),
-                    nth,
-                }
-            }
-        }
-    }
-}
-
-/// One move: a row of a part goes from its place to another place of that part.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlanMove {
-    pub name: String,
-    session: Uuid,
-    part: Part,
-    from: usize,
-    to: usize,
-}
-
-impl PlanMove {
-    /// Whether the row goes up.
-    pub fn up(&self) -> bool {
-        self.to < self.from
-    }
-
-    /// The part's order after the move.
-    fn order(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.part.len()).collect();
-        let moved = order.remove(self.from);
-        order.insert(self.to, moved);
-        order
-    }
-}
-
-/// What a row of the plan view offers for its order: its identity, its place in its part, and the
-/// moves from there.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RowOrder {
-    pub row: RowId,
-    pub name: String,
-    session: Uuid,
-    part: Part,
-    index: usize,
-}
-
-impl RowOrder {
-    /// Up (`Alt+Up`, `Move up`): `None` for the first row of its part.
-    pub fn up(&self) -> Option<PlanMove> {
-        self.index.checked_sub(1).map(|to| self.to(to))
-    }
-
-    /// Down (`Alt+Down`, `Move down`): `None` for the last row of its part.
-    pub fn down(&self) -> Option<PlanMove> {
-        (self.index + 1 < self.part.len()).then(|| self.to(self.index + 1))
-    }
-
-    /// A drop on `target`: the row takes the target's place, and the rows between step aside.
-    /// `None` for a target of the other part, or the row itself.
-    pub fn onto(&self, target: &RowOrder) -> Option<PlanMove> {
-        self.lands_on(target).then(|| self.to(target.index))
-    }
-
-    /// Whether a drop of this row on `target` moves it: a row of the same part, as read.
-    pub fn lands_on(&self, target: &RowOrder) -> bool {
-        self.session == target.session && self.index != target.index && self.part == target.part
-    }
-
-    /// Whether a drop on `target` puts the row after it (it comes from above).
-    pub fn lands_after(&self, target: &RowOrder) -> bool {
-        self.index < target.index
-    }
-
-    fn to(&self, to: usize) -> PlanMove {
-        PlanMove {
-            name: self.name.clone(),
-            session: self.session,
-            part: self.part.clone(),
-            from: self.index,
-            to,
-        }
-    }
-}
-
-/// Resolve each row's mover in place in the plan. Rows of one item (an item that plans two
-/// fights) move as that item, together. A row without a mover keeps its place and has no order.
-pub(super) fn orders<R>(
-    session: Option<Uuid>,
-    rows: Vec<(R, Option<(Mover, String)>)>,
-) -> Vec<(R, Option<RowOrder>)> {
-    let mut events: Vec<String> = Vec::new();
-    let mut items: Vec<(usize, String)> = Vec::new();
-    for (row, _) in rows.iter().filter_map(|(_, mover)| mover.as_ref()) {
-        match row {
-            Mover::Event(id) => events.push(id.clone()),
-            Mover::Item { at, line } => {
-                if items.last().is_none_or(|(last, _)| last != at) {
-                    items.push((*at, line.clone()));
-                }
-            }
-        }
-    }
-    let events = Part::Events(events.into());
-    let items = Part::Items(items.into());
-    // Count repeated lines once per item, without scanning all earlier rows for each one.
-    let mut seen = HashMap::with_capacity(items.len());
-    let mut event_at = 0;
-    let mut item_at = None;
-    rows.into_iter()
-        .map(|(row, mover)| {
-            let Some((session, (mover, name))) = session.zip(mover) else {
-                return (row, None);
-            };
-            let (part, index, id) = match mover {
-                Mover::Event(id) => {
-                    event_at += 1;
-                    (&events, event_at - 1, RowId::Event(id))
-                }
-                Mover::Item { at, line } => {
-                    let (index, nth) = match item_at {
-                        Some((last, index, nth)) if last == at => (index, nth),
-                        _ => {
-                            let index = item_at.map_or(0, |(_, index, _)| index + 1);
-                            let count = seen.entry(line.clone()).or_insert(0);
-                            *count += 1;
-                            (index, *count - 1)
-                        }
-                    };
-                    item_at = Some((at, index, nth));
-                    (&items, index, RowId::Item { line, nth })
-                }
-            };
-            let order = RowOrder {
-                session,
-                row: id,
-                name,
-                part: part.clone(),
-                index,
-            };
-            (row, Some(order))
-        })
-        .collect()
 }
 
 /// Whether `line` starts a list item at the line's start: `- `, `* `, `+ `, `1. ` or `1) `.
@@ -221,54 +25,52 @@ fn is_item(line: &str) -> bool {
     digits > 0 && (line[digits..].starts_with(". ") || line[digits..].starts_with(") "))
 }
 
-/// The lines of the list item that starts on line `at`: its line, and every indented line below
-/// it (nested items, continuation, with blank lines between them). `None` when Splat cannot
-/// bound it: the line is not an item at the line's start (a nested item moves with its parent),
-/// or the line straight after it is text that may continue it.
+/// The lines of the list item at `at`. `None` when its end is not sure: a nested item moves with
+/// its parent, and text straight after an item can go on with it.
 pub(super) fn item_span(lines: &[&str], at: usize) -> Option<Range<usize>> {
     if !is_item(lines.get(at)?) {
         return None;
     }
     let end = crate::sessions::item_end(lines, at);
-    match lines.get(end) {
-        None => Some(at..end),
-        Some(next) if next.trim().is_empty() || is_item(next) || next.starts_with('#') => {
-            Some(at..end)
+    let ends = |next: &&str| next.trim().is_empty() || is_item(next) || next.starts_with('#');
+    lines.get(end).is_none_or(ends).then_some(at..end)
+}
+
+/// Give each row of an item that can move its id. The rows of one item share it.
+pub(super) fn identify(list: &mut [Row], lines: &[&str]) {
+    let mut seen = HashMap::<&str, usize>::new();
+    let mut last: Option<(usize, RowId)> = None;
+    for row in list {
+        let Some(at) = row.at.filter(|at| item_span(lines, *at).is_some()) else {
+            continue;
+        };
+        if last.as_ref().is_none_or(|(line, _)| *line != at) {
+            let nth = seen.entry(lines[at]).or_default();
+            let line = lines[at].to_owned();
+            last = Some((at, RowId::Item { line, nth: *nth }));
+            *nth += 1;
         }
-        Some(_) => None,
+        row.id = last.as_ref().map(|(_, id)| id.clone());
     }
 }
 
-/// The plan items of `ats` (line numbers in `body`) that Splat can bound, and so can move.
-pub(super) fn bounded_items(body: &str, ats: impl IntoIterator<Item = usize>) -> HashSet<usize> {
-    let lines: Vec<&str> = body.split('\n').collect();
-    ats.into_iter()
-        .filter(|&at| item_span(&lines, at).is_some())
-        .collect()
-}
-
-/// `body` with the plan items in `order` (indexes into `items`): each item's place keeps its
-/// place, and takes the lines of the item that now stands there. Every byte outside the items
-/// stays. `None` when the body no longer holds each item's line where the view read it, an item
-/// cannot be bounded, or two items overlap.
+/// `body` with its plan items in `order`: each place takes the lines of the item that now stands
+/// there. `None` when an item is not where it was read, or two of them overlap.
 pub(super) fn reorder(body: &str, items: &[(usize, String)], order: &[usize]) -> Option<String> {
     let lines: Vec<&str> = body.split('\n').collect();
-    let spans = items
-        .iter()
-        .map(|(at, line)| {
-            (lines.get(*at) == Some(&line.as_str()))
-                .then(|| item_span(&lines, *at))
-                .flatten()
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let span = |(at, line): &(usize, String)| {
+        let there = lines.get(*at) == Some(&line.as_str());
+        there.then(|| item_span(&lines, *at)).flatten()
+    };
+    let spans = items.iter().map(span).collect::<Option<Vec<_>>>()?;
     if spans.windows(2).any(|two| two[0].end > two[1].start) {
         return None;
     }
     let mut out: Vec<&str> = Vec::with_capacity(lines.len());
     let mut next = 0;
-    for (place, span) in spans.iter().enumerate() {
+    for (span, item) in spans.iter().zip(order) {
         out.extend_from_slice(&lines[next..span.start]);
-        out.extend_from_slice(&lines[spans[order[place]].clone()]);
+        out.extend_from_slice(&lines[spans[*item].clone()]);
         next = span.end;
     }
     out.extend_from_slice(&lines[next..]);
@@ -276,93 +78,102 @@ pub(super) fn reorder(body: &str, items: &[(usize, String)], order: &[usize]) ->
 }
 
 impl Sessions {
-    /// All plan moves (keys, menu, drop) keep the keyboard on the moved row. Event moves go
-    /// through the same act as Place after. Only a note move keeps a write in this page.
-    pub(super) fn move_plan_row(&mut self, book: &mut Book, plan_move: PlanMove) {
-        let session = plan_move.session;
-        if self.selected != Some(session) {
-            return;
-        }
-        let moved = plan_move.part.id(
-            &(0..plan_move.part.len()).collect::<Vec<_>>(),
-            plan_move.from,
-        );
-        match &plan_move.part {
-            Part::Events(ids) => {
-                let id = &ids[plan_move.from];
-                let target = &ids[plan_move.to];
-                if let Err(why) = place_event(book, session, ids, id, target, plan_move.up()) {
-                    let name = &plan_move.name;
-                    return self.acts.refuse(format!("“{name}” was not moved. {why}"));
-                }
-                self.plan_row_focus = Some(moved);
+    /// Move `row` to the place of `onto`, a row of the same kind. The keyboard follows it.
+    pub fn move_row(
+        &mut self,
+        book: &mut Book,
+        rows: &Rc<Rows>,
+        name: &str,
+        row: &RowId,
+        onto: &RowId,
+    ) {
+        let Some(session) = self.selected else { return };
+        let moved = match (row, onto) {
+            (RowId::Event(id), RowId::Event(target)) => {
+                place_event(book, session, id, target).map(|()| row.clone())
             }
-            Part::Items(items) => {
-                let Some(draft) = &mut self.draft else {
-                    return;
-                };
-                let order = plan_move.order();
-                let wrote =
-                    match draft.apply(session, Apply::Now, |body| reorder(body, items, &order)) {
-                        // A move that waits in the draft follows the save that writes it.
-                        Ok(undo) | Err(ActFault::NotSaved(_, undo)) => undo,
-                        Err(fault) => {
-                            let (name, why) = (&plan_move.name, fault.words());
-                            return self.acts.refuse(format!("“{name}” was not moved. {why}"));
-                        }
-                    };
-                self.plan_row_focus = Some(plan_move.part.id(&order, plan_move.to));
-                let way = if plan_move.up() { "up" } else { "down" };
-                let words = format!("Moved “{}” {way}.", plan_move.name);
-                let undo = format!("Undo move {}", plan_move.name);
-                self.keep_left(&session.to_string(), super::files::Left::Act(wrote));
-                self.acts.done(session, words, undo, move |sessions| {
-                    sessions.undo_left(&session.to_string())?;
-                    sessions.plan_row_focus = Some(moved.clone());
-                    Ok(())
-                });
-            }
+            _ => self.move_item(session, rows, name, row, onto),
+        };
+        match moved {
+            Ok(row) => self.plan_row_focus = Some(row),
+            Err(why) => self.acts.refuse(format!("“{name}” was not moved. {why}")),
         }
     }
 
-    /// The row that keeps the keyboard after its move, once (`gv_plan_row_focus`).
+    fn move_item(
+        &mut self,
+        session: Uuid,
+        rows: &Rc<Rows>,
+        name: &str,
+        row: &RowId,
+        onto: &RowId,
+    ) -> Result<RowId, &'static str> {
+        let mut items: Vec<(usize, &RowId)> = Vec::new();
+        for (at, id) in rows
+            .list
+            .iter()
+            .filter_map(|row| row.at.zip(row.id.as_ref()))
+        {
+            if items.last().is_none_or(|(last, _)| *last != at) {
+                items.push((at, id));
+            }
+        }
+        let place = |id| items.iter().position(|(_, other)| *other == id);
+        let (from, to) = place(row).zip(place(onto)).ok_or("The plan changed.")?;
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        let item = order.remove(from);
+        order.insert(to, item);
+        let line = |id: &RowId| match id {
+            RowId::Item { line, .. } => line.clone(),
+            RowId::Event(id) => id.clone(),
+        };
+        let lines: Vec<_> = items.iter().map(|(at, id)| (*at, line(id))).collect();
+        let wrote = self
+            .write_note(session, |body| reorder(body, &lines, &order))
+            .map_err(|fault| fault.words())?;
+        let same = |at: &&usize| lines[**at].1 == lines[from].1;
+        let nth = order[..to].iter().filter(same).count();
+        let way = if to < from { "up" } else { "down" };
+        let (key, before) = (session.to_string(), row.clone());
+        self.keep_left(&key, files::Left::Act(wrote));
+        self.acts.done(
+            session,
+            format!("Moved “{name}” {way}."),
+            format!("Undo move {name}"),
+            move |sessions| {
+                sessions.undo_left(&key)?;
+                sessions.plan_row_focus = Some(before.clone());
+                Ok(())
+            },
+        );
+        Ok(RowId::Item {
+            line: line(row),
+            nth,
+        })
+    }
+
+    /// The row that a move or its Undo moved, once: it takes the keyboard.
     pub fn gv_take_plan_row_focus(&mut self) -> Option<RowId> {
         self.plan_row_focus.take()
     }
 }
 
-/// Move the event `id` to `target`'s place among the session's events: straight before it (up),
-/// after the story's event before it, or straight after it (down).
-fn place_event(
-    book: &mut Book,
-    session: uuid::Uuid,
-    ids: &[String],
-    id: &str,
-    target: &str,
-    up: bool,
-) -> Result<(), &'static str> {
+/// Move the event `id` to the place of `target`: straight before it when it comes from below,
+/// else straight after it.
+fn place_event(book: &mut Book, session: Uuid, id: &str, target: &str) -> Result<(), &'static str> {
     if !book.read_if_changed() || book.unreadable().is_some() {
         return Err("Check the timeline file first. Nothing moved.");
     }
-    if !book
-        .shape()
-        .of_session(Some(session))
-        .iter()
-        .map(|&at| &book.events()[at].id)
-        .eq(ids)
-    {
-        return Err("The plan changed. Nothing moved.");
-    }
-    let after = if up {
-        let events = book.events();
-        let Some(at) = events.iter().position(|event| event.id == target) else {
-            return Err("That event is no longer in the timeline. Nothing moved.");
-        };
-        // The event before it in the story, the moved one left out.
-        let before = events[..at].iter().rev().find(|event| event.id != id);
-        before.map(|event| event.id.clone())
-    } else {
-        Some(target.to_owned())
+    let at = |id| {
+        let at = book.position(id)?;
+        book.events()[at].is_in(Some(session)).then_some(at)
+    };
+    let (from, to) = at(id)
+        .zip(at(target))
+        .ok_or("The plan changed. Nothing moved.")?;
+    let after = match from < to {
+        true => Some(target.to_owned()),
+        false => to.checked_sub(1).map(|at| book.events()[at].id.clone()),
     };
     book.place(id, after.as_deref())
 }
@@ -408,81 +219,5 @@ mod tests {
         let lines: Vec<&str> = "- [ ] Gate\nthe toll\n  - [ ] sub\n".split('\n').collect();
         assert_eq!(item_span(&lines, 0), None);
         assert_eq!(item_span(&lines, 2), None);
-        assert_eq!(bounded_items(body, [2, 5, 7, 3]), HashSet::from([2, 5, 7]));
-    }
-
-    #[test]
-    fn each_row_has_its_own_identity_and_moves_within_its_part() {
-        let event = |id: &str| Some((Mover::Event(id.to_owned()), id.to_owned()));
-        let item = |at: usize, line: &str, name: &str| {
-            Some((
-                Mover::Item {
-                    at,
-                    line: line.to_owned(),
-                },
-                name.to_owned(),
-            ))
-        };
-        let rows = vec![
-            event("rest"),
-            event("road"),
-            item(2, "- [ ] Rest", "Rest"),
-            // Two fights on one item: one place.
-            item(3, "- [[A]] [[B]]", "A"),
-            item(3, "- [[A]] [[B]]", "B"),
-            None,
-            item(4, "- [ ] Rest", "Rest"),
-        ];
-        let rows: Vec<_> = rows.into_iter().enumerate().collect();
-        let other = orders(Some(Uuid::new_v4()), rows.clone());
-        let orders = orders(Some(Uuid::new_v4()), rows);
-        let order = |at: usize| orders[at].1.as_ref().unwrap();
-        assert!(order(0).up().is_none(), "the first event has no row above");
-        assert!(
-            order(2).up().is_none(),
-            "the first item does not move into the events"
-        );
-        assert!(order(6).down().is_none(), "the last item has no row below");
-        assert_eq!(
-            orders[5],
-            (5, None),
-            "a row that does not move has no order"
-        );
-        // Two rows with one line are two rows.
-        assert_eq!(
-            (order(2).row.clone(), order(6).row.clone()),
-            (
-                RowId::Item {
-                    line: "- [ ] Rest".into(),
-                    nth: 0
-                },
-                RowId::Item {
-                    line: "- [ ] Rest".into(),
-                    nth: 1
-                }
-            ),
-            "two rows with one line are two rows"
-        );
-        assert_eq!(order(3).row, order(4).row, "the rows of one item are one");
-        // The second Rest up: past the fights' item; one Rest is still above it.
-        let up = order(6).up().unwrap();
-        assert_eq!((up.from, up.to, up.up()), (2, 1, true));
-        assert_eq!(
-            up.part.id(&up.order(), up.to),
-            RowId::Item {
-                line: "- [ ] Rest".into(),
-                nth: 1
-            }
-        );
-        let drop = order(6).onto(order(2)).unwrap();
-        assert_eq!(drop.part.id(&drop.order(), drop.to), order(2).row);
-        // A drop on the other part, or on itself, is no move.
-        assert!(order(0).onto(order(2)).is_none());
-        assert!(order(3).onto(order(4)).is_none());
-        assert!(
-            order(2).onto(other[6].1.as_ref().unwrap()).is_none(),
-            "identical plans in different sessions cannot exchange rows"
-        );
-        assert!(!order(1).lands_after(order(0)) && order(0).lands_after(order(1)));
     }
 }
