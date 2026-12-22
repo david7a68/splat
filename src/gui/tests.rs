@@ -622,7 +622,7 @@ fn the_switcher_lists_and_changes_the_campaign() {
     std::fs::write(&settings, &outside).unwrap();
     assert_eq!(switch(&mut shell, EMBERFALL), harbor);
     assert_eq!(std::fs::read(&settings).unwrap(), outside);
-    let why = shell.read_app(|app| app.campaigns.switch_error().map(str::to_owned));
+    let why = shell.read_app(|app| app.campaigns.switch_error.clone());
     assert!(why.is_some_and(|why| why.contains(EMBERFALL) && why.contains(HARBOR)));
     shell.capture("gpui-switcher__02-switch-failed__960x640");
     shell.click("Switch failed");

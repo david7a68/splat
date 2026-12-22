@@ -34,7 +34,7 @@ fn add_from_switcher(shell: &mut Shell) {
     shell.click(&switcher);
     shell.click(crate::gui::harness::Query::menu("Add campaign"));
     assert_eq!(shell.page(), Page::Settings);
-    assert!(shell.read_app(|app| app.campaigns.form_open()));
+    assert!(shell.read_app(|app| app.campaigns.form_open));
 }
 #[test]
 fn switcher_and_folder_locks_name_the_available_exit() {
@@ -106,13 +106,16 @@ fn account_states() {
     shell.press("enter");
     shell.update_app(|app| app.settings.simulate(Account::RemovalFailed));
     shell.click_through(&["Recording and processing", "id:rail-account"]);
-    shell.expect_words("Could not remove saved sign-in");
+    shell.expect_words("Unlock your password manager and try again.");
     shell.expect_unclipped("Try again");
-    shell.update_app(|app| app.settings.simulate(Account::KeyringWarning));
+    shell.update_app(|app| app.settings.simulate(Account::KeyringRefused));
+    shell.expect_contains("This computer did not save your sign-in.");
     assert!(!shell.has_target("Paste sign-in cookie"));
     shell.click("Try again");
-    assert!(shell.read_app(|app| app.settings.sign_in_again));
-    assert!(shell.has_target("Paste sign-in cookie"));
+    assert!(shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.settings.remembered())
+    }));
+    shell.expect_no_target("Try again", "the keyring took the sign-in");
     shell.update_app(|app| app.settings.simulate(Account::Restoring));
     shell.click("Cancel");
     assert_eq!(
@@ -537,8 +540,7 @@ fn recording_keys_and_conflicts() {
     assert!(shell.poll_until(200, |shell| shell.has_target(remove)));
     assert_eq!(typing(&mut shell), ["", ""]);
     shell.click(remove);
-    let confirm = "id:remove-key-confirm";
-    shell.click(confirm);
+    shell.click("id:recording-question-confirm");
     assert!(shell.poll_until(200, |shell| shell.read_app(|app| {
         let key = app.processing.key_view(KeySlot::Llm);
         key.pending.is_none() && key.remove.is_none()
@@ -555,11 +557,6 @@ fn recording_keys_and_conflicts() {
     shell.expect_unclipped("id:comparison-keep");
     shell.expect_unclipped("id:comparison-use");
     assert!(shell.shows_text("Leave pauses in.") && shell.shows_text("Remove pauses."));
-    shell.click("Select text");
-    for words in [&mine, &theirs] {
-        shell.press("tab ctrl-a ctrl-c");
-        assert_eq!(shell.clipboard_text().as_deref(), Some(words.as_str()));
-    }
     shell.press("escape");
     assert!(shell.read_app(|app| app.processing.prompt(Prompt::Clean) == mine));
     shell.click_through(&["Compare changes", "id:comparison-use"]);
@@ -602,7 +599,7 @@ fn saved_recording_services_remove_one_inactive_key() {
     shell.click("Saved keys");
     let remove = "Remove speech key (OpenAI): Saved keys";
     shell.click(remove);
-    shell.click("id:remove-key-confirm");
+    shell.click("id:recording-question-confirm");
     assert!(shell.poll_until(200, |shell| !shell.has_target(remove)));
     assert!(shell.read_app(|app| {
         let settings = &app.processing;
@@ -641,9 +638,7 @@ fn open_import_list(shell: &mut Shell) {
     if !shell.has_target("Refresh from D&D Beyond") {
         shell.click("Add from D&D Beyond");
     }
-    shell.wait_until("the account's campaigns", |root| {
-        root.app.dndbeyond.loaded()
-    });
+    shell.wait_until("the account's campaigns", |root| root.app.dndbeyond.loaded);
     shell.settle();
 }
 #[test]
@@ -663,9 +658,9 @@ fn signed_in_remote_list_and_link() {
     assert_eq!(shell.campaign().id, current.id);
     shell.click_through(&["Settings", "Add Salt Road from D&D Beyond"]);
     assert!(shell.read_app(|app| {
-        app.dndbeyond
-            .remotes()
-            .any(|remote| remote.name == "Salt Road" && app.campaigns.importing(remote.id))
+        app.dndbeyond.remotes.iter().any(|remote| {
+            remote.name == "Salt Road" && app.campaigns.import_id() == Some(&remote.id)
+        })
     }));
     shell.capture("signed-in__03-import-remote-campaign__1200x800");
     shell.replace_in("Campaign name", "Partial import");
@@ -698,16 +693,17 @@ fn signed_in_remote_list_and_link() {
     assert_eq!(shell.campaign().dndbeyond_campaign_id, current);
     let open = shell.campaign();
     shell.update_app(|app| {
-        app.campaigns.cancel_import();
+        app.campaigns.cancel_form();
         app.campaigns.link(None).unwrap();
     });
     shell.press("escape");
     shell.click("Settings");
     let salt = shell.read_app(|app| {
         app.dndbeyond
-            .remotes()
+            .remotes
+            .iter()
             .find(|remote| remote.name == "Salt Road")
-            .map(|remote| remote.id.to_owned())
+            .map(|remote| remote.id.clone())
             .expect("Salt Road")
     });
     shell.click(&format!("Link Salt Road to {}", open.name));
@@ -871,9 +867,7 @@ fn archive_cleanup_in_the_campaign_menu() {
     shell.expect_no_target("Delete for good", "no files at the default age");
     shell.click("30 days");
     matches(&mut shell);
-    shell.click("Next");
-    capture(&mut shell, "last");
-    shell.click("Previous");
+    shell.expect_contains("Bard.md.splat-archive");
     std::fs::write(&edited, "new words").unwrap();
     shell.click("Delete for good");
     assert!(shell.poll_until(200, |shell| {

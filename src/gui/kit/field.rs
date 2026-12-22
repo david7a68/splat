@@ -352,13 +352,8 @@ impl RenderOnce for TextField {
             element = element.mask_toggle();
         }
         let inset = if self.tight { XS } else { S };
-        let height = if self.compact {
-            crate::gui::theme::MIN_TARGET
-        } else {
-            CONTROL_HEIGHT
-        };
-        let mut frame = frame(focused, height, false)
-            .h(height)
+        let mut frame = frame(focused, CONTROL_HEIGHT, false)
+            .h(CONTROL_HEIGHT)
             .px(inset)
             .ty(ty)
             .text_color(colors().text)

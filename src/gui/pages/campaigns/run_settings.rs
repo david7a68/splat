@@ -39,7 +39,7 @@ pub(crate) fn render(
         .encounters
         .draft_dirty()
         .then_some("Save or discard the open encounter first.");
-    let row = root.app.encounters.run_row(&active);
+    let save = root.app.encounters.run_save(&active);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
     let scope = kit::UndoScope::new("run-settings");
     let notes = root.app.encounters.run_settings_notes();
@@ -201,29 +201,19 @@ pub(crate) fn render(
     let layout = kit::FormLayout::new(root.page_width(window, cx));
     let groups = layout.groups(initiative, rules);
     let mut pane = Pane::form("run-settings", &scope)
-        .children(crate::gui::pages::settings::campaign_list::blocked_reason(
-            closed,
-        ))
+        .children(closed.map(kit::secondary_text))
         .children(warnings)
         .child(groups.pt(S));
-    if let Some(row) = row {
-        let save_active = active.clone();
-        let save = kit::SaveRow::new(
-            crate::SettingsForm::RunSettings,
-            "Save run settings",
-            &row.state,
-        )
-        .key(root.pages.save.on_page())
-        .discard_locked(closed.is_some())
-        .reason_said_above(closed.is_some())
-        .on_save(cx.listener(move |root, _, _, cx| {
-            root.app.encounters.save_run_settings(&save_active);
-            cx.notify();
-        }))
-        .on_discard(cx.listener(|root, _, _, cx| {
-            root.app.encounters.discard_run_settings();
-            cx.notify();
-        }));
+    if let Some(save) = save {
+        let id = crate::SettingsForm::RunSettings.id();
+        let save = kit::SaveBar::new(id, "Save run settings", &save)
+            .key(root.pages.save.on_page())
+            .on_save(kit::clicked(cx, move |root| {
+                root.app.encounters.save_run_settings(&active);
+            }))
+            .on_discard(kit::clicked(cx, |root| {
+                root.app.encounters.discard_run_settings();
+            }));
         pane = pane.header(
             kit::v_flex()
                 .w(layout.groups_width())

@@ -104,7 +104,7 @@ impl SettingsForm {
 
     pub(crate) fn unsaved(self, app: &Splat) -> bool {
         match self {
-            Self::Packages => app.campaign_content.selections_changed(),
+            Self::Packages => app.campaign_content.dirty(),
             Self::RunSettings => app.encounters.settings_unsaved(),
             Self::SessionFolder => app.sessions.folder_unsaved(),
             Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
