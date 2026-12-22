@@ -15,7 +15,7 @@ pub(super) const WARNING: &str =
 #[derive(Default)]
 pub(crate) struct State {
     /// On screen: true in the place of the sheet, false beside it.
-    shown: Option<bool>,
+    pub(super) shown: Option<bool>,
     pub(super) keys: kit::KeyList,
     catalog: kit::KeyList,
     pub(super) stacks: kit::KeptIndex,
