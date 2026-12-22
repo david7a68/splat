@@ -625,7 +625,7 @@ fn the_switcher_lists_and_changes_the_campaign() {
     std::fs::write(&settings, &outside).unwrap();
     assert_eq!(switch(&mut shell, EMBERFALL), harbor);
     assert_eq!(std::fs::read(&settings).unwrap(), outside);
-    let why = shell.read_app(|app| app.campaigns.switch_error().map(str::to_owned));
+    let why = shell.read_app(|app| app.campaigns.switch_error.clone());
     assert!(why.is_some_and(|why| why.contains(EMBERFALL) && why.contains(HARBOR)));
     shell.capture("gpui-switcher__02-switch-failed__960x640");
     shell.click("Switch failed");
@@ -675,12 +675,7 @@ fn each_campaign_keeps_its_own_drafts() {
     ]);
     assert!(!locked(&mut shell));
     shell.type_in("New template", "Winter");
-    assert!(locked(&mut shell));
-    shell.click_through(&["Library", "Template draft"]);
-    let template = shell.read_app(|app| app.sessions.gv_new_template_name().map(str::to_owned));
-    assert_eq!(template.as_deref(), Some("Winter"));
-    shell.click("Template name");
-    shell.press("ctrl-a backspace");
+    assert!(!locked(&mut shell), "a short name holds nothing");
 
     shell.click_through(&["Party", "id:party-empty-add"]);
     shell.type_in("Name", "Taryn");

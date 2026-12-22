@@ -221,7 +221,6 @@ pub fn ticked(line: &str, done: bool) -> String {
     out
 }
 
-use crate::design::outcome::{self, Fault, Sentence, Severity};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FolderFault {
     Missing(PathBuf),
@@ -237,35 +236,14 @@ impl From<String> for FolderFault {
 
 impl From<FolderFault> for String {
     fn from(fault: FolderFault) -> Self {
-        outcome::fault_words(&fault).as_str().to_owned()
-    }
-}
-
-impl Fault for FolderFault {
-    fn severity(&self) -> Severity {
-        match self {
-            Self::CannotRead(_) => Severity::CannotRead,
-            Self::NotSaved(_) => Severity::NotSaved,
-            Self::Missing(_) => Severity::NeedsFixing,
-        }
-    }
-    fn cause(&self) -> Sentence {
-        match self {
-            Self::Missing(folder) => crate::sentence!(
+        match fault {
+            FolderFault::Missing(folder) => format!(
                 "Splat cannot find the session folder {}. It may have been moved or renamed.",
                 folder.display()
             ),
-            Self::CannotRead(words) | Self::NotSaved(words) => notice_sentence(words),
+            FolderFault::CannotRead(words) | FolderFault::NotSaved(words) => words,
         }
     }
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "an error of the system or of a file keeps its own words"
-)]
-pub fn notice_sentence(words: &str) -> Sentence {
-    Sentence::outside(words).unwrap_or(crate::sentence!("Something went wrong."))
 }
 
 pub fn each_linked_name(text: &str) -> Vec<String> {

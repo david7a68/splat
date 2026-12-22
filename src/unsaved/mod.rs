@@ -4,7 +4,7 @@ mod settings;
 
 use crate::design::{Color, Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
-use crate::sessions::page::{CampaignForm, CloseWork as Session};
+use crate::sessions::page::CloseWork as Session;
 use crate::world::{self, Reader, texts::Place};
 use crate::{Page, Splat, StateContext, encounter_run::Phase, timeline::RunState};
 pub(crate) use settings::SettingsForm;
@@ -215,7 +215,6 @@ fn library() -> CloseWork {
 fn session(item: Session) -> CloseWork {
     let draft = match item {
         Session::Form(_) => Some(key::SESSION_FORM),
-        Session::NewTemplate => None,
         Session::Scene => Some(key::SESSION_SCENES),
         Session::Note => Some(key::SESSION_NOTE),
         Session::Template => Some(key::TEMPLATE_BODY),
@@ -255,26 +254,6 @@ fn encounter() -> CloseWork {
             app.encounters.refocus_draft();
         }
     })
-}
-
-fn campaign_repair(path: &str) -> CloseWork {
-    let path = path.to_owned();
-    let owner = path.clone();
-    CloseWork::local(
-        Page::Campaign.name(),
-        key::PACKAGE_REPAIRS,
-        owner,
-        move |root| {
-            let mut held = root.app.campaign_content.dirty_repairs();
-            if held.any(|held| held == path) {
-                drop(held);
-                root.app
-                    .open_tab(crate::PageTab::Campaign(crate::CampaignTab::Packages));
-                root.pages.campaigns.repairs_open.insert(path.clone());
-                root.pages.campaigns.focus_repair = Some(path.clone());
-            }
-        },
-    )
 }
 
 fn world_repair(path: &str) -> CloseWork {
@@ -355,11 +334,8 @@ impl Splat {
         let sessions = self.sessions.campaign_forms();
         let mut forms: Vec<_> = sessions
             .map(|form| match form {
-                CampaignForm::Session(_) => RailLine::draft("Session draft", self.session_forms()),
-                CampaignForm::Template => {
-                    RailLine::resume("Template draft", session(Session::NewTemplate))
-                }
-                CampaignForm::Scene => RailLine::resume("Scene draft", session(Session::Scene)),
+                Session::Scene => RailLine::resume("Scene draft", session(form)),
+                _ => RailLine::draft("Session draft", self.session_forms()),
             })
             .collect();
         if self.party.by_hand.dirty() {
@@ -401,9 +377,13 @@ impl Splat {
     /// carry through a move.
     pub(crate) fn campaign_lock(&self, switching: bool) -> Option<&'static str> {
         if let Some(run) = self.encounters.run() {
-            return Some(match run.state().phase {
-                Phase::Running => crate::campaigns::PAUSE_TO_SWITCH,
-                _ => crate::campaigns::CLOSE_TO_SWITCH,
+            return Some(match (&run.state().phase, switching) {
+                (Phase::Running, true) => "Pause the fight to change campaigns.",
+                (_, true) => "Close the fight to change campaigns.",
+                (Phase::Running, false) => {
+                    "Pause the fight to change the folder, the session folder or the link."
+                }
+                _ => "Close the fight to change the folder, the session folder or the link.",
             });
         }
         let (sessions, party) = (&self.sessions, &self.party);
@@ -520,9 +500,6 @@ impl Splat {
                 vec![("Resume Library draft".to_owned(), library())],
             );
         }
-        let repairs = self.campaign_content.dirty_repairs();
-        let repairs = repairs.map(|path| (path.to_owned(), campaign_repair(path)));
-        drafts("Repair draft", repairs.collect());
         let repairs = self.world_page.dirty_repairs();
         let repairs = repairs.map(|path| (path.to_owned(), world_repair(path)));
         drafts("World repair draft", repairs.collect());
@@ -649,10 +626,6 @@ impl Splat {
                 ));
             }
             rows.extend(form.close_line(self).map(|line| (line, form.work())));
-        }
-        if let Some(path) = self.campaign_content.dirty_repairs().next() {
-            let line = format!("The repair of {path} has unsaved changes.");
-            rows.push((line, campaign_repair(path)));
         }
         if self.world_page.dirty()
             && let Some(path) = self.world_page.dirty_repairs().next()

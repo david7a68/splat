@@ -770,11 +770,12 @@ fn plan_add_and_undo() {
     });
     // A quiet frame of the Session page copies no saved runs: the plan's inputs are made from
     // what the last frame kept, however many parts read the plan.
-    super::super::SAVED_RUNS_COPIED.set(0);
+    let kept = |root: &mut crate::gui::SplatRoot| root.pages.sessions.saved_runs.clone().unwrap().1;
+    let before = shell.update(|root, _, _| kept(root));
     shell.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        super::super::SAVED_RUNS_COPIED.get(),
-        0,
+    let after = shell.update(|root, _, _| kept(root));
+    assert!(
+        std::rc::Rc::ptr_eq(&before, &after),
         "a quiet frame copied the saved runs"
     );
     // A quiet frame reads no note's headings and walks no note's blocks: the plan, its rows'
@@ -1636,9 +1637,10 @@ fn plan_add_menu_layout() {
             shell.capture(&format!("session-plan-add-menu__paired__{dims}"));
             let split = shell.expect_unclipped("Resize sessions column");
             let left = shell.expect_unclipped("Left note text");
+            let main = shell.expect_unclipped("Note text");
             let row = shell.expect_unclipped("Fight 6");
-            menu_frame(shell, super::super::NoteView::Left, row);
-            assert!(row.right() < split.left() && row.bottom() > left.top());
+            menu_frame(shell, super::super::NoteView::Page, row);
+            assert!(row.left() > split.right() && row.bottom() > main.top());
             shell.press("escape");
             let before = note_words(shell);
             let file = session_file(shell);
@@ -1657,14 +1659,14 @@ fn plan_add_menu_layout() {
             shell.capture(&format!("session-plan-add-menu__fight-actions__{dims}"));
             shell.click("Remove from plan");
             let undo = shell.expect_unclipped("Undo remove Bridge Ambush");
-            let after = shell.expect_unclipped("Left note text");
+            let after = shell.expect_unclipped("Note text");
             assert!(
                 undo.bottom() <= after.top(),
                 "Undo stays clear of the editor"
             );
             assert!(
-                after.top() <= left.top() + crate::gui::theme::S,
-                "an empty plan gives the space back: {after:?} after {left:?}"
+                after.top() <= main.top() + crate::gui::theme::S,
+                "an empty plan gives the space back: {after:?} after {main:?}"
             );
             shell.expect_no_target("More actions for Bridge Ambush", "the row left the plan");
             shell.capture(&format!("session-plan-add-menu__removed__{dims}"));

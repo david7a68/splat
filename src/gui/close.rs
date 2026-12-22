@@ -186,7 +186,7 @@ pub fn prompt(
         };
     }
     let sends = |effect| matches!(effect, Effect::Sync { .. } | Effect::Sheet);
-    if shown.any(sends) && app.settings.signed_out() {
+    if shown.any(sends) && app.settings.account() == crate::settings::Account::SignedOut {
         let link = kit::Link::new("close-connect", "Connect to D&D Beyond in Settings");
         let connect = CloseWork::new("Settings", None, |root| root.app.open_sign_in());
         dialog = dialog.child(link.on_click(answer(leave, &connect)));

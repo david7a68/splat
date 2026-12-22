@@ -349,10 +349,6 @@ impl SessionFolder {
         awards.find_map(|awards| Some(awards.iter().rfind(|(event, _)| fight(event))?.1))
     }
 
-    pub(super) fn last_path(&self, id: Uuid) -> Option<&Path> {
-        self.known.paths.get(&id).map(PathBuf::as_path)
-    }
-
     pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
         let paths = self.words.holding(search)?.into_iter();
         let ids = paths.filter_map(|path| Some(self.files.get(path)?.found.note.as_ref()?.id));
