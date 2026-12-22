@@ -8,6 +8,7 @@ fn world_file(id: Uuid, name: &str, world: &str, body: &str) -> String {
 
 #[test]
 #[ignore]
+#[allow(clippy::disallowed_methods, reason = "outside edits")]
 fn measure_follow() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

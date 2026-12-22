@@ -119,11 +119,6 @@ impl Vocabulary {
             }
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn sorted(&self) -> std::collections::BTreeMap<&String, &usize> {
-        self.0.iter().collect()
-    }
 }
 
 use crate::world::Stamp;

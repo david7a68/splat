@@ -42,11 +42,13 @@ pub(crate) struct Change {
     pub restore: bool,
 }
 
+type OnChange = Rc<dyn Fn(&Change, &mut Window, &mut App)>;
+
 pub(crate) struct Card {
     state: Rc<RefCell<Position>>,
     sections: Vec<&'static str>,
     counters: Vec<Condition>,
-    change: Rc<dyn Fn(&Change, &mut Window, &mut App)>,
+    change: OnChange,
 }
 
 impl Reading {
