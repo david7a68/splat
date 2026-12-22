@@ -270,7 +270,7 @@ impl Library {
         let name = draft.shown_name().to_owned();
         self.acts.done(
             NEW_ENTRY,
-            discarded(&name),
+            design::discarded_draft(&name),
             format!("Undo discard of {name}"),
             move |desk: &mut World| {
                 let (library, _) = desk.library();
@@ -437,7 +437,7 @@ impl Library {
         }
         self.acts.done(
             NEW_PACKAGE,
-            discarded("New package"),
+            design::discarded_draft("New package"),
             "Undo discard of New package",
             move |desk: &mut World| {
                 let (library, _) = desk.library();

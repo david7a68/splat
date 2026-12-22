@@ -2974,7 +2974,7 @@ impl ChoiceWrite {
         } else {
             let name = &self.module.name;
             return Err(format!(
-                "The campaign's choice of {name} changed. Change it in Campaign → Packages."
+                "The campaign’s choice of {name} changed. Change it in Campaign → Packages."
             ));
         };
         Ok((self.campaign.path.clone(), now.path, now.text, text))

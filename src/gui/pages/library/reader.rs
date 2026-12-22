@@ -619,6 +619,7 @@ fn head(
     let whole = library.about_open() && library.choose_label(&root.app.campaigns).is_some();
     let save = library.editing().then(|| {
         let bar = kit::SaveBar::new("library", "Save entry", &library.save_state())
+            .local_draft()
             .key(root.pages.save.on_page())
             .on_save(kit::clicked(cx, |root| root.app.library.save()))
             .on_discard(kit::clicked(cx, |root| root.app.library.discard()));

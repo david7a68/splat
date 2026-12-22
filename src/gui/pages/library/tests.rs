@@ -479,6 +479,7 @@ fn library_author() {
     shell.click_through(&["Read", "Edit Markdown"]);
     assert_eq!(caret(&mut shell), before_preview);
     shell.press("ctrl-end");
+    assert!(shell.shows_text("Unsaved") && shell.shows_text("Draft only"));
     shell.capture("library-author__03-dirty__1200x800");
     shell.click("Campaign");
     shell.expect_campaign_content();
