@@ -324,10 +324,7 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     }
     .to_owned();
     let updating = app.party.connected() && app.party.busy();
-    let second = match account {
-        Account::KeyringRefused => Some("Check sign-in"),
-        _ => updating.then_some("Updating"),
-    };
+    let second = updating.then_some("Updating");
     let indent = theme::ICON_SLOT - XS;
     v_flex()
         .id("rail-account")

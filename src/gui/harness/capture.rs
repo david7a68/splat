@@ -83,29 +83,15 @@ fn prepare_pixels(window: &mut gpui::Window, first_read: bool) {
 }
 
 impl Shell {
-    pub(super) fn prepare_layout(&mut self, name: &str) -> String {
-        self.settle();
-        let size = self.size();
-        format!(
-            "{name}__layout__{}x{}",
-            f32::from(size.width),
-            f32::from(size.height)
-        )
-    }
-
     pub(crate) fn capture_layout(&mut self, name: &str) {
-        let name = self.prepare_layout(name);
-        self.capture(&name);
+        self.settle();
+        self.capture_step(&format!("{name}__layout"));
     }
 
     /// Inspect pixels without saving a review image or flushing pending edits.
     pub(crate) fn screenshot(&mut self) -> RgbaImage {
         let first_read = self.profile.image_reads == 0;
-        self.cx
-            .update_window(self.window, |_, window, _| {
-                prepare_pixels(window, first_read)
-            })
-            .expect("the window");
+        self.with_window(|window, _| prepare_pixels(window, first_read));
         self.after_action();
         self.render_pixels("screenshot")
     }
@@ -167,12 +153,4 @@ impl Shell {
         record(name);
         image
     }
-}
-
-#[test]
-fn review_png_preserves_the_pixels_checked_in_memory() {
-    let pixels = RgbaImage::from_fn(7, 5, |x, y| image::Rgba([x as u8, y as u8, 224, 191]));
-    let saved =
-        image::load_from_memory_with_format(&png(&pixels), image::ImageFormat::Png).unwrap();
-    assert_eq!(saved.to_rgba8(), pixels);
 }

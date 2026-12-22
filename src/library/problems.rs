@@ -115,6 +115,7 @@ impl Loaded {
             && ["splat_item", "splat_resources", "splat_conversion"]
                 .into_iter()
                 .all(same)
+            && needs(a) == needs(b)
             && (a.name == b.name || a.fields.conversion_heading().parent.is_none())
     }
 

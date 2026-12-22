@@ -1,5 +1,4 @@
 //! The list of sessions: its search, its order and the state of each row.
-use super::recordings::status;
 use super::*;
 use std::{cell::OnceCell, collections::HashMap, collections::HashSet, rc::Rc};
 
@@ -138,25 +137,10 @@ impl Sessions {
             let status = self.recording_line()?.0;
             return Some((status, status.word.to_owned()));
         }
-        let c = colors().result;
-        let alert = self.alerts.iter().rfind(|alert| alert.session == session);
-        let status = match alert.map(|alert| alert.kind) {
-            Some(AlertKind::Cancelled) => status(icons::WARN, "Cancelled", c.warning),
-            Some(AlertKind::Failed) => status(icons::ERROR, "Failed", c.error),
-            Some(_) => status(icons::ERROR, "Stopped", c.error),
-            None => match self
-                .processed
-                .as_ref()
-                .filter(|done| done.session == session)?
-            {
-                done if done.warned => {
-                    let status = status(icons::WARN, "Processed", c.warning);
-                    return Some((status, "Processed, with a warning".to_owned()));
-                }
-                _ => status(icons::OK, "Processed", c.success),
-            },
-        };
-        Some((status, status.word.to_owned()))
+        let mut notices = self.notices.iter().rev();
+        let notice =
+            notices.find(|notice| notice.session == session && notice.kind != Ended::Saved)?;
+        Some(notice.kind.status())
     }
 
     pub fn gv_excerpt(&self, note: &Note, query: &str) -> Option<String> {

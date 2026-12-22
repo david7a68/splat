@@ -376,6 +376,10 @@ fn library_browse() {
     search(&mut shell, "dragon");
     open_row(&mut shell, "Adult Black Dragon · ");
     shell.capture("library-browse__03-creature-stat-block__960x640");
+    shell.click("Make NPC note");
+    shell.press("tab");
+    shell.press("shift-tab");
+    shell.expect_contains("Open a campaign first.");
 
     let mut empty = Shell::new("library-empty-scope", Seed::Campaign);
     empty.click_through(&["id:active-campaign", "Hollow Keep"]);
@@ -396,6 +400,18 @@ fn library_browse() {
     empty.click("Package folder");
     empty.press("ctrl-a backspace");
     assert!(!empty.read_app(|app| app.library.package_draft()));
+    empty.press("escape");
+    scope(&mut empty, "Ashen Marches");
+    empty.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    empty.type_text(DRAFT_WORDS);
+    scope(&mut empty, "Campaign only");
+    assert!(empty.shows_text("No entries of your own yet"));
+    empty.expect_unclipped("Markdown editor");
+    empty.press("ctrl-s");
+    assert!(
+        !empty.library_dirty(),
+        "the draft stays beside an empty scope"
+    );
 }
 
 #[test]
@@ -676,6 +692,19 @@ fn library_author_small() {
     shell.expect_words("Save or discard “Ash Exposure” first.");
     shell.click("Return to editor");
     assert!(shell.library_draft().contains(DRAFT_WORDS));
+    let (from, to) = (first.join("Rules/Ash Exposure.md"), second.join("Ash.md"));
+    let saved = read(&from);
+    std::fs::write(&to, format!("{saved}\nOutside.\n")).unwrap();
+    std::fs::remove_file(&from).unwrap();
+    shell.focus_window_again();
+    shell.expect_unclipped("Save my draft to Ash.md");
+    shell.capture("library-author__05-moved-to-another-package__960x640");
+    shell.click("Show file");
+    let shown = shell.read(|root| root.opened_files.last().cloned());
+    assert!(shown.is_some_and(|url| url.ends_with("other-ashes/Ash.md")));
+    std::fs::write(&from, saved).unwrap();
+    std::fs::remove_file(&to).unwrap();
+    shell.focus_window_again();
     shell.click_through(&["Entry draft", "Discard “Ember cat”"]);
     assert!(!shell.read_app(|app| app.library.entry_draft()));
     assert!(shell.library_draft().contains(DRAFT_WORDS));
@@ -779,11 +808,6 @@ fn library_scope() {
         set_mode(&file, 0o644);
     }
     assert!(kept && shown(&mut shell, "This file is read only."));
-    let crlf = String::from_utf8(bytes.clone())
-        .unwrap()
-        .replace('\n', "\r\n")
-        .into_bytes();
-    splat_campaign::file_batch::outside::write(&file, &crlf).unwrap();
     let campaign_root = shell.campaign().path;
     let linking = campaign_root.join("Spell Notes.md");
     let mut linking_text = crate::library::note_text("Spell Notes", "rule", None);
@@ -821,7 +845,7 @@ fn library_scope() {
     std::fs::remove_file(&broken).unwrap();
     shell.click("Undo delete Fireball");
     loaded(&mut shell);
-    assert_eq!(std::fs::read(&file).unwrap(), crlf);
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
     assert_eq!(
         shell.read_app(|app| app.library.open_file()).as_ref(),
         Some(&file)
@@ -1610,8 +1634,6 @@ fn package_about() {
     shell.click("About Ashen Marches");
     shell.expect_library_entry("Ashen Marches");
     shell.capture("package-about__01-package-about__1200x800");
-    let campaign_file = shell.campaign().path.join("Campaign.md");
-    let partial = std::fs::read(&campaign_file).unwrap();
     shell.expect_contains("includes future additions.");
     shell.click("Use whole package now");
     loaded(&mut shell);
@@ -1625,29 +1647,7 @@ fn package_about() {
         "the whole package is already chosen",
     );
     shell.capture("package-about__02-package-every-entry-used__1200x800");
-    shell.update_app(move |app| {
-        let id = app.campaigns.modules()[0].id;
-        app.library.open_new_entry();
-        app.library.edit_new_entry(|entry| {
-            entry.destination = Some(crate::library::OwnerKey::Package(id));
-            entry.name = "Ash Drake".into();
-        });
-        let whole = std::fs::read(&campaign_file).unwrap();
-        assert_ne!(partial, whole);
-        std::fs::write(&campaign_file, &partial).unwrap();
-        app.library.create_entry(&app.campaigns);
-        assert!(
-            !app.campaigns.modules()[0]
-                .path
-                .join("Creatures/Ash Drake.md")
-                .exists()
-        );
-        assert_eq!(std::fs::read(&campaign_file).unwrap(), partial);
-        assert_eq!(app.library.new_entry.name, "Ash Drake");
-        std::fs::write(&campaign_file, whole).unwrap();
-        app.library.close_new_entry();
-    });
-    shell.click_through(&["1 older result", "Undo package choice"]);
+    shell.click("Undo package choice");
     loaded(&mut shell);
     assert!(!shell.has_target("Undo package choice"));
     let folder = package_folder(&mut shell);
@@ -1941,6 +1941,14 @@ fn duplicate_repair_layout() {
                     && first.bottom() <= help.top()
                     && help.bottom() <= second.top()
             );
+            let manifest = package_folder(shell).join("Package.md");
+            std::fs::write(manifest, "---\nlicense: [CC\n---\nOur own words.\n").unwrap();
+            reload(shell);
+            scope(shell, "Ashen Marches");
+            shell.click("id:library-about");
+            shell.expect_unclipped("Replace with a basic Package.md");
+            shell.expect_contains("It removes “license”.");
+            shell.capture_layout("package-about__05-manifest-cannot-be-read");
             editor.size
         },
     );
@@ -2374,6 +2382,20 @@ fn share_to_package() {
     shell.expect_target("Copy 2 entries", "the dependency is copied with it");
     shell.expect_contains("name links ask you to choose.");
     shell.capture("share-to-package__01-private-dependency-shared-together__1200x800");
+    // Another id in Campaign.md stops the copy until the DM tries again.
+    shell.press("escape");
+    let file = shell.campaign_file();
+    let (campaign, id) = (read(&file), shell.campaign().id.to_string());
+    let other = campaign.replace(&id, &uuid::Uuid::new_v4().to_string());
+    std::fs::write(&file, other).unwrap();
+    reader_action(&mut shell, "Copy to…");
+    shell.wait_until("the check of the source", |root| {
+        root.app.copy_dialog.as_ref().is_some_and(|d| !d.busy())
+    });
+    shell.expect_contains("has a different ID from");
+    std::fs::write(&file, campaign).unwrap();
+    shell.click("id:copy-retry");
+    wait_for_copy_plan(&mut shell);
     shell.replace_in("Folder", "Watch/Captains");
     wait_for_copy_plan(&mut shell);
     assert_eq!(
@@ -2885,10 +2907,7 @@ fn copy_to_two_folders() {
         root.app.library.open_link_to(creature.id, path, None);
     });
     reader_action(&mut shell, "Make NPC note");
-    let undo =
-        crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Create, "Aboleth")
-            .label();
-    assert!(shell.page() == Page::World && shell.has_target(&undo));
+    assert!(shell.page() == Page::World && shell.has_target("Undo create Aboleth"));
 }
 
 fn wait_for_copy(shell: &mut Shell) {
@@ -2967,34 +2986,17 @@ fn package_folder_copied() {
     shell.capture(
         "package-folder-copied__06-copied-package-registered-alongside-original__1200x800",
     );
-    let (entries, _) = splat::content::read_directory(&copied).unwrap();
-    let file = copied.join(
-        &entries
-            .iter()
-            .find(|entry| entry.kind != "package")
-            .expect("a copied entry")
-            .path,
-    );
-    let written = std::fs::read(&file).unwrap();
-    let mut outside = written.clone();
-    outside.extend_from_slice(b"\nAn outside note.\n");
-    std::fs::write(&file, &outside).unwrap();
-    reload(&mut shell);
-    shell.click("Undo package registration");
+    shell.click("Use the copy in encounters");
     loaded(&mut shell);
-    assert_eq!(modules(&mut shell), 2);
-    assert!(shell.has_target("Undo package registration"));
-    assert_eq!(std::fs::read(&file).unwrap(), outside);
-    shell.expect_contains("changed on disk");
-    shell.capture("package-folder-copied__07-registration-undo-blocked__1200x800");
-    std::fs::write(&file, &written).unwrap();
-    reload(&mut shell);
+    shell.expect_contains("These encounters and groups now use the copy: ");
+    shell.expect_unclipped("Undo source change");
+    shell.capture("package-folder-copied__07-encounters-use-the-copy__1200x800");
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
     shell.expect_campaign_content();
     assert!(shown(&mut shell, "Ashen Reaches"));
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     library(&mut shell);
-    shell.click("Undo package registration");
+    shell.click_through(&["1 older result", "Undo package registration"]);
     loaded(&mut shell);
     assert_eq!(modules(&mut shell), 1, "Undo takes the copy out again");
     assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);

@@ -300,8 +300,7 @@ fn template_editor(
             step.ok().flatten()
         })
         .into_any_element();
-    let place = super::note::CompareIn::Template;
-    let editor = super::note::with_comparison(root, editor, revision, place, cx);
+    let editor = super::note::with_comparison(root, editor, revision, true, cx);
     (line, editor)
 }
 
@@ -325,26 +324,11 @@ fn new_template(
     let create = kit::Button::primary("template-create", "Create template")
         .key_when("Ctrl+S", owns_save)
         .on_click(kit::clicked(cx, create_template));
-    let cancel = |button: kit::Button| {
-        button.on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_cancel_new_template()
-        }))
-    };
-    let actions = if name.is_empty() {
-        let cancel = cancel(kit::Button::quiet("template-cancel", "Cancel"));
-        kit::button::create_actions(cancel, create, destination)
-    } else {
-        let discard = kit::MenuItem::new("Discard template name")
-            .destructive()
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.gv_cancel_new_template()
-            }));
-        let menu = kit::Button::quiet("template-cancel", "Discard draft…");
-        let menu = kit::MenuButton::new("template-discard-menu", menu)
-            .item(kit::MenuItem::new("Keep the draft").on_click(|_, _, _| {}))
-            .item(discard);
-        kit::button::create_actions(menu, create, destination)
-    };
+    let cancel = kit::Button::quiet("template-cancel", "Cancel")
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.new_template = None
+        }));
+    let actions = kit::button::create_actions(cancel, create, destination);
     let field = kit::TextField::new("template-name", name)
         .name("Template name")
         .focus(focus)

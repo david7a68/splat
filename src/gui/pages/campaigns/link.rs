@@ -112,9 +112,7 @@ fn folder(
         )
     } else {
         let save = sessions.folder_save(timeline, lock);
-        let question = sessions
-            .folder_question(timeline)
-            .filter(|_| lock.is_none());
+        let question = sessions.folder_question().filter(|_| lock.is_none());
         let text = sessions.folder_text().to_owned();
         let focus = std::mem::take(&mut root.pages.campaigns.focus_session_folder);
         let messages = session_messages(root, question, cx);

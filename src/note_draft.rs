@@ -110,7 +110,7 @@ pub const UNREADABLE: &str =
 impl Refused {
     pub fn words(self) -> String {
         match self {
-            Self::Changed => crate::library::NOTE_CHANGED.as_str().into(),
+            Self::Changed => crate::library::NOTE_CHANGED.into(),
             Self::OtherNote => OTHER_NOTE.into(),
             Self::Missing(words) | Self::Unreadable(words) | Self::NotSaved(words) => words,
         }
@@ -548,7 +548,7 @@ impl<F: NoteFile> FileDraft<F> {
 
     pub fn undo_overwrite(&mut self, undo: &WriteUndo) -> Result<(), String> {
         if self.unsaved() || self.file_text() != Some(undo.written()) {
-            return Err(crate::library::NOTE_CHANGED.as_str().into());
+            return Err(crate::library::NOTE_CHANGED.into());
         }
         let bytes = undo.replaced().to_owned();
         let disk =

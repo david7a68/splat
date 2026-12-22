@@ -110,7 +110,7 @@ impl Settings {
             Account::Restoring => (icons::BUSY, "Signing in…", c.connection.busy),
             Account::Disconnecting => (icons::BUSY, "Disconnecting…", c.connection.busy),
             Account::RefreshFailing => (icons::WARN, "Sign-in failing", c.result.warning),
-            Account::KeyringRefused => (icons::WARN, "Connected", c.result.warning),
+            Account::KeyringRefused => (icons::WARN, "Check sign-in", c.result.warning),
             Account::Connected => (icons::ONLINE, "Connected", c.connection.connected),
         };
         Status { icon, word, color }
