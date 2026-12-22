@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 /// Puts a discarded draft back. False when another draft has its place.
 type Undo = Box<dyn Fn(&mut SplatRoot) -> bool>;
+type Discard = Box<dyn Fn(&mut SplatRoot) -> Option<Undo>>;
 
 struct Review {
     campaign: Option<Uuid>,
@@ -14,7 +15,7 @@ struct Review {
     label: String,
     reason: &'static str,
     words: SharedString,
-    discard: Box<dyn Fn(&mut SplatRoot) -> Option<Undo>>,
+    discard: Discard,
 }
 
 #[derive(Default)]

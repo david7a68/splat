@@ -118,14 +118,10 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
             SessionKey::Draft | SessionKey::Compare | SessionKey::Older | SessionKey::Newer => {
                 Vec::new()
             }
-            SessionKey::Panel => vec![(
-                Box::new(crate::gui::ToggleSessionPanel) as Box<dyn gpui::Action>,
-                None,
-            )],
-            SessionKey::List => vec![(
-                Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
-                None,
-            )],
+            SessionKey::Panel | SessionKey::List => {
+                let list = key == SessionKey::List;
+                vec![(Box::new(crate::gui::ToggleSessionPane { list }), None)]
+            }
         },
         cx,
     )

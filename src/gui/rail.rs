@@ -230,7 +230,7 @@ fn statuses(
         let link = status_link("rail-draft-error", status)
             .hint(format!("{} {}", app.recovery.advice(), errors.join(" ")))
             .show_hint_on_focus();
-        let details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
+        let details = super::recovery::fault_details(app, root.copied.as_ref(), cx);
         let details = details.children(at_risk.into_iter().map(secondary_text));
         faults = faults.child(details_on("rail-draft-help", link, details));
     }
@@ -350,7 +350,7 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     if matches!(account, Account::RemovalFailed | Account::Failed) {
         return status_link("rail-account", Status::of(&state))
             .hint("Open Campaigns and account to see what failed and try again.")
-            .on_click(cx.listener(|root, _, window, cx| root.open_account(window, cx)))
+            .on_click(clicked(cx, |root| root.app.open_sign_in()))
             .into_any_element();
     }
     let hint = match account {

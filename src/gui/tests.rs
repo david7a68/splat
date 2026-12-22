@@ -35,7 +35,7 @@ impl Shell {
     }
 
     fn asks_before_closing(&mut self) -> bool {
-        self.read_app(|app| app.close_state == CloseState::Prompt)
+        self.read_app(|app| matches!(app.close_state, CloseState::Prompt(_)))
     }
 
     fn turn_wheel(&mut self, at: gpui::Point<gpui::Pixels>, y: f32) {

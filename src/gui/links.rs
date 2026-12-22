@@ -167,64 +167,41 @@ impl Drafts {
     }
 }
 
-impl Splat {
-    pub(super) fn session_name(&mut self, id: Uuid) -> String {
-        let note = self.sessions.gv_note_of(id);
-        note.map_or_else(|| "Unavailable session".to_owned(), |note| note.label())
-    }
-
-    pub(crate) fn host_name(&mut self, host: &Host) -> (&'static str, String) {
-        let name = match host {
-            Host::Session(id) => {
-                let name = id.map(|id| self.session_name(id));
-                return ("Session", name.unwrap_or_default());
-            }
-            Host::Template(path) => {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                return ("Templates", name.into_owned());
-            }
-            Host::World(id) => {
-                let index = self.lookup.index();
-                let name = index
-                    .and_then(|index| Some(index.items[index.position(*id)?].entry.name.clone()));
-                return ("World", name.unwrap_or_default());
-            }
-            Host::Event(id) => {
-                let at = self.timeline.position(id);
-                let name = at.map(|at| self.timeline.events()[at].title.clone());
-                return ("Timeline", name.unwrap_or_default());
-            }
-            Host::Encounter(id) => {
-                let encounters = &self.encounters;
-                encounters
-                    .encounter_name(*id)
-                    .or_else(|| encounters.group_name(*id))
-            }
-        };
-        ("Encounters", name.unwrap_or_default().to_owned())
-    }
-}
-
 impl Host {
-    pub(crate) fn available(&self, app: &mut Splat) -> bool {
+    pub(crate) fn place(&self) -> &'static str {
         match self {
-            Self::Session(Some(id)) => app.sessions.gv_note_of(*id).is_some(),
-            Self::Session(None) => app.sessions.gv_selected().is_none(),
+            Self::Session(_) => "Session",
+            Self::Event(_) => "Timeline",
+            Self::Encounter(_) => "Encounters",
+            Self::World(_) => "World",
+            Self::Template(_) => "Templates",
+        }
+    }
+
+    /// The host's own name, while the host exists.
+    pub(crate) fn name(&self, app: &mut Splat) -> Option<String> {
+        Some(match self {
+            Self::Session(Some(id)) => app.sessions.gv_note_of(*id)?.label(),
+            Self::Session(None) => return app.sessions.gv_selected().is_none().then(String::new),
             Self::Template(path) => {
-                let templates = &app.sessions.templates;
-                let mut paths = templates.iter().map(|template| template.path.as_deref());
-                paths.any(|other| other == Some(path.as_ref()))
+                let mut templates = app.sessions.templates.iter();
+                templates.find(|template| template.path.as_deref() == Some(path.as_ref()))?;
+                path.file_stem()?.to_string_lossy().into_owned()
             }
-            Self::Event(id) => app.timeline.position(id).is_some(),
             Self::World(id) => {
-                let index = app.lookup.index();
-                index.is_some_and(|index| index.position(*id).is_some())
+                let index = app.lookup.index()?;
+                index.items[index.position(*id)?].entry.name.clone()
+            }
+            Self::Event(id) => {
+                let at = app.timeline.position(id)?;
+                app.timeline.events()[at].title.clone()
             }
             Self::Encounter(id) => {
-                app.encounters.encounter_name(*id).is_some()
-                    || app.encounters.group_name(*id).is_some()
+                let encounters = &app.encounters;
+                let name = encounters.encounter_name(*id);
+                name.or_else(|| encounters.group_name(*id))?.to_owned()
             }
-        }
+        })
     }
 
     pub(crate) fn open(&self, app: &mut Splat, name: &str) {
@@ -265,7 +242,7 @@ impl Host {
 
 impl SplatRoot {
     pub(crate) fn review_npc(&mut self, campaign: Uuid, host: Host, label: String) {
-        if host.available(&mut self.app) {
+        if host.name(&mut self.app).is_some() {
             return;
         }
         let Some(local) = self.pages.editor_drafts.0.get(&campaign).cloned() else {
@@ -283,7 +260,7 @@ impl SplatRoot {
         self.review_draft(format!("{host:?}"), label, reason, words, move |root| {
             let same = matches!(local.cards.borrow().get(&host), Some(Card::Held(card))
                 if card.id == id && card.draft.borrow().current() == &npc);
-            if !same || host.available(&mut root.app) {
+            if !same || host.name(&mut root.app).is_some() {
                 return None;
             }
             local.npc_action(&host, NpcAction::Discard(id));
@@ -629,17 +606,17 @@ fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
     lookup.files_changed = true;
 }
 
-enum Attach {
-    Saved(attach::MadeImage, String),
-    Embed(String),
-}
-
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// Save `image` where the campaign keeps the images of `note`. The first bytes give its kind.
-fn attach(campaign: &Path, note: &Path, image: kit::NewImage) -> Result<Attach, String> {
+/// Save `image` where the campaign keeps the images of `note`, and name that folder. An image that
+/// is in the campaign gives its link only. The first bytes give its kind.
+fn attach(
+    campaign: &Path,
+    note: &Path,
+    image: kit::NewImage,
+) -> Result<(String, Option<(attach::MadeImage, String)>), String> {
     let (bytes, stem, extension) = match image {
         kit::NewImage::Pasted { bytes } => {
             let extension = attach::pasted(&bytes)?.to_owned();
@@ -662,7 +639,7 @@ fn attach(campaign: &Path, note: &Path, image: kit::NewImage) -> Result<Attach, 
             if path.starts_with(campaign) {
                 let mut folder = path.parent().into_iter();
                 if folder.any(|folder| crate::world::scan_reaches(campaign, folder)) {
-                    return Ok(Attach::Embed(attach::embed_for(campaign, &path)?));
+                    return Ok((attach::embed_for(campaign, &path)?, None));
                 }
                 return Err(format!(
                     "“{name}” is in a folder Splat does not read (a hidden folder, or a link to another folder), so it cannot show here. Move it, then try again."
@@ -682,7 +659,7 @@ fn attach(campaign: &Path, note: &Path, image: kit::NewImage) -> Result<Attach, 
     } else {
         slashed(folder.strip_prefix(campaign).unwrap_or(&folder))
     };
-    Ok(Attach::Saved(made, words))
+    Ok((made.embed.clone(), Some((made, words))))
 }
 
 fn parsed(link: &str) -> Option<(String, String)> {
@@ -1112,9 +1089,9 @@ impl CampaignLinks {
         })?;
         // Joining keeps the whole path of a session note outside the campaign.
         let note = campaign.path.join(note);
-        let (made, folder) = match attach(&campaign.path, &note, image)? {
-            Attach::Embed(embed) => return Ok(kit::Attached { embed, made: None }),
-            Attach::Saved(made, folder) => (made, folder),
+        let (embed, made) = attach(&campaign.path, &note, image)?;
+        let Some((made, folder)) = made else {
+            return Ok(kit::Attached { embed, made: None });
         };
         let inside = made.path.strip_prefix(&campaign.path);
         let written = Changed::note(campaign.id, &inside.map(slashed).unwrap_or_default());
@@ -1123,7 +1100,7 @@ impl CampaignLinks {
             Ok(())
         });
         let root = self.root.clone();
-        let (embed, name, path) = (made.embed.clone(), made.name.clone(), made.path.clone());
+        let (name, path) = (made.name.clone(), made.path.clone());
         let unmake = move |cx: &mut App| {
             attach::unmake(&made)?;
             let _ = root.update(cx, |root, cx| {
@@ -1420,7 +1397,7 @@ mod tests {
         shell.expect_index();
         shell.expect_unclipped("Draft not read");
         shell.click("Drafts saved locally");
-        assert!(shell.has_target("Review NPC · Mey · Unavailable session"));
+        assert!(shell.has_target("Review NPC · Mey · Session · Not found"));
         assert!(!path.exists());
         assert!(!shell.campaign().path.join("NPCs/Mey.md").exists());
     }

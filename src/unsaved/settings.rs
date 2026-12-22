@@ -24,58 +24,35 @@ impl SettingsForm {
     ];
 
     /// The id starts the ids of its save row's controls: `{id}-save`, `{id}-discard`,
-    /// `{id}-cancel`. A folder and the details keep no local draft: they are short.
-    fn facts(self) -> (&'static str, &'static str, PageTab, &'static str, Lock) {
+    /// `{id}-cancel`.
+    fn facts(self) -> (&'static str, &'static str, PageTab) {
         let link = PageTab::Campaign(CampaignTab::Link);
+        let packages = PageTab::Campaign(CampaignTab::Packages);
+        let rules = PageTab::Campaign(CampaignTab::RunSettings);
+        let account = PageTab::Settings(SettingsTab::Account);
+        let recording = PageTab::Settings(SettingsTab::Recording);
         match self {
-            Self::Packages => {
-                let tab = PageTab::Campaign(CampaignTab::Packages);
-                (
-                    "content",
-                    "Package selections",
-                    tab,
-                    key::PACKAGE_CHOICES,
-                    Lock::Always,
-                )
+            Self::Packages => ("content", "Package selections", packages),
+            Self::RunSettings => ("run-settings", "Run settings", rules),
+            Self::SessionFolder => ("session-folder", "Session folder", link),
+            Self::CombatFolder(CombatFolder::Runs) => ("run-folder", "Run folder", link),
+            Self::CombatFolder(CombatFolder::Encounters) => {
+                ("encounter-folder", "Encounter folder", link)
             }
-            Self::RunSettings => {
-                let tab = PageTab::Campaign(CampaignTab::RunSettings);
-                (
-                    "run-settings",
-                    "Run settings",
-                    tab,
-                    key::RUN_SETTINGS,
-                    Lock::Switch,
-                )
-            }
-            Self::SessionFolder => ("session-folder", "Session folder", link, "", Lock::Switch),
-            Self::CombatFolder(CombatFolder::Runs) => {
-                ("run-folder", "Run folder", link, "", Lock::Switch)
-            }
-            Self::CombatFolder(CombatFolder::Encounters) => (
-                "encounter-folder",
-                "Encounter folder",
-                link,
-                "",
-                Lock::Switch,
-            ),
-            Self::CombatFolder(CombatFolder::Groups) => {
-                ("group-folder", "Group folder", link, "", Lock::Switch)
-            }
-            Self::CampaignDetails => {
-                let tab = PageTab::Settings(SettingsTab::Account);
-                ("campaign-details", "Campaign details", tab, "", Lock::Never)
-            }
-            Self::Recording => {
-                let tab = PageTab::Settings(SettingsTab::Recording);
-                (
-                    "recording-settings",
-                    "Recording settings",
-                    tab,
-                    key::RECORDING,
-                    Lock::Never,
-                )
-            }
+            Self::CombatFolder(CombatFolder::Groups) => ("group-folder", "Group folder", link),
+            Self::CampaignDetails => ("campaign-details", "Campaign details", account),
+            Self::Recording => ("recording-settings", "Recording settings", recording),
+        }
+    }
+
+    /// A folder and the details keep no local draft: they are short.
+    fn kept(self) -> (&'static str, Lock) {
+        match self {
+            Self::Packages => (key::PACKAGE_CHOICES, Lock::Always),
+            Self::RunSettings => (key::RUN_SETTINGS, Lock::Switch),
+            Self::SessionFolder | Self::CombatFolder(_) => ("", Lock::Switch),
+            Self::CampaignDetails => ("", Lock::Never),
+            Self::Recording => (key::RECORDING, Lock::Never),
         }
     }
 
@@ -114,7 +91,7 @@ pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
         .into_iter()
         .filter(|form| form.unsaved(app));
     rows.extend(forms.map(|form| {
-        let (id, name, tab, draft, lock) = form.facts();
+        let ((id, name, tab), (draft, lock)) = (form.facts(), form.kept());
         let line = match form {
             SettingsForm::Packages | SettingsForm::RunSettings => {
                 format!("{name} for {campaign} have unsaved changes.")

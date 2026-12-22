@@ -32,8 +32,7 @@ pub(super) fn fault_details(
             .name(format!("Copy {key} draft path"))
             .density(theme::Density::Read)
             .on_click(cx.listener(move |root, _, window, cx| {
-                let copied = kit::Copied::write(path.clone(), path.clone(), window, cx);
-                root.copied_draft = Some(copied);
+                root.copied = Some(kit::Copied::write(path.clone(), path.clone(), window, cx));
                 cx.notify();
             }));
         let words = v_flex()

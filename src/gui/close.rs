@@ -129,11 +129,13 @@ pub fn prompt(
             root.app.open_sign_in();
         }))));
     }
-    let saved = root.close_saved.iter();
-    dialog = dialog.children(saved.map(|saved| kit::secondary_text(format!("Saved “{saved}”."))));
+    if let CloseState::Prompt(saved) = &app.close_state {
+        let saved = saved.iter();
+        dialog = dialog.children(saved.map(|name| kit::secondary_text(format!("Saved “{name}”."))));
+    }
     if app.recovery.failed() {
-        let copied = root.copied_draft.as_ref();
-        dialog = dialog.child(super::recovery::fault_details(app, copied, cx));
+        let details = super::recovery::fault_details(app, root.copied.as_ref(), cx);
+        dialog = dialog.child(details);
     }
     if app.party.unconfirmed() && app.recovery.campaign_saved() {
         dialog = dialog.child(kit::secondary_text(
@@ -191,8 +193,13 @@ fn save_and_close(
     if root.app.campaign_content.applying() {
         return;
     }
-    if !root.app.save_for_close(shown, &mut root.close_saved) {
+    if !root.app.save_for_close(shown) {
         root.checkpoint();
+        let left = root.unsaved_items();
+        let gone = |work: &&Work| left.iter().all(|other| other.key != work.key);
+        if let CloseState::Prompt(saved) = &mut root.app.close_state {
+            saved.extend(shown.iter().filter(gone).map(|work| work.name.clone()));
+        }
     } else if root.should_close(window, cx) {
         window.remove_window();
     }

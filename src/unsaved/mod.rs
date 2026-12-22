@@ -606,7 +606,7 @@ impl Splat {
     }
 
     /// Save what the prompt named. Every row must be able to save before the first file changes.
-    pub(crate) fn save_for_close(&mut self, items: &[Work], saved: &mut Vec<String>) -> bool {
+    pub(crate) fn save_for_close(&mut self, items: &[Work]) -> bool {
         if items.is_empty() || !items.iter().all(|work| work.can_save(self)) {
             return false;
         }
@@ -618,17 +618,7 @@ impl Splat {
             return true;
         }
         let details = saves().any(|save| matches!(save, Save::Session(Session::Form(_))));
-        let files = self.sessions.edited_files();
-        let files = files.filter(|(_, draft)| draft.unsaved());
-        let pending: Vec<_> = files.map(|(_, draft)| draft.path.clone()).collect();
-        let done = self.sessions.save_for_close(details, &self.timeline);
-        for (_, draft) in self.sessions.edited_files() {
-            if !draft.unsaved() && pending.contains(&draft.path) {
-                let name = draft.path.file_name().unwrap_or_default();
-                saved.push(name.to_string_lossy().into_owned());
-            }
-        }
-        done
+        self.sessions.save_for_close(details, &self.timeline)
     }
 
     pub(crate) fn world_note_unsaved(&self, id: Uuid) -> bool {

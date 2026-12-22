@@ -160,8 +160,8 @@ impl Default for Splat {
         Self {
             page: Default::default(),
             campaign_tabs: Default::default(),
-            settings_tab: SettingsTab::default(),
-            encounter_section: EncounterSection::default(),
+            settings_tab: Default::default(),
+            encounter_section: Default::default(),
             encounter_search_origin: None,
             party_sheet_open: false,
             touchpad_speed: touchpad::TouchpadSpeed::default(),
@@ -222,10 +222,12 @@ enum Page {
 }
 
 /// A wait for Apply holds the losses that the DM accepted. It ends in a fresh check of them.
-#[derive(PartialEq)]
+#[derive(Default, PartialEq)]
 enum CloseState {
+    #[default]
     Open,
-    Prompt,
+    /// The files that a partial Save and close saved.
+    Prompt(Vec<String>),
     AfterApply(Vec<unsaved::Work>),
 }
 
@@ -419,8 +421,7 @@ impl Splat {
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
-        let places = saved.session_places.get(ui_state::MAIN_WINDOW);
-        self.sessions.places = places.cloned().unwrap_or_default();
+        self.sessions.places.clone_from(&saved.session_places);
         self.sessions.party_bar = saved.party_bar;
         self.party.sync_off.clone_from(&saved.party_sync_off);
         self.party.opened.clone_from(&saved.party_member);
@@ -445,7 +446,7 @@ impl Splat {
     fn ui_state_now(
         &self,
         column_widths: std::collections::BTreeMap<String, f32>,
-        windows: std::collections::BTreeMap<String, ui_state::WindowPlace>,
+        window: Option<ui_state::WindowPlace>,
     ) -> ui_state::UiState {
         let run = self.encounters.run();
         // With a run open, Close fight goes back to the page it began on after a restart.
@@ -456,7 +457,7 @@ impl Splat {
         };
         ui_state::UiState {
             column_widths,
-            windows,
+            window,
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
             party_sync_off: self.party.sync_off.clone(),
@@ -464,7 +465,7 @@ impl Splat {
             notebooks: self.sessions.notebooks.clone(),
             dm_screen: self.screen_kept.clone(),
             page: Some(page.name().to_owned()),
-            session_places: self.ui_store.with_places(&self.sessions.places),
+            session_places: self.sessions.places.clone(),
             open_run: run.and_then(|run| {
                 Some(ui_state::OpenRun {
                     campaign: self.campaigns.active_id()?,

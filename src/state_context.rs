@@ -1,7 +1,7 @@
 //! What the app's state methods need from the frame, and nothing that draws: typed slots for a
 //! request or a kept value, the pass count with the frame clock, and the repaint requests.
 use std::{
-    any::{Any, TypeId},
+    any::Any,
     cell::{Cell, RefCell},
     collections::HashMap,
     hash::{Hash, Hasher},
@@ -111,7 +111,7 @@ impl Waker {
 pub struct StateContext(Rc<Inner>);
 
 struct Inner {
-    slots: RefCell<HashMap<(TypeId, Key), Box<dyn Any>>>,
+    slots: RefCell<HashMap<Key, Box<dyn Any>>>,
     waker: Waker,
     pass: Cell<u64>,
     started: Instant,
@@ -176,23 +176,15 @@ impl StateContext {
 
     pub fn get<T: Clone + 'static>(&self, slot: Slot<T>) -> Option<T> {
         let slots = self.0.slots.borrow();
-        slots
-            .get(&(TypeId::of::<T>(), slot.0))?
-            .downcast_ref()
-            .cloned()
+        slots.get(&slot.0)?.downcast_ref().cloned()
     }
 
     pub fn set<T: 'static>(&self, slot: Slot<T>, value: T) {
-        let key = (TypeId::of::<T>(), slot.0);
-        self.0.slots.borrow_mut().insert(key, Box::new(value));
+        self.0.slots.borrow_mut().insert(slot.0, Box::new(value));
     }
 
     pub fn take<T: 'static>(&self, slot: Slot<T>) -> Option<T> {
-        let value = self
-            .0
-            .slots
-            .borrow_mut()
-            .remove(&(TypeId::of::<T>(), slot.0))?;
+        let value = self.0.slots.borrow_mut().remove(&slot.0)?;
         value.downcast().ok().map(|value| *value)
     }
 

@@ -405,14 +405,6 @@ impl Encounters {
             .or(group)
     }
 
-    pub fn draft_word(&self) -> &'static str {
-        if self.group.is_some() {
-            GROUP_DRAFT
-        } else {
-            ENCOUNTER_DRAFT
-        }
-    }
-
     pub fn draft_kind(&self) -> &'static str {
         if self.group.is_some() {
             "Group"

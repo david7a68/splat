@@ -4,9 +4,7 @@ use crate::gui::{SplatRoot, pages};
 use crate::library::{Library, WaitingSource};
 use crate::{Page, Splat, recovery::File};
 
-/// The close prompt names a local draft only while its file is `at_risk`.
 fn local(
-    at_risk: bool,
     draft: &'static str,
     id: impl std::fmt::Display,
     name: String,
@@ -14,7 +12,7 @@ fn local(
     open: impl Fn(&mut SplatRoot) + 'static,
 ) -> Work {
     Work {
-        line: at_risk.then(|| name.clone()).unwrap_or_default(),
+        line: name.clone(),
         draft,
         ..Work::new(format!("{draft}:{id}"), name, place, open)
     }
@@ -28,14 +26,23 @@ fn review_label(missing: bool, title: &str) -> String {
 }
 
 impl SplatRoot {
+    /// The close prompt names a local draft only while its file is at risk.
     pub(super) fn local_drafts(&mut self) -> Vec<Work> {
+        let mut rows = self.app.library_drafts();
+        self.campaign_drafts(&mut rows);
+        let file = self.app.recovery.active_or_global();
+        if !file.is_some_and(File::at_risk) {
+            rows.iter_mut().for_each(|row| row.line.clear());
+        }
+        rows
+    }
+
+    fn campaign_drafts(&mut self, rows: &mut Vec<Work>) {
         let Self { app, pages, .. } = self;
-        let mut rows = app.library_drafts();
         let Some(campaign) = app.campaigns.active_id() else {
-            return rows;
+            return;
         };
         let file = app.recovery.campaign.as_ref();
-        let at_risk = file.is_some_and(File::at_risk);
         let unticked = file.is_some_and(|file| file.drafts.is_open(key::TRACKER_CHOICES));
         if let Some(run) = app.encounters.run() {
             let owner = run.id();
@@ -49,14 +56,7 @@ impl SplatRoot {
                         app.sessions.notes_open = false;
                     }
                 };
-                local(
-                    at_risk,
-                    "run/",
-                    field,
-                    format!("Fight · {label}"),
-                    "Run",
-                    open,
-                )
+                local("run/", field, format!("Fight · {label}"), "Run", open)
             }));
         }
         if app.world_page.has_answers() {
@@ -71,19 +71,12 @@ impl SplatRoot {
                 }
             };
             let name = "Unfinished answers".to_owned();
-            rows.push(local(at_risk, key::WORLD_ANSWER, "", name, "World", open));
+            rows.push(local(key::WORLD_ANSWER, "", name, "World", open));
         }
         if unticked {
             let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
             let name = "Trackers · Changes left unchecked".to_owned();
-            rows.push(local(
-                at_risk,
-                key::TRACKER_CHOICES,
-                "",
-                name,
-                "Trackers",
-                open,
-            ));
+            rows.push(local(key::TRACKER_CHOICES, "", name, "Trackers", open));
         }
         let index = app.lookup.index();
         for entry in pages.world.thread_drafts(campaign) {
@@ -96,33 +89,28 @@ impl SplatRoot {
             };
             let missing = item.is_none();
             let (id, label) = (format!("{missing}-{entry}"), review_label(missing, &title));
-            rows.push(local(
-                at_risk,
-                key::WORLD_THREADS,
-                id,
-                label,
-                "World",
-                move |root| {
-                    pages::world::State::resume_thread(root, (campaign, entry), title.clone());
-                },
-            ));
+            rows.push(local(key::WORLD_THREADS, id, label, "World", move |root| {
+                pages::world::State::resume_thread(root, (campaign, entry), title.clone());
+            }));
         }
         for held in pages.editor_drafts.held(campaign) {
             let (host, draft) = (held.host, held.label);
-            let (place, name) = app.host_name(&host);
-            let title = match &*name {
-                "" => format!("{draft} · {place}"),
-                _ if place == "Session" => format!("{draft} · {name}"),
-                _ => format!("{draft} · {place} · {name}"),
+            let (place, name) = (host.place(), host.name(app));
+            let title = match name.as_deref() {
+                None => format!("{draft} · {place} · Not found"),
+                Some("") => format!("{draft} · {place}"),
+                Some(name) if place == "Session" => format!("{draft} · {name}"),
+                Some(name) => format!("{draft} · {place} · {name}"),
             };
-            let missing = held.name.is_none() && !host.available(app);
+            let missing = held.name.is_none() && name.is_none();
+            let name = name.unwrap_or_default();
             let id = format!("{missing}-{host:?}-{:?}", held.name);
             let draft = match held.name {
                 Some(_) => key::ENTRY_NAMES,
                 None => key::SLASH_NPCS,
             };
             let label = review_label(missing, &title);
-            rows.push(local(at_risk, draft, id, label, place, move |root| {
+            rows.push(local(draft, id, label, place, move |root| {
                 if missing {
                     return root.review_npc(campaign, host.clone(), title.clone());
                 }
@@ -143,11 +131,10 @@ impl SplatRoot {
             let open = move |root: &mut SplatRoot| {
                 pages::screen::resume_draft(root, campaign, &field, title.clone(), why);
             };
-            let work = local(at_risk, key::SCREEN_SETTINGS, id, label, "DM screen", open);
+            let work = local(key::SCREEN_SETTINGS, id, label, "DM screen", open);
             let advice = why.unwrap_or_default().to_owned();
             Work { advice, ..work }
         }));
-        rows
     }
 
     fn review_library_source(&mut self, source: WaitingSource) {
@@ -187,43 +174,28 @@ impl Splat {
         let Some(file) = self.recovery.active_or_global() else {
             return Vec::new();
         };
-        let (at_risk, scope) = (file.at_risk(), file.drafts.campaign());
+        let scope = file.drafts.campaign();
         let sources = Library::waiting_sources(&file.drafts).map(|source| {
             let label = format!("Review {}", source.label(&self.campaigns));
             let id = source.key();
-            local(
-                at_risk,
-                key::LIBRARY_SOURCE,
-                id,
-                label,
-                "Library",
-                move |root| {
-                    root.review_library_source(source.clone());
-                },
-            )
+            local(key::LIBRARY_SOURCE, id, label, "Library", move |root| {
+                root.review_library_source(source.clone());
+            })
         });
         let open = self.copy_dialog.iter().filter(|dialog| dialog.changed());
         let open = open.map(|dialog| {
             let name = format!("Copy · {}", dialog.name);
-            local(at_risk, key::LIBRARY_COPY, "open", name, "Library", |_| {})
+            local(key::LIBRARY_COPY, "open", name, "Library", |_| {})
         });
         let copies = self.copy_drafts.paused(&self.campaigns).into_iter();
         let copies = copies.map(|(source, label)| {
             let id = format!("{scope:?}:{source}");
-            local(
-                at_risk,
-                key::LIBRARY_COPY,
-                id,
-                label,
-                "Library",
-                move |root| {
-                    let app = &mut root.app;
-                    if app.copy_dialog.is_none() {
-                        app.copy_dialog =
-                            app.copy_drafts.resume(&source, &app.campaigns, &root.ctx);
-                    }
-                },
-            )
+            local(key::LIBRARY_COPY, id, label, "Library", move |root| {
+                let app = &mut root.app;
+                if app.copy_dialog.is_none() {
+                    app.copy_dialog = app.copy_drafts.resume(&source, &app.campaigns, &root.ctx);
+                }
+            })
         });
         sources.chain(open).chain(copies).collect()
     }

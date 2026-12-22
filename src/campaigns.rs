@@ -383,7 +383,7 @@ impl Campaigns {
     }
 
     pub fn browse_folder(&mut self) -> bool {
-        let picked = crate::hermetic::pick_folder();
+        let picked = crate::hermetic::pick_folder(None);
         if let Some(path) = &picked {
             self.set_form_path(&path.to_string_lossy());
         }
