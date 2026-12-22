@@ -36,16 +36,6 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
-pub(super) fn show_at(rect: Bounds<Pixels>, tip: gpui::Div, window: &mut Window, cx: &mut App) {
-    if rect.intersects(&window.content_mask().bounds) {
-        div()
-            .size_full()
-            .child(tip)
-            .into_any_element()
-            .prepaint_as_root(rect.origin, rect.size.into(), window, cx);
-    }
-}
-
 pub fn anchored(id: impl Into<gpui::ElementId>, words: SharedString) -> gpui::Div {
     anchored_tip(id.into(), words, None)
 }

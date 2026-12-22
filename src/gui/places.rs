@@ -203,7 +203,7 @@ fn arrow(
                 let key = &event.keystroke;
                 let ctrl = key.modifiers.secondary(cx);
                 let row = kit::key_table::find(kit::ROW_KEYS, &key.key, key.modifiers, ctrl);
-                if row == Some(kit::RowGesture::Menu) {
+                if row == Some(kit::RowAction::Menu) {
                     cx.stop_propagation();
                     kit::menu::open_popup(menu, window, cx);
                 }

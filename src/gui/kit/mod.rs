@@ -1,53 +1,58 @@
+/// Builder methods that set a field of the part, or of its `in` part.
 macro_rules! properties {
-    (@set [$(#[$doc:meta])*] $name:ident) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident) => {
         $(#[$doc])*
         pub fn $name(mut self) -> Self {
-            self.$name = true;
+            self$(.$part)?.$name = true;
             self
         }
     };
-    (@set [$(#[$doc:meta])*] $name:ident(text)) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident(text)) => {
         $(#[$doc])*
         pub fn $name(mut self, words: impl Into<gpui::SharedString>) -> Self {
-            self.$name = Some(words.into());
+            self$(.$part)?.$name = Some(words.into());
             self
         }
     };
-    (@set [$(#[$doc:meta])*] $name:ident(reason)) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident(reason)) => {
         $(#[$doc])*
         pub fn $name(mut self, reason: Option<impl Into<gpui::SharedString>>) -> Self {
-            self.$name = reason.map(Into::into);
+            self$(.$part)?.$name = reason.map(Into::into);
             self
         }
     };
-    (@set [$(#[$doc:meta])*] $name:ident($ty:ty)) => {
-        $(#[$doc])*
-        pub fn $name(mut self, value: $ty) -> Self {
-            self.$name = value.into();
-            self
-        }
-    };
-    ($($(#[$doc:meta])* $name:ident $(($($arg:tt)+))?,)+) => {
-        $(
-            properties!(@set [$(#[$doc])*] $name $(($($arg)+))?);
-        )+
-    };
-}
-
-macro_rules! event_handler {
-    ($(#[$doc:meta])* $name:ident($($arg:ty),*)) => {
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident(fn($($arg:ty),*))) => {
         $(#[$doc])*
         pub fn $name(
             mut self,
             handler: impl Fn($($arg,)* &mut gpui::Window, &mut gpui::App) + 'static,
         ) -> Self {
-            self.$name = Some(std::rc::Rc::new(handler));
+            self$(.$part)?.$name = Some(std::rc::Rc::new(handler));
             self
         }
     };
+    (@set [$(#[$doc:meta])*] [$($part:ident)?] $name:ident($ty:ty)) => {
+        $(#[$doc])*
+        pub fn $name(mut self, value: $ty) -> Self {
+            self$(.$part)?.$name = value.into();
+            self
+        }
+    };
+    (in press: $($name:ident $(($($arg:tt)+))?,)+) => {
+        $($crate::gui::kit::properties!(@set [] [press] $name $(($($arg)+))?);)+
+    };
+    ($($(#[$doc:meta])* $name:ident $(($($arg:tt)+))?,)+) => {
+        $($crate::gui::kit::properties!(@set [$(#[$doc])*] [] $name $(($($arg)+))?);)+
+    };
 }
 
-pub(crate) use event_handler;
+macro_rules! event_handler {
+    ($(#[$doc:meta])* $name:ident($($arg:ty),*)) => {
+        $crate::gui::kit::properties!($(#[$doc])* $name(fn($($arg),*)),);
+    };
+}
+
+pub(crate) use {event_handler, properties};
 
 pub mod action_tile;
 pub mod acts;
@@ -124,9 +129,7 @@ pub use field::{EditorHandle, TextEditor, TextField, field, help};
 pub use file::OpenFile;
 pub use find::{FindBar, FindHandle};
 pub use fold::FoldHeading;
-pub use key_list::{
-    KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowGesture, RowIds, RowIndex,
-};
+pub use key_list::{KeptIndex, KeyList, Keys, ROW_KEYS, RowAction, RowCommand, RowIds, RowIndex};
 pub use key_table::{Chord, Held, KeyRow};
 pub use link::{Link, link};
 pub use list::{Listed, Row, selected_look, selected_mark, two_line_row, unsaved_mark};

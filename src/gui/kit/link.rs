@@ -7,20 +7,14 @@ use gpui::{
 
 #[derive(IntoElement)]
 pub struct Link {
-    id: ElementId,
+    press: Press,
     words: SharedString,
     ty: Type,
     fit: Fit,
-    hint: Option<SharedString>,
-    name: Option<SharedString>,
     expanded: Option<bool>,
     opens: Option<super::link_card::Destination>,
-    on_click: Option<OnClick>,
-    keyboard: Option<(
-        gpui::FocusHandle,
-        Option<gpui::AnyElement>,
-        Option<SharedString>,
-    )>,
+    reveal: Option<gpui::AnyElement>,
+    ring: Option<SharedString>,
 }
 
 #[derive(Clone, Copy)]
@@ -36,17 +30,16 @@ pub fn link(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Link {
 
 impl Link {
     pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> Self {
+        let words = words.into();
         Self {
-            id: id.into(),
-            words: words.into(),
+            press: Press::new(id, words.clone(), gpui::Role::Link),
+            words,
             ty: Type::Body,
             fit: Fit::Whole,
-            hint: None,
-            name: None,
             expanded: None,
             opens: None,
-            on_click: None,
-            keyboard: None,
+            reveal: None,
+            ring: None,
         }
     }
 
@@ -69,7 +62,7 @@ impl Link {
         self
     }
 
-    properties! { hint(text), }
+    properties! { in press: hint(text), name(impl Into<SharedString>), }
 
     pub fn object(
         id: impl Into<ElementId>,
@@ -82,8 +75,6 @@ impl Link {
         }
     }
 
-    properties! { name(text), }
-
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
         self
@@ -95,24 +86,31 @@ impl Link {
         reveal: Option<gpui::AnyElement>,
         ring: Option<SharedString>,
     ) -> Self {
-        self.keyboard = Some((focus, reveal, ring));
+        self.press.keyboard = Some(focus);
+        (self.reveal, self.ring) = (reveal, ring);
         self
     }
 
-    event_handler!(on_click(&gpui::ClickEvent));
+    /// A press also closes the preview of a link.
+    pub fn on_click(
+        mut self,
+        press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.press.on_click = Some(std::rc::Rc::new(move |event, window, cx| {
+            super::link_card::escape(window, cx);
+            press(event, window, cx);
+        }));
+        self
+    }
 }
 
 impl RenderOnce for Link {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let (focus, reveal, ring) = match self.keyboard {
-            Some((focus, reveal, ring)) => (focus, reveal, ring),
-            None => (super::focus::own_handle(&self.id, window, cx), None, None),
-        };
         let label = super::markdown::select::label(self.words.clone());
         let label = div().underline().child(label);
         let link = div()
-            .id(self.id.clone())
+            .id(self.press.id.clone())
             .flex()
             .items_center()
             .min_h(MIN_TARGET)
@@ -122,7 +120,7 @@ impl RenderOnce for Link {
             .text_color(c.accent)
             .hover(|s| s.text_color(c.focus))
             .when_some(self.expanded, super::menu::trigger)
-            .children(reveal);
+            .children(self.reveal);
         let link = match self.fit {
             Fit::Whole => link.flex_none().child(label.whitespace_nowrap()),
             Fit::Wrap => link.min_w_0().flex_shrink_1().child(label.min_w_0()),
@@ -133,44 +131,29 @@ impl RenderOnce for Link {
         };
         #[cfg(test)]
         let link = super::shown_text(link, &self.words);
-        let hint = self.hint.filter(|_| self.opens.is_none());
-        let link =
-            match self.opens {
-                Some(to) => {
-                    let keyboard = super::link_card::keyboard_on(&focus, window);
-                    let card = super::link_card::Subject::Link(to.clone());
-                    super::link_card::with_card(link, &self.id, card, keyboard, window, cx)
-                        .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
-                            open_beside(&to, window, cx);
-                            cx.stop_propagation();
-                        })
-                }
-                None => link,
-            };
-        let role = gpui::Role::Link;
-        let name = self.name.unwrap_or_else(|| self.words.clone());
-        let link = if name == self.words {
+        let link = match self.opens {
+            Some(to) => {
+                let (_, keyboard) = self.press.keyboard(window, cx);
+                self.press.hint = None;
+                let card = super::link_card::Subject::Link(to.clone());
+                super::link_card::with_card(link, &self.press.id, card, keyboard, window, cx)
+                    .on_mouse_up(gpui::MouseButton::Middle, move |_, window, cx| {
+                        open_beside(&to, window, cx);
+                        cx.stop_propagation();
+                    })
+            }
+            None => link,
+        };
+        let link = if self.press.name == self.words {
             link
         } else {
-            target_as(link, self.words, Some(role))
+            target_as(link, self.words, Some(gpui::Role::Link))
         };
-        let link = match ring {
+        let link = match self.ring {
             Some(ring) => target(link, ring),
             None => link,
         };
-        let press = self.on_click.map(|press| -> OnClick {
-            std::rc::Rc::new(move |event, window, cx| {
-                super::link_card::escape(window, cx);
-                press(event, window, cx);
-            })
-        });
-        let press = Press {
-            keyboard: Some(focus),
-            hint,
-            on_click: press,
-            ..Press::new(self.id, name, role)
-        };
-        press.on(link, window, cx)
+        self.press.on(link, window, cx)
     }
 }
 

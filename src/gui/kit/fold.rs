@@ -1,4 +1,4 @@
-use super::button::element_name;
+use super::button::Press;
 use super::target;
 use crate::gui::icons;
 use crate::gui::theme::TypeFace;
@@ -15,15 +15,15 @@ pub fn caret(open: bool) -> &'static str {
     if open { icons::DOWN } else { icons::NEXT }
 }
 
-fn row(id: &ElementId, name: &SharedString, open: bool, slot: Pixels) -> Stateful<Div> {
+fn row(press: &Press, open: bool, slot: Pixels) -> Stateful<Div> {
     let arrow = div()
         .icon_font(Type::Small)
         .w(slot)
         .flex_none()
         .child(caret(open));
-    let arrow = target(arrow, format!("Fold caret: {name}"));
+    let arrow = target(arrow, format!("Fold caret: {}", press.name));
     super::flex_row()
-        .id(id.clone())
+        .id(press.id.clone())
         .items_center()
         .min_h(MIN_TARGET)
         .rounded(RADIUS_CONTROL)
@@ -54,12 +54,9 @@ type OnToggle = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct FoldHeading {
-    id: ElementId,
-    name: SharedString,
+    press: Press,
     open: bool,
     small: bool,
-    blocked: Option<SharedString>,
-    focus: Option<gpui::FocusHandle>,
     on_toggle: Option<OnToggle>,
     body: Vec<AnyElement>,
 }
@@ -67,21 +64,20 @@ pub struct FoldHeading {
 impl FoldHeading {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, open: bool) -> Self {
         Self {
-            id: id.into(),
-            name: name.into(),
+            press: Press::new(id, name, gpui::Role::Button),
             open,
             small: false,
-            blocked: None,
-            focus: None,
             on_toggle: None,
             body: Vec::new(),
         }
     }
 
-    properties! { small, blocked(reason), }
+    properties! { in press: blocked(reason), }
+    properties! { small, }
+    event_handler!(on_toggle(&bool));
 
     pub fn focus_handle(mut self, focus: Option<gpui::FocusHandle>) -> Self {
-        self.focus = focus;
+        self.press.keyboard = focus;
         self
     }
 
@@ -89,23 +85,22 @@ impl FoldHeading {
         self.open
     }
 
+    /// The caret alone, in a list's row.
     pub(super) fn in_row(self) -> Stateful<Div> {
         let (open, on_toggle) = (self.open, self.on_toggle);
-        let slot = Type::Small.size_px();
-        let row = row(&self.id, &self.name, self.open, slot).justify_center();
-        let row = super::named_target(row, gpui::Role::Button, self.name);
-        super::row_control(target(row, element_name(&self.id)))
-            .cursor_pointer()
-            .hover(|s| s.text_color(colors().text))
-            .on_click(move |_, window, cx| {
+        let row = row(&self.press, open, Type::Small.size_px()).justify_center();
+        let press = Press {
+            on_click: Some(Rc::new(move |_, window, cx| {
                 cx.stop_propagation();
                 if let Some(toggle) = &on_toggle {
                     toggle(&!open, window, cx);
                 }
-            })
+            })),
+            ..self.press
+        };
+        let row = row.hover(|s| s.text_color(colors().text));
+        super::row_control(press.without_stop(row, false))
     }
-
-    event_handler!(on_toggle(&bool));
 }
 
 impl ParentElement for FoldHeading {
@@ -115,18 +110,18 @@ impl ParentElement for FoldHeading {
 }
 
 impl RenderOnce for FoldHeading {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.open;
         let slot = if self.small {
             Type::Small.size_px() + XS
         } else {
             ICON_SLOT
         };
-        let heading = row(&self.id, &self.name, open, slot)
+        let heading = row(&self.press, open, slot)
             .children(self.body)
             .min_h(Density::Read.control())
             .pr(XS);
-        let toggle = self.on_toggle.filter(|_| self.blocked.is_none());
+        let toggle = self.on_toggle.filter(|_| self.press.blocked.is_none());
         let heading = heading.when_some(toggle.clone(), |heading, toggle| {
             let hover = colors().hover;
             heading
@@ -144,15 +139,9 @@ impl RenderOnce for FoldHeading {
                     }
                 })
         });
-        let press = move |toggle: OnToggle| -> super::OnClick {
+        self.press.on_click = toggle.map(|toggle| -> super::OnClick {
             Rc::new(move |_, window, cx| toggle(&!open, window, cx))
-        };
-        let press = super::button::Press {
-            keyboard: self.focus,
-            blocked: self.blocked,
-            on_click: toggle.map(press),
-            ..super::button::Press::new(self.id, self.name, gpui::Role::Button)
-        };
-        press.on(heading, window, cx)
+        });
+        self.press.on(heading, window, cx)
     }
 }

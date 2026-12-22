@@ -1,4 +1,4 @@
-use super::{OnClick, button::Press, target};
+use super::{button::Press, target};
 use crate::gui::icons::phosphor;
 use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
@@ -11,33 +11,29 @@ pub type Switch = Toggle<true>;
 
 #[derive(IntoElement)]
 pub struct Toggle<const SWITCH: bool> {
-    id: ElementId,
+    press: Press,
     label: SharedString,
     count: Option<(usize, gpui::Pixels)>,
     checked: bool,
-    focus: Option<gpui::FocusHandle>,
     mixed: bool,
-    name: Option<SharedString>,
-    hint: Option<SharedString>,
-    blocked: Option<SharedString>,
-    on_click: Option<OnClick>,
 }
 
 impl<const SWITCH: bool> Toggle<SWITCH> {
     pub(crate) const MARK_SIZE: gpui::Pixels = px(16.0);
 
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, checked: bool) -> Self {
+        let label = label.into();
+        let role = if SWITCH {
+            gpui::Role::Switch
+        } else {
+            gpui::Role::CheckBox
+        };
         Self {
-            id: id.into(),
-            label: label.into(),
+            press: Press::new(id, label.clone(), role),
+            label,
             count: None,
             checked,
-            focus: None,
             mixed: false,
-            name: None,
-            hint: None,
-            blocked: None,
-            on_click: None,
         }
     }
 
@@ -47,29 +43,19 @@ impl<const SWITCH: bool> Toggle<SWITCH> {
     }
 
     pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
-        self.focus = Some(handle.clone());
+        self.press.ring_always = true;
+        self.press.keyboard = Some(handle.clone());
         self
     }
 
-    properties! {
-        blocked(reason),
-        name(text),
-        hint(text),
-        mixed(bool),
-    }
-
-    event_handler!(on_click(&gpui::ClickEvent));
+    properties! { in press: blocked(reason), name(impl Into<SharedString>), hint(text), on_click(fn(&gpui::ClickEvent)), }
+    properties! { mixed(bool), }
 }
 
 impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (value, checked, mixed) = (self.label, self.checked, self.mixed);
         let c = colors();
-        let role = if SWITCH {
-            gpui::Role::Switch
-        } else {
-            gpui::Role::CheckBox
-        };
         let toggled = if mixed {
             gpui::accesskit::Toggled::Mixed
         } else {
@@ -109,29 +95,23 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
                 })
         };
         let words = div().ty(Type::Body).text_color(c.text);
-        let (label, words, hint) = if let Some((count, width)) = self.count {
+        let words = if let Some((count, width)) = self.count {
             let label: SharedString = format!("{value} ({count})").into();
             let needed =
                 Checkbox::MARK_SIZE + S + super::measure::width(window, Type::Body, &label) + XS;
-            let hint = self
-                .hint
-                .or_else(|| (needed > width).then(|| label.clone()));
-            let suffix = div()
-                .flex_none()
-                .child(SharedString::from(format!(" ({count})")));
-            #[cfg(test)]
-            let suffix = target(suffix, format!("Count for {value}"));
-            let words = words
-                .flex()
-                .min_w_0()
-                .child(div().min_w_0().truncate().child(value))
-                .child(suffix);
-            (label, words, hint)
+            if needed > width {
+                self.press.hint.get_or_insert(label);
+            }
+            let suffix = div().flex_none().child(format!(" ({count})"));
+            let words = words.flex().min_w_0();
+            words
+                .child(div().min_w_0().truncate().child(value.clone()))
+                .child(target(suffix, format!("Count for {value}")))
         } else {
-            (value.clone(), words.child(value), self.hint)
+            words.child(value.clone())
         };
         let line = super::h_flex()
-            .id(self.id.clone())
+            .id(self.press.id.clone())
             .gap(S)
             .min_h(MIN_TARGET)
             .pr(XS)
@@ -139,20 +119,11 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
             .aria_toggled(toggled)
             .child(mark)
             .child(words);
-        let name = self.name.unwrap_or_else(|| label.clone());
-        let line = if name == label {
+        let line = if self.press.name == value {
             line
         } else {
-            target(line, label)
+            target(line, value)
         };
-        let press = Press {
-            ring_always: self.focus.is_some(),
-            keyboard: self.focus,
-            hint,
-            blocked: self.blocked,
-            on_click: self.on_click,
-            ..Press::new(self.id, name, role)
-        };
-        press.on(line, window, cx)
+        self.press.on(line, window, cx)
     }
 }

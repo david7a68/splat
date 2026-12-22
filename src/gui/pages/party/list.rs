@@ -108,22 +108,21 @@ pub(super) fn list(
     if changed && let Some(at) = selected_row {
         keys.set_active(root, at);
     }
-    let (line, whole) = keys.strip(
-        ("party_members_list", "Party members"),
-        root,
-        (room, step),
-        |root, at, window, cx| {
-            let member = Member::of(root, &glances[at]);
-            let focused = !member.selected
-                && keys.active(root) == Some(at)
-                && root.pages.party.members.keys.focused(window)
-                && window.last_input_was_keyboard();
-            member.card((step, height), (&keys, at), focused, cx)
-        },
-        window,
-        cx,
-    );
-    root.pages.party.members.selected_in_view = selected_row.is_some_and(|at| whole.contains(&at));
+    let active = keys.active(root).filter(|_| {
+        root.pages.party.members.keys.focused(window) && window.last_input_was_keyboard()
+    });
+    let mut cards = Vec::new();
+    for (at, glance) in glances.iter().enumerate() {
+        let member = Member::of(root, glance);
+        let focused = !member.selected && active == Some(at);
+        cards.push(member.card((step, height), (&keys, at), focused, cx));
+    }
+    let name = ("party_members_list", "Party members");
+    let (line, scroll) = keys.strip(name, root, (room, step), cards, window, cx);
+    root.pages.party.members.selected_in_view = selected_row.is_some_and(|at| {
+        let left = step * at as f32 + scroll.offset().x;
+        changed || (left >= px(-0.5) && left + step <= room + px(0.5))
+    });
     let inventory = shared.then(|| inventory(root, bag, body, window, cx));
     kit::h_flex()
         .w_full()

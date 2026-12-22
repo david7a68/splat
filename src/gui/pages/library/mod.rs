@@ -82,7 +82,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
     );
     for menu in kit::ROW_KEYS
         .iter()
-        .filter(|row| matches!(row.action, kit::RowGesture::Menu))
+        .filter(|row| matches!(row.action, kit::RowAction::Menu))
     {
         list.push(menu);
     }

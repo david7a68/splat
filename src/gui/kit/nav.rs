@@ -1,4 +1,4 @@
-use super::{OnClick, button::Press, target};
+use super::{button::Press, target};
 use crate::gui::kit::h_flex;
 use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
@@ -11,14 +11,12 @@ const WORDS_LEFT: f32 = 22.0;
 
 #[derive(IntoElement)]
 pub struct Rail<const PANEL: bool> {
-    id: ElementId,
+    press: Press,
     icon: &'static str,
     label: SharedString,
     key: Option<SharedString>,
     state: PanelState,
     count: Option<super::Button>,
-    hint: Option<SharedString>,
-    on_click: Option<OnClick>,
 }
 
 pub type NavItem = Rail<false>;
@@ -41,7 +39,7 @@ impl NavItem {
     }
 
     pub fn hint(mut self, hint: Option<String>) -> Self {
-        self.hint = hint.map(Into::into);
+        self.press.hint = hint.map(Into::into);
         self
     }
 }
@@ -68,20 +66,18 @@ impl NavToggle {
         self
     }
 
-    properties! { hint(text), }
+    properties! { in press: hint(text), }
 }
 
 impl<const PANEL: bool> Rail<PANEL> {
     fn make(id: ElementId, icon: &'static str, label: SharedString) -> Self {
         Self {
-            id,
+            press: Press::new(id, label.clone(), gpui::Role::Button),
             icon,
             label,
             key: None,
             count: None,
-            hint: None,
             state: PanelState::Closed,
-            on_click: None,
         }
     }
 
@@ -94,11 +90,11 @@ impl<const PANEL: bool> Rail<PANEL> {
         self
     }
 
-    event_handler!(on_click(&gpui::ClickEvent));
+    properties! { in press: on_click(fn(&gpui::ClickEvent)), }
 }
 
 impl<const PANEL: bool> RenderOnce for Rail<PANEL> {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let open = self.state == PanelState::Open;
         let waiting = self.state == PanelState::Waiting;
@@ -115,11 +111,9 @@ impl<const PANEL: bool> RenderOnce for Rail<PANEL> {
         } else {
             Type::Body
         };
-        let name = if waiting {
-            format!("{} (waiting)", self.label).into()
-        } else {
-            self.label.clone()
-        };
+        if waiting {
+            self.press.name = format!("{} (waiting)", self.label).into();
+        }
         let mark = |left| {
             div()
                 .absolute()
@@ -131,7 +125,7 @@ impl<const PANEL: bool> RenderOnce for Rail<PANEL> {
                 .bg(if waiting { c.muted } else { c.accent })
         };
         let item = h_flex()
-            .id(self.id.clone())
+            .id(self.press.id.clone())
             .relative()
             .w_full()
             .h(Density::Scan.control())
@@ -176,12 +170,7 @@ impl<const PANEL: bool> RenderOnce for Rail<PANEL> {
         } else {
             item
         };
-        let press = Press {
-            hint: self.hint,
-            on_click: self.on_click,
-            ..Press::new(self.id, name, gpui::Role::Button)
-        };
-        let item = press.on(item, window, cx);
+        let item = self.press.on(item, window, cx);
         if let Some(count) = self.count {
             let wide = label_type == Type::Small;
             super::h_flex()

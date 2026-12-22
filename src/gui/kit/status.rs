@@ -1,4 +1,4 @@
-use super::{OnClick, button::Press, tooltip::tip};
+use super::{button::Press, tooltip::tip};
 use crate::gui::kit::flex_row;
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, TypeFace, XS, colors};
 use gpui::{
@@ -91,45 +91,40 @@ fn status_line(status: &Status, underlined: bool) -> Div {
 
 #[derive(IntoElement)]
 pub struct StatusLink {
-    id: ElementId,
+    press: Press,
     status: Status,
-    hint: Option<SharedString>,
     opens: Option<(bool, &'static str)>,
-    on_click: Option<OnClick>,
 }
 
-pub fn status_link(id: impl Into<ElementId>, state: Status) -> StatusLink {
+pub fn status_link(id: impl Into<ElementId>, status: Status) -> StatusLink {
     StatusLink {
-        id: id.into(),
-        status: state,
-        hint: None,
+        press: Press::new(id, status.word.clone(), gpui::Role::Link),
+        status,
         opens: None,
-        on_click: None,
     }
 }
 
 impl StatusLink {
     pub(super) fn named(mut self, id: ElementId) -> Self {
-        self.id = id;
+        self.press.id = id;
         self
     }
 
     /// The link opens a layer, which its glyph shows.
     pub(crate) fn opens(mut self, open: bool, glyph: &'static str) -> Self {
         self.opens = Some((open, glyph));
+        self.press.role = gpui::Role::Button;
         self
     }
 
-    properties! { hint(text), }
-
-    event_handler!(on_click(&gpui::ClickEvent));
+    properties! { in press: hint(text), on_click(fn(&gpui::ClickEvent)), }
 }
 
 impl RenderOnce for StatusLink {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let link = div()
-            .id(self.id.clone())
+            .id(self.press.id.clone())
             .flex()
             .items_center()
             .min_w_0()
@@ -138,24 +133,13 @@ impl RenderOnce for StatusLink {
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(c.hover));
-        let (role, link) = match self.opens {
-            None => (
-                gpui::Role::Link,
-                link.child(status_line(&self.status, true)),
-            ),
-            Some((open, glyph)) => (
-                gpui::Role::Button,
-                super::menu::trigger(link, open)
-                    .gap(XS)
-                    .child(status(&self.status))
-                    .child(super::icon(glyph, Type::Small, self.status.color)),
-            ),
+        let link = match self.opens {
+            None => link.child(status_line(&self.status, true)),
+            Some((open, glyph)) => super::menu::trigger(link, open)
+                .gap(XS)
+                .child(status(&self.status))
+                .child(super::icon(glyph, Type::Small, self.status.color)),
         };
-        let press = Press {
-            hint: self.hint,
-            on_click: self.on_click,
-            ..Press::new(self.id, self.status.word, role)
-        };
-        press.on(link, window, cx)
+        self.press.on(link, window, cx)
     }
 }

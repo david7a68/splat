@@ -1,4 +1,8 @@
-use super::{FoldHeading, OnClick, button::element_name, target, v_flex};
+use super::{
+    FoldHeading,
+    button::{Press, element_name},
+    target, v_flex,
+};
 use crate::gui::icons;
 use crate::gui::theme::{
     Density, FOCUS_WIDTH, ICON_SLOT, L, M, MARK_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type,
@@ -9,54 +13,29 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
-#[derive(Clone)]
-pub struct Listed {
-    tree: Option<TreeItem>,
-    menu: Option<MenuSlot>,
-}
-
+/// What a row takes from its list.
 #[derive(Clone, Copy)]
-struct TreeItem {
-    level: usize,
-    open: Option<bool>,
+pub struct Listed {
+    /// The level in a tree, and whether the branch is open.
+    tree: Option<(usize, Option<bool>)>,
+    pub(super) menu: bool,
 }
 
 impl Listed {
-    pub(super) fn in_list(tree: bool, menu: Option<MenuSlot>) -> Self {
-        Self {
-            tree: tree.then_some(TreeItem {
-                level: 1,
-                open: None,
-            }),
-            menu,
-        }
+    pub(super) fn in_list(tree: bool, menu: bool) -> Self {
+        let tree = tree.then_some((1, None));
+        Self { tree, menu }
     }
 
     /// A row of a list that does not use `Keys`.
     pub fn by_hand() -> Self {
-        Self::in_list(false, None)
-    }
-}
-
-#[derive(Clone, Default)]
-pub(super) struct MenuSlot(std::rc::Rc<std::cell::Cell<Option<AnyElement>>>);
-
-#[derive(IntoElement)]
-pub(super) struct WithMenu(pub MenuSlot, pub AnyElement, pub gpui::Div);
-
-impl RenderOnce for WithMenu {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // Row consumes the menu as it lays out its press and drag targets.
-        let Self(slot, row, menu) = self;
-        slot.0.set(Some(menu.into_any_element()));
-        row
+        Self::in_list(false, false)
     }
 }
 
 #[derive(IntoElement)]
 pub struct Row {
-    id: ElementId,
-    name: SharedString,
+    press: Press,
     height: Pixels,
     indent: Pixels,
     selected: bool,
@@ -66,8 +45,6 @@ pub struct Row {
     raised: bool,
     listed: Option<Listed>,
     children: Vec<AnyElement>,
-    on_click: Option<OnClick>,
-    focus: Option<gpui::FocusHandle>,
     object: Option<(super::link_card::Destination, bool)>,
     drag: Option<(super::drag::Entry, super::drag::Ghost)>,
 }
@@ -79,8 +56,7 @@ impl Row {
 
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
         Self {
-            id: id.into(),
-            name: name.into(),
+            press: Press::new(id, name, gpui::Role::Button),
             height: Density::Scan.row(),
             indent: Pixels::ZERO,
             selected: false,
@@ -90,27 +66,19 @@ impl Row {
             raised: false,
             listed: None,
             children: Vec::new(),
-            on_click: None,
-            focus: None,
             object: None,
             drag: None,
         }
     }
 
     pub fn focus_handle(mut self, focus: &gpui::FocusHandle) -> Self {
-        self.focus = Some(focus.clone());
+        self.press.keyboard = Some(focus.clone());
         self
     }
 
     pub(super) fn raised(mut self) -> Self {
         self.raised = true;
         self
-    }
-
-    properties! {
-        height(Pixels),
-        grows,
-        steady,
     }
 
     pub fn listed(mut self, listed: Listed) -> Self {
@@ -130,12 +98,25 @@ impl Row {
         })
     }
 
-    properties! {
-        selected(bool),
-        unsaved(bool),
+    properties! { height(Pixels), grows, steady, selected(bool), unsaved(bool), }
+    properties! { in press: on_click(fn(&gpui::ClickEvent)), }
+
+    pub fn object(
+        mut self,
+        to: Option<super::link_card::Destination>,
+        list: &super::KeyList,
+        row: Option<usize>,
+        window: &Window,
+    ) -> Self {
+        let keyboard = row.is_some() && list.keyboard_row(window) == row;
+        self.object = to.map(|to| (to, keyboard));
+        self
     }
 
-    event_handler!(on_click(&gpui::ClickEvent));
+    pub fn drags(mut self, drag: Option<(super::drag::Entry, super::drag::Ghost)>) -> Self {
+        self.drag = drag;
+        self
+    }
 }
 
 impl ParentElement for Row {
@@ -144,51 +125,24 @@ impl ParentElement for Row {
     }
 }
 
-impl Row {
-    pub fn object(
-        mut self,
-        to: Option<super::link_card::Destination>,
-        list: &super::KeyList,
-        row: Option<usize>,
-        window: &Window,
-    ) -> Self {
-        self.object = to.map(|to| {
-            (
-                to,
-                row.is_some_and(|at| list.keyboard_row(window) == Some(at)),
-            )
-        });
-        self
-    }
-}
-
-impl Row {
-    pub fn drags(mut self, drag: Option<(super::drag::Entry, super::drag::Ghost)>) -> Self {
-        self.drag = drag;
-        self
-    }
-}
-
 impl RenderOnce for Row {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let menu = self
-            .listed
-            .as_ref()
-            .and_then(|listed| listed.menu.as_ref())
-            .and_then(|slot| slot.0.take());
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let hover = if self.raised {
             colors().raised_hover
         } else {
             colors().hover
         };
+        let id = self.press.id.clone();
+        // The list draws the button of the row's menu over the end of the row.
+        let menu = self.listed.is_some_and(|listed| listed.menu);
         let mut row = super::h_flex()
-            .id(self.id.clone())
+            .id(id.clone())
             .w_full()
             .when(self.grows, |row| row.min_h(self.height))
             .when(!self.grows, |row| row.h(self.height))
             .flex_none()
             .pl(S + self.indent)
-            .pr(S)
+            .pr(if menu { S + super::IconButton::SIZE } else { S })
             .gap(S)
             .rounded(RADIUS_CONTROL)
             .when(self.steady, |row| {
@@ -197,65 +151,35 @@ impl RenderOnce for Row {
                     .border_color(gpui::transparent_black())
             })
             .relative()
-            .when(menu.is_none() && self.selected, selected_look)
-            .aria_label(self.name.clone())
+            .when(self.selected, selected_look)
+            .when(!self.selected, |row| row.hover(move |s| s.bg(hover)))
             .aria_selected(self.selected)
             .children(self.children)
             .when(self.unsaved, |row| {
-                row.child(unsaved_mark((self.id.clone(), "unsaved")))
-            })
-            .when(menu.is_none() && !self.selected, |row| {
-                row.hover(move |s| s.bg(hover))
+                row.child(unsaved_mark((id.clone(), "unsaved")))
             });
-        row = match &self.listed {
-            Some(Listed {
-                tree: Some(item), ..
-            }) => row
-                .role(gpui::Role::TreeItem)
-                .aria_level(item.level)
-                .when_some(item.open, |row, open| row.aria_expanded(open)),
-            Some(_) => row.role(gpui::Role::ListBoxOption),
-            None => row.role(gpui::Role::Button),
-        };
-        let focus = match self.focus {
-            Some(focus) => Some(focus),
-            None if self.listed.is_none() => Some(super::focus::own_handle(&self.id, window, cx)),
-            None => None,
-        };
-        if let Some(focus) = focus {
-            let focus = focus.tab_stop(true);
-            let ring = if self.steady {
-                super::focus::Ring::Edge
-            } else {
-                super::focus::Ring::Border
-            };
-            row = super::focus::tab_stop(row, &focus, ring, window, cx);
+        if let Some(Listed { tree, .. }) = self.listed {
+            self.press.role = gpui::Role::ListBoxOption;
+            if let Some((level, open)) = tree {
+                self.press.role = gpui::Role::TreeItem;
+                row = row
+                    .aria_level(level)
+                    .when_some(open, |row, open| row.aria_expanded(open));
+            }
         }
-        if let Some(on_click) = self.on_click {
-            row = row
-                .cursor_pointer()
-                .on_click(move |event, window, cx| on_click(event, window, cx));
-        }
-        let mut row = super::drag::source(row, self.drag);
+        row = super::drag::source(row, self.drag);
         if let Some((to, keyboard)) = self.object {
             let to = super::link_card::Subject::Link(to);
-            row = super::link_card::with_card(row, &self.id, to, keyboard, window, cx);
+            row = super::link_card::with_card(row, &id, to, keyboard, window, cx);
         }
-        let row = target(row, self.name.clone());
-        let row = target(row, element_name(&self.id));
-        let Some(menu) = menu else {
-            return row.into_any_element();
-        };
-        // Keep the menu out of the row's press, drag and link preview targets.
-        super::h_flex()
-            .relative()
-            .w_full()
-            .rounded(RADIUS_CONTROL)
-            .when(self.selected, selected_look)
-            .when(!self.selected, |line| line.hover(move |s| s.bg(hover)))
-            .child(div().flex_1().min_w_0().child(row))
-            .child(menu)
-            .into_any_element()
+        if self.steady {
+            self.press.ring = super::focus::Ring::Edge;
+        }
+        if self.listed.is_none() || self.press.keyboard.is_some() {
+            self.press.on(row, window, cx)
+        } else {
+            self.press.without_stop(row, false)
+        }
     }
 }
 
@@ -330,12 +254,8 @@ impl TreeRow {
 
     fn inside(self, mut row: Row, depth: usize, inset: Pixels) -> Row {
         if let Self::Fold(fold) = self {
-            if let Some(Listed {
-                tree: Some(item), ..
-            }) = &mut row.listed
-            {
-                item.level = depth + 1;
-                item.open = fold.as_ref().map(FoldHeading::open);
+            if let Some(tree) = row.listed.as_mut().and_then(|listed| listed.tree.as_mut()) {
+                *tree = (depth + 1, fold.as_ref().map(FoldHeading::open));
             }
             let slot = div()
                 .w(inset - S)
