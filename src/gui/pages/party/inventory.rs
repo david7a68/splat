@@ -14,7 +14,8 @@ pub(super) const WARNING: &str =
 
 #[derive(Default)]
 pub(crate) struct State {
-    pub(super) shown: bool,
+    /// On screen: true in the place of the sheet, false beside it.
+    shown: Option<bool>,
     pub(super) keys: kit::KeyList,
     catalog: kit::KeyList,
     pub(super) stacks: kit::KeptIndex,
@@ -28,7 +29,7 @@ pub(super) fn poll(root: &mut SplatRoot) {
     if !root.app.party.reader.inventory.open {
         *state = State::default();
     } else if root.app.page != crate::Page::Party {
-        (state.shown, state.focus, state.hovered) = (false, false, None);
+        (state.shown, state.focus, state.hovered) = (None, false, None);
     }
 }
 
@@ -41,9 +42,10 @@ pub(super) fn show(
     let covered = root.pages.party.reviewing || root.app.party.by_hand.form.is_some();
     let sheet = root.app.party_sheet_open;
     let inv = &root.app.party.reader.inventory;
-    let (shown, count) = (inv.open && !covered && (beside || !sheet), inv.visible());
-    let returned = shown && !sheet && !root.pages.party.inventory.shown;
-    root.pages.party.inventory.shown = shown;
+    let shown = (inv.open && !covered && (beside || !sheet)).then_some(!sheet);
+    let count = inv.visible();
+    let before = std::mem::replace(&mut root.pages.party.inventory.shown, shown);
+    let returned = shown == Some(true) && before != shown;
     if returned && key_list(root).active(count).is_some() {
         key_list(root).focus(window, cx);
     }
@@ -95,7 +97,7 @@ pub(crate) fn escape(
     cx: &mut Context<SplatRoot>,
 ) -> bool {
     let inv = &root.app.party.reader.inventory;
-    if !inv.open || !root.pages.party.inventory.shown {
+    if !inv.open || root.pages.party.inventory.shown.is_none() {
         return false;
     }
     if inv.adding() {
@@ -114,7 +116,7 @@ pub(super) fn footer(
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let inv = &root.app.party.reader.inventory;
-    let shown = root.pages.party.inventory.shown;
+    let shown = root.pages.party.inventory.shown.is_some();
     let error = inv.error.as_ref().filter(|_| shown);
     let error = error.map(|error| kit::Message::new(kit::Tone::Error, error.clone()));
     let mut lines: Vec<_> = error

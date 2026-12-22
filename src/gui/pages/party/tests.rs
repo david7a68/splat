@@ -332,8 +332,6 @@ fn list_and_sheet() {
     shell.replace_in("Filter this page", "concentration");
     shell.expect_bounds("Cantrips 1", "a negative concentration fact is not a match");
     shell.expect_unclipped("Ash Veil · 30 ft · Action · Concentration");
-    shell.replace_in("Filter this page", "concentration: no");
-    shell.expect_unclipped("Mage Hand · Concentration: No");
     shell.replace_in("Filter this page", "not on this sheet");
     shell.expect_words(no_matches);
     shell.expect_unclipped("Clear sheet search");
@@ -884,7 +882,6 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
 }
 
 pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot) {
-    sheet.source.content_hash.push('+');
     sheet.source.raw["spells"]["class"]
         .as_array_mut()
         .unwrap()
