@@ -1690,6 +1690,50 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_event_stops_only_itself() {
+        let broken = "- Dance: **Not a kind** ^t-dance\n  - Notes: Keep me.\n\n\
+            - Long rest: **Camp** ^t-camp\n  - Restores: maybe\n  - Mood: calm\n  %% splat session=oops order=many %%\n\n\
+            - Event: **A copy** ^t-ferry\n  - Notes: Keep me too.\n\n";
+        let text = STORY
+            .replace("_version: 3\n", "_version: 3\nweather: rain\n")
+            .replace("- Event: **Mill**", &format!("{broken}- Event: **Mill**"));
+        let campaign = Campaign::new(Some(&text));
+        let mut book = campaign.book();
+        assert!(book.unreadable().is_none());
+        assert_eq!(
+            ids(&book),
+            ["t-day", "t-fight", "t-ferry", "t-camp", "t-mill"]
+        );
+        let flags =
+            |book: &Book| -> Vec<usize> { book.flags.iter().map(|flag| flag.line).collect() };
+        assert_eq!(
+            flags(&book),
+            [14, 18, 22],
+            "each wrong line has its own flag"
+        );
+        book.edit_event("t-ferry", |event| event.place = "North bank".into());
+        book.edit_event("t-mill", |event| event.title = "Windmill".into());
+        book.save();
+        let expected = text
+            .replacen("^t-ferry\n", "^t-ferry\n  - Place: North bank\n", 1)
+            .replace("- Event: **Mill**", "- Major event: **Windmill**");
+        assert_eq!(campaign.read(), expected);
+        assert_eq!(flags(&book), [15, 19, 23]);
+        book.edit_event("t-camp", |event| event.place = "Ford".into());
+        book.save();
+        let expected = expected.replace(
+            "  - Restores: maybe",
+            "  - Place: Ford\n  - Restores: maybe",
+        );
+        assert_eq!(campaign.read(), expected, "an edit keeps the wrong words");
+        book.remove("t-camp", &[]);
+        book.save();
+        assert_eq!(undo(&mut book, "t-camp"), None);
+        book.save();
+        assert_eq!(campaign.read(), expected);
+    }
+
+    #[test]
     fn a_file_that_goes_keeps_the_events_and_splat_starts_no_other_by_itself() {
         let campaign = Campaign::new(Some(STORY));
         let mut book = campaign.book();
@@ -2031,6 +2075,19 @@ mod tests {
             }
         }
         assert!(!book.replace_text("t-fight", |event| &mut event.place, "Stale", "New"));
+
+        campaign.write(STORY);
+        let mut book = campaign.book();
+        book.place("t-fight", Some("t-mill")).unwrap();
+        book.place("t-ferry", Some("t-mill")).unwrap();
+        let after = ["t-day", "t-mill", "t-ferry", "t-fight"];
+        let refused = undo(&mut book, "t-fight").unwrap();
+        assert!(refused.contains("order of the events changed"), "{refused}");
+        assert_eq!(ids(&book), after, "a refused Undo changes nothing");
+        assert!(book.acts.of("t-ferry").is_some() && book.undone.is_none());
+        assert_eq!(undo(&mut book, "t-ferry"), None);
+        assert_eq!(undo(&mut book, "t-fight"), None);
+        assert_eq!(ids(&book), ["t-day", "t-fight", "t-ferry", "t-mill"]);
 
         let (one, two) = (Some(Uuid::from_u128(1)), Some(Uuid::from_u128(2)));
         let mut book = Book::default();

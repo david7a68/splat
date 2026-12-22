@@ -518,7 +518,10 @@ mod tests {
         let mut ice = table("ice", "Road", Per::Day);
         ice.path = "Ice.md".into();
         let labels = table_labels(&[road, sea, ice]);
-        assert_eq!(labels, ["Road · Road.md", "Sea", "Road · Ice.md"]);
+        assert_eq!(
+            labels,
+            ["Road · Road.md · road", "Sea", "Road · Ice.md · ice"]
+        );
     }
 
     #[test]

@@ -5187,10 +5187,6 @@ impl Sessions {
                 self.overwrites.remove(&draft.path);
                 Some(super::NOTE_CHANGED.to_owned())
             }
-            Err(ByTicket::Failed(OverwriteRefusal::Missing(error))) => {
-                self.overwrites.remove(&draft.path);
-                Some(error)
-            }
             Err(ByTicket::Gone) => return,
         };
         if template {
@@ -7723,8 +7719,8 @@ mod tests {
             sessions
                 .template_error
                 .as_deref()
-                .is_some_and(|error| error.starts_with("Splat cannot find A.md.")),
-            "Undo overwrite names the missing file"
+                .is_some_and(|error| error == super::super::NOTE_CHANGED),
+            "Undo overwrite refuses a missing file"
         );
         assert!(!a.exists(), "Undo overwrite leaves the missing file absent");
         assert_eq!(

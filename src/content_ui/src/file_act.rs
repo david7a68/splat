@@ -374,7 +374,6 @@ pub enum Refusal {
 #[derive(Debug)]
 pub enum OverwriteRefusal {
     Changed,
-    Missing(String),
     Retry(String),
 }
 
@@ -383,7 +382,6 @@ impl Refusal {
         use file_batch::Refusal::{Changed, Exists};
         match self {
             Self::Disk(Changed | Exists) => OverwriteRefusal::Changed,
-            Self::Disk(reason) if reason.missing() => OverwriteRefusal::Missing(reason.words(path)),
             other => OverwriteRefusal::Retry(other.words(path)),
         }
     }
