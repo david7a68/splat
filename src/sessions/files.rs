@@ -172,19 +172,16 @@ impl Sessions {
     }
 
     pub fn draft_act(&mut self, template: bool, revision: u64, act: DraftAct) {
-        let key = match template {
-            true => self.template.as_ref().map(|name| template_key(name)),
-            false => self.selected.map(|id| id.to_string()),
-        };
-        let name = if template {
-            self.template.clone()
+        let (key, name, draft) = if template {
+            let name = self.template.clone();
+            (
+                name.as_deref().map(template_key),
+                name,
+                &mut self.template_draft,
+            )
         } else {
-            self.note_name()
-        };
-        let draft = if template {
-            &mut self.template_draft
-        } else {
-            &mut self.draft
+            let key = self.selected.map(|id| id.to_string());
+            (key, self.note_name(), &mut self.draft)
         };
         let Some(draft) = draft.as_mut().filter(|draft| draft.revision() == revision) else {
             return;
@@ -319,7 +316,7 @@ impl Sessions {
             .filter(|at| book.events()[**at].run.is_some());
         let fights = fights.count();
         let recordings = crate::sessions::list_recordings(folder, id).len();
-        let kept = [
+        let mut kept = vec![
             design::count(fights, "fight", "fights"),
             design::count(
                 of_session.len() - fights,
@@ -328,7 +325,7 @@ impl Sessions {
             ),
             design::count(recordings, "recording", "recordings"),
         ];
-        let kept: Vec<_> = kept.into_iter().filter(|words| !words.is_empty()).collect();
+        kept.retain(|words| !words.is_empty());
         let stay = if of_session.len() + recordings == 1 {
             "stays"
         } else {
@@ -442,10 +439,8 @@ impl Sessions {
         self.view = View::Notes;
     }
 
-    pub fn template_acts(&self) -> impl Iterator<Item = &design::acts::Act<Self>> {
-        self.acts.newest_first().filter(|act| {
-            design::acts::Acts::is_refusal(act) || act.object.starts_with("template:")
-        })
+    pub fn template_act(&self, act: &design::acts::Act<Self>) -> bool {
+        design::acts::Acts::is_refusal(act) || act.object.starts_with("template:")
     }
 
     pub(super) fn select_template(&mut self, name: &str) {
@@ -464,10 +459,11 @@ impl Sessions {
         self.templates.iter().find(|template| template.name == name)
     }
 
-    /// The name of the open template. Its draft stays open while it holds words that no file has.
+    /// The name of the open template. Its draft stays open while it holds words that no file has, or
+    /// while its Discard has an Undo.
     pub fn open_template(&mut self) -> Option<String> {
         let draft = self.template_draft.as_ref();
-        let keeps = draft.is_some_and(|draft| draft.unsaved() || draft.dropped.is_some());
+        let keeps = draft.is_some_and(|draft| draft.dropped.is_some());
         let name = self.template.as_ref();
         if !keeps
             && name.is_none_or(|name| self.listed_template(name).is_none())

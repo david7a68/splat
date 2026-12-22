@@ -21,8 +21,8 @@ pub(crate) struct State {
     typed_keys: Option<gpui::Subscription>,
     pub(super) page_visible: bool,
     previews: Memo<Revision, PreviewRows>,
-    comparison: kit::comparison::Review,
-    template_comparison: kit::comparison::Review,
+    /// The note's and the open template's.
+    comparisons: [kit::comparison::Review; 2],
     page_text: Option<kit::NoteHandle>,
     #[cfg(test)]
     pub(crate) platform_text: Option<kit::NoteHandle>,
@@ -39,14 +39,6 @@ impl State {
                     || id.is_none_or(|id| sessions.gv_note_of(id).is_some())
             });
             self.checked_notes = Some(checked);
-        }
-    }
-
-    fn comparison_mut(&mut self, template: bool) -> &mut kit::comparison::Review {
-        if template {
-            &mut self.template_comparison
-        } else {
-            &mut self.comparison
         }
     }
 }
@@ -185,19 +177,6 @@ pub(super) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }));
 }
 
-pub(super) fn render(
-    root: &mut SplatRoot,
-    view: NoteView,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let (editor, note) = drawn_editor(root, view, window, cx);
-    if view == NoteView::Page {
-        root.pages.sessions.note.page_visible = note.is_some();
-    }
-    editor
-}
-
 pub(crate) fn document(
     campaigns: &crate::campaigns::Campaigns,
     file: &std::path::Path,
@@ -208,7 +187,7 @@ pub(crate) fn document(
     ))
 }
 
-pub(super) fn drawn_editor(
+pub(super) fn render(
     root: &mut SplatRoot,
     view: NoteView,
     window: &mut Window,
@@ -390,6 +369,7 @@ pub(super) fn drawn_editor(
         NoteView::Left => drawn,
         _ => with_comparison(root, drawn, revision, false, cx),
     };
+    root.pages.sessions.note.page_visible |= view == NoteView::Page;
     (drawn, Some(handle))
 }
 
@@ -477,33 +457,6 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     }))
 }
 
-fn comparison_view(root: &SplatRoot, template: bool) -> Option<AnyElement> {
-    let (seen_at, _, disk) = root.app.sessions.gv_conflict_texts(template)?;
-    let state = &root.pages.sessions.note;
-    let view = if template {
-        &state.template_comparison
-    } else {
-        &state.comparison
-    }
-    .shown(seen_at)?;
-    let frame = div().flex_1().min_h_0().max_h(view.max_height);
-    Some(
-        kit::target(
-            frame.child(kit::DraftComparison::new(
-                ElementId::Name(format!("session-conflict-{template}-{seen_at}").into()),
-                view.draft.clone(),
-                disk,
-            )),
-            if template {
-                "Template comparison"
-            } else {
-                "Session note comparison"
-            },
-        )
-        .into_any_element(),
-    )
-}
-
 pub(super) fn with_comparison(
     root: &mut SplatRoot,
     editor: AnyElement,
@@ -511,7 +464,7 @@ pub(super) fn with_comparison(
     template: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let comparison = root.pages.sessions.note.comparison_mut(template);
+    let comparison = &mut root.pages.sessions.note.comparisons[usize::from(template)];
     let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts(template) else {
         *comparison = Default::default();
         return editor;
@@ -519,22 +472,26 @@ pub(super) fn with_comparison(
     let action = comparison.action(seen_at, revision);
     let shown = action != kit::comparison::Compare::Show;
     let stale = action == kit::comparison::Compare::Refresh;
-    let versions = comparison_view(root, template);
+    let versions = comparison.shown(seen_at).map(|view| {
+        let id = ElementId::Name(format!("session-conflict-{template}-{seen_at}").into());
+        let texts = kit::DraftComparison::new(id, view.draft.clone(), disk.clone());
+        let name = match template {
+            true => "Template comparison",
+            false => "Session note comparison",
+        };
+        let frame = div().flex_1().min_h_0().max_h(view.max_height);
+        kit::target(frame.child(texts), name)
+    });
     let toggle =
         action
             .button("session-draft-compare")
             .on_click(cx.listener(move |root, _, _, cx| {
-                if root
-                    .app
-                    .sessions
-                    .gv_conflict_texts(template)
-                    .is_none_or(|(current, _, _)| current != seen_at)
-                {
-                    return;
+                let now = root.app.sessions.gv_conflict_texts(template);
+                if now.is_some_and(|(current, _, _)| current == seen_at) {
+                    root.pages.sessions.note.comparisons[usize::from(template)] =
+                        action.apply(seen_at, revision, draft.clone(), &disk);
+                    cx.notify();
                 }
-                *root.pages.sessions.note.comparison_mut(template) =
-                    action.apply(seen_at, revision, draft.clone(), &disk);
-                cx.notify();
             }));
     let tools = kit::button::toolbar(toggle).flex_none().child(kit::label(
         if stale { "Out of date" } else { "Local draft" },

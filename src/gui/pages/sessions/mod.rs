@@ -43,7 +43,6 @@ pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
     record_open: bool,
-    copied_draft: Option<kit::Copied<splat_content_ui::note_editor::history::BodyRevision>>,
     pub(super) note: note::State,
     reading: [gpui::ScrollHandle; 5],
     recording_find: kit::FindHandle,
@@ -114,18 +113,13 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
 pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
         KEYS,
-        |key| match key {
-            SessionKey::Draft | SessionKey::Compare | SessionKey::Older | SessionKey::Newer => {
-                Vec::new()
-            }
-            SessionKey::Panel => vec![(
-                Box::new(crate::gui::ToggleSessionPanel) as Box<dyn gpui::Action>,
-                None,
-            )],
-            SessionKey::List => vec![(
-                Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
-                None,
-            )],
+        |key| {
+            let action: Box<dyn gpui::Action> = match key {
+                SessionKey::Panel => Box::new(crate::gui::ToggleSessionPanel),
+                SessionKey::List => Box::new(crate::gui::ToggleSessionList),
+                _ => return Vec::new(),
+            };
+            vec![(action, None)]
         },
         cx,
     )
@@ -330,7 +324,8 @@ pub(crate) fn render(
 }
 
 fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let words = root.app.sessions.gv_folder_fault();
+    let words = root.app.sessions.folder_problem();
+    let words = words.unwrap_or_else(|| "The session folder is not available.".to_owned());
     kit::v_flex()
         .items_start()
         .max_w(theme::READER_MEASURE)

@@ -107,10 +107,14 @@ impl Sessions {
     }
 
     fn mentions_of(&self, id: Uuid) -> &[String] {
-        match &self.draft {
-            Some(draft) if self.selected == Some(id) => draft.body.mentions(),
-            _ => self.folder_read.mentions_of(id),
+        match self.open_draft(id) {
+            Some(draft) => draft.body.mentions(),
+            None => self.folder_read.mentions_of(id),
         }
+    }
+
+    fn open_draft(&self, id: Uuid) -> Option<&Draft> {
+        self.draft.as_ref().filter(|_| self.selected == Some(id))
     }
 
     fn draft_read(&self) -> Option<(Uuid, BodyRevision)> {
@@ -131,10 +135,7 @@ impl Sessions {
                     let mentioned = events.entry(id.clone()).or_default();
                     mentioned.notes.push((note.id, note.label()));
                 }
-                let open = self
-                    .draft
-                    .as_ref()
-                    .filter(|_| self.selected == Some(note.id));
+                let open = self.open_draft(note.id);
                 let edited =
                     open.map(|open| crate::sessions::folder_read::timeline_labels(&open.body));
                 let labels = edited.as_deref();
@@ -340,11 +341,7 @@ impl Sessions {
     }
 
     fn written_session(&self, note: &Note) -> Option<Written> {
-        let open = self
-            .draft
-            .as_ref()
-            .filter(|_| self.selected == Some(note.id));
-        let body = open.map(|draft| draft.body.as_str());
+        let body = self.open_draft(note.id).map(|draft| draft.body.as_str());
         let body = body.or_else(|| self.folder_read.lookup_body(&note.path))?;
         let body = without_own_heading(body, note, self.campaign_name());
         Some(Written {

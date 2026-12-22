@@ -34,6 +34,10 @@ fn on(
     kit::clicked(cx, move |root| act(root, &path))
 }
 
+pub(super) fn open_settings(root: &mut SplatRoot) {
+    root.app.open_recording_settings(None);
+}
+
 fn preview_button(key: &str, cx: &Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet(id(format!("preview-{key}")), "Preview notes and events")
         .density(Density::Read)
@@ -133,9 +137,7 @@ fn empty(root: &SplatRoot, cx: &Context<SplatRoot>) -> AnyElement {
     };
     let action = settings.then(|| {
         kit::Button::quiet("recordings-open-settings", "Open Settings")
-            .on_click(kit::clicked(cx, |root| {
-                root.app.open_recording_settings(None)
-            }))
+            .on_click(kit::clicked(cx, open_settings))
     });
     let state = kit::empty_state(icons::RECORD, "No audio yet", words, action);
     div().pt(theme::M).child(state).into_any_element()
@@ -254,8 +256,8 @@ fn row(
         let choose = missing_input || stalled && blocked.is_some();
         if choose {
             let choose = button("Choose an input", primary);
-            let press = |root: &mut SplatRoot| root.app.open_recording_settings(None);
-            line.push(choose.on_click(kit::clicked(cx, press)).into_any_element());
+            let choose = choose.on_click(kit::clicked(cx, open_settings));
+            line.push(choose.into_any_element());
         }
         if !stalled || blocked.is_none() {
             let again = button("Record again", primary && !choose && blocked.is_none());
@@ -436,10 +438,7 @@ fn markers(
     for suggestion in &recording.markers {
         let index = suggestion.index;
         let marker = &suggestion.source.marker;
-        let title = match marker.title.is_empty() {
-            true => marker.kind.word().to_owned(),
-            false => marker.title.clone(),
-        };
+        let title = suggestion.title().to_owned();
         let mut facts = kit::wrapping_row().gap(S);
         if !marker.at.is_empty() {
             let found = suggestion.clone();
@@ -610,14 +609,8 @@ fn reading(
         move |root: &mut SplatRoot, made| root.app.sessions.read_made(&path, made)
     };
     let (choose, choices) = (read.clone(), views.clone());
-    let tabs = kit::Segmented::new("reading-views", labels, chosen).on_select(kit::on_edit(
-        cx,
-        move |root, at: &usize| {
-            if let Some(made) = choices.get(*at) {
-                choose(root, *made);
-            }
-        },
-    ));
+    let choose = kit::on_edit(cx, move |root, at: &usize| choose(root, choices[*at]));
+    let tabs = kit::Segmented::new("reading-views", labels, chosen).on_select(choose);
     let tabs = if tabs.width(window) <= width {
         tabs.into_any_element()
     } else {

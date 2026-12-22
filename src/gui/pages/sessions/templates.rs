@@ -12,22 +12,6 @@ fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
 }
 
-fn acts(
-    root: &SplatRoot,
-    id: &'static str,
-    scope: &kit::UndoScope,
-    cx: &Context<SplatRoot>,
-) -> Vec<AnyElement> {
-    kit::acts(
-        id,
-        scope,
-        root.app.sessions.template_acts(),
-        cx,
-        |root| &mut root.app.sessions,
-        |sessions| &mut sessions.acts,
-    )
-}
-
 pub(super) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -137,7 +121,13 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
     let list = keys.fill("template-list", "Templates", root, cx.processor(draw), cx);
     let scope = kit::UndoScope::new("template-list");
     let footer = match alone {
-        true => acts(root, "template-list-acts", &scope, cx),
+        true => super::acts(
+            root,
+            "template-list-acts",
+            &scope,
+            Sessions::template_act,
+            cx,
+        ),
         false => Vec::new(),
     };
     let back = kit::Button::quiet("templates-back", "Sessions")
@@ -225,7 +215,7 @@ fn editor(
     } else {
         kit::Pane::form("template", &scope)
     };
-    let footer = acts(root, "template-acts", &scope, cx);
+    let footer = super::acts(root, "template-acts", &scope, Sessions::template_act, cx);
     pane.messages(footer).into_any_element()
 }
 

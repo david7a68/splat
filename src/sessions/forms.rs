@@ -94,9 +94,24 @@ impl Form {
     }
 }
 
-fn relative_path(draft: &Draft, folder: &Path) -> PathBuf {
-    let path = draft.path.strip_prefix(folder);
-    path.unwrap_or(&draft.path).to_owned()
+fn capture<K: Clone + PartialEq + serde::Serialize>(
+    checkpoint: &mut Checkpoint<(K, PathBuf, BackupRevision)>,
+    copy: splat_content::recovery::Claim,
+    drafts: &mut splat_content::recovery::Drafts,
+    open: Option<(K, &Draft)>,
+    folder: &Path,
+) {
+    let open = open
+        .filter(|(_, draft)| draft.unsaved())
+        .map(|(key, draft)| {
+            let path = draft.path.strip_prefix(folder);
+            (key, path.unwrap_or(&draft.path).to_owned(), draft)
+        });
+    let key = open.clone();
+    let key = key.map(|(key, path, draft)| (key, path, draft.backup_revision()));
+    checkpoint.capture(copy, drafts, key, || {
+        open.map(|(key, path, draft)| (key, path, draft.backup()))
+    });
 }
 
 impl Sessions {
@@ -402,13 +417,8 @@ impl Sessions {
             }
             self.draft = Some(draft);
         }
-        let note = self.selected.zip(self.draft.as_ref());
-        let note = note.filter(|(_, draft)| draft.unsaved());
-        let key =
-            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup_revision()));
-        self.note_copy.capture(copy, drafts, key, || {
-            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup()))
-        });
+        let open = self.selected.zip(self.draft.as_ref());
+        capture(&mut self.note_copy, copy, drafts, open, folder);
     }
 
     fn recover_template(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
@@ -423,15 +433,8 @@ impl Sessions {
             self.template = Some(name);
             self.template_draft = Some(Draft::from_core(file));
         }
-        let template = self.template.as_ref().zip(self.template_draft.as_ref());
-        let template = template.filter(|(_, draft)| draft.unsaved());
-        let key = template.map(|(name, draft)| {
-            let path = relative_path(draft, folder);
-            (name.clone(), path, draft.backup_revision())
-        });
-        self.template_copy.capture(copy, drafts, key, || {
-            template.map(|(name, draft)| (name, relative_path(draft, folder), draft.backup()))
-        });
+        let open = self.template.clone().zip(self.template_draft.as_ref());
+        capture(&mut self.template_copy, copy, drafts, open, folder);
     }
 
     fn template_unsaved(&self) -> bool {

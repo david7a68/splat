@@ -87,7 +87,7 @@ fn new_identity(path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String
     let name = path_name(path);
     let before = fs::read_to_string(path);
     let before = before.map_err(|error| format!("{name}: {}", not_read(&error)))?;
-    if note_identity(path, &before) != Some(expected) {
+    if SessionNote.note_id(path, &before) != Some(expected) {
         return Err(format!(
             "{name} no longer belongs to that session. Nothing was changed."
         ));
@@ -200,12 +200,8 @@ pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
         .into_iter()
         .flat_map(|note| std::iter::once(note.path).chain(note.also))
         .collect();
-    if folder.join("Timeline.md").exists() {
-        out.push(folder.join("Timeline.md"));
-    }
-    if folder.join(NOTE_PATHS).exists() {
-        out.push(folder.join(NOTE_PATHS));
-    }
+    let own = ["Timeline.md", NOTE_PATHS].map(|name| folder.join(name));
+    out.extend(own.into_iter().filter(|path| path.exists()));
     for file in fs::read_dir(folder).map_err(|error| scan_fault(folder, &error))? {
         let path = file.map_err(|error| scan_fault(folder, &error))?.path();
         if splat::content::is_note_file(&path) && !out.contains(&path) {
@@ -365,10 +361,6 @@ pub fn update_details(
     write_note_over(&note.path, &text, &patched)
         .map_err(|refusal| refusal.unwrap_or_else(|| NOTE_CHANGED.to_owned()))?;
     parse_note(&note.path, &patched).ok_or_else(|| "The note could not be read back.".to_owned())
-}
-
-pub fn note_identity(path: &Path, text: &str) -> Option<Uuid> {
-    parse_note(path, text).map(|note| note.id)
 }
 
 #[allow(
@@ -540,10 +532,6 @@ pub fn notes_part_start(body: &str) -> usize {
     section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
 }
 
-fn what_happened_end(body: &str) -> usize {
-    section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end)
-}
-
 fn line_end(body: &str, next: usize) -> usize {
     next - usize::from(next < body.len())
 }
@@ -608,7 +596,8 @@ pub fn insert_in_note(body: &mut String, words: &str) -> usize {
 }
 
 fn fresh_line_in_note(body: &str) -> FreshLine {
-    fresh_line_at(body, what_happened_end(body))
+    let end = section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end);
+    fresh_line_at(body, end)
 }
 
 pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
@@ -689,42 +678,32 @@ struct TemplateHeader {
 }
 
 fn template_header(body: &str, note: &Note, campaign: &str) -> Option<TemplateHeader> {
+    let after_blank = |at: usize| match body[at..].trim_start() {
+        "" => body.len(),
+        rest => body[..body.len() - rest.len()]
+            .rfind('\n')
+            .map_or(at, |end| at.max(end + 1)),
+    };
+    let line = |at: usize| body[at..].split_inclusive('\n').next().unwrap_or_default();
     let heading = session_heading(note.number, &note.title);
-    let mut lines = body.split_inclusive('\n').peekable();
-    let mut at = 0;
-    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
-        at += blank.len();
+    let start = after_blank(0);
+    if line(start).trim_end() != heading {
+        return None;
     }
-    let title = lines.next_if(|line| line.trim_end() == heading)?;
-    let heading = at..at + heading.len();
-    at += title.len();
-    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
-        at += blank.len();
-    }
-    let date = lines
-        .next_if(|line| {
-            let line = line.trim_end_matches(['\r', '\n']);
-            !note.date.is_empty()
-                && (line == note.date
-                    || (!campaign.is_empty()
-                        && line
-                            .strip_prefix(&note.date)
-                            .and_then(|suffix| suffix.strip_prefix(", "))
-                            == Some(campaign)))
-        })
-        .map(|line| {
-            let start = at;
-            at += line.len();
-            start
-        });
-    at += lines
-        .take_while(|line| line.trim().is_empty())
-        .map(str::len)
-        .sum::<usize>();
+    let at = after_blank(start + line(start).len());
+    let words = line(at).trim_end_matches(['\r', '\n']);
+    let dated = words.strip_prefix(&note.date).is_some_and(|rest| {
+        rest.is_empty() || !campaign.is_empty() && rest.strip_prefix(", ") == Some(campaign)
+    });
+    let dated = dated && !note.date.is_empty();
     Some(TemplateHeader {
-        heading,
-        date,
-        content: at,
+        heading: start..start + heading.len(),
+        date: dated.then_some(at),
+        content: if dated {
+            after_blank(at + line(at).len())
+        } else {
+            at
+        },
     })
 }
 
@@ -1482,12 +1461,6 @@ impl Draft {
     }
 
     pub fn undo_rewards(&mut self, note: Uuid, id: &str) -> Result<Option<String>, ActFault> {
-        if !self
-            .rewards_now()
-            .is_some_and(|record| record.live.iter().any(|block| block.id == id))
-        {
-            return Err(ActFault::LineChanged);
-        }
         if !self.unsaved() {
             self.check_for_act(note)?;
         }

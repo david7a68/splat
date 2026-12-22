@@ -228,17 +228,13 @@ pub(super) fn compact_plan(
     if !only_planned_links {
         return None;
     }
-    let group_count = group_rows.len();
-    let counts = [
-        (fight_count, "fight", "fights"),
-        (group_count, "group", "groups"),
-        (scenes.len(), "scene", "scenes"),
-        (events, "event", "events"),
-    ]
-    .into_iter()
-    .filter(|(count, _, _)| *count > 0)
-    .map(|(count, one, many)| design::count(count, one, many))
-    .collect::<Vec<_>>();
+    let mut counts = vec![
+        design::count(fight_count, "fight", "fights"),
+        design::count(group_rows.len(), "group", "groups"),
+        design::count(scenes.len(), "scene", "scenes"),
+        design::count(events, "event", "events"),
+    ];
+    counts.retain(|words| !words.is_empty());
     let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
     Some(if beside {
         (found.heading.start..found.words.end, None)

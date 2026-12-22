@@ -264,12 +264,18 @@ impl Sessions {
 
     fn raise(&mut self, clip: Clip, session: Uuid, words: String, recording: &Path) {
         self.dismiss_notice(recording);
-        self.notices.push(Notice {
-            clip,
-            words,
-            session,
-            recording: recording.to_owned(),
-        });
+        if !clip.needs_dm() {
+            self.acts.say(recording.display(), words.clone());
+            self.acts.owned_by(session);
+        }
+        if clip != Clip::New {
+            self.notices.push(Notice {
+                clip,
+                words,
+                session,
+                recording: recording.to_owned(),
+            });
+        }
     }
 
     /// The notice for the rail: first what needs the DM.
@@ -414,18 +420,15 @@ impl Sessions {
         let label = self.label_of(request.session)?;
         let other = match request.switch_from {
             Some(id) => {
-                let active = self.label_of(id).map_or_else(
-                    || "the missing session".to_owned(),
-                    |name| format!("“{name}”"),
-                );
-                if request.fight.is_some() {
-                    format!(
+                let active = self.label_of(id).map(|name| format!("“{name}”"));
+                let active = active.as_deref().unwrap_or("the missing session");
+                match request.fight {
+                    Some(_) => format!(
                         "The fight is in {active}. Record that session or pause the fight before switching to “{label}”."
-                    )
-                } else {
-                    format!(
+                    ),
+                    None => format!(
                         "You are playing {active}. Switching to “{label}” moves play and new notes there."
-                    )
+                    ),
                 }
             }
             None => match dated {
@@ -509,8 +512,9 @@ impl Sessions {
             .or(empty.then_some(false));
         let (clip, words) = match (held, live.recorder.health()) {
             (None, _) => {
-                let words = "Please check the Recordings folder for moved or hidden WAV files.";
-                let words = format!("Splat could not verify the recording of “{label}”. {words}");
+                let words = format!(
+                    "Splat could not verify the recording of “{label}”. Please check the Recordings folder for moved or hidden WAV files."
+                );
                 (Clip::Check, words)
             }
             (Some(held), Health::Stopped(said)) => {
@@ -529,8 +533,9 @@ impl Sessions {
                     NO_MICROPHONE => "Choose an input, then record again.",
                     _ => "Check the microphone, then record again.",
                 };
-                let words = "The recording of";
-                let words = format!("{words} “{label}” stopped by itself: {reason}. {kept} {next}");
+                let words = format!(
+                    "The recording of “{label}” stopped by itself: {reason}. {kept} {next}"
+                );
                 (Clip::Stopped, words)
             }
             (Some(true), _) => {
@@ -539,13 +544,7 @@ impl Sessions {
             }
             (Some(false), _) => (Clip::New, format!("Nothing was recorded for “{label}”.")),
         };
-        if !clip.needs_dm() {
-            self.acts.say(path.display(), words.clone());
-            self.acts.owned_by(session);
-        }
-        if clip != Clip::New {
-            self.raise(clip, session, words, &path);
-        }
+        self.raise(clip, session, words, &path);
         self.refresh_recordings();
         if let Some(restart) = finished.restart
             && let Err(error) =
@@ -776,10 +775,6 @@ impl Sessions {
             Some(status) => owned::write(state, status.as_bytes()).ok(),
             None => owned::remove(state).ok(),
         };
-        if !clip.needs_dm() {
-            self.acts.say(path.display(), words.clone());
-            self.acts.owned_by(session);
-        }
         self.raise(clip, session, words, &path);
         let reading = self.reading.as_mut();
         if let Some(reading) = reading.filter(|reading| reading.recording == path) {

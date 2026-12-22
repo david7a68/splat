@@ -4,9 +4,11 @@ use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::{DraftAct, Notice};
 use crate::sessions::{Clip, Draft, DraftState};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
+    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window,
 };
 use theme::{Density, S, XS};
+
+use super::recordings::open_settings;
 
 fn id(at: usize, label: &str) -> ElementId {
     ElementId::Name(SharedString::from(format!("banner-{at}-{label}")))
@@ -83,9 +85,7 @@ fn recorder(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot
             }
             Err(reason) => {
                 words.push_str(reason);
-                choices.push(button(0, "Choose an input", true, cx, |root| {
-                    root.app.open_recording_settings(None);
-                }));
+                choices.push(button(0, "Choose an input", true, cx, open_settings));
             }
         }
     }
@@ -114,15 +114,13 @@ fn notice(notice: &Notice, at: usize, cx: &Context<SplatRoot>) -> AnyElement {
     let open = button(at, "Open in Session", at == 0, cx, move |root| {
         root.app.sessions.open_recording(session, path.clone());
     });
-    let message = kit::Message::new(tone, notice.words.clone()).action(open);
     let (name, path) = ("Dismiss this message", notice.recording.clone());
     let dismiss = kit::IconButton::new(id(at, name), icons::CLOSE, name)
         .on_click(kit::clicked(cx, move |root| {
             root.app.sessions.dismiss_notice(&path)
         }));
-    let row = kit::flex_row().items_start().gap(S);
-    let words = div().flex_1().min_w_0().child(message);
-    row.child(words).child(dismiss).into_any_element()
+    let message = kit::Message::new(tone, notice.words.clone()).action(open);
+    message.dismiss(dismiss).into_any_element()
 }
 
 fn files(root: &SplatRoot, rows: &mut Vec<AnyElement>, cx: &Context<SplatRoot>) {
@@ -185,7 +183,7 @@ fn draft_warning(
                 }
             };
             warning(format!("{subject} changed on disk. {words}"))
-                .action(copy_draft(root, draft, template, at, cx))
+                .copy_draft(id(at, "Copy my draft"), draft.body.shared())
                 .action(act(RELOAD_DRAFT.to_owned(), DraftAct::Reload))
                 .action(act(OVERWRITE_DRAFT.to_owned(), DraftAct::Overwrite))
         }
@@ -229,31 +227,4 @@ fn draft_warning(
     let refused = draft.save_again_error();
     let refused = refused.map(|why| kit::Message::new(Tone::Error, format!("{subject}: {why}")));
     refused.into_iter().chain([message]).collect()
-}
-
-fn copy_draft(
-    root: &SplatRoot,
-    draft: &Draft,
-    template: bool,
-    at: usize,
-    cx: &Context<SplatRoot>,
-) -> kit::Button {
-    let revision = draft.body.revision();
-    let copied = root.pages.sessions.copied_draft.as_ref();
-    let copied = copied.and_then(kit::Copied::owner) == Some(&revision);
-    let label = "Copy my draft";
-    kit::Button::secondary(id(at, label), label)
-        .copied(copied)
-        .icon(if copied { icons::OK } else { icons::COPY })
-        .density(Density::Read)
-        .on_click(cx.listener(move |root, _, window, cx| {
-            let draft = root.app.sessions.editor_draft(template);
-            let Some(draft) = draft.filter(|draft| draft.body.revision() == revision) else {
-                return;
-            };
-            let words = draft.body.snapshot().words.to_string();
-            root.pages.sessions.copied_draft =
-                Some(kit::Copied::write(revision, words, window, cx));
-            cx.notify();
-        }))
 }

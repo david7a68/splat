@@ -1,6 +1,7 @@
 //! The notebook. One panel can sit to the left of the draft. Lookup belongs
 //! to the window on the right.
 use super::super::timeline;
+use super::recordings::open_settings;
 use super::{NoteView, SessionKey, clip_status, comparison, with_plan};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -13,16 +14,21 @@ use gpui::{
 };
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
-pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
-    let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
+fn least_left() -> Pixels {
+    super::LIST_MIN + Density::Read.control() * 2. + XS
+}
+
+/// `least`: the least width of the panel. `page`: the width that the page keeps beside it.
+fn column(least: Pixels, page: Pixels, limit: Pixels) -> kit::EdgeColumn {
     let natural = ((limit - L) * 0.375).clamp(least, px(640.));
-    kit::EdgeColumn::new(
-        kit::edge::SESSIONS,
-        kit::edge::Side::Left,
-        natural,
-        least..=theme::PANEL_DRAG_MAX_WIDTH,
-    )
-    .page_keeps((width - least).min((width * 0.56).min(theme::PANEL_MIN_WIDTH + L)))
+    let widths = least..=theme::PANEL_DRAG_MAX_WIDTH;
+    kit::EdgeColumn::new(kit::edge::SESSIONS, kit::edge::Side::Left, natural, widths)
+        .page_keeps(page)
+}
+
+pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
+    let page = (width * 0.56).min(theme::PANEL_MIN_WIDTH + L);
+    column(least_left(), page.min(width - least_left()), limit)
 }
 
 pub(super) fn render(
@@ -59,23 +65,18 @@ pub(super) fn render(
     let canvas = shown && panel == Panel::Canvas;
     let stacked = paired && narrow;
     let left = if canvas {
-        let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
+        let least = least_left();
+        let natural = ((width - L) * (2. / 3.)).max(least);
         kit::EdgeColumn::new(
             kit::edge::CANVAS,
             kit::edge::Side::Left,
-            ((width - L) * (2. / 3.)).max(least),
+            natural,
             least..=width,
         )
         .page_keeps((width - least).min(theme::PANEL_MIN_WIDTH + L))
     } else if paired && !stacked {
-        let least = theme::PANEL_MIN_WIDTH + S;
-        kit::EdgeColumn::new(
-            kit::edge::SESSIONS,
-            kit::edge::Side::Left,
-            ((limit - L) * 0.375).clamp(least, px(640.)),
-            least..=theme::PANEL_DRAG_MAX_WIDTH,
-        )
-        .page_keeps(theme::PANEL_MIN_WIDTH + L)
+        let least = theme::PANEL_MIN_WIDTH;
+        column(least + S, least + L, limit)
     } else {
         left_column(width, limit)
     };
@@ -180,7 +181,7 @@ pub(super) fn render(
                 .child(kit::layer::room_end()),
         );
     }
-    let note = super::note::render(root, NoteView::Page, window, cx);
+    let note = super::note::render(root, NoteView::Page, window, cx).0;
     let writing = kit::v_flex()
         .flex_1()
         .min_h_0()
@@ -215,7 +216,7 @@ fn left_editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let note = super::note::render(root, NoteView::Left, window, cx);
+    let note = super::note::render(root, NoteView::Left, window, cx).0;
     let tools = super::note::handle(root, NoteView::Left).map(|left| {
         let label = source_word(&left, cx);
         kit::button::line([kit::Button::quiet("session-left-source", label)
@@ -230,6 +231,13 @@ fn left_editor(
     let column = kit::v_flex().size_full().gap(XS);
     let note = div().flex_1().min_h_0().child(note);
     column.child(note).children(tools).into_any_element()
+}
+
+fn play_this_one(id: &'static str, cx: &Context<SplatRoot>) -> kit::Button {
+    let play = |root: &mut SplatRoot| root.app.sessions.gv_play_this_one();
+    kit::Button::secondary(id, "Play this one")
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, play))
 }
 
 fn source_word(editor: &kit::NoteHandle, cx: &gpui::App) -> &'static str {
@@ -254,11 +262,7 @@ fn messages(
         None
     };
     let dated = dated.map(|words| {
-        let play = kit::Button::secondary("session-play-this-one", "Play this one")
-            .density(Density::Read)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.gv_play_this_one()
-            }));
+        let play = play_this_one("session-play-this-one", cx);
         kit::Message::new(kit::Tone::Warning, words).action(play)
     });
     let elsewhere = sessions.events_go_elsewhere(group_open).map(|words| {
@@ -400,9 +404,8 @@ pub(super) fn record_control(
     let question = open.then(|| record_question(root, window, opening, cx));
     let blocked = root.app.sessions.record_blocked(&root.app.processing);
     let settings = blocked.is_some().then(|| {
-        kit::Link::new("record-settings", "Recording settings").on_click(kit::clicked(cx, |root| {
-            root.app.open_recording_settings(None)
-        }))
+        let link = kit::Link::new("record-settings", "Recording settings");
+        link.on_click(kit::clicked(cx, open_settings))
     });
     let content = div().children(question.flatten());
     let button = kit::Button::secondary("session-record", "Record")
@@ -426,13 +429,8 @@ fn record_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         let time = clock(live.recorder.seconds());
         detail = format!("{detail} · {time} recorded");
         let input = kit::Button::quiet("session-check-input", "Check the input in Settings");
-        check = Some(
-            input
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.open_recording_settings(None)
-                })),
-        );
+        let input = input.density(Density::Read);
+        check = Some(input.on_click(kit::clicked(cx, open_settings)));
     }
     let owner = (sessions.gv_selected() != Some(live.session)).then(|| live.label.clone());
     let owner = owner.map(|label| {
@@ -491,19 +489,13 @@ fn record_question(
             |root, _, window, cx| {
                 kit::menu::close_open_popup(window, cx);
                 root.app.sessions.asks_to_record = true;
-                root.app.open_recording_settings(None);
+                open_settings(root);
                 cx.notify();
             },
         )));
     }
     if play {
-        let play = kit::Button::secondary("record-play-this-one", "Play this one");
-        message = message.action(
-            play.density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_play_this_one();
-                })),
-        );
+        message = message.action(play_this_one("record-play-this-one", cx));
     }
     if let Some(owner) = request.switch_from {
         let gone = root.app.sessions.gv_note_of(owner).is_none();
@@ -671,7 +663,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(name.map(|name| kit::text(Type::Title, c.text, name)))
         .children(status);
     let has_draft = root.app.sessions.gv_has_draft();
-    let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx));
+    let editor = has_draft.then(|| super::note::render(root, NoteView::Page, window, cx).0);
     let scope = kit::UndoScope::new("session-gone");
     let footer = super::acts(
         root,

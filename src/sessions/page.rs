@@ -554,11 +554,6 @@ impl Sessions {
             || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
     }
 
-    pub fn gv_folder_fault(&self) -> String {
-        let fault = self.folder_problem();
-        fault.unwrap_or_else(|| "The session folder is not available.".to_owned())
-    }
-
     pub fn gv_notes(&self) -> &[Note] {
         &self.notes
     }
@@ -684,18 +679,12 @@ impl Sessions {
         }
     }
 
-    pub fn chosen_session(&self) -> Option<Option<Uuid>> {
-        match self.events_to {
-            EventTarget::Chosen(session) => Some(session),
-            _ => None,
-        }
-    }
-
     fn destination(&self) -> Option<Option<Uuid>> {
         match self.events_to {
             EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
             EventTarget::Playing(id) => Some(Some(id)),
-            _ => self.chosen_session(),
+            EventTarget::Chosen(session) => Some(session),
+            EventTarget::Latest => None,
         }
     }
 
