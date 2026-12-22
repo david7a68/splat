@@ -220,7 +220,7 @@ impl Encounters {
                 .ok_or_else(|| format!("{path} holds another note now."))
         };
         let moved = || self.snapshot.as_ref()?.own_file(open.id()?);
-        let again = read(path).or_else(|why| moved().map_or(Err(why), |(path, _)| read(&path)));
+        let again = read(path).or_else(|why| moved().map_or(Err(why), |(path, _)| read(path)));
         again.map(|again| {
             Some(Open {
                 from_session: open.from_session,
