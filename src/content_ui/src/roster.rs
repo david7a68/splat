@@ -1,5 +1,5 @@
 //! An encounter's groups with their members, and the words that describe them.
-use crate::design::{self, Tone, outcome};
+use crate::design::{self, Tone};
 use splat::content::{
     Entry,
     overrides::{Base, Overrides, Resolved, Row},
@@ -246,22 +246,4 @@ pub fn change_preview(row: &Row) -> String {
 pub fn calendar_date(seconds: u64) -> String {
     let at = jiff::Timestamp::from_second(seconds as i64).unwrap_or_default();
     at.strftime("%Y-%m-%d").to_string()
-}
-
-impl outcome::Fault for MemberFault {
-    fn severity(&self) -> outcome::Severity {
-        match self.tone() {
-            Tone::Error => outcome::Severity::CannotRead,
-            _ => outcome::Severity::NeedsFixing,
-        }
-    }
-
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a member fault’s words are the loader’s, with the DM’s names in them"
-    )]
-    fn cause(&self) -> outcome::Sentence {
-        outcome::Sentence::outside(self.text.as_str())
-            .unwrap_or(crate::sentence!("This member cannot join."))
-    }
 }
