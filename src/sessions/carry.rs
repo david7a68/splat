@@ -1062,10 +1062,8 @@ mod tests {
         // An open code block in either note stops the act.
         let marsh = format!("{template}```\nWest gate\n");
         let marsh = note(dir.path(), 12, "Marsh", &marsh);
-        assert_eq!(
-            carry(&shore, &read(&marsh)).unwrap_err().words(),
-            "A code block in Session 12 is not closed. Close it, then try again."
-        );
+        let why = "A code block in Session 12 is not closed. Close it, then try again.";
+        assert_eq!(carry(&shore, &read(&marsh)).unwrap_err().words(), why);
         let mark = "## Recap of last time\n";
         let open = shore.replace(mark, &format!("{mark}\n```\nNorth signal\n"));
         assert!(carry(&open, &read(&lake)).is_err());

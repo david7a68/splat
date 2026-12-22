@@ -412,11 +412,7 @@ mod tests {
         let source =
             format!("A [[Bridge Ambush]] before [[Timeline#^{id}|Old name]].\n\n![[map.png]]");
         let raw = words_to_read(&source);
-        assert_eq!(
-            raw.trim(),
-            source,
-            "the reader resolves links in the source note"
-        );
+        assert_eq!(raw.trim(), source, "the reader resolves the links");
         let rendered =
             crate::world::with_named_links(&raw, &Default::default(), &Default::default());
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
@@ -427,16 +423,10 @@ mod tests {
             text: words_to_read(body).into(),
             at: "## ".len(),
         };
-        assert_eq!(
-            excerpt_source(body, &excerpt),
-            body.rfind("Ambush"),
-            "the jump skips the empty heading with the same name"
-        );
-        assert_eq!(
-            excerpt_source("## Ambush\n\nA new plan.\n", &excerpt),
-            None,
-            "a changed passage cannot receive the old jump"
-        );
+        // The jump skips an empty heading of the same name, and a changed passage has no place.
+        assert_eq!(excerpt_source(body, &excerpt), body.rfind("Ambush"));
+        let changed = "## Ambush\n\nA new plan.\n";
+        assert_eq!(excerpt_source(changed, &excerpt), None);
     }
 
     #[test]

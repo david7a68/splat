@@ -1400,9 +1400,7 @@ mod tests {
         fs::write(&place, "# Ash Pack\nA place, not the group.").unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
         assert_eq!(words(&sessions), "[[Ash Pack#Members]]\n");
-        let mut acts = sessions.acts.newest_first();
-        assert!(acts.any(design::acts::Acts::is_refusal));
-        drop(acts);
+        assert!((sessions.acts.newest_first()).any(design::acts::Acts::is_refusal));
         fs::remove_file(place).unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
         assert_eq!(words(&sessions), "[[Cinder Pack#Members]]\n");
@@ -1439,16 +1437,12 @@ mod tests {
         assert!(undo(&mut sessions, label).is_some());
         assert_eq!(read(), [before[0].clone(), outside.clone()]);
         fs::write(&paths[1], &new[1]).unwrap();
-        assert_eq!(
-            undo(&mut sessions, label),
-            None,
-            "the rest comes back later"
-        );
+        assert_eq!(undo(&mut sessions, label), None, "the rest");
         assert_eq!(read(), before);
         // A write that fails names its note, in the update and in its Undo.
         let failing = |on: bool| {
-            let file = on.then(|| (paths[0].clone(), 28));
-            splat_content_ui::note_draft::FAILING_FILE.set(file);
+            use splat_content_ui::note_draft::FAILING_FILE;
+            FAILING_FILE.set(on.then(|| (paths[0].clone(), 28)));
         };
         let file = crate::sessions::path_name(&paths[0]);
         failing(true);
@@ -1593,7 +1587,6 @@ mod tests {
         }
     }
 
-    /// Everything unsent comes back after a crash, at its own session, and submits nothing.
     #[test]
     fn recovered_session_work_keeps_its_owner_and_the_details_it_opened_with() {
         let (_dirs, [a, b]) = two_campaigns();
@@ -1739,10 +1732,8 @@ mod tests {
         sessions.discard_folder();
         fs::write(&mine, "Changed outside").unwrap();
         sessions.gv_form_set(FormField::Number, " 2 ");
-        assert_eq!(
-            sessions.form_ready().unwrap().unwrap(),
-            "Session 2 - Unsent.md"
-        );
+        let file = sessions.form_ready().unwrap().unwrap();
+        assert_eq!(file, "Session 2 - Unsent.md");
         sessions.gv_form_create(&book);
         sessions.recover(&mut drafts);
         assert!(sessions.form.is_none() && drafts.is_empty());

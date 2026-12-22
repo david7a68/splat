@@ -421,10 +421,9 @@ mod tests {
         let shown = RecordingShown::of(&list[0].path);
         write("other.wav", &wav);
         fs::rename(folder.join("other.wav"), &list[0].path).unwrap();
-        assert_eq!(
-            delete_recording(&shown).unwrap(),
-            "Deleted 2026-11-01 21-00.transcript.md and 2026-11-01 21-00.state.txt. 2026-11-01 21-00.wav stays. It changed after you chose Delete."
-        );
+        let told = delete_recording(&shown).unwrap();
+        let kept = "Deleted 2026-11-01 21-00.transcript.md and 2026-11-01 21-00.state.txt. 2026-11-01 21-00.wav stays. It changed after you chose Delete.";
+        assert_eq!(told, kept);
         for one in &list {
             delete_recording(&RecordingShown::of(&one.path)).unwrap();
         }
@@ -438,19 +437,16 @@ mod tests {
         assert_eq!(shown.contents(), "Summary, Raw transcript");
         write("evening.summary.md", b"Synced summary");
         write("evening.review.md", b"A review");
-        assert_eq!(
-            delete_recording(&shown).unwrap(),
-            "Deleted evening.transcript.md. evening.summary.md stays. It changed after you chose Delete. evening.review.md stays. It changed after you chose Delete."
-        );
+        let told = delete_recording(&shown).unwrap();
+        let kept = "Deleted evening.transcript.md. evening.summary.md stays. It changed after you chose Delete. evening.review.md stays. It changed after you chose Delete.";
+        assert_eq!(told, kept);
         let summary = folder.join("evening.summary.md");
         assert_eq!(fs::read(&summary).unwrap(), b"Synced summary");
         // One file that cannot go stops only itself, and the words name it and why.
         let data = dir.path().join("data");
         let trash = data.join("Trash/files/evening.transcript.md");
-        set_test_trash(TestTrash {
-            data: Some(data),
-            top: None,
-        });
+        let data = Some(data);
+        set_test_trash(TestTrash { data, top: None });
         write("evening.transcript.md", b"Words");
         let shown = RecordingShown::of(&row.path);
         let shut = std::os::unix::fs::PermissionsExt::from_mode(0o000);
@@ -459,11 +455,8 @@ mod tests {
         fs::remove_file(review).unwrap();
         let told = delete_recording(&shown).unwrap();
         set_test_trash(TestTrash::default());
-        let words = "Moved evening.transcript.md to the Trash. Splat has no permission to read evening.summary.md";
-        assert!(
-            told.starts_with(words) && !told.contains("review"),
-            "{told}"
-        );
+        assert!(!told.contains("review"), "{told}");
+        assert!(told.starts_with("Moved evening.transcript.md to the Trash. Splat has no permission to read evening.summary.md"));
         assert!(trash.exists() && summary.exists());
     }
 }
