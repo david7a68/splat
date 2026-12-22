@@ -1848,7 +1848,6 @@ pub struct CampaignDocument {
     pub text: String,
     pub selections: Vec<PackageSelection>,
     keep_by_name: BTreeMap<Uuid, String>,
-    /// The choices by name, with the id of a package that the list also has by id.
     /// Lines that name a package, each with the choice of a second line that gives its ID.
     unresolved: Vec<(Option<PackageSelection>, PackageSelection)>,
 }

@@ -897,7 +897,7 @@ fn library_author() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     };
-    shell.click("2 older results");
+    shell.click("3 older results");
     shell.expect_unclipped("Undo discard of New package");
     mode(0o555);
     shell.click("Undo create Cinder Hound");
@@ -2946,7 +2946,7 @@ fn package_rename() {
     );
     assert!(
         reader_shows(&mut shell, "Links now say “Ash Wolf”.")
-            && shell.has_target("Undo link update")
+            && shell.has_target("Undo link update to Ash Wolf")
             && !shell.has_target("Update 1 link")
             && !reader_shows(&mut shell, offer),
         "the result and its Undo replace the offer: {:?}",
@@ -3011,7 +3011,7 @@ fn package_rename() {
     open_row(&mut shell, "Ash Wolf · ");
     shell.click("1 older result");
     assert!(reader_shows(&mut shell, "Links now say “Ash Wolf”."));
-    shell.click("Undo link update");
+    shell.click("Undo link update to Ash Wolf");
     loaded(&mut shell);
     assert!(
         std::fs::read_to_string(&path)
@@ -3173,11 +3173,9 @@ fn package_rename() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(entries.iter().filter(|entry| entry.id == id).count(), 1);
     assert!(!shell.library_dirty(), "saved");
-    assert!(
-        shell.read_app(|app| app
-            .library
-            .reading()
-            .is_some_and(|open| open.file.1 == "Moved/Ash Exposure.md")),
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()),
+        Some(moved),
         "the open entry is the moved file"
     );
     assert!(!shell.has_target("Undo save"));

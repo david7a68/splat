@@ -6,6 +6,7 @@ use crate::content_workspace::{
 };
 use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
 use splat_campaign::file_batch::{Action, FileAct, Print};
+use std::rc::Rc;
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
     "Another file has this entry’s id. Make one of them a separate entry first.";
@@ -148,6 +149,16 @@ fn deleted_words(name: &str, users: &EntryUsers) -> String {
     words
 }
 
+/// A saved entry with a new name, and the links that still have its old one.
+struct Renamed {
+    path: PathBuf,
+    file: FileId,
+    saved: String,
+    old: String,
+    new: String,
+    count: usize,
+}
+
 /// The results of an act on a file, and of an act on its draft only.
 pub(super) fn file_object(path: &Path) -> String {
     path.display().to_string()
@@ -220,8 +231,6 @@ impl Library {
         self.save();
         !self.dirty()
     }
-
-    // Edits.
 
     pub fn set_source(&mut self, source: bool) {
         let Some(note) = self.open_note().filter(|note| note.fault.is_none()) else {
@@ -305,8 +314,6 @@ impl Library {
         );
         self.draft.replace(text);
     }
-
-    // The file on disk.
 
     /// The one other file with the entry's id in these folders.
     fn moved_file(
@@ -476,8 +483,6 @@ impl Library {
         }
     }
 
-    // Save.
-
     pub fn save(&mut self) {
         if self.form == Form::Closed && self.editable() && self.save_state().can_save() {
             self.write(false);
@@ -580,8 +585,6 @@ impl Library {
         self.content_changed.lookup.add(file);
     }
 
-    // Links to a renamed entry.
-
     fn offer_link_update(&mut self, path: &Path, old: String, new: String) {
         let (Some(loaded), Some(at)) = (&self.loaded, self.open) else {
             return;
@@ -604,29 +607,41 @@ impl Library {
         if count == 0 {
             return;
         }
-        let file = loaded.notes[at].file();
+        let renamed = Rc::new(Renamed {
+            path: path.to_owned(),
+            file: loaded.notes[at].file(),
+            saved: self.draft.as_str().to_owned(),
+            old,
+            new,
+            count,
+        });
+        self.say_links(renamed);
+    }
+
+    fn say_links(&mut self, renamed: Rc<Renamed>) {
+        let Renamed { path, old, new, .. } = &*renamed;
         self.acts.say(
             format!("links {}", path.display()),
             format!("Change links from “{old}” to “{new}”."),
         );
-        let label = format!("Update {}", design::count(count, "link", "links"));
-        let (path, saved) = (path.to_owned(), self.draft.as_str().to_owned());
+        let label = format!("Update {}", design::count(renamed.count, "link", "links"));
         self.acts.offer(label, move |desk: &mut World| {
             let (library, _) = desk.library();
-            if let Err(why) = library.update_links(&path, &file, &saved, &old, &new) {
+            if let Err(why) = library.update_links(&renamed) {
                 library.acts.refuse(why);
             }
         });
     }
 
-    fn update_links(
-        &mut self,
-        path: &Path,
-        (owner, relative): &FileId,
-        saved: &str,
-        old: &str,
-        new: &str,
-    ) -> Result<(), String> {
+    fn update_links(&mut self, renamed: &Rc<Renamed>) -> Result<(), String> {
+        let Renamed {
+            path,
+            file: (owner, relative),
+            saved,
+            old,
+            new,
+            ..
+        } = &**renamed;
         if let Some(why) = self.page_locked() {
             return Err(why.into());
         }
@@ -636,7 +651,7 @@ impl Library {
             .filter(|_| !self.stale && self.pending.is_none());
         let loaded = loaded.ok_or("Wait for the Library to load.")?;
         let at = loaded.file(*owner, relative);
-        let unchanged = || std::fs::read_to_string(path).is_ok_and(|text| text == saved);
+        let unchanged = || std::fs::read_to_string(path).is_ok_and(|text| text == *saved);
         if !at.is_some_and(|at| loaded.can_rename_links(at, old, new)) || !unchanged() {
             return Err(LINKS_NOT_CHANGED.into());
         }
@@ -665,10 +680,11 @@ impl Library {
         }
         roots.iter().for_each(|root| self.wrote(root.clone()));
         let words = format!("Links now say “{new}”. {details}");
+        let renamed = Rc::clone(renamed);
         self.did(
             format!("links {}", path.display()),
             words.trim_end().to_owned(),
-            "Undo link update".into(),
+            format!("Undo link update to {new}"),
             move |library, _| {
                 let undone = edits.undo().map_err(|report| report.words())?;
                 roots.iter().for_each(|root| library.wrote(root.clone()));
@@ -676,6 +692,7 @@ impl Library {
                     details if details.is_empty() => {}
                     details => library.acts.say("links left", details),
                 }
+                library.say_links(Rc::clone(&renamed));
                 Ok(())
             },
         );
@@ -728,7 +745,7 @@ impl Library {
         }
     }
 
-    fn problem_line(&self) -> Option<usize> {
+    pub(super) fn problem_line(&self) -> Option<usize> {
         let note = self.open_note()?;
         repair_problem(&note.path, &self.draft)
             .1
@@ -789,8 +806,6 @@ impl Library {
         }
         lines
     }
-
-    // The words over the entry.
 
     pub fn title(&self) -> String {
         let Some(note) = self.open_note() else {
@@ -922,8 +937,6 @@ impl Library {
         })
     }
 
-    // The ways to end a double.
-
     pub fn repairs(&mut self) -> Arc<Vec<Repair>> {
         let (Some(at), Some(loaded)) = (self.open, &self.loaded) else {
             return Arc::default();
@@ -978,8 +991,6 @@ impl Library {
         );
         Ok(())
     }
-
-    // Other acts on the entry.
 
     /// The entry with its saved text, to copy elsewhere.
     pub fn copy_open(&mut self) {

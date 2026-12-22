@@ -146,8 +146,6 @@ impl Library {
         !self.package.path.is_empty() || self.package.creation.changed()
     }
 
-    // A new entry.
-
     pub fn open_new_entry(&mut self) {
         self.use_reader();
         self.form = Form::Entry;
@@ -167,7 +165,16 @@ impl Library {
 
     pub fn edit_new_entry(&mut self, edit: impl FnOnce(&mut NewEntry)) {
         edit(&mut self.new_entry);
-        self.acts.changed(NEW_ENTRY);
+        self.form_changed(NEW_ENTRY);
+    }
+
+    /// The last refusal and the discard of the form were for its old words.
+    fn form_changed(&mut self, form: &str) {
+        self.acts.changed(form);
+        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act));
+        if let Some(id) = refusal.map(|act| act.id) {
+            self.acts.dismiss(id);
+        }
     }
 
     /// The folder that gets the new entry: the chosen one, or else the one that the page shows.
@@ -339,8 +346,6 @@ impl Library {
         Ok(())
     }
 
-    // Packages.
-
     pub fn open_package_form(&mut self, focus: PackageFocus) {
         self.form = Form::Packages;
         self.focus_package = Some(focus);
@@ -364,7 +369,7 @@ impl Library {
 
     pub fn edit_new_package(&mut self, edit: impl FnOnce(&mut NewPackage)) {
         edit(&mut self.package.creation);
-        self.acts.changed(NEW_PACKAGE);
+        self.form_changed(NEW_PACKAGE);
     }
 
     pub fn add_blocked(&self) -> Option<&'static str> {

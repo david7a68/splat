@@ -183,8 +183,6 @@ fn entry_file(note: &Note) -> Option<EntryFile> {
 }
 
 impl Library {
-    // Results.
-
     /// Keep the result of an act on `object` with its Undo. The Undo waits for an open draft.
     fn did(
         &mut self,
@@ -267,8 +265,6 @@ impl Library {
     pub fn report_error(&mut self, error: String) {
         self.acts.refuse(error);
     }
-
-    // Loading.
 
     pub fn loading(&self) -> bool {
         self.pending.is_some()
@@ -392,8 +388,6 @@ impl Library {
             self.follow_section(at);
         }
     }
-
-    // The open entry.
 
     fn note(&self, at: usize) -> Option<&Note> {
         self.loaded.as_ref()?.notes.get(at)
@@ -549,8 +543,6 @@ impl Library {
         };
     }
 
-    // Requests of other pages.
-
     pub fn read_from_lookup(
         &mut self,
         file: Option<EntryFile>,
@@ -666,12 +658,13 @@ impl Library {
                     };
                     self.open_entry(at);
                     self.set_source(true);
+                    if let Some(line) = self.problem_line() {
+                        self.focus = Some(Focus::Line(line));
+                    }
                 }
             }
         }
     }
-
-    // The history.
 
     pub fn place(&self) -> Option<Place> {
         Some(Place {

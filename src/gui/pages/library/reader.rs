@@ -90,8 +90,6 @@ pub(crate) fn dismiss_more(root: &SplatRoot, window: &mut Window, cx: &mut gpui:
     }
 }
 
-// The entry in a fight.
-
 enum Fight {
     Start(crate::world::StartFight),
     Add(crate::world::AddToFight),
@@ -179,8 +177,6 @@ fn press_fight(root: &mut SplatRoot, draft: bool, id: Uuid) {
         }
     }
 }
-
-// The tools over the entry.
 
 struct Tool {
     button: AnyElement,
@@ -456,8 +452,6 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
     Some(row.into_any_element())
 }
 
-// What needs the DM's choice.
-
 fn quiet_choice(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -601,8 +595,6 @@ fn link_choices(
     }
     Some(line)
 }
-
-// The pane.
 
 fn head(
     root: &mut SplatRoot,
@@ -911,8 +903,6 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
     }
     .into_any_element()
 }
-
-// Links in the entry's words.
 
 fn destinations(
     index: Index,

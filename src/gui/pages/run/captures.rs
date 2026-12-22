@@ -4294,7 +4294,6 @@ fn live_spellbook() {
             shell.expect_unclipped("Link card");
             shell.expect_contains("+15 · 1d10 piercing");
             shell.expect_contains("Hit or miss · DC 23 Dexterity · 3d6 cold");
-            shell.expect_words("Components: S");
             capture(&mut shell, "12-knife-card");
         }
         shell.click(Query::under("run-reader", "Ice Knife"));

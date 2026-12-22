@@ -321,7 +321,6 @@ impl Library {
         }
     }
 
-    /// The words of a list without rows, and whether other sources can have a match.
     /// Why no row shows, and the wider search that the page offers.
     pub fn empty_words(&self, campaigns: &Campaigns) -> (String, Option<&'static str>) {
         let (view, scope) = (&self.view, self.view.scope);
@@ -411,8 +410,6 @@ impl Library {
             self.delete_entry();
         }
     }
-
-    // Links in the open entry.
 
     pub fn missing_event(&mut self) {
         self.acts.refuse("This event is no longer on the Timeline.");

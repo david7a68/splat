@@ -361,7 +361,8 @@ fn new_package(
     });
     let set_folder = |root: &mut SplatRoot, folder: &Path| {
         let library = &mut root.app.library;
-        if folder != library.package_parent(&root.app.campaigns) {
+        // A path compares equal with and without its last slash.
+        if folder.as_os_str() != library.package_parent(&root.app.campaigns).as_os_str() {
             library.edit_new_package(|form| {
                 form.folder = Some(folder.to_owned());
                 form.folder_changed = true;
