@@ -26,6 +26,7 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     super::layer::get(window, cx).is_some_and(|layers| layers.dialog.is_some())
 }
 
+#[derive(IntoElement)]
 pub struct Dialog {
     id: ElementId,
     title: SharedString,
@@ -54,16 +55,12 @@ impl Dialog {
     }
 
     pub fn present(self, window: &Window, cx: &mut App) -> AnyElement {
-        super::layer::of(window, cx).primary = self
-            .choices
-            .safe
-            .iter()
-            .rev()
-            .find(|action| action.is_primary())
-            .map_or(super::button::Primary::Taken, |action| {
-                super::button::Primary::Reserved(action.element_id().clone())
-            });
-        Presented(self).into_any_element()
+        // The buttons of the page behind are not primary.
+        let mut safe = self.choices.safe.iter().rev();
+        let action = safe.find(|action| action.is_primary());
+        let owner = action.map_or(&self.id, |action| action.element_id());
+        super::layer::of(window, cx).primary = Some(owner.clone());
+        self.into_any_element()
     }
 
     pub fn wide(mut self, width: gpui::Pixels) -> Self {
@@ -100,17 +97,8 @@ struct Keyboard {
     taken: bool,
 }
 
-#[derive(IntoElement)]
-struct Presented(Dialog);
-
-impl RenderOnce for Presented {
+impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.0.draw(window, cx)
-    }
-}
-
-impl Dialog {
-    fn draw(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let keyboard = window.use_keyed_state(self.id.clone(), cx, |_, cx| Keyboard {
             focus: cx.focus_handle(),

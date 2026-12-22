@@ -151,12 +151,9 @@ impl RenderOnce for Pane {
         let body = v_flex().w_full().children(self.body);
         let body_id = (self.id.clone(), "body").into();
         let mut lines = self.footer;
-        let share = if let Some(section) = self.review {
+        if let Some(section) = self.review {
             lines.insert(0, section.into_any_element());
-            0.5
-        } else {
-            results::SHARE
-        };
+        }
         let handle = match &self.scroll {
             BodyScroll::Fixed => None,
             BodyScroll::Column => Some(super::scroll::offset(&body_id, window, cx)),
@@ -169,19 +166,11 @@ impl RenderOnce for Pane {
         };
         let fit = !lines.is_empty() && handle.is_some();
         let compact = fit || self.fit;
-        let room = handle
-            .as_ref()
-            .filter(|_| fit)
-            .map(|handle| results::Room::new(&self.id, handle, window, cx));
-        let below = room
-            .as_ref()
-            .map(results::Room::below_form)
-            .unwrap_or_default();
         let body = match &handle {
             None => body.size_full().into_any_element(),
             Some(handle) => {
                 let column = super::scroll_column(body_id, body).tracked(handle);
-                let column = column.ruled(fit || matches!(self.scroll, BodyScroll::Ruled(_)));
+                let column = column.ruled(matches!(self.scroll, BodyScroll::Ruled(_)));
                 let column = if compact { column.fit() } else { column };
                 match self.scroll {
                     BodyScroll::Column => column,
@@ -233,12 +222,11 @@ impl RenderOnce for Pane {
                     .when(compact, |frame| frame.flex().flex_col().flex_shrink(1.))
                     .when(!compact, |frame| frame.flex_1())
                     .min_h_0()
-                    .child(super::layer::body_room_start(lane, below))
+                    .child(super::layer::room_start(lane))
                     .child(body)
                     .child(super::layer::room_end()),
             )
-            .children(results::footer(self.id, lines, share, room.as_ref()))
-            .children(room.map(|room| room.watch(share)))
+            .children(message_footer(self.id, lines))
     }
 }
 

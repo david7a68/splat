@@ -84,7 +84,7 @@ pub(super) fn line_tip(
 
 pub fn focus_tip(words: SharedString, name: impl Into<SharedString>) -> gpui::Div {
     let name = name.into();
-    super::layer::focus_tip(move |width, _| {
+    super::layer::passive(&"focused-row-hint".into(), move |width, _| {
         super::target(
             tip_box(words)
                 .max_w(width.min(TOOLTIP_WIDTH))

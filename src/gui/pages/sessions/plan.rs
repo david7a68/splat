@@ -587,20 +587,7 @@ fn row_menu(
         .into_iter()
         .chain(moves)
         .fold(menu, kit::MenuButton::item);
-    row_menu_room(menu)
-}
-
-/// A short plan may have one row. Its menu can use the draft below that row.
-fn row_menu_room(menu: kit::MenuButton) -> AnyElement {
-    div()
-        .relative()
-        .child(kit::layer::body_height_start_inset(
-            S + L + menu_lane(),
-            kit::note_editor::frame_inset(),
-        ))
-        .child(menu)
-        .child(kit::layer::room_end())
-        .into_any_element()
+    menu.into_any_element()
 }
 
 /// One row: its lead, title and actions on one line, then the second line and the open details.
@@ -1092,7 +1079,7 @@ impl Draw<'_> {
                         .map(|(at, (_, name))| kit::MenuItem::new(name.clone()).on_click(log(at)));
                     let button = button.icon_after(icons::DOWN);
                     let menu = kit::MenuButton::new(id(format!("scene-log-choice-{key}")), button);
-                    row_menu_room(choices.fold(menu, kit::MenuButton::item))
+                    choices.fold(menu, kit::MenuButton::item).into_any_element()
                 }
             });
         }

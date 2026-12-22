@@ -21,11 +21,9 @@ fn note(words: impl Into<gpui::SharedString>) -> Div {
     kit::text(Type::Small, colors().muted, words)
 }
 
-/// `short`: the layer stays in the column's view.
 pub(super) fn layer(
     state: &Entity<NoteState>,
     id: &ElementId,
-    short: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -102,7 +100,6 @@ pub(super) fn layer(
         &child(id, "links"),
         anchor,
         viewport,
-        short,
         move |widest, tallest| {
             let frame = (padding + theme::HAIRLINE_WIDTH + theme::FOCUS_WIDTH) * 2.;
             let mut tallest = tallest;

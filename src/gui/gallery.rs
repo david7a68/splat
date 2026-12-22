@@ -57,8 +57,6 @@ pub(crate) struct Gallery {
     pub pressed: Vec<&'static str>,
 
     pub fights: Option<usize>,
-    pub gone: Option<u32>,
-    pub revision: u64,
     pub fight: Option<u32>,
     pub picked: Option<kit::Pick<u32>>,
 

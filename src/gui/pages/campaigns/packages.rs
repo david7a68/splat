@@ -896,14 +896,7 @@ fn lists(
     let selected = rows.iter().find(|p| p.selected);
     let width = room - modules_column().width(room, cx) - M;
     let right = entries(root, campaign, selected, width, cx);
-    let right = kit::KeyList::menu_room(
-        div()
-            .relative()
-            .size_full()
-            .child(kit::layer::body_height_start(M))
-            .child(right)
-            .child(kit::layer::room_end()),
-    );
+    let right = kit::KeyList::menu_room(right);
     kit::flex_row()
         .key_context(super::super::save::scope(SaveTarget::Selections))
         .w_full()

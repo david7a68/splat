@@ -328,7 +328,7 @@ fn row(
                 recording_destination(&root.app.processing, recording.audio, true)
             ));
             let focus = kit::focus::own_handle(&id(format!("recording-{words}-{key}")), window, cx);
-            process = process.hint(help.clone()).track(&focus);
+            process = process.track(&focus);
             disclosure = Some((help, kit::focus::due(&focus, window, cx)));
         }
         let blocked = block.as_ref().map(|block| block.words.clone());

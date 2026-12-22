@@ -26,30 +26,12 @@ enum Start {
     Flush,
 }
 
-#[derive(Default)]
-pub(super) enum Primary {
-    #[default]
-    Available,
-    Reserved(ElementId),
-    Taken,
-}
-
-impl Primary {
-    fn take(&mut self, id: &ElementId) -> bool {
-        match self {
-            Self::Taken => return false,
-            Self::Reserved(owner) if owner != id => return false,
-            _ => {}
-        }
-        *self = Self::Taken;
-        true
-    }
-}
-
 #[derive(IntoElement)]
-pub struct ActionButton<const ICON: bool> {
+pub struct Button {
     press: Press,
     label: SharedString,
+    /// The label is one glyph.
+    glyph: bool,
     kind: Kind,
     height: Pixels,
     start: Start,
@@ -58,7 +40,6 @@ pub struct ActionButton<const ICON: bool> {
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
     key: Option<(SharedString, bool)>,
-    key_before: Option<(SharedString, bool)>,
     selected: Option<bool>,
     expanded: Option<bool>,
     compact: bool,
@@ -67,15 +48,15 @@ pub struct ActionButton<const ICON: bool> {
     mark: Option<gpui::AnyElement>,
 }
 
-pub type Button = ActionButton<false>;
-pub type IconButton = ActionButton<true>;
+pub type IconButton = Button;
 
-impl<const ICON: bool> ActionButton<ICON> {
+impl Button {
     fn make(kind: Kind, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         let label = label.into();
         Self {
             press: Press::new(id, label.clone(), gpui::Role::Button),
             label,
+            glyph: false,
             kind,
             height: CONTROL_HEIGHT,
             start: Start::Normal,
@@ -84,7 +65,6 @@ impl<const ICON: bool> ActionButton<ICON> {
             icon: None,
             icon_after: None,
             key: None,
-            key_before: None,
             selected: None,
             expanded: None,
             compact: false,
@@ -116,8 +96,7 @@ impl<const ICON: bool> ActionButton<ICON> {
         self.press.keyboard = Some(handle.clone());
         self
     }
-}
-impl Button {
+
     pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::make(Kind::Primary, id, label)
     }
@@ -153,10 +132,8 @@ impl Button {
     }
 
     properties! { icon_after(&'static str), icon(&'static str), }
-}
-impl<const ICON: bool> ActionButton<ICON> {
     properties! { in press: name(impl Into<SharedString>), blocked(reason), hint(text), on_click(fn(&gpui::ClickEvent)), }
-    properties! { reserve_label(text), selected(bool), fit, full_width, }
+    properties! { reserve_label(text), selected(bool), fit, full_width, compact, }
 
     pub fn density(mut self, density: Density) -> Self {
         self.height = density.control();
@@ -169,11 +146,6 @@ impl<const ICON: bool> ActionButton<ICON> {
 
     pub fn key_when(mut self, key: impl Into<SharedString>, shown: bool) -> Self {
         self.key = Some((key.into(), shown));
-        self
-    }
-
-    pub fn key_before(mut self, key: Option<impl Into<SharedString>>, shown: bool) -> Self {
-        self.key_before = key.map(|key| (key.into(), shown));
         self
     }
 
@@ -240,13 +212,9 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     pub fn width(&self, window: &gpui::Window) -> Pixels {
-        let keys = self
-            .key_before
-            .iter()
-            .chain(&self.key)
-            .fold(px(0.), |sum, (key, _)| {
-                sum + Self::key_room(super::measure::width(window, Type::Small, key))
-            });
+        let key = self.key.as_ref().map_or(px(0.), |(key, _)| {
+            Self::key_room(super::measure::width(window, Type::Small, key))
+        });
         let after = self.icon_after.map_or(px(0.), |icon| {
             XS + super::measure::icon_width(window, Type::Body, icon)
         });
@@ -255,11 +223,11 @@ impl<const ICON: bool> ActionButton<ICON> {
         if let Some(reserve) = &self.reserve_label {
             words = words.max(width(reserve));
         }
-        self.measured_width(words + keys + after)
+        self.measured_width(words + key + after)
     }
 
     pub(super) fn width_of(&self, words: Pixels) -> Pixels {
-        debug_assert!(self.key.is_none() && self.key_before.is_none());
+        debug_assert!(self.key.is_none());
         self.measured_width(words)
     }
 
@@ -290,14 +258,10 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     fn lead_in(&self) -> Pixels {
-        if !self.is_quiet() || self.full_width || self.start == Start::Flush {
+        if self.glyph || !self.is_quiet() || self.full_width || self.start == Start::Flush {
             return px(0.);
         }
         self.padding() + self.icon.map_or(px(0.), |_| ICON_SLOT)
-    }
-
-    pub fn leading_width(&self, window: &Window) -> Pixels {
-        self.width(window) - self.lead_in()
     }
 }
 
@@ -383,13 +347,13 @@ impl Press {
     }
 }
 
-impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
+impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let enabled = self.press.blocked.is_none();
         let selected = self.selected.unwrap_or_default();
         let mut primary = self.kind == Kind::Primary && enabled && !selected;
-        if primary && !super::layer::of(window, cx).primary.take(&self.press.id) {
+        if primary && !takes_primary(&self.press.id, window, cx) {
             (self.kind, primary) = (Kind::Secondary, false);
         }
         let clear = gpui::transparent_black();
@@ -409,7 +373,6 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
         };
         let (_, focused) = self.press.keyboard(window, cx);
         let width = self.width(window);
-        let small = |ink, words| div().ty(Type::Small).text_color(ink).child(words);
         let glyph = |icon: &'static str| div().icon_font(Type::Body).flex_none().child(icon);
         let mut button = super::h_flex()
             .id(self.press.id.clone())
@@ -433,14 +396,8 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
         } else if self.reserve_label.is_some() {
             button = button.w(width).justify_center();
         }
-        button = button
-            .children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)))
-            .children(
-                self.key_before
-                    .take()
-                    .map(|(key, shown)| small(if shown { c.muted } else { c.faint }, key).pr(S)),
-            );
-        button = if ICON {
+        button = button.children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)));
+        button = if self.glyph {
             let button = button.w(IconButton::SIZE).justify_center();
             button.icon_font(Type::Heading).child(self.label.clone())
         } else {
@@ -460,7 +417,7 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             } else {
                 c.faint
             };
-            let shown = small(ink, key.clone()).pl(S);
+            let shown = super::text::text(Type::Small, ink, key.clone()).pl(S);
             #[cfg(test)]
             let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
             button = button.child(shown.when(!visible, |hint| hint.invisible()));
@@ -483,13 +440,13 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
                 .active(move |s| s.bg(pressed));
         }
         let (name, hint) = (&self.press.name, &mut self.press.hint);
-        if ICON {
+        if self.glyph {
             hint.get_or_insert_with(|| name.clone());
         } else if self.fit && enabled && hint.is_none() {
             // The button can cut its label.
             button = button.tooltip(tip(self.label.clone()));
         }
-        if !ICON && *name != self.label {
+        if !self.glyph && *name != self.label {
             button = target_as(button, self.label.clone(), Some(gpui::Role::Button));
         }
         if primary {
@@ -615,18 +572,14 @@ pub fn element_name(id: &ElementId) -> SharedString {
     SharedString::from(format!("id:{id}"))
 }
 
-impl Button {
-    properties! { compact, }
+/// One control of a window can be the primary one: the first that is drawn, or the one that a
+/// dialog named.
+fn takes_primary(id: &ElementId, window: &Window, cx: &mut App) -> bool {
+    let owner = &mut super::layer::of(window, cx).primary;
+    owner.get_or_insert_with(|| id.clone()) == id
 }
 
-impl IconButton {
-    pub(super) fn compact(mut self, compact: bool) -> Self {
-        if compact {
-            self.height = crate::gui::theme::MIN_TARGET;
-        }
-        self
-    }
-
+impl Button {
     pub const SIZE: Pixels = Density::Read.control();
 
     pub fn history(
@@ -646,18 +599,14 @@ impl IconButton {
         icon: &'static str,
         name: impl Into<SharedString>,
     ) -> Self {
-        Self::make(Kind::Quiet, id, icon)
-            .name(name)
-            .density(Density::Read)
+        let mut button = Self::quiet(id, icon).name(name).density(Density::Read);
+        button.glyph = true;
+        button
     }
 
     /// The list has the keyboard.
     pub(super) fn listed(mut self) -> Self {
         self.listed = true;
         self
-    }
-
-    pub fn toggled(self, on: bool) -> Self {
-        self.selected(on)
     }
 }

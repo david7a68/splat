@@ -724,7 +724,7 @@ impl FindBar {
 
     fn options(&self, options: FindOptions, editable: bool) -> MenuButton {
         let trigger = IconButton::new(self.child("options"), icons::FILTER, "Find options")
-            .toggled(options != FindOptions::default());
+            .selected(options != FindOptions::default());
         let mut case = options;
         case.match_case ^= true;
         let mut whole = options;

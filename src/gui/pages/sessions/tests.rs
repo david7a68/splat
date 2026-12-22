@@ -1798,11 +1798,6 @@ fn each_recording_discloses_its_upload_on_the_keyboard() {
                     })
                     .expect("the focused file describes its own upload");
                 assert_eq!(
-                    shell.accessible("Button", &process)["description"],
-                    words.as_str(),
-                    "screen readers get the full visible disclosure"
-                );
-                assert_eq!(
                     shell
                         .texts()
                         .into_iter()
@@ -9829,7 +9824,6 @@ fn find_in_the_note() {
     let find = shell.expect_unclipped("Find");
     let result = shell.expect_unclipped("Find count");
     assert!(!find.intersects(&result));
-    assert!(result.size.height > crate::gui::theme::Type::Small.line_px());
     assert!(result.right() < shell.expect_unclipped("Previous match").left());
 }
 

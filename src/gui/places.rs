@@ -209,8 +209,7 @@ fn arrow(
                 }
             });
     }
-    let height = window.viewport_size().height / 2.;
-    let mut layer = kit::LayerMenu::new(menu.into()).height_limit(height);
+    let mut layer = kit::LayerMenu::new(menu.into());
     let visits: Vec<_> = root.places.visits(step, &mut root.app).collect();
     let visits = visits
         .into_iter()

@@ -754,9 +754,8 @@ impl RenderOnce for NoteEditor {
             .on_action(move |_: &find::FindReplace, window, cx| {
                 replace.in_editor(&editing, true, window, cx);
             });
-        let short = matches!(self.height, Height::Rows(_));
-        let mut frame = keys::keys(frame, &state)
-            .children(link_layer::layer(&state, &self.id, short, window, cx));
+        let mut frame =
+            keys::keys(frame, &state).children(link_layer::layer(&state, &self.id, window, cx));
         if self.search_bar {
             frame = self.with_search(frame, &find);
         }

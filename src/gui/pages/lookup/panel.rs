@@ -249,7 +249,7 @@ fn title_line(
     let keep = session.then(|| {
         let keep = root.pages.lookup.keep_open;
         IconButton::new("lookup-keep", icons::KEEP_OPEN, "Keep Lookup open")
-            .toggled(keep)
+            .selected(keep)
             .hint(if keep {
                 "Close Lookup when you change sections"
             } else {

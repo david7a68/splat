@@ -625,7 +625,7 @@ pub(super) fn compact_actions(
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
             .density(Density::Read)
             .on_click(on_run(cx, |run| run.page.wants_side_closed = true));
-        room -= saves.leading_width(window) + theme::XS;
+        room -= saves.width(window) + theme::XS;
         line = line.child(kit::button::toolbar(saves));
     }
     let more = |count| {

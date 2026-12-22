@@ -18,7 +18,7 @@ const DROPDOWN_PADDING: Pixels = px(2.5);
 enum PopupMode {
     #[default]
     Popover,
-    Menu(Rc<[MenuRow]>),
+    Menu(Rc<[(FocusHandle, Option<char>)]>),
     Reading,
 }
 
@@ -37,7 +37,7 @@ pub(super) struct OpenPopup {
     triggers: Vec<gpui::HitboxId>,
     drawn: bool,
     first_stop: bool,
-    stand_in: Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)>,
+    stand_in: Option<super::layer::Anchor>,
 }
 
 fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut OpenPopup {
@@ -127,11 +127,7 @@ pub(super) fn mark_drawn(id: &ElementId, window: &Window, cx: &mut App) {
     }
 }
 
-pub(super) fn stand_in(
-    id: &ElementId,
-    window: &Window,
-    cx: &App,
-) -> Option<(gpui::Bounds<Pixels>, gpui::Bounds<Pixels>)> {
+pub(super) fn stand_in(id: &ElementId, window: &Window, cx: &App) -> Option<super::layer::Anchor> {
     let popup = state_ref(window, cx)?;
     popup.stand_in.filter(|_| popup.open.as_ref() == Some(id))
 }
@@ -229,12 +225,6 @@ pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
     }
 }
 
-struct MenuRow {
-    focus: FocusHandle,
-    bounds: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
-    initial: Option<char>,
-}
-
 pub fn watch_keys(cx: &mut App) -> gpui::Subscription {
     cx.intercept_keystrokes(|event, window, cx| {
         // Only the Tab immediately after Escape leaves an indented text editor.
@@ -252,7 +242,7 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         return popover_key(keystroke, window, cx);
     };
     let rows = rows.clone();
-    let Some(at) = rows.iter().position(|row| row.focus.is_focused(window)) else {
+    let Some(at) = rows.iter().position(|(row, _)| row.is_focused(window)) else {
         return false;
     };
     let mods = keystroke.modifiers;
@@ -266,25 +256,19 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         Some(ListCommand::Open) => return false,
         Some(command) => {
             let view = state(window, cx).scroll.bounds().size.height;
-            let row = rows[at].bounds.get().size.height.max(px(1.0));
-            let wrap = command.is_arrow();
-            match command.step(
-                Some(at),
-                count,
-                ((view / row) as usize).saturating_sub(1),
-                wrap,
-            ) {
+            let page = ((view / Density::Read.control()) as usize).saturating_sub(1);
+            match command.step(Some(at), count, page, command.is_arrow()) {
                 Some(to) => to,
                 None => return false,
             }
         }
-        None => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].initial) {
+        None => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].1) {
             Some(next) if next != at => next,
             Some(_) => return true,
             None => return false,
         },
     };
-    window.focus(&rows[to].focus, cx);
+    window.focus(&rows[to].0, cx);
     state(window, cx).reveal = true;
     window.refresh();
     true
@@ -293,46 +277,30 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 const WALK: usize = 4096;
 
 fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(popup) = state_ref(window, cx).filter(|popup| popup.open.is_some()) else {
-        return false;
-    };
-    let Some(frame) = popup.frame_focus.clone() else {
+    let popup = state_ref(window, cx).filter(|popup| popup.open.is_some());
+    let Some((popup, frame)) = popup.and_then(|popup| Some((popup, popup.frame_focus.clone()?)))
+    else {
         return false;
     };
     let scroll = popup.scroll.clone();
     let reading = matches!(popup.mode, PopupMode::Reading);
-    if !(frame.is_focused(window) || frame.contains_focused(window, cx)) {
+    if !frame.contains_focused(window, cx) {
         return false;
     }
-    let mods = keystroke.modifiers;
-    if keystroke.key == "tab" && !(mods.control || mods.alt || mods.platform || mods.function) {
+    let key = keystroke.key.as_str();
+    if key == "tab" {
         super::focus::show_again(window, cx);
         return false;
     }
-    if mods.modified() || super::field::typing(window) || super::key_list::walking(window) {
+    if keystroke.modifiers.modified()
+        || super::field::typing(window)
+        || super::key_list::walking(window)
+    {
         return false;
     }
-    if reading || frame.is_focused(window) {
-        let took = super::scroll::key_step(&scroll, &keystroke.key, window);
-        if took && !frame.is_focused(window) {
-            window.focus(&frame, cx);
-        }
-        return took;
-    }
-    match keystroke.key.as_str() {
-        key @ ("down" | "up") => {
-            let start = window.focused(cx);
-            let stepped = step_in(&frame, key == "down", window, cx);
-            if stepped && window.focused(cx) != start {
-                return true;
-            }
-            super::scroll::key_step(&scroll, key, window) || stepped
-        }
-        key @ ("pagedown" | "pageup" | "home" | "end") => {
-            super::scroll::key_step(&scroll, key, window)
-        }
-        _ => false,
-    }
+    let steps = matches!(key, "down" | "up") && !reading && !frame.is_focused(window);
+    steps && step_in(&frame, key == "down", window, cx)
+        || super::scroll::key_step(&scroll, key, window)
 }
 
 pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
@@ -341,6 +309,7 @@ pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
         .map(|popup| popup.scroll.clone())
 }
 
+/// Moves the keyboard to the next stop inside `frame`.
 pub(super) fn step_in(
     frame: &FocusHandle,
     forward: bool,
@@ -354,20 +323,17 @@ pub(super) fn step_in(
         } else {
             window.focus_prev(cx);
         }
-        let Some(now) = window.focused(cx) else {
+        let now = window.focused(cx);
+        if now.is_none() || now == start {
             break;
-        };
-        if now != *frame && frame.contains(&now, window) {
+        }
+        if now.is_some_and(|now| now != *frame && frame.contains(&now, window)) {
             window.refresh();
             return true;
         }
-        if Some(&now) == start.as_ref() {
-            break;
-        }
     }
-    match start {
-        Some(start) => window.focus(&start, cx),
-        None => window.blur(cx),
+    if let Some(start) = start {
+        window.focus(&start, cx);
     }
     false
 }
@@ -397,83 +363,27 @@ pub fn raised() -> Div {
         .child(super::layer::raised_mark())
 }
 
-fn frame(
-    id: ElementId,
-    content: AnyElement,
-    scroll: ScrollHandle,
-    mode: PopupMode,
-    focus: Option<FocusHandle>,
-    widest: Pixels,
-    tallest: Pixels,
-) -> AnyElement {
-    use gpui_component::{FocusTrapElement, scroll::ScrollableElement as _};
-    let layer = id.clone();
-    let trap = ElementId::from((id.clone(), "trap"));
-    let asks = super::scroll::takes_asks(&scroll, gpui::Axis::Vertical);
-    let frame = raised()
-        .id((id, "layer"))
-        .relative()
-        .max_w(widest)
-        .max_h(tallest)
-        .overflow_y_scroll()
-        .track_scroll(&scroll)
-        .occlude()
-        .role(gpui::Role::Menu)
-        .child(asks.0)
-        .child(
-            div()
-                .p(XS)
-                .when(matches!(mode, PopupMode::Menu(_)), |body| {
-                    body.pr(XS + crate::gui::theme::SCROLL_BAR_WIDTH)
-                })
-                .child(content),
-        )
-        .child(asks.1)
-        .when(!matches!(mode, PopupMode::Popover), |frame| {
-            div().id("scroll-frame").relative().child(frame).child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .right(HAIRLINE_WIDTH)
-                    .vertical_scrollbar(&scroll),
-            )
-        })
-        .child(dismiss_outside(move |window, cx| {
-            if is_open(&layer, window, cx) {
-                close_open_popup(window, cx);
-            }
-        }));
-    let frame = match focus {
-        Some(focus) => frame
-            .track_focus(&focus)
-            .focus_trap(trap, &focus)
-            .into_any_element(),
-        None => frame.into_any_element(),
-    };
-    frame
-}
-
 pub(super) fn open_from(
     container: Div,
     id: &ElementId,
     match_width: bool,
-    height_limit: Option<Pixels>,
     content: impl IntoElement,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    use gpui_component::{FocusTrapElement, scroll::ScrollableElement as _};
     let layer = id.clone();
     let content = content.into_any_element();
     let focused = window.focused(cx);
     let popup = state(window, cx);
     let scroll = popup.scroll.clone();
-    let mode = popup.mode.clone();
+    let menu = matches!(popup.mode, PopupMode::Menu(_));
+    let bar = !matches!(popup.mode, PopupMode::Popover);
     let focus = popup
         .frame_focus
         .clone()
         .filter(|_| popup.open.as_ref() == Some(id));
-    if popup.open.as_ref() == Some(id)
-        && popup.focus_in
+    if popup.focus_in
         && focused == popup.opener
         && let Some(focus) = &focus
     {
@@ -482,8 +392,43 @@ pub(super) fn open_from(
         crate::gui::kit::refresh_next_frame(window);
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
-        let tallest = height_limit.map_or(tallest, |limit| limit.min(tallest));
-        frame(layer, content, scroll, mode, focus, widest, tallest)
+        let asks = super::scroll::takes_asks(&scroll, gpui::Axis::Vertical);
+        let trap = ElementId::from((layer.clone(), "trap"));
+        let body = div().p(XS).when(menu, |body| {
+            body.pr(XS + crate::gui::theme::SCROLL_BAR_WIDTH)
+        });
+        let frame = raised()
+            .id((layer.clone(), "layer"))
+            .relative()
+            .max_w(widest)
+            .max_h(tallest)
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .occlude()
+            .role(gpui::Role::Menu)
+            .child(asks.0)
+            .child(body.child(content))
+            .child(asks.1)
+            .when(bar, |frame| {
+                let bar = div()
+                    .absolute()
+                    .inset_0()
+                    .right(HAIRLINE_WIDTH)
+                    .vertical_scrollbar(&scroll);
+                div().id("scroll-frame").relative().child(frame).child(bar)
+            })
+            .child(dismiss_outside(move |window, cx| {
+                if is_open(&layer, window, cx) {
+                    close_open_popup(window, cx);
+                }
+            }));
+        match focus {
+            Some(focus) => frame
+                .track_focus(&focus)
+                .focus_trap(trap, &focus)
+                .into_any_element(),
+            None => frame.into_any_element(),
+        }
     })
 }
 
@@ -493,14 +438,13 @@ pub fn layer_for(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    open_from(div().w_full(), id, false, None, content, window, cx)
+    open_from(div().w_full(), id, false, content, window, cx)
 }
 
 #[derive(IntoElement)]
 pub struct LayerMenu {
     id: ElementId,
     trigger: Div,
-    height_limit: Option<Pixels>,
     top: Option<AnyElement>,
     items: Vec<MenuItem>,
 }
@@ -510,7 +454,6 @@ impl LayerMenu {
         Self {
             id,
             trigger: div().w_full().h(px(0.)),
-            height_limit: None,
             top: None,
             items: Vec::new(),
         }
@@ -537,8 +480,6 @@ impl LayerMenu {
         self
     }
 
-    properties! { height_limit(Pixels), }
-
     pub fn top(mut self, top: impl IntoElement) -> Self {
         self.top = Some(top.into_any_element());
         self
@@ -555,8 +496,7 @@ impl RenderOnce for LayerMenu {
         let column = v_flex()
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
-        let limit = self.height_limit;
-        open_from(self.trigger, &self.id, false, limit, column, window, cx)
+        open_from(self.trigger, &self.id, false, column, window, cx)
     }
 }
 
@@ -595,26 +535,23 @@ impl MenuItem {
     properties! {
         key(text),
         rule_before,
+        heading_before(text),
+        accessible_name(text),
+        icon(&'static str),
+        checked(bool),
+        detail(text),
+        blocked(reason),
+        destructive,
+        held(bool),
     }
-
-    properties! { heading_before(text), accessible_name(text), }
 
     pub fn removal(self) -> Self {
         self.icon(icons::REMOVE)
     }
 
-    properties! { icon(&'static str), checked(bool), detail(text), blocked(reason), }
-
-    pub(super) fn held(mut self, blocked: bool) -> Self {
-        self.held = blocked;
-        self
-    }
-
     fn enabled(&self) -> bool {
         self.blocked.is_none() && !self.held
     }
-
-    properties! { destructive, }
 
     event_handler!(on_click(&gpui::ClickEvent));
 
@@ -625,14 +562,13 @@ impl MenuItem {
         (take, reveal): (bool, bool),
         window: &mut Window,
         cx: &mut App,
-    ) -> (AnyElement, Option<MenuRow>) {
+    ) -> (AnyElement, Option<(FocusHandle, Option<char>)>) {
         let c = colors();
         let enabled = self.enabled();
         let key = ElementId::from((menu.clone(), self.id.clone()));
         let focus = super::focus::own_handle(&key, window, cx).tab_stop(enabled);
         let reveal = enabled && reveal && (take || focus.is_focused(window));
         let ty = if self.small { Type::Small } else { Type::Body };
-        let bounds = Rc::new(std::cell::Cell::default());
         let words_color = if !enabled {
             c.disabled
         } else if self.destructive {
@@ -690,15 +626,7 @@ impl MenuItem {
                 )
             })
             .relative()
-            .child(super::on_prepaint({
-                let bounds = bounds.clone();
-                move |rect, window, cx| {
-                    bounds.set(rect);
-                    if reveal {
-                        reveal_row(rect, window, cx);
-                    }
-                }
-            }));
+            .when(reveal, |row| row.child(super::on_prepaint(reveal_row)));
         row = super::focus::tab_stop(row, &focus, super::focus::Ring::Border, window, cx);
         if let Some(click) = self.on_click.filter(|_| enabled) {
             let menu = menu.clone();
@@ -714,11 +642,7 @@ impl MenuItem {
                 }
             });
         }
-        let keys = enabled.then(|| MenuRow {
-            focus,
-            bounds,
-            initial: super::focus::initial(&self.label),
-        });
+        let keys = enabled.then(|| (focus, super::focus::initial(&self.label)));
         #[cfg(test)]
         let row = match self.accessible_name.filter(|name| *name != self.label) {
             Some(name) => super::target_as(row, name, Some(gpui::Role::MenuItem)),
@@ -767,23 +691,14 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
         let (element, row) = item.render(menu, icon_slot, (take, reveal), window, cx);
         if let Some(row) = row {
             if take {
-                give_keyboard(&row.focus, window, cx);
+                give_keyboard(&row.0, window, cx);
             }
             rows.push(row);
         }
         element
     }));
     if open {
-        let popup = state(window, cx);
-        if let PopupMode::Menu(before) = &popup.mode
-            && let Some(active) = before.iter().find(|row| row.focus.is_focused(window))
-            && !rows.iter().any(|row| row.focus == active.focus)
-        {
-            close_open_popup(window, cx);
-            super::refresh_next_frame(window);
-        } else {
-            popup.mode = PopupMode::Menu(rows.into());
-        }
+        state(window, cx).mode = PopupMode::Menu(rows.into());
     }
     elements
 }
@@ -827,7 +742,6 @@ pub struct MenuButton {
 enum MenuTrigger {
     Link(super::Link),
     Button(super::Button),
-    Icon(super::IconButton),
     Status(super::status::StatusLink),
 }
 
@@ -873,7 +787,7 @@ impl MenuButton {
     }
 
     pub fn icon(id: impl Into<ElementId>, trigger: super::IconButton) -> Self {
-        Self::from_trigger(id, MenuTrigger::Icon(trigger))
+        Self::new(id, trigger)
     }
 
     /// A layer of any content, on a button.
@@ -946,7 +860,6 @@ impl RenderOnce for MenuButton {
             MenuTrigger::Button(button) => {
                 button.expanded(open).on_click(toggle).into_any_element()
             }
-            MenuTrigger::Icon(button) => button.expanded(open).on_click(toggle).into_any_element(),
         };
         let heading = self
             .heading
@@ -957,14 +870,14 @@ impl RenderOnce for MenuButton {
         };
         if open {
             if let Some(make) = self.popover {
-                return open_from(menu, &self.id, false, None, make(window, cx), window, cx);
+                return open_from(menu, &self.id, false, make(window, cx), window, cx);
             }
             state(window, cx).undo = self.undo;
             let mut shown = self.items;
             shown.extend(self.made.into_iter().flat_map(|make| make()));
             let shown = items(&self.id, shown, window, cx);
             let shown = v_flex().children(heading).child(shown);
-            open_from(menu, &self.id, self.match_width, None, shown, window, cx)
+            open_from(menu, &self.id, self.match_width, shown, window, cx)
         } else {
             menu
         }
@@ -1244,13 +1157,17 @@ impl<K: PartialEq + 'static> RenderOnce for Dropdown<K> {
         if !open {
             return column;
         }
+        let mut twins = std::collections::HashMap::new();
         let mut choices: Vec<MenuItem> = self
             .options
             .into_iter()
             .enumerate()
             .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                let mut item = MenuItem::keyed(format!("choice-{index}"), words)
+                // Two choices can have the same words.
+                let twin = twins.entry(words.clone()).or_insert(0);
+                *twin += 1;
+                let mut item = MenuItem::keyed(format!("{words}-{twin}"), words)
                     .checked(self.chosen.as_ref() == Some(&key));
                 item.rule_before = index > 0 && self.groups.contains(&index);
                 let lock = self.locks.iter().find(|(locked, _)| *locked == key);
@@ -1280,6 +1197,6 @@ impl<K: PartialEq + 'static> RenderOnce for Dropdown<K> {
         let list = super::v_flex()
             .children(blocked.map(blocked_reason))
             .child(items(&id, choices, window, cx));
-        open_from(column, &id, true, None, list, window, cx)
+        open_from(column, &id, true, list, window, cx)
     }
 }

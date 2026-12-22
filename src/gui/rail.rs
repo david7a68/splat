@@ -422,7 +422,7 @@ fn lower_group(
         .on_click(go(cx, |_| Page::Settings));
     let keys = IconButton::new("nav-keys", icons::KEYS, "Keys")
         .hint("Keys of this page and of every page (F1)")
-        .toggled(keys::open(window, cx))
+        .selected(keys::open(window, cx))
         .on_click(cx.listener(|root, _, window, cx| keys::toggle(root, window, cx)));
     let reader = &app.party.reader;
     let connected = reader.signed_in() && app.settings.account() == Account::Connected;

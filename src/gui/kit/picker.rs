@@ -571,13 +571,11 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
                 return column;
             };
             let reason = super::menu::blocked_reason(reason);
-            return open_from(column, &id, true, None, reason, window, cx);
+            return open_from(column, &id, true, reason, window, cx);
         }
         let width = self.choices_width.map_or(MIN_WIDTH, |width| {
             choices.stack();
-            super::layer::trigger_of(&id, window, cx).map_or(width, |(_, room)| {
-                width.min((room.size.width - S * 2.).max(px(0.)))
-            })
+            width.min(window.viewport_size().width - S * 4.)
         });
         choices.popup = true;
         let choices = Rc::new(choices);
@@ -599,7 +597,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             .child(div().py(XS).child(field))
             .children(empty)
             .children(list);
-        open_from(column, &id, true, None, content, window, cx)
+        open_from(column, &id, true, content, window, cx)
     }
 }
 

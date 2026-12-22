@@ -101,7 +101,6 @@ pub struct TextField {
     text_type: Option<Type>,
     search: bool,
     tight: bool,
-    compact: bool,
     clear: Option<(ElementId, &'static str)>,
     on_clear: Option<super::OnAct>,
     trailing: Option<AnyElement>,
@@ -151,11 +150,6 @@ pub fn roll_label(typed: &str, automatic: &str) -> String {
 }
 
 impl TextField {
-    pub(super) fn compact(mut self, compact: bool) -> Self {
-        self.compact = compact;
-        self
-    }
-
     pub fn search_for<V: 'static>(
         id: impl Into<ElementId>,
         words: impl Into<SharedString>,
@@ -191,7 +185,6 @@ impl TextField {
             text_type: None,
             search: false,
             tight: false,
-            compact: false,
             clear: None,
             on_clear: None,
             trailing: None,

@@ -108,7 +108,7 @@ fn small_button(
     if narrow {
         let button = kit::IconButton::new(id, icon, words);
         let button = match on {
-            Some(on) => button.toggled(on),
+            Some(on) => button.selected(on),
             None => button,
         };
         return button.hint(hint).on_click(act).into_any_element();

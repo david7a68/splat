@@ -1095,7 +1095,7 @@ fn an_open_menu_follows_its_items() {
     let shown = Rc::new(Cell::new(true));
     let chosen: Rc<RefCell<Vec<&str>>> = Rc::default();
     let sessions = Rc::new(RefCell::new(vec![
-        ("s1", "Session"),
+        ("s1", "Session 1"),
         ("s2", "Session"),
         ("s3", "Session 3"),
     ]));
@@ -1120,7 +1120,7 @@ fn an_open_menu_follows_its_items() {
     shell.press("ctrl-k escape");
     shell.click("id:sync-session");
     shell.press("down");
-    *sessions.borrow_mut() = vec![("s2", "Renamed session"), ("s3", "Session 3")];
+    *sessions.borrow_mut() = vec![("s2", "Session"), ("s3", "Session 3")];
     redraw(&mut shell);
     shell.press("enter");
     assert_eq!(chosen.take(), ["s2"]);

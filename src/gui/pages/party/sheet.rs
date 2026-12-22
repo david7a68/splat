@@ -211,7 +211,7 @@ pub(super) fn view(
         stat_search = (page == 0).then(|| {
             let next = search.is_none().then(|| (place.clone(), String::new()));
             kit::IconButton::new("party-stat-search", icons::SEARCH, "Filter stat block")
-                .toggled(search.is_some())
+                .selected(search.is_some())
                 .on_click(kit::clicked(cx, move |root| {
                     let state = &mut root.pages.party;
                     state.focus_search.set(next.is_some());

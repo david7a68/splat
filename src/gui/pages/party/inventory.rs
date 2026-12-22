@@ -657,8 +657,7 @@ fn stepper(
         1..=u32::MAX.into(),
     )
     .well(well)
-    .compact()
-    .inline_note(None)
+    .beside()
     .on_enter_or_leave(kit::on_edit(cx, move |root, left: &i64| {
         let inv = &mut root.app.party.reader.inventory;
         inv.set_count(&stack, *left as u32);

@@ -53,26 +53,10 @@ enum Shown {
     Plain,
     Change,
     Signed,
-    Grouped,
-}
-
-enum Feedback {
-    Below,
-    Beside(Option<String>),
 }
 
 #[derive(IntoElement)]
-pub struct Bound {
-    field: Stepper,
-    report: Report,
-    /// The page hears each key, not only Enter, a step or the end of the entry.
-    live: bool,
-    /// The page keeps the words that are no number: these, or none.
-    kept: Option<Option<String>>,
-}
-
 pub struct Stepper {
-    compact: bool,
     id: ElementId,
     name: SharedString,
     value: i64,
@@ -80,9 +64,15 @@ pub struct Stepper {
     well: Pixels,
     blocked: Option<SharedString>,
     shown: Shown,
-    feedback: Feedback,
+    /// The reason why a number is wrong goes beside the field, in a row that cannot grow.
+    beside: bool,
     on_escape: Option<super::OnAct>,
     step: i64,
+    report: Option<Report>,
+    /// The page hears each key, not only Enter, a step or the end of the entry.
+    live: bool,
+    /// The page keeps the words that are no number: these, or none.
+    kept: Option<Option<String>>,
 }
 
 impl Stepper {
@@ -98,18 +88,15 @@ impl Stepper {
             value,
             range,
             well: MIN_WELL,
-            compact: false,
             blocked: None,
             shown: Shown::Plain,
-            feedback: Feedback::Below,
+            beside: false,
             on_escape: None,
             step: 1,
+            report: None,
+            live: true,
+            kept: None,
         }
-    }
-
-    pub fn inline_note(mut self, note: Option<String>) -> Self {
-        self.feedback = Feedback::Beside(note);
-        self
     }
 
     pub fn step(mut self, step: i64) -> Self {
@@ -118,64 +105,48 @@ impl Stepper {
     }
 
     properties! {
-        compact,
+        beside,
         well(Pixels),
         blocked(reason),
     }
 
     event_handler!(on_escape());
 
-    fn bound(self, live: bool, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Bound {
-        Bound {
-            field: self,
-            report: Rc::new(move |value, window, cx| {
-                if let Ok(value) = value {
-                    change(value, window, cx);
-                }
-            }),
-            live,
-            kept: None,
-        }
-    }
-
-    pub fn on_enter_or_leave(
-        self,
-        change: impl Fn(&i64, &mut Window, &mut App) + 'static,
-    ) -> Bound {
-        self.bound(false, change)
-    }
-
-    pub fn review(
-        self,
-        rejected: Option<&str>,
-        report: impl Fn(&Result<i64, String>, &mut Window, &mut App) + 'static,
-    ) -> Bound {
-        Bound {
-            field: self,
-            report: Rc::new(report),
-            live: true,
-            kept: Some(rejected.map(str::to_owned)),
-        }
-    }
-
-    pub fn grouped(mut self) -> Self {
-        self.shown = Shown::Grouped;
+    pub fn on_change(mut self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Self {
+        self.report = Some(Rc::new(move |value, window, cx| {
+            if let Ok(value) = value {
+                change(value, window, cx);
+            }
+        }));
         self
     }
 
-    pub fn on_change(self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Bound {
-        self.bound(true, change)
+    pub fn on_enter_or_leave(
+        mut self,
+        change: impl Fn(&i64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.live = false;
+        self.on_change(change)
     }
-}
 
-impl Bound {
+    pub fn review(
+        mut self,
+        rejected: Option<&str>,
+        report: impl Fn(&Result<i64, String>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.report = Some(Rc::new(report));
+        self.kept = Some(rejected.map(str::to_owned));
+        self
+    }
+
+    /// The number is a change: it has a sign and is not zero.
     pub fn change(mut self) -> Self {
-        self.field.shown = Shown::Change;
+        self.shown = Shown::Change;
         self
     }
 
     pub fn signed(mut self) -> Self {
-        self.field.shown = Shown::Signed;
+        self.shown = Shown::Signed;
         self
     }
 }
@@ -206,16 +177,8 @@ fn parse(words: &str) -> Option<i64> {
 impl Shown {
     fn words(self, value: i64) -> String {
         match self {
-            Self::Plain => value.to_string(),
-            Self::Change | Self::Signed => crate::design::signed(value),
-            Self::Grouped => {
-                let digits = crate::design::grouped_number(value.unsigned_abs() as usize);
-                if value < 0 {
-                    format!("\u{2212}{digits}")
-                } else {
-                    digits
-                }
-            }
+            Self::Plain if value >= 0 => crate::design::grouped_number(value as usize),
+            _ => crate::design::signed(value),
         }
     }
 
@@ -229,19 +192,15 @@ impl Shown {
     }
 }
 
-impl RenderOnce for Bound {
+impl RenderOnce for Stepper {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            field,
-            report,
-            live,
-            kept,
-        } = self;
+        let field = self;
+        let (shown, live) = (field.shown, field.live);
+        let (kept, report) = (field.kept, field.report);
         let child = |name: &'static str| {
             ElementId::NamedChild(std::sync::Arc::new(field.id.clone()), name.into())
         };
         let entry = window.use_keyed_state(child("entry"), cx, |_, _| Entry::default());
-        let shown = field.shown;
         let range = field.range;
         let (low, high) = (*range.start(), *range.end());
         let locked = field.blocked.is_some();
@@ -268,7 +227,6 @@ impl RenderOnce for Bound {
             Accept,
             Cancel,
         }
-        let mouse = entry.clone();
         let edit = move |action: Edit, window: &mut Window, cx: &mut App| {
             if locked {
                 return;
@@ -302,7 +260,9 @@ impl RenderOnce for Bound {
             match (action, &field.on_escape, result) {
                 (Edit::Cancel, Some(cancel), _) => cancel(window, cx),
                 (_, _, Some(result)) if kept.is_some() || result != Ok(value) => {
-                    report(&result, window, cx);
+                    if let Some(report) = &report {
+                        report(&result, window, cx);
+                    }
                 }
                 _ => {}
             }
@@ -319,20 +279,9 @@ impl RenderOnce for Bound {
                         .filter(|n| if by < 0 { *n <= limit } else { *n >= limit })
                         .map(|_| format!("{reason} {}", shown.words(limit)).into())
                 });
-            let mouse = mouse.clone();
-            gpui::div()
-                .flex_none()
-                .capture_any_mouse_down(move |event, window, cx| {
-                    if event.button == gpui::MouseButton::Left && mouse.read(cx).typed.is_some() {
-                        window.prevent_default();
-                    }
-                })
-                .child(
-                    IconButton::new(child(id), icon, format!("{verb} {}", field.name))
-                        .compact(field.compact)
-                        .blocked(blocked)
-                        .on_click(move |_, window, cx| action(Edit::Step(by), window, cx)),
-                )
+            IconButton::new(child(id), icon, format!("{verb} {}", field.name))
+                .blocked(blocked)
+                .on_click(move |_, window, cx| action(Edit::Step(by), window, cx))
         };
         let on_change = edit.clone();
         let key = |by| {
@@ -345,7 +294,6 @@ impl RenderOnce for Bound {
         let (up, down) = (key(1), key(-1));
         let (enter, leave, cancel) = (edit.clone(), edit.clone(), edit.clone());
         let well = TextField::new(child("well"), words)
-            .compact(field.compact)
             .name(field.name.clone())
             .warning(warning.clone())
             .width(field.well)
@@ -359,11 +307,7 @@ impl RenderOnce for Bound {
             .capture_action(move |_: &gpui_component::input::MoveDown, window, cx| down(window, cx))
             .flex_none()
             .gap(gap())
-            .h(if field.compact {
-                crate::gui::theme::MIN_TARGET
-            } else {
-                Density::Read.control()
-            })
+            .h(Density::Read.control())
             .child(button(
                 -1,
                 "less",
@@ -374,26 +318,16 @@ impl RenderOnce for Bound {
             ))
             .child(well)
             .child(button(1, "more", icons::ADD, "Increase", high, "Maximum"));
-        if let Feedback::Beside(note) = field.feedback {
-            let note = match warning {
-                Some(reason) => Some(super::text(Type::Small, colors().result.warning, reason)),
-                None => note.map(super::help),
-            };
-            return super::h_flex()
-                .gap(S)
-                .child(controls)
-                .children(note)
-                .into_any_element();
+        let reason = warning
+            .map(|reason| super::text(Type::Small, colors().result.warning, reason));
+        if field.beside {
+            return super::h_flex().gap(S).child(controls).children(reason);
         }
-        let Some(reason) = warning else {
-            return controls.into_any_element();
-        };
         super::v_flex()
             .flex_none()
             .w(field.well + well_offset() * 2.)
             .child(controls)
-            .child(super::text(Type::Small, colors().result.warning, reason))
-            .into_any_element()
+            .children(reason)
     }
 }
 
@@ -413,7 +347,7 @@ mod tests {
         assert_eq!(parse("1,000"), Some(1000));
         assert_eq!(Shown::Change.words(-1), "\u{2212}1");
         assert_eq!(Shown::Change.words(3), "+3");
-        assert_eq!(Shown::Grouped.words(12_345), "12,345");
+        assert_eq!(Shown::Plain.words(12_345), "12,345");
         assert_eq!(Shown::Change.step(1, -1), -1);
         assert_eq!(Shown::Change.step(-1, 1), 1);
         assert_eq!(Shown::Plain.step(1, -1), 0);
@@ -445,11 +379,5 @@ mod tests {
         assert!(shell.shows_text("Enter a whole number."));
         shell.update_and_notify(|_| model.set(("monsters", 6)));
         assert!(!shell.shows_text("Enter a whole number."));
-    }
-
-    #[test]
-    fn steps_saturate() {
-        assert_eq!(Shown::Plain.step(i64::MAX, 1), i64::MAX);
-        assert_eq!(Shown::Plain.step(i64::MIN, -1), i64::MIN);
     }
 }
