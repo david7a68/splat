@@ -423,6 +423,17 @@ impl Files {
         }
     }
 
+    /// The notes that an Undo here can remove.
+    pub fn undo_targets(&self) -> Vec<Target> {
+        let Some(index) = &self.index else {
+            return Vec::new();
+        };
+        let acts = self.acts.newest_first().filter(|act| act.undo.is_some());
+        acts.filter_map(|act| Uuid::parse_str(act.object.split_once('/')?.1).ok())
+            .filter_map(|id| Some(Target::of(&index.items[index.position(id)?].entry, index)))
+            .collect()
+    }
+
     /// Whether the result of `object` shows beside the note `open`. The World page shows the
     /// deleted notes too.
     pub fn shows_act(&self, object: &str, open: Option<Uuid>, gone: bool) -> bool {
@@ -1007,7 +1018,7 @@ pub fn valid_note_name(name: &str) -> bool {
         ])
 }
 
-pub(super) fn renamed_path(path: &str, name: &str) -> Option<String> {
+pub fn renamed_path(path: &str, name: &str) -> Option<String> {
     let name = name.trim();
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let to = path_in(folder, name);

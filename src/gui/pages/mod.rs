@@ -84,7 +84,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     sessions::poll(root);
     settings::poll(root, window, cx);
     timeline::poll(root, window, cx);
-    root.follow_creation_undo();
+    world::poll(root);
 }
 
 /// Once per frame, after the frame logic has routed what each page and Lookup show and before

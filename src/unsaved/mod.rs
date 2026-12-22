@@ -543,10 +543,9 @@ fn register(editor: Editor) -> Registration {
                     root.app.world_page.press_note(id);
                 },
             }),
-            recover: checkpoint!(Campaign(|app, _, d, active| {
-                app.world_page
-                    .recover(d, active, app.lookup.index().as_deref())
-            })),
+            recover: checkpoint!(Campaign(|app, _, d, active| app
+                .world_page
+                .recover(d, active))),
             flush: Some((Flush::World, |app| {
                 app.world_notes.texts().flush_for_close()
             })),

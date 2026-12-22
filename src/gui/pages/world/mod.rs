@@ -2,7 +2,7 @@
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
-use crate::world::page::{Layout, View};
+use crate::world::page::{CardAct, Layout, Pane, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
     Window, actions, div, px,
@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod files;
 mod footer;
+pub(crate) use footer::note_acts;
 mod list;
 mod mention;
 pub(crate) use mention::link_mention;
@@ -45,6 +46,7 @@ pub struct State {
     pub(crate) jump: reader::Jump,
 }
 
+#[derive(Clone)]
 struct LinkRequest {
     campaign: uuid::Uuid,
     source: crate::lookup::NoteFile,
@@ -82,6 +84,15 @@ pub(crate) fn init(_root: &mut SplatRoot, _window: &mut Window, cx: &mut Context
     cx.bind_keys([KeyBinding::new("escape", Escape, Some("World"))]);
 }
 
+/// Goes where an act of a reader leads, such as an Undo that belongs to another note.
+pub(crate) fn poll(root: &mut SplatRoot) {
+    if let Some((_, index)) = world(root) {
+        for host in [reader::Host::World, reader::Host::Lookup] {
+            host.settle(root, &index);
+        }
+    }
+}
+
 pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     let app = &root.app;
     if app.page != crate::Page::World || app.campaigns.active_id().is_none() {
@@ -89,7 +100,7 @@ pub(crate) fn reading(root: &SplatRoot) -> Option<uuid::Uuid> {
     }
     let index = app.lookup.index()?;
     match app.world_page.pane(&index) {
-        crate::world::page::Pane::Note(at) => Some(index.items[at].entry.id),
+        Pane::Note(at) => Some(index.items[at].entry.id),
         _ => None,
     }
 }
@@ -151,14 +162,14 @@ pub(crate) fn render(
     let page = &root.app.world_page;
     root.pages.world.form_origin.show(
         (campaign.id, page.selected()),
-        page.new_kind().is_some() || page.files.form().is_some(),
+        page.new_form().is_some() || page.files.rename.is_some(),
         &root.focus,
         window,
         cx,
     );
     super::canvas::visit(root);
     let width = root.page_width(window, cx);
-    let directory = matches!(root.app.world_page.layout(), Layout::Directory(_));
+    let directory = matches!(root.app.world_page.at.layout, Layout::Directory(_));
     let list_width = if directory {
         (width * 0.4).min(px(LIST_RANGE.end))
     } else {
@@ -177,9 +188,10 @@ pub(crate) fn render(
     root.pages.world.preview_questions = spare >= theme::READER_MEASURE + theme::L;
     if let Some(index) = &index {
         root.app.world_page.refresh(index, &campaign);
+        list::after_delete(root, index);
     }
     let has_connections = index.as_ref().is_some_and(|index| {
-        let crate::world::page::Pane::Note(at) = root.app.world_page.pane(index) else {
+        let Pane::Note(at) = root.app.world_page.pane(index) else {
             return false;
         };
         reader::needs_column(root, &index.items[at], index)
@@ -212,12 +224,7 @@ pub(crate) fn render(
             .into_any_element();
     }
     if empty {
-        let history = kit::messages::Footer::new("world-footer", window, cx);
-        let lines =
-            root.app
-                .world_page
-                .footer_plain(&history.frame, None, &index, &campaign, |_, _| {});
-        let footer = footer::render(root, history, lines, cx);
+        let footer = footer::page_acts(root, None, cx);
         let body = super::page_empty(
             crate::Page::World,
             icons::WORLD,
@@ -238,13 +245,10 @@ pub(crate) fn render(
     }
     let dialog = files::dialog(root, &index, window, cx);
     let list = list::render(root, &index, visible_width, window, cx);
-    let note = matches!(
-        root.app.world_page.pane(&index),
-        crate::world::page::Pane::Note(_)
-    );
+    let note = matches!(root.app.world_page.pane(&index), Pane::Note(_));
     let pane = panes::render(root, &campaign, &index, window, cx);
     let pane = if root.pages.world.separate_connections
-        && let crate::world::page::Pane::Note(at) = root.app.world_page.pane(&index)
+        && let Pane::Note(at) = root.app.world_page.pane(&index)
     {
         let connections = reader::connections(root, &index.items[at], &index, cx);
         let side = (width * 0.27).clamp(connections_range.start, connections_range.end);
@@ -294,22 +298,12 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         return;
     };
     let page = &mut root.app.world_page;
-    let texts = root.app.world_notes.texts();
     match page.pane(&index) {
-        crate::world::page::Pane::Repair
-            if page
-                .repair_mut()
-                .is_some_and(|repair| repair.press_save(texts, &campaign)) =>
-        {
-            page.repair_saved(&campaign);
-        }
-        crate::world::page::Pane::Creation => {
-            if let Some(id) = page.new_id() {
-                page.new_action(id, crate::world::page::NewAction::Create(&campaign, &index));
-            } else {
-                page.card_act(crate::world::page::CardAct::Save, &campaign, &index);
-            }
-        }
+        Pane::Repair => page.save_repair(&campaign),
+        Pane::Creation => match page.new_form().map(|form| form.id) {
+            Some(id) => page.create(id, &campaign, &index),
+            None => page.card_act(CardAct::Save, &campaign, &index),
+        },
         _ => {}
     }
     cx.notify();
@@ -331,7 +325,9 @@ fn header(
     if empty {
         actions.push(
             kit::Button::quiet("world-canvases", "Canvases")
-                .on_click(kit::clicked(cx, |root| root.app.world_page.show_canvases()))
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.world_page.open_view(View::Canvases)
+                }))
                 .into(),
         );
     } else {
@@ -342,7 +338,7 @@ fn header(
                 if canvases {
                     3
                 } else {
-                    match root.app.world_page.layout() {
+                    match root.app.world_page.at.layout {
                         Layout::Storylines | Layout::Reminders => 2,
                         Layout::Directory(_) => 1,
                         _ => 0,
@@ -357,7 +353,7 @@ fn header(
                         root.app.world_page.show_journal(&index)
                     }
                 }
-                3 => root.app.world_page.show_canvases(),
+                3 => root.app.world_page.open_view(View::Canvases),
                 _ => {}
             }))
             .into(),

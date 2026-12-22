@@ -180,6 +180,16 @@ pub enum Part {
     Text,
 }
 
+impl Part {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Field(field) => field.key(),
+            Self::Log => "log",
+            Self::Text => "text",
+        }
+    }
+}
+
 /// Unsaved words whose note is gone.
 pub struct Waiting {
     pub note: Uuid,

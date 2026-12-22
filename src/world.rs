@@ -956,7 +956,6 @@ fn merge_groups(
     groups
 }
 
-const NOT_FOUND: &str = " · Not found";
 
 fn place_choices_words(name: &str, count: usize) -> String {
     format!("{name} · {count} matches")
@@ -1450,7 +1449,7 @@ pub fn link_problem_words(problems: &[LinkProblem]) -> String {
     }
 }
 
-pub(crate) fn renamed_file(item: &Item, index: &ContentIndex) -> Option<String> {
+pub fn renamed_file(item: &Item, index: &ContentIndex) -> Option<String> {
     if item.entry.kind != "world" || index.duplicate_world.contains_key(&item.entry.path) {
         return None;
     }

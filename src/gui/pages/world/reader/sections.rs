@@ -16,7 +16,7 @@ pub(super) fn menu(
     let words = texts.word_count(campaign, id).unwrap_or(0);
     let index = root.app.lookup.index();
     let search = match host {
-        Host::World => root.app.world_page.search(),
+        Host::World => root.app.world_page.at.search.as_str(),
         Host::Lookup => root.app.lookup.query(),
     }
     .to_owned();

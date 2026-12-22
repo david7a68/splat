@@ -331,6 +331,8 @@ pub struct WorldPage {
     pub folds: u64,
     /// The note whose show took a filter away.
     pub widened: Option<String>,
+    /// A deleted note that was open, until the list selects the row after it.
+    pub deleted: Option<Uuid>,
     campaign: Option<Uuid>,
     draft_editor: Editor,
     forms: Vec<NewForm>,
@@ -371,6 +373,7 @@ impl WorldPage {
             problem_pages: Default::default(),
             folds: 0,
             widened: None,
+            deleted: None,
             campaign: None,
             draft_editor: Default::default(),
             forms: Vec::new(),
@@ -732,10 +735,8 @@ impl WorldPage {
         self.reader.show_passage(None, None);
     }
 
-    /// Follows the notes that a file act took away or moved. The answer is a deleted note that
-    /// was open in the list.
-    pub fn follow_files(&mut self, lookup: &mut Lookup) -> Option<Uuid> {
-        let mut deleted = None;
+    /// Follows the notes that a file act took away or moved.
+    pub fn follow_files(&mut self, lookup: &mut Lookup) {
         for went in std::mem::take(&mut self.files.went) {
             match went {
                 Went::Gone(id, card) => {
@@ -752,7 +753,7 @@ impl WorldPage {
                             None
                         }
                         _ => {
-                            deleted = shown.then_some(id);
+                            self.deleted = self.deleted.or(shown.then_some(id));
                             None
                         }
                     };
@@ -765,7 +766,6 @@ impl WorldPage {
         if let Some(id) = self.files.show.take() {
             self.press_note(id);
         }
-        deleted
     }
 }
 

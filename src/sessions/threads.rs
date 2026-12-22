@@ -1,6 +1,6 @@
 //! A World reader shows open tasks from the note being played. Carry over owns the
 //! section rule. Earlier sessions are sources for reading only.
-use super::{Played, Sessions, carry, kept::OfSession, plan::NoteSource};
+use super::{Played, Sessions, carry, plan::NoteSource};
 use crate::{
     lookup::{ContentIndex, NoteFile},
     note_editor::comments::{Commented, without_comments},

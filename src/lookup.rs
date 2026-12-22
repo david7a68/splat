@@ -1852,31 +1852,6 @@ impl ContentIndex {
         }
     }
 
-    /// Reuse the stamps already read by a fresh file check. A campaign note
-    /// that changed during the read has no stable stamp and must refuse the action.
-    pub(crate) fn campaign_stamps(
-        &self,
-        root: &std::path::Path,
-    ) -> Option<HashMap<PathBuf, world::Stamp>> {
-        self.files_seen
-            .0
-            .iter()
-            .filter(|(path, _)| path.starts_with(root) && splat::content::is_note_file(path))
-            .map(|(path, stamp)| stamp.map(|stamp| (path.clone(), stamp)))
-            .collect()
-    }
-
-    /// Whether a note file of the campaign or the packages moved since this index read it (a
-    /// new walk of the stamps): an action decided on this index waits for another look. Away
-    /// from the frame, as the files check.
-    pub(crate) fn notes_moved(&self) -> bool {
-        let now = walk_stamps(&self.modules, self.campaign.as_ref());
-        self.files_seen
-            .changed(&now)
-            .iter()
-            .any(|file| splat::content::is_note_file(file))
-    }
-
     /// The campaign file at `path`, read now, when it still holds the bytes this index read:
     /// its stamp is the one taken with the index's read, before and after this read. `Ok(None)`
     /// when it changed since; `Err` with the reason when it cannot be read.
@@ -3293,7 +3268,7 @@ impl ContentIndex {
         self.parent(self.position(id)?)
     }
 
-    pub(crate) fn place_choices(&self, id: Uuid) -> Vec<usize> {
+    pub fn place_choices(&self, id: Uuid) -> Vec<usize> {
         let Some(at) = self.position(id) else {
             return Vec::new();
         };
@@ -6343,7 +6318,7 @@ fn typed_name(typed: &str) -> String {
 /// shown, because the DM types it in another program.
 pub const OWN_NAMES_HELP: &str = "To use your own, add a table of names to a note. Paste the marker on the line above the table. Change 1d6 to the number of names.";
 /// The exact line that marks a table of names, for `Copy the marker`.
-pub(crate) const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
+pub const NAMES_MARKER: &str = "<!-- splat:rolls key=npc-name dice=1d6 -->";
 pub const COPY_MARKER: &str = "Copy the marker";
 pub const BUILT_IN_NAMES: &str = "Built-in names.";
 pub const USE_OWN_NAMES: &str = "Use your own names";

@@ -384,7 +384,7 @@ pub(crate) fn view(
     }
     let body = match lookup.showing() {
         Showing::Written(at) => written(root, at, &query, cx),
-        Showing::Entry(position) => super::entry::render(root, position, width, window, cx),
+        Showing::Entry(position) => super::entry::render(root, position, window, cx),
         Showing::Generated | Showing::Choice | Showing::Nothing => {
             let help = query.is_empty().then(|| {
                 kit::help(match host {
@@ -411,7 +411,7 @@ pub(crate) fn view(
                 .flush()
                 .children(choices)
                 .children(help)
-                .messages(super::entry::gone_lines(root, window, cx))
+                .messages(super::entry::results(root, None, Vec::new(), cx))
                 .into_any_element()
         }
     };
@@ -1071,7 +1071,7 @@ fn creation(
                 .on_click(kit::clicked(cx, move |root| {
                     root.app
                         .lookup
-                        .create_named(&kind, &mut root.app.world_page.creations);
+                        .create_named(&kind, &mut root.app.world_page.files);
                 })),
         );
     }
@@ -1092,8 +1092,7 @@ fn creation(
             if app.campaigns.active_id() == campaign
                 && app.lookup.new_name().as_ref() == Some(&expected)
             {
-                app.lookup
-                    .create_named(&kind, &mut app.world_page.creations);
+                app.lookup.create_named(&kind, &mut app.world_page.files);
                 if let Some(reason) = app.lookup.create_error() {
                     return kit::Answer::Refused(reason.to_owned().into());
                 }
@@ -1194,7 +1193,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
             crate::gui::pages::world::on_key(cx, |root, _, _, _, _| {
                 root.app
                     .lookup
-                    .save_generated(&mut root.app.world_page.creations);
+                    .save_generated(&mut root.app.world_page.files);
             }),
             |at| {
                 Box::new(kit::on_edit(cx, move |root, words: &str| {
@@ -1236,7 +1235,7 @@ fn card(root: &SplatRoot, shortcut: bool, cx: &mut Context<SplatRoot>) -> AnyEle
         kit::clicked(cx, |root| {
             root.app
                 .lookup
-                .save_generated(&mut root.app.world_page.creations)
+                .save_generated(&mut root.app.world_page.files)
         }),
         kit::clicked(cx, |root| root.app.lookup.reroll_generated(Reroll::All)),
         kit::clicked(cx, |root| root.app.lookup.discard_generated()),

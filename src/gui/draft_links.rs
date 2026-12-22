@@ -115,7 +115,7 @@ impl Splat {
                         app.lookup.close();
                         app.sessions.notes_open = false;
                         app.world_page
-                            .press_check_row(crate::world::page::View::Questions);
+                            .open_view(crate::world::page::View::Questions);
                         app.page = Page::World;
                     }
                 }),

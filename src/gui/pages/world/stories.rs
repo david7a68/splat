@@ -113,13 +113,13 @@ fn record(
     cue: &Reminder,
     from: Option<uuid::Uuid>,
 ) {
-    let Some((campaign, index)) = super::world(root) else {
+    let Some((_, index)) = super::world(root) else {
         return;
     };
     let Some(at) = index.position(id) else { return };
     open(root, host, &index, at);
     host.reader(root)
-        .open_reminder(campaign.id, &index.items[at], cue.clone(), from);
+        .open_reminder(&index.items[at], cue.clone(), from);
 }
 
 fn reminder(

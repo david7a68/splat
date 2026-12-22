@@ -1,7 +1,7 @@
 //! Turn one displayed mention into a link, at its source line only.
 use super::{SplatRoot, reader::Host, world};
 use crate::matching::{FindOptions, Needle};
-use crate::world::{Nav, aliases, edit, lines::SourceLine};
+use crate::world::{aliases, edit, lines::SourceLine};
 use gpui::Context;
 use pulldown_cmark::{Event, Tag, TagEnd};
 use splat_content_ui::note_editor::{NoteModel, parse};
@@ -77,14 +77,14 @@ pub(crate) fn link_mention(
         || index.duplicate_copies(from).is_some()
         || index.duplicate_copies(item).is_some()
     {
-        host.reader(root)
-            .text_refused("The notes changed. Choose the mention again.".into());
+        let acts = &mut host.reader(root).acts;
+        acts.refuse("The notes changed. Choose the mention again.");
         return;
     }
     let mut passage = None;
     let saved = host
         .reader(root)
-        .link_mention(&campaign, from, item, |body| {
+        .link_mention(from, &item.entry.name, |body| {
             let mut names = aliases(&item.entry);
             names.push(&item.entry.name);
             let hit = name_range(body, line, &names)
@@ -107,7 +107,7 @@ pub(crate) fn link_mention(
     if saved {
         root.app.lookup.files_written(index.changed_note(source));
         host.reader(root).show_passage(Some(source), passage);
-        host.take_nav(root, Nav::Item(at), &index);
+        host.go(root, &index, at);
     }
 }
 
