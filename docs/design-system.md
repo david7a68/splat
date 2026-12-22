@@ -4938,316 +4938,111 @@ Each kind has a least span, where a resize stops, and a default span for a new t
 
 ## Party
 
-Emphasize lost HP in the ribbon, the party bar and the sheet. Keep the column labels over the
-ability and skill lists. Align their rows without rules between skills. Use gold serif headings for
-Actions, Spellcasting and Traits. Give the smaller groups below abilities the same gold in `Group`.
-Keep spell levels in the text colour beside their slots. Fill remaining spell slots with
-`muted` and leave spent slots hollow. Keep the other resource markers in the accent colour.
-An open spell keeps its normal name colour, selected fill and warm mark along the left edge
-when keyboard focus moves away. The mark spans the tile, including its Roll row.
+### Members
 
-A sheet’s labelled fact has one form, `Label: value`. Multiple values follow the colon, joined by
-` · ` (`Coins: 12 cp · 40 sp`). Use `kit::fact::fact_line` to draw these lines (ruling M5).
-The kit adds the separator. Omit empty values and their dots. Use `Resistance: —` when no value
-remains. Trim each value and reduce runs of spaces to one.
-A line breaks only at a space that does not follow a dot, so
-every dot stays with the word after it, also a dot inside a value. A word wider than a line breaks between whole
-characters (graphemes, so an emoji sequence stays whole), never right after a dot. So no line ends at a dot, in any
-script. The fact is a label whose text is the plain words: the DM can select and copy exactly those words (the line
-breaks are not in the text), a screen reader can focus it, and its accessible value is the same words.
+- One horizontal ribbon under the header holds the members: portrait, name, class and level, HP with its bar and
+  state, temporary HP, AC, PP, Ins and DC. The conditions of the fight and of the sheet, `Guest`, `By hand` or a
+  sync state take the place of the class when they apply; hover and the accessible name give all of them. Use
+  `—` for a missing number.
+- The ribbon has one keyboard stop. Left and Right move, Home and End reach the ends, and Enter opens the member
+  (`Keys::strip`). Scrolling alone keeps the open sheet. A choice from the picker, the party bar or the DM
+  screen brings the card into view.
+- **Find member** searches name, class and conditions.
+- HP comes from the open fight first, then from the session's fights or its long rest, then from the sheet. Name
+  the source when it is not the sheet. Sync edits the sheet's own value.
+- The header has the `Combat sync` switch, one button for the next step to the sheets, `New character` and the
+  state. The button is `Connect D&D Beyond`, `Open Link and folder` or `Refresh party`; the last waits with the
+  retry time after a failure. The state gives the connection and `Last read …` in a fixed width, so a background
+  read moves no control.
+- An empty party says `No characters yet` and offers `New character`, then the step to the sheets. Splat opens
+  the last character of each campaign again on this computer.
+- Below 720 px the open sheet, form or inventory takes the ribbon's place, with `Party` as the way back.
+- The page's one footer holds the results and faults of the page: a failed read, a sheet file with the DM's own
+  edits (`Replace with D&D Beyond sheet` keeps that version as a copy, `Show file`), storage warnings, a
+  character note that Splat cannot read, and each result with its Undo.
 
-In Run, use `kit::fact::score_line` for Combat, Ability scores and Passive scores & movement.
-Give short labels the same width and use muted Small type. Keep the number readable.
-For an ability check, put the label and score (`Str: 18`) beside the modifier (`+4`)
-with an `S` gap. `RollNumber::score` uses `kit::fact::roll_tile` to put both in one button. Only
-the modifier is underlined. Include the score in the hover and accessible name.
+### The sheet
 
-The `fact-owner` lint checks for local copies of the label format, value separator and roll tile.
-It follows chains of local bindings within one function. Review joins and labels built across
-functions or inside closures.
+- A sheet's labelled fact has one form, `Label: value`, with ` · ` between values. `kit::fact::fact_line` draws
+  it and keeps each dot with the word after it. `kit::fact::score_line` puts a short label beside one number.
+  The `fact-by-hand` lint finds local copies.
+- The checks stay at the left in their own scroll: six rows of abilities with score, check and save, then the
+  defenses, senses, resources and training, with the skills in one list beside them. A check, save or skill is a
+  `RollNumber`. Mark proficiency, expertise, half proficiency, advantage and disadvantage, with their full words
+  for the keyboard and hover.
+- The tabs at the right are **Stat block**, **Equipment**, **Features**, **Background** and **Sync**. Keep a
+  text filter above the scroll on all but Background and Sync.
+- **Stat block** has Actions, Spellcasting and Traits, side by side when both columns fit, then Technical
+  details, closed. Name each group in a gold heading. An attack is one `kit::action_tile`; an attack that
+  belongs to a spell shows with the spell. Group the spells by level beside their slot marks, filled for what is
+  left. Cantrips come first and spells without a level last.
+- A spell tile shows range, casting time, concentration and the other limits that the sheet gives. A press opens
+  the spell's text below the scroll, one for each character, with `Read in Lookup` when the library has the
+  spell. Show the sheet's own words and numbers; Splat works out no upcasting. Only an attack that the sheet
+  gives can roll.
+- The filter searches actions, spells and traits with their facts and text. **Filters** puts `Prepared`,
+  `Ritual` or `Concentration` before the words in the field, so one Clear ends both. A change of tab clears it.
+- The latest roll takes the class line's place and has its dice in hover. It moves nothing.
+- The run shows the same pages in its panel (`page_body`), with the row's live values and its own rolls. See
+  [Header and selected participant](#header-and-selected-participant).
 
-Run keeps its six sheet pages. On its Overview, read Combat and Ability scores across six,
-three or two equal columns. Saving throws and skills fill two or three columns from top to bottom.
+### Characters made by hand
 
-Party keeps the character’s stats on the left and tabs on the right, including at 960 × 640.
-Give the columns independent scroll. Keep the tabs directly below the ribbon so that changes in
-conditions, skills or a roll never move them. Use six rows for ability scores, checks and saves.
-Keep each score and check together in one `RollNumber`. Use the row form for aligned checks,
-saves and skills. Put the eighteen skills in one alphabetical list next to the abilities. Show
-proficiency, expertise, half proficiency, advantage and disadvantage with their full meanings
-available from the keyboard. Keep movement, defenses, senses, resources and training under
-the abilities. The ribbon supplies the HP, AC and comparison scores. Use `ft` for distances
-and words for death saves.
+- The form has Name, Level, Class, Armor class, Maximum HP, Initiative modifier, the three passive scores and
+  **Guest**. It uses [the save row](#the-save-row) and Ctrl+S. The first wrong value shows under the row. A
+  guest counts toward encounter budgets until removed.
+- A form with changes keeps its place: opening another member or New character says
+  `Save or discard this character first.` Its words survive a close or crash.
+- A save changes only the values that the DM changed and keeps every other word of the note. When Splat cannot
+  write a value back without loss (a comment in it), Save refuses and says why. A note with two classes shows
+  its class and level read-only.
+- When the note changes on disk, refresh a clean form. Under unsaved values, keep both: show `On disk: …` beside
+  each field that differs, with `Keep my edits` or `Load the file`. When the note is gone, `Keep my edits` saves
+  the character again.
+- Discard and `Delete character` give a result with Undo, one for each character. Delete removes the note only
+  while it holds the bytes Splat read, and Undo writes them back only while no other note stands there.
+- Two notes with one id are both named as faults, and neither is a member until one is left.
+- The portrait is the first image that the note embeds outside code (`![[ana.png]]`), found as Obsidian finds
+  it; otherwise show the initial.
 
-The five Party tabs are **Stat block**, **Equipment**, **Features**, **Background** and **Sync**.
-Use the small segmented control when the regular labels do not fit. Put any remaining choices
-in More. The Stat block uses the shared `kit::action_tile` control. A spell with an attack has one place
-in the spell list, with separate ways to roll and read. Keep character actions and their sources,
-common action links, traits, and casting details available. Put each level and its slot
-markers above its spells. Use `Heading`, with `S` before the markers. Show “No slots left”
-when a pool is empty. Leave `XS` below the heading and `L` between groups, without rules.
-Use fixed 160 px spell columns. Three fit in one reader measure with `XS` gaps.
-Start each row at the left and leave unused columns empty. Show range, casting time,
-concentration and ritual when known, including on cantrips.
-Open one spell per character below the stat block. Put it directly below filtered results. Scroll a long block independently. Give the reader a raised
-background. Use a full-width title band in `hairline` with the spell name in `Section` type
-and the normal text colour. Keep the name, level, Close and any Read in Lookup link in the
-band above the scrolling facts and description. Let short text take only the room it needs.
-Keep pools with no spells, Pact Magic and unknown levels distinct. At wider measures put
-actions and spellcasting side by side. Keep controls close to their headings and say how many
-attacks appear under Spellcasting.
-Keep technical details at the end of the Stat block.
+### Combat sync on a sheet
 
-Use `FoldHeading` for entries. Tab reaches a control. Enter or Space opens or closes it.
-Keep each entry’s open state with its character and page, even when a filter hides an earlier
-entry with the same name. On Stat block the magnifier opens a search across actions, spells
-and traits. In one column, show matches first and restore the overview’s position on Clear. A spell in the Stat block or the linked sheet’s Spells tab uses the shared spell display.
-On the linked sheet’s Actions tab, show the matching spell on hover or keyboard focus.
-Keep each copy’s casting level, save DC, ritual limits and restrictions. Show the base
-casting time separately for a ritual-only spell. Combine identical copies, then pair repeated
-names with attacks in sheet order before sorting or filtering. A zero distance without a
-named origin leaves the range unknown. When only the attack supplies a range,
-show it on the card and in the open description. On the linked sheet’s Spells tab, bring the new description into view
-without closing earlier ones. On Actions, a press still uses the sheet’s attack.
-Keep the sheet’s description, even for a custom spell or two spells with the same name.
-Only a supplied attack can roll. Keep the field above the scroll. On Equipment and Features show the filter for
-more than eight entries. Count matches in their own groups. Mark levelled spells with
-`Always prepared`, `Not prepared` or `Preparation unknown` as needed. The exact search
-`prepared` includes always-prepared spells. Accept the other marks as exact filters too.
-The exact filter `ritual` includes ritual-only copies and spells that allow ritual casting. Search the spell’s displayed facts,
-including school, components and the attack’s dice and range. On a closed spell show the
-matching fact. The exact filter `concentration` finds spells that require it. Use `Concentration: No`
-for spells that explicitly say no. Cantrips have no preparation state. Clear the filter on a change
-of character or tab. Keep the spell filter menu beside the text field on both Party and Run.
-Check the active filter in the menu, including an exact filter typed in the field.
-A menu choice replaces a typed filter. Keep any separate search words. Give the field and
-the menu choice their own Clear controls. Keep the menu available with no matches.
-The latest attack, check, save or skill total takes the class line. Keep the full roll in the rail
-and on hover. Every roll target and description stays in place.
-Spell help says “Spell text shows the printed numbers. Splat does not work out upcasting or
-this character’s own bonuses.”
+- The header's switch starts and stops sync for all linked sheets of the campaign on this computer. Each fight
+  has its own setting. A stop with work outstanding asks first and names the characters: Splat keeps the
+  changes, cancels a rest that has not gone, and asks about the values when sync starts again.
+- The Sync tab shows the read state with `Read now`, conflicts, hit points, `Rests and recovery`, then sections
+  for conditions, spell slots, limited uses, coins and items. A valid number goes when the DM presses Enter or
+  leaves the field; a wrong one stays with its correction. With sync off the tab says how to turn it on.
+- A conflict shows both values with `Use D&D Beyond’s value` and `Send Splat’s value`, or
+  `Keep Splat’s value here` when the sheet cannot take it. A value that D&D Beyond sends in a wrong form has no
+  control and is named.
+- `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…` open one dialog. It names the character and says
+  that D&D Beyond cannot undo it. `Cancel` comes first. A short rest offers Hit Dice; a restore has one button
+  for 1 HP and one for full HP. Send each once. After a lost reply, tell the DM to check the sheet, and never
+  repeat it.
+- Keep unsent values in a local draft with their campaign and character through a stop, a sign-out, a close and
+  an unlinked campaign. `Unsent sheet changes` in the footer and the rail lists them with the step that each
+  needs, `Open Sync`, and `Discard`, which has Undo.
+- Use the run's sync words on a card that needs attention (`sync_status`).
 
-Give the Party header one `Combat sync` switch for all linked sheets. Apply it at once and
-remember the choice per campaign on this computer. The encounter editor uses a checkbox for
-the next fight. In a fight use `Start combat sync` and `Stop sync`.
-`Refresh party` reads the latest sheets and leaves that choice alone.
-Put `Sync` last on Party. Keep it selected and keep its sections open across character changes.
-Keep the name, last successful read, permissions and sync state above the scroll. Offer `Read now`
-even with sync off while connected. With sync on, use that tab to edit and resolve conflicts.
-From Equipment, link to the character’s coins and items on Sync. Open and focus the selected
-section without starting sync. Hide empty sections. Use `Coins` and a single `Inspiration` checkbox.
-Align help with the left edge.
-Show spent slots and limited uses with the amount left and the capacity, where known.
-Omit levels with neither capacity nor use. Show an invalid number’s correction in the note column.
-Conflict actions name the value and its destination, including temporary HP when it differs.
-Use one confirmation dialog for `Short rest…`, `Long rest…` and, at 0 HP, `Restore to life…`.
-Keep the recovery controls behind it. Offer Hit Dice for a short rest. For a restore, offer
-1 HP or full HP and repeat the choice on the send button. Show one correction at the affected die.
-When the choices are valid, name the character and D&D Beyond and say the action has no Undo.
-Put Cancel first and the destructive action last. Escape cancels. Before sending, check that
-the same character can still take the action with the choices shown.
-From the DM screen’s Party tile, `Choose Hit Dice…` opens that character’s Sync form after a read.
-Leave Combat sync as the DM set it and wait for confirmation before sending anything.
+### Party inventory
 
-On Party and in a fight, ask before stopping with work outstanding. Name the characters with
-unconfirmed edits, the requests waiting to go and those that could still finish. Pause new
-requests until the answer. Keep local values when stopped. Read the sheets again before
-sending updates and ask about differences. Never replay a rest or restore. When a party draft
-records Combat sync off, keep it off for the whole party until the DM turns it on.
-
-Keep each unconfirmed change with its local campaign, linked campaign and character. Switching members
-leaves writes and replies with their owners. A rest waits only for the affected members. Keep pending
-values in a local draft, including when sync stops, a member leaves the party or the campaign is
-unlinked. A rest draft also belongs to its linked campaign and character.
-
-Offer `Unsent sheet changes` in the Party footer and in the rail after an offline restart.
-Keep the Party header during review. Put actions for the whole party above all the sheets.
-Explain once that turning on Combat sync lets the DM compare values for the party.
-Show each character’s name, the values and the action the DM can take. Offer `Connect D&D Beyond`, `Open Link and folder`, `Refresh party`,
-`Turn on Combat sync` or `Open Sync` as needed. Use the current roster name when available.
-Use IDs only to distinguish namesakes, including in the close prompt and accessible action names.
-Keep a discard result for each sheet until dismissed, another edit to that sheet or a campaign change.
-Use the run's sync status words on linked rows that need attention. An ordinary write on the
-selected sheet uses its sync status. Wait for a rest or restore reply before a
-campaign switch. If the DM closes Splat first, name the character and explain how to check. Ask before
-discarding a stopped or read-only sheet’s local changes. On return, compare with the first sheet read.
-Ask before sending a different value, including when the sheet becomes editable again.
-
-The Party header puts the connection after the controls. Reserve room for the linked sheet’s
-status so the first read, a failure and a retry leave the header and sheet controls in place.
-Show the read age for a visible linked sheet, including when Combat sync is on. Name a conflict,
-read-only access or a paused sync while it applies. Keep the card subtitle during a routine read.
-Use `Reading…` for a read, `Sending changes…` for a queued edit and `Waiting for confirmation`
-for a submitted change.
-Party and Run share the sheet status. Use `Matched at last read` when committed values matched
-the sheet at that read. Use `Unsent sheet changes` for edits Splat could not send. Explain that
-Enter or leaving the field applies a valid number. An invalid number stays in the field for correction.
-Show progress on a first read and offer a retry if it fails. Keep the last read time visible on a
-failed sheet and on its row. On a first failure group the cause, retry time and Refresh together.
-Keep errors for existing sheets in the footer. When signed in, keep `Refresh party`
-on manual forms in linked campaigns. Disable it with the remaining retry time during a delay.
-When signed out, replace it with `Connect D&D Beyond`. Its hint names Settings and gives
-Alt+Left to return to Party. In an unlinked campaign, keep the connection or campaign link
-action available after a guest joins.
-Keep the sheet’s `D&D Beyond ↗` link next to the class line, even when a roll takes its place.
-
-Put characters in one horizontal ribbon under the Party header. Give it one keyboard stop.
-Left and Right move between members, Home and End reach the ends and Enter opens the member.
-Show the keyboard hint while browsing other members. Clear it when the DM chooses one.
-Use `Keys::strip` to scroll overflowing cards by wheel, trackpad or scrollbar. Scrolling alone
-keeps the current sheet. When the chosen card leaves the viewport, show the character’s
-name on the class line. If Lookup hides the ribbon, put HP and the comparisons under the name.
-Mark the member picker with a magnifier. Include `Find member` when space permits.
-A choice from the member picker, history, Session or the DM screen
-brings the chosen card into view. Keep the inventory button fixed outside the scroll.
-
-Show the portrait, name, class and level, HP and its bar, temporary HP, AC, PP, Ins and DC.
-Use `—` for missing comparisons. For linked members and guests, take current, maximum and
-temporary HP from the open fight first, then the session and then the character sheet.
-Show the source and keep sheet edits separate from fight HP. Show open fight conditions for guests and linked members.
-Label fight and sheet conditions separately. Search both sources until the fight ends.
-Include full names, passive scores, unsaved edits, guest status and HP source in the accessible
-description and on focus or hover. During an HP conflict identify the last full sheet when
-it supplies the roster value. Sync edits the linked values.
-
-While connected to a linked campaign, offer **Party inventory** at the right end with the loot
-icon and the stack and container counts from the last read. With no members offer it in the empty state.
-Opening inventory uses the same unsaved-work guard as opening a sheet. **Refresh party**
-reads an open inventory too. Where space is limited, inventory replaces the stats on the
-left so the DM can compare it with Equipment. When three panes fit, keep inventory on the
-right beside the sheet. Keep both stats and spells in view. Give long lists room for two columns when possible.
-
-In that pane, **Add item…** opens the campaign’s D&D Beyond catalogue. Use a searchable key list
-for the catalogue and the party inventory. Use 24 px stock rows with compact steppers. Show the inventory filter above eight rows.
-Use Title type with the loot icon and D&D Beyond underneath where space permits.
-Reserve the first 120 px for **Add item…** or **Inventory** with a back arrow. Keep the filter
-in place as the action changes. Show **Add…** or **Choose…** on each result.
-Below 500 px, let **Filter party inventory** take the title’s place beside **Add item…**.
-Keep both lists within LIST_MEASURE. Show how many copies the party holds beside catalogue
-results. Add kind and rarity when space permits.
-
-Group stacks by mapping id. Use Name type for **Loose items** and the containers. Put the stack count
-beside each container name and a hairline after it. Leave S above the next group.
-Keep empty containers muted. Keep the arrow in its own column and indent item names by
-`S` from the container name. Put charges or a reason beside the name and the quantity alone at the right.
-Use Read rows (28 px) for stacks. Reserve the selection fill for
-the active row. Mark unavailable items with a warning icon and words. The arrow and
-row menu collapse or expand the contents. With the keyboard in the unfiltered list, Left
-folds a container or moves to the parent. Right opens it or moves to its first item.
-A search includes collapsed groups. Clearing
-the search restores them.
-Give containers with the same name distinct labels everywhere, including **Put in**, the
-confirmation and the result. A filter matches the container name as well as the item name.
-Show the location on filtered stacks so it remains visible when the heading is absent.
-
-From 760 px of pane width, use two columns for groups of at least 12 stacks in the unfiltered
-inventory. Read down the first column and then down the second. Align the counts in shorter
-groups with the first column. Keep headings and the filter results at full width.
-Use `KeyList::two_columns` with `Keys::measured`. The list scrolls by line, while the keyboard,
-selection and menus follow each stack by id, including when the splitter moves.
-
-Reserve a quiet **+** at the right edge of each eligible container. Show it on hover
-or keyboard selection. Name it **Add item to <container>** and offer the same action
-in the row menu. Show the destination in the catalogue. Use that default for each
-add until the DM leaves the catalogue. Mark packs and containers **Loose items only** in a bag's
-search results. Offer **Switch to Loose items** for that add. The main **Add item** starts in **Loose items**.
-
-Hovering or selecting an ordinary stack puts a Stepper in place of its quantity.
-Use `stepper::resting` with the same well width so the digits, item name and status
-stay in place. Keep the item’s location or status visible. Confirm below the list with the name,
-location and old and new counts. Put actions beside that summary. Keep the question visible when scrolling, filtering or collapsing
-a container hides the item. At zero, ask to remove all copies. For every new total, say that the
-change goes to D&D Beyond and has no Undo. Cancel keeps the original count. Never send on blur.
-Custom items, containers and protected items have no stepper.
-
-A click on the name or Enter selects the item. Delete or **Remove…** in its row menu opens
-the confirmation. **Keep the item** has initial focus. Show the count on the action and offer
-**All copies** for a partial removal. An occupied container opens details with a reason
-and Close. **Put in** offers **Loose items** and eligible containers for ordinary adds.
-Check the item, count and destination against the confirmation before sending a change.
-Keep the catalogue search after a confirmed add and the inventory filter on return.
-Back from another page returns to the open inventory, its filter and scroll without sending a change.
-Opening a member keeps the inventory and pending count. Where both panes cannot fit, show the
-member. Returning by the roster or history restores the same list, search, destination and
-adjustment. If an item was selected, the keyboard returns to that item.
-If a background read fails, keep the add, count, search and destination. Wait for a successful read before sending.
-If an add is uncertain, clear the filter and expand its destination for inspection.
-Escape cancels a question, leaves the catalogue or returns to the roster. A background read
-keeps the rows in place and the active stack follows its id.
-Keep the last action result in the Party footer until dismissal, the next inventory action,
-a change of campaign or a change of sign-in.
-
-The Party page's notices and results that come and go sit in the page's one footer, below the list and the
-sheet: the errors first (the party's read, a character's read beside its kept edits), then a replaced sheet's
-result, the local-edit notices with their actions, the storage warnings and the stopped-sync notice. So a notice
-that comes, Replace, or a close icon moves no member row and no sheet. Each bar starts at the pane edge; Dismiss
-sits at the right end of its first line. Every dismissable Party notice (stopped sync, a replaced sheet,
-a combat sync action's result) has this one form: the close icon at the right end of the first line, never a
-word. The member list keeps the scroll bar's
-lane whether or not the bar shows, so its rows and header columns never move. A combat sync action's result sits
-in the sheet's footer, below the sheet's scroll area, with its close icon, so the result, its dismissal and the
-next read move no field. In Sync and Correct, show **Reading…** beside **Read now** during
-each read. Keep Read now and the value controls in place when the read starts and ends.
-Show the actual retry delay after a failure. After a lost rest or restore reply, name the next read.
-Do not imply that the operation will repeat.
-The sync panel's help keeps the reader measure. Sheet pages use Small tabs on one line, with later pages in More.
-
-Bind focus and Replace to the same character and check the conflict again before acting.
-Local-edit notices measure the full message inset, including its bar, icon and gaps. The Party header owns `Connect D&D Beyond`, except while a signed-out local-edit notice shows: then the notice's secondary `Connect D&D Beyond`, before Show file, is the one way to connect, and the header shows only the state (`Not connected · Sync paused · Last read 3 h ago`). One action has one control and one name on a screen. Signed-out notices say replacement keeps the DM’s version as a copy. Local-edit warnings name the character and say replacement keeps a copy. Keep each notice within `LIST_MEASURE`. Actions follow its text after an `L` gap, or wrap below, aligned with the text. The affected row says Local edits; replacement names the character, offers Show file for the kept
-version and Dismiss.
-
-An empty Party says `No characters yet` and offers one primary `New character…`. Use the
-same name in the roster header, on retry and for Ctrl+N. Follow it with Connect D&D Beyond,
-Open Link and folder or Refresh party as appropriate. Show the bordered
-header action once there is a member. Use the main space for the first form. Omit the empty
-roster and its headings. Remember the last character opened in each campaign on this computer.
-On restart, show a recovered draft first. If the saved character is missing, use the first available member.
-
-Use a portrait or icon, a Title and a kind line for each pane. A manual form says `New character`
-or its saved name and `Made by hand`. Label current HP from a fight separately. Focus Name
-on `New character…`. Reserve a line below the save row for the required fields or the first correction.
-Align Level and Class to the columns below them. Keep the unsaved mark in the roster.
-A guest stays in the party and counts toward encounter budgets until removed.
-Use `Maximum HP`, `Initiative modifier` and sentence case for each passive score. Align the
-two rows of stats by column. Keep fields and [the save row](#the-save-row) within `READER_MEASURE`.
-Use `Ctrl+S` for Save and lock the campaign switch while the form has changes.
-Opening a member from the list, Session bar or DM screen uses the
-same check as `New character…`. If an edit blocks the switch, keep the form open and say
-`Save or discard this character first.` When Save fails or the file changes, replace generic
-switch guidance with the file name and recovery instructions.
-When a note changes outside Splat, refresh a clean form with the row. Keep a changed form
-and name the affected file. Show current values beside fields that differ. Disable Save and
-Ctrl+S until the file and draft agree again. If Save finds a changed note, keep its path and recovery advice
-in the error even after a blocked switch. A note with two
-classes shows its class and level read-only, with `<name> has two classes. Edit them in the note.`
-under them. While two notes hold the character (a sync conflict), Save refuses with `Two notes hold
-<name>. Keep one and delete the other, then save.`, and the values and both files stay. Discard puts the saved values back and says `Discarded the draft.` with
-`Undo discard of <name>` (`new character` for a new one) in the Party footer, until the next edit, Save or Discard
-of that form or a change of its note. A Discard of another member leaves it. Undo restores only
-the fields the DM changed. If both edits affect the same field, keep the original draft and
-refuse to overwrite the note. If the note is missing, unreadable or duplicated, Discard asks
-first. Offer `Keep editing` before `Discard anyway` and explain that Undo is unavailable.
-A new character’s Discard empties the form. Cancel returns to the previous member.
-Use a back arrow on `Party` in both the review and the narrow pane. Leave `M`
-between the Back line and the pane. Where the page cannot fit both columns (Lookup open in a small window), the open form, or the sheet of a member chosen in the list or the party bar, takes the list's place,
-with the quiet `Party` above it, its arrow inside the pane's text edge, which waits like
-`New character…` for unsaved values. With no pane open, the list takes the page’s width.
-A member made by hand has a quiet `Delete character` beside the form title, the Delete key
-on its row and `Delete character` in its row menu.
-A linked member has none. Delete waits with `Save or discard
-this character first.` while that member's form has unsaved values. Delete removes the note only while it holds
-the bytes Splat read, and leaves `Deleted <name>.` with `Undo delete <name>` in the page's footer, one per member,
-until its Undo or a change of campaign. Undo writes the exact bytes back where no file stands; a file there stays,
-and the line says `The character <name> was not put back into Characters. Another file now stands where the
-character note was. Move the other file away first.` Omit the earlier `Deleted <name>.` after
-a refusal. Its portrait, in its row and the party bar, is the
-first image its note embeds outside code (`![[ana.png]]`), found as Obsidian finds it; a missing image, two
-images with that name or a file that is not an image shows the initial. Its row says `Guest` for a guest. A note in
-`Characters` that Splat cannot read stops only itself. Name the file below the list and sheet, offer
-`Show file` and use the form's explanation when a field is invalid. An offline Saved sheets line offers Connect
-to sync; first-sheet-read help keeps Settings inside its Small sentence. Spell levels have counts without an extra Spells heading. Cantrips omit Prepared. Coins sit below Equipment & coins. Party
-and encounter rosters use the run's Bloodied heart, word and colour. Closed Technical details uses plain words
-for rules not yet read or supported.
+- **Party inventory** stands at the ribbon's right end while the campaign is linked and connected. It opens
+  beside the sheet when both fit, in place of the checks at a middle width, and in place of the sheet below 720
+  px. Escape and the button close it; the list keeps its filter, scroll and fold.
+- The list groups the stacks under **Loose items** and each container, with the count at the right. Left and
+  Right fold and unfold. A filter also searches closed groups and shows each stack's place instead of the
+  headings. From 760 px a group of 12 stacks or more reads down two columns (`KeyList::two_columns`).
+- The active or hovered stack has a stepper in the place of its count (`stepper::resting`), so nothing moves. A
+  new count goes to D&D Beyond after a short wait and gives a result with Undo. Undo refuses when the stack
+  changed since then.
+- `Remove…` (Delete) asks first, with **Keep the item** in focus. A stack that Splat cannot change shows its
+  reason with a warning icon.
+- **Add item** opens D&D Beyond's catalogue in the pane. A result shows its kind and how many copies the party
+  holds. **+** on a container starts the add in it. The question has the quantity and **Put in**; containers and
+  packs go in Loose items.
+- A question about an add or a removal says that Splat cannot undo it. Send one change at a time. When a reply
+  is lost, say that the count must be checked before another try.
 
 ## Recording and processing
 
