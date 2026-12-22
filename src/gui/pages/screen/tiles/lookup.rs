@@ -54,7 +54,9 @@ fn preview(root: &mut SplatRoot, room: &Room) -> View {
         }
         (Showing::Generated, _) => {
             if let Some(npc) = lookup.generated() {
-                column = column.child(line(npc.name.clone())).child(room.preview(&npc.details()));
+                column = column
+                    .child(line(npc.name.clone()))
+                    .child(room.preview(&npc.details()));
             }
         }
         _ => {}
@@ -70,8 +72,16 @@ pub(super) fn duplicate(
     cx: &Context<SplatRoot>,
 ) -> View {
     let key = room.key.clone();
-    let alone = root.app.screen.tile(&key.tile).is_some_and(|tile| tile.tabs.len() == 1);
-    let label = if alone { "Remove this tile" } else { "Remove this tab" };
+    let alone = root
+        .app
+        .screen
+        .tile(&key.tile)
+        .is_some_and(|tile| tile.tabs.len() == 1);
+    let label = if alone {
+        "Remove this tile"
+    } else {
+        "Remove this tab"
+    };
     let id = format!("screen-extra-lookup-{}", key.element_name());
     let remove = tile::on(&room.key, cx, move |root, _, window, cx| {
         if alone {
@@ -124,9 +134,15 @@ pub(super) fn view(
         actions.extend(open_action(found, false, cx));
     }
     let rows = Host::tile_rows(found, room.body_height);
-    let host = Host::Tile { open_line: label.is_some() && !fits, rows };
+    let host = Host::Tile {
+        open_line: label.is_some() && !fits,
+        rows,
+    };
     let body = lookup::in_tile(root, Some(host), place, window, cx);
-    View { actions, ..View::body(Body::Fills(body)) }
+    View {
+        actions,
+        ..View::body(Body::Fills(body))
+    }
 }
 
 /// Give the Lookup tile the keyboard with its search selected. False when the grid has none.

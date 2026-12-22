@@ -28,7 +28,13 @@ pub(super) fn render(
         let (left, right, split) = super::arrange::band(root, shown, grid_width, window, cx);
         let band = kit::tabs::scope(band, "screen-grid-tabs");
         let band = match split {
-            true => band.flex_col().items_start().gap_0().h(row * 2.0).child(left).child(right),
+            true => band
+                .flex_col()
+                .items_start()
+                .gap_0()
+                .h(row * 2.0)
+                .child(left)
+                .child(right),
             false => band.child(start().child(left)).child(right),
         };
         return band.into_any_element();
@@ -41,7 +47,10 @@ pub(super) fn render(
     let names = names.fold(px(0.), |all, width| all + width);
     let name = if shown.grids.len() > 1 && names <= grid_width / 3.0 {
         while root.pages.screen.dots.len() < shown.grids.len() {
-            root.pages.screen.dots.push(cx.focus_handle().tab_stop(true));
+            root.pages
+                .screen
+                .dots
+                .push(cx.focus_handle().tab_stop(true));
         }
         let mut dots = kit::h_flex().flex_none();
         for at in 0..shown.grids.len() {
@@ -56,10 +65,19 @@ pub(super) fn render(
     let actions = kit::h_flex()
         .gap(S)
         .justify_end()
-        .map(|end| if compact { end.flex_none() } else { end.flex_1().min_w_0() })
+        .map(|end| {
+            if compact {
+                end.flex_none()
+            } else {
+                end.flex_1().min_w_0()
+            }
+        })
         .children(rolls.flatten())
         .children(current_section(root, shown, cx))
-        .child(super::arrange::arrange_button(root.app.screen.temporary(), cx));
+        .child(super::arrange::arrange_button(
+            root.app.screen.temporary(),
+            cx,
+        ));
     let band = band.child(start().child(name)).child(actions);
     if !compact {
         return band.into_any_element();
@@ -73,7 +91,11 @@ pub(super) fn render(
     };
     let words = format!("{direction}  Alt+Shift+wheel · Alt+Page Up / Page Down");
     let hint = kit::secondary_text(words);
-    kit::v_flex().flex_none().child(hint).child(band).into_any_element()
+    kit::v_flex()
+        .flex_none()
+        .child(hint)
+        .child(band)
+        .into_any_element()
 }
 
 /// Show or add the tile of the current section when the grid hides it.
@@ -94,20 +116,25 @@ fn current_section(
         Some(_) => "Show current section",
         None => "Add Current section tile",
     };
-    let act = super::on_grid(cx, &shown.grid.id, false, move |root, window, cx| match &tab {
-        Some(tab) => {
-            if super::tabs::choose(root, tab, window, cx) {
-                root.pages.screen.grid(&grid).reveal = Some(tab.tile.tile.clone());
+    let act = super::on_grid(
+        cx,
+        &shown.grid.id,
+        false,
+        move |root, window, cx| match &tab {
+            Some(tab) => {
+                if super::tabs::choose(root, tab, window, cx) {
+                    root.pages.screen.grid(&grid).reveal = Some(tab.tile.tile.clone());
+                }
             }
-        }
-        None => {
-            let kind = Some(Kind::CurrentScene);
-            let added = super::arrange::add_to_free_space(root, &grid, kind);
-            if let Some(key) = super::taken(root, added) {
-                super::arrange::focus(root, &key, window, cx);
+            None => {
+                let kind = Some(Kind::CurrentScene);
+                let added = super::arrange::add_to_free_space(root, &grid, kind);
+                if let Some(key) = super::taken(root, added) {
+                    super::arrange::focus(root, &key, window, cx);
+                }
             }
-        }
-    });
+        },
+    );
     let button = kit::Button::quiet("screen-show-scene", label);
     Some(button.density(Density::Read).on_click(act))
 }
@@ -164,7 +191,9 @@ fn dot(
                 false => drop(now.take_if(|now| *now == at)),
             }
         }))
-        .on_click(kit::clicked(cx, move |root| super::show_grid(root, campaign, &grid)));
+        .on_click(kit::clicked(cx, move |root| {
+            super::show_grid(root, campaign, &grid)
+        }));
     let button = kit::focus::tab_stop(button, focus, kit::focus::Ring::Border, window, cx);
     let button = div()
         .min_w(theme::MIN_TARGET)
@@ -193,7 +222,10 @@ fn preview(
     window: &Window,
 ) -> impl FnOnce(Pixels, Pixels) -> AnyElement + use<> {
     let titles = super::destinations(root, grid);
-    let tiles = grid.reading_order().into_iter().map(|tile| (tile.id.clone(), tile.place));
+    let tiles = grid
+        .reading_order()
+        .into_iter()
+        .map(|tile| (tile.id.clone(), tile.place));
     let rows = super::fit_rows(root, Some(grid), window).px();
     let (tiles, height) = super::tile_layout(tiles.collect(), grid_width, rows, false);
     let line = Type::Small.line_px() + theme::HAIRLINE_WIDTH * 2.0;
@@ -233,7 +265,13 @@ fn preview(
             .border_color(c.hairline)
             .rounded(theme::RADIUS_LAYER)
             .child(kit::text::one_line(Type::Strong, c.text, label.clone()))
-            .child(div().relative().w(width).h(px(height * scale)).children(boxes));
+            .child(
+                div()
+                    .relative()
+                    .w(width)
+                    .h(px(height * scale))
+                    .children(boxes),
+            );
         kit::target(layer, format!("preview {label}")).into_any_element()
     }
 }

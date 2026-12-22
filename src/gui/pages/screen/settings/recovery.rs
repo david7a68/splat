@@ -15,7 +15,9 @@ fn locate(field: &Field, screen: &DmScreen) -> (String, Option<&'static str>) {
     let name = grid.as_ref().map_or(field.grid(), |(_, name)| name);
     let place = |id: &str| {
         let tiles = grid.as_ref().map(|(grid, _)| grid.reading_order());
-        let at = tiles.as_ref().and_then(|tiles| tiles.iter().position(|tile| tile.id == id));
+        let at = tiles
+            .as_ref()
+            .and_then(|tiles| tiles.iter().position(|tile| tile.id == id));
         let tile: Option<&Tile> = at.and_then(|at| Some(tiles?[at]));
         let words = match at {
             Some(at) => format!("Tile {}", at + 1),
@@ -108,7 +110,11 @@ impl State {
 
     pub(crate) fn recover(&mut self, drafts: &mut recovery::Drafts) {
         let campaign = drafts.campaign();
-        let Some(loaded) = self.loaded.as_mut().filter(|loaded| loaded.campaign == campaign) else {
+        let Some(loaded) = self
+            .loaded
+            .as_mut()
+            .filter(|loaded| loaded.campaign == campaign)
+        else {
             return;
         };
         let kind = recovery::Kind::SCREEN_SETTINGS;
@@ -136,7 +142,9 @@ pub(in crate::gui::pages::screen) fn open_draft(
     show_grid(root, campaign, field.grid());
     arrange::set(root, true, window, cx);
     if shown(root).is_some_and(|shown| shown.grid.id == *field.grid())
-        && field.tab_key().is_none_or(|key| tabs::choose(root, &key, window, cx))
+        && field
+            .tab_key()
+            .is_none_or(|key| tabs::choose(root, &key, window, cx))
     {
         open(root, field, true, window, cx);
     }

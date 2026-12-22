@@ -40,7 +40,10 @@ pub enum Kind {
     Lookup,
     Entry(Pin),
     /// A tab that this Splat cannot show keeps all its fields.
-    Unknown { raw: Map<String, Value>, why: Why },
+    Unknown {
+        raw: Map<String, Value>,
+        why: Why,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,7 +181,12 @@ impl Kind {
                 spec("Quick actions", about, (2, 1), (3, 2))
             }
             Self::Due => spec("Due", "Tracker notices that are due now.", (3, 2), (3, 3)),
-            Self::Rolls => spec("Rolls", "Recent dice rolls from D&D Beyond.", (3, 2), (4, 4)),
+            Self::Rolls => spec(
+                "Rolls",
+                "Recent dice rolls from D&D Beyond.",
+                (3, 2),
+                (4, 4),
+            ),
             Self::CurrentScene => {
                 let about = "The section you choose in the play bar.";
                 spec("Current section", about, (3, 2), (4, 5))
@@ -197,9 +205,7 @@ impl Kind {
                 let about = "Search notes and entries in the grid.";
                 spec("Lookup", about, (4, 6), (4, 8))
             }
-            Self::Unknown { .. } => {
-                spec("Tile", "A tile this Splat cannot show.", (1, 1), (1, 1))
-            }
+            Self::Unknown { .. } => spec("Tile", "A tile this Splat cannot show.", (1, 1), (1, 1)),
         }
     }
 

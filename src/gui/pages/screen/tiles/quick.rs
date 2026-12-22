@@ -41,13 +41,15 @@ pub(super) fn view(
     let shown = &chosen[..chosen.len().min(QUICK_MOST)];
     let from = super::asked_in(key);
     let focus = !room.arranging && root.app.trackers.take_focus_asking(&from);
-    let slots: Vec<_> = shown.iter().map(|chosen| (chosen, resolve(root, chosen))).collect();
+    let slots: Vec<_> = shown
+        .iter()
+        .map(|chosen| (chosen, resolve(root, chosen)))
+        .collect();
     let words = |chosen: &ActionRef, action: Option<&QuickAction>| {
         let words = chosen.button_words(action.is_some_and(|action| action.asks));
         // Two trackers can name an action alike.
-        let twin = |other: &ActionRef| {
-            other.tracker != chosen.tracker && other.label == chosen.label
-        };
+        let twin =
+            |other: &ActionRef| other.tracker != chosen.tracker && other.label == chosen.label;
         match action.filter(|_| shown.iter().any(twin)) {
             Some(action) => format!("{} · {words}", action.tracker),
             None => words,
@@ -73,7 +75,9 @@ pub(super) fn view(
         if let Some(ask) = asked {
             let end = |keep: bool| {
                 let from = from.clone();
-                tile::on_act(key, cx, move |root, _, _| root.app.trackers.end_asking(&from, keep))
+                tile::on_act(key, cx, move |root, _, _| {
+                    root.app.trackers.end_asking(&from, keep)
+                })
             };
             let (typed, blurred) = (from.clone(), from.clone());
             let field = kit::TextField::new(id, ask.typed.to_owned())
@@ -116,13 +120,23 @@ pub(super) fn view(
         let press = tile::on(key, cx, move |root, _, _, _| {
             root.app.trackers.press_quick(&pressed, &by);
         });
-        buttons.push(trackers::quick_button(button.hint(hint).on_click(press), reserved));
+        buttons.push(trackers::quick_button(
+            button.hint(hint).on_click(press),
+            reserved,
+        ));
     }
     let more = more_line(chosen.len()).map(|words| {
         let words = kit::secondary_text(words);
-        kit::wrapping_row().gap(S).child(words).child(settings::quick_button(key, cx))
+        kit::wrapping_row()
+            .gap(S)
+            .child(words)
+            .child(settings::quick_button(key, cx))
     });
-    let buttons = kit::wrapping_row().items_start().gap(S).w_full().children(buttons);
+    let buttons = kit::wrapping_row()
+        .items_start()
+        .gap(S)
+        .w_full()
+        .children(buttons);
     let column = kit::v_flex().gap(S).w_full().child(buttons).children(more);
     let warning = match wrong.len() {
         0 | 1 => wrong.pop(),
@@ -131,16 +145,28 @@ pub(super) fn view(
             Some(format!("{count} cannot be pressed."))
         }
     };
-    View { warning, ..View::body(Body::Content(column.into_any_element())) }
+    View {
+        warning,
+        ..View::body(Body::Content(column.into_any_element()))
+    }
 }
 
 /// A digit presses its action.
 pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key: &str) -> bool {
-    let Some(n) = key.parse::<usize>().ok().filter(|n| (1..=QUICK_MOST).contains(n)) else {
+    let Some(n) = key
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=QUICK_MOST).contains(n))
+    else {
         return false;
     };
-    if let Some(chosen) = chosen.get(n - 1).filter(|chosen| resolve(root, chosen).is_some()) {
-        root.app.trackers.press_quick(chosen, &super::asked_in(held));
+    if let Some(chosen) = chosen
+        .get(n - 1)
+        .filter(|chosen| resolve(root, chosen).is_some())
+    {
+        root.app
+            .trackers
+            .press_quick(chosen, &super::asked_in(held));
     }
     true
 }
@@ -159,8 +185,15 @@ pub(in crate::gui::pages::screen) fn form(
         let words = format!("{words} · {}", action.tracker);
         boxes.push((action.reference.clone(), words, action.effects.clone()));
     }
-    for gone in chosen.iter().filter(|chosen| resolve(root, chosen).is_none()) {
-        boxes.push((gone.clone(), format!("{} (not in play)", gone.words()), None));
+    for gone in chosen
+        .iter()
+        .filter(|chosen| resolve(root, chosen).is_none())
+    {
+        boxes.push((
+            gone.clone(),
+            format!("{} (not in play)", gone.words()),
+            None,
+        ));
     }
     let change = |act: Box<dyn Fn(&mut Vec<ActionRef>)>| {
         settings::on_draft(cx, move |value, _: &gpui::ClickEvent| {
@@ -186,7 +219,9 @@ pub(in crate::gui::pages::screen) fn form(
         let choice = kit::Checkbox::new(id, words.clone(), at.is_some())
             .blocked(full.then_some(QUICK_FULL))
             .on_click(toggle);
-        choices = choices.child(choice).children(effect.clone().map(kit::secondary_text));
+        choices = choices
+            .child(choice)
+            .children(effect.clone().map(kit::secondary_text));
     }
     for (at, action) in chosen.iter().take(QUICK_MOST).enumerate() {
         let Some(slot) = boxes.iter().position(|(other, ..)| other == action) else {
@@ -195,7 +230,12 @@ pub(in crate::gui::pages::screen) fn form(
         let last = at + 1 == chosen.len().min(QUICK_MOST);
         let moves = [
             ("up", icons::MOVE_UP, at.checked_sub(1), "Already first."),
-            ("down", icons::MOVE_DOWN, Some(at + 1).filter(|_| !last), "Already last."),
+            (
+                "down",
+                icons::MOVE_DOWN,
+                Some(at + 1).filter(|_| !last),
+                "Already last.",
+            ),
         ];
         let moves = moves.map(|(direction, icon, to, end)| {
             let id = format!("screen-settings-quick-{slot}-{direction}");
@@ -218,9 +258,9 @@ pub(in crate::gui::pages::screen) fn form(
     let help = "Choose up to nine actions. Move an action up or down to change its key.";
     let more = more_line(chosen.len());
     let more = more.map(|more| kit::help(format!("{more} They stay in the file, after these.")));
-    let none = boxes.is_empty().then(|| {
-        kit::text(Type::Body, colors().muted, "No quick actions are in play.")
-    });
+    let none = boxes
+        .is_empty()
+        .then(|| kit::text(Type::Body, colors().muted, "No quick actions are in play."));
     let height = window.viewport_size().height - DIALOG_INSET * 2. - XXL * 5.;
     let list = |id: &'static str, rows| {
         let rows = kit::scroll_column(id, rows).fit();
@@ -232,6 +272,10 @@ pub(in crate::gui::pages::screen) fn form(
         .gap(L)
         .child(list("quick-choices", choices))
         .child(list("quick-order", keys));
-    let column = kit::v_flex().gap(XS).child(kit::help(help)).children(more).children(none);
+    let column = kit::v_flex()
+        .gap(XS)
+        .child(kit::help(help))
+        .children(more)
+        .children(none);
     column.child(div().child(lists)).into_any_element()
 }

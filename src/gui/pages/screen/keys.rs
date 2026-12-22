@@ -128,7 +128,11 @@ pub(crate) fn key_down(
     let typing = kit::field::typing(window);
     let find = |table| kit::key_table::find(table, key, m, m.control && !m.platform);
     let act = find(KEYS).or_else(|| find(ARRANGE_KEYS).filter(|_| arranging));
-    let number = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).unwrap_or(0);
+    let number = key
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .unwrap_or(0);
     let took = match act.filter(|_| !m.function) {
         Some(Act::WriteNotes) => {
             !arranging && tiles::section::write_notes(root, &shown, window, cx)
@@ -173,8 +177,7 @@ pub(crate) fn key_down(
 
 pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
     root.app.page == crate::Page::Screen
-        && super::shown(root)
-            .is_some_and(|shown| tiles::save_key(root, &shown.tiles(), window, cx))
+        && super::shown(root).is_some_and(|shown| tiles::save_key(root, &shown.tiles(), window, cx))
 }
 
 /// The tile that holds the keyboard, and whether it does itself and not a control in it.
@@ -187,7 +190,9 @@ fn holding<'a>(
     shown.tiles().into_iter().find_map(|(key, tile)| {
         let focus = &root.pages.screen.tile_if(&key)?.focus;
         let own = focus.is_focused(window);
-        focus.contains_focused(window, cx).then_some((key, tile, own))
+        focus
+            .contains_focused(window, cx)
+            .then_some((key, tile, own))
     })
 }
 
@@ -209,7 +214,9 @@ fn arrange_key(
     let held = holding(root, shown, window, cx);
     // Enter on a control presses it. Escape in a field is the field's.
     let own = matches!(held, Some((_, _, true)));
-    let on_page = window.focused(cx).is_none_or(|focused| focused == root.focus);
+    let on_page = window
+        .focused(cx)
+        .is_none_or(|focused| focused == root.focus);
     if (key == "enter" && !own && !on_page) || (key == "escape" && kit::field::typing(window)) {
         return false;
     }

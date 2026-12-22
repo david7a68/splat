@@ -3,12 +3,10 @@ use super::super::tile::{self, MenuChoice, Room, RowAct, RowButton, RowContent, 
 use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
 use crate::encounter_run::{JoinRefused, RunGroup, RunTarget};
 use crate::gui::pages::sessions::{plan_act, with_plan};
-use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, TypeExt as _, XS, colors};
+use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::TabKey;
-use crate::sessions::page::gpui_facade::{
-    Coming, ComingRow, PlanAct, PlayedFault, SecondLine,
-};
+use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, PlayedFault, SecondLine};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
@@ -43,15 +41,30 @@ pub(super) fn view(
     let button = kit::Button::quiet("measure", "Continue fight").density(Density::Read);
     let beside = px(NAME_LEAST) + S * 3.0 + button.width(window);
     let below = room.narrow() || room.content_width() < beside;
-    let under = if below { Density::Read.control() } else { px(0.) };
+    let under = if below {
+        Density::Read.control()
+    } else {
+        px(0.)
+    };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let items = coming.rows.iter().map(|item| (item.key.clone(), height)).collect();
+    let items = coming
+        .rows
+        .iter()
+        .map(|item| (item.key.clone(), height))
+        .collect();
     let row = |_: &mut SplatRoot,
                at: usize,
                controls: &tile::RowControls,
                _: &mut Window,
                cx: &mut Context<SplatRoot>| {
-        row(&coming.rows[at].row, blocked.as_deref(), run, below, controls, cx)
+        row(
+            &coming.rows[at].row,
+            blocked.as_deref(),
+            run,
+            below,
+            controls,
+            cx,
+        )
     };
     View::body(tile::rows(root, room, items, None, row, window, cx))
 }
@@ -153,7 +166,11 @@ fn edit_group(root: &mut SplatRoot, path: &str) -> Result<(), String> {
     if let Some(why) = blocked.flatten() {
         return Err(why);
     }
-    let campaign = root.app.campaigns.active_campaign().ok_or("No campaign is open.")?;
+    let campaign = root
+        .app
+        .campaigns
+        .active_campaign()
+        .ok_or("No campaign is open.")?;
     if root.app.sessions.gv_open_played().is_some() {
         match root.app.encounters.open_group_in_plan(path, &campaign) {
             PlanOpen::Opened => root.app.sessions.gv_group_opened(),
@@ -217,8 +234,17 @@ fn row(
         ComingRow::Many(row) => {
             let icon = kit::icon(icons::WARN, Type::Small, c.result.warning);
             let words = div().flex_1().min_w_0().child(small(c.muted, row.words()));
-            let second = kit::h_flex().gap(XS).w_full().min_w_0().child(icon).child(words);
-            (None, second.into_any_element(), format!("{name}: {}", row.words()))
+            let second = kit::h_flex()
+                .gap(XS)
+                .w_full()
+                .min_w_0()
+                .child(icon)
+                .child(words);
+            (
+                None,
+                second.into_any_element(),
+                format!("{name}: {}", row.words()),
+            )
         }
     };
     let open: RowAct = Rc::new(move |root, _, _| read(root, link));
@@ -250,14 +276,24 @@ fn row(
         ComingRow::Group(row, _) if row.joins_fight => {
             let edit = Act::Group(row.path.clone());
             let (label, act) = (edit.word().to_owned(), press(edit, None));
-            vec![MenuChoice { label, blocked: None, rule_before: false, act }]
+            vec![MenuChoice {
+                label,
+                blocked: None,
+                rule_before: false,
+                act,
+            }]
         }
         _ => Vec::new(),
     };
     let hover = match row {
         ComingRow::Many(row) => {
             let paths = row.paths.iter().cloned();
-            Some(std::iter::once(row.words()).chain(paths).collect::<Vec<_>>().join("\n"))
+            Some(
+                std::iter::once(row.words())
+                    .chain(paths)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
         }
         _ => None,
     };
@@ -270,7 +306,12 @@ fn row(
         name: format!("{word} for {name}"),
         act: press(act, held),
     };
-    RowContent { hover, button: Some(button), menu, ..RowContent::new(accessible, content, open) }
+    RowContent {
+        hover,
+        button: Some(button),
+        menu,
+        ..RowContent::new(accessible, content, open)
+    }
 }
 
 /// A line whose `strong` parts stand out.

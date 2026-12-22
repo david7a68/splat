@@ -1,6 +1,6 @@
 //! The search for an entry to pin in Arrange.
-use super::tabs::Destination;
 use super::acts_on;
+use super::tabs::Destination;
 use super::tiles::entries::{self, MORE_MATCH, MORE_THAN_ONE, SEARCH_HINT, Search};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{Kind, Pin, resolve_at, resolved::Resolved};
@@ -14,7 +14,11 @@ pub(super) struct GridSearch {
 
 pub(super) fn open(root: &mut SplatRoot, dest: Destination, window: &Window, cx: &gpui::App) {
     let (search, origin) = (Search::new(None), window.focused(cx));
-    root.pages.screen.grid_search = Some(GridSearch { dest, search, origin });
+    root.pages.screen.grid_search = Some(GridSearch {
+        dest,
+        search,
+        origin,
+    });
 }
 
 fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -24,13 +28,13 @@ fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
     cx.notify();
 }
 
-fn choose(
-    root: &mut SplatRoot,
-    id: uuid::Uuid,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    if let Some(dest) = root.pages.screen.grid_search.as_ref().map(|state| state.dest.clone())
+fn choose(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    if let Some(dest) = root
+        .pages
+        .screen
+        .grid_search
+        .as_ref()
+        .map(|state| state.dest.clone())
         && let Some(index) = root.app.lookup.index()
         && let Some(at) = index.position(id)
         && let Resolved::One(found) = resolve_at(&index, at)
@@ -113,6 +117,8 @@ pub(super) fn dialog(
     }
     let cancel = kit::Button::secondary("arrange-entry-cancel", "Cancel")
         .on_click(cx.listener(|root, _, window, cx| close(root, window, cx)));
-    let dialog = dialog.action(cancel).on_escape(kit::on_window_act(cx, close));
+    let dialog = dialog
+        .action(cancel)
+        .on_escape(kit::on_window_act(cx, close));
     Some(dialog.present(window, cx))
 }

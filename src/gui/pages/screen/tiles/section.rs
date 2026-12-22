@@ -10,7 +10,7 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::lookup::NoteFile;
 use crate::lookup::card::Destination;
 use crate::screen::{Kind, Section, TabKey, Target, Tile, TileKey};
-use crate::sessions::{HeadingKey, Headings, SharedHeadings};
+use crate::sessions::{HeadingKey, Headings};
 use crate::world::texts::{Place, TextState};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -378,7 +378,11 @@ fn not_opened(root: &mut SplatRoot, session: Uuid) -> Stop {
     })
 }
 
-fn session_source(root: &mut SplatRoot, session: Uuid, name: Option<String>) -> Result<Source, Stop> {
+fn session_source(
+    root: &mut SplatRoot,
+    session: Uuid,
+    name: Option<String>,
+) -> Result<Source, Stop> {
     let words = root.app.sessions.gv_note_snapshot();
     Ok(Source {
         note: NoteId::Draft(NoteDraft::Session(session)),
@@ -992,7 +996,7 @@ fn editing(
         .name(heading)
         .scroll_in(&scroll)
         .on_note_link(on_link)
-        .on_edit(move |edit, base, window, cx| {
+        .on_edit(move |edit, base, _, cx| {
             let answer = on_edit.update(cx, |root, cx| {
                 let composed = root.pages.screen.composing.as_ref();
                 let composed =
@@ -1005,7 +1009,7 @@ fn editing(
             });
             answer.ok().flatten()
         })
-        .on_step(move |back, window, cx| {
+        .on_step(move |back, _, cx| {
             let answer = on_step.update(cx, |root, cx| {
                 let plays = tile::plays(root, &steps);
                 plays.then(|| draft.stepped(root, back, cx)).flatten()

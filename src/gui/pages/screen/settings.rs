@@ -242,7 +242,13 @@ pub(super) fn on_draft<E: ?Sized + 'static>(
     change: impl Fn(&mut Value, &E) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
     kit::on_edit(cx, move |root, event: &E| {
-        if let Some(form) = root.pages.screen.form.as_mut().filter(|form| !form.stopped()) {
+        if let Some(form) = root
+            .pages
+            .screen
+            .form
+            .as_mut()
+            .filter(|form| !form.stopped())
+        {
             form.refused = None;
             change(&mut form.draft, event);
             edited(root);
@@ -271,8 +277,11 @@ pub(super) fn section_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> AnyEl
 
 pub(super) fn quick_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> kit::Link {
     let id = format!("screen-choose-actions-{}", tab.element_name());
-    kit::Link::new(id, SettingsKind::QuickActions.action())
-        .on_click(on_settings(tab, SettingsKind::QuickActions, cx))
+    kit::Link::new(id, SettingsKind::QuickActions.action()).on_click(on_settings(
+        tab,
+        SettingsKind::QuickActions,
+        cx,
+    ))
 }
 
 fn section(root: &SplatRoot) -> Option<Settings> {
@@ -472,7 +481,9 @@ fn headings(
     };
     let count = headings.names.len();
     let form = root.pages.screen.form.as_mut();
-    let under = form.as_ref().is_some_and(|form| matches!(form.pick, Some(Pick::Under(_))));
+    let under = form
+        .as_ref()
+        .is_some_and(|form| matches!(form.pick, Some(Pick::Under(_))));
     let Some(list) = form.and_then(Form::list).filter(|_| count > 0) else {
         let words = kit::body_text("The note has no headings yet.");
         return (div().child(caption).child(words).into_any_element(), None);
@@ -501,15 +512,19 @@ fn headings(
         let heading = headings.names[at].clone();
         let blocked = headings.blocked(&heading);
         let (label, color, hint) = match blocked {
-            Some(why) => (format!("{heading} · Repeated"), colors().muted, why.to_owned()),
+            Some(why) => (
+                format!("{heading} · Repeated"),
+                colors().muted,
+                why.to_owned(),
+            ),
             None => (heading.clone(), colors().text, heading.clone()),
         };
         let id = match under {
             true => format!("screen-section-headings-menu-{heading}"),
             false => format!("screen-section-heading-choice-{at}"),
         };
-        let mark = (Some(at) == selected)
-            .then(|| kit::text::icon(icons::OK, Type::Body, colors().text));
+        let mark =
+            (Some(at) == selected).then(|| kit::text::icon(icons::OK, Type::Body, colors().text));
         let words = kit::text::one_line(Type::Body, color, label.clone()).id("heading-words");
         let row = kit::Row::new(id, label)
             .height(Density::Read.control())
@@ -551,7 +566,13 @@ fn save(
     cx: &mut Context<SplatRoot>,
 ) {
     cx.notify();
-    let Some(form) = root.pages.screen.form.as_mut().filter(|form| !form.stopped()) else {
+    let Some(form) = root
+        .pages
+        .screen
+        .form
+        .as_mut()
+        .filter(|form| !form.stopped())
+    else {
         return;
     };
     let (field, was, draft) = (form.field.clone(), form.was.clone(), form.draft.clone());
@@ -607,7 +628,9 @@ fn write(
     draft: &Value,
     kind: Option<Kind>,
 ) -> Result<Option<TabKey>, String> {
-    let shown = field.tile().and_then(|tile| super::current_tab(root, &tile));
+    let shown = field
+        .tile()
+        .and_then(|tile| super::current_tab(root, &tile));
     let screen = &mut root.app.screen;
     match (field, kind) {
         (Field::Name(grid), _) => {
@@ -621,7 +644,9 @@ fn write(
         }
         (Field::AddSection(..), Some(kind)) => {
             let tile = field.tile().ok_or("No tile.")?;
-            return screen.add_tab(&tile, kind, shown.map(|tab| tab.tab)).map(Some);
+            return screen
+                .add_tab(&tile, kind, shown.map(|tab| tab.tab))
+                .map(Some);
         }
         (Field::Tab(..), Some(kind)) => {
             let key = field.tab_key().ok_or("No tab.")?;

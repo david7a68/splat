@@ -372,7 +372,10 @@ fn number_repeats(names: &mut [String]) {
 
 /// Each tab's name, with its source when two have one title, and its full name.
 fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
-    let titles: Vec<_> = tabs.iter().map(|tab| live_title(root, &tab.kind).to_string()).collect();
+    let titles: Vec<_> = tabs
+        .iter()
+        .map(|tab| live_title(root, &tab.kind).to_string())
+        .collect();
     let mut details = Vec::new();
     let mut names = Vec::new();
     for (tab, title) in tabs.iter().zip(&titles) {
@@ -380,11 +383,13 @@ fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
         let detail = source.map_or_else(|| title.clone(), |source| format!("{title} · {source}"));
         let short = pinned_entry(root, &tab.kind)
             .and_then(|(index, at)| Some(format!("{title} · {}", index.items[at].source_label()?)));
-        names.push(if titles.iter().filter(|other| *other == title).count() == 1 {
-            title.clone()
-        } else {
-            short.unwrap_or_else(|| detail.clone())
-        });
+        names.push(
+            if titles.iter().filter(|other| *other == title).count() == 1 {
+                title.clone()
+            } else {
+                short.unwrap_or_else(|| detail.clone())
+            },
+        );
         details.push(detail);
     }
     number_repeats(&mut names);
@@ -504,8 +509,8 @@ fn lookup_for_link(
 ) {
     // The tab first: else Lookup opens the side panel too.
     let lookup = shown(root).and_then(|shown| shown.lookup_tab());
-    let switched = lookup
-        .is_some_and(|key| key.tile == from.tile && tabs::choose(root, &key, window, cx));
+    let switched =
+        lookup.is_some_and(|key| key.tile == from.tile && tabs::choose(root, &key, window, cx));
     open(root);
     show_link(root);
     if switched {
@@ -577,11 +582,13 @@ pub(crate) fn render(
         play_bar(root, empty, cx)
     };
     let temporary = root.app.screen.screen().err();
-    let temporary = temporary.filter(|_| root.app.screen.temporary()).map(|fault| {
-        let words = "Using the built-in screen. Layout changes are off.";
-        let message = kit::Message::new(kit::Tone::Warning, words);
-        with_folder(root, message.detail(kit::secondary_text(words_of(fault))))
-    });
+    let temporary = temporary
+        .filter(|_| root.app.screen.temporary())
+        .map(|fault| {
+            let words = "Using the built-in screen. Layout changes are off.";
+            let message = kit::Message::new(kit::Tone::Warning, words);
+            with_folder(root, message.detail(kit::secondary_text(words_of(fault))))
+        });
     page_scope()
         .surface_in(div().id("screen-page"), "DmScreen")
         .flex()
@@ -597,11 +604,7 @@ pub(crate) fn render(
 }
 
 /// The play controls. Their room stays when they go, so no target moves under the pointer.
-fn play_bar(
-    root: &mut SplatRoot,
-    empty: bool,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+fn play_bar(root: &mut SplatRoot, empty: bool, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let height = root.pages.screen.play_height.clone();
     if let Some(bar) = super::sessions::planner::play_bar(root, cx) {
         let measure = kit::on_prepaint(move |bounds, _, _| height.set(bounds.size.height));
@@ -625,10 +628,13 @@ pub(super) fn resume_button(
 ) -> Option<kit::Button> {
     let run = root.app.encounters.paused_run()?;
     let count = root.app.encounters.paused_run_count();
-    let id = if primary { "screen-resume" } else { "play-resume" };
+    let id = if primary {
+        "screen-resume"
+    } else {
+        "play-resume"
+    };
     if count > 1 {
-        let button =
-            kit::Button::primary_when(primary, id, format!("Paused fights ({count})"));
+        let button = kit::Button::primary_when(primary, id, format!("Paused fights ({count})"));
         let button = button.icon(icons::RUN).hint("Choose a fight in Encounters");
         let open = cx.listener(|root, _, _, cx| root.show_page(crate::Page::Encounters, cx));
         return Some(button.on_click(open));
@@ -703,13 +709,20 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .on_click(cx.listener(|root, _, window, cx| arrange::set(root, true, window, cx)));
     let steps = play.into_iter().chain(resume).chain([new, grid, arrange]);
     let steps = kit::empty::steps(steps.collect::<Vec<_>>());
-    let steps = kit::v_flex().gap(S).child(steps).children(waits.map(kit::secondary_text));
+    let steps = kit::v_flex()
+        .gap(S)
+        .child(steps)
+        .children(waits.map(kit::secondary_text));
     let title = "No session is being played";
     let page = crate::Page::Screen;
     let empty = super::page_empty(page, icons::SCREEN, title, Some(&rule), steps);
     let fault = fault.map(|fault| fault_message(root, &fault));
     let fault = fault.map(|fault| div().pt(L).max_w(theme::READER_MEASURE).child(fault));
-    kit::v_flex().size_full().child(empty).children(fault).into_any_element()
+    kit::v_flex()
+        .size_full()
+        .child(empty)
+        .children(fault)
+        .into_any_element()
 }
 
 const ARRANGE_WAITS: &str = "Fix DM screen.json to arrange tiles.";
@@ -727,7 +740,11 @@ fn unreadable(
     let message = fault_message(root, fault).action(temporary);
     kit::v_flex()
         .size_full()
-        .child(kit::page_header(crate::Page::Screen.name(), None, Vec::new()))
+        .child(kit::page_header(
+            crate::Page::Screen.name(),
+            None,
+            Vec::new(),
+        ))
         .child(div().max_w(theme::READER_MEASURE).child(message))
         .into_any_element()
 }
@@ -755,7 +772,12 @@ fn with_folder(root: &SplatRoot, message: kit::Message) -> kit::Message {
     match folder.and_then(crate::design::outcome::file_url) {
         Some(url) => message.action(
             kit::Link::new("screen-open-folder", "Open the folder")
-                .hint(folder.unwrap_or(std::path::Path::new("")).display().to_string())
+                .hint(
+                    folder
+                        .unwrap_or(std::path::Path::new(""))
+                        .display()
+                        .to_string(),
+                )
                 .on_click(move |_, _, cx| cx.open_url(&url)),
         ),
         None => message,
@@ -861,7 +883,11 @@ pub(crate) fn pin_footer(
         None => screen_acts(root, cx),
     };
     let shown = !lines.is_empty();
-    shown.then(|| kit::status::page_notice().children(lines).into_any_element())
+    shown.then(|| {
+        kit::status::page_notice()
+            .children(lines)
+            .into_any_element()
+    })
 }
 
 /// The results under the grid, in a box that scrolls and never covers half the page.
@@ -997,7 +1023,12 @@ fn grid(
     } else {
         placement::drop_area(root, &shown, content, height.max(row_height), window, cx)
     };
-    let padded = div().w(grid_width + XS + L).pl(XS).pr(L).py(XS).child(content);
+    let padded = div()
+        .w(grid_width + XS + L)
+        .pl(XS)
+        .pr(L)
+        .py(XS)
+        .child(content);
     let plane = kit::scroll::plane(
         "screen-grid",
         &handle,
@@ -1010,7 +1041,10 @@ fn grid(
     // Arrange draws its frames `XS` outside each tile: the scroll must not cut them.
     let area = div().absolute().top(-XS).left(-XS).right_0().bottom_0();
     let area = area.child(plane).children(remember);
-    let area = div().size_full().pb(S).child(div().relative().size_full().child(area));
+    let area = div()
+        .size_full()
+        .pb(S)
+        .child(div().relative().size_full().child(area));
     let area = kit::target(area, "screen-grid").into_any_element();
     (area, band::render(root, &shown, width, window, cx))
 }

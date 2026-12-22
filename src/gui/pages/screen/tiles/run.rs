@@ -69,7 +69,10 @@ pub(super) fn view(
     let button = kit::IconButton::new(id("open-fight"), icons::OPEN_OUT, back)
         .hint(format!("{back} (Enter)"))
         .on_click(open());
-    let summary = column.id(id("fight-summary")).min_h(MIN_TARGET).cursor_pointer();
+    let summary = column
+        .id(id("fight-summary"))
+        .min_h(MIN_TARGET)
+        .cursor_pointer();
     let summary = summary.on_click(open());
     View {
         actions: vec![button.into_any_element()],

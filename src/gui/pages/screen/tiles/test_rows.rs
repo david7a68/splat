@@ -25,7 +25,10 @@ pub(super) fn is(raw: &serde_json::Map<String, serde_json::Value>) -> bool {
 }
 
 pub(crate) fn set(rows: &[(&str, Parts)]) {
-    let rows = rows.iter().map(|(key, parts)| (key.to_string(), *parts)).collect();
+    let rows = rows
+        .iter()
+        .map(|(key, parts)| (key.to_string(), *parts))
+        .collect();
     ROWS.with(|now| *now.borrow_mut() = rows);
 }
 
@@ -48,7 +51,10 @@ pub(super) fn view(
     if rows.is_empty() {
         return View::empty("No rows", None);
     }
-    let items = rows.iter().map(|(key, _)| (key.clone(), Density::Read.row())).collect();
+    let items = rows
+        .iter()
+        .map(|(key, _)| (key.clone(), Density::Read.row()))
+        .collect();
     let row = |_: &mut SplatRoot,
                at: usize,
                controls: &tile::RowControls,
@@ -56,9 +62,13 @@ pub(super) fn view(
                cx: &mut Context<SplatRoot>| {
         let (key, parts) = &rows[at];
         let link = press(format!("link {key}"));
-        let link = parts.link.then(|| controls.link(format!("Open {key}"), None, link, cx));
+        let link = parts
+            .link
+            .then(|| controls.link(format!("Open {key}"), None, link, cx));
         let words = kit::flex_row().gap(Density::Read.control());
-        let words = words.child(kit::body_text(key.clone())).children(link.flatten());
+        let words = words
+            .child(kit::body_text(key.clone()))
+            .children(link.flatten());
         RowContent {
             button: parts.act.then(|| RowButton {
                 below: false,

@@ -3,7 +3,9 @@ use super::{Pinned, tabs};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, Density, MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Grid, Kind, Pin, Place, Rect, ShownGrid, Span, Tile, resolved::Resolved};
+use crate::screen::{
+    self, Grid, Kind, Pin, Place, Rect, ShownGrid, Span, Tile, resolved::Resolved,
+};
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Styled, Window, div, prelude::*, px, relative,
@@ -68,8 +70,7 @@ impl Zone {
                 let heading = HeadingKey::of(&section.heading);
                 tile.tabs.iter().find(|tab| match &tab.kind {
                     Kind::Section(other) => {
-                        other.target == section.target
-                            && HeadingKey::of(&other.heading) == heading
+                        other.target == section.target && HeadingKey::of(&other.heading) == heading
                     }
                     _ => false,
                 })?
@@ -88,7 +89,12 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
         let Place { col, row, span } = tile.place;
         let Span { cols, rows } = span;
         let mut add = |side, place, keep| {
-            out.push(Zone { tile: Some(tile.id.clone()), side, place, keep });
+            out.push(Zone {
+                tile: Some(tile.id.clone()),
+                side,
+                place,
+                keep,
+            });
         };
         if tabs::too_small(tile, least).is_none() {
             add(Side::Tab, tile.place, None);
@@ -97,18 +103,38 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
             continue;
         }
         let kept = tile.least();
-        let part = |x, y, cols, rows| Place { col: col + x, row: row + y, span: Span { cols, rows } };
+        let part = |x, y, cols, rows| Place {
+            col: col + x,
+            row: row + y,
+            span: Span { cols, rows },
+        };
         if rows >= least.rows && cols >= least.cols + kept.cols {
             let new = (cols / 2).clamp(least.cols, cols - kept.cols);
             let old = cols - new;
-            add(Side::Left, part(0, 0, new, rows), Some(part(new, 0, old, rows)));
-            add(Side::Right, part(old, 0, new, rows), Some(part(0, 0, old, rows)));
+            add(
+                Side::Left,
+                part(0, 0, new, rows),
+                Some(part(new, 0, old, rows)),
+            );
+            add(
+                Side::Right,
+                part(old, 0, new, rows),
+                Some(part(0, 0, old, rows)),
+            );
         }
         if cols >= least.cols && rows >= least.rows + kept.rows {
             let new = (rows / 2).clamp(least.rows, rows - kept.rows);
             let old = rows - new;
-            add(Side::Top, part(0, 0, cols, new), Some(part(0, new, cols, old)));
-            add(Side::Bottom, part(0, old, cols, new), Some(part(0, 0, cols, old)));
+            add(
+                Side::Top,
+                part(0, 0, cols, new),
+                Some(part(0, new, cols, old)),
+            );
+            add(
+                Side::Bottom,
+                part(0, old, cols, new),
+                Some(part(0, 0, cols, old)),
+            );
         }
     }
     let bottom = grid.end_row();
@@ -142,7 +168,12 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
             free.push(place);
         }
     }
-    let free = free.into_iter().map(|place| Zone { tile: None, side: Side::Free, place, keep: None });
+    let free = free.into_iter().map(|place| Zone {
+        tile: None,
+        side: Side::Free,
+        place,
+        keep: None,
+    });
     out.extend(free);
     out
 }
@@ -168,7 +199,10 @@ impl Rows {
             }
             end = end.max(place.end_row());
         }
-        Self { gaps, height: (end - omitted).max(1) }
+        Self {
+            gaps,
+            height: (end - omitted).max(1),
+        }
     }
 
     fn of(&self, row: u32) -> u32 {
@@ -214,7 +248,9 @@ impl Picker {
         if self.shown.revision != root.app.screen.revision() {
             return Err(CHANGED);
         }
-        self.zones.get(self.at).ok_or("Choose a grid with room for this tab.")
+        self.zones
+            .get(self.at)
+            .ok_or("Choose a grid with room for this tab.")
     }
 
     /// The nearest place in the direction of an arrow.
@@ -274,7 +310,10 @@ pub(crate) fn open(
         shown: shown.clone(),
         kind,
         zones: Vec::new(),
-        rows: Rows { gaps: Vec::new(), height: 1 },
+        rows: Rows {
+            gaps: Vec::new(),
+            height: 1,
+        },
         at: 0,
         origin: window.focused(cx),
         focus: kit::KeyList::default().focus_handle(cx, true),
@@ -355,7 +394,9 @@ pub(crate) fn pin_controls(
             open(root, kind, window, cx);
         }
     };
-    let button = pin_control(element).blocked(blocked).on_click(cx.listener(press.clone()));
+    let button = pin_control(element)
+        .blocked(blocked)
+        .on_click(cx.listener(press.clone()));
     let button = div().id(("drag-pin", id.as_u128() as u64)).child(button);
     let ghost = kit::drag::Ghost::new(icons::PIN, index.items[at].entry.name.clone());
     let source = kit::drag::source(button, blocked.is_none().then_some((file, ghost)));
@@ -368,7 +409,13 @@ pub(crate) fn pin_controls(
 }
 
 fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if let Some(origin) = root.pages.screen.placement.take().and_then(|picker| picker.origin) {
+    if let Some(origin) = root
+        .pages
+        .screen
+        .placement
+        .take()
+        .and_then(|picker| picker.origin)
+    {
         window.focus(&origin, cx);
     }
     cx.notify();
@@ -503,12 +550,32 @@ fn map(
             .border(theme::HAIRLINE_WIDTH)
             .border_color(if chosen { c.accent } else { c.rule })
             .bg(if chosen { c.hover } else { c.raised });
-        let mut mark = |icon| kit::icon(icon, Type::Body, c.text);
+        let mark = |icon| kit::icon(icon, Type::Body, c.text);
         target = match zone.side {
-            Side::Left => target.left_0().top_0().bottom_0().w(edge).child(mark(icons::PREVIOUS)),
-            Side::Right => target.right_0().top_0().bottom_0().w(edge).child(mark(icons::NEXT)),
-            Side::Top => target.top_0().left(edge).right(edge).h(edge).child(mark(icons::UP)),
-            Side::Bottom => target.bottom_0().left(edge).right(edge).h(edge).child(mark(icons::DOWN)),
+            Side::Left => target
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(edge)
+                .child(mark(icons::PREVIOUS)),
+            Side::Right => target
+                .right_0()
+                .top_0()
+                .bottom_0()
+                .w(edge)
+                .child(mark(icons::NEXT)),
+            Side::Top => target
+                .top_0()
+                .left(edge)
+                .right(edge)
+                .h(edge)
+                .child(mark(icons::UP)),
+            Side::Bottom => target
+                .bottom_0()
+                .left(edge)
+                .right(edge)
+                .h(edge)
+                .child(mark(icons::DOWN)),
             Side::Tab | Side::Free => {
                 let inset = |side| match tile {
                     Some(tile) if splits(&tile.id, side) => edge,
@@ -559,7 +626,14 @@ fn map(
             .role(gpui::Role::Button)
             .aria_label(label.clone());
         let place = rect(tile.map_or(zone.place, |tile| tile.place));
-        map = map.child(place.child(div().relative().size_full().child(kit::target(target, label))));
+        map = map.child(
+            place.child(
+                div()
+                    .relative()
+                    .size_full()
+                    .child(kit::target(target, label)),
+            ),
+        );
     }
     if let Some(zone) = picker.zones.get(picker.at) {
         map = map.child(rect(zone.place).child(div().size_full().bg(c.accent).opacity(0.12)));
@@ -587,7 +661,11 @@ fn map(
     let area = div()
         .id("pin-map-keys")
         .h((row * count).min(room) + theme::FOCUS_WIDTH * 2.)
-        .child(kit::scroll::scroll_column_with("placement-map", &picker.scroll, map))
+        .child(kit::scroll::scroll_column_with(
+            "placement-map",
+            &picker.scroll,
+            map,
+        ))
         .on_key_down(keys);
     let focus = Some(picker.focus.clone());
     kit::focus::stop(area, "pin-map-keys".into(), focus, kit::focus::Ring::Border)
@@ -662,7 +740,9 @@ pub(crate) fn dialog(
         .child(kit::secondary_text(description))
         .action(cancel);
     let dialog = refresh.into_iter().fold(dialog, kit::Dialog::action);
-    let dialog = dialog.action(confirm).on_escape(kit::on_window_act(cx, close));
+    let dialog = dialog
+        .action(confirm)
+        .on_escape(kit::on_window_act(cx, close));
     Some(dialog.present(window, cx))
 }
 
@@ -684,7 +764,10 @@ fn dragged(root: &SplatRoot, file: &kit::drag::Entry) -> Option<Kind> {
     Some(match &file.heading {
         Some(heading) if file.folder == crate::lookup::Folder::Campaign => {
             let target = screen::Target::Note(file.path.clone());
-            Kind::Section(screen::Section { target, heading: heading.clone() })
+            Kind::Section(screen::Section {
+                target,
+                heading: heading.clone(),
+            })
         }
         _ => Kind::Entry(Pin::of(&index, found)),
     })
@@ -719,12 +802,21 @@ pub(super) fn drop_area(
                     && (rect.y..=rect.y + rect.height).contains(&y)
             });
             let (grid, revision) = (shown.grid.id.clone(), shown.revision);
-            root.pages.screen.drag = Some(Drag { file, grid, revision, zone });
+            root.pages.screen.drag = Some(Drag {
+                file,
+                grid,
+                revision,
+                zone,
+            });
             cx.notify();
         },
     );
     let drag = root.pages.screen.drag.as_ref();
-    let extra = if drag.is_some() { gauge.row + super::GAP } else { 0. };
+    let extra = if drag.is_some() {
+        gauge.row + super::GAP
+    } else {
+        0.
+    };
     let body = div()
         .id("pin-drop-area")
         .relative()
@@ -739,7 +831,12 @@ pub(super) fn drop_area(
     let existing = kind.and_then(|kind| zone.existing(root, &shown.grid, &kind));
     let words = existing.map_or(zone.side.words().0, |_| SELECT_EXISTING);
     let words = kit::text(Type::Strong, colors().accent, words);
-    let Rect { x, y, width, height } = gauge.rect(zone.place);
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = gauge.rect(zone.place);
     let preview = kit::h_flex()
         .id("pin-drop-preview")
         .absolute()
@@ -751,7 +848,13 @@ pub(super) fn drop_area(
         .border_color(colors().accent)
         .justify_center()
         .child(div().bg(colors().raised).p(S).child(words));
-    let layer = div().id("pin-drop").absolute().size_full().top_0().left_0().occlude();
+    let layer = div()
+        .id("pin-drop")
+        .absolute()
+        .size_full()
+        .top_0()
+        .left_0()
+        .occlude();
     let dropped = cx.listener(|root, file: &kit::drag::Entry, window, cx| {
         if let Some(drag) = root.pages.screen.drag.take()
             && drag.file == *file

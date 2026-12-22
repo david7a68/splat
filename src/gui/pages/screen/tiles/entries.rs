@@ -37,7 +37,11 @@ pub(crate) struct Search {
 
 impl Search {
     pub(in crate::gui::pages::screen) fn new(replaces: Option<(TabKey, Kind)>) -> Self {
-        Self { replaces, focus: true, ..Self::default() }
+        Self {
+            replaces,
+            focus: true,
+            ..Self::default()
+        }
     }
 
     pub(in crate::gui::pages::screen) fn typed(&mut self, words: &str) {
@@ -48,13 +52,17 @@ impl Search {
 
     fn found(&mut self, index: &ContentIndex) -> &[usize] {
         let now = index.generation();
-        self.found.take_if(|(words, seen, _)| *words != self.words || *seen != now);
+        self.found
+            .take_if(|(words, seen, _)| *words != self.words || *seen != now);
         let words = &self.words;
         let (_, _, rows) = self.found.get_or_insert_with(|| {
             let mut rows: Vec<usize> = Vec::new();
             let asked = words.trim().to_lowercase();
             if !asked.is_empty() {
-                let entries = index.pin_candidates(&asked).into_iter().map(|at| index.entry_of(at));
+                let entries = index
+                    .pin_candidates(&asked)
+                    .into_iter()
+                    .map(|at| index.entry_of(at));
                 for at in entries {
                     let id = index.items[at].entry.id;
                     if rows.iter().all(|row| index.items[*row].entry.id != id) {
@@ -77,14 +85,22 @@ impl Search {
     }
 
     pub(in crate::gui::pages::screen) fn more(&self) -> bool {
-        self.found.as_ref().is_some_and(|(_, _, rows)| rows.len() > RESULTS)
+        self.found
+            .as_ref()
+            .is_some_and(|(_, _, rows)| rows.len() > RESULTS)
     }
 
     /// The entry that Enter takes: the chosen one, else the first.
     pub(in crate::gui::pages::screen) fn chosen(&mut self, index: &ContentIndex) -> Option<Uuid> {
         let chosen = self.chosen;
-        let ids: Vec<_> = self.rows(index).iter().map(|at| index.items[*at].entry.id).collect();
-        chosen.filter(|id| ids.contains(id)).or(ids.first().copied())
+        let ids: Vec<_> = self
+            .rows(index)
+            .iter()
+            .map(|at| index.items[*at].entry.id)
+            .collect();
+        chosen
+            .filter(|id| ids.contains(id))
+            .or(ids.first().copied())
     }
 
     /// Move the choice with an arrow key. True when the key was one.
@@ -94,7 +110,11 @@ impl Search {
         key: &gpui::Keystroke,
     ) -> bool {
         let chosen = self.chosen(index);
-        let ids: Vec<_> = self.rows(index).iter().map(|at| index.items[*at].entry.id).collect();
+        let ids: Vec<_> = self
+            .rows(index)
+            .iter()
+            .map(|at| index.items[*at].entry.id)
+            .collect();
         let command = kit::ListCommand::from_key(key, true).filter(|key| key.is_arrow());
         let at = ids.iter().position(|id| Some(*id) == chosen);
         if let Some((command, at)) = command.zip(at)
@@ -123,7 +143,9 @@ pub(in crate::gui::pages::screen) fn open_in_lookup(
     };
     let (entry, from) = (one.id(), key.clone());
     Some(tile::on(key, cx, move |root, _, window, cx| {
-        lookup_for_link(root, &from, window, cx, |root| root.app.lookup.open_id(entry));
+        lookup_for_link(root, &from, window, cx, |root| {
+            root.app.lookup.open_id(entry)
+        });
     }))
 }
 
@@ -183,7 +205,10 @@ pub(super) fn view(
         .gap(S)
         .child(div().min_w_0().child(kit::body_text(words.clone())))
         .child(kit::button::line([replace]));
-    View { warning: Some(words), ..View::body(Body::Fills(column.into_any_element())) }
+    View {
+        warning: Some(words),
+        ..View::body(Body::Fills(column.into_any_element()))
+    }
 }
 
 /// The first facts and words of an entry, for Arrange.
@@ -200,12 +225,17 @@ pub(super) fn preview(index: &ContentIndex, at: usize, room: &Room) -> AnyElemen
             return column.child(facts).child(words).into_any_element();
         }
         let facts = card.facts();
-        let facts: Vec<_> = facts.iter().map(|(label, value)| format!("{label} {value}")).collect();
+        let facts: Vec<_> = facts
+            .iter()
+            .map(|(label, value)| format!("{label} {value}"))
+            .collect();
         if !facts.is_empty() {
             column = column.child(kit::secondary_text(facts.join(" · ")));
         }
     }
-    column.child(room.preview(&item.entry.body)).into_any_element()
+    column
+        .child(room.preview(&item.entry.body))
+        .into_any_element()
 }
 
 /// Open the search in the place of a tile's tabs.
@@ -218,7 +248,10 @@ pub(in crate::gui::pages::screen) fn open_search(
         return;
     };
     if let Some(why) = tabs::too_small(tile, ENTRY_LEAST) {
-        root.app.screen.acts.refuse(format!("{why} Resize the tile first."));
+        root.app
+            .screen
+            .acts
+            .refuse(format!("{why} Resize the tile first."));
         return;
     }
     let search = &mut root.pages.screen.tile(key, cx).tabs.search;
@@ -289,11 +322,7 @@ pub(in crate::gui::pages::screen) fn picker(
     Some((line.into_any_element(), results(root, key, cx)))
 }
 
-fn results(
-    root: &mut SplatRoot,
-    key: &TileKey,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let index = root.app.lookup.index()?;
     let tile = root.app.screen.tile(key)?;
     let search = root.pages.screen.tile(key, cx).tabs.search.as_mut()?;
@@ -302,12 +331,25 @@ fn results(
     }
     let c = colors();
     let chosen = search.chosen(&index);
-    let refused = search.refused.clone().map(|why| kit::Message::new(kit::Tone::Error, why));
-    let layer = kit::menu::raised().absolute().top_0().left_0().right_0().p(XS).occlude();
+    let refused = search
+        .refused
+        .clone()
+        .map(|why| kit::Message::new(kit::Tone::Error, why));
+    let layer = kit::menu::raised()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .p(XS)
+        .occlude();
     let mut layer = layer.children(refused);
     let rows = search.rows(&index).to_vec();
     if rows.is_empty() {
-        layer = layer.child(kit::text(Type::Body, c.muted, crate::design::no_matches("entries")));
+        layer = layer.child(kit::text(
+            Type::Body,
+            c.muted,
+            crate::design::no_matches("entries"),
+        ));
     }
     for (at, item) in rows.into_iter().enumerate() {
         let entry = &index.items[item].entry;
@@ -326,7 +368,11 @@ fn results(
             .min_w_0()
             .overflow_hidden()
             .child(kit::text::one_line(Type::Body, c.text, entry.name.clone()))
-            .child(div().flex_1().min_w_0().child(kit::text::one_line(Type::Small, c.muted, detail)))
+            .child(div().flex_1().min_w_0().child(kit::text::one_line(
+                Type::Small,
+                c.muted,
+                detail,
+            )))
             .children(status.map(|words| kit::secondary_text(words).flex_none()));
         let (target, id) = (key.clone(), entry.id);
         let press = on_grid(cx, &key.grid, false, move |root, window, cx| {
@@ -406,7 +452,10 @@ pub(in crate::gui::pages::screen) fn pin(
     cx: &mut gpui::App,
 ) {
     let tile = root.app.screen.tile(key);
-    match tile.and_then(|tile| tile.entry(index, one)).map(|tab| key.with(&tab.id)) {
+    match tile
+        .and_then(|tile| tile.entry(index, one))
+        .map(|tab| key.with(&tab.id))
+    {
         Some(tab) => drop(tabs::choose(root, &tab, window, cx)),
         None => tabs::add(root, key, Kind::Entry(Pin::of(index, one)), window, cx),
     }
@@ -465,7 +514,9 @@ fn follow(root: &mut SplatRoot, key: &TabKey, to: Named, window: &mut Window, cx
     lookup_for_link(root, key, window, cx, |root| match to {
         Named::Entry(_) => {
             if let Some(at) = found {
-                root.app.lookup.open_id(index.items[index.entry_of(at)].entry.id);
+                root.app
+                    .lookup
+                    .open_id(index.items[index.entry_of(at)].entry.id);
             }
         }
         Named::Note(to) => {

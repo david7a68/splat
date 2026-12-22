@@ -26,14 +26,21 @@ pub(super) enum Body {
     Content(AnyElement),
     /// Content that fills the body and scrolls itself.
     Fills(AnyElement),
-    Empty { words: String, action: Option<AnyElement> },
+    Empty {
+        words: String,
+        action: Option<AnyElement>,
+    },
     /// What the tile shows cannot be read or found.
     Missing { words: String, next: Option<String> },
 }
 
 impl View {
     pub fn body(body: Body) -> Self {
-        Self { actions: Vec::new(), warning: None, body }
+        Self {
+            actions: Vec::new(),
+            warning: None,
+            body,
+        }
     }
 
     pub fn empty(words: impl Into<String>, action: Option<AnyElement>) -> Self {
@@ -108,7 +115,9 @@ pub(super) fn on_act(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
 ) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let handler = on(key, cx, move |root, (): &(), window, cx| act(root, window, cx));
+    let handler = on(key, cx, move |root, (): &(), window, cx| {
+        act(root, window, cx)
+    });
     move |window, cx| handler(&(), window, cx)
 }
 
@@ -160,7 +169,14 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let Slot { key, tile, number, rect, reading, .. } = slot;
+    let Slot {
+        key,
+        tile,
+        number,
+        rect,
+        reading,
+        ..
+    } = slot;
     let c = colors();
     let arranging = slot.titles.is_some();
     let temporary = root.app.screen.temporary();
@@ -185,7 +201,9 @@ pub(super) fn render(
     });
     let settings = settings.map(|(tab, _)| super::settings::section_button(tab, cx));
     let settings_room = if settings.is_some() { CONTROL } else { px(0.) };
-    let picker = (!arranging).then(|| tiles::entries::picker(root, key, cx)).flatten();
+    let picker = (!arranging)
+        .then(|| tiles::entries::picker(root, key, cx))
+        .flatten();
     let searching = picker.is_some();
 
     let actions = (line - title_width - CONTROL * 2. - settings_room - S).max(px(0.));
@@ -196,7 +214,12 @@ pub(super) fn render(
         && kind == Some(&Kind::Party)
         && actions < theme::MIN_TARGET + S * 2.
         && height >= above + Type::Small.line_px() + body_least(false);
-    let above = above + if second_line { Type::Small.line_px() } else { px(0.) };
+    let above = above
+        + if second_line {
+            Type::Small.line_px()
+        } else {
+            px(0.)
+        };
     let gap = (height - above - body_least(arranging)).clamp(px(0.0), S);
     let mut view = match &active {
         Some((tab, kind)) => {
@@ -245,8 +268,19 @@ pub(super) fn render(
     } else if let Some((tab, _)) = &active {
         let (menu, hides_tabs) = tabs::tab_actions(root, tab, tile, compact, cx);
         quiet.extend(settings);
-        if hides_tabs { &mut controls } else { &mut quiet }.push(menu);
-        quiet.push(tabs::add_menu(key, tile, slot.shown.grid.has_lookup(), false, cx));
+        if hides_tabs {
+            &mut controls
+        } else {
+            &mut quiet
+        }
+        .push(menu);
+        quiet.push(tabs::add_menu(
+            key,
+            tile,
+            slot.shown.grid.has_lookup(),
+            false,
+            cx,
+        ));
     } else {
         let removed = key.clone();
         let remove = super::on_grid(cx, &key.grid, false, move |root, _, _| {
@@ -262,7 +296,10 @@ pub(super) fn render(
         (field, results)
     } else if has_strip {
         let room = line - CONTROL - settings_room;
-        (tabs::strip(root, key, tile, (room, arranging), window, cx), None)
+        (
+            tabs::strip(root, key, tile, (room, arranging), window, cx),
+            None,
+        )
     } else {
         let taken = (kit::IconButton::SIZE + XS) * (quiet.len() + view.actions.len()) as f32;
         let words = shown_title(root, kind, &title, slot.headings, line - taken, window);
@@ -278,7 +315,10 @@ pub(super) fn render(
         let caption = caption.child(title_words(&words, ink)).with_tooltip(tip);
         let caption = match kind {
             Some(_) => {
-                let tab = caption.role(gpui::Role::Tab).aria_label(full).aria_selected(true);
+                let tab = caption
+                    .role(gpui::Role::Tab)
+                    .aria_label(full)
+                    .aria_selected(true);
                 kit::target(tab, format!("tab {title}"))
             }
             None => caption,
@@ -305,9 +345,17 @@ pub(super) fn render(
         kit::target(div().pr(XS).child(digit), format!("Tile number {number}"))
     });
     let actions = (!view.actions.is_empty()).then(|| {
-        kit::flex_row().flex_none().items_center().gap(XS).children(view.actions)
+        kit::flex_row()
+            .flex_none()
+            .items_center()
+            .gap(XS)
+            .children(view.actions)
     });
-    let (beside, below) = if second_line { (None, actions) } else { (actions, None) };
+    let (beside, below) = if second_line {
+        (None, actions)
+    } else {
+        (actions, None)
+    };
     let quiet = quiet.into_iter().map(|control| {
         let control = div().flex_none().child(control);
         match focused {
@@ -333,7 +381,11 @@ pub(super) fn render(
         true => (theme::UNDERLINE_WIDTH, c.accent),
         false => (theme::HAIRLINE_WIDTH, c.hairline),
     };
-    let rule = kit::v_flex().h(theme::UNDERLINE_WIDTH).w_full().flex_none().justify_end();
+    let rule = kit::v_flex()
+        .h(theme::UNDERLINE_WIDTH)
+        .w_full()
+        .flex_none()
+        .justify_end();
     let header = kit::v_flex()
         .child(title_line)
         .children(below)
@@ -350,7 +402,9 @@ pub(super) fn render(
     let mut content = body(view.body);
     if let Some(titles) = slot.titles {
         let preview = div().h_full().ml(px(reading.x - rect.x));
-        let preview = preview.w(px(reading.width) - theme::MIN_TARGET).child(content);
+        let preview = preview
+            .w(px(reading.width) - theme::MIN_TARGET)
+            .child(content);
         let preview = kit::target(preview, format!("preview {title}")).into_any_element();
         content = super::arrange::movable(key, &titles[&key.tile], preview, cx);
     }
@@ -369,13 +423,20 @@ pub(super) fn render(
                 }
                 None => content,
             };
-            let body = div().relative().size_full().child(content).children(overlay);
+            let body = div()
+                .relative()
+                .size_full()
+                .child(content)
+                .children(overlay);
             pane.fixed().child(body)
         }
     };
-    let tile_box = div().id(part("box")).group(SharedString::from(name.clone()));
+    let tile_box = div()
+        .id(part("box"))
+        .group(SharedString::from(name.clone()));
     let tile_box = tile_box.when_some(find, |tile, handle| {
-        tile.on_action(handle.on_find()).on_action(handle.on_replace())
+        tile.on_action(handle.on_find())
+            .on_action(handle.on_replace())
     });
     let tile_box = if arranging {
         kit::pane_step::stop(scope.name().clone(), tile_box)
@@ -384,7 +445,13 @@ pub(super) fn render(
     } else {
         scope.surface(tile_box)
     };
-    let dragged = root.pages.screen.arrange.drag.as_ref().is_some_and(|drag| drag.key == *key);
+    let dragged = root
+        .pages
+        .screen
+        .arrange
+        .drag
+        .as_ref()
+        .is_some_and(|drag| drag.key == *key);
     let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
         .child(kit::pane_step::takes_keyboard(scope.name(), &focus))
@@ -394,8 +461,7 @@ pub(super) fn render(
         .child(pane);
     let tile_box = match slot.titles {
         Some(titles) => {
-            let layer =
-                super::arrange::tile_layer(key, &titles[&key.tile], (width, height), cx);
+            let layer = super::arrange::tile_layer(key, &titles[&key.tile], (width, height), cx);
             tile_box.children(layer)
         }
         None => {
@@ -418,7 +484,9 @@ pub(super) fn render(
                     cx.notify();
                 }
             });
-            tile_box.capture_key_down(reveal).on_scroll(|_, _, cx| cx.stop_propagation())
+            tile_box
+                .capture_key_down(reveal)
+                .on_scroll(|_, _, cx| cx.stop_propagation())
         }
     };
     let tile_box = kit::target(tile_box, format!("tile {title}"));
@@ -444,7 +512,9 @@ fn shown_title(
         }
         Some(Kind::Lookup) if root.app.lookup.tracker_view() => Title::Kind("Trackers".to_owned()),
         Some(Kind::Section(section)) => {
-            let repeats = headings.get(section.heading.as_str()).is_some_and(|count| *count > 1);
+            let repeats = headings
+                .get(section.heading.as_str())
+                .is_some_and(|count| *count > 1);
             let source = match &section.target {
                 Target::Note(path) => {
                     let file = path.rsplit('/').next().unwrap_or(path);
@@ -611,7 +681,10 @@ impl RowControls {
     ) -> Option<AnyElement> {
         let focus = self.link.clone()?;
         let link = kit::Link::object(row_id("link", &self.name), words, to);
-        let link = link.cut().keyboard(focus, None, None).on_click(press(&self.key, act, cx));
+        let link = link
+            .cut()
+            .keyboard(focus, None, None)
+            .on_click(press(&self.key, act, cx));
         Some(in_row(link).into_any_element())
     }
 }
@@ -637,7 +710,10 @@ fn in_row(control: impl IntoElement) -> gpui::Div {
 }
 
 /// The rows of `items`, each a key and a height, and `foot` under them when one row still fits.
-#[allow(clippy::too_many_arguments, reason = "the window and context of a draw")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the window and context of a draw"
+)]
 pub(super) fn rows(
     root: &mut SplatRoot,
     room: &Room,
@@ -666,8 +742,12 @@ pub(super) fn rows(
             if px(spans[at].0) >= room.height {
                 break;
             }
-            let controls =
-                RowControls { focused: false, key: key.clone(), name: String::new(), link: None };
+            let controls = RowControls {
+                focused: false,
+                key: key.clone(),
+                name: String::new(),
+                link: None,
+            };
             let content = row(root, at, &controls, window, cx).content;
             let line = kit::v_flex().h(*height).flex_none().justify_center();
             column = column.child(line.child(content));
@@ -680,7 +760,11 @@ pub(super) fn rows(
     let view = room.body_height - if foot.is_some() { foot_height } else { px(0.) };
     let scroll = follow(root, key, numbered(items), spans, view, window, cx);
     let state = &root.pages.screen.tab(key, cx).row_focus;
-    let (spans, ids, handles) = (state.spans.clone(), state.ids.clone(), state.handles.clone());
+    let (spans, ids, handles) = (
+        state.spans.clone(),
+        state.ids.clone(),
+        state.handles.clone(),
+    );
     let element = key.element_name();
     let drawn = kit::placed_rows(&spans, &scroll, f32::from(view), |at| {
         let handles = &handles[at];
@@ -691,20 +775,44 @@ pub(super) fn rows(
             link: Some(handles[2].clone()),
         };
         let given = row(root, at, &controls, window, cx);
-        row_element(&controls, given, handles, px(spans[at].1 - spans[at].0), window, cx)
+        row_element(
+            &controls,
+            given,
+            handles,
+            px(spans[at].1 - spans[at].0),
+            window,
+            cx,
+        )
     });
     let id = ElementId::Name(format!("screen-rows-{element}").into());
     let column = kit::scroll::scroll_column_with(id, &scroll, drawn);
     // The rows' own inset is outside the tile's text edge.
-    let column = div().absolute().top_0().bottom_0().left(-XS).right_0().child(column);
-    let rows = div().relative().size_full().child(column).child(kit::scroll::foot_rule(&scroll));
+    let column = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(-XS)
+        .right_0()
+        .child(column);
+    let rows = div()
+        .relative()
+        .size_full()
+        .child(column)
+        .child(kit::scroll::foot_rule(&scroll));
     Body::Fills(match foot {
         Some(foot) => {
             let id = format!("screen-tile-{}-{}-foot", key.tile.grid, key.tile.tile);
-            let foot = div().id(ElementId::Name(id.into())).pt(S).flex().items_start().child(foot);
+            let foot = div()
+                .id(ElementId::Name(id.into()))
+                .pt(S)
+                .flex()
+                .items_start()
+                .child(foot);
             let rows = div().flex_1().min_h_0().child(rows);
             let column = kit::v_flex().size_full().child(rows);
-            column.child(foot.flex_none().h(foot_height)).into_any_element()
+            column
+                .child(foot.flex_none().h(foot_height))
+                .into_any_element()
         }
         None => rows.into_any_element(),
     })
@@ -742,9 +850,9 @@ fn follow(
     if rows.ids != ids {
         let mut kept: HashMap<_, _> = rows.ids.drain(..).zip(rows.handles.drain(..)).collect();
         let new = |_| cx.focus_handle().tab_stop(true);
-        let handles = ids.iter().map(|id| {
-            kept.remove(id).unwrap_or_else(|| std::array::from_fn(new))
-        });
+        let handles = ids
+            .iter()
+            .map(|id| kept.remove(id).unwrap_or_else(|| std::array::from_fn(new)));
         rows.handles = handles.collect();
         rows.ids = ids;
     }
@@ -790,7 +898,13 @@ fn row_element(
     let (key, name) = (&controls.key, controls.name.as_str());
     let menu = row_id("menu", name);
     // The keyboard leaves a control that the row no longer draws.
-    let drawn = [true, given.button.is_some(), true, !given.asides.is_empty(), given.asides.len() > 1];
+    let drawn = [
+        true,
+        given.button.is_some(),
+        true,
+        !given.asides.is_empty(),
+        given.asides.len() > 1,
+    ];
     if (0..5).any(|part| !drawn[part] && handles[part].is_focused(window)) {
         window.focus(&handles[0], cx);
     }
@@ -838,7 +952,9 @@ fn row_element(
     let asides = (!asides.is_empty()).then(|| {
         let asides = kit::h_flex().ml(gap).flex_none().children(asides);
         asides.when(fades, |asides| {
-            asides.opacity(0.).group_hover(group.clone(), |style| style.opacity(1.))
+            asides
+                .opacity(0.)
+                .group_hover(group.clone(), |style| style.opacity(1.))
         })
     });
     let content = div()
@@ -857,7 +973,9 @@ fn row_element(
         .focus_handle(&handles[0])
         .selected(controls.focused)
         .height(height)
-        .on_click(on(key, cx, move |root, _, window, cx| act(root, window, cx)));
+        .on_click(on(key, cx, move |root, _, window, cx| {
+            act(root, window, cx)
+        }));
     let row = match given.button {
         Some(button) => {
             let mut action = kit::Button::quiet(row_id("act", name), button.label)
@@ -877,23 +995,43 @@ fn row_element(
                 };
                 let line = line.flex_none().items_center().gap(XS).children(asides);
                 let words = content.w_full();
-                row.child(kit::v_flex().size_full().items_start().child(words).child(line))
+                row.child(
+                    kit::v_flex()
+                        .size_full()
+                        .items_start()
+                        .child(words)
+                        .child(line),
+                )
             } else {
-                row.child(content.h_full()).child(in_row(action)).children(asides)
+                row.child(content.h_full())
+                    .child(in_row(action))
+                    .children(asides)
             }
         }
         None => row.child(content.h_full()).children(asides),
     };
-    let keys = on(key, cx, move |root, event: &gpui::KeyDownEvent, window, cx| {
-        let stroke = &event.keystroke;
-        let act = keyed.iter().find(|(key, _)| stroke.key == *key);
-        if let Some((_, act)) = act.filter(|_| !stroke.modifiers.modified()) {
-            cx.stop_propagation();
-            act(root, window, cx);
-        }
+    let keys = on(
+        key,
+        cx,
+        move |root, event: &gpui::KeyDownEvent, window, cx| {
+            let stroke = &event.keystroke;
+            let act = keyed.iter().find(|(key, _)| stroke.key == *key);
+            if let Some((_, act)) = act.filter(|_| !stroke.modifiers.modified()) {
+                cx.stop_propagation();
+                act(root, window, cx);
+            }
+        },
+    );
+    let line = div()
+        .relative()
+        .w_full()
+        .h(height)
+        .pr(XS)
+        .on_key_down(keys)
+        .child(row);
+    let line = line.when_some(given.hover_width, |line, width| {
+        line.max_w(width).group(group)
     });
-    let line = div().relative().w_full().h(height).pr(XS).on_key_down(keys).child(row);
-    let line = line.when_some(given.hover_width, |line, width| line.max_w(width).group(group));
     if given.menu.is_empty() {
         return line.into_any_element();
     }
@@ -903,8 +1041,14 @@ fn row_element(
             let act = choice.act;
             let item = kit::MenuItem::new(choice.label)
                 .blocked(choice.blocked)
-                .on_click(on(key, cx, move |root, _, window, cx| act(root, window, cx)));
-            layer = layer.item(if choice.rule_before { item.rule_before() } else { item });
+                .on_click(on(key, cx, move |root, _, window, cx| {
+                    act(root, window, cx)
+                }));
+            layer = layer.item(if choice.rule_before {
+                item.rule_before()
+            } else {
+                item
+            });
         }
         layer.on_row()
     });

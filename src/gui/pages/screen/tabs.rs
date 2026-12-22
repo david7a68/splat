@@ -138,13 +138,18 @@ pub(super) fn tab_actions(
     compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, bool) {
-    let kind = tile.tab(&key.tab).map_or(Kind::Party, |tab| tab.kind.clone());
+    let kind = tile
+        .tab(&key.tab)
+        .map_or(Kind::Party, |tab| tab.kind.clone());
     let name = super::live_title(root, &kind).to_string();
     let label = format!("Tab actions for {name}");
     let state = root.pages.screen.tile_if(&key.tile);
     let whole = state.map(|state| whole_tabs(&state.tabs.scroll, tile.tabs.len()));
     let hidden = whole.into_iter().flatten().filter(|whole| !whole).count();
-    let (menu_id, trigger) = (id(&key.tile, "tab-actions"), id(&key.tile, "tab-actions-button"));
+    let (menu_id, trigger) = (
+        id(&key.tile, "tab-actions"),
+        id(&key.tile, "tab-actions-button"),
+    );
     let mut menu = if hidden > 0 {
         let words = match compact {
             true => hidden.to_string(),
@@ -329,11 +334,17 @@ pub(super) fn strip(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let names = super::tab_names(root, &tile.tabs);
-    let shown = super::selected(root, key, tile).map(|tab| tab.id.clone()).unwrap_or_default();
+    let shown = super::selected(root, key, tile)
+        .map(|tab| tab.id.clone())
+        .unwrap_or_default();
     let count = tile.tabs.len();
     let state = &mut root.pages.screen.tile(key, cx).tabs;
     let (handle, measured) = (state.scroll.clone(), state.width.clone());
-    let width = if measured.get() > px(0.) { measured.get() } else { width };
+    let width = if measured.get() > px(0.) {
+        measured.get()
+    } else {
+        width
+    };
     let control = kit::IconButton::SIZE;
     let share = (width - marks_width(tile)) / count.max(1) as f32;
     let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
@@ -428,9 +439,7 @@ pub(super) fn strip(
         let (handle, strip) = (handle.clone(), handle.bounds().size.width);
         kit::on_prepaint(move |bounds, window, _| {
             let resized = measured.replace(bounds.size.width) != bounds.size.width;
-            if resized
-                || handle.bounds().size.width != strip
-                || whole_tabs(&handle, count) != whole
+            if resized || handle.bounds().size.width != strip || whole_tabs(&handle, count) != whole
             {
                 window.request_animation_frame();
             }
@@ -441,7 +450,10 @@ pub(super) fn strip(
     let view = view.child(asks.0).child(row).child(asks.1);
     let after = match edges[1] {
         true => arrow(true).into_any_element(),
-        false => div().flex_none().when(arrows, |gap| gap.size(control)).into_any_element(),
+        false => div()
+            .flex_none()
+            .when(arrows, |gap| gap.size(control))
+            .into_any_element(),
     };
     kit::h_flex()
         .relative()
@@ -465,7 +477,11 @@ fn one_tab(
 ) -> gpui::Stateful<gpui::Div> {
     let c = colors();
     let rolls = !arranging && tab.kind == Kind::Rolls;
-    let unread = if rolls { root.app.party.reader.rolls.unread() } else { 0 };
+    let unread = if rolls {
+        root.app.party.reader.rolls.unread()
+    } else {
+        0
+    };
     let ink = match (unread, chosen) {
         (1.., _) => c.accent,
         (_, true) => c.text,
@@ -477,7 +493,11 @@ fn one_tab(
             0 => kit::icon(icons::DICE, Type::Small, ink),
             count => kit::text(Type::Numeral, ink, count.to_string()),
         };
-        kit::h_flex().flex_none().w(theme::ICON_SLOT).justify_center().child(mark)
+        kit::h_flex()
+            .flex_none()
+            .w(theme::ICON_SLOT)
+            .justify_center()
+            .child(mark)
     });
     let drawn = div()
         .id(id(key, &tab.id))
@@ -492,7 +512,9 @@ fn one_tab(
         .aria_selected(chosen)
         .child(div().min_w_0().max_w(TAB_MOST).child(words))
         .children(mark)
-        .when(unread > 0, |tab| tab.aria_description(format!("{unread} new")))
+        .when(unread > 0, |tab| {
+            tab.aria_description(format!("{unread} new"))
+        })
         .with_tooltip(match unread {
             0 => full,
             count => format!("{name} · {count} new"),
@@ -507,13 +529,20 @@ fn one_tab(
         .cursor_pointer()
         .rounded(theme::RADIUS_CONTROL)
         .hover(|style| style.bg(c.hover))
-        .on_click(on_grid(cx, &key.grid, arranging, move |root, window, cx| {
-            choose(root, &target, window, cx);
-        }))
+        .on_click(on_grid(
+            cx,
+            &key.grid,
+            arranging,
+            move |root, window, cx| {
+                choose(root, &target, window, cx);
+            },
+        ))
 }
 
 fn whole_tabs(handle: &ScrollHandle, count: usize) -> Vec<bool> {
-    (0..count).map(|at| !is_cut(handle, at, false) && !is_cut(handle, at, true)).collect()
+    (0..count)
+        .map(|at| !is_cut(handle, at, false) && !is_cut(handle, at, true))
+        .collect()
 }
 
 fn is_cut(handle: &ScrollHandle, at: usize, after: bool) -> bool {

@@ -45,7 +45,10 @@ pub(super) fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
 /// The tile's fault when the trackers cannot be read.
 fn trackers_fault(root: &SplatRoot) -> Option<View> {
     let fault = root.app.trackers.fault()?;
-    Some(View::missing(fault, Some("Open Trackers (Ctrl+T) to mend it.")))
+    Some(View::missing(
+        fault,
+        Some("Open Trackers (Ctrl+T) to mend it."),
+    ))
 }
 
 /// Before play only the readers of the campaign and Lookup take input.
@@ -96,7 +99,11 @@ fn rolls(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot>) -> View
         let (words, next) = crate::gui::live_rolls::empty(reader, connected);
         let action = next.filter(|_| !room.arranging).map(|page| {
             let account = page == crate::Page::Settings;
-            let label = if account { "Open Settings" } else { "Open Campaign" };
+            let label = if account {
+                "Open Settings"
+            } else {
+                "Open Campaign"
+            };
             let open = tile::on(&room.key, cx, move |root, _, window, cx| {
                 if account {
                     root.open_account(window, cx);
@@ -114,7 +121,9 @@ fn rolls(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot>) -> View
     let top = tab.body.offset().y >= gpui::px(0.0);
     let reading = (!room.arranging).then_some((&mut tab.kind.rolls, top));
     let reader = &root.app.party.reader;
-    View::body(Body::Content(crate::gui::live_rolls::history(reader, connected, reading, cx)))
+    View::body(Body::Content(crate::gui::live_rolls::history(
+        reader, connected, reading, cx,
+    )))
 }
 
 /// A key that no field took. `own` says that the tile holds the keyboard and not a control in it.

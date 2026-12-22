@@ -172,7 +172,10 @@ impl Screen {
 
     fn tile_mut(&mut self, key: &TileKey) -> Result<&mut Tile, String> {
         let tiles = &mut self.grid_mut(&key.grid)?.tiles;
-        tiles.iter_mut().find(|tile| tile.id == key.tile).ok_or_else(gone)
+        tiles
+            .iter_mut()
+            .find(|tile| tile.id == key.tile)
+            .ok_or_else(gone)
     }
 
     /// The tile of a tab, and the tab's place in it.
@@ -410,7 +413,10 @@ impl DmScreen {
             (None, None) => Written::Done(()),
         };
         let error = written.words(&path);
-        let changed = matches!(&written, Written::Refused(Refusal::Changed | Refusal::Exists));
+        let changed = matches!(
+            &written,
+            Written::Refused(Refusal::Changed | Refusal::Exists)
+        );
         let Some(error) = error else {
             self.take(bytes);
             return Ok(());
@@ -468,12 +474,7 @@ impl DmScreen {
         Ok(())
     }
 
-    fn put_back(
-        &mut self,
-        id: &str,
-        was: &Was,
-        shows: Option<Selection>,
-    ) -> Result<(), String> {
+    fn put_back(&mut self, id: &str, was: &Was, shows: Option<Selection>) -> Result<(), String> {
         let nothing = |screen: &mut Self| {
             screen.acts.clear();
             let words = "Nothing was put back. DM screen.json changed since.";
@@ -506,7 +507,9 @@ impl DmScreen {
         }
         next.check(true)?;
         let original = self.original.clone().filter(|bytes| {
-            let was = bytes.as_ref().map_or_else(|| Ok(file::built_in()), |b| file::read(b));
+            let was = bytes
+                .as_ref()
+                .map_or_else(|| Ok(file::built_in()), |b| file::read(b));
             was.is_ok_and(|was| was.same_as(&next))
         });
         let bytes = original.unwrap_or_else(|| Some(file::write(&next)));
@@ -631,7 +634,11 @@ impl DmScreen {
         self.act(Some(shows), |screen| {
             let (tile, at) = screen.tab_mut(key)?;
             let closed = tile.tabs.remove(at);
-            next = tile.tabs.get(at).or(tile.tabs.last()).map(|tab| tab.id.clone());
+            next = tile
+                .tabs
+                .get(at)
+                .or(tile.tabs.last())
+                .map(|tab| tab.id.clone());
             Ok(("remove", format!("tab {}", quoted(closed.kind.title()))))
         })?;
         Ok(next)
@@ -730,7 +737,10 @@ fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
     let added = new.tiles.iter().filter(|tile| old.tile(&tile.id).is_none());
     tiles.extend(added.map(|tile| (tile.id.clone(), None)));
     let first = &tiles[0].0;
-    let tile = new.tile(first).or(old.tile(first)).expect("the changed tile");
+    let tile = new
+        .tile(first)
+        .or(old.tile(first))
+        .expect("the changed tile");
     let (col, row) = (tile.place.col + 1, tile.place.row + 1);
     let words = format!("{in_grid}, column {col}, row {row}");
     (old.id.clone(), Was::Tiles(tiles), words)

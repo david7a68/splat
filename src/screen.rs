@@ -15,7 +15,7 @@ pub use splat_sessions_ui::resolved;
 #[cfg(test)]
 pub(crate) use store::ASKS_FOR_ITS_WAKE;
 pub(crate) use store::Follow;
-pub use store::{DmScreen, FILE, Selection, ShownGrid, TabKey, TileKey, Unreadable, View};
+pub use store::{DmScreen, FILE, ShownGrid, TabKey, TileKey, Unreadable, View};
 
 /// Below this width the page scrolls the grid sideways.
 pub const MIN_GRID_WIDTH: f32 = 720.0;
@@ -268,7 +268,9 @@ impl Grid {
             .flat_map(|row| (0..COLUMNS).map(move |col| (row, col)))
             .filter_map(|(row, col)| Place::new(col, row, span))
             .find(|place| self.is_free(*place, None))
-            .unwrap_or_else(|| Place::inside(0, last.into(), span.cols.into(), span.rows.into(), span))
+            .unwrap_or_else(|| {
+                Place::inside(0, last.into(), span.cols.into(), span.rows.into(), span)
+            })
     }
 
     /// The place a tile gets when the DM wants it `cols` by `rows` from its first cell: a tile

@@ -44,7 +44,9 @@ impl Drag {
     fn swaps<'a>(&self, grid: &'a Grid) -> Option<&'a Tile> {
         let tile = grid.tile(&self.key.tile)?;
         let mut others = in_the_way(grid, &self.key.tile, self.to);
-        let other = others.next().filter(|_| !self.resize && others.next().is_none())?;
+        let other = others
+            .next()
+            .filter(|_| !self.resize && others.next().is_none())?;
         (tile.fits(other.place) && other.fits(self.from)).then_some(other)
     }
 }
@@ -106,7 +108,10 @@ pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
             "Finish arranging to open Trackers.",
             Some("Done and open Trackers"),
         ),
-        None => ("Drag a tile or use the arrows. Shift+arrows resize it.", None),
+        None => (
+            "Drag a tile or use the arrows. Shift+arrows resize it.",
+            None,
+        ),
     };
     let action = action.map(|name| {
         kit::Button::secondary("screen-finish-open", name)
@@ -223,12 +228,17 @@ pub(super) fn band(
     let height = super::fit_rows(root, Some(&shown.grid), window);
     let well = kit::stepper::well_for(window, 3);
     let range = i64::from(screen::RowHeight::LEAST)..=i64::from(screen::RowHeight::MOST);
-    let row_height = kit::Stepper::new("screen-row-height", "Row height", height.get().into(), range)
-        .well(well)
-        .step(i64::from(screen::RowHeight::STEP))
-        .on_enter_or_leave(kit::on_edit(cx, |root, value: &i64| {
-            root.app.screen_kept.row_height = Some(screen::RowHeight::new(*value).get());
-        }));
+    let row_height = kit::Stepper::new(
+        "screen-row-height",
+        "Row height",
+        height.get().into(),
+        range,
+    )
+    .well(well)
+    .step(i64::from(screen::RowHeight::STEP))
+    .on_enter_or_leave(kit::on_edit(cx, |root, value: &i64| {
+        root.app.screen_kept.row_height = Some(screen::RowHeight::new(*value).get());
+    }));
     let narrow = grid_width < theme::LIST_MEASURE;
     let automatic = if narrow { "Auto" } else { "Automatic" };
     let automatic = kit::Button::quiet("screen-row-auto", automatic)
@@ -236,7 +246,9 @@ pub(super) fn band(
         .density(Density::Read)
         .selected(root.app.screen_kept.row_height.is_none())
         .hint("Fit row height to the window for all campaigns on this computer")
-        .on_click(kit::clicked(cx, |root| root.app.screen_kept.row_height = None));
+        .on_click(kit::clicked(cx, |root| {
+            root.app.screen_kept.row_height = None
+        }));
     let mut done = kit::Button::primary("screen-arrange-done", "Done").density(Density::Read);
     if grid_width >= px(screen::MIN_GRID_WIDTH) {
         done = done.key("Enter");
@@ -314,9 +326,13 @@ pub(super) fn add_to_free_space(
     grid: &str,
     kind: Option<Kind>,
 ) -> Result<TileKey, String> {
-    let span = kind.as_ref().map_or(Span { cols: 4, rows: 6 }, |kind| kind.spec().default);
+    let span = kind
+        .as_ref()
+        .map_or(Span { cols: 4, rows: 6 }, |kind| kind.spec().default);
     let screen = root.app.screen.screen().map_err(|why| why.headline())?;
-    let held = screen.grid(grid).ok_or("This grid is no longer in DM screen.json.")?;
+    let held = screen
+        .grid(grid)
+        .ok_or("This grid is no longer in DM screen.json.")?;
     let tile = Tile::of(held.first_free(span), kind);
     let key = TileKey {
         grid: grid.to_owned(),
@@ -349,8 +365,12 @@ fn place(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some(shown) = super::shown(root) else { return };
-    let Some(tile) = shown.grid.tile(&key.tile) else { return };
+    let Some(shown) = super::shown(root) else {
+        return;
+    };
+    let Some(tile) = shown.grid.tile(&key.tile) else {
+        return;
+    };
     let titles = super::destinations(root, &shown.grid);
     let to = match to {
         None => Err("The tile would cross the edge of the grid.".to_owned()),
@@ -375,14 +395,19 @@ fn place(
 fn swap(root: &mut SplatRoot, shown: &ShownGrid, a: &str, b: &str) {
     let titles = super::destinations(root, &shown.grid);
     let words = format!("“{}” and “{}”", titles[a], titles[b]);
-    let result = root.app.screen.swap_tiles(&shown.key(a), &shown.key(b), words);
+    let result = root
+        .app
+        .screen
+        .swap_tiles(&shown.key(a), &shown.key(b), words);
     if super::taken(root, result).is_some() {
         root.pages.screen.grid(&shown.grid.id).reveal = Some(a.to_owned());
     }
 }
 
 fn remove(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let Some(shown) = super::shown(root) else { return };
+    let Some(shown) = super::shown(root) else {
+        return;
+    };
     let mut tiles: Vec<_> = shown.tiles().into_iter().map(|(key, _)| key).collect();
     let at = tiles.iter().position(|tile| tile == key).unwrap_or(0);
     let result = root.app.screen.remove_tile(key);
@@ -414,14 +439,16 @@ pub(super) fn board(
     let state = &mut root.pages.screen.arrange;
     state.scroll = scroll.clone();
     let (drawn, handle) = (state.drawn.clone(), scroll.clone());
-    let measure =
-        kit::on_prepaint(move |bounds, _, _| drawn.set((bounds.origin, handle.offset())));
+    let measure = kit::on_prepaint(move |bounds, _, _| drawn.set((bounds.origin, handle.offset())));
     div()
         .relative()
         .w_full()
         .h(px(height.max(gauge.row)))
         .child(measure)
-        .child(free_cells(gauge, shown.grid.tiles.iter().map(|tile| tile.place).collect()))
+        .child(free_cells(
+            gauge,
+            shown.grid.tiles.iter().map(|tile| tile.place).collect(),
+        ))
         .children(tiles)
         .children(outline(root, shown, titles, gauge))
         .child(follow_pointer(root, cx))
@@ -448,7 +475,12 @@ fn free_cells(gauge: Gauge, places: Vec<Place>) -> impl IntoElement {
         for row in (top / down) as u32..(bottom / down).ceil() as u32 {
             let y = (row + 1) as f32 * down - GAP / 2.0;
             for col in 0..screen::COLUMNS {
-                let around = [(col, row), (col + 1, row), (col, row + 1), (col + 1, row + 1)];
+                let around = [
+                    (col, row),
+                    (col + 1, row),
+                    (col, row + 1),
+                    (col + 1, row + 1),
+                ];
                 if y >= height || around.into_iter().all(|(col, row)| taken(col, row)) {
                     continue;
                 }
@@ -503,7 +535,10 @@ fn outline(
     rect.height = super::tile::height(rect.height, true);
     let title = titles.get(&drag.key.tile);
     let title = title.map(|title| super::tile::title_words(title, c.text));
-    let title = kit::h_flex().h(Density::Read.row()).flex_none().children(title);
+    let title = kit::h_flex()
+        .h(Density::Read.row())
+        .flex_none()
+        .children(title);
     let outline = framed(rect)
         .bg(c.page)
         .border(theme::FOCUS_WIDTH)
@@ -521,20 +556,30 @@ fn outline(
 pub(super) fn drop_stale_drag(root: &mut SplatRoot) {
     let screen = &root.app.screen;
     let drag = &mut root.pages.screen.arrange.drag;
-    drag.take_if(|drag| screen.tile(&drag.key).is_none_or(|tile| tile.place != drag.from));
+    drag.take_if(|drag| {
+        screen
+            .tile(&drag.key)
+            .is_none_or(|tile| tile.place != drag.from)
+    });
 }
 
 fn drag_to(root: &mut SplatRoot, at: Point<Pixels>, cx: &mut Context<SplatRoot>) {
     drop_stale_drag(root);
     let state = &mut root.pages.screen.arrange;
-    let Some((col, row)) = state.cell(at) else { return };
+    let Some((col, row)) = state.cell(at) else {
+        return;
+    };
     let Some(drag) = &mut state.drag else { return };
     let screen = root.app.screen.displayed().ok();
     let grid = screen.and_then(|screen| screen.grid(&drag.key.grid));
     let Some((grid, tile)) = grid.and_then(|grid| Some((grid, grid.tile(&drag.key.tile)?))) else {
         return;
     };
-    let Place { col: left, row: top, span } = drag.from;
+    let Place {
+        col: left,
+        row: top,
+        span,
+    } = drag.from;
     drag.to = if drag.resize {
         grid.reach(tile, col - i64::from(left) + 1, row - i64::from(top) + 1)
     } else {
@@ -544,10 +589,19 @@ fn drag_to(root: &mut SplatRoot, at: Point<Pixels>, cx: &mut Context<SplatRoot>)
     cx.notify();
 }
 
-fn release(root: &mut SplatRoot, at: Point<Pixels>, window: &mut Window, cx: &mut Context<SplatRoot>) {
+fn release(
+    root: &mut SplatRoot,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     drag_to(root, at, cx);
-    let Some(drag) = root.pages.screen.arrange.drag.take() else { return };
-    let Some(shown) = super::shown(root).filter(|_| drag.to != drag.from) else { return };
+    let Some(drag) = root.pages.screen.arrange.drag.take() else {
+        return;
+    };
+    let Some(shown) = super::shown(root).filter(|_| drag.to != drag.from) else {
+        return;
+    };
     match drag.swaps(&shown.grid) {
         Some(other) => swap(root, &shown, &drag.key.tile, &other.id),
         None => place(root, &drag.key, Some(drag.to), window, cx),
@@ -729,7 +783,8 @@ pub(super) fn tile_actions(
     if small.is_none() {
         actions.push(tabs::add_menu(key, tile, grid.has_lookup(), true, cx));
     }
-    let settings = active.and_then(|(tab, kind)| Some((tab, SettingsKind::of(kind)?, kind.title())));
+    let settings =
+        active.and_then(|(tab, kind)| Some((tab, SettingsKind::of(kind)?, kind.title())));
     if grid.tiles.len() > 1 || active.is_some() {
         let id = element("swap", key);
         let button = format!("Tile actions for “{title}”");
@@ -758,7 +813,11 @@ pub(super) fn tile_actions(
             SettingsKind::QuickActions => kind.action().to_owned(),
         };
         let button = kit::IconButton::new(element("settings", key), icons::SETTINGS, name);
-        actions.push(button.on_click(on_settings(tab, kind, cx)).into_any_element());
+        actions.push(
+            button
+                .on_click(on_settings(tab, kind, cx))
+                .into_any_element(),
+        );
     }
     let removed = key.clone();
     let name = format!("Remove tile “{title}”");
@@ -785,9 +844,8 @@ fn swaps(
     let item = |other: &Tile| {
         let small = [(tile, other.place), (other, tile.place)];
         let small = small.into_iter().find(|(tile, place)| !tile.fits(*place));
-        let why = small.map(|(tile, _)| {
-            minimum_size(&format!("“{}”", titles[&tile.id]), tile.least())
-        });
+        let why =
+            small.map(|(tile, _)| minimum_size(&format!("“{}”", titles[&tile.id]), tile.least()));
         let (entity, shown) = (entity.clone(), shown.clone());
         let (a, b) = (tile.id.clone(), other.id.clone());
         let words = format!("Swap with “{}”", titles[&other.id]);
@@ -802,7 +860,10 @@ fn swaps(
                 });
             })
     };
-    others.filter(|other| other.id != source).map(item).collect()
+    others
+        .filter(|other| other.id != source)
+        .map(item)
+        .collect()
 }
 
 /// A key in Arrange, with the tile that holds the keyboard.
@@ -822,7 +883,9 @@ pub(super) fn key(
             }
         }
         _ => {
-            let Some((key_of, tile)) = held else { return false };
+            let Some((key_of, tile)) = held else {
+                return false;
+            };
             let (across, down) = match key {
                 "delete" if !shift => {
                     remove(root, key_of, window, cx);
@@ -835,7 +898,11 @@ pub(super) fn key(
                 _ => return false,
             };
             let Place { col, row, span } = tile.place;
-            let (x, y) = if shift { (span.cols, span.rows) } else { (col, row) };
+            let (x, y) = if shift {
+                (span.cols, span.rows)
+            } else {
+                (col, row)
+            };
             let to = x.checked_add_signed(across).zip(y.checked_add_signed(down));
             let to = to.and_then(|(x, y)| match shift {
                 true => Place::new(col, row, Span { cols: x, rows: y }),

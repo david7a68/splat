@@ -105,7 +105,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Screen, Unreadable> {
     let invalid = |reason| Unreadable { reason, line: None };
     let file: File = serde_json::from_slice(bytes).map_err(|error| {
         let words = error.to_string();
-        let words = words.rsplit_once(" at line ").map_or(&*words, |(words, _)| words);
+        let words = words
+            .rsplit_once(" at line ")
+            .map_or(&*words, |(words, _)| words);
         Unreadable {
             reason: parser_sentence(words),
             line: (error.line() > 0).then_some(error.line()),
