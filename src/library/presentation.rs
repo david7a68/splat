@@ -141,21 +141,6 @@ pub fn subtitle(entry: &Entry) -> String {
     }
 }
 
-/// The next heading of an entry, or its first words.
-pub fn first_words(entry: &Entry) -> String {
-    let text = overview_markdown(&entry.body);
-    let mut lines = text
-        .lines()
-        .map(|line| line.trim_start_matches(['#', '*', ' ']));
-    let line = lines.find(|line| !["", "Source text", &entry.name].contains(line));
-    let words: Vec<_> = line
-        .unwrap_or_default()
-        .split_whitespace()
-        .take(8)
-        .collect();
-    format!("{}…", words.join(" "))
-}
-
 pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
     match source {
         Some(source) => format!("{line} · {source}"),

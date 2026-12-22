@@ -332,6 +332,8 @@ enum What {
     CopyOf,
     /// The words of a link in its text, in lower case.
     Link,
+    /// The heading that it is under in its book.
+    Under,
     /// What it needs cannot be read.
     Unread,
 }
@@ -372,6 +374,8 @@ fn keys_of(note: &Note) -> HashSet<(What, String)> {
         return keys;
     };
     keys.extend(own_names(entry).map(|name| (What::Is, name)));
+    let parent = entry.fields.conversion_heading().parent;
+    keys.extend(parent.map(|parent| (What::Under, parent.to_owned())));
     match needs(entry) {
         Some(needs) => keys.extend(needs.iter().map(|need| (What::Needs, named(need)))),
         None => drop(keys.insert((What::Unread, String::new()))),
@@ -669,6 +673,31 @@ impl Loaded {
             }
     }
 
+    /// The nearest heading before the note's, under the same parent, whose name is there once.
+    /// A note with the name of its parent has the one after it.
+    fn near_heading(&self, at: usize) -> Option<String> {
+        let place = |at: usize| {
+            let heading = self.notes[at].entry.as_ref()?.fields.conversion_heading();
+            Some((heading.parent?, heading.first_line?))
+        };
+        let (note, (parent, start)) = (&self.notes[at], place(at)?);
+        let first = parent.eq_ignore_ascii_case(note.name());
+        let once = |name: &str| {
+            let same = self.at(What::Name, &name.to_lowercase()).iter();
+            let same = same.filter(|&&at| place(at).is_some_and(|(other, _)| other == parent));
+            same.count() == 1
+        };
+        let under = self.at(What::Under, parent).iter().copied();
+        let near = under.filter(|&other| {
+            let line = place(other).map_or(start, |(_, line)| line);
+            let side = if first { line > start } else { line < start };
+            side && self.notes[other].owner == note.owner && once(self.notes[other].name())
+        });
+        let near = near.min_by_key(|&other| place(other).map(|(_, line)| line.abs_diff(start)))?;
+        let mark = if first { "·" } else { "›" };
+        Some(format!(" {mark} {}", self.notes[near].name()))
+    }
+
     /// The note's kind and facts, then its source unless `scope` says it, then its place.
     pub fn subtitle(&self, at: usize, scope: Option<Scope>) -> String {
         let note = &self.notes[at];
@@ -713,15 +742,12 @@ impl Loaded {
             _ => None,
         };
         let folder = folder.map(|folder| format!("{folder}/"));
-        // Two rules of one chapter can have one name: their first words tell them apart.
-        let twin = |peer: &&usize| **peer != at && self.notes[**peer].owner == note.owner;
+        // Rules of one chapter can have one name: the heading near each tells them apart.
         let twins = self.at(What::Name, &note.name().to_lowercase()).iter();
-        let twins = twins.filter(twin);
-        let twins = twins.filter_map(|&twin| self.notes[twin].entry.as_ref());
-        if let Some(entry) = &note.entry
-            && twins.map(presentation::subtitle).any(|other| other == line)
-        {
-            line.push_str(&format!(" · {}", presentation::first_words(entry)));
+        let twins = twins.filter(|&&twin| twin != at && self.notes[twin].owner == note.owner);
+        let mut twins = twins.filter_map(|&twin| self.notes[twin].entry.as_ref());
+        if twins.any(|twin| presentation::subtitle(twin) == line) {
+            line.push_str(&self.near_heading(at).unwrap_or_default());
         }
         for part in source.into_iter().chain(folder.as_deref()) {
             line.push_str(&format!(" · {part}"));

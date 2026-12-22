@@ -732,7 +732,6 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     assert_eq!(bench.library.new_entry.name, "Drake");
     bench.library.new_entry = NewEntry::default();
     bench.frame();
-
     bench.open("Ash.md");
     bench.library.choose_open(&bench.campaigns);
     let campaign = bench.campaign.clone();
@@ -1096,11 +1095,12 @@ fn the_index_finds_what_a_read_of_every_note_finds() {
     assert_eq!(find(&mut bench, "bridge"), ["Lantern"]);
     assert_eq!(find(&mut bench, "quarry"), ["Quarry"]);
     assert_eq!(find(&mut bench, "under mill"), ["Quarry"]);
-    // Rules of one chapter with one name start with other words in the list.
+    // Rules of one chapter with one name also have the heading near each in the list.
     let loaded = bench.library.loaded.as_ref().unwrap();
     let mut lines = std::collections::BTreeSet::new();
     for (at, note) in loaded.notes.iter().enumerate() {
         let line = format!("{} · {}", note.name(), loaded.subtitle(at, None));
         assert!(lines.insert(line.clone()), "{line}");
     }
+    assert!(lines.contains("Ability Modifier · Rule · D20 Tests › Ability Checks"));
 }
