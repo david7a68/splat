@@ -74,7 +74,7 @@ pub use plan::{
     AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, Scene, What,
     fight_words, in_party_order,
 };
-pub use plan_order::RowId;
+pub use plan_order::{Item, RowId};
 #[cfg(test)]
 pub(super) use recap::compact_plan_for_reading;
 pub use recap::{Comparison, LastTimeView};
@@ -168,7 +168,7 @@ pub enum Played {
 }
 
 struct TonightLinks {
-    read: (Uuid, plan::NoteSource),
+    read: (Uuid, u64),
     files: design::memo::Revision,
     groups: PlannedGroups,
 }
@@ -265,7 +265,7 @@ pub struct Sessions {
     scene_drafts: plan::SceneDrafts,
     rewards: rewards::Rewards,
     reads: plan::Reads,
-    add_names: design::memo::Memo<design::memo::Revision, Arc<plan::AddNames>>,
+    add_names: Option<Arc<plan::AddNames>>,
     plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
     pub plan_group_refused: Option<(Option<Uuid>, Uuid)>,
@@ -676,7 +676,7 @@ impl Sessions {
             .map(|draft| draft.in_campaign(self.campaign_root().as_deref()));
         self.reading = None;
         self.scenes.open = None;
-        self.reads.forget_fight();
+        self.reads.fight = None;
         self.asks_to_record = false;
         self.confirm_again = None;
         self.refresh_recordings();
@@ -874,7 +874,7 @@ impl Sessions {
     }
 
     pub fn forget_fight(&mut self) {
-        self.reads.forget_fight();
+        self.reads.fight = None;
     }
 
     pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
@@ -913,12 +913,12 @@ impl Sessions {
         let Some(id) = self.gv_list_playing() else {
             return self.no_groups.clone();
         };
-        let read = (id, self.note_source(id));
+        let read = (id, self.words_revision(id));
         let kept = self.tonight_links.as_ref();
         if let Some(kept) = kept.filter(|kept| kept.read == read && kept.files == files) {
             return kept.groups.clone();
         }
-        let Ok(body) = self.source_words(id, read.1) else {
+        let Ok(body) = self.words_of(id) else {
             return self.no_groups.clone();
         };
         let names = super::linked_names_in(&super::headings(body));

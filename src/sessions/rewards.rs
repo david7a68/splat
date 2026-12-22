@@ -6,7 +6,7 @@ use crate::{
     saved_runs::SavedRuns,
     sessions::{
         ActFault, Draft, ListedLoot, NOT_SAVED, Note, RecordedRewards, RewardsBlock, RewardsFault,
-        listed_loot, rewards_with_xp, xp_in_note,
+        listed_loot, rewards_with_xp,
     },
     timeline::{self, Book},
 };
@@ -98,7 +98,7 @@ pub struct RunRewards {
     pub offer: Box<RewardOffer>,
     pub status: RewardStatus,
     pub notice: Option<String>,
-    undo: Option<design::ResultOrder>,
+    pub undo: Option<design::ResultOrder>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,14 +111,6 @@ pub enum RewardStatus {
 impl RunRewards {
     pub fn note(&self) -> Uuid {
         self.offer.note()
-    }
-
-    pub fn can_undo(&self) -> bool {
-        self.undo.is_some()
-    }
-
-    pub fn undo_order(&self) -> Option<design::ResultOrder> {
-        self.undo
     }
 }
 
@@ -144,7 +136,7 @@ fn event_of(book: &mut Book, run: Uuid) -> Result<Option<usize>, String> {
     }
 }
 
-fn is_played(book: &Book, id: &str) -> bool {
+pub(super) fn is_played(book: &Book, id: &str) -> bool {
     book.position(id)
         .is_some_and(|at| book.events()[at].run.is_some())
 }
@@ -158,31 +150,26 @@ fn rewards_block(reference: &str, xp: Option<&str>, loot: &[String]) -> String {
     block
 }
 
-fn result_words(
-    fight: &str,
-    found: &Found,
-    include_xp: bool,
-    (xp, fights): (u64, usize),
-) -> String {
+fn result_words(fight: &str, found: &Found, include_xp: bool) -> String {
     let (_, sum, unknown) = found.xp_line();
     let mut words = format!("Rewards for “{fight}” added under Loot and rewards. ");
+    words.push_str(&match include_xp {
+        true => format!("{}.", crate::difficulty::xp_words(sum)),
+        false => "XP left out.".to_owned(),
+    });
+    let mut more = |n: usize, one, many, end| {
+        if n > 0 {
+            words.push_str(&format!(" {} {end}.", design::count(n, one, many)));
+        }
+    };
+    more(
+        found.not_rolled,
+        "loot roll was",
+        "loot rolls were",
+        "not made",
+    );
     if include_xp {
-        let own = crate::difficulty::xp_words(sum);
-        let xp = crate::encounter_run::grouped_number(xp);
-        let fights = design::count(fights, "fight", "fights");
-        words.push_str(&format!("{own}. XP this session: {xp} for {fights}."));
-    } else {
-        words.push_str("XP left out.");
-    }
-    match found.not_rolled {
-        0 => {}
-        1 => words.push_str(" 1 loot roll was not made."),
-        n => words.push_str(&format!(" {n} loot rolls were not made.")),
-    }
-    match unknown * u64::from(include_xp) {
-        0 => {}
-        1 => words.push_str(" 1 award is not known."),
-        n => words.push_str(&format!(" {n} awards are not known.")),
+        more(unknown as usize, "award is", "awards are", "not known");
     }
     words
 }
@@ -458,7 +445,7 @@ impl Sessions {
         let end = block.len() - 1;
         let mut listed = false;
         let wrote = self.write_rewards(note, |draft| {
-            let (at, _) = draft.add_rewards(note, |text| {
+            let added = draft.add_rewards(note, |text| {
                 // A sync can have brought them a moment ago.
                 let there = listed_loot(text).get(event).cloned();
                 listed = there.is_some_and(|there| !there.review || offer.review != Some(there));
@@ -466,16 +453,16 @@ impl Sessions {
                     id: event.clone(),
                     block,
                 })
-            })?;
-            Ok((at, xp_in_note(&draft.body, &|id| is_played(book, id))))
+            });
+            Ok(added?.0)
         });
         if listed {
             return Ok(None);
         }
-        let (at, tonight) = wrote.map_err(|why| fail(&why))?;
+        let at = wrote.map_err(|why| fail(&why))?;
         self.acts.done(
             object(&owner),
-            result_words(&fight, &found, offer.include_xp, tonight),
+            result_words(&fight, &found, offer.include_xp),
             "Undo add rewards",
             move |sessions| {
                 let undone =

@@ -2,7 +2,7 @@
 use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
 use crate::encounter_run::{RunGroup, RunTarget, Standing};
 use crate::gui::pages::sessions::with_plan;
-use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, TypeFace as _, XS, colors};
+use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
 use crate::sessions::page::{Plan, PlanAct, Rows, What, fight_words};
@@ -332,19 +332,6 @@ fn row(
 }
 
 fn strong_line(words: String, strong: Vec<std::ops::Range<usize>>) -> AnyElement {
-    let style = gpui::HighlightStyle {
-        color: Some(colors().text),
-        font_weight: Some(gpui::FontWeight::SEMIBOLD),
-        ..Default::default()
-    };
-    let highlights = strong.into_iter().map(|range| (range, style));
-    div()
-        .ty(Type::Small)
-        .w_full()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .text_color(colors().muted)
-        .child(gpui::StyledText::new(words).with_highlights(highlights))
-        .into_any_element()
+    let line = kit::text::with_strong(words, strong).w_full();
+    line.truncate().into_any_element()
 }

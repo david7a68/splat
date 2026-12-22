@@ -420,15 +420,13 @@ fn detail_footer(
         let message = kit::Message::new(kit::Tone::Info, offer.words);
         message.action(update).into_any_element()
     }));
-    let keys = [
-        crate::sessions::page::event_key(id),
-        crate::sessions::page::road_key(id),
-    ];
+    let key = crate::sessions::page::event_key(id);
     let acts = &root.app.sessions.acts;
+    let planned = acts.of(crate::sessions::page::road_key(id));
     footer.extend(kit::acts(
         "timeline-link-acts",
         &scope,
-        acts.shown(|owner| keys.iter().any(|key| key == owner)),
+        acts.shown(|owner| owner == key).chain(planned),
         cx,
         |root| &mut root.app.sessions,
         |sessions| &mut sessions.acts,
