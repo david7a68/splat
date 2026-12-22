@@ -495,8 +495,7 @@ pub(super) fn adjust_matches(
     protected.retain(|_| !literal);
     for pair in &marks.pairs {
         let Some(kind) = pair.link else { continue };
-        if implicit_target(kind)
-            || !literal && matches!(kind, LinkType::Autolink | LinkType::Email)
+        if implicit_target(kind) || !literal && matches!(kind, LinkType::Autolink | LinkType::Email)
         {
             protected.push(pair.outer.clone());
         } else if !literal {
