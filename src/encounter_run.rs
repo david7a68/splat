@@ -1519,7 +1519,19 @@ mod tests {
         fs::create_dir_all(&campaign).unwrap();
         let mut run = started();
         stored(&mut run, &campaign.join("Runs"));
-        fs::rename(&campaign, dir.path().join("Moved campaign")).unwrap();
+        let moved = dir.path().join("Moved campaign");
+        fs::rename(&campaign, &moved).unwrap();
+        run.play(Command::Damage(0, 1));
+        run.autosave();
+        // One note says what was refused and why, until the folder comes back.
+        run.undo();
+        let [note] = &run.notes()[..] else { panic!() };
+        let why = "was not undone. The run file is gone.";
+        assert!(note.words.contains(why), "{}", note.words);
+        fs::rename(&moved, &campaign).unwrap();
+        run.autosave();
+        assert!(run.notes().is_empty() && !run.needs_save());
+        fs::rename(&campaign, &moved).unwrap();
         run.play(Command::Damage(0, 1));
         run.autosave();
         let said = run.notes().remove(0);
