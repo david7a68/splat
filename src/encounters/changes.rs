@@ -296,7 +296,7 @@ impl Snapshot {
             .zip(creature)
             .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
         if let Some(sheet) = sheet {
-            let line = crate::party::SheetNow::of(sheet).line();
+            let line = crate::party::sheet_line(sheet);
             facts.extend(line.split(" · ").map(fact));
         } else if let Some((entry, creature)) = entry.zip(creature) {
             let synced = live.is_some() && creature.synced();

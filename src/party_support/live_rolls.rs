@@ -30,7 +30,6 @@ pub struct Entry {
     pub report: Report,
 }
 
-/// Owned by one account and campaign (the reader's scope), then by the played session.
 /// A duplicate id can reappear after the socket that sent it is gone.
 #[derive(Default)]
 pub struct History {
@@ -64,7 +63,6 @@ impl History {
         self.rows.revision()
     }
 
-    /// A deferred paint may acknowledge only the batch it actually displayed.
     pub fn read(&mut self, shown: Revision) -> bool {
         if self.pending > 0 && shown == self.revision() {
             self.pending = 0;
@@ -87,8 +85,6 @@ impl History {
     }
 }
 
-/// Each scrollable view follows the live list at the top and pins its own copy below.
-/// A new campaign, account or session invalidates every old view, even a hidden tab.
 #[derive(Default)]
 pub struct Reading {
     pinned: Option<(Revision, Rows)>,
