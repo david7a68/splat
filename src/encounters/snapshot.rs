@@ -293,7 +293,7 @@ impl Snapshot {
         };
         let mut creatures = creatures(campaign, &catalogue, used);
         let mut npc_names = NpcNames::default();
-        let npcs = npcs(&catalogue, &creatures, &mut npc_names, used);
+        let npcs = npcs(campaign, &catalogue, &creatures, &mut npc_names, used);
         creatures.extend(npcs);
         creatures.sort_by(|a, b| {
             let order = |c: &Creature| (!c.party, c.origin, c.id);
@@ -678,6 +678,7 @@ fn creatures(
 }
 
 fn npcs(
+    campaign: &Campaign,
     catalogue: &Catalogue,
     creatures: &[Creature],
     names: &mut NpcNames,
@@ -685,8 +686,9 @@ fn npcs(
 ) -> Vec<Creature> {
     let stats = creatures.iter().filter(|c| !c.linked).map(|c| (c.id, c));
     let stats: HashMap<_, _> = stats.collect();
-    let blocks = crate::lookup::world_stat_blocks(catalogue);
+    let blocks = crate::lookup::world_stat_blocks(catalogue, campaign);
     blocks
+        .into_iter()
         .filter_map(|(entry, value, id)| {
             let npc = &entry.entry;
             if let Some(id) = id

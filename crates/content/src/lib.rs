@@ -14,3 +14,28 @@ pub fn normalise_line_endings(text: &str) -> std::borrow::Cow<'_, str> {
     }
     std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
+
+/// The properties with their fences, and the text under them.
+pub fn split_note(text: &str) -> Option<(&str, &str)> {
+    let mut at = text.len() - text.strip_prefix('\u{feff}').unwrap_or(text).len();
+    let mut lines = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        let line = rest.find(['\r', '\n']).unwrap_or(rest.len());
+        let ending = if rest[line..].starts_with("\r\n") {
+            2
+        } else {
+            usize::from(line < rest.len())
+        };
+        let fence = &rest[..line] == "---";
+        if lines == 0 && !(fence && ending > 0) {
+            return None;
+        }
+        at += line + ending;
+        if fence && lines > 1 {
+            return Some((&text[..at], &text[at..]));
+        }
+        lines += 1;
+    }
+    None
+}

@@ -1583,6 +1583,19 @@ fn a_run_folder_that_goes_away_is_a_fault_and_not_an_empty_list() {
     fs::rename(&aside, &folder).unwrap();
     assert_eq!(count(&mut desk), 1);
     assert!(unread(&desk).is_none());
+    // A deleted run comes back.
+    let run = desk.page.paused_run().unwrap().clone();
+    let kept = fs::read(&run.path).unwrap();
+    desk.page
+        .list_act(ListAction::Delete(run.target()), &active);
+    assert_eq!(
+        (run.path.exists(), desk.page.paused_run_count()),
+        (false, 0)
+    );
+    let undo = format!("Undo delete run “{}”", run.encounter);
+    assert_eq!(desk.undo(&undo), None);
+    assert_eq!(fs::read(&run.path).unwrap(), kept);
+    assert_eq!(desk.page.paused_run_count(), 1);
 }
 
 #[test]

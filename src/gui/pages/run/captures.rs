@@ -7,6 +7,7 @@ use crate::encounter_run::{Command, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell, layouts};
 use crate::gui::kit::{self, probe};
+use crate::gui::theme;
 use crate::rolls::Mode;
 use gpui::{point, px};
 use splat::content::inspiration::Inspiration;
@@ -103,7 +104,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     // A player's own dice are asked for; inspiration rerolls one die, once.
     let rule = on_run(&mut shell, |run| {
         let rule = run.inspiration;
-        run.set_inspiration(Some(Inspiration::Advantage));
+        run.inspiration = Some(Inspiration::Advantage);
         rule
     });
     shell.click(HERO);
@@ -113,7 +114,7 @@ fn an_attack_goes_from_its_tile_to_the_log() {
     shell.click("Roll with inspiration (advantage)");
     assert!(shell.read_run(|run| run.armed().unwrap().inspired));
     shell.click("Stop");
-    on_run(&mut shell, |run| run.set_inspiration(rule));
+    on_run(&mut shell, |run| run.inspiration = rule);
     shell.click_starting("Longsword");
     shell.click_through(&[WOLF, "Roll for them"]);
     shell.right_click(WOLF);
@@ -457,6 +458,17 @@ fn a_long_roster_builds_only_the_rows_in_view() {
     shell.press("escape");
     assert!(!shell.lookup_open());
 
+    // An open Log builds the lines in view, and the newest is first.
+    on_run(&mut shell, |run| {
+        let lines = (0..500).map(|at| format!("Line {at} of the Log"));
+        run.fixture_state().log.extend(lines);
+        run.page.show(Panel::Log);
+    });
+    assert!(shell.shows_text("Line 499 of the Log") && !shell.shows_text("Line 9 of the Log"));
+    on_run(&mut shell, |run| run.roll_dice("1d1+3").unwrap());
+    let last = last_log(&mut shell);
+    assert!(shell.shows_text(&last), "a new line shows at the top");
+
     // Prep of 300 lines builds those in view, and Tab brings a far link into view.
     let link = splat::content::dice_text::RollLink::d20(
         splat::content::dice_text::D20::Check,
@@ -526,6 +538,8 @@ fn long_names_keep_the_header_and_the_roster_readable() {
         let cell = shell.expect_unclipped(&*format!("Name of {name}"));
         let states = shell.expect_unclipped(&*format!("Read all conditions for {name}"));
         assert!(!cell.intersects(&states));
+        let first = shell.bounds("Rule: Blinded").unwrap();
+        assert!(first.size.width >= theme::MIN_TARGET && first.right() <= states.left());
         let size = if state == SyncState::Error { "b" } else { "a" };
         shell.capture(&format!("run-roster-conflict__06{size}-long-name__960x640"));
         shell.click(&format!("Read all conditions for {name}"));
@@ -563,6 +577,7 @@ fn fight_layouts() {
         shell.capture_step("fight-phases__01-setup");
         open_saved(shell, RUN);
         shell.click("Add to fight");
+        shell.press("escape");
         shell.type_in("Find a group", "Goblin Wave");
         shell.press("enter");
         shell.capture_step("fight-phases__02-add");

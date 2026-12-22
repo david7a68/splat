@@ -309,15 +309,25 @@ impl Encounters {
         self.run.as_ref().and_then(|run| run.path()) == Some(&target.path)
     }
 
-    /// The list does not follow the saves of the open fight: only another file is checked.
-    fn checked_run(&self, target: &RunTarget, active: &Campaign) -> Result<(), String> {
-        if self.is_open(target) {
-            return Ok(());
-        }
+    fn checked_run(&self, target: &RunTarget, active: &Campaign) -> Result<&SavedRunInfo, String> {
         let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
         let folder = self.run_directory(active);
         let rows = rows.unwrap_or(SavedRuns::none());
-        target.verify(rows, folder.as_deref(), active.id).map(drop)
+        target.verify(rows, folder.as_deref(), active.id)
+    }
+
+    /// The list does not follow the saves of the open fight: only another file is checked.
+    fn go_on(
+        &mut self,
+        target: &RunTarget,
+        active: &Campaign,
+        act: fn(&mut Self, &Path, &Campaign),
+    ) -> Result<(), String> {
+        if !self.is_open(target) {
+            self.checked_run(target, active)?;
+        }
+        act(self, &target.path, active);
+        Ok(())
     }
 
     pub fn list_act(&mut self, action: ListAction, active: &Campaign) {
@@ -337,12 +347,10 @@ impl Encounters {
                 Encounter::open(&active.path, &path).map(|draft| self.show(draft.into()))
             }
             ListAction::Run(path) => self.run_path(&path, active),
-            ListAction::Resume(target) => self
-                .checked_run(&target, active)
-                .map(|()| self.open_saved_run(&target.path, active)),
-            ListAction::ContinueFight(target) => self
-                .checked_run(&target, active)
-                .map(|()| self.continue_saved_run(&target.path, active)),
+            ListAction::Resume(target) => self.go_on(&target, active, Self::open_saved_run),
+            ListAction::ContinueFight(target) => {
+                self.go_on(&target, active, Self::continue_saved_run)
+            }
             ListAction::ReadHistory(path) => {
                 self.reveal_run = Some(path);
                 Ok(())
@@ -361,24 +369,20 @@ impl Encounters {
         if self.is_open(target) {
             return Err("Close this fight before deleting its save.".into());
         }
-        let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
-        let folder = self.run_directory(active);
-        let rows = rows.unwrap_or(SavedRuns::none());
-        let info = target.verify(rows, folder.as_deref(), active.id)?;
-        let deleted = DeletedRun::delete(info)?;
-        let undo = format!("Undo delete run “{}”", deleted.encounter);
-        let campaign = active.clone();
+        let deleted = DeletedRun::delete(self.checked_run(target, active)?)?;
+        self.read_runs_again(active);
         self.acts.done(
             format!("run:{}", target.path.display()),
             deleted.message(),
-            undo,
+            format!("Undo delete run “{}”", deleted.encounter),
             move |world| {
                 deleted.restore()?;
-                world.read_runs_again(&campaign);
+                if let Some(active) = world.active.clone() {
+                    world.read_runs_again(&active);
+                }
                 Ok(())
             },
         );
-        self.read_runs_again(active);
         Ok(())
     }
 

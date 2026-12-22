@@ -518,7 +518,7 @@ impl Encounters {
         )?;
         let options = &snapshot.options;
         run.set_sides(Sides::from_encounter(&draft.more.sides));
-        run.set_inspiration(options.rules.inspiration());
+        run.inspiration = options.rules.inspiration();
         let folder = snapshot.runs_directory(campaign)?;
         run.configure_storage(campaign.id, &folder, options.rules.initiative.clone())?;
         if draft.more.combat_sync && campaign.dndbeyond_campaign_id.is_some() {
