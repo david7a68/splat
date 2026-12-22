@@ -451,6 +451,22 @@ fn a_discarded_field_comes_back_only_to_its_own_place() {
     assert!(desk.reader.waiting().is_empty());
     desk.undo().unwrap();
     assert_eq!(desk.reader.waiting()[0].words, "gone");
+
+    // The note came back with other words before the Undo: both versions stay.
+    let mut desk = Desk::hob(&[]);
+    desk.type_text(HOB, "My words.\n");
+    fs::remove_file(desk.dir.path().join(HOB)).unwrap();
+    desk.load();
+    desk.reader.discard_waiting(note, Part::Text);
+    let other = hob() + "From a sync.\n";
+    desk.put(HOB, &other);
+    desk.load();
+    desk.undo().unwrap();
+    let texts = desk.reader.texts();
+    texts.save_pending();
+    let words = texts.words(desk.campaign().id, note);
+    assert_eq!(words.as_deref(), Some("My words.\n"));
+    assert_eq!(desk.read(HOB), other);
 }
 
 #[test]
@@ -736,6 +752,8 @@ fn a_file_goes_only_as_the_dm_saw_it_and_comes_back_whole() {
     let sync = raw.clone() + "New.";
     desk.put(HOB, &sync);
     refused(&mut desk, "changed");
+    desk.load();
+    refused(&mut desk, "changed");
     assert_eq!(desk.read(HOB), sync);
     desk.put(HOB, &raw);
     desk.show(HOB);
@@ -814,13 +832,17 @@ fn a_rename_takes_its_links_along_and_undo_takes_them_back() {
     assert_eq!(desk.read(new), "From sync");
     fs::remove_file(desk.dir.path().join(new)).unwrap();
     let sync = raw.clone() + "New.";
+    let (note, words) = (desk.note(HOB), "Rook".into());
     desk.put(HOB, &sync);
-    assert!(
-        desk.rename(HOB, "Rook", true)
-            .unwrap_err()
-            .contains("changed")
-    );
+    let changed = desk.rename(HOB, "Rook", true).unwrap_err();
+    assert!(changed.contains("changed"), "{changed}");
+    desk.load();
+    desk.files.rename = Some(Rename { note, words });
+    desk.files.submit_rename(true);
+    let changed = desk.files.error.take().unwrap();
+    assert!(changed.contains("changed"), "{changed}");
     desk.put(HOB, &raw);
+    desk.load();
     assert_eq!(
         (desk.read("Paths.md"), desk.read(map)),
         (link.into(), board(HOB))

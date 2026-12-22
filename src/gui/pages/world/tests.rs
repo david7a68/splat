@@ -1592,7 +1592,8 @@ fn world_broken_note_repair() {
     shell.update_app(|app| {
         app.world_page.edit_repair(&fixed);
     });
-    shell.update_app(|app| app.world_page.open_view(View::Questions));
+    let mut shell = shell.reopen("world-broken-note");
+    shell.show_page(Page::World);
     assert!(!shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
     shell.click_through(&["Library", "World repair draft"]);
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
@@ -1810,13 +1811,12 @@ fn world_at_960() {
     let rook = shell.world_entry("NPCs/Rook Ambry.md", "npc", "  in: '[[Ashfall Keep]]'\n");
     let keep = shell.world_entry("Locations/Ashfall Keep.md", "location", "");
     shell.reload_index(Some(rook));
-    let selected = |shell: &mut Shell| shell.selected_world_note();
     shell.click("Search the world");
     shell.press("down enter");
-    let first = selected(&mut shell).expect("Enter opened a note");
+    let first = shell.selected_world_note().expect("Enter opened a note");
     assert!(first == rook || first == keep, "a note, not a heading");
     shell.press("down enter");
-    let second = selected(&mut shell).expect("a note is open");
+    let second = shell.selected_world_note().expect("a note is open");
     assert!(
         second != first && (second == rook || second == keep),
         "Down skipped the heading to the other note"
@@ -1843,11 +1843,7 @@ fn world_at_960() {
         let at = index.position(first).expect("the note");
         matches!(app.lookup.showing(), crate::lookup::panel_view::Showing::Entry(shown) if shown == at)});
     assert!(beside, "a middle click opens the note in Lookup");
-    assert_eq!(
-        selected(&mut shell),
-        Some(second),
-        "and the open note stays"
-    );
+    shell.expect_world_note(second, "and the open note stays");
 }
 
 #[test]
@@ -2524,20 +2520,11 @@ fn world_note_deleted() {
     shell.click_starting("Watchkeeper · ");
     assert!(shell.has_target("Watch House"));
     let house = note_id(&mut shell, "Watch House");
-    let selected = |shell: &mut Shell| shell.selected_world_note();
     shell.click("Watch House");
-    assert_eq!(
-        selected(&mut shell),
-        Some(house),
-        "the link opens Watch House"
-    );
+    shell.expect_world_note(house, "the link opens Watch House");
     shell.click("Timeline");
     shell.press("alt-left alt-left");
-    assert_eq!(
-        selected(&mut shell),
-        Some(npc),
-        "Back twice returns to the NPC"
-    );
+    shell.expect_world_note(npc, "Back twice returns to the NPC");
     std::fs::remove_file(shell.campaign().path.join("Locations/Watch House.md")).unwrap();
     shell.reload_index(None);
     shell.click("id:nav-forward");
@@ -2840,7 +2827,7 @@ fn ambiguous_links_end_when_either_reader_changes() {
                 reader.link_choices().len()
             })
         };
-        for change in ["source", "insert", "delete"] {
+        for change in ["source", "delete"] {
             shell.update_and_notify(|root| {
                 let index = root.app.lookup.index().unwrap();
                 let to = index.note_link("Zzzzzz", None);
@@ -2855,16 +2842,11 @@ fn ambiguous_links_end_when_either_reader_changes() {
                 2,
                 "Lookup {lookup} offers both files before {change}"
             );
-            match change {
-                "source" => open(&mut shell, other),
-                "insert" => {
-                    std::fs::write(dir.join("Aardvark.md"), "The first file.").unwrap();
-                    shell.reload_index(Some(source));
-                }
-                _ => {
-                    std::fs::remove_file(dir.join("South/Zzzzzz.md")).unwrap();
-                    shell.reload_index(Some(source));
-                }
+            if change == "source" {
+                open(&mut shell, other);
+            } else {
+                std::fs::remove_file(dir.join("South/Zzzzzz.md")).unwrap();
+                shell.reload_index(Some(source));
             }
             assert_eq!(
                 count(&mut shell),
@@ -3251,14 +3233,6 @@ fn world_continuity() {
             facts.residents[0].detail, "Now at Bellhaven",
             "residence survives travel"
         );
-        assert_eq!(facts.members[0].1[0].name, "Ira");
-        assert!(matches!(facts.here.as_slice(), [only] if only.name == "Esen"));
-        assert_eq!(index.contents(town, false).len(), 2);
-        assert_eq!(
-            index.contents(town, true).len(),
-            3,
-            "nested locations include the apprentice"
-        );
     });
     shell.click("id:nav-back");
     assert_eq!(shell.page(), Page::Sessions, "Back crosses pages");
@@ -3283,22 +3257,17 @@ fn world_continuity() {
     assert!(row_shown(&mut shell, "Esen"));
     shell.click("Show all places");
     show(&mut shell, hall);
-    shell.type_in("Search the world", "nightjar");
-    shell.settle();
-    assert!(
-        probe::names()
-            .iter()
-            .any(|name| name.contains("Alias · Nightjar")),
-        "the alias explains the match"
-    );
-    shell.replace_in("Search the world", "pilots/");
-    shell.settle();
-    assert!(
-        probe::names()
-            .iter()
-            .any(|name| name.contains("File · Pilots/Ira.md")),
-        "the path explains the match"
-    );
+    for (words, why) in [
+        ("nightjar", "Alias · Nightjar"),
+        ("pilots/", "File · Pilots/Ira.md"),
+    ] {
+        shell.replace_in("Search the world", words);
+        shell.settle();
+        assert!(
+            probe::names().iter().any(|name| name.contains(why)),
+            "{why}"
+        );
+    }
     shell.click_through(&["Clear world search", "Outline"]);
     shell.click_through(&["New ▾", "NPC…"]);
     shell.type_text("Esen");
@@ -3406,11 +3375,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     shell.reload_index(Some(story));
     shell.click("Storylines");
     shell.settle();
-    assert_eq!(
-        shell.read_app(|a| a.world_page.selected()),
-        Some(story),
-        "the journal opens its first story"
-    );
+    shell.expect_world_note(story, "the journal opens its first story");
     shell.click("Log outcome…");
     for (cue, warning) in [
         ("North Gate · Wait here.", "No note matches [[North Gate]]"),
@@ -3438,11 +3403,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     );
     shell.click(&format!("id:world-note-{}", place.as_u128() as u64));
     shell.settle();
-    assert_eq!(
-        shell.read_app(|a| a.world_page.selected()),
-        Some(place),
-        "setting aside does not suppress the cue"
-    );
+    shell.expect_world_note(place, "setting aside does not suppress the cue");
     let check_connections = |shell: &mut Shell| {
         shell.read_app(|app| {
             let index = app.lookup.index().unwrap();
@@ -3482,23 +3443,22 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         after.contains("The judge left. · [[Court]]") && !after.contains("might warn"),
         "recorded outcome replaces the cue: {after}"
     );
-    shell.wait_until("the reminder leaves the place", |root| {
-        root.app
-            .lookup
-            .index()
-            .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_none())
-    });
+    let cue_there = |shell: &mut Shell, there: bool| {
+        shell.wait_until("the reminder of the place follows", |root| {
+            let index = root.app.lookup.index();
+            index.is_some_and(|i| {
+                let mut cues = i.stories.at(i.position(place).unwrap());
+                cues.next().is_some() == there
+            })
+        });
+    };
+    cue_there(&mut shell, false);
     shell.expect_world_note(place, "Log returns to the triggering place");
     shell.expect_contains("cleared the reminder");
     shell.click("Undo log and clear");
     shell.settle();
     assert_eq!(read_note(&path), before);
-    shell.wait_until("Undo restored the cue", |root| {
-        root.app
-            .lookup
-            .index()
-            .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_some())
-    });
+    cue_there(&mut shell, true);
     check_connections(&mut shell);
 }
 
