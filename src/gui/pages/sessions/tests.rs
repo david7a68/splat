@@ -6079,10 +6079,12 @@ fn a_synced_summary_survives_process_again_and_delete() {
     shell.click_starting("Process:");
     let recording = shell.read_app(|app| app.sessions.recordings[0].path.clone());
     let summary = crate::processing::summary_path(&recording);
+    shell.expect_contains("“Session 1: The Bridge” is processed.");
     let menu = format!("id:recording-menu-button-{}", recording.display());
     shell.click_through(&[&menu, "Process again…"]);
     std::fs::write(&summary, "The synced summary.").unwrap();
     shell.click("Replace the results");
+    assert!(!has_words(&mut shell, "is processed"));
     assert_eq!(
         std::fs::read_to_string(&summary).unwrap(),
         "The synced summary."

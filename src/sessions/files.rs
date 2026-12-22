@@ -75,7 +75,7 @@ impl Sessions {
     pub fn act_here(&self, act: &design::acts::Act<Self>) -> bool {
         let (kind, id) = act.object.split_once(':').unwrap_or(("", &act.object));
         let id = Uuid::parse_str(id).ok();
-        matches!(kind, "" | "form")
+        matches!(kind, "" | "form" | "processed")
             && act.object != "folder"
             && id.is_none_or(|id| Some(id) == self.selected || self.place_of(id).is_none())
     }

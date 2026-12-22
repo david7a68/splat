@@ -618,6 +618,7 @@ fn last_time(
             .on_click(kit::clicked(cx, move |root| super::choose_draft(root, id)))
             .into_any_element()
     };
+    let narrow = width < READER_MEASURE;
     let carry = last.carry.map(|carry| {
         let button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
         let (button, parts) = match carry {
@@ -634,14 +635,14 @@ fn last_time(
             });
             cx.notify();
         }));
-        let row = kit::h_flex().flex_none().gap(XS).child(button);
-        row.children(parts.map(kit::secondary_text))
+        let row = kit::h_flex().gap(XS).child(button);
+        let row = row.when(!narrow, Styled::flex_none);
+        row.children(parts.map(|parts| kit::secondary_text(parts).min_w_0()))
     });
-    let narrow = width < READER_MEASURE;
     let preview = (!narrow && !last.preview.is_empty()).then(|| {
         kit::text::one_line(Type::Small, colors().muted, format!("— {}", last.preview))
             .max_w(READER_MEASURE)
-            .flex_shrink_1()
+            .flex_1()
             .min_w_0()
             .overflow_hidden()
     });

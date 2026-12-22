@@ -236,6 +236,10 @@ pub(super) fn recording_context(label: &str, body: &str, events: &[String]) -> S
     )
 }
 
+fn processed_key(session: Uuid) -> String {
+    format!("processed:{session}")
+}
+
 pub fn processing_llm(settings: &ProcessingSettings) -> String {
     let config = settings.in_use();
     if config.provider == processing::Provider::CodexCli {
@@ -976,7 +980,11 @@ impl Sessions {
         }
     }
 
+    /// What the recording said before this act is over.
     fn forget_notices_of(&mut self, path: &Path) {
+        if let Some(session) = self.selected {
+            self.acts.changed(processed_key(session));
+        }
         self.notices
             .retain(|notice| notice.recording.as_deref() != Some(path));
     }
@@ -999,7 +1007,7 @@ impl Sessions {
                 let kind = match warning {
                     Some(_) => Ended::Warned,
                     None => {
-                        self.acts.say(session, words.clone());
+                        self.acts.say(processed_key(session), words.clone());
                         Ended::Processed
                     }
                 };
