@@ -602,7 +602,8 @@ pub struct Layout {
     pub header_wrong: bool,
 }
 
-const HEAD: u64 = 64 * 1024;
+/// A file of zeros after its first words must not take minutes to refuse.
+const MOST_CHUNKS: usize = 1000;
 
 impl Layout {
     pub fn read(path: &Path) -> Result<Self, String> {
@@ -613,51 +614,53 @@ impl Layout {
     fn of(file: &mut (impl Read + Seek), path: &Path) -> Result<Self, String> {
         let fault = file_fault::on_read(path);
         let size = file.seek(SeekFrom::End(0)).map_err(&fault)?;
-        file.seek(SeekFrom::Start(0)).map_err(&fault)?;
-        let mut head = Vec::new();
-        file.take(HEAD).read_to_end(&mut head).map_err(&fault)?;
-        Self::parse(&head, size)
-    }
-
-    fn parse(head: &[u8], size: u64) -> Result<Self, String> {
-        let number = |at: usize, width: usize| {
-            let bytes = head.get(at..at + width)?.iter().rev();
-            Some(bytes.fold(0, |number, byte| number << 8 | u32::from(*byte)))
+        let mut read = |at: u64, length: u64| {
+            let mut bytes = Vec::new();
+            file.seek(SeekFrom::Start(at)).map_err(&fault)?;
+            let part = file.by_ref().take(length);
+            { part }.read_to_end(&mut bytes).map_err(&fault)?;
+            Ok::<_, String>(bytes)
         };
+        let number = |bytes: &[u8]| bytes.iter().rfold(0, |n, b| n << 8 | u64::from(*b));
+        let head = read(0, 12)?;
         if head.len() < 12 {
             return Err("The recording is too short to read.".into());
         }
-        if !head.starts_with(b"RIFF") || &head[8..12] != b"WAVE" {
+        if !head.starts_with(b"RIFF") || !head.ends_with(b"WAVE") {
             return Err("The recording is not a WAV file.".into());
         }
         let mut format = None;
         let mut at = 12;
-        while let (Some(kind), Some(length)) = (head.get(at..at + 4), number(at + 4, 4)) {
+        for _ in 0..MOST_CHUNKS {
+            let chunk = read(at, 8)?;
+            if chunk.len() < 8 {
+                break;
+            }
+            let (kind, length) = (&chunk[..4], number(&chunk[4..]));
             at += 8;
             if kind == b"fmt " {
-                format = Some(at);
+                format = Some(read(at, 16)?);
             } else if kind == b"data" {
                 let format = format.ok_or("The recording has no format before its sound.")?;
-                let field = |at, width| number(format + at, width).unwrap_or(0);
+                let field = |at: usize, width| format.get(at..at + width).map_or(0, number);
                 let (code, channels, rate, bits) =
                     (field(0, 2), field(2, 2), field(4, 4), field(14, 2));
                 // 0xFFFE is the extensible form of the same PCM.
                 if !matches!(code, 1 | 0xFFFE) || bits == 0 || channels == 0 || rate == 0 {
                     return Err("The recording is not plain PCM audio.".into());
                 }
-                let (data_start, length) = (at as u64, u64::from(length));
-                let rest = size - data_start;
+                let rest = size - at;
                 let header_wrong = length == 0 || length > rest;
                 return Ok(Self {
-                    data_start,
+                    data_start: at,
                     data_length: if header_wrong { rest } else { length },
-                    rate,
+                    rate: rate as u32,
                     channels: channels as u16,
                     bits: bits as u16,
                     header_wrong,
                 });
             }
-            at += length.next_multiple_of(2) as usize;
+            at += length.next_multiple_of(2);
         }
         Err("The recording has no sound in it.".into())
     }
@@ -774,13 +777,13 @@ pub struct Empty {
 impl Empty {
     /// A file that does not parse is not empty.
     pub fn check(path: &Path) -> Option<Self> {
+        const LARGEST: u64 = 64 * 1024;
         let mut bytes = Vec::new();
         let file = fs::File::open(path).ok()?;
-        file.take(HEAD + 1).read_to_end(&mut bytes).ok()?;
-        let size = bytes.len() as u64;
-        let empty = size <= HEAD
-            && (size == 0
-                || Layout::parse(&bytes, size).is_ok_and(|wav| wav.data_length < wav.block()));
+        file.take(LARGEST + 1).read_to_end(&mut bytes).ok()?;
+        let layout = Layout::of(&mut io::Cursor::new(&bytes), path);
+        let silent = layout.is_ok_and(|wav| wav.data_length < wav.block());
+        let empty = bytes.is_empty() || silent && bytes.len() as u64 <= LARGEST;
         let path = path.to_owned();
         empty.then_some(Self { path, bytes })
     }
@@ -852,6 +855,11 @@ mod tests {
         let extra = [&good[..36], b"LIST\x03\0\0\0abc\0", &good[36..]].concat();
         let layout = Layout::read(&write(dir.path(), "extra.wav", &extra)).unwrap();
         assert_eq!((layout.data_start, layout.data_length), (56, 200));
+        // Another program can write a long comment before the sound.
+        let comment = [&b"LIST"[..], &70_000_u32.to_le_bytes(), &[0; 70_000]].concat();
+        let long = [&good[..36], &comment, &good[36..]].concat();
+        let layout = Layout::read(&write(dir.path(), "long.wav", &long)).unwrap();
+        assert_eq!((layout.data_start, layout.data_length), (70_052, 200));
         let mut crashed = good.clone();
         crashed[40..44].fill(0);
         crashed[4..8].fill(0);
