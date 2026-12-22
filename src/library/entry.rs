@@ -155,7 +155,7 @@ pub(super) fn file_object(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn draft_object(path: &Path) -> String {
+pub(super) fn draft_object(path: &Path) -> String {
     format!("draft {}", path.display())
 }
 
@@ -238,7 +238,7 @@ impl Library {
         self.acts.changed("scope");
         self.source = source;
         let line = self.problem_line().filter(|_| broken);
-        self.focus = source.then(|| line.map_or(Focus::Body, Focus::Line));
+        self.focus = source.then(|| line.map_or(Focus::Kept, Focus::Line));
     }
 
     /// Go on with the draft that waits.
@@ -689,98 +689,6 @@ impl Library {
         Ok(())
     }
 
-    // Corrections.
-
-    /// The heading that differs from the entry's name.
-    pub fn heading_fix(&self) -> Option<(String, String)> {
-        let parsed = self
-            .parsed()
-            .filter(|_| self.editable() && self.disk.is_none())?;
-        let entry = parsed.entry.as_ref().ok()?;
-        let (old, _) = presentation::heading_fix(&self.draft, entry)?;
-        Some((old, entry.name.clone()))
-    }
-
-    pub fn fix_heading(&mut self) {
-        let Some((parsed, file)) = self.parsed().zip(self.open_file()) else {
-            return;
-        };
-        let (Ok(entry), Some(_)) = (&parsed.entry, self.heading_fix()) else {
-            return;
-        };
-        let Some((_, after)) = presentation::heading_fix(&self.draft, entry) else {
-            return;
-        };
-        let (id, before) = (
-            self.open_note().map(Note::file),
-            self.draft.as_str().to_owned(),
-        );
-        self.draft.replace(after.clone());
-        self.write(false);
-        if self.dirty() {
-            return;
-        }
-        self.did(
-            file_object(&file),
-            format!("The first heading now says {}.", entry.name),
-            "Undo heading change".into(),
-            move |library, _| {
-                let at = id
-                    .as_ref()
-                    .and_then(|(owner, path)| library.file_at(*owner, path));
-                let at = at.filter(|&at| library.note(at).is_some_and(|note| *note.text == *after));
-                let at = at.ok_or(NOTE_CHANGED.as_str())?;
-                library.show(at, OpenedBy::Dm);
-                library.draft.replace(before.clone());
-                library.write(false);
-                match library.dirty() {
-                    false => Ok(()),
-                    true => Err(library.failure().unwrap_or(CHANGED_FILE_FIRST).to_owned()),
-                }
-            },
-        );
-    }
-
-    /// The numbers that the stat block and the text give differently.
-    pub fn vitals(&self) -> Vec<(&'static str, &'static str, i64, String)> {
-        let parsed = self.parsed().filter(|_| self.editing());
-        let checks =
-            parsed.and_then(|parsed| Some(creature::vital_checks(parsed.entry.as_ref().ok()?)));
-        let checks = checks.into_iter().flatten();
-        checks
-            .map(|(key, label, value, words)| (key, label, value, words.to_string()))
-            .collect()
-    }
-
-    pub fn use_vital(&mut self, key: &'static str, label: &str, value: i64) {
-        let Some((parsed, file)) = self.parsed().zip(self.open_file()) else {
-            return;
-        };
-        let Ok(entry) = &parsed.entry else { return };
-        let after = match creature::use_vital(&self.draft, entry, key, value) {
-            Ok(after) => after,
-            Err(why) => return self.acts.refuse(why),
-        };
-        let (id, before) = (
-            self.open_note().map(Note::file),
-            self.draft.as_str().to_owned(),
-        );
-        self.draft.replace(after.clone());
-        self.acts.done(
-            draft_object(&file),
-            format!("The stat block now says {label} {value}."),
-            "Undo stat change",
-            move |desk: &mut World| {
-                let (library, _) = desk.library();
-                if library.open_note().map(Note::file) != id || library.draft_text() != after {
-                    return Err("The draft changed. Nothing was undone.".into());
-                }
-                library.draft.replace(before.clone());
-                Ok(())
-            },
-        );
-    }
-
     /// The editor shows: the DM can correct the draft.
     pub fn editing(&self) -> bool {
         self.editable() && self.disk.is_none() && (self.source || self.dirty())
@@ -1087,11 +995,14 @@ impl Library {
             ),
         };
         self.wrote(key.root.clone());
-        let label = "Undo separate entries".to_owned();
+        let label = match copies.len() {
+            1 => "Undo separate entry",
+            _ => "Undo separate entries",
+        };
         self.did(
             file_object(&object),
             words,
-            label,
+            label.to_owned(),
             move |library, campaigns| {
                 if !key.current(campaigns) {
                     return Err("The folder’s registration changed. Nothing was undone.".into());

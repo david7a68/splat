@@ -571,20 +571,6 @@ fn corrections(root: &mut SplatRoot, index: Index, cx: &mut Context<SplatRoot>) 
         let id = format!("library-line-{line}");
         warn(words, quiet_choice(id, label, None, go, cx));
     }
-    for (key, label, value, words) in library.vitals() {
-        let fix = move |root: &mut SplatRoot| root.app.library.use_vital(key, label, value);
-        let id = format!("library-vital-{key}");
-        warn(
-            words,
-            quiet_choice(id, format!("Use {value}"), None, fix, cx),
-        );
-    }
-    if let Some((old, name)) = library.heading_fix() {
-        let words = format!("The first heading says {old}, but the name is {name}.");
-        let fix = |root: &mut SplatRoot| root.app.library.fix_heading();
-        let label = format!("Use {name}");
-        warn(words, quiet_choice("library-heading", label, None, fix, cx));
-    }
     let locked = library.page_locked();
     let linked = index.map_or_else(Vec::new, |index| library.campaign_links(index));
     for (id, words, label) in linked {

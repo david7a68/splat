@@ -71,7 +71,8 @@ impl WaitingSource {
         if self.read(drafts).as_ref() != Some(seen) {
             return false;
         }
-        let (claim, _) = drafts.claim::<Source>(&Editor::default(), Kind::source(self.slot));
+        let editor = Editor::default();
+        let (claim, _) = drafts.claim::<Source>(&editor, Kind::source(self.slot));
         let ours = claim.can_write(drafts);
         if ours {
             claim.resolved(drafts);

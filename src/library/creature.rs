@@ -1,5 +1,4 @@
 //! A reading view of creature values, with the original rules prose retained.
-#![warn(deprecated)]
 use super::presentation;
 use crate::design::{
     self,
@@ -30,99 +29,6 @@ pub fn field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
 }
 pub fn stat(entry: &Entry, key: &str) -> Option<i64> {
     entry.fields.stat(key)
-}
-
-fn body_vital(line: &str) -> Option<(&'static str, &'static str, i64)> {
-    let plain = line.trim().replace('*', "");
-    for (prefix, key, label) in [
-        ("Hit Points", "max_hp", "Hit Points"),
-        ("HP", "max_hp", "Hit Points"),
-        ("Armor Class", "armor_class", "Armor Class"),
-        ("AC", "armor_class", "Armor Class"),
-    ] {
-        if let Some(rest) = plain.strip_prefix(prefix)
-            && rest.starts_with([' ', ':'])
-            && let Some(value) = rest
-                .trim_start_matches([' ', ':'])
-                .split_whitespace()
-                .next()
-                .and_then(|number| number.parse().ok())
-        {
-            return Some((key, label, value));
-        }
-    }
-    None
-}
-
-pub fn vital_checks(
-    entry: &Entry,
-) -> Vec<(
-    &'static str,
-    &'static str,
-    i64,
-    crate::design::outcome::Sentence,
-)> {
-    if !has_stats(entry) {
-        return Vec::new();
-    }
-    vital_lines(&entry.body)
-        .into_iter()
-        .filter_map(|range| body_vital(&entry.body[range]))
-        .filter_map(|(key, label, printed)| {
-            let value = stat(entry, key)?;
-            (value != printed).then(|| {
-                (
-                    key,
-                    label,
-                    printed,
-                    crate::sentence!(
-                        "{} line says {}; stat block says {}. The fight uses {}.",
-                        label,
-                        printed,
-                        value,
-                        value
-                    ),
-                )
-            })
-        })
-        .collect()
-}
-
-fn vital_lines(body: &str) -> Vec<std::ops::Range<usize>> {
-    let mut lines = Vec::new();
-    for (event, range) in
-        splat_content::markdown_events::offset_events(body, Options::ENABLE_TABLES)
-    {
-        if matches!(event, Event::Start(Tag::Paragraph)) {
-            let mut start = range.start;
-            for line in body[range].split_inclusive('\n') {
-                if body_vital(line).is_some() {
-                    lines.push(start..start + line.len());
-                }
-                start += line.len();
-            }
-        }
-    }
-    lines
-}
-
-pub fn without_vitals(entry: &Entry, body: &str) -> String {
-    let mut output = String::new();
-    let mut start = 0;
-    for range in vital_lines(body) {
-        if body_vital(&body[range.clone()]).is_some_and(|(key, _, _)| stat(entry, key).is_some()) {
-            output.push_str(&body[start..range.start]);
-            start = range.end;
-        }
-    }
-    output.push_str(&body[start..]);
-    splat::content::stat_blocks::reading_body(entry, &output)
-}
-
-pub fn use_vital(text: &str, entry: &Entry, key: &str, value: i64) -> Result<String, String> {
-    let mut stats = entry.fields["splat_stats"].clone();
-    stats[key]["value"] = value.into();
-    splat::content::formats::patch_model(text, &[("splat_stats", Some(stats))])
 }
 
 pub fn value(entry: &Entry, key: &str) -> String {
@@ -157,69 +63,34 @@ pub fn section_prose<'a>(
     }
 }
 
+/// The rules in a creature's printed text, without the lines that the stat block shows.
 pub fn rules_prose(entry: &Entry, source: &str) -> String {
-    let identity = size(entry)
-        .zip(field(entry, "type"))
-        .map(|(size, kind)| format!("{size} {kind}").to_lowercase());
-    let mut in_rules = false;
-    let source = source
-        .lines()
-        .filter(|raw| {
-            let line = raw.trim().trim_end_matches('\\').trim();
-            in_rules |= line.starts_with('#');
-            if in_rules {
-                return true;
-            }
-            if identity
-                .as_ref()
-                .is_some_and(|prefix| line.to_lowercase().starts_with(prefix))
-            {
-                return false;
-            }
-            if line.starts_with("AC ")
-                && (stat(entry, "armor_class").is_some()
-                    || field(entry, "armor_class_text").is_some())
-                && (!line.contains("Initiative") || stat(entry, "initiative").is_some())
-            {
-                return false;
-            }
-            if line.starts_with("HP ") && field(entry, "hit_points_text").is_some() {
-                return false;
-            }
-            if line.starts_with("Passive Perception")
-                && field(entry, "senses_text").is_some_and(|senses| senses.contains(line))
-            {
-                return false;
-            }
-            if line == "MOD SAVE MOD SAVE MOD SAVE"
-                && ABILITIES.iter().all(|a| stat(entry, a).is_some())
-            {
-                return false;
-            }
-            let ability_row = match line.split_whitespace().next() {
-                Some("Str") => &ABILITIES[..3],
-                Some("Int") => &ABILITIES[3..],
-                _ => &[],
-            };
-            if !ability_row.is_empty()
-                && ability_row
-                    .iter()
-                    .all(|ability| stat(entry, ability).is_some())
-                && line.split_whitespace().count() >= 9
-            {
-                return false;
-            }
-            for (key, label) in DETAILS {
-                let label = if key == "cr_text" { "CR" } else { label };
-                if line.starts_with(&format!("{label} ")) && detail(entry, key).is_some() {
-                    return false;
-                }
-            }
-            true
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    presentation::overview_markdown(&source)
+    let kind = size(entry).zip(field(entry, "type"));
+    let identity = kind.map(|(size, kind)| format!("{size} {kind}").to_lowercase());
+    let shown = |line: &str| {
+        let detail = |(key, label): (&str, &str)| {
+            let label = if key == "cr_text" { "CR" } else { label };
+            line.strip_prefix(label)
+                .is_some_and(|rest| rest.starts_with(' '))
+                && detail(entry, key).is_some()
+        };
+        let stat = |(label, key)| line.starts_with(label) && stat(entry, key).is_some();
+        let stats = [
+            ("AC ", "armor_class"),
+            ("HP ", "max_hp"),
+            ("MOD SAVE", "strength"),
+            ("Str ", "strength"),
+            ("Int ", "intelligence"),
+        ];
+        let named = identity.as_ref();
+        named.is_some_and(|named| line.to_lowercase().starts_with(named))
+            || stats.into_iter().any(stat)
+            || DETAILS.into_iter().any(detail)
+    };
+    let top = source.find("\n#").unwrap_or(source.len());
+    let lines = source[..top].lines();
+    let kept: Vec<_> = lines.filter(|line| !shown(line.trim())).collect();
+    presentation::overview_markdown(&format!("{}{}", kept.join("\n"), &source[top..]))
 }
 
 pub fn authored_prose(body: &str) -> String {
@@ -262,57 +133,39 @@ fn block_anchor(text: &str) -> bool {
 }
 
 pub(super) fn feature<'a>(entry: &'a Entry, key: &str) -> Option<&'a serde_yaml_ng::Value> {
-    ["parameters", "features", key]
-        .into_iter()
-        .fold(entry.fields.get("splat_rule"), |value, key| {
-            value.and_then(|v| v.get(key))
-        })
+    entry.fields.get("splat_rule")?["parameters"]["features"].get(key)
 }
 
 pub fn spell_references(entry: &Entry) -> Vec<Reference> {
     let Some(casting) = feature(entry, "spellcasting") else {
         return Vec::new();
     };
-    let profile = casting.get("profile").and_then(|p| p.get("spells"));
-    spell_rows([casting.get("spells"), casting.get("options"), profile])
+    let profile = &casting["profile"]["spells"];
+    spell_rows([&casting["spells"], &casting["options"], profile])
 }
 
 pub(super) fn sequence_references(entry: &Entry, title: &str) -> Vec<Reference> {
     let name = title.split(" (").next().unwrap_or(title);
-    let Some(action) = feature(entry, &name.to_lowercase().replace(' ', "_"))
-        .filter(|action| action.get("op").and_then(|op| op.as_str()) == Some("spell_sequence"))
-    else {
-        return Vec::new();
-    };
-    spell_rows([
-        action.get("base"),
-        action.get("replacement").and_then(|r| r.get("choices")),
-    ])
+    let action = feature(entry, &name.to_lowercase().replace(' ', "_"));
+    match action.filter(|action| action["op"].as_str() == Some("spell_sequence")) {
+        Some(action) => spell_rows([&action["base"], &action["replacement"]["choices"]]),
+        None => Vec::new(),
+    }
 }
 
-fn spell_rows<const N: usize>(rows: [Option<&serde_yaml_ng::Value>; N]) -> Vec<Reference> {
-    rows.into_iter()
-        .flatten()
-        .filter_map(|v| v.as_sequence())
-        .flatten()
-        .filter_map(|row| {
-            let spell = row.get("spell")?;
-            if let Some(id) = spell.get("id").and_then(|v| v.as_str()) {
-                id.parse().ok().map(Reference::Id)
-            } else {
-                spell
-                    .get("key")
-                    .and_then(|v| v.as_str())
-                    .map(|key| Reference::Key(key.into()))
-            }
+fn spell_rows<const N: usize>(rows: [&serde_yaml_ng::Value; N]) -> Vec<Reference> {
+    let rows = rows.into_iter().filter_map(|rows| rows.as_sequence());
+    let spells = rows.flatten().map(|row| &row["spell"]);
+    spells
+        .filter_map(|spell| match spell["id"].as_str() {
+            Some(id) => id.parse().ok().map(Reference::Id),
+            None => Some(Reference::Key(spell["key"].as_str()?.into())),
         })
         .collect()
 }
 
 pub const ABILITY_CELLS: [f32; 3] = [30.0, 24.0, 26.0];
 pub const SAVE_CELL: f32 = 56.0;
-
-pub const ABILITY_ROW: f32 = 24.0;
 
 pub fn skills_markdown(text: &str) -> Option<String> {
     let mut markdown = String::new();
@@ -334,54 +187,34 @@ pub fn skills_markdown(text: &str) -> Option<String> {
 }
 
 pub fn vital_rows(entry: &Entry) -> Vec<(&'static str, String)> {
-    let hp = field(entry, "hit_points_text")
-        .filter(|text| {
-            text.split_whitespace()
-                .next()
-                .and_then(|n| n.parse::<i64>().ok())
-                == stat(entry, "max_hp")
-        })
-        .map(str::to_owned)
-        .or_else(|| stat(entry, "max_hp").map(|hp| hp.to_string()))
-        .or_else(|| splat::content::stat_blocks::invalid_vital(entry, "max_hp"));
-    let armor_class = field(entry, "armor_class_text")
-        .filter(|text| {
-            text.split_whitespace()
-                .next()
-                .and_then(|n| n.parse::<i64>().ok())
-                == stat(entry, "armor_class")
-        })
-        .map(str::to_owned)
-        .or_else(|| stat(entry, "armor_class").map(|ac| ac.to_string()))
-        .or_else(|| splat::content::stat_blocks::invalid_vital(entry, "armor_class"));
-    [
-        ("ARMOR CLASS", armor_class),
-        ("HIT POINTS", hp),
-        (
-            "INITIATIVE",
-            stat(entry, "initiative")
-                .map(design::signed)
-                .or_else(|| splat::content::stat_blocks::invalid_vital(entry, "initiative")),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(label, text)| text.map(|text| (label, text)))
-    .collect()
+    let unread = |key| splat::content::stat_blocks::invalid_vital(entry, key);
+    // The printed words count only while they start with the number of the stat block.
+    let printed = |text: &str, key: &'static str| {
+        let number = |text: &str| text.split_whitespace().next()?.parse::<i64>().ok();
+        let text = field(entry, text).filter(|text| number(text) == stat(entry, key));
+        text.map(str::to_owned)
+            .or_else(|| Some(stat(entry, key)?.to_string()))
+            .or_else(|| unread(key))
+    };
+    let initiative = stat(entry, "initiative").map(design::signed);
+    let rows = [
+        ("ARMOR CLASS", printed("armor_class_text", "armor_class")),
+        ("HIT POINTS", printed("hit_points_text", "max_hp")),
+        ("INITIATIVE", initiative.or_else(|| unread("initiative"))),
+    ];
+    rows.into_iter()
+        .filter_map(|(label, text)| Some((label, text?)))
+        .collect()
 }
 
+/// Dice in brackets stay on one line.
 pub fn unbroken_dice(text: &str) -> String {
-    let mut in_dice = false;
-    text.chars()
-        .map(|c| {
-            if c == '(' {
-                in_dice = true;
-            }
-            if c == ')' {
-                in_dice = false;
-            }
-            if in_dice && c == ' ' { '\u{a0}' } else { c }
-        })
-        .collect()
+    let mut inside = false;
+    let kept = text.chars().map(|c| {
+        inside = c == '(' || inside && c != ')';
+        if inside && c == ' ' { '\u{a0}' } else { c }
+    });
+    kept.collect()
 }
 
 pub fn detail(entry: &Entry, key: &str) -> Option<String> {
@@ -394,65 +227,44 @@ pub fn detail(entry: &Entry, key: &str) -> Option<String> {
     if key != "movement_text" {
         return None;
     }
-    let movement = entry
-        .fields
-        .get("splat_stats")?
-        .as_mapping()?
-        .iter()
-        .filter_map(|(key, data)| {
-            let key = key.as_str()?;
-            if key != "speed" && !key.ends_with("_speed") {
-                return None;
-            }
-            let amount = data.get("value")?.as_i64()?;
-            let unit = data.get("unit").and_then(|v| v.as_str()).unwrap_or("");
-            Some(if key == "speed" {
-                format!("{amount} {unit}")
-            } else {
-                format!("{} {amount} {unit}", key.replace('_', " "))
-            })
-        })
-        .collect::<Vec<_>>();
-    (!movement.is_empty()).then(|| movement.join(", "))
+    let stats = entry.fields.get("splat_stats")?.as_mapping()?.iter();
+    let speeds = stats.filter_map(|(key, data)| {
+        let kind = key.as_str()?.strip_suffix("speed")?.replace('_', " ");
+        let unit = data["unit"].as_str().unwrap_or("");
+        Some(format!("{kind}{} {unit}", data["value"].as_i64()?))
+    });
+    let speeds: Vec<_> = speeds.collect();
+    (!speeds.is_empty()).then(|| speeds.join(", "))
 }
 
 pub fn stat_identity(entry: &Entry) -> String {
-    let kind = field(entry, "type_options_text")
-        .or_else(|| field(entry, "type"))
-        .map(|kind| {
-            let mut chars = kind.chars();
-            let kind = chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars).collect()
-            });
-            match field(entry, "tags_text") {
-                Some(tags) => format!("{kind} {tags}"),
-                None => kind,
-            }
-        });
-    let alignment = field(entry, "alignment").map(|value| {
-        value
-            .split_whitespace()
-            .map(|word| {
-                let mut chars = word.chars();
-                chars.next().map_or_else(String::new, |first| {
-                    first.to_uppercase().chain(chars).collect()
-                })
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+    let title = |word: &str| {
+        let mut letters = word.chars();
+        let first = letters
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .collect::<String>();
+        first + letters.as_str()
+    };
+    let kind = field(entry, "type_options_text").or_else(|| field(entry, "type"));
+    let kind = kind.map(|kind| match field(entry, "tags_text") {
+        Some(tags) => format!("{} {tags}", title(kind)),
+        None => title(kind),
     });
-    let identity = [size(entry), kind.as_deref(), alignment.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-    reader_style::human_label(&identity)
+    let alignment = field(entry, "alignment");
+    let alignment = alignment.map(|words| {
+        let words: Vec<_> = words.split_whitespace().map(title).collect();
+        words.join(" ")
+    });
+    let parts = [size(entry).map(str::to_owned), kind, alignment];
+    let identity: Vec<_> = parts.into_iter().flatten().collect();
+    reader_style::human_label(&identity.join(" · "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use splat::content::layout::{Field, FlagKind};
 
     #[test]
     fn creature_identity_uses_book_case_and_keeps_tags() {
@@ -494,79 +306,6 @@ mod tests {
         entry.fields.get_mut("splat_creature").unwrap()["cr_text"] = "2 (XP 450)".into();
         assert_eq!(detail(&entry, "cr_text").as_deref(), Some("2 (XP 450)"));
         assert!(!rules_prose(&entry, source).contains("CR 1"));
-    }
-
-    #[test]
-    fn fmt_f2_rejected_hp_uses_the_vital_row_without_becoming_a_stat() {
-        let text = crate::library::note_text("Bad HP", "creature", None)
-            .replace("| Hit Points |  |", "| Hit Points | about twenty |");
-        let entry = Entry::parse("Bad HP.md", &text).unwrap();
-        assert_eq!(stat(&entry, "max_hp"), None);
-        assert!(vital_rows(&entry).contains(&("HIT POINTS", "about twenty".into())));
-        assert!(!without_vitals(&entry, &entry.body).contains("| Hit Points |"));
-        let repaired = use_vital(&text, &entry, "max_hp", 22).unwrap();
-        let repaired = Entry::parse("Bad HP.md", &repaired).unwrap();
-        assert_eq!(stat(&repaired, "max_hp"), Some(22));
-        assert!(
-            repaired
-                .flags
-                .iter()
-                .all(|flag| flag.kind != FlagKind::Unread(Field::HitPoints))
-        );
-    }
-
-    #[test]
-    fn prose_vitals_warn_and_use_updates_the_fight_source() {
-        let text = format!(
-            "{}\n**Hit Points** 45\n\n**Armor Class** 17\n",
-            crate::library::note_text("Guard", "creature", None)
-                .replace("| Hit Points |  |", "| Hit Points | 1 |")
-                .replace("| Armor Class |  |", "| Armor Class | 10 |")
-        );
-        let entry = Entry::parse("Guard.md", &text).unwrap();
-        let checks = vital_checks(&entry);
-        assert_eq!(checks.len(), 2);
-        assert_eq!(checks[0].1, "Hit Points");
-        assert_eq!(
-            checks[0].3,
-            "Hit Points line says 45; stat block says 1. The fight uses 1."
-        );
-        let changed = use_vital(&text, &entry, "max_hp", 45).unwrap();
-        let entry = Entry::parse("Guard.md", &changed).unwrap();
-        assert_eq!(stat(&entry, "max_hp"), Some(45));
-        assert!(!without_vitals(&entry, &entry.body).contains("**Hit Points**"));
-        assert!(!crate::library::note_text("New", "creature", None).contains("**Hit Points**"));
-    }
-
-    #[test]
-    fn copied_stat_action_keeps_one_line_per_stat_in_book_order() {
-        let source =
-            splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
-        let text = source.to_owned();
-        let entry = Entry::parse("Aboleth.md", &text).unwrap();
-        let changed = use_vital(&text, &entry, "max_hp", 180).unwrap();
-        assert!(
-            changed.contains("| Hit Points | 180 (20d10 + 40) |"),
-            "{}",
-            changed.chars().take(1800).collect::<String>()
-        );
-        assert_eq!(
-            Entry::parse("Aboleth.md", &changed).unwrap().fields["splat_stats"]["max_hp"]["value"]
-                .as_i64(),
-            Some(180)
-        );
-    }
-
-    #[test]
-    fn book_stat_action_updates_the_marked_map_and_reader_uses_its_value() {
-        let text =
-            splat::content::definitions::source_file("definitions/creatures/aboleth.md").unwrap();
-        let entry = Entry::parse("Aboleth.md", text).unwrap();
-        let changed = use_vital(text, &entry, "max_hp", 180).unwrap();
-        let changed = Entry::parse("Aboleth.md", &changed).unwrap();
-        assert_eq!(stat(&changed, "max_hp"), Some(180));
-        assert!(vital_rows(&changed).contains(&("HIT POINTS", "180 (20d10 + 40)".into())));
-        assert!(without_vitals(&changed, &changed.body).contains("Mucus Cloud"));
     }
 
     #[test]

@@ -21,6 +21,20 @@ pub struct NewEntry {
 }
 
 impl NewEntry {
+    fn shown_name(&self) -> &str {
+        match self.name.trim() {
+            "" => "New entry",
+            name => name,
+        }
+    }
+
+    pub fn dismiss_label(&self) -> String {
+        match self.changed() {
+            true => format!("Discard “{}”", self.shown_name()),
+            false => "Cancel".into(),
+        }
+    }
+
     pub fn changed(&self) -> bool {
         !self.name.is_empty() || (!self.folder.is_empty() && self.custom_folder())
     }
@@ -94,7 +108,12 @@ fn package_object(id: Uuid) -> String {
 }
 
 /// The campaigns whose package list names the package.
-fn campaigns_that_choose(package: &Module, campaigns: &Campaigns) -> Vec<String> {
+/// The campaigns that chose the package, without `except`.
+fn campaigns_that_choose(
+    package: &Module,
+    campaigns: &Campaigns,
+    except: Option<Uuid>,
+) -> Vec<String> {
     let chooses = |selection: &PackageSelection| {
         let reference = &selection.package;
         match reference.id {
@@ -105,10 +124,15 @@ fn campaigns_that_choose(package: &Module, campaigns: &Campaigns) -> Vec<String>
                 .is_some_and(|link| link.contains(&package.name)),
         }
     };
-    let documents = campaigns.all().iter().filter_map(|campaign| {
-        let document = CampaignDocument::load(campaign).ok()?;
-        Some((campaign.name.clone(), document.selections))
-    });
+    let documents = campaigns
+        .labeled_campaigns()
+        .filter_map(|(campaign, label)| {
+            if Some(campaign.id) == except {
+                return None;
+            }
+            let document = CampaignDocument::load(campaign).ok()?;
+            Some((label, document.selections))
+        });
     documents
         .filter(|(_, selections)| selections.iter().any(chooses))
         .map(|(name, _)| name)
@@ -225,10 +249,7 @@ impl Library {
         if !draft.changed() {
             return;
         }
-        let name = match draft.name.trim() {
-            "" => "New entry".to_owned(),
-            name => name.to_owned(),
-        };
+        let name = draft.shown_name().to_owned();
         self.acts.done(
             NEW_ENTRY,
             design::outcome::discarded_draft(&name).to_string(),
@@ -556,9 +577,8 @@ impl Library {
                 if campaigns.registered_module(module.id) != Some(module) {
                     return Err(REGISTRATION_CHANGED.into());
                 }
-                let open = campaigns.active_campaign().filter(|_| written.is_some());
-                let mut users = campaigns_that_choose(module, campaigns);
-                users.retain(|name| open.as_ref().is_none_or(|open| open.name != *name));
+                let open = campaigns.active_id().filter(|_| written.is_some());
+                let users = campaigns_that_choose(module, campaigns, open);
                 if let Some(name) = users.first() {
                     return Err(format!(
                         "{name} uses this package. Remove it from {name} first, then undo."
@@ -625,7 +645,7 @@ impl Library {
         let label = labels.find(|(known, _)| known.id == module.id);
         let label = label.map_or_else(|| module.name.clone(), |(_, label)| label);
         drop(labels);
-        let users = campaigns_that_choose(module, campaigns);
+        let users = campaigns_that_choose(module, campaigns, None);
         if let Err(why) = campaigns.unregister_module(module) {
             return self.acts.refuse(why);
         }

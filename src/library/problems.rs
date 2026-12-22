@@ -3,18 +3,11 @@ use super::*;
 use content::{Reference, Report};
 use std::sync::{Arc, OnceLock};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum About {
-    Heading,
-    Tables(usize),
-    Other,
-}
-
 #[derive(Clone)]
 pub(super) struct Problem {
-    about: About,
     text: String,
-    correction: Option<String>,
+    /// The row says these words, and not only that the note needs fixing.
+    marks: bool,
 }
 
 /// A row of the menu of files to fix. Without a file it only tells.
@@ -22,7 +15,6 @@ pub(super) struct Problem {
 pub struct Issue {
     pub file: Option<FileId>,
     pub words: String,
-    pub full: String,
 }
 
 #[derive(Default)]
@@ -128,39 +120,20 @@ impl Loaded {
 
     fn problems_of(&self, at: usize, found: Vec<String>) -> Vec<Problem> {
         let note = &self.notes[at];
-        let of = |about, text| Problem {
-            about,
-            text,
-            correction: None,
-        };
-        let mut problems: Vec<_> = found
-            .into_iter()
-            .map(|text| of(About::Other, text))
-            .collect();
+        let of = |text| Problem { text, marks: false };
+        let mut problems: Vec<_> = found.into_iter().map(of).collect();
         if let Some(error) = &note.error {
             let readable = note.fault.is_none() && !note.manifest_gone;
             let repair = crate::content_workspace::repair_problem(&note.path, &note.text);
-            problems.push(Problem {
-                correction: repair.0.filter(|_| readable && repair.1.is_some()),
-                ..of(About::Other, error.clone())
-            });
+            let correction = repair.0.filter(|_| readable && repair.1.is_some());
+            problems.push(of(correction.unwrap_or_else(|| error.clone())));
         }
         if let Some(entry) = note.entry.as_ref().filter(|_| note.owner.editable()) {
-            problems.extend(
-                entry
-                    .flags
-                    .iter()
-                    .map(|f| of(About::Other, f.message.clone())),
-            );
+            problems.extend(entry.flags.iter().map(|flag| of(flag.message.clone())));
             let tables = crate::roll_table::fault_count(&entry.body);
             if tables > 0 {
-                let words = design::count(tables, "table fault", "table faults");
-                problems.push(of(About::Tables(tables), words));
-            }
-            if let Some((old, _)) = presentation::heading_fix(&note.text, entry) {
-                let name = &entry.name;
-                let words = format!("The first heading says {old}, but the name is {name}.");
-                problems.push(of(About::Heading, words));
+                let text = design::count(tables, "table fault", "table faults");
+                problems.push(Problem { text, marks: true });
             }
         }
         problems
@@ -178,26 +151,14 @@ impl Loaded {
     ) -> Option<String> {
         let problems = self.problems.get(&at).map_or(&[][..], Vec::as_slice);
         let note = &self.notes[at];
-        let mut marks = Vec::new();
-        for problem in problems {
-            if let About::Tables(count) = problem.about {
-                marks.push(design::count(count, "table fault", "table faults"));
-            }
-        }
-        if let Some(broken) = index
-            .map(|index| broken_links(note, index))
-            .filter(|n| *n > 0)
-        {
+        let own = problems.iter().filter(|problem| problem.marks);
+        let mut marks: Vec<_> = own.map(|problem| problem.text.clone()).collect();
+        let broken = index.map_or(0, |index| broken_links(note, index));
+        if broken > 0 {
             marks.push(design::count(broken, "broken link", "broken links"));
         }
         if self.doubled.contains(&at) {
             marks.push(SAME_ENTRY.to_owned());
-        }
-        if problems
-            .iter()
-            .any(|problem| problem.about == About::Heading)
-        {
-            marks.push("First heading differs".to_owned());
         }
         if marks.is_empty() && !problems.is_empty() && note.entry.is_some() && !note.is_manifest() {
             marks.push("Needs fixing".to_owned());
@@ -240,32 +201,17 @@ impl Loaded {
     }
 
     fn make_issues(&self, broken: &BTreeMap<usize, usize>) -> Issues {
-        let mut rows: Vec<_> = self
-            .load_errors
-            .iter()
-            .map(|text| Issue {
-                file: None,
-                words: text.clone(),
-                full: text.clone(),
-            })
-            .collect();
+        let outside = self.load_errors.iter().cloned();
+        let mut rows: Vec<_> = outside.map(|words| Issue { file: None, words }).collect();
         let mut files: BTreeSet<_> = self.doubled.clone();
         let outside = rows.len();
         for (&at, problems) in &self.problems {
             let note = &self.notes[at];
             let label = self.file_label(note);
             files.insert(at);
-            rows.extend(problems.iter().map(|problem| {
-                let full = format!("{label}: {}", problem.text);
-                let words = problem
-                    .correction
-                    .as_ref()
-                    .map(|words| format!("{label}: {words}"));
-                Issue {
-                    file: Some(note.file()),
-                    words: words.unwrap_or(full.clone()),
-                    full,
-                }
+            rows.extend(problems.iter().map(|problem| Issue {
+                file: Some(note.file()),
+                words: format!("{label}: {}", problem.text),
             }));
         }
         for (&at, &count) in broken {
@@ -275,8 +221,7 @@ impl Loaded {
             files.insert(at);
             rows.push(Issue {
                 file: Some(note.file()),
-                words: words.clone(),
-                full: words,
+                words,
             });
         }
         let unread = |at| {

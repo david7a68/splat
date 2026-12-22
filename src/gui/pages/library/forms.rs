@@ -120,7 +120,9 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
         .on_click(kit::clicked(cx, create));
     let dismiss = if form.changed() { "Discard" } else { "Cancel" };
     let close = |root: &mut SplatRoot| root.app.library.close_new_entry();
-    let cancel = quiet("library-new-cancel", dismiss, close, cx).fit();
+    let cancel = quiet("library-new-cancel", dismiss, close, cx)
+        .name(form.dismiss_label())
+        .fit();
     let name = kit::TextField::new("library-new-name", form.name)
         .name("Entry name")
         .focus(focus)

@@ -353,6 +353,7 @@ impl Library {
             }
         }
         let open = self.open_note().map(Note::file);
+        let text = self.open_note().map(|note| note.text.clone());
         let (by, source) = (self.opened_by, self.source);
         let repaired = self.view.section == Section::Unreadable;
         self.set_loaded(Some(loaded));
@@ -364,6 +365,11 @@ impl Library {
         let just_saved = self.just_saved;
         self.show(at, by);
         self.just_saved = just_saved;
+        if self.open_note().map(|note| &note.text) != text.as_ref()
+            && let Some(file) = self.open_file()
+        {
+            self.acts.changed(entry::draft_object(&file));
+        }
         self.source = source && self.note(at).is_some_and(|note| note.fault.is_none());
         if repaired && self.note(at).is_some_and(|note| note.entry.is_some()) {
             self.follow_section(at);

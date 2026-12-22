@@ -9,7 +9,7 @@ pub(crate) const INLINE_LIMIT: usize = 4096;
 
 use crate::{
     content::{self, Entry},
-    library::{creature, presentation},
+    library::presentation,
     matching::{Rank, Typed},
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
@@ -32,11 +32,7 @@ pub(crate) fn prose(entry: &Entry) -> String {
     // Strip comments before splitting sections. A hidden heading or
     // roster slot must not become a search result or a preview.
     let visible = crate::note_editor::comments::without_comments(&entry.body);
-    let body = if creature::has_stats(entry) {
-        creature::without_vitals(entry, &visible)
-    } else {
-        content::stat_blocks::reading_body(entry, &visible)
-    };
+    let body = content::stat_blocks::reading_body(entry, &visible);
     let mut out = crate::library::reader::spell_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {
         let source = if content::has_data_marker(section.body) {
@@ -91,7 +87,7 @@ fn digest(entry: &Entry) -> [u8; 32] {
     if entry.kind == "spell" {
         hash.update(b"spell display and partial casting facts");
     }
-    hash.update([0, creature::has_stats(entry) as u8]);
+    hash.update([0]);
     if entry.kind == "world" {
         for alias in crate::world::aliases(entry) {
             hash.update(alias.as_bytes());

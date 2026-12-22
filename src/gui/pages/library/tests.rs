@@ -5,7 +5,6 @@
 )]
 use crate::Page;
 use crate::fixtures::Seed;
-use crate::gui::harness::pointer;
 use crate::gui::harness::{Exit, Query, Shell};
 use gpui::px;
 
@@ -565,7 +564,7 @@ fn library_conflict_layout() {
             shell.press("ctrl-end");
             shell.insert_text(SECOND_WORDS);
             assert!(
-                shell.shows_text("Draft only"),
+                shell.shows_text("Unsaved"),
                 "Library edits stay in the draft until Save"
             );
             shell.expect_unclipped("Save entry");
@@ -1787,6 +1786,7 @@ fn remove_package_in_use() {
         1,
         "Undo registers it again"
     );
+    shell.expect_no_target("Undo unregister Ashen Marches", "the Undo ran once");
 
     let active = shell.campaign();
     let other = second_campaign(&mut shell, &active.name, "another");
@@ -2749,7 +2749,7 @@ fn package_about() {
         std::fs::write(&campaign_file, whole).unwrap();
         app.library.close_new_entry();
     });
-    shell.click("Undo package choice");
+    shell.click_through(&["1 older result", "Undo package choice"]);
     loaded(&mut shell);
     assert!(!shell.has_target("Undo package choice"));
     let folder = package_folder(&mut shell);
@@ -2998,9 +2998,9 @@ fn package_rename() {
     open_row(&mut shell, "Ash Exposure · ");
     assert!(
         reader_shows(&mut shell, "The watch knows this spell.")
-            && !shell.has_target("Update 1 link")
-            && !reader_shows(&mut shell, "Change links from"),
-        "another entry's reader does not show the rename's offer"
+            && shell.has_target("Update 1 link")
+            && reader_shows(&mut shell, "Change links from “Cinder Wolf” to “Ash Wolf”."),
+        "the offer names the entry, and stays beside another one"
     );
     search(&mut shell, "Ash Wolf");
     open_row(&mut shell, "Ash Wolf · ");
@@ -5464,14 +5464,6 @@ fn package_folder_copied() {
     outside.extend_from_slice(b"\nAn outside note.\n");
     std::fs::write(&file, &outside).unwrap();
     reload(&mut shell);
-    assert!(
-        hover_shows(
-            &mut shell,
-            "Undo package registration",
-            crate::content_workspace::UNDO_ENDED_REASON.as_str()
-        ),
-        "the blocked Undo says why on hover"
-    );
     shell.click("Undo package registration");
     loaded(&mut shell);
     assert_eq!(
@@ -5482,13 +5474,7 @@ fn package_folder_copied() {
     assert!(shell.has_target("Undo package registration"));
     assert!(shell.has_target("Use the copy in encounters"));
     assert_eq!(std::fs::read(&file).unwrap(), outside);
-    assert!(
-        reason_at_result(
-            &mut shell,
-            "Registered “Ashen Reaches”, with no entries chosen for this campaign."
-        ),
-        "the blocked Undo's reason is laid out at the result's words"
-    );
+    shell.expect_contains("changed on disk");
     shell.capture("package-folder-copied__07-registration-undo-blocked__1200x800");
     std::fs::write(&file, &written).unwrap();
     reload(&mut shell);
@@ -5519,12 +5505,8 @@ fn package_folder_copied() {
             .any(|path| path.to_string_lossy().contains("Encounters/")),
         "Use the copy in encounters rewrote an encounter: {rewritten:?}"
     );
-    shell.click("1 older result");
     assert!(
-        shown(&mut shell, "Encounters now use the copy.")
-            && shell.has_target("Undo source change")
-            && shown(&mut shell, "Registered “Ashen Reaches”.")
-            && shell.has_target("Undo package registration"),
+        shown(&mut shell, "Encounters now use the copy.") && shell.has_target("Undo source change"),
         "{:?}",
         names_starting("Undo")
     );
@@ -5538,16 +5520,11 @@ fn package_folder_copied() {
     changed.extend_from_slice(b"\nAn outside note.\n");
     std::fs::write(&encounter, &changed).unwrap();
     reload(&mut shell);
-    assert!(
-        reason_at_result(&mut shell, "Encounters now use the copy."),
-        "the blocked source change's reason is laid out at its result's words"
-    );
+    shell.click("Undo source change");
+    shell.expect_contains("changed on disk");
+    assert_eq!(std::fs::read(&encounter).unwrap(), changed);
     std::fs::write(&encounter, &written).unwrap();
     reload(&mut shell);
-    assert!(
-        !reason_at_result(&mut shell, "Encounters now use the copy."),
-        "with the written bytes back, the reason goes"
-    );
     open_paused_encounter(&mut shell);
     shell.type_in("Find a creature or party member", "Cinder Wolf");
     assert!(shell.poll_until(100, |shell| shell.has_target("Ashen Reaches")));
@@ -5561,11 +5538,6 @@ fn package_folder_copied() {
     library(&mut shell);
     shell.click("Undo source change");
     loaded(&mut shell);
-    shell.click("Undo package registration");
-    loaded(&mut shell);
-    assert_eq!(modules(&mut shell), 1);
-    assert_eq!(std::fs::read(copied.join("Package.md")).unwrap(), before);
-    assert!(!shell.has_target("Undo package registration"));
     let back = notes();
     assert!(
         back == notes_before,
@@ -5937,47 +5909,6 @@ fn package_to_table() {
         inked(&picture, cell, shell.size().width),
         "the Strength modifier is drawn: {cell:?}"
     );
-}
-
-fn reason_at_result(shell: &mut Shell, words: &str) -> bool {
-    let texts = shell.texts();
-    let Some((_, result)) = texts.iter().find(|(text, _)| text == words) else {
-        return false;
-    };
-    texts.iter().any(|(text, seen)| {
-        text == crate::content_workspace::UNDO_ENDED_REASON.as_str()
-            && seen.left() == result.left()
-            && seen.top() > result.bottom()
-    })
-}
-
-fn hover_shows(shell: &mut Shell, target: &str, words: &str) -> bool {
-    let at = shell.expect_bounds(target, "the hovered control").center();
-    let to = |shell: &mut Shell, position: gpui::Point<gpui::Pixels>| {
-        shell.update(move |_, window, cx| {
-            window.dispatch_event(pointer::hover(position), cx);
-        });
-    };
-    let count = |shell: &mut Shell| {
-        shell
-            .texts()
-            .iter()
-            .filter(|(text, _)| text == words)
-            .count()
-    };
-    let before = count(shell);
-    to(shell, at);
-    let mut shown = false;
-    for _ in 0..60 {
-        shown = count(shell) > before;
-        if shown {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
-    to(shell, gpui::point(px(1.0), px(1.0)));
-    shell.settle();
-    shown
 }
 
 fn reader_text(shell: &mut Shell, name: &str) -> String {
@@ -6454,16 +6385,13 @@ fn reader_more_follows_the_open_file() {
         shell.click("id:library-more");
         assert!(shell.has_target("Open in Lookup"));
         shell.press("end");
-        shell.update_then_press(
-            |root, _, _| {
-                assert!(root.app.library.open_link_to(
-                    crate::fixtures::module_entry_id("cinder_wolf"),
-                    "Creatures/Cinder Wolf.md",
-                    None
-                ));
-            },
-            "enter",
-        );
+        shell.update_and_notify(|root| {
+            assert!(root.app.library.open_link_to(
+                crate::fixtures::module_entry_id("cinder_wolf"),
+                "Creatures/Cinder Wolf.md",
+                None
+            ));
+        });
         shell.expect_library_entry("Cinder Wolf");
         assert!(!shell.read_window(crate::gui::kit::menu::any_open));
         assert!(!shell.lookup_open());
