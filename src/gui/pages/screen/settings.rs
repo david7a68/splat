@@ -124,7 +124,7 @@ pub(crate) struct Form {
     pick: Option<kit::KeyList>,
     under: bool,
     refused: Option<Refused>,
-    focus: bool,
+    pub(super) focus: bool,
     pub(super) added: bool,
 }
 

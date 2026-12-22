@@ -546,7 +546,13 @@ pub(crate) fn render(
     let (body, band) = match view {
         None => (div().into_any_element(), None),
         Some(View::NotPlayed) => (not_played(root, cx), None),
-        Some(View::Fault(fault)) => (unreadable(root, &fault, cx), None),
+        Some(View::Fault(fault)) => {
+            // A form that waits has the keyboard again when the file reads again.
+            if let Some(form) = &mut root.pages.screen.form {
+                form.focus = true;
+            }
+            (unreadable(root, &fault, cx), None)
+        }
         Some(View::Grid(shown)) => {
             let (area, band) = grid(root, shown, window, cx);
             (area, Some(band))

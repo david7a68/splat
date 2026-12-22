@@ -462,16 +462,12 @@ impl Board {
         &mut self,
         verb: (&str, &str),
         object: &str,
-        edit: impl FnOnce(&mut Document) -> Result<(), String>,
+        edit: impl FnOnce(&mut Document),
     ) -> Result<(), String> {
         let mut document = self.layout.document.clone();
-        edit(&mut document)?;
-        self.save(
-            Some(self.bytes.clone()),
-            Layout::of(document)?,
-            verb,
-            object,
-        )
+        edit(&mut document);
+        let before = Some(self.bytes.clone());
+        self.save(before, Layout::of(document)?, verb, object)
     }
 
     pub fn add(
@@ -487,11 +483,9 @@ impl Board {
         let mut node = json!({
             "type": "file", "id": id, "x": x, "y": y, "width": width, "height": height
         });
-        link(&mut node, file, note_id)?;
-        self.change(("Added", "add"), "card", |document| {
-            document.nodes.push(node);
-            Ok(())
-        })?;
+        check_note(file)?;
+        link(&mut node, file, note_id);
+        self.change(("Added", "add"), "card", |file| file.nodes.push(node))?;
         Ok(id)
     }
 
@@ -506,21 +500,16 @@ impl Board {
             return Ok(());
         }
         self.change(("Moved", "move"), "card", |document| {
-            for node in document.nodes.iter_mut().filter(|node| node["id"] == id) {
-                node["x"] = x.into();
-                node["y"] = y.into();
-            }
-            Ok(())
+            let node = item(&mut document.nodes, id);
+            (node["x"], node["y"]) = (x.into(), y.into());
         })
     }
 
     pub fn reconnect(&mut self, id: &str, file: &str, note_id: Option<Uuid>) -> Result<(), String> {
         self.require(id)?;
+        check_note(file)?;
         self.change(("Changed", "change to"), "card", |document| {
-            let mut nodes = document.nodes.iter_mut();
-            nodes
-                .find(|node| node["id"] == id)
-                .map_or(Ok(()), |node| link(node, file, note_id))
+            link(item(&mut document.nodes, id), file, note_id);
         })
     }
 
@@ -531,7 +520,6 @@ impl Board {
             document
                 .edges
                 .retain(|edge| edge["fromNode"] != id && edge["toNode"] != id);
-            Ok(())
         })
     }
 
@@ -540,10 +528,7 @@ impl Board {
         self.require(to)?;
         let id = crate::hermetic::new_uuid().simple().to_string();
         let edge = json!({ "id": id, "fromNode": from, "toNode": to, "label": label });
-        self.change(("Added", "add"), "arrow", |document| {
-            document.edges.push(edge);
-            Ok(())
-        })
+        self.change(("Added", "add"), "arrow", |file| file.edges.push(edge))
     }
 
     pub fn label(&mut self, id: &str, label: &str) -> Result<(), String> {
@@ -554,10 +539,7 @@ impl Board {
             return Ok(());
         }
         self.change(("Changed", "change to"), "arrow label", |document| {
-            for edge in document.edges.iter_mut().filter(|edge| edge["id"] == id) {
-                edge["label"] = label.into();
-            }
-            Ok(())
+            item(&mut document.edges, id)["label"] = label.into();
         })
     }
 
@@ -565,22 +547,28 @@ impl Board {
         self.edge(id).ok_or("Choose an arrow on this canvas.")?;
         self.change(("Removed", "remove"), "arrow", |document| {
             document.edges.retain(|edge| edge["id"] != id);
-            Ok(())
         })
     }
 }
 
-fn link(node: &mut Value, file: &str, note_id: Option<Uuid>) -> Result<(), String> {
-    if !note_path(file) {
-        return Err("Choose a Markdown note in this campaign.".into());
-    }
+fn check_note(file: &str) -> Result<(), String> {
+    let why = "Choose a Markdown note in this campaign.";
+    note_path(file).then_some(()).ok_or_else(|| why.into())
+}
+
+/// The callers looked the ID up in the layout of this same document.
+fn item<'a>(items: &'a mut [Value], id: &str) -> &'a mut Value {
+    let mut items = items.iter_mut();
+    items.find(|item| item["id"] == id).expect("a drawn item")
+}
+
+fn link(node: &mut Value, file: &str, note_id: Option<Uuid>) {
     node["file"] = file.into();
     if let Some(id) = note_id {
         node["splatNoteId"] = id.to_string().into();
     } else if let Some(fields) = node.as_object_mut() {
         fields.retain(|key, _| key != "splatNoteId");
     }
-    Ok(())
 }
 
 #[cfg(test)]

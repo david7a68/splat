@@ -5,6 +5,8 @@ mod kind;
 mod pins;
 mod settings;
 mod store;
+#[cfg(test)]
+mod tests;
 
 pub use file::{STARTER_ROWS, Screen};
 pub use kind::{ENTRY, ENTRY_LEAST, Kind, QUICK_FULL, QUICK_MOST, Section, Target, Title, Why};

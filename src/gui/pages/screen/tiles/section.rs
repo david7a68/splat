@@ -777,7 +777,7 @@ fn open_link(
 ) -> Option<AnyElement> {
     let (key, section) = (room.key.clone(), section.clone());
     let link = room.link(part, words, move |root, window, cx| {
-        open(root, &key, &section, window, cx);
+        open(root, &key, &section, false, window, cx);
     });
     Some(link.into_any_element())
 }
@@ -799,21 +799,32 @@ fn open_note(room: &Room, section: &Section, draft: Option<NoteDraft>) -> AnyEle
             && let Some(index) = root.app.lookup.index()
             && let Some(at) = index.at_path(path)
         {
-            let entry = &index.items[at].entry;
-            let to = Destination::Object {
-                id: entry.id,
-                path: entry.path.clone(),
-                heading: Some(section.heading.clone()),
-            };
-            lookup_for_link(root, &from, window, cx, |root| {
-                root.app.lookup.open_destination(&to);
-            });
+            let (file, heading) = (NoteFile::of(&index.items[at].entry), &section.heading);
+            show_in_lookup(root, &from, &file, Some(heading), window, cx);
         }
     });
     kit::IconButton::new(room.id("open-note"), icons::OPEN_OUT, "Open note")
         .hint(tip)
         .on_click(press)
         .into_any_element()
+}
+
+fn show_in_lookup(
+    root: &mut SplatRoot,
+    from: &TabKey,
+    file: &NoteFile,
+    heading: Option<&String>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let to = Destination::Object {
+        id: file.id(),
+        path: file.path().to_owned(),
+        heading: heading.cloned(),
+    };
+    lookup_for_link(root, from, window, cx, |root| {
+        root.app.lookup.open_destination(&to);
+    });
 }
 
 fn editing(
@@ -968,15 +979,8 @@ fn stopped(room: &mut Room, stop: Stop) -> View {
         Stop::Unreadable(_) => return View::missing(words, None),
         Stop::WorldConflict(file, _) => {
             let from = room.key.clone();
-            let to = Destination::Object {
-                id: file.id(),
-                path: file.path().to_owned(),
-                heading: None,
-            };
             let choose = room.link("choose", "Choose in Lookup", move |root, window, cx| {
-                lookup_for_link(root, &from, window, cx, |root| {
-                    root.app.lookup.open_destination(&to);
-                });
+                show_in_lookup(root, &from, &file, None, window, cx);
             });
             return View::empty(words, Some(choose.into_any_element()));
         }
@@ -1014,20 +1018,23 @@ fn copy_draft(room: &mut Room, path: String) -> Option<gpui::Div> {
     Some(kit::button::flush_line([copy]))
 }
 
+/// Give the section the keyboard, with a heading and a line to write on. `end` puts the caret
+/// after its last word.
 fn open(
     root: &mut SplatRoot,
     key: &TabKey,
     section: &Section,
+    end: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some((draft, snapshot, found)) = draft_found(root, key, section, cx) else {
+    let Some((draft, mut snapshot, found)) = draft_found(root, key, section, cx) else {
         return;
     };
     let words = &snapshot.words;
     let (added, caret) = match found {
         Found::Repeated => return,
-        Found::Words(_) => (None, None),
+        Found::Words(range) => (None, end.then_some(range.end)),
         Found::Empty { at, line: true } => (None, Some(at)),
         Found::Empty { at, line: false } => {
             let mut added = words.to_string();
@@ -1041,23 +1048,9 @@ fn open(
     };
     if let (Some(added), Some(caret)) = (added, caret) {
         draft.own(root, added, caret);
+        let Some(now) = draft.words(root) else { return };
+        snapshot = now;
     }
-    write_at(root, key, section, caret, window, cx);
-}
-
-fn write_at(
-    root: &mut SplatRoot,
-    key: &TabKey,
-    section: &Section,
-    caret: Option<usize>,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    let Some((draft, snapshot, Found::Words(_) | Found::Empty { line: true, .. })) =
-        draft_found(root, key, section, cx)
-    else {
-        return;
-    };
     super::super::end_refusal(root);
     let handle = editor(root, key, draft, &section.heading, window, cx);
     handle.follow(&snapshot, window, cx);
@@ -1095,19 +1088,14 @@ pub(crate) fn write_notes(
     }
     let switch = visible.is_empty() && hidden.len() == 1;
     for (key, section) in if switch { hidden } else { visible } {
-        let found = draft_found(root, &key, section, cx).map(|(.., found)| found);
-        let (Some(Found::Words(_)) | Some(Found::Empty { .. })) = found else {
+        let found = draft_found(root, &key, section, cx);
+        if !matches!(found, Some((.., Found::Words(_) | Found::Empty { .. }))) {
             continue;
-        };
+        }
         if switch && !tabs::choose(root, &key, window, cx) {
             return false;
         }
-        match found {
-            Some(Found::Words(range)) => {
-                write_at(root, &key, section, Some(range.end), window, cx);
-            }
-            _ => open(root, &key, section, window, cx),
-        }
+        open(root, &key, section, true, window, cx);
         return true;
     }
     false
@@ -1150,7 +1138,7 @@ pub(super) fn key(
         root.app.screen.acts.refuse(why);
         cx.notify();
     } else {
-        open(root, held, section, window, cx);
+        open(root, held, section, false, window, cx);
     }
     true
 }

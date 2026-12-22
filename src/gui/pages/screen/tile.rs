@@ -25,10 +25,6 @@ pub(super) enum Body {
         words: String,
         action: Option<AnyElement>,
     },
-    Missing {
-        words: String,
-        next: Option<String>,
-    },
 }
 
 impl View {
@@ -58,8 +54,11 @@ impl View {
     }
 
     pub fn missing(words: impl Into<String>, next: Option<&str>) -> Self {
-        let (words, next) = (words.into(), next.map(str::to_owned));
-        Self::body(Body::Missing { words, next })
+        let words = words.into();
+        let next = next.map(|next| kit::text(Type::Body, colors().muted, next.to_owned()));
+        let column = kit::v_flex().min_w_0().child(kit::body_text(words.clone()));
+        let column = column.children(next).into_any_element();
+        Self::body(Body::Content(column)).warned(words)
     }
 }
 
@@ -354,11 +353,7 @@ pub(super) fn render(
         };
         (caption.into_any_element(), None)
     };
-    let mark = match &view.body {
-        Body::Missing { words, .. } => Some(words),
-        _ => view.warning.as_ref(),
-    };
-    let mark = mark.filter(|_| !searching).map(|words| {
+    let mark = view.warning.filter(|_| !searching).map(|words| {
         let status = div()
             .id(part("missing"))
             .flex_none()
@@ -567,11 +562,6 @@ pub(super) fn body(body: Body) -> AnyElement {
             let column = kit::v_flex().items_start().gap(S).child(words);
             column.children(action).into_any_element()
         }
-        Body::Missing { words, next } => kit::v_flex()
-            .min_w_0()
-            .child(kit::body_text(words))
-            .children(next.map(|next| kit::text(Type::Body, colors().muted, next)))
-            .into_any_element(),
     }
 }
 

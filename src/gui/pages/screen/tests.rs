@@ -1796,8 +1796,8 @@ fn compact_grid_layout() {
                 }
             }
             for name in [
-                "id:screen-table-party-party-short",
-                "id:screen-table-party-party-long",
+                "id:screen-table-5:party-view-party-short",
+                "id:screen-table-5:party-view-party-long",
             ] {
                 if handle.max_offset().x > px(0.0) {
                     shell.expect_no_target(
@@ -7456,7 +7456,7 @@ fn section_tile_states() {
         shell.click_through(&["Arrange", "Change section… · Ships"]);
         let words = painted(&mut shell);
         assert!(words.contains("Change section · Ships"), "{words}");
-        assert!(words.contains("No note at this path."), "{words}");
+        assert!(words.contains("No note at “World/Gone.md”."), "{words}");
         shell.capture_step("screen-section-states__03-settings");
         shell.expect_unclipped("Save without a matching note");
         shell.replace_in("id:screen-section-note", "gate mech");
@@ -8542,7 +8542,7 @@ fn hidden_tracker_shortcuts_reveal_before_acting() {
     bell_proposes_favor(&mut shell);
     shell.press("alt-1 alt-down alt-down 2");
     shell.expect_clock(0, "the first digit only reveals the hidden tile");
-    shell.expect_unclipped("id:screen-quick-table-5:quick-view-1");
+    shell.expect_unclipped("id:screen-table-5:quick-view-quick-1");
     shell.press("2");
     shell.expect_clock(20, "the deliberate second digit acts");
     shell.press("alt-2 down alt-down alt-down delete");
@@ -8681,7 +8681,7 @@ fn tracker_result_layout() {
             prepare_trackers_screen(shell);
             // A checked change makes Dismiss differ from Done. Check both targets.
             bell_proposes_favor(shell);
-            shell.click("id:screen-quick-table-5:quick-view-1");
+            shell.click("id:screen-table-5:quick-view-quick-1");
             shell.expect_unclipped("Add to Timeline");
             let row = row_press(shell, "table", "due", 0);
             // The row includes the Done button. Activate the notice itself from
@@ -8704,7 +8704,7 @@ fn tracker_result_layout() {
                 use crate::gui::theme::{Density, S};
                 let row = row_press(shell, "table", "due", 0);
                 let height = shell.expect_unclipped(&row).size.height;
-                shell.expect_unclipped("id:screen-quick-table-5:quick-view-0");
+                shell.expect_unclipped("id:screen-table-5:quick-view-quick-0");
                 shell.expect_painted(
                     "Alt+Shift+wheel",
                     "the compact grid says how to pan sideways",
@@ -8920,7 +8920,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         );
         shell.capture_step("screen-trackers__01-empty");
         // A press that passes a mark: the Bell is due, in the tile as on Trackers.
-        shell.click("id:screen-quick-table-5:quick-view-1");
+        shell.click("id:screen-table-5:quick-view-quick-1");
         let due: Vec<String> = shell.read_app(|app| {
             let rows = app.trackers.due_rows.iter();
             rows.map(|row| format!("Done: {}", row.short)).collect()
@@ -9049,7 +9049,7 @@ fn the_due_tile_is_the_trackers_due_list() {
             // ring before the scroll lane.
             shell.click("Undo: Bell dismissed");
             for _ in 0..3 {
-                shell.click("id:screen-quick-table-5:quick-view-1");
+                shell.click("id:screen-table-5:quick-view-quick-1");
             }
             assert_eq!(shell.due_count(), 4, "four Bells");
             shell.press("alt-2 down down");
@@ -9096,8 +9096,8 @@ fn the_due_tile_is_the_trackers_due_list() {
         // its notice, now the first row; when its own goes, the tile takes it.
         shell.press("ctrl-t");
         shell.click_through(&[
-            "id:screen-quick-table-5:quick-view-1",
-            "id:screen-quick-table-5:quick-view-1",
+            "id:screen-table-5:quick-view-quick-1",
+            "id:screen-table-5:quick-view-quick-1",
         ]);
         let notices = |shell: &mut Shell| {
             shell.read_app(|app| {
@@ -9165,7 +9165,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         assert!(shell.trackers_open());
         assert!(shell.has_text(|words| words.contains("No day mark shows")));
         shell.press("ctrl-t");
-        shell.click("id:screen-quick-table-5:quick-view-3");
+        shell.click("id:screen-table-5:quick-view-quick-3");
         assert_eq!(
             shell.due_count(),
             1,
@@ -9339,7 +9339,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
                 "the narrow preview shows the first chosen action",
             );
             shell.expect_no_target(
-                "id:screen-quick-table-6:narrow-view-0",
+                "id:screen-table-6:narrow-view-quick-0",
                 "a preview has no buttons",
             );
             let mut control = |name: &str| {
@@ -9361,7 +9361,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
                 shell.capture_step("screen-quick__09-short-arrange");
             }
             shell.click("Done");
-            let name = "id:screen-quick-table-6:narrow-view-0";
+            let name = "id:screen-table-6:narrow-view-quick-0";
             shell.expect_unclipped(name);
             if height == 48 && window == SIZES[0] {
                 shell.press("alt-3 end");
@@ -9382,7 +9382,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             }
         }
         // A press in the tile, and the same action on Trackers: one change.
-        shell.click("id:screen-quick-table-5:quick-view-0");
+        shell.click("id:screen-table-5:quick-view-quick-0");
         assert_eq!(race_clock(&mut shell), 10);
         let from_tile = newest_change(&mut shell);
         // The result is in the page's shared footer, outside the tile, and it is the tile's
@@ -9412,10 +9412,10 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.expect_clock(0, "Ctrl+Z in the tile: the tile's Undo");
         // At the least span (2 × 1, one grid row) the buttons wrap and scroll, and the body keeps
         // its row while the result shows in the shared footer.
-        shell.click("id:screen-quick-table-6:narrow-view-0");
+        shell.click("id:screen-table-6:narrow-view-quick-0");
         assert_eq!(race_clock(&mut shell), 10);
         let narrow = tile_box(&mut shell, "narrow");
-        let first = shell.expect_unclipped("id:screen-quick-table-6:narrow-view-0");
+        let first = shell.expect_unclipped("id:screen-table-6:narrow-view-quick-0");
         assert!(
             narrow.contains(&first.center()),
             "the body keeps its row in the least span"
@@ -9458,7 +9458,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         // Action 3 asks for an amount: its field opens in its place with the keyboard, in this
         // tile only; Trackers beside it draws its button. A digit typed there is the field's,
         // never action 2's press.
-        let fourth = "id:screen-quick-table-5:quick-view-3";
+        let fourth = "id:screen-table-5:quick-view-quick-3";
         let next = shell.expect_unclipped(fourth);
         shell.press("3");
         assert!(
@@ -9634,7 +9634,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         tournament_changed(&mut shell, without.as_bytes());
         let missing = "Cistern or Sands (not in play)";
         shell.expect_no_target(
-            "id:screen-quick-table-5:quick-view-1",
+            "id:screen-table-5:quick-view-quick-1",
             "slot 2 is not a button",
         );
         let missing_at = words_at(&mut shell, "quick", missing);
@@ -9649,7 +9649,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         let slot = |shell: &mut Shell, n: usize| {
             shell
-                .bounds(&format!("id:screen-quick-table-5:quick-view-{n}"))
+                .bounds(&format!("id:screen-table-5:quick-view-quick-{n}"))
                 .unwrap_or_else(|| panic!("slot {n} is a button"))
         };
         let (first, third) = (slot(&mut shell, 0), slot(&mut shell, 2));
@@ -9879,8 +9879,8 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         let duplicate = text.replace("label: Cistern or Sands", "label: Enter room");
         tournament_changed(&mut shell, duplicate.as_bytes());
         assert!(words_in(&mut shell, "quick").contains("Enter room (not in play)"));
-        shell.expect_no_target("id:screen-quick-table-5:quick-view-0", "unavailable action");
-        shell.expect_bounds("id:screen-quick-table-5:quick-view-3", "Seals still works");
+        shell.expect_no_target("id:screen-table-5:quick-view-quick-0", "unavailable action");
+        shell.expect_bounds("id:screen-table-5:quick-view-quick-3", "Seals still works");
         let before = fs::read(&ledger).unwrap();
         shell.press("alt-1 1");
         assert_eq!(fs::read(&ledger).unwrap(), before);
@@ -9940,7 +9940,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         assert_ne!(swapped, text, "the edit swaps them");
         tournament_changed(&mut shell, swapped.as_bytes());
-        shell.click("id:screen-quick-table-4:none-view-0");
+        shell.click("id:screen-table-4:none-view-quick-0");
         shell.expect_clock(clock + 20, "the second: +20");
         result_at_footer(&mut shell, "Undo: Cistern or Sands");
         // The other, pressed on Trackers (second now), is not this tile's act.
@@ -10736,7 +10736,7 @@ fn the_party_tile_rests_the_party() {
                 .is_none(),
             "a narrow tile's row has no room for them"
         );
-        shell.click("id:screen-table-wide-party-long");
+        shell.click("id:screen-table-4:wide-view-party-long");
         let names = party
             .iter()
             .map(|(_, name)| name.as_str())
@@ -10893,7 +10893,7 @@ fn a_party_tile_row_rests_one_player() {
                     .any(|label| words.contains(label)),
                 "a narrow party footer names local rests: {words}"
             );
-            shell.expect_unclipped("id:screen-table-narrow-party-short");
+            shell.expect_unclipped("id:screen-table-6:narrow-view-party-short");
             let size = shell.size();
             shell.capture_step("screen-party-rest-layout__offline");
             if size.height == px(640.) {
@@ -11148,7 +11148,7 @@ fn a_rest_undo_is_the_timelines_undo_of_its_add() {
         })
     };
     let take = |shell: &mut Shell| {
-        shell.click_through(&["id:screen-table-wide-party-long", "Take long rest"]);
+        shell.click_through(&["id:screen-table-4:wide-view-party-long", "Take long rest"]);
     };
     // Undo while the sheets have not answered: it takes the event only, and the result still
     // says what each sheet answers, a refusal too.
@@ -11253,7 +11253,7 @@ fn party_tile_rests_say_why_they_are_off() {
             "offline players keep rests in the menu",
         );
         assert!(painted(&mut shell).contains("Rest party in Splat only"));
-        shell.click("id:screen-table-wide-party-long");
+        shell.click("id:screen-table-4:wide-view-party-long");
         shell.expect_absent(
             "Take a long rest",
             "a rest on the Timeline needs no confirmation",
@@ -11271,7 +11271,7 @@ fn party_tile_rests_say_why_they_are_off() {
         shell.capture_step("screen-rest-off__01-not-connected");
         shell.click("Undo add Long rest");
         assert!(rest_events(&mut shell).is_empty());
-        shell.click("id:screen-table-narrow-party-short");
+        shell.click("id:screen-table-6:narrow-view-party-short");
         assert_eq!(
             rest_events(&mut shell),
             vec![crate::timeline::Kind::ShortRest]
@@ -11284,7 +11284,7 @@ fn party_tile_rests_say_why_they_are_off() {
         });
         // A sheet becomes unavailable between the question and the answer.
         // Send nothing until the DM approves the new list.
-        shell.click("id:screen-table-wide-party-long");
+        shell.click("id:screen-table-4:wide-view-party-long");
         let count = members(&mut shell).len();
         assert!(painted(&mut shell).contains(&format!("It goes to {count} sheets on D&D Beyond")));
         let (unread, name) = members(&mut shell)[1].clone();
@@ -11325,7 +11325,7 @@ fn party_tile_rests_say_why_they_are_off() {
                 .simulate(crate::settings::Account::NotConnected);
         });
         let before = rest_events(&mut shell);
-        shell.click("id:screen-table-wide-party-long");
+        shell.click("id:screen-table-4:wide-view-party-long");
         assert_eq!(
             rest_events(&mut shell),
             before,
@@ -11483,7 +11483,7 @@ fn resting_after_recording_keeps_the_session_in_play() {
     assert!(shell.update_app(|app| app.plan_rest_blocker()).is_some());
     shell.click("id:session-stop-recording");
     assert_eq!(shell.update_app(|app| app.sessions.gv_played()), Some(live));
-    shell.click_through(&["DM screen", "id:screen-table-wide-party-short"]);
+    shell.click_through(&["DM screen", "id:screen-table-4:wide-view-party-short"]);
     assert!(painted(&mut shell).contains("This spends no Hit Dice."));
     shell.click("Take short rest");
     answer_rests(&mut shell, None);
