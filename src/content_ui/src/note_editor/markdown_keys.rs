@@ -2,7 +2,7 @@
 //! the selection. The editor makes the edit only where the Reader agrees (`kit::markdown::keys`).
 use super::history::Edit;
 use super::projection::Marks as Inline;
-use super::{Selection, comments, common, floor_boundary, line_end, line_start, parse, structure};
+use super::{Selection, comments, common, floor_boundary, is_block, line_end, line_start, parse};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use std::iter::successors;
 use std::ops::Range;
@@ -209,7 +209,7 @@ impl<'a> Reading<'a> {
         let mut open = Vec::new();
         for (event, range) in parse(words) {
             let kind = match event {
-                Event::Start(tag) if structure::block(&tag) => Kind::Tag(tag.to_end()),
+                Event::Start(tag) if is_block(&tag) => Kind::Tag(tag.to_end()),
                 Event::Start(_) => {
                     open.push(None);
                     continue;

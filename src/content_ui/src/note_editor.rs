@@ -13,13 +13,25 @@ pub mod folds;
 pub mod history;
 pub mod markdown_keys;
 pub mod projection;
-pub mod structure;
 pub mod table;
 use history::{Change, Edit, Joining, LinkEdit};
 pub use table::excess as excess_cells;
 
 pub fn web_link(destination: &str) -> bool {
     destination.starts_with("https://") || destination.starts_with("http://")
+}
+
+const fn is_block(tag: &Tag) -> bool {
+    !matches!(
+        tag,
+        Tag::Emphasis
+            | Tag::Strong
+            | Tag::Strikethrough
+            | Tag::Superscript
+            | Tag::Subscript
+            | Tag::Link { .. }
+            | Tag::Image { .. }
+    )
 }
 
 pub fn floor_boundary(text: &str, at: usize) -> usize {
@@ -227,7 +239,7 @@ fn item_mark(source: &str, marker: usize, first: &Event<'_>, at: usize) -> Optio
     let words = match first {
         _ if empty => end,
         Event::Start(Tag::Paragraph) => at,
-        Event::Start(tag) if structure::block(tag) => return None,
+        Event::Start(tag) if is_block(tag) => return None,
         Event::Start(Tag::Image { .. }) | Event::End(_) | Event::Rule | Event::Html(_) => {
             return None;
         }
