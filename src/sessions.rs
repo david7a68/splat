@@ -2127,7 +2127,7 @@ mod tests {
         let ids = [1, 2, 3].map(Uuid::from_u128);
         let path = |at: usize| dir.path().join(format!("Session {at}.md"));
         for (at, id) in ids.into_iter().enumerate() {
-            fs::write(path(at), text(id, "Ford")).unwrap();
+            fs::write(path(at), file_of(id, "Ford")).unwrap();
         }
         let later = || std::time::SystemTime::now() + std::time::Duration::from_secs(60);
         let mut folder = folder_read::SessionFolder::default();
@@ -2142,20 +2142,20 @@ mod tests {
         assert_eq!(found(&folder, "2026-11"), ids);
         assert_eq!(folder.search("  -- "), None, "no letters or digits");
         // Another note takes the place of a removed one: its words are its own.
-        fs::write(path(1), text(ids[1], "Ford at night")).unwrap();
+        fs::write(path(1), file_of(ids[1], "Ford at night")).unwrap();
         fs::remove_file(path(2)).unwrap();
         let quiet = Uuid::from_u128(9);
-        fs::write(path(3), text(quiet, "Quiet road")).unwrap();
+        fs::write(path(3), file_of(quiet, "Quiet road")).unwrap();
         folder.scan(dir.path(), later());
         assert_eq!(found(&folder, "night"), [ids[1]]);
         assert_eq!(found(&folder, "ford"), ids[..2]);
         assert_eq!(found(&folder, "quiet"), [quiet]);
         // A change with the same stamp, in the tick of the last read, is still read.
         let now = std::time::SystemTime::now();
-        fs::write(path(1), text(ids[1], "Ford at noon1")).unwrap();
+        fs::write(path(1), file_of(ids[1], "Ford at noon1")).unwrap();
         folder.scan(dir.path(), now);
         let stamp = fs::metadata(path(1)).unwrap().modified().unwrap();
-        fs::write(path(1), text(ids[1], "Ford at dawn1")).unwrap();
+        fs::write(path(1), file_of(ids[1], "Ford at dawn1")).unwrap();
         let file = fs::File::options().write(true).open(path(1)).unwrap();
         file.set_modified(stamp).unwrap();
         folder.scan(dir.path(), now);
