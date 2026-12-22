@@ -17,6 +17,7 @@ use crate::design::memo::{Memo, Revision};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
+use crate::trackers::clock_now;
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{AskedIn, DueRow};
 use gpui::{Context, IntoElement, ParentElement, Pixels, Styled, Window, px};
@@ -334,7 +335,9 @@ fn row(
     let dismissed = due.notice.clone();
     let (done_in, dismissed_in) = (from.clone(), from.clone());
     let dismiss: tile::RowAct = Rc::new(move |root, _, cx| {
-        root.app.trackers.press_dismiss(&dismissed, &dismissed_in);
+        let now = clock_now(&mut root.app.timeline);
+        let trackers = &mut root.app.trackers;
+        trackers.press_dismiss(&dismissed, &dismissed_in, now);
         cx.notify();
     });
     let checks = !due.checks.is_empty();
@@ -355,7 +358,8 @@ fn row(
                 blocked: None,
                 rule_before: false,
                 act: Rc::new(move |root, _, cx| {
-                    root.app.trackers.dismiss_all(&all, &by);
+                    let now = clock_now(&mut root.app.timeline);
+                    root.app.trackers.dismiss_all(&all, &by, now);
                     cx.notify();
                 }),
             });
@@ -404,7 +408,9 @@ fn row(
                 open
             } else {
                 Rc::new(move |root, _, cx| {
-                    root.app.trackers.press_done(&done, &ticks, &done_in);
+                    let now = clock_now(&mut root.app.timeline);
+                    let trackers = &mut root.app.trackers;
+                    trackers.press_done(&done, &ticks, &done_in, now);
                     cx.notify();
                 })
             },

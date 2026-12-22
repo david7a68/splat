@@ -187,6 +187,8 @@ struct Splat {
     lookup: lookup::Lookup,
     /// The house rules' trackers and the ledger; Lookup shows them, and the rail counts them.
     trackers: trackers::Trackers,
+    /// The events that `Add to Timeline` made from a tracker act.
+    tracker_events: design::Acts<Splat>,
     sessions: sessions::page::Sessions,
     timeline: timeline::Book,
     timeline_page: timeline::page::TimelinePage,
@@ -249,6 +251,7 @@ impl Default for Splat {
             encounters: encounters::Encounters::with_world_notes(&world_notes),
             lookup: lookup::Lookup::with_world_notes(&world_notes),
             trackers: trackers::Trackers::with_ids(hermetic::new_uuid),
+            tracker_events: Default::default(),
             sessions: Default::default(),
             timeline: Default::default(),
             timeline_page: Default::default(),
@@ -1001,25 +1004,56 @@ impl Splat {
         }
     }
 
-    /// `Add to Timeline` after a tracker act: an event in the session being played.
+    /// `Add to Timeline` after a tracker act: an event in the session of the act.
     fn add_tracker_act_to_timeline(&mut self) {
-        if let Some((title, notes)) = self.trackers.wants_timeline.take() {
-            let kind = timeline::Kind::Event;
-            let event = self.timeline.add(kind, self.trackers.played);
-            if let Some(added) = self.timeline.event_mut(&event) {
-                added.title = title.clone();
-                added.notes = notes;
-            }
-            if let Some(ticket) = self.timeline.record_added(&event) {
-                self.trackers.added_to_timeline(event, &title, ticket);
-            }
+        let Some(made) = self.trackers.event_to_add() else {
+            return;
+        };
+        let event = self.timeline.add(timeline::Kind::Event, made.session);
+        if let Some(added) = self.timeline.event_mut(&event) {
+            added.title.clone_from(&made.title);
+            added.notes.clone_from(&made.words);
         }
-        if let Some((event, ticket)) = self.trackers.wants_undo_add.take()
-            && self.timeline.undo(&ticket).is_none()
-            && self.timeline.events().iter().any(|other| other.id == event)
-        {
-            let why = "The event stays in the Timeline, because it changed. Delete it there.";
-            self.trackers.acts.refuse(why);
+        let Some(ticket) = self.timeline.record_added(&event) else {
+            return;
+        };
+        let (title, shown) = (&made.title, event.clone());
+        let file = self.timeline.path().map(|path| path.to_string_lossy());
+        self.tracker_events.done(
+            format!("{}\n{event}", file.unwrap_or_default()),
+            format!("Added “{title}” to the Timeline."),
+            format!("Undo add {title}"),
+            {
+                let (event, made) = (event.clone(), made.clone());
+                move |app| {
+                    app.remove_tracker_event(&event, &ticket)?;
+                    app.trackers.event_removed(&made);
+                    Ok(())
+                }
+            },
+        );
+        self.tracker_events.offer("Show event", move |app| {
+            app.trackers.wants_event = Some(shown.clone());
+        });
+    }
+
+    fn remove_tracker_event(
+        &mut self,
+        event: &str,
+        ticket: &design::results::Ticket,
+    ) -> Result<(), String> {
+        let book = &mut self.timeline;
+        if book.position(event).is_some() && book.undo(ticket).is_none() {
+            let why = book.added_by(ticket).flatten();
+            return Err(why.map_or_else(
+                || "The event stays in the Timeline, because it changed. Delete it there.".into(),
+                |why| why.words().to_string(),
+            ));
+        }
+        book.save();
+        match &book.error {
+            Some(error) if book.not_saved() => Err(error.message.clone()),
+            _ => Ok(()),
         }
     }
 

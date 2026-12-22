@@ -135,6 +135,7 @@ pub struct PlanNames {
     files: Vec<(PlanTarget, String, String, Uuid)>,
     fights: usize,
     by_name: HashMap<String, Vec<usize>>,
+    by_path: HashMap<String, Vec<usize>>,
     by_id: HashMap<Uuid, Vec<usize>>,
 }
 
@@ -150,10 +151,11 @@ impl PlanNames {
         let groups = groups.map(|(at, file)| (PlanTarget::Group(at), file));
         for (at, (target, (name, path, id))) in fights.chain(groups).enumerate() {
             let stem = path.strip_suffix(".md").and_then(|p| p.rsplit('/').next());
-            let bare = (!path.contains('#')).then(|| bare_path(path));
-            let keys = [Some(fold(name)), stem.map(fold), bare];
-            for key in keys.into_iter().flatten() {
+            for key in [Some(fold(name)), stem.map(fold)].into_iter().flatten() {
                 all.by_name.entry(key).or_default().push(at);
+            }
+            if !path.contains('#') {
+                all.by_path.entry(bare_path(path)).or_default().push(at);
             }
             all.by_id.entry(id).or_default().push(at);
             all.fights += usize::from(!target.is_group());
@@ -164,14 +166,20 @@ impl PlanNames {
     }
 
     /// The places of the files that the link target `name` names, by name, path or id, with each
-    /// copy that shares an id with one of them.
+    /// copy that shares an id with one of them. A link that is written as a path names the file
+    /// there before any name.
     fn named(&self, name: &str) -> BTreeSet<usize> {
         let name = name.split('#').next().unwrap_or(name).trim();
         if let Ok(id) = Uuid::parse_str(name) {
             return self.by_id.get(&id).into_iter().flatten().copied().collect();
         }
-        let keys = [fold(name), bare_path(name)];
-        let found = keys.iter().filter_map(|key| self.by_name.get(key));
+        let bare = bare_path(name);
+        let there = self.by_path.get(&bare);
+        let written = name.contains('/') || name.ends_with(".md");
+        let names = [fold(name), bare];
+        let names = names.iter().filter_map(|key| self.by_name.get(key));
+        let names = names.filter(|_| there.is_none() || !written);
+        let found = there.into_iter().chain(names);
         let copies = |&at: &usize| {
             let (target, _, _, id) = &self.files[at];
             let same = |other: &usize| self.files[*other].0.is_group() == target.is_group();

@@ -15,7 +15,7 @@ use crate::trackers::view::{
     Asked, AskedIn, Asking, DueRow, HOUSE_RULE_HELP, MAKE_HOUSE_RULE, RULES_ROUTE, TrackerLine,
     line_actions, notice_id,
 };
-use crate::trackers::{Dated, Definition, Trackers};
+use crate::trackers::{Dated, Definition, Trackers, clock_now};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -160,14 +160,32 @@ pub(crate) fn results(
     scope: &kit::UndoScope,
     cx: &Context<SplatRoot>,
 ) -> Vec<AnyElement> {
-    kit::acts(
+    let app = &root.app;
+    // Another campaign's events wait for their Timeline.
+    let events = app.tracker_events.newest_first().filter(|act| {
+        let own = app.timeline.path().zip(act.object.split_once('\n'));
+        own.is_some_and(|(path, (file, event))| {
+            let there = act.refused.is_some() || app.timeline.position(event).is_some();
+            there && path.to_string_lossy() == file
+        })
+    });
+    let mut lines = kit::acts(
+        "tracker-events",
+        scope,
+        events,
+        cx,
+        |root| &mut root.app,
+        |app| &mut app.tracker_events,
+    );
+    lines.extend(kit::acts(
         "trackers-acts",
         scope,
-        root.app.trackers.acts.newest_first(),
+        app.trackers.acts.newest_first(),
         cx,
         |root| &mut root.app.trackers,
         |trackers| &mut trackers.acts,
-    )
+    ));
+    lines
 }
 
 /// The whole view. The DM screen's Lookup tile has its own sides, title and no Close.
@@ -577,7 +595,11 @@ fn due_row(
         let typed = trackers.typed_roll(&roll.key).to_owned();
         let submit = |automatic| {
             let (notice, roll) = (row.notice.clone(), roll.clone());
-            move |root: &mut SplatRoot| root.app.trackers.roll(&notice, &roll, automatic, &HERE)
+            move |root: &mut SplatRoot| {
+                let now = clock_now(&mut root.app.timeline);
+                let trackers = &mut root.app.trackers;
+                trackers.roll(&notice, &roll, automatic, &HERE, now)
+            }
         };
         let button = kit::Button::quiet(roll_id, kit::field::roll_label(&typed, &roll.label))
             .focus_handle(&focus)
@@ -593,7 +615,7 @@ fn due_row(
         } else {
             let (edited, cleared) = (roll.key.clone(), roll.key.clone());
             let label = roll.label.strip_prefix("Roll ").unwrap_or(&roll.label);
-            let field = kit::field::roll(id(&format!("enter-{}", roll.key.1)), typed, label)
+            let field = kit::field::roll(id(&format!("enter-{}", roll.key.table)), typed, label)
                 .on_change(kit::on_edit(cx, move |root, words: &str| {
                     root.app.trackers.type_roll(&edited, words);
                 }))
@@ -633,7 +655,8 @@ fn due_row(
         .name(format!("Done: {}", row.short))
         .density(Density::Read)
         .on_click(kit::clicked(cx, move |root| {
-            root.app.trackers.press_done(&notice, &ticks, &HERE)
+            let now = clock_now(&mut root.app.timeline);
+            root.app.trackers.press_done(&notice, &ticks, &HERE, now)
         }));
     let mut finish = kit::flex_row()
         .flex_none()
@@ -648,14 +671,16 @@ fn due_row(
             let dismiss = kit::MenuItem::new("Dismiss")
                 .detail("End this notice and apply no change.")
                 .on_click(kit::clicked(cx, move |root| {
-                    root.app.trackers.press_dismiss(&notice, &HERE)
+                    let now = clock_now(&mut root.app.timeline);
+                    root.app.trackers.press_dismiss(&notice, &HERE, now)
                 }));
             menu = menu.item(dismiss);
         }
         if let Some(label) = &row.dismiss_series {
             let notice = row.notice.clone();
             let all = kit::MenuItem::new(label.clone()).on_click(kit::clicked(cx, move |root| {
-                root.app.trackers.dismiss_all(&notice, &HERE)
+                let now = clock_now(&mut root.app.timeline);
+                root.app.trackers.dismiss_all(&notice, &HERE, now)
             }));
             menu = menu.item(all);
         }

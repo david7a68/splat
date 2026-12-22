@@ -81,6 +81,9 @@ pub(super) fn refusal(cause: Refused) -> String {
         | Refused::Changed(Part::Mark | Part::Table | Part::Name | Part::Action) => {
             "The house rule note changed. Check it, then press again.".into()
         }
+        Refused::Changed(Part::DayCount) => {
+            "The campaign day changed. Check the notices, then press again.".into()
+        }
         Refused::Changed(_) | Refused::NoLongerDue | Refused::Gone(_) | Refused::LedgerChanged => {
             "Trackers.md changed. Check the new values, then press again.".into()
         }
@@ -105,6 +108,19 @@ fn rolled(text: &str) -> String {
         .filter_map(|face| face.trim().parse::<i64>().ok())
         .sum();
     format!("Rolled {total} on {dice}")
+}
+
+/// The names of marks. Marks that share a name also show their values.
+fn told_apart(marks: Vec<(String, i64)>) -> Vec<String> {
+    let mut count = HashMap::<&str, usize>::new();
+    for (name, _) in &marks {
+        *count.entry(name).or_default() += 1;
+    }
+    let shown = marks.iter().map(|(name, at)| match count[name.as_str()] {
+        1 => name.clone(),
+        _ => format!("{name} at {at}"),
+    });
+    shown.collect()
 }
 
 /// What one act did: the notice it ended or rolled on, the values it left, and the notices that
@@ -155,13 +171,15 @@ pub(super) fn result_words(
             });
         }
         let marks = |marks: &[i64]| {
-            let named = marks.iter().map(|at| short_name(rules, key, line, *at));
+            let named = marks
+                .iter()
+                .map(|at| (short_name(rules, key, line, *at), *at));
             named.collect::<Vec<_>>()
         };
         raised.extend(marks(state.raised_by(&entry.id)));
         lowered.extend(marks(state.lowered(&entry.id)));
     }
-    raised.dedup();
+    let [raised, lowered] = [raised, lowered].map(told_apart);
     match raised.as_slice() {
         [] => {}
         [one] => words.push(format!("{one} is due.")),
@@ -177,8 +195,14 @@ pub(super) fn result_words(
 /// changes it is.
 pub type ChangeKey = (String, Option<String>, String, usize);
 pub type Tick = (NoticeRef, ChangeKey);
-/// The next roll of a notice on a table: the notice, the table, and the rolls made before it.
-pub type RollKey = (NoticeRef, String, usize);
+/// The next roll of a notice on a table: the rolls made before it, and the name it is for.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct RollKey {
+    notice: NoticeRef,
+    pub table: String,
+    pub(super) count: usize,
+    name: Option<String>,
+}
 
 fn ticks(notice: &Notice, mark: Says<'_>) -> Vec<Tick> {
     let mut seen = HashMap::new();
@@ -360,7 +384,12 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
             }
             DueRoll {
                 label,
-                key: (notice.id.clone(), key.to_owned(), 0),
+                key: RollKey {
+                    notice: notice.id.clone(),
+                    table: key.to_owned(),
+                    count: 0,
+                    name: None,
+                },
                 range: roll_range(rules, key).unwrap_or((i64::MIN, i64::MAX)),
                 notes,
                 blocked: None,
@@ -377,16 +406,17 @@ fn due_row(rules: &Rules, notice: &Notice, mark: Says<'_>) -> DueRow {
             roll.value,
             roll.row
         );
-        match rolls.iter_mut().find(|due| due.key.1 == roll.table) {
+        match rolls.iter_mut().find(|due| due.key.table == roll.table) {
             Some(due) => due.results.push(words),
             None => other_results.push(words),
         }
     }
     for (roll, table) in rolls.iter_mut().zip(mark.tables) {
-        let made = |other: &&super::ledger::TableRoll| other.table == roll.key.1;
+        let made = |other: &&super::ledger::TableRoll| other.table == roll.key.table;
         let count = notice.rolls.iter().filter(made).count();
         let names = table.names();
-        roll.key.2 = count;
+        roll.key.count = count;
+        roll.key.name = names.get(count).cloned();
         match names.get(count) {
             Some(next) => roll.notes.insert(
                 0,

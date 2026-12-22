@@ -1,11 +1,13 @@
 //! A campaign's saved runs: the rows of the run folder with their index, and the open run over
 //! its own row.
 use crate::encounter_run::{FindRunFault, RunFolderFault, SavedRunInfo, Standing};
+use crate::walks::run_walked;
 #[cfg(any(test, feature = "test-support"))]
-pub use crate::walks::rows_walked;
+pub use crate::walks::runs_walked as rows_walked;
 use imbl::{HashMap, OrdMap, OrdSet};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -30,7 +32,8 @@ type Order = Arc<(Reverse<u64>, Reverse<Option<u64>>, String, String, PathBuf)>;
 pub struct SavedRuns {
     rows: OrdMap<Order, Arc<SavedRunInfo>>,
     unfinished: OrdSet<Order>,
-    by_source: HashMap<Uuid, OrdSet<Order>>,
+    /// The runs of each encounter: the unfinished ones (`true`), and the ended ones.
+    by_source: HashMap<(Uuid, bool), OrdSet<Order>>,
     by_id: HashMap<Uuid, OrdSet<Order>>,
     by_path: HashMap<PathBuf, Order>,
     /// The open run, which stands over the row of its own file.
@@ -39,7 +42,7 @@ pub struct SavedRuns {
     fault: Option<RunFolderFault>,
 }
 
-fn leave(groups: &mut HashMap<Uuid, OrdSet<Order>>, id: Uuid, key: &Order) {
+fn leave<K: Hash + Eq + Copy>(groups: &mut HashMap<K, OrdSet<Order>>, id: K, key: &Order) {
     if let Some(group) = groups.get_mut(&id) {
         group.remove(key);
         if group.is_empty() {
@@ -67,12 +70,13 @@ impl SavedRuns {
             row.path.clone(),
         ));
         self.by_path.insert(row.path.clone(), key.clone());
-        let source = self.by_source.entry(row.source).or_default();
+        let unfinished = row.standing == Standing::Unfinished;
+        let source = self.by_source.entry((row.source, unfinished)).or_default();
         source.insert(key.clone());
         if let Some(id) = row.id {
             self.by_id.entry(id).or_default().insert(key.clone());
         }
-        if row.standing == Standing::Unfinished {
+        if unfinished {
             self.unfinished.insert(key.clone());
         }
         self.rows.insert(key, Arc::new(row));
@@ -83,7 +87,8 @@ impl SavedRuns {
         if let Some(key) = self.by_path.remove(path)
             && let Some(row) = self.rows.remove(&key)
         {
-            leave(&mut self.by_source, row.source, &key);
+            let unfinished = row.standing == Standing::Unfinished;
+            leave(&mut self.by_source, (row.source, unfinished), &key);
             if let Some(id) = row.id {
                 leave(&mut self.by_id, id, &key);
             }
@@ -182,7 +187,10 @@ impl SavedRuns {
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        self.rows.values().map(Arc::as_ref)
+        self.rows
+            .values()
+            .map(Arc::as_ref)
+            .inspect(|_| run_walked())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &SavedRunInfo> + '_ {
@@ -205,7 +213,8 @@ impl SavedRuns {
         places: Option<&'a OrdSet<Order>>,
     ) -> impl Iterator<Item = &'a SavedRunInfo> + 'a {
         let rows = places.into_iter().flatten().map(|at| &*self.rows[at]);
-        rows.filter(|row| !self.covered(row))
+        rows.inspect(|_| run_walked())
+            .filter(|row| !self.covered(row))
     }
 
     /// Each run with this id: a sync conflict can leave two files.
@@ -231,32 +240,36 @@ impl SavedRuns {
     }
 
     pub fn unfinished_count(&self) -> usize {
-        let runs = self.beside(Some(&self.unfinished)).chain(self.open());
-        runs.filter(|run| run.standing == Standing::Unfinished)
-            .count()
+        let on = |run: &SavedRunInfo| usize::from(run.standing == Standing::Unfinished);
+        let open = self.open();
+        let row = open.and_then(|open| self.on_disk(&open.path));
+        let covered = row.filter(|row| self.covered(row));
+        self.unfinished.len() + open.map_or(0, on) - covered.map_or(0, on)
     }
 
-    /// The runs of encounter `source`, the open one first.
-    fn of(&self, source: Uuid) -> impl Iterator<Item = &SavedRunInfo> + '_ {
-        let open = self.open().filter(|open| open.source == source);
-        open.into_iter()
-            .chain(self.beside(self.by_source.get(&source)))
+    /// The runs of encounter `source`, unfinished or ended, the open one first.
+    fn of(&self, source: Uuid, unfinished: bool) -> impl Iterator<Item = &SavedRunInfo> + '_ {
+        let standing = move |open: &&SavedRunInfo| {
+            open.source == source && (open.standing == Standing::Unfinished) == unfinished
+        };
+        let rows = self.beside(self.by_source.get(&(source, unfinished)));
+        self.open().filter(standing).into_iter().chain(rows)
     }
 
     pub fn unfinished_of(&self, source: Uuid) -> Option<&SavedRunInfo> {
-        self.of(source)
-            .find(|run| run.standing == Standing::Unfinished)
+        self.of(source, true).next()
     }
 
     /// Whether another unfinished run came from the open run's encounter.
     pub fn open_has_twin(&self) -> bool {
         self.open().is_some_and(|open| {
-            self.beside(self.by_source.get(&open.source))
-                .any(|run| run.standing == Standing::Unfinished)
+            let runs = self.by_source.get(&(open.source, true));
+            self.beside(runs).next().is_some()
         })
     }
 
     pub fn any_of(&self, source: Uuid) -> bool {
-        self.of(source).next().is_some()
+        let mut runs = self.of(source, true).chain(self.of(source, false));
+        runs.next().is_some()
     }
 }

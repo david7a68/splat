@@ -125,6 +125,25 @@ fn undo(
     refused.and_then(|act| act.refused.clone())
 }
 
+/// Press the Undo of the oldest act whose label holds `label`.
+fn undo_oldest(t: &mut Trackers, label: &str) -> Option<String> {
+    let holds = |act: &&acts::Act<Trackers>| act.undo.as_ref().is_some_and(|u| u.contains(label));
+    let id = t.acts.newest_first().filter(holds).last().unwrap().id;
+    acts::undo(t, |t| &mut t.acts, id);
+    let refused = t.acts.newest_first().find(|act| act.id == id);
+    refused.and_then(|act| act.refused.clone())
+}
+
+/// Press the button `label` of a result. False: no result has it.
+fn offer(t: &mut Trackers, label: &str) -> bool {
+    let run = {
+        let mut offers = t.acts.newest_first().flat_map(|act| &act.offers);
+        let found = offers.find(|(other, _)| other == label);
+        found.map(|(_, run)| run.clone())
+    };
+    run.map(|run| run(t)).is_some()
+}
+
 fn undo_act(t: &mut Trackers, label: &str) -> Option<String> {
     undo(t, |t| &mut t.acts, label)
 }
@@ -139,7 +158,7 @@ fn entry(t: &Trackers, key: &str, at: usize) -> Entry {
 
 fn delete(t: &mut Trackers, entry: &Entry) -> String {
     let note = t.rules.trackers[0].note;
-    let deletion = t.deletion(note, entry);
+    let deletion = t.deletion(history::Place::History(note), entry);
     t.delete(&deletion);
     t.deleted.newest_first().next().unwrap().words.clone()
 }
@@ -156,25 +175,60 @@ fn a_race_runs_between_fights() {
     // Each name of `for:` gets one roll. A table with no names rolls as often as it is pressed.
     let roll = |t: &mut Trackers, table: usize| {
         let row = t.due_rows[0].clone();
-        t.roll(&row.notice, &row.rolls[table], true, &HERE);
+        t.roll(
+            &row.notice,
+            &row.rolls[table],
+            true,
+            &HERE,
+            clock(&race.timeline),
+        );
     };
     for name in ["Old Guard", "Keyring", "Convicts"] {
         roll(t, 0);
         assert!(said(t).contains(&format!(" on Rival Track for {name}: ")));
     }
+    // Only the latest roll of a turn can go, and a deleted one comes back only to its own turn.
+    let words = "Undo or delete “Rival Track roll” first.";
+    assert_eq!(undo_oldest(t, "Rival Track roll").as_deref(), Some(words));
+    let rolls = [1, 3].map(|at| entry(t, "race_clock", at));
+    assert!(delete(t, &rolls[0]).ends_with(words));
+    delete(t, &rolls[1]);
+    let typed = t.due_rows[0].rolls[0].key.clone();
+    t.type_roll(&typed, "5");
+    assert_eq!(undo_act(t, "Rival Track roll"), None);
+    assert_eq!(
+        t.typed_roll(&typed),
+        "",
+        "the number was for another player"
+    );
+    roll(t, 0);
+    roll(t, 0);
+    assert_eq!(undo_delete(t, "Rival Track roll").as_deref(), Some(words));
     let kept = t.ledger.clone();
     roll(t, 0);
     assert!(said(t).ends_with("Each name has its roll."));
     assert_eq!(t.ledger, kept, "a refused act writes nothing");
     let row = t.due_rows[0].clone();
     t.type_roll(&row.rolls[1].key, "9");
-    t.roll(&row.notice, &row.rolls[1], false, &HERE);
+    t.roll(
+        &row.notice,
+        &row.rolls[1],
+        false,
+        &HERE,
+        clock(&race.timeline),
+    );
     assert_eq!(t.ledger, kept, "a d8 has no 9");
     t.type_roll(&row.rolls[1].key, "8");
-    t.roll(&row.notice, &row.rolls[1], false, &HERE);
+    t.roll(
+        &row.notice,
+        &row.rolls[1],
+        false,
+        &HERE,
+        clock(&race.timeline),
+    );
     assert!(said(t).starts_with("Rolled 8 on Wandering, 0:00 to 0:39: Two Sand Wraiths"));
     roll(t, 1);
-    t.press_done(&row.notice, &[], &HERE);
+    t.press_done(&row.notice, &[], &HERE, clock_now(&mut race.timeline));
     assert_eq!((said(t).as_str(), t.due()), ("Bell is done.", 0));
 
     // A line has its own value and its own notice.
@@ -196,9 +250,28 @@ fn a_race_runs_between_fights() {
     assert_eq!(undo_act(t, "Collect soul"), None);
     assert_eq!(value(t, "race_clock", None), 20);
     assert_eq!(value(t, "souls", None), 0);
+    // An Undo would take back the old value of a line that changed again.
+    type_value(t, "souls", None, "4");
+    press(t, "race_clock", None, "Collect soul");
+    let why = undo_act(t, "Souls in the jar change");
+    assert_eq!(why.as_deref(), Some("Undo or delete “Collect soul” first."));
+    assert_eq!(value(t, "souls", None), 5);
+    assert!(offer(t, "Review delete…"));
+    let review = t.wants_review.take().unwrap();
+    assert!(review.related.is_empty());
+    t.delete(&review);
+    assert_eq!(value(t, "souls", None), 1);
+    assert_eq!(undo_act(t, "Undo delete Souls in the jar"), None);
+    assert_eq!(value(t, "souls", None), 5);
 
-    // `min` stops a press and a typed value; the field keeps the number.
-    press(t, "favor", None, "Throw a gift");
+    // `min` stops a press and a typed value; the field keeps the number. Ctrl+Z stays where the
+    // last act was.
+    let gift = t.quick_actions.iter();
+    let mut gift = gift.filter(|action| action.reference.label == "Throw a gift");
+    let gift = gift.next().unwrap().reference.clone();
+    let (grid, tile) = ("table".into(), "quick".into());
+    t.press_quick(&gift, &AskedIn::Tile { grid, tile });
+    assert_eq!(t.pressed_in, HERE);
     let words = "Nothing was recorded for Throw a gift. Crowd Favor cannot go below 0.";
     assert_eq!(said(t), words);
     type_value(t, "favor", None, "-2");
@@ -211,6 +284,28 @@ fn a_race_runs_between_fights() {
         was: Some(0),
     };
     assert_eq!(was, set);
+
+    // The event of an act goes to the act's session, once. The next session has no typed die.
+    press(t, "race_clock", None, "Cistern or Sands");
+    let typed = t.due_rows[0].rolls[0].key.clone();
+    t.type_roll(&typed, "5");
+    let (index, campaign) = (Some(race.index.clone()), Some(&race.campaign));
+    let later = Some(Uuid::from_u128(2));
+    poll(t, index, campaign, later, &race.timeline);
+    assert_eq!(t.typed_roll(&typed), "");
+    assert!(offer(t, "Add to Timeline"));
+    let made = t.event_to_add().unwrap();
+    assert_eq!(
+        (made.session, made.title.as_str()),
+        (Some(TONIGHT), "Cistern or Sands")
+    );
+    let newest = t.acts.newest_first().next().unwrap();
+    assert!(
+        newest
+            .offers
+            .iter()
+            .all(|(label, _)| label == "Show notice")
+    );
 }
 
 const DAY_MARKS: &str = "> day_marks:\n>   month_end:\n>     name: End of month\n>     every: 30\n>     from: 2\n>     say: Move the rival powers.\n>     changes:\n>     - {tracker: favor, add: 1}\n>   wagon:\n>     name: Supply wagon\n>     at: 3\n>     say: The supply wagon arrives.\n>     changes:\n>     - {tracker: seals, for: Party, add: 1}\n>     - {tracker: seals, for: Party, add: 2}\n";
@@ -229,8 +324,20 @@ fn day_marks_follow_the_campaigns_day_count() {
     };
     assert_eq!(race.trackers.due(), 0, "the clock has not started");
     race.add_event(Kind::Day, "");
+    let file = race.campaign.path.join(crate::timeline::FILE);
+    let day_one = fs::read_to_string(&file).unwrap();
     race.add_event(Kind::Travel, "2 days");
     assert_eq!(days(&race.trackers, "wagon"), [3]);
+    // A sync puts Day 1 back while Day 3 is on screen: Done reads the day again.
+    let (day_three, wagon) = (fs::read(&file).unwrap(), race.trackers.due_rows[0].clone());
+    fs::write(&file, day_one).unwrap();
+    let now = clock_now(&mut race.timeline);
+    race.trackers.press_done(&wagon.notice, &[], &HERE, now);
+    let words = "Nothing was recorded for Supply wagon, Day 3. The campaign day changed.";
+    assert!(said(&race.trackers).starts_with(words));
+    assert_eq!((race.trackers.due(), race.file().as_str()), (0, ""));
+    fs::write(&file, day_three).unwrap();
+    race.trackers.follow_clock(clock_now(&mut race.timeline));
     let travel = race.add_event(Kind::Travel, "60 days");
     assert_eq!(race.file(), "", "a day notice writes nothing");
     let t = &mut race.trackers;
@@ -240,7 +347,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     let wagon = t.due_rows[0].clone();
     let ticks: Vec<_> = wagon.checks.iter().map(|(_, tick)| tick.clone()).collect();
     t.set_ticked(&ticks[0], false);
-    t.press_done(&wagon.notice, &ticks, &HERE);
+    t.press_done(&wagon.notice, &ticks, &HERE, clock_now(&mut race.timeline));
     assert_eq!(value(t, "seals", Some("Party")), 2);
     let month = |t: &Trackers| {
         let mut rows = t.due_rows.iter();
@@ -249,7 +356,12 @@ fn day_marks_follow_the_campaigns_day_count() {
             .clone()
     };
     let row = month(t);
-    t.press_done(&row.notice, &[row.checks[0].1.clone()], &HERE);
+    t.press_done(
+        &row.notice,
+        &[row.checks[0].1.clone()],
+        &HERE,
+        clock_now(&mut race.timeline),
+    );
     assert_eq!(
         (days(t, "month_end"), value(t, "favor", None)),
         (vec![62], 1)
@@ -268,9 +380,9 @@ fn day_marks_follow_the_campaigns_day_count() {
     let old = month(&race.trackers);
     race.add_event(Kind::Travel, "30 days");
     let t = &mut race.trackers;
-    t.dismiss_all(&old.notice, &HERE);
+    t.dismiss_all(&old.notice, &HERE, clock_now(&mut race.timeline));
     assert!(said(t).starts_with("Nothing was recorded for End of month"));
-    t.dismiss_all(&month(t).notice, &HERE);
+    t.dismiss_all(&month(t).notice, &HERE, clock_now(&mut race.timeline));
     assert_eq!(said(t), "End of month is dismissed for 3 days.");
     press(t, "race_clock", None, "Enter room");
     assert_eq!(undo_act(t, "End of month"), None);
@@ -280,7 +392,6 @@ fn day_marks_follow_the_campaigns_day_count() {
     assert_eq!(race.file(), before);
 
     // The Timeline's file changed under an edit: both versions stay, and no day is known.
-    let file = race.campaign.path.join(crate::timeline::FILE);
     let first = race.timeline.events()[0].id.clone();
     race.timeline.event_mut(&first).unwrap().title = "Dawn".into();
     race.timeline.touch();
@@ -295,7 +406,7 @@ fn day_marks_follow_the_campaigns_day_count() {
         "{why}"
     );
     assert_eq!(days(t, "month_end"), [0; 0]);
-    t.press_dismiss(&old.notice, &HERE);
+    t.press_dismiss(&old.notice, &HERE, clock_now(&mut race.timeline));
     assert!(said(t).ends_with("so the campaign day is not known."));
     assert_eq!(race.file(), before);
     assert_eq!(fs::read_to_string(&file).unwrap(), outside);
@@ -510,15 +621,16 @@ fn each_write_path_of_the_ledger_holds() {
 fn a_typed_number_and_the_files_new_words_both_stay() {
     let mut race = race();
     press(&mut race.trackers, "race_clock", None, "Fight minute");
-    race.trackers.set_typed(&HERE, "5");
+    race.trackers.set_typed(&HERE, "38");
     let outside = "---\ntrackers_version: 1\nchanges:\n- {id: c-0b51de00, tracker: race_clock, add: 2, why: Typed in Obsidian}\n---\n";
     race.write_file(outside);
     race.trackers.read_disk();
     let t = &mut race.trackers;
-    assert_eq!(t.asking.as_ref().unwrap().typed, "5");
+    assert_eq!(t.asking.as_ref().unwrap().typed, "38");
     assert_eq!(value(t, "race_clock", None), 2);
     t.end_asking(&HERE, true);
-    assert_eq!(value(t, "race_clock", None), 7);
+    let words = "Elapsed race time changed to 40. Bell at 20 and Bell at 40 are due.";
+    assert_eq!(said(t), words);
     assert!(race.file().contains("Typed in Obsidian"));
 
     // A typed value is recorded as a set over the value that the file has now.
@@ -547,19 +659,26 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     press(t, "race_clock", None, "Enter room");
     press(t, "race_clock", None, "Enter room");
     let bell = t.due_rows[0].clone();
-    t.roll(&bell.notice, &bell.rolls[1], true, &HERE);
+    t.roll(
+        &bell.notice,
+        &bell.rolls[1],
+        true,
+        &HERE,
+        clock(&race.timeline),
+    );
     // The Undo of the crossing would leave the roll with no notice.
     let why = undo_act(t, "Enter room");
     let words = "Undo or delete “Wandering, 0:00 to 0:39 roll” first.";
     assert_eq!(why.as_deref(), Some(words));
-    t.press_done(&bell.notice, &[], &HERE);
+    t.press_done(&bell.notice, &[], &HERE, clock_now(&mut race.timeline));
     let first = entry(t, "race_clock", 0);
     assert!(delete(t, &first).ends_with(words));
     let kept = t.ledger.clone();
     let second = entry(t, "race_clock", 1);
-    let shown = t.deletion(t.rules.trackers[0].note, &second);
+    let place = history::Place::History(t.rules.trackers[0].note);
+    let shown = t.deletion(place, &second);
     assert_eq!(shown.label, "Delete 3 tracker changes");
-    assert!(shown.detail.ends_with("and 2 related entries") && shown.related.is_some());
+    assert!(shown.detail.ends_with("and 2 related entries") && shown.related.len() == 2);
     delete(t, &second);
     assert_eq!((value(t, "race_clock", None), t.due()), (10, 0));
 
@@ -567,6 +686,7 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     press(t, "favor", None, "Crowd loves it");
     let favor = entry(t, "favor", 0);
     delete(t, &favor);
+    assert!(t.acts.of("favor/").is_none(), "its result ends with it");
     assert_eq!(undo_delete(t, "Enter room"), None);
     assert_eq!(t.ledger, kept, "A is back whole, and B stays out");
     delete(t, &second);
@@ -598,8 +718,13 @@ fn a_deletion_takes_the_notices_it_raised_and_its_undo_only_its_own() {
     let b = entry(t, "race_clock", 1);
     delete(t, &b);
     assert_eq!(value(t, "race_clock", None), 10);
-    assert_eq!(t.state.due[0].rolls.len(), 1);
+    assert_eq!((t.due(), t.state.due[0].rolls.len()), (1, 1));
     assert!(matches!(b.action, Action::Change(_)));
+    // A ledger that cannot be opened counts nothing.
+    fs::remove_file(race.ledger_file()).unwrap();
+    fs::create_dir(race.ledger_file()).unwrap();
+    race.trackers.read_disk();
+    assert!(race.trackers.unreadable.is_some() && race.trackers.due() == 0);
 }
 
 #[test]
@@ -624,9 +749,27 @@ fn an_unticked_change_stays_with_its_notice_through_a_restart() {
     assert_eq!(checks(&race.trackers), std::slice::from_ref(&two));
     assert!(race.trackers.ticked(&two.1));
     let wagon = race.trackers.due_rows[0].notice.clone();
-    race.trackers.press_dismiss(&wagon, &HERE);
+    race.trackers
+        .press_dismiss(&wagon, &HERE, clock_now(&mut race.timeline));
     race.trackers.recover(&mut drafts);
     assert!(drafts.is_empty(), "Dismiss ends the notice's draft");
+
+    // The notice opens again: with its choices, or after a restart with a question for them.
+    race.trackers.set_ticked(&two.1, false);
+    assert_eq!(undo_act(&mut race.trackers, "Supply wagon"), None);
+    let asks = |t: &Trackers| t.due_rows[0].words.contains("Choose the changes again.");
+    assert!(!race.trackers.ticked(&two.1) && !asks(&race.trackers));
+    let now = clock_now(&mut race.timeline);
+    race.trackers.press_dismiss(&wagon, &HERE, now);
+    race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
+    race.poll();
+    let t = &mut race.trackers;
+    let dismissal = entry(t, "wagon", 0);
+    delete(t, &dismissal);
+    assert!(!t.ticked(&two.1) && asks(t));
+    t.set_ticked(&two.1, true);
+    race.read_again();
+    assert!(race.trackers.ticked(&two.1) && !asks(&race.trackers));
 }
 
 fn put_in_play(campaign: &Campaign, ids: &[Uuid]) {

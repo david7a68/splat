@@ -1,12 +1,12 @@
 //! The history of each tracker and day mark, and the problems of the house rule notes.
 use super::view::result_words;
 use super::{
-    ChangeLookup, Definition, Refused, RestoreFault, Rules, Start, State, Trackers, label, ledger,
-    place_name, removal, restore_op, with_dependents,
+    ChangeLookup, Definition, Refused, RestoreFault, Rules, Start, State, Trackers, ids, label,
+    ledger, place_name, removal, restore_op, turn, with_dependents,
 };
-use crate::design::{count, signed};
+use crate::design::{Acts, count, signed};
 use ledger::{Action, Delta, Entry, Ledger, NoticeRef};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,21 +144,43 @@ pub fn start_words(def: &Definition) -> String {
     format!("Start: {}", each.join(", "))
 }
 
+/// Where the result of a deletion shows.
+#[derive(Clone)]
+pub enum Place {
+    /// Under the history of this house rule note.
+    History(Uuid),
+    /// In place of the result of the act on this object.
+    Result(String),
+}
+
 /// What one Delete takes out: the entry, the others of its press, and the entries on the notices
 /// that they raised.
 pub struct Deletion {
-    note: Uuid,
+    place: Place,
     entries: Vec<Entry>,
     /// The act by its label and changes: `Take seal: Keyring +1`.
     pub name: String,
     pub label: String,
     pub detail: String,
-    /// The changes of other acts that go too. The DM confirms them.
-    pub related: Option<String>,
+    /// The changes of other acts that go too, with their sessions. The DM confirms them.
+    pub related: Vec<(Option<Uuid>, String)>,
+}
+
+impl Deletion {
+    /// Whether the ledger can lose these entries now.
+    pub(super) fn stands(&self, trackers: &Trackers) -> bool {
+        let Trackers {
+            rules,
+            today,
+            ledger,
+            ..
+        } = trackers;
+        !self.entries.is_empty() && removal(rules, today, ledger, &self.entries, false).is_ok()
+    }
 }
 
 impl Trackers {
-    pub fn deletion(&self, note: Uuid, entry: &Entry) -> Deletion {
+    pub fn deletion(&self, place: Place, entry: &Entry) -> Deletion {
         let entries = with_dependents(&self.ledger, entry);
         let (press, others): (Vec<Entry>, Vec<Entry>) = entries
             .iter()
@@ -177,9 +199,10 @@ impl Trackers {
         }
         let related = others.iter().map(|other| {
             let one = std::slice::from_ref(other);
-            result_words(&self.rules, &self.ledger, &self.state, one)
+            let words = result_words(&self.rules, &self.ledger, &self.state, one);
+            (other.session, words)
         });
-        let related = related.collect::<Vec<_>>().join(" ");
+        let related = related.collect();
         let (label, detail) = match (entries.len(), others.len()) {
             (1, _) => ("Delete tracker change".to_owned(), name.clone()),
             (all, 0) => (format!("Delete {all} tracker changes"), name.clone()),
@@ -190,9 +213,9 @@ impl Trackers {
             }
         };
         Deletion {
-            note,
+            place,
             entries,
-            related: (!others.is_empty()).then_some(related),
+            related,
             name,
             label,
             detail,
@@ -200,14 +223,22 @@ impl Trackers {
     }
 
     pub fn delete(&mut self, shown: &Deletion) {
-        let Deletion { note, name, .. } = shown;
+        let Deletion { place, name, .. } = shown;
+        let gone = ids(&shown.entries);
+        let (object, store): (_, fn(&mut Self) -> &mut Acts<Self>) = match place {
+            Place::History(note) => {
+                self.deleted_in = Some(*note);
+                let object = format!("{note} {}", shown.entries[0].id);
+                (object, |trackers| &mut trackers.deleted)
+            }
+            Place::Result(object) => (object.clone(), |trackers| &mut trackers.acts),
+        };
         let mut placed = Vec::new();
-        self.deleted_in = Some(*note);
         let done = self.commit(|rules, ledger, today| {
-            let op = removal(rules, today, ledger, &shown.entries)?;
+            let op = removal(rules, today, ledger, &shown.entries, false)?;
             let old = &ledger.changes;
             for (at, entry) in old.iter().enumerate() {
-                if shown.entries.contains(entry) {
+                if gone.contains(entry.id.as_str()) {
                     let before = at.checked_sub(1).map(|before| old[before].clone());
                     placed.push((before, entry.clone()));
                 }
@@ -216,25 +247,36 @@ impl Trackers {
         });
         if let Err(why) = done {
             let words = format!("“{name}” was not deleted. {why}");
-            return self.deleted.refuse(words);
+            return store(self).refuse(words);
         }
+        self.made.retain(|object, made| {
+            let left = made.entries.iter().any(|e| gone.contains(e.id.as_str()));
+            if left {
+                self.acts.changed(object);
+            }
+            !left
+        });
         let mut words = format!("Deleted “{name}”.");
-        if let Some(related) = &shown.related {
+        if !shown.related.is_empty() {
+            let related = shown.related.iter().map(|(_, words)| words.as_str());
+            let related = related.collect::<Vec<_>>().join(" ");
             words = format!("{words} With it: {related}");
         }
-        self.deleted.done(
-            format!("{note} {}", shown.entries[0].id),
-            words,
-            format!("Undo delete {name}"),
-            move |trackers| {
-                let restored = trackers.commit(|rules, ledger, today| {
-                    restore_op(rules, today, ledger, placed.clone()).map_err(|why| match why {
-                        RestoreFault::Stale(cause) => cause,
-                        RestoreFault::Dependent(name) => Refused::DependsOn(name),
-                    })
-                });
-                restored.map(|_| ())
-            },
-        );
+        let undo = format!("Undo delete {name}");
+        store(self).done(object, words, undo, move |trackers| {
+            let restored = trackers.commit(|rules, ledger, today| {
+                let taken: HashSet<_> = ledger.changes.iter().filter_map(turn).collect();
+                let twice = |entry: &&Entry| turn(entry).is_some_and(|turn| taken.contains(&turn));
+                if let Some(entry) = placed.iter().map(|(_, entry)| entry).find(twice) {
+                    let later = label(rules, ledger, std::slice::from_ref(entry));
+                    return Err(Refused::DependsOn(later));
+                }
+                restore_op(rules, today, ledger, placed.clone()).map_err(|why| match why {
+                    RestoreFault::Stale(cause) => cause,
+                    RestoreFault::Dependent(name) => Refused::DependsOn(name),
+                })
+            });
+            restored.map(|_| ())
+        });
     }
 }

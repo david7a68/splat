@@ -9246,11 +9246,12 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.capture_step("screen-trackers__05-several-chosen");
         let finish_first = |shell: &mut Shell| {
             shell.update_and_notify(|root| {
+                let now = crate::trackers::clock_now(&mut root.app.timeline);
                 let trackers = &mut root.app.trackers;
                 let first = trackers.due_rows[0].clone();
                 let ticks: Vec<_> = first.checks.into_iter().map(|(_, tick)| tick).collect();
                 let here = crate::trackers::view::AskedIn::Trackers;
-                trackers.press_done(&first.notice, &ticks, &here);
+                trackers.press_done(&first.notice, &ticks, &here, now);
             });
         };
         finish_first(&mut shell);
