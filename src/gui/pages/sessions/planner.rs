@@ -1,5 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
+use super::plan::action;
 use crate::gui::kit::list::TreeRow;
 use crate::gui::kit::{RowIds, note_outline::HeadingOrder};
 use crate::gui::{
@@ -351,17 +352,13 @@ pub(super) fn enter_screen(root: &mut SplatRoot, id: Uuid, cx: &mut Context<Spla
     root.show_page(crate::Page::Screen, cx);
 }
 
-fn quiet(key: &'static str, words: &'static str) -> kit::Button {
-    kit::Button::quiet(key, words).density(Density::Read)
-}
-
 pub(super) fn play_action(returning: bool, words_only: bool) -> kit::Button {
     let button = match (returning, words_only) {
-        (true, true) => quiet("session-play", "Return")
+        (true, true) => action("session-play", "Return")
             .name("Return to play")
             .hint("Return to play"),
-        (true, false) => quiet("session-play", "Return to play"),
-        (false, _) => quiet("session-play", "Play session").hint("Start play on the DM screen"),
+        (true, false) => action("session-play", "Return to play"),
+        (false, _) => action("session-play", "Play session").hint("Start play on the DM screen"),
     };
     match words_only {
         true => button,
@@ -396,39 +393,28 @@ fn outline_tools(model: &Outline, at: Option<usize>, cx: &Context<SplatRoot>) ->
         })
     };
     let count = crate::design::count(model.headings.as_slice().len(), "section", "sections");
-    let add = quiet("outline-add", "New section")
+    let add = action("outline-add", "New section")
         .hint("Insert a new section after this one")
         .icon(icons::ADD)
         .on_click(press(Change::Insert(at)));
     let arrows = at.map(|from| {
-        let arrow = |key, icon, name, up, end| {
-            let button = kit::IconButton::new(key, icon, name);
+        let arrows = [true, false].map(|up| {
+            let (button, end) = match up {
+                true => (
+                    kit::IconButton::new("outline-up", icons::MOVE_UP, "Move section up"),
+                    "This is the first section at this level.",
+                ),
+                false => (
+                    kit::IconButton::new("outline-down", icons::MOVE_DOWN, "Move section down"),
+                    "This is the last section at this level.",
+                ),
+            };
             match model.sibling(from, up) {
                 Some(to) => button.on_click(press(Change::Move { from, to })),
                 None => button.blocked(Some(end)),
             }
-        };
-        let (first, last) = (
-            "This is the first section at this level.",
-            "This is the last section at this level.",
-        );
-        kit::h_flex()
-            .gap(XS)
-            .flex_none()
-            .child(arrow(
-                "outline-up",
-                icons::MOVE_UP,
-                "Move section up",
-                true,
-                first,
-            ))
-            .child(arrow(
-                "outline-down",
-                icons::MOVE_DOWN,
-                "Move section down",
-                false,
-                last,
-            ))
+        });
+        kit::h_flex().gap(XS).flex_none().children(arrows)
     });
     kit::wrapping_row()
         .gap(XS)
@@ -447,7 +433,7 @@ fn outline_actions(
     cx: &Context<SplatRoot>,
 ) -> Vec<kit::Button> {
     let (id, base) = (model.session, model.note.revision);
-    let link = quiet("outline-link", "Link")
+    let link = action("outline-link", "Link")
         .name("Link a note at the cursor")
         .hint("Link a note at the cursor or over selected words")
         .icon(icons::LINK)
@@ -460,7 +446,7 @@ fn outline_actions(
                 cx.notify();
             }
         }));
-    let story = quiet("outline-story", "Make storyline…")
+    let story = action("outline-story", "Make storyline…")
         .hint("Turn the unfinished scene at the cursor into a linked World note")
         .on_click(cx.listener(move |root, _, window, cx| {
             let mut open = || {
@@ -487,7 +473,7 @@ fn outline_actions(
             let unique = model.twins(at).len() == 1;
             (!unique).then_some("Give this section a unique name before pinning.")
         };
-        let pin = quiet("outline-pin", "Pin")
+        let pin = action("outline-pin", "Pin")
             .icon(icons::PIN)
             .blocked(blocked);
         actions.push(pin.on_click(cx.listener(move |root, _, window, cx| {
@@ -703,7 +689,7 @@ fn resume_prompt(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
         .density(Density::Read)
         .blocked(blocked)
         .on_click(press(resume));
-    let dismiss = quiet("dismiss-resume", "Dismiss")
+    let dismiss = action("dismiss-resume", "Dismiss")
         .hint("Forget this place without changing the session note")
         .on_click(press(|root, offer, cx| {
             root.app.sessions.dismiss_resume(offer);
@@ -849,7 +835,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
     let missing = || format!("{} · Note missing", place.label);
     let note = root.app.sessions.gv_note_of(place.session);
     let label = note.map_or_else(missing, sessions::Note::label);
-    let prep = quiet("play-prep", "Prep")
+    let prep = action("play-prep", "Prep")
         .icon(icons::HISTORY_BACK)
         .on_click(cx.listener(|root, _, _, cx| {
             let sessions = &mut root.app.sessions;
@@ -879,7 +865,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
             bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
         }
     }
-    let notes = quiet("play-notes", "Notes")
+    let notes = action("play-notes", "Notes")
         .key("Ctrl+J")
         .selected(root.app.sessions.notes_open)
         .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
@@ -894,7 +880,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
             }))
     });
     // End play stays with the other live controls when a long section warning wraps.
-    let end = quiet("play-end", "End play")
+    let end = action("play-end", "End play")
         .hint("Return to prep and clear the session in play")
         .blocked(root.app.sessions.play_lock())
         .on_click(cx.listener(|root, _, _, cx| {

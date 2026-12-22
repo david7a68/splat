@@ -79,12 +79,12 @@ impl Sessions {
         let note = self.notes.iter().find(|note| note.id == session)?;
         let text = std::fs::read_to_string(&note.path).ok()?;
         let at = fight.targets.run_fight(fight.source?)?;
-        let rows = read(
-            &text,
-            session,
-            events,
-            Files::new(&fight.targets, &fight.runs),
-        );
+        let files = Files {
+            targets: &fight.targets,
+            runs: &fight.runs,
+            read: [None; 2],
+        };
+        let rows = read(&text, session, events, files);
         checks::marked(&rows.fight_line(Some(at))?.words).1
     }
 
@@ -147,7 +147,10 @@ impl Sessions {
         };
         match book.events()[at].session {
             Some(note) => self.plan_rows(note, book, files, None).unwrap_or_default(),
-            None => std::rc::Rc::new(Rows::none(files)),
+            None => std::rc::Rc::new(Rows {
+                targets: files.targets.clone(),
+                ..Rows::default()
+            }),
         }
     }
 

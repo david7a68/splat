@@ -124,16 +124,13 @@ pub(super) fn plan_link_to(
 fn unlink(body: &str, link: &PlanLink) -> String {
     let words = &body[link.link.clone()];
     let alone = checks::marked(bare(&link.words)).0.trim() == words;
+    let target = &words[2..words.len() - 2];
+    let (at, left) = match alone {
+        true => (&link.line, ""),
+        false => (&link.link, target.rsplit('|').next().unwrap_or(target)),
+    };
     let mut out = body.to_owned();
-    if alone {
-        out.replace_range(link.line.clone(), "");
-    } else {
-        let target = &words[2..words.len() - 2];
-        out.replace_range(
-            link.link.clone(),
-            target.rsplit('|').next().unwrap_or(target),
-        );
-    }
+    out.replace_range(at.clone(), left);
     out
 }
 
@@ -202,20 +199,9 @@ pub(super) struct Words<'a, 'b> {
 /// The names of the campaign's fights and groups, and its saved runs.
 #[derive(Clone, Copy)]
 pub struct Files<'a> {
-    targets: &'a Arc<Targets>,
-    runs: &'a SavedRuns,
-    read: [Option<Revision>; 2],
-}
-
-impl<'a> Files<'a> {
-    pub(super) fn new(targets: &'a Arc<Targets>, runs: &'a SavedRuns) -> Self {
-        let read = [None; 2];
-        Self {
-            targets,
-            runs,
-            read,
-        }
-    }
+    pub(super) targets: &'a Arc<Targets>,
+    pub(super) runs: &'a SavedRuns,
+    pub(super) read: [Option<Revision>; 2],
 }
 
 impl Plan<'_> {
@@ -347,13 +333,9 @@ pub(super) fn take_played(
     found: &Resolved<Target>,
 ) -> bool {
     let id = targets.occurrence_id(found);
-    match id.and_then(|id| played.get_mut(&id)) {
-        Some(done @ 1..) => {
-            *done -= 1;
-            false
-        }
-        _ => true,
-    }
+    let done = id.and_then(|id| played.get_mut(&id));
+    let done = done.filter(|done| **done > 0);
+    done.map(|done| *done -= 1).is_none()
 }
 
 /// The scenes' whole lines, as the note holds them.
@@ -488,32 +470,20 @@ impl Rows {
         }
     }
 
-    /// A plan with no rows.
-    pub(super) fn none(files: Files<'_>) -> Self {
-        Self {
-            targets: files.targets.clone(),
-            ..Self::default()
-        }
-    }
-
     pub fn scenes(&self) -> usize {
         self.list.iter().filter(|row| row.is_scene()).count()
-    }
-
-    fn target(row: &Row) -> Option<Target> {
-        match row.what {
-            What::Fight(at, _) => Some(Target::Fight(at)),
-            What::Group(at) => Some(Target::Group(at)),
-            _ => None,
-        }
     }
 
     /// Whether the fight or group that `name` links is still to come. `None` when `name` is not
     /// one file.
     pub fn plans(&self, name: &str) -> Option<bool> {
-        let found = self.targets.resolve(name);
-        let found = Some(*found.one()?);
-        Some(self.list.iter().any(|row| Self::target(row) == found))
+        let found = *self.targets.resolve(name).one()?;
+        let is_it = |row: &Row| match row.what {
+            What::Fight(at, _) => found == Target::Fight(at),
+            What::Group(at) => found == Target::Group(at),
+            _ => false,
+        };
+        Some(self.list.iter().any(is_it))
     }
 
     /// The first fight still to come, and the first line of encounter `fight`.
@@ -546,11 +516,8 @@ fn number_scenes(list: &mut [Row]) {
             *nth += 1;
             let place = format!("{nth} of {total}");
             row.name = format!("{} · {place}", row.name);
-            let detail = scene
-                .detail
-                .iter()
-                .fold(place, |all, detail| format!("{all} · {detail}"));
-            scene.detail = Some(detail);
+            let detail = scene.detail.iter();
+            scene.detail = Some(detail.fold(place, |all, detail| format!("{all} · {detail}")));
         }
     }
 }
@@ -566,28 +533,20 @@ pub fn fight_words(
         return (saved.state_words(true), Vec::new());
     }
     let facts = [day.unwrap_or_default().to_owned(), fight.summary.text()];
-    let facts: Vec<_> = facts.into_iter().filter(|fact| !fact.is_empty()).collect();
-    let mut words = facts.join(" · ");
+    let facts = facts.into_iter().filter(|fact| !fact.is_empty());
+    let mut words: String = facts.map(|fact| format!("{fact} · ")).collect();
+    let rating = fight.difficulty.parts();
+    if rating.is_none() {
+        words.truncate(words.trim_end_matches(" · ").len());
+    }
     let mut strong = Vec::new();
-    for (at, (part, is_word)) in fight.difficulty.parts().iter().flatten().enumerate() {
-        let part = part.strip_prefix(" · ").filter(|_| at == 0).unwrap_or(part);
-        if at == 0 && !words.is_empty() {
-            words.push_str(" · ");
-        }
+    for (part, is_word) in rating.iter().flatten() {
         if *is_word {
             strong.push(words.len()..words.len() + part.len());
         }
         words.push_str(part);
     }
     (words, strong)
-}
-
-/// Where a note's words come from: the open draft at its revision, or the file as the last disk
-/// check read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NoteSource {
-    Draft(u64),
-    Disk(u64),
 }
 
 /// Why the plan of the session in play cannot be read, and the DM's next step.
@@ -653,7 +612,7 @@ impl Watched {
 
 #[derive(PartialEq)]
 struct RowsKey {
-    source: NoteSource,
+    words: u64,
     book: Revision,
     files: [Option<Revision>; 2],
     index: Option<u64>,
@@ -666,9 +625,8 @@ pub type FightEnd = Rc<Result<FightSummary, String>>;
 #[derive(Default)]
 pub(super) struct Reads {
     notes: HashMap<Uuid, Watched>,
-    count: u64,
     rows: HashMap<Uuid, (RowsKey, Rc<Rows>)>,
-    fight: Option<(Uuid, Revision, FightEnd)>,
+    pub(super) fight: Option<(Uuid, Revision, FightEnd)>,
 }
 
 impl Reads {
@@ -676,10 +634,6 @@ impl Reads {
     pub(super) fn forget(&mut self) {
         self.notes.clear();
         self.rows.clear();
-    }
-
-    pub(super) fn forget_fight(&mut self) {
-        self.fight = None;
     }
 }
 
@@ -777,14 +731,15 @@ pub struct Scenes {
 }
 
 impl Sessions {
-    /// Where the words of `note` come from now. A file is read once at each disk check.
-    pub(super) fn note_source(&mut self, id: Uuid) -> NoteSource {
+    /// The number of the words of `note` as they are now, in its open draft or its file. Other
+    /// words have another number. A file is read once at each disk check.
+    pub(super) fn words_revision(&mut self, id: Uuid) -> u64 {
         if let Some(draft) = self.session_draft(id) {
-            return NoteSource::Draft(draft.revision());
+            return draft.revision();
         }
         let (check, root) = (self.disk_checks, self.campaign_root());
         let Some(note) = self.gv_note_of(id) else {
-            return NoteSource::Disk(0);
+            return 0;
         };
         let (path, also) = (note.path.clone(), note.also.clone());
         let kept = self.reads.notes.get_mut(&id);
@@ -792,47 +747,38 @@ impl Sessions {
         if let Some(kept) = &kept
             && kept.check == check
         {
-            return NoteSource::Disk(kept.read);
+            return kept.read;
         }
         let body = Watched::look(id, &path, &also, root.as_deref());
         if let Some(kept) = kept.filter(|kept| kept.body == body) {
             kept.check = check;
-            return NoteSource::Disk(kept.read);
+            return kept.read;
         }
-        self.reads.count += 1;
-        let read = self.reads.count;
-        self.reads.notes.insert(
-            id,
-            Watched {
-                path,
-                also,
-                check,
-                read,
-                body,
-                snapshot: None,
-            },
-        );
-        NoteSource::Disk(read)
+        let read = splat_content_ui::note_draft::next_revision();
+        let watched = Watched {
+            path,
+            also,
+            check,
+            read,
+            body,
+            snapshot: None,
+        };
+        self.reads.notes.insert(id, watched);
+        read
     }
 
-    pub(super) fn source_words(
-        &self,
-        note: Uuid,
-        source: NoteSource,
-    ) -> Result<&str, Option<&PlayedFault>> {
-        match source {
-            NoteSource::Draft(_) => self.draft.as_ref().map(|draft| draft.body.as_str()),
-            NoteSource::Disk(_) => match &self.reads.notes.get(&note).ok_or(None)?.body {
-                Ok(body) => Some(body.as_str()),
-                Err(fault) => return Err(Some(fault)),
-            },
+    /// The words that `words_revision` numbered. No fault: the note is gone.
+    pub(super) fn words_of(&self, note: Uuid) -> Result<&str, Option<&PlayedFault>> {
+        if let Some(draft) = self.draft.as_ref().filter(|_| self.selected == Some(note)) {
+            return Ok(draft.body.as_str());
         }
-        .ok_or(None)
+        let read = self.reads.notes.get(&note).ok_or(None)?;
+        read.body.as_deref().map_err(Some)
     }
 
     /// The words of a note that is not open, for a reader that keeps its place.
     pub(super) fn read_snapshot(&mut self, note: Uuid) -> Option<Snapshot> {
-        self.note_source(note);
+        self.words_revision(note);
         let kept = self.reads.notes.get_mut(&note)?;
         let body = kept.body.as_ref().ok()?;
         let read = || splat_content_ui::note_draft::NoteBody::new(body).snapshot();
@@ -863,9 +809,8 @@ impl Sessions {
         files: Files<'_>,
         index: Option<&ContentIndex>,
     ) -> Result<Rc<Rows>, PlayedFault> {
-        let source = self.note_source(note);
         let key = RowsKey {
-            source,
+            words: self.words_revision(note),
             book: book.revision(),
             files: files.read,
             index: index.map(ContentIndex::generation),
@@ -875,13 +820,12 @@ impl Sessions {
         {
             return Ok(rows.clone());
         }
-        let body = match self.source_words(note, source) {
+        let body = match self.words_of(note) {
             Ok(body) => body,
             Err(Some(fault)) => return Err(fault.clone()),
             Err(None) => return Ok(Rc::default()),
         };
-        let draft = self.draft.as_ref();
-        let draft = draft.filter(|_| matches!(source, NoteSource::Draft(_)));
+        let draft = self.draft.as_ref().filter(|_| self.selected == Some(note));
         let (headings, linked, path);
         match draft {
             Some(draft) => {
@@ -1042,14 +986,10 @@ impl Sessions {
 
     /// The Scene field of `session`, and its words.
     pub fn scene_field(&self) -> Option<(Uuid, &str)> {
-        let open = self
-            .scene_drafts
-            .open
-            .filter(|_| self.scene_drafts.open == self.selected)?;
-        Some((
-            open,
-            self.scene_drafts.line().map_or("", |(_, words)| words),
-        ))
+        let open = self.scene_drafts.open;
+        let words = self.scene_drafts.line().map_or("", |(_, words)| words);
+        open.filter(|_| open == self.selected)
+            .map(|open| (open, words))
     }
 
     pub fn open_scene_field(&mut self) {
@@ -1213,26 +1153,24 @@ impl Sessions {
     }
 
     /// Why a run that the plan asked for did not open.
-    pub fn plan_fight_answer(&mut self, why: Option<String>) {
-        if let Some(why) = why {
-            self.acts.refuse(why);
-            self.acts.offer("Open Encounters", |sessions| {
-                sessions.asks.push(Ask::Encounters);
-            });
-        }
-    }
-
-    pub fn encounter_not_opened(&mut self, why: String) {
+    pub fn fight_not_opened(&mut self, why: String) {
         self.acts.refuse(why);
+        self.acts.offer("Open Encounters", |sessions| {
+            sessions.asks.push(Ask::Encounters);
+        });
     }
 
-    pub fn selected_id(&self) -> Option<Uuid> {
-        self.selected
+    /// The fights or the groups as last listed, for the list of an open Add menu.
+    pub fn names_to_add(&self, list: usize) -> Option<(Revision, &ChoiceList<AddFile>)> {
+        let names = self.add_names.as_ref()?;
+        Some((names.revision, &names.lists[list]))
     }
 
-    pub fn add_names(&mut self, plan: &Plan<'_>) -> Arc<AddNames> {
-        let made = || Arc::new(AddNames::new(plan));
-        self.add_names.get_or(plan.fights_revision, made).clone()
+    pub fn add_names(&mut self, plan: &Plan<'_>) -> &Arc<AddNames> {
+        let old = |names: &mut Arc<AddNames>| names.revision != plan.fights_revision;
+        self.add_names.take_if(old);
+        self.add_names
+            .get_or_insert_with(|| Arc::new(AddNames::new(plan)))
     }
 }
 

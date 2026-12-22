@@ -1,6 +1,6 @@
 //! A World reader shows open tasks from the note being played. Carry over owns the
 //! section rule. Earlier sessions are sources for reading only.
-use super::{Played, Sessions, carry, plan::NoteSource};
+use super::{Played, Sessions, carry};
 use crate::{
     lookup::{ContentIndex, NoteFile},
     note_editor::comments::{Commented, without_comments},
@@ -163,7 +163,7 @@ fn completing_a_thread_changes_only_its_visible_box() {
 
 #[derive(Default)]
 pub(super) struct State {
-    cache: Option<((Uuid, NoteSource, u64), Arc<Threads>)>,
+    cache: Option<((Uuid, u64, u64), Arc<Threads>)>,
 }
 
 impl Sessions {
@@ -176,14 +176,14 @@ impl Sessions {
             return None;
         }
         let (path, label) = (note.path.clone(), note.label());
-        let seen = self.note_source(session);
+        let seen = self.words_revision(session);
         let key = (session, seen, index.generation());
         if let Some((old, view)) = &self.threads.cache
             && *old == key
         {
             return Some(view.clone());
         }
-        let body = self.source_words(session, seen).ok()?;
+        let body = self.words_of(session).ok()?;
         let source = NoteFile::session(&self.campaign_root()?, &path);
         let view = Arc::new(Threads::read(session, label, &source, body, index));
         self.threads.cache = Some((key, view.clone()));

@@ -41,7 +41,11 @@ fn read(body: &str, targets: &Arc<Targets>) -> Rows {
         headings: &headings(body),
         linked: &[],
     };
-    let files = Files::new(targets, SavedRuns::none());
+    let files = Files {
+        targets,
+        runs: SavedRuns::none(),
+        read: [None; 2],
+    };
     Rows::read(&words, &[], &[], files, None)
 }
 
@@ -633,8 +637,14 @@ fn a_menu_pick_links_its_own_file() {
     // A frame with no change makes neither the rows nor the names again.
     let mut page = Page::new(&["- [[Fight 7]]\n"]).it;
     let book = Book::default();
-    let first = (page.open_plan(&book, &plan, None), page.add_names(&plan));
-    let next = (page.open_plan(&book, &plan, None), page.add_names(&plan));
+    let first = (
+        page.open_plan(&book, &plan, None),
+        page.add_names(&plan).clone(),
+    );
+    let next = (
+        page.open_plan(&book, &plan, None),
+        page.add_names(&plan).clone(),
+    );
     assert_eq!(first.0.list.len(), 1);
     assert!(Rc::ptr_eq(&first.0, &next.0) && Arc::ptr_eq(&first.1, &next.1));
 }

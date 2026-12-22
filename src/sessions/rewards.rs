@@ -90,7 +90,7 @@ pub struct RunRewards {
     pub offer: Box<RewardOffer>,
     pub status: RewardStatus,
     pub notice: Option<String>,
-    undo: Option<design::ResultOrder>,
+    pub undo: Option<design::ResultOrder>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,14 +103,6 @@ pub enum RewardStatus {
 impl RunRewards {
     pub fn note(&self) -> Uuid {
         self.offer.note()
-    }
-
-    pub fn can_undo(&self) -> bool {
-        self.undo.is_some()
-    }
-
-    pub fn undo_order(&self) -> Option<design::ResultOrder> {
-        self.undo
     }
 }
 
@@ -157,15 +149,19 @@ fn result_words(fight: &str, found: &Found, include_xp: bool) -> String {
         true => format!("{}.", crate::difficulty::xp_words(sum)),
         false => "XP left out.".to_owned(),
     });
-    match found.not_rolled {
-        0 => {}
-        1 => words.push_str(" 1 loot roll was not made."),
-        n => words.push_str(&format!(" {n} loot rolls were not made.")),
-    }
-    match unknown * u64::from(include_xp) {
-        0 => {}
-        1 => words.push_str(" 1 award is not known."),
-        n => words.push_str(&format!(" {n} awards are not known.")),
+    let mut more = |n: usize, one, many, end| {
+        if n > 0 {
+            words.push_str(&format!(" {} {end}.", design::count(n, one, many)));
+        }
+    };
+    more(
+        found.not_rolled,
+        "loot roll was",
+        "loot rolls were",
+        "not made",
+    );
+    if include_xp {
+        more(unknown as usize, "award is", "awards are", "not known");
     }
     words
 }
