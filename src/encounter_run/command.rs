@@ -125,14 +125,13 @@ impl Run {
             .as_ref()
             .map_or_else(|| self.file_now(), |step| step.file.clone());
         step.arrival = arrival;
-        self.unsaved = true;
         if let Some(what) = &joins {
             // An add names other files, so the run file has it before the page shows it.
             let name = self.name.clone();
             self.write_state(&next, None)
                 .map_err(|why| format!("The {what} was not added to {name}. {why}"))?;
-            self.unsaved = self.storage.is_none();
         }
+        self.unsaved = joins.is_none() || self.storage.is_none();
         if edited.is_some() {
             self.steps.pop();
         }

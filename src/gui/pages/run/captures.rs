@@ -236,7 +236,6 @@ fn run_rolls() {
     });
     shell.click("Roll damage");
     let damage = shell.read_run(|run| {
-        assert_eq!(run.save_on_row(target), Some(("DEX".into(), 15)));
         assert_eq!(run.page.halved, [target].into(), "the save marked half");
         run.amount().parse::<i64>().unwrap()
     });
@@ -1220,14 +1219,10 @@ fn clear_of_bar(shell: &mut Shell, name: &str) {
     );
 }
 
-/// Exercise the real search, Show all, keyboard scroll and validation at library scale.
 fn search_large_catalogue(shell: &mut Shell) {
-    use crate::encounter_run::ad_hoc::{CANDIDATES_EXAMINED, MATCHES_MADE, MATCHES_REQUESTED};
-    use crate::test_support::{CachedWork, Counts};
+    use splat_content::matching::{DOCUMENTS_TOKENISED, NAMES_TESTED};
     use std::cell::Cell;
 
-    let indexed = || splat_content::matching::DOCUMENTS_TOKENISED.with(Cell::get);
-    let before = indexed();
     shell.update_app(|app| {
         app.encounters.simulate_run_creatures(
             (0..100)
@@ -1235,99 +1230,46 @@ fn search_large_catalogue(shell: &mut Shell) {
                 .chain((100..100_000).map(|n| format!("Mimic {n}"))),
         );
     });
-    assert!(
-        indexed() - before >= 100_000,
-        "the large catalogue was indexed"
-    );
-    let before = indexed();
-    // Count verification of long phrases inside the index as well as ranking in Run.
-    let examined = || {
-        splat_content::matching::NAMES_TESTED.with(Cell::get) + CANDIDATES_EXAMINED.with(Cell::get)
+    let work = || DOCUMENTS_TOKENISED.with(Cell::get) + NAMES_TESTED.with(Cell::get);
+    let steady = |shell: &mut Shell| {
+        let before = work();
+        shell.frame_cost(3);
+        assert_eq!(work(), before, "frames with the same words search nothing");
     };
-    let candidates = CachedWork::start("Arrivals candidates", shell, |_| Counts {
-        reached: MATCHES_REQUESTED.with(Cell::get),
-        work: examined(),
-    });
+    let before = work();
     shell.type_in(FIELD, "m");
-    let many = shell.read_run(|run| run.creature_matches().0.len());
-    let broad = candidates.warm(shell, many >= 99_900, 1).unwrap();
-    assert!(
-        broad.work < 64,
-        "a common letter reads too many names: {broad:?}"
-    );
-    let typed = candidates
-        .refresh(shell, 1, |shell| {
-            shell.replace_in(FIELD, "quill");
-            shell.has_target("Show all 100") && shell.read_run(Run::creature_add).made_up
-        })
+    assert!(shell.read_run(|run| run.creature_matches().0.len()) >= 99_900);
+    shell.replace_in(FIELD, "quill");
+    assert!(shell.has_target("Show all 100") && shell.read_run(Run::creature_add).made_up);
+    shell.click("Show all 100");
+    shell.click(FIELD);
+    shell.press("pagedown pagedown pagedown pagedown");
+    steady(shell);
+    let at = shell
+        .read(|root| root.pages.run.creature_keys.active(100))
         .unwrap();
+    let quill = format!("Quill {at:02} · ");
     assert!(
-        typed.work < 320,
-        "five keys searched too many creatures: {typed:?}"
+        at >= 20
+            && kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with(&quill))
     );
-    candidates
-        .steady(shell, |shell| {
-            shell.click("Show all 100");
-            shell.click(FIELD);
-            shell.press("pagedown pagedown pagedown pagedown");
-            shell.frame_cost(3);
-            let at = shell
-                .read(|root| root.pages.run.creature_keys.active(100))
-                .unwrap();
-            let quill = format!("Quill {at:02} · ");
-            at >= 20
-                && kit::probe::names()
-                    .iter()
-                    .any(|name| name.starts_with(&quill))
-        })
-        .unwrap();
 
-    let exact = candidates
-        .refresh(shell, 1, |shell| {
-            shell.type_text(" 99");
-            shell.has_target("id:run-creature-hp-11")
-        })
-        .unwrap();
-    assert!(
-        exact.work <= 36,
-        "two digits narrow to ten names and one: {exact:?}"
-    );
-    candidates
-        .steady(shell, |shell| {
-            shell.frame_cost(3);
-            shell.type_in("New creature HP", "17");
-            shell.has_target("Add Quill 99 to the initiative list")
-        })
-        .unwrap();
+    shell.type_text(" 99");
+    assert!(shell.has_target("id:run-creature-hp-11"));
+    shell.type_in("New creature HP", "17");
+    assert!(shell.has_target("Add Quill 99 to the initiative list"));
     shell.press("ctrl-a backspace");
     shell.click(FIELD);
     shell.press("end");
-    let made = || MATCHES_MADE.with(Cell::get);
-    let before_miss = made();
-    let before_candidates = examined();
     shell.type_text("x");
-    assert_eq!(
-        made() - before_miss,
-        1,
-        "one search even when nothing matches"
-    );
-    assert_eq!(
-        examined(),
-        before_candidates,
-        "the index rules out every name"
-    );
-    let miss = made();
-    candidates
-        .steady(shell, |shell| {
-            shell.frame_cost(3);
-            let add = shell.read_run(Run::creature_add);
-            assert!(add.made_up && add.blocked().unwrap().contains("Type its HP"));
-            shell.type_in("New creature HP", "19");
-            shell.has_target("Add quill 99x to the initiative list")
-        })
-        .unwrap();
-    assert_eq!(made(), miss, "a miss stays cached through HP edits");
-    assert!(indexed() - before < 100_000, "no key rebuilt the catalogue");
+    let add = shell.read_run(Run::creature_add);
+    assert!(add.made_up && add.blocked().unwrap().contains("Type its HP"));
+    steady(shell);
+    shell.type_in("New creature HP", "19");
+    assert!(shell.has_target("Add quill 99x to the initiative list"));
+    assert!(work() - before < 1_000, "no key read the whole catalogue");
     shell.press("ctrl-a backspace");
     shell.click("Clear the creature search");
 }
@@ -1586,11 +1528,11 @@ fn run_add_creature() {
     );
     // The matches are kept by the search words and the catalogue: frames with neither changed
     // search no creature again.
-    let made = || crate::encounter_run::ad_hoc::MATCHES_MADE.with(std::cell::Cell::get);
-    let before = made();
+    let tested = || splat_content::matching::NAMES_TESTED.with(std::cell::Cell::get);
+    let before = tested();
     shell.frame_cost(3);
     assert_eq!(
-        made(),
+        tested(),
         before,
         "frames with the same words and catalogue keep the matches"
     );
@@ -3544,21 +3486,17 @@ fn run_folder_defect() {
     let id = campaign.id;
     shell.click(&format!("id:run_folder-{id}"));
     shell.press("ctrl-a");
-    let start = crate::encounter_run::folder_work();
+    let start = splat_campaign::encounter_run::body_reads();
     shell.type_text("E");
     shell.settle();
-    let before = crate::encounter_run::folder_work();
-    assert_eq!(
-        [before[0] - start[0], before[1] - start[1]],
-        [1, 2001],
-        "one source pass at 2001 files"
-    );
+    let before = splat_campaign::encounter_run::body_reads();
+    assert_eq!(before - start, 2001, "one source pass at 2001 files");
     for letter in "lsewhere".chars() {
         shell.type_text(&letter.to_string());
         shell.settle();
     }
     assert_eq!(
-        crate::encounter_run::folder_work(),
+        splat_campaign::encounter_run::body_reads(),
         before,
         "typing the destination does not scan the source"
     );

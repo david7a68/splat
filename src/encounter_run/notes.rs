@@ -126,7 +126,7 @@ impl Run {
         if group.is_some()
             && let Some(total) = self.rows()[first].initiative
         {
-            words.push_str(&format!(" Tied with {name} at {total}, placed after."));
+            words.push_str(&format!(" Tied with {name} at\u{a0}{total}, placed after."));
         }
         let place = state.order.iter().position(|i| *i == before);
         if state.phase == Phase::Running && place.is_some_and(|at| at <= state.cursor) {

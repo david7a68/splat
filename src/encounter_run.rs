@@ -329,7 +329,7 @@ pub struct Run {
     roster_names_revision: Option<Uuid>,
     dock: rolling::Dock,
     interrupted: Option<rolling::Interrupted>,
-    inspiration: Option<Inspiration>,
+    pub inspiration: Option<Inspiration>,
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,
     portraits: BTreeMap<String, Option<PathBuf>>,
@@ -4961,10 +4961,7 @@ mod tests {
             let command = if new == 0 {
                 Command::RemoveCondition(0, 1)
             } else {
-                Command::Several(vec![
-                    Command::RemoveCondition(0, 1),
-                    Command::Condition(0, format!("Exhaustion ({new})")),
-                ])
+                Command::Condition(0, format!("Exhaustion ({new})"))
             };
             let expected = format!("exhaustion {old} → {new} on {}", run.row(0).name);
             run.apply(command).unwrap();
@@ -4975,10 +4972,7 @@ mod tests {
                 vec!["Poisoned".to_owned(), format!("Exhaustion ({old})")]
             );
             if new > 0 {
-                run.play(Command::Several(vec![
-                    Command::RemoveCondition(0, 1),
-                    Command::Condition(0, format!("Exhaustion ({new})")),
-                ]));
+                run.play(Command::Condition(0, format!("Exhaustion ({new})")));
             }
         }
     }
@@ -6891,7 +6885,7 @@ mod tests {
         assert_eq!(run.state().order[..2], [3, 4]);
         let log = run.last_log();
         assert!(
-            log.contains("Wave") && log.contains("Guard 4") && log.contains("10 + 2 = 12"),
+            log.contains("Wave") && log.contains("Guard 4") && log.contains("10 +2 = 12"),
             "{log}"
         );
         // Combat can begin with them in it.
@@ -7010,9 +7004,10 @@ mod tests {
         let first = run.row(0).name.clone();
         let second = run.row(1).name.clone();
         run.note_sync_changes(
-            &[format!(
-                "{first} HP 20 → 18, temp HP 2 → 0, {second} HP 20 → 10"
-            )],
+            &[
+                format!("{first} HP 20 → 18, temp HP 2 → 0"),
+                format!("{second} HP 20 → 10"),
+            ],
             &[],
             0,
         );

@@ -1,6 +1,6 @@
 //! Rolls in a fight: arm an action, choose its targets, roll, and apply the damage.
 use super::dock::{Act, Amount, StandaloneRoll};
-use super::{Command, FocusTarget, Participant, Phase, Run};
+use super::{Command, Condition, FocusTarget, Participant, Phase, Run};
 use crate::rolls::{
     self, ArmedAction, ArmedView, Ask, Chip, Mode, Outcome, Rolled, SpellOccurrence,
 };
@@ -349,8 +349,8 @@ pub(super) enum RowChoice {
     ConcSave(bool),
     ConcRoll,
     Defended(i64),
-    /// A press on the effect with this name.
-    Counter(Counter, String),
+    /// A press on the effect as the menu showed it.
+    Counter(Counter, Condition),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -376,7 +376,7 @@ fn counters(p: &Participant) -> Vec<(String, RowChoice)> {
     for condition in &p.conditions {
         let name = condition.name();
         let mut add = |words: String, press| {
-            counters.push((words, RowChoice::Counter(press, name.to_owned())));
+            counters.push((words, RowChoice::Counter(press, condition.clone())));
         };
         match condition.time() {
             Some(Time::Uses { uses, left }) => {
@@ -998,9 +998,9 @@ impl Run {
                 self.run_command(Command::ConcSave(row, made));
                 return self.follow_with_keyboard();
             }
-            RowChoice::Counter(press, name) => {
+            RowChoice::Counter(press, shown) => {
                 let conditions = &self.rows()[row].conditions;
-                if let Some(at) = conditions.iter().position(|c| c.name() == name) {
+                if let Some(at) = conditions.iter().position(|c| *c == shown) {
                     self.run_command(press.command(row, at));
                 }
                 return self.follow_with_keyboard();

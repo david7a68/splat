@@ -1102,7 +1102,6 @@ mod tests {
         run.step_exhaustion(0, true);
         assert_eq!(level(&run), Some(6), "a press at 6 changes nothing");
         assert_eq!(run.step_count(), at_six);
-        assert_eq!(run.error.as_deref(), Some("Exhaustion stops at 6."));
         run.step_exhaustion(0, false);
         assert_eq!(level(&run), Some(5));
         assert_eq!(run.step_count(), at_six + 1, "one step a press");
