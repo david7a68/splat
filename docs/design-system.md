@@ -2855,294 +2855,125 @@ change; results explaining which entry an encounter will use are Small muted tex
 
 ## Campaign
 
-Campaign's header counts chosen entries only. Put `Reload from disk` last in the header
-on the Packages tab while the selections are clean. Flags appear once in the content issue
-count. Use the warning colour and put the icon before the words (`⚠ 1 content issue to repair`).
-Remember whether the DM collapsed the list. Encounters uses the same helper, words and size. A missing entry counts once even when it is
-the only issue. When encounters have broken references, append their count after the total
-(`3 content issues to repair · 1 affected encounter`). The expanded list names the owners
-and gives the missing entry’s name when known. Each repair that opens Library names the
-entry and the affected line. For a group or encounter, Repair goes to
-the member row that holds that link, even when two repairs open the same file. Each flag's
-repair choice and file line start at its words. Put `Save selections` directly below the tabs,
-before notices, repairs and review. Its clean state says `Selections saved`. Beside Apply, say
-`Saving selections leaves these changes for review.` If Apply is blocked, show its reason there.
-Ask the DM to tick a change only when there is an available checkbox. During a new check, show
-its progress and block Apply. When every row is blocked, keep each reason, omit Apply and explain
-that the entries stay in the campaign. Show what Apply does above available rows.
-List the changes that can apply first, then the unavailable changes with their reasons and
-disabled boxes. Count only available changes in the rail. Its count opens Packages at
-the first change. The Campaign link still opens the last tab in use.
+The header counts the package entries in use: `41 package entries available`, or `after saving` while
+edits wait. `Reload from disk` stands last in the header of the Packages tab while the choices are
+clean.
 
-On Packages, give the Ctrl+S hint to the focused repair or package choices.
-A closed repair cannot take the key. From navigation, omit the hint if the target is ambiguous.
-Place Repair below the message at its text edge. Each repair replaces only its own diagnostic.
-The rail names a repair separately from the selections draft and reopens its editor. Offer a
-file menu for several repairs. While a selection draft is open, a choice on another page waits
-for Save or Discard. Adding a package without choosing it is still available. Check registration
-overlap and namespace before making any folders.
+On Packages, `Save selections` stands directly below the tabs, before notices, the review and the lists,
+and stays in view. The notices, the review and the content issues share one scroll area above the lists.
+The package list and its entries take the height below them, and each scrolls in its own column. Results
+go to the pane's footer, so no result moves the save row or the lists. The footer shows a failed Save, the results
+newest first, then each chosen package that Splat cannot find. A page with no lists to show (the load
+failed) puts its error at the top, where an empty state starts. A blank page with its only message at the
+bottom looks as if it did not load.
 
-Keep the save row visible while scrolling. Give the package list and its entries the height
-below notices, repairs and review. Each list scrolls in its own column. The review shows
-whole rows and offers Previous and Next when the list is long. Show more rows in a taller
-window. Keep the notices, repairs and review in one scroll area with room below for the
-package columns. The pane brings a control that gains focus into view.
-Pin the footer below the lists. The footer holds every live result with an Undo (a
-bulk package selection, discard, a written Campaign.md or manifest, a found folder, a removed package, each repair's discarded draft),
-newest first, then each failed write and the page's errors, then the latest Apply result and the package warnings (a faulty manifest, a chosen package that is not available, with their
-actions). Each Undo stays with its own object and action until it is used or its object ends it; a failed Undo
-keeps it. Every live Undo, the page's and the repairs', shares one order, newest first, so a second repair's
-Discard keeps the first one's Undo below its own. A campaign change ends the open campaign's Undos at the change,
-also while the page is hidden. A plain result gives way to any newer result. The page's body ends where the footer
-starts: the package columns clip their painting and their clicks to the page's viewport, so nothing of the page
-shows or takes a press under the footer. Rows below it come into view as the page scrolls, by Tab or by a screen
-reader's focus.
-So no result, error or package warning moves the save rows, the repairs or the package list. A page with no package
-list to show (a load failed: a missing Campaign.md, a load that stopped) draws its errors as its content, at the top
-of the page below the tabs, where an empty state starts, not in the footer: a blank page with its only message at
-the bottom looks as if it did not load. For a missing campaign folder, show its path once with
-`Choose the new folder…` and `Create campaign folder` in that order. Offer `Try again` if a load stops. Keep unrelated errors.
+**Content issues.** Show one fold with the count (`3 content issues to repair · 1 affected encounter`).
+A missing entry counts once, whatever number of notes need it. Open the fold when a file cannot be read or
+`Campaign.md` has a fault, and keep the DM's choice after that. Each issue offers its repair, and each repair
+opens the file in Library, at the line that holds the link (`Repair Bridge Ambush in Library · line 14`). Campaign has no
+second editor. The inspiration rule offers `Choose in Rules and runs`. List the affected encounters below; each opens in
+Lookup.
 
-Put `Add package…` beside Packages. It opens Manage packages in Library. An existing
-Library draft blocks both ways to open Manage packages. Offer `Return to Library draft`.
-Explain packages in Manage packages and in an empty list. Keep the width the DM chose
-for Packages and give its entries the remaining room. Keep long entry names, details and dependency reasons on one line with
-an ellipsis and full text on hover. Align the right edges of the save row, repair and entry
-search. Leave `S` before the page's scroll bar.
-Give `Save repaired note` room first at that edge. A long state (`Not saved. …`) or lock reason
-wraps beside it.
-Show the cause of an invalid note once, in the message above its repair. Opening Repair puts
-the caret at the start of the affected line. Put a discarded repair's Undo in the footer.
-A successful repair refreshes the dependencies and the Save check. Other repair drafts and
-pending package selections stay open. The note
-cannot be read, so the message, the repair's `Invalid` and that cause are all errors (R41), from the repair's one
-diagnosis. Discard returns to the unreadable file, so its cause follows the result; the next edit ends the
-result. Limit the repair editor to one third of the window height or 320 px, whichever is less,
-to keep the save row and the first entries in view.
-Below the repair's save row, an `L` gap and the package list's one hairline
-separate the repair from the list; the repair adds no second rule. Invalid YAML uses plain words and marks the line to fix.
-The reason above names the file, so the `Repair` heading has no path. A repair draft's save-row state comes from
-the draft as Save checks it, as in Library: while Save would refuse it, the state says Invalid and Save is blocked
-with the cause; Unsaved and a primary Save come only when Save would write it. Save's check without writing is the one World's repair uses (the path rule, YAML, identity,
-campaign ownership). Each repair keeps its answer and asks again only when its draft changes, so the page never
-reads the disk or parses a draft on an unchanged frame. A Save that fails on the disk (read only, missing, a write
-error) is an action-time failure: that repair's state slot says `Not saved`, and its cause is a reason in the
-footer (`Notes/Broken.md is not saved. This file is read only. Make it writable, then Save again.`), until its next edit, its successful Save, a reload or another campaign. The failure shows only there:
-a valid draft says `The repair to Notes/Broken.md is ready to save.` The selections lock asks the DM to save that repair first. While the failure shows, `Save repaired note` stays open for a retry but is secondary; the next
-edit gives the primary back. A refusal that Save's own check finds at Save is Invalid with its cause, never `Not
-saved.` Another repair's edit, Save or failure leaves it. Each
-repair editor's accessible name holds its file (`Note text: Notes/Broken.md`), in Campaign and World. A repair blocks the package save
-only when nothing is known of its file: its properties do not parse, its bytes are not text, its reading dropped a value, or it
-names what it requires by key or link. While such a file stands, no write of the choices drops one: Save selections, Ctrl+S
-and `Remove from this campaign` wait, and say why. A note that fails a later check and names what it requires by id is known:
-what it requires stays ticked and locked, `needed by Old Tower (Notes/Old Tower.md)`, as for a valid note, and Save stays open. While a repair blocks the package save, its reason (`Fix Notes/Broken.md first.`) sits on its own line below `Save selections` at every width, so the
-first edit in the repair moves nothing.
+**A missing file or folder is a warning.** For a missing campaign folder, show its path once, with
+`Choose the new folder…` and `Create campaign folder`. For a missing `Campaign.md`, `Write Campaign.md again`
+writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default packages.
+Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and `Try again`.
 
-Included automatically sits below packages in the left column. Show resolved requirements the DM has
-not chosen directly. The name opens Lookup. Its menu lists the notes that need it and opens them in
-Lookup. Show missing entries expands the existing repair list. Use the same folder labels as Library
-to tell apart packages with the same name. Short package lists fit their rows. A package row shares one hover and selection
-fill across the checkbox, name and menu. The checkbox changes inclusion, the name shows the
-entries and the menu opens the package actions. Only a whole package has a full tick and
-`All chosen · 2,065 entries`. Choosing every current entry by hand leaves a mixed box and
-`6 of 6 chosen`. Count required entries separately (`5 of 6 chosen · 1 required`). Keep
-those entries ticked and locked, even when a package has only required entries. Name the
-campaign notes that use them. The page header puts `Open campaign entries` before the total
-package count, which includes required entries. With edits pending, say how many package entries will be
-available after saving. A wide entry list keeps the source path within two reading measures of the name. A package whose manifest
-has a fault leads its count with the fault's icon in its tone (amber warning for a deleted manifest, red error for
-one that cannot be read), as the About row does; the message above names the fault, and the row's accessible name
-says it in words (`Manifest deleted · 5 of 6 chosen`). A package's heading shares the
-centre line with its mode and the actions `Choose whole package` and `Clear whole package`.
-These change the whole package, even with a filter. Show the matches and the total. Both
-searches keep the same filter and accept arrow keys. Say `No entries match. Try fewer words.` for no matches.
-Clicking an entry name, pressing Enter, Ctrl+click, middle click and the row menu open Lookup.
-Press Space in the list or use the checkbox to change a choice. Leaving a whole package explains
-that future additions are excluded and offers Undo for that package.
-A partial package or a package with only required entries reports a mixed box. Its description
-gives the count and the effect of a press. A press includes the whole package and its future
-entries, even when the package is empty. A bulk action has Undo for that package until the
-next edit to it, Save, Discard or reload.
+**The choices.** A package row shows the box, the name and the count. The box includes the whole package, the name shows its
+entries. Only a whole package has a full tick and `All chosen · 2,065 entries`. When the DM ticks every entry one
+by one, the box stays mixed and the row says `6 of 6 chosen`: a whole package also takes future additions, a list of entries does
+not. Count required entries separately (`5 of 6 chosen · 1 required`). They stay ticked and locked and name the notes
+that need them (`needed by Old Tower`). The package's heading holds `Choose whole package` and `Clear whole package`. These
+change the whole package, also with a search. The heading then counts the matches.
 
-For imported package changes, Select all and Clear all affect all eligible changes across pages.
-Show how many ticks are on other pages. A change on hold shows its reason and links to the note
-or sheet in Library when the check could identify a file. Back keeps the ticks.
-Moves update the sheets and keep old notes. If only some writes succeed, review the remaining
-sheet updates or refresh the party. Offer unused notes for removal in a separate review.
-Only an approved removal archives a note.
+In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To untick one entry of a
+whole package turns it into a list of entries and says that future additions are not included. Each bulk change has one Undo for
+that package, until the next edit of it. A wide list shows the source path within two reading measures of the
+name.
 
-A missing Campaign.md is a warning, as a missing manifest or folder is (R41). It states whether Splat holds the last read copy and counts its packages and rules. Writing
-held text requires an explicit action. With no copy, `Write a new Campaign.md` sits beside the explanation
-that the DM can write a new one with the default packages (`Campaign.md is missing, and Splat has no copy. You can
-write a new one with the default packages.`). A missing or changed Campaign.md ends `Undo discard` of the package
-choices: the discarded draft belonged to the file as it was.
+`Included automatically` stands last in the package list. It holds the requirements that the DM did not choose. A name
+opens Lookup, and the row's menu opens the notes that need it.
+
+`Add package…` stands beside the Packages heading and opens Manage packages in Library. A Library draft blocks it.
+
+When `Campaign.md` changes under a selections draft, Save waits: `Package selections changed on disk. Review your
+selections, then discard them to see the file.` Discard has Undo while the file holds the same choices.
+
+**The review of imported entries.** List the changes that can apply first, each with a tick, then those on hold with their reasons.
+A change on hold opens its file in Library when the check knows it. `Select all` and `Clear all` act on every available change.
+Each list scrolls in place, so Apply stays in view. Say what Apply does above the rows. Beside Apply, say
+`Saving selections leaves these changes for review.` or why it is blocked. With every row on hold, leave Apply out. After an
+Apply that wrote only in part, name each change that did not finish. The rail counts the available changes (`4 to review`), and its count opens Packages. The Campaign
+link opens the last tab in use.
 
 ### Packages
 
-From Campaign, Add package focuses Package folder. From Library, Manage packages focuses Name.
-Discard in New package keeps the name, parent folder and campaign choice for Undo until a new edit
-to that section or a campaign switch. Registration keeps its own fields. Folder is one editable field with a suggestion menu, then
-help. Typed words and the chosen value (`Main folder`) share one baseline, centred in the field. Suggestions include existing folders, use the combo arrow and normal text colour, and permit a new
-subfolder on save. New packages default to the parent of the last registered package. New package has Browse
-beside Folder and the full destination below it. Creating a package opens its first entry form.
+Campaign's `Add package…` focuses Package folder. Library's Manage packages focuses Name. Manage packages holds
+three groups: Add a package folder, New package, and Registered packages, each with Unregister. New packages go beside the last
+registered package until the DM types or browses for another parent folder. The line at Create says the full destination
+(`Will create …`) or why it is blocked. Creating a package opens its first entry form. Discard in New package has Undo.
 
-A copied package folder names the original under Add folder and puts its ID in Technical details. Add folder
-is blocked. The warning says the fact once; the kept line under Add folder says the next step, `Register it as a
-new package to add it.`, and the same words are Add folder's hover and accessible description. `This folder is a
-copy.` shows nowhere. Bordered `Register as a new package` sits on the warning's action
-line, above Technical details. It asks for a name, writes independent package and entry identities, and has
-one Undo for all files. Say `Registered “Ashen Reaches”, with no entries chosen for this campaign.`
-or `Registered “Ashen Reaches”, with every entry chosen for this campaign.` When the DM changes
-the selection or uses the copy in encounters, shorten the result to `Registered “Ashen Reaches”.`
-and keep Undo. Start the use checkbox off when the original is in use.
-Keep the warning above the `Register a copy` Label title and fields. The form has
-inline creation's one order: the use checkbox and its help, then `New package name` with `Register` at the end of
-its line, then the kept line with quiet Cancel at its start and the reason after it. `Register` keeps that one
-word, so it never changes width. Like `Create package`, it is primary when the name is ready.
-Cancel closes the form without writing
-and keeps the name and the campaign choice for reopening. When the choice is off, help says the campaign keeps
-the original and the copy is registered but not chosen. When on, it says every entry is used, including future
-entries. Help under a field or section is `design::help`: `Small` muted words at `READER_MEASURE`. `Use the copy in encounters` keeps roster names, counts and changes, with one Undo. After registration,
-quiet `Undo package registration` sits on the message line, as every Undo after a message does, and bordered
-`Use the copy in encounters`, without an icon, sits on the next line: its border starts at the message words. The choice names what it changes, in its result's words: its result `Encounters now use the
-copy.` keeps `Undo source change` on its
-message line; after an outside change that Undo is blocked with its reason.
+**A copied package folder** has the ID of the original, so `Add folder` is blocked: `Register it as a new package to add it.` The
+warning names the original and offers `Register as a new package`. That form takes the use box, the new name and `Register`.
+Start the use box off when the original is in use. The help says what the choice means for this campaign. Cancel keeps the typed name.
+Register writes new package and entry IDs, with one Undo for all files: `Registered “Ashen Reaches”, with every entry
+chosen for this campaign.` The result also offers `Use the copy in encounters`, which keeps roster names, counts and
+changes and has its own Undo. Undo of the registration refuses while a campaign uses the package, and names that campaign.
 
-Unavailable packages keep their last known display name. Older unnamed selections say `A package that is no
-longer on this computer`. Count affected campaign entries when references are known, with Remove from this
-campaign and Find the folder… beside the message. Only Technical details shows IDs: on Campaign it is a link
-among the message's choices, and while it is open the message's words end with `Package reference: <id>.`.
-Removing an unavailable package has Undo and offers each affected encounter as a choice; the message's icon
-centres on its first line. Unregister keeps the last folder in Settings. Library
-says `Unregistered “<package>”. Its files stay in <folder>.` Check that the original folder
-still holds the same package before restoring it. Library offers `Undo unregister <package>`
-or the shorter `Undo unregister` when space is tight (M9). Keep the success result in the pane’s
-message footer below the form so the scope, search and list stay in place. If Undo fails,
-keep the result and Undo with the error. Campaign
-offers Register it again.
+**A package that Splat cannot find** keeps its last known name. Show one warning in Campaign's footer that says where it was, and
+names up to three notes that need its entries, then a count. Splat searches beside the known package folders. One match gets `Use this
+folder` first, and an unregistered package gets `Register it again`. `Find the folder…` starts beside the old folder and checks the
+ID: `The folder <folder>/ holds a different package. Choose the folder that holds Ashen Marches.` `Remove from this campaign`
+comes last and waits while choices are unsaved. Recovery and removal have Undo. Only Technical details shows the ID.
 
-Missing-package recovery searches beside known package folders. A unique match gets bordered secondary Use
-this folder before Find the folder…; these repairs are bordered secondary. Remove from this campaign is a red
-choice that loses something: it comes last (ruling R21), exactly `L` after the choice before it when it shares
-their line, or on a line of its own `M` below them when it wraps. Each package fault is one typed message in the page's footer (`FaultMessage`), so the package
-list keeps one place. Show one warning naming the old and new folders, `It was in <folder>/.`, and the
-campaign notes that use its entries in its words (`Bridge Ambush and Shrine of Cinders use its entries.`); each
-note is a safe choice of the message, `Open <name>`, which opens it in Lookup (a plain file is named only). A
-note or a plain file uses an entry through a reference field, or a link or an embed that its reader shows (by
-name, path, key or id); one function answers which notes use a package (`PackageSelection::campaign_users`, from
-the campaign folder's index, `Folder::users`) for this message, the package list and the removal's warning. For a
-package Splat cannot find, it answers from what the package held when the page last saw it; when it never saw
-it, the words say Splat cannot tell which notes use it, never that none do. A note whose requirements Splat
-cannot read, or a Splat note that does not parse, may use any entry: the words name its file (`Splat cannot
-read what Ledger.md needs, so it may use them.`). A link leads where Lookup follows it (`content::links`): a
-name that a campaign copy (the campaign's own, not a package's) shares with its original opens the copy, so it
-is no use of the original. After `Remove from this
-campaign`, the result says what was done first, a success with its Undo (`Ashen Marches removed from this
-campaign.` with `Undo remove Ashen Marches`); the warning about the notes that still use its entries
-follows it (`Bridge Ambush and Shrine of Cinders now use entries Splat cannot find.`), with one `Open <name>`
-choice per note, four at a time. First, Previous, Next and Last move between groups of notes.
-Use the file path to tell equal names apart in these actions, in dependency repairs and in the removal review.
-Identify the campaign record by its file name and omit its Lookup action. Keep other issues and repairs visible.
-Remove waits until the DM saves or discards pending package choices. A recovery's result names the folder (`Ashen Marches found in <folder>/.` with
-`Undo recover <folder>`). The choices start at the warning text, below its words, in this order: the repairs
-(Use this folder, Find the folder…), the `Open <name>` choices, Technical details, then Remove from this campaign.
-A refused folder pick is the answer to the DM's last act, so it comes first in the footer, above the package
-faults (ruling Q-x); it ends with the next act, when its package is found, or when the page loads again. Say Splat cannot find the
-package only when there is no match. Use Body text throughout the missing-package sentence. The picker
-starts beside the old folder and checks identity before restoring registration. A folder that holds another
-package says the fault first and names both: `The folder <folder>/ holds a different package. Choose the folder
-that holds Ashen Marches.` Both recovery paths have Undo. Each Undo belongs to its own result, with that
-result's folder and registration: a later recovery of the same package, in any campaign, ends it.
+Unregister keeps the files: `Unregistered “<package>”. Its files stay in <folder>.` It says how many campaigns lose its entries. Its Undo
+checks that the folder still holds the same package.
 
-A broken or deleted package manifest leaves its entries available and names the manifest fault. Campaign offers
-bordered Open in Library first for unreadable manifests, then `Replace with a basic <file>`. Name the real file.
-The message gives the fault and explains what replacement will do. The actions
-start at the warning text, below the words. While campaign changes wait, each write's choice is blocked with its
-reason.
-Campaign Packages and the Library details row say `The package manifest was deleted. Entries are still available.
-Write it again, or restore it from a backup.` and offer `Write the manifest again` for a missing file. The old
-file name is not stored. An existing file offers `Replace with a basic <file>` and warns that other fields
-will be dropped. Keep the registered identity and reload. Writes show the success message `<file> was written
-again.` and `Undo write <file>`, one verb for both, naming the file written, for a missing or a replaced file. The
-message goes on to say what the file holds now and, for a replaced file, what Undo gives back: `It now has the
-package’s name and ID in the current format. Undo puts your old text back.` On reload, if that file no longer holds the
-written text, the message and its Undo go away.
+**A broken or deleted manifest** leaves the entries available. Campaign lists it as a content issue with `Open <package> in Library`.
+Library offers `Write the manifest again` for a missing file and `Replace with a basic <file>` for one that cannot be read, and warns that
+other fields will be dropped. Both keep the registered ID and have `Undo write <file>`.
 
 ### Rules and runs
 
-This tab and [Link and folder](#link-and-folder) each use one scroll pane. Leave `S`
-before the scroll bar. Put two equal columns side by side when each has at least `READER_MEASURE`
-and the gap is `XXL`. Limit each to `FORM_WIDTH`. In less space stack the groups in the same
-reading and Tab order.
+This tab and [Link and folder](#link-and-folder) each use one scroll pane and `kit::FormLayout`: two equal
+columns when each has room for a reading measure, else one column in the same reading and Tab order.
 
-Keep `Save run settings` fixed above the right edge of the scrolling fields. Group initiative and inspiration first,
-then Difficulty and House rules in play. Under Difficulty, show `Using the campaign party`
-or `No campaign party` above `Use a fallback party`. Let the DM edit the fallback even when
-the campaign has a party. Keep the steppers visible and disabled when the switch is off. Keep the
-last size and level, including unfinished input, when the DM switches the fallback off and on
-before Save or Discard. While the fallback is on, both numbers must be valid to save. Show the
-lock once above the fields. Put unread rule warnings above both columns and the reason that making
-a house rule note is blocked beside its button. The saved fallback applies only without a campaign party.
+`Save run settings` stays above the scrolling fields. Group initiative and inspiration first, then Difficulty and
+House rules in play. Show the inspiration choice only when the packages have more than one rule. Under Difficulty, say `Using the campaign party` or `No campaign party`
+above `Use a fallback party`. The fallback applies only without a campaign party, but the DM can edit it at any time.
+Its steppers stay visible and disabled while the box is off, and keep the last size and level when the DM switches it
+off and on. While it is on, both numbers must be valid to save.
+
+Say once above the fields why the page is locked. Choices in `Campaign.md` that Splat could not read show above both
+columns, and Save replaces them. When the file changed the same rule after the DM's edit, Save waits for
+`Keep my changes` or Discard. The reason that a house rule note cannot be made stands beside its button.
 
 ### Link and folder
 
-Start with the campaign name, its folder and `Edit details…`, followed by the D&D Beyond link
-and Session folder. Put Technical details after both groups. Group Run, Encounter and Group folders in
-the second column. Use the [Rules and runs layout](#rules-and-runs). A combat folder or rules
-draft leaves the session folder, D&D Beyond link and campaign name open for editing. Switching
-campaigns or changing the campaign's location waits for those drafts.
+The first column holds the campaign's name and folder with `Edit details`, then D&D Beyond, then Session folder. The
+second holds the folders for runs, encounters and groups. Technical details comes after both. Each block has its
+heading with its state and one action, its field with help, its save row, and its own messages below. So a
+refusal or a warning never moves the field that it is about.
 
-The first folder's field is `Session folder`. Give all four folders a Browse action that
-fills the field and leaves the change pending. Missing run and session folders offer
-`Edit run folder` and `Edit session folder` and focus the corresponding field. The D&D Beyond
-picker follows the column width even when locked. Keep the four folder Save buttons equally wide
-with centred words. Show status only for changes and problems. Folder help names its files and permits
-a folder in an Obsidian vault. When offline, show `Not connected` with the offline icon and an
-inline Settings link. Add `Showing the saved name.` when there is a saved link.
-Once connected, fetch the campaign list when the picker first appears. Distinguish duplicate
-names by DM or ID before selection. Refreshing the list keeps Undo for the saved link.
+`Edit details` replaces the campaign block with the details form. It holds only the open campaign.
+Ctrl+S saves the form that has the focus. Only the form that owns the key has a primary Save. An unsaved folder or
+rule leaves the other forms open, but the campaign cannot change until the DM saves or discards it.
+A fight locks the page, with the one act that ends the lock: `Pause the fight` for a live fight, `Close the fight` for setup and results.
 
-A change to the session folder also holds the campaign open. A missing folder alone does not.
-Saving the folder waits for the DM to finish any open Session form with changes. It also waits
-for the session note and template to save.
+Every folder field has Browse, which fills the field and leaves the change unsaved. A folder inside the campaign shows as a
+relative path. The encounter and group folders must stay inside the campaign and outside Campaign Package. They apply to new notes and copies;
+Splat moves no existing note, so the help reminds the DM to update path links after a move by hand.
 
-A session-folder change counts notes, events, templates and recordings left behind, and says what the safe
-choice costs: `If you save without moving, Splat no longer shows these files.` Offer Move files and save
-or Save without moving. The Link and folder pane is one block per value (ruling R24, `design::ValueBlock`):
-its heading row, its field with its help, its save row, then the save row's own messages `S` below it.
-Ctrl+S saves the focused details or folder form. A blocked form keeps the key.
-Only the key owner can have a primary Save.
-Edit details replaces the campaign folder block with the details form and brings it into view.
-Show and save details here only for the open campaign. Ctrl+S leaves other campaigns' edits alone.
-The encounter and group folders apply to new notes and copies. Keep existing notes in place.
-The DM can correct either destination with an unsaved encounter or group open. Show Invalid
-for a bad saved path and Not saved for a failed write. Keep the draft for another try.
-Both must be inside the campaign and outside Campaign Package. Say so in each field’s help. The encounter folder help also reminds the DM to update path links after moving notes.
-The heading rows have one
-form (`HeadingRow`): the heading, its note (a state) on the same line, and its action at the right edge, one
-control high. The session folder's warning, its save error and its move result are its block's messages (the
-typed `Row` place), so the first typed letter, a refusal or a move never moves the save row or its field; they
-may move the blocks below. The link's and the details form's messages stay in the pane's footer. While a run locks the page, show the available exit once above the first block.
-Use `Pause the fight` during play and `Close the fight` in setup and results.
-The switcher gives the same advice and offers `Back to fight`. On this page, each locked control keeps it on hover and in its
-accessible description. Folder help
-uses `design::help`. The save row's commit place holds
-`Save session folder` in every state: while the current folder keeps files it waits, disabled with its reason, and Move files
-and save and Save without moving are the warning's quiet choices under it, so a second press where Save was never
-moves files. Refuse collisions and copy every owned file before changing the manifest. A run-folder
-change counts saved files left behind. The run folder keeps the same commit rule (ruling M4): `Save run folder`
-holds its place in every state; while the folder change leaves saved runs it waits, disabled with its reason
-(`Choose below to move the runs or not.`), and Move runs and save and Save without moving are the folder warning's
-two choices in the block's messages under it, offered only while no run and no encounter draft locks the folder. A choice's answer
-(a failed move) shows in the frame after its press, as every footer press's does. The warning says the DM
-cannot undo a folder move. Count unreadable files and other campaigns’ saves separately.
-A duplicate ID blocks Move. Move runs and save checks the reviewed names and bytes again.
-It copies only verified runs of this campaign without replacement, saves the settings,
-then removes unchanged originals. If the system cannot confirm a copy or the settings, Splat keeps both
-sets of files and shows the warning. Save without moving leaves files in the old folder. Block
-run-settings saves while a run is open. Name Pause for a live fight and Close for Setup and ended fights. Folder changes name hidden unfinished runs and their states. A move
-result gives counts and destination without another Saved label. A moved run has confirmation and `Undo move <fight>`
-until the next note or plan edit.
+**Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost: `If you save without
+moving, Splat no longer shows these files.` The run folder does the same for saved runs, with unreadable files and
+other campaigns' runs counted apart. The Save of that folder waits, disabled, and the warning below it offers the two choices: `Move files
+and save` or `Move runs and save`, and `Save without moving`. So a second press where Save was never moves files.
+A move of runs copies only verified runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals. It says before the
+press that it has no Undo.
+
+**D&D Beyond.** The link applies at once and has Undo. The picker names two campaigns with one name apart and says why one is
+blocked. Splat reads the campaign list when the block first shows. While signed out, show `Not connected`, the saved name and a link to
+Settings.
 
 ## World
 
