@@ -1010,8 +1010,8 @@ an input is not a key.
 
 The app does not yet meet these rules:
 
-- Find skips related links and an embed’s `From` label. On the DM screen, only the
-  Lookup tile has a find bar.
+- Find skips related links and an embed’s `From` label. On the DM screen, only
+  Current scene, a pinned section, a pinned entry and Lookup have a find bar.
 - A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
 - On a soft wrap, Up and Down can land one stop away from the position a plain text field would choose.
 
@@ -1113,8 +1113,7 @@ right.
 - Save waits, in this order, for the DM's choice about a changed file, for something outside the draft, for a
   change, and for a value that is wrong. The reason is on a line under the row. `No changes to save.` is only
   a hint.
-- `Cannot save yet` shows only for a draft with changes. A clean draft that Save can repair names the repair
-  with the warning icon, and Save is open.
+- `Cannot save yet` shows only for a draft with changes.
 - With no changes, a form that closes shows `Cancel` in the place of `Discard`. When the file has changed, there is
   no Discard: the DM chooses a version.
 - Save is primary only while it can run and has the keyboard shortcut. It then owns the primary over the
@@ -7316,51 +7315,34 @@ ui-state.json, not with the campaign. Include numbered rows in a short scroll ar
 
 ## Icons
 
-Icons are Phosphor Regular (MIT), from the bundled font (`assets/fonts/Phosphor-Regular.ttf`).
-`.gitignore` forbids committed images, so icons are glyphs or drawn shapes. All icons come from
-`gui::icons`, which names only glyphs in use (`icons::RUN`, `icons::WARN`, …); `icons::phosphor::*` holds
-the raw glyphs. The code points live in `design::icons` (which `gui::icons` re-exports), so a state
-method names its icon from there; to add a glyph, look up its code point in the font and add a constant
-with the glyph's Phosphor name in its doc line. Never pass raw
-symbols as widget text (the lint's `raw-symbol` rule). Icons support words; replace words only for universal
-meanings, with accessible names and tooltips. `PIN` marks an effect with a time: the dock's `Effect`, a row's
-count of effects and the notice line's reminders.
+Icons are Phosphor Regular (MIT), from the bundled font (`assets/fonts/Phosphor-Regular.ttf`). `.gitignore`
+forbids committed images, so icons are glyphs or drawn shapes. The code points live in `design::icons`,
+which `gui::icons` re-exports, so a state method can name its icon. A name says what the icon means
+(`icons::RUN`, `icons::WARN`); `icons::phosphor` holds the marks that the kit draws. To add a glyph, look up
+its code point in the font and write its Phosphor name beside it. Never pass a raw symbol as widget text
+(`raw-symbol`). Icons support words. An icon replaces words only when its meaning is universal, and then has
+an accessible name and a tooltip.
 
 ## Tests
 
-- `design::tokens::tests` checks WCAG contrast over token pairs. A `gui::theme` test keeps the GPUI values
-  equal to the tokens.
-- `design::lint` reads every Rust file of the app, `src/gui/` included, and the campaign, character, content
-  and execution crates. It fails on raw colours and type sizes outside `src/design/`
-  (`raw-colour`, `raw-size`), raw icon text (`raw-symbol`), a straight apostrophe inside a word of a UI string
-  (`straight-apostrophe`), a phrase, fact, HP fraction or sheet label written outside its owner
-  (`phrase-owner`, `fact-owner`, `hp-fraction-owner`, `sheet-label-owner`), a control whose label is only an
-  arrow (`arrow-label`), an alias of a `clippy.toml` ban (`banned-alias`), a suppression of a ban (`ban-allow`, counted for
-  each file; `ban-allow-wide`, on a file, a module, an `impl` or a trait, never allowed), a call of an old
-  kept-results entry point (`old-undo-path`), and a raw file write by its
-  spelling (`raw-write`: `fs::write(`, `fs::rename(`, `File::create`, `OpenOptions`, `.persist(`, a `libc`, `rustix`
-  or `nix` rename, link or unlink, `set_len(`, and an import that hides one), whatever `allow` stands over it. Only
-  the files of `file_batch` and the writers outside every campaign folder have a `raw-write` count. The shrink-only allowlist is
-  `src/design/lint_allowlist.txt`: a count above it fails, and a count below it asks you to lower it.
-- `design::results::STAGED` counts the calls that a part replaces (`Outcome::Refused(`, an Undo with no
-  object, a `Ctrl+S` binding outside the root, …) for each file. The counts can only go down
-  (`design::results::tests::staged_calls_only_shrink`).
-- `clippy.toml` lists the paths that a design part replaces (an order made by hand, unchecked sentences
-  and words). `check` runs Clippy with `-D warnings`, so a new call outside
-  its owner fails. A function that still calls one carries its own
-  `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function, and the design lint
-  counts each file's (`ban-allow`): a new one fails until its count is raised on purpose. In a function that
-  writes files, the allow stands on the one statement that calls the banned path, not on the function.
-- `clippy.toml` also bans the raw file writes (`std::fs::write`, `remove_file`, `rename`, `File::create`,
-  `OpenOptions::open`, `tempfile`'s `persist`, …). A write or remove of a file in a campaign folder goes
-  through `splat_campaign::file_batch` (with the bytes Splat read; a WAV header's lengths through
-  `file_batch::wav`), or through its short list of files that hold no person's words
-  (`file_batch::owned`). The bans list the `libc`, `rustix` and `nix` calls that rename, link, unlink,
-  open or cut a file too. A function that writes outside a campaign folder
-  (the config and cache folders, Cargo's `OUT_DIR`) allows the ban with its reason. A test module that
-  writes fixtures and outside changes allows it once, as the first line inside `mod tests`.
+- `design::tokens` tests WCAG contrast over the token pairs. A `gui::theme` test keeps the GPUI values equal
+  to the tokens.
+- The design lint (`src/design/lint.rs`) reads the tokens of each shipped Rust file, not its tests, and
+  holds the rules that neither a type nor Clippy can hold: how a page looks, which part draws it, the
+  keyboard, the words the DM reads, state and time, and files. Each rule there has its fix, and lines that
+  it must find and must let through. `src/design/lint_allowlist.txt` holds the counts that are decisions,
+  with their reasons: more fails, and fewer asks to lower the count.
+- `clippy.toml` lists the calls that a shared part replaces, and the raw file writes. `check` runs Clippy
+  with `-D warnings`, so a new call outside its owner fails. A function that must call one has
+  `#[allow(clippy::disallowed_methods, reason = "...")]` on the innermost function, and the lint counts it
+  (`ban-allow`). An allow on a file, a module, an `impl` or a trait always fails (`ban-allow-wide`), outside
+  tests.
+- A write or a remove in a campaign folder goes through `splat_campaign::file_batch` with the bytes that
+  Splat read, or through `file_batch::owned` for a file with no person's words. `raw-write` finds the raw
+  calls under any `allow`.
 - The GUI tests (`devenv shell -- gui-test`, [Development](development.md#gui-tests)) drive each page
-  through the harness and write captures. The [kit gallery](development.md#kit-gallery) shows controls and complete layouts. No
-  test compares the captures: look at each capture that a change can affect, at each size it is taken.
+  through the harness and write captures. The [kit gallery](development.md#kit-gallery) shows controls and
+  complete layouts. No test compares the captures: look at each capture that a change can affect, at each
+  size it is taken.
 - An app control or text over a scroll bar or a column splitter is an app fault, because the press there
   belongs to the bar or splitter. Fix the clearance; no review may accept it.
