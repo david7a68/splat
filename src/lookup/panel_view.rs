@@ -400,6 +400,8 @@ impl Lookup {
             self.index = None;
             self.error = None;
             self.here = Here::default();
+            (self.open_in_library, self.open_written) = (None, None);
+            self.open_world_repair = None;
         }
         self.reader.clear();
     }
@@ -1501,7 +1503,9 @@ impl Lookup {
 
     pub fn discard_generated(&mut self) {
         self.here.create_error = None;
-        self.discarded = self.npc.take().map(OpenCard::into_current);
+        if let Some(card) = self.npc.take() {
+            self.discarded = Some(card.into_current());
+        }
     }
 
     pub fn discarded_name(&self) -> Option<&str> {
