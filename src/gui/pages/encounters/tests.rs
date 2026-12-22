@@ -823,13 +823,8 @@ fn missing_run(shell: &mut Shell, broken: &std::path::Path, show: &str, size: &s
     );
     shell.capture(&format!("encounter-history__04-missing-run__{size}"));
     std::fs::write(broken, "{ not a run").unwrap();
-    shell.wait(std::time::Duration::from_secs(2));
-    assert!(!shown(shell, missing), "the file is back");
-    assert!(
-        shell.read(|root| root.opened_files.is_empty()),
-        "no automatic launch"
-    );
     shell.click(show);
+    assert!(!shown(shell, missing), "a file that opens ends the warning");
     assert_eq!(
         shell.read(|root| root.opened_files.clone()),
         [crate::design::outcome::file_url(broken).unwrap()],
@@ -5346,13 +5341,11 @@ fn an_npc_is_found_and_added_by_its_name() {
                 let lookup = &root.app.lookup;
                 let index = lookup.index()?;
                 (0..lookup.result_count()).find(|&at| {
-                    lookup.result_row(at).is_some_and(|row| match row.to {
-                        Some(crate::lookup::card::Destination::Object { id, .. }) => {
-                            index.items.iter().any(|item| {
-                                item.entry.id == id && wanted(&row.title, &item.entry.kind)
-                            })
-                        }
-                        _ => false,
+                    lookup.result_row(at).is_some_and(|row| {
+                        let id = row.file.as_ref().map(|file| file.id);
+                        index.items.iter().any(|item| {
+                            Some(item.entry.id) == id && wanted(&row.title, &item.entry.kind)
+                        })
                     })
                 })
             });

@@ -18,7 +18,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     Window, div, prelude::*, px,
 };
-use std::{path::Path, rc::Rc, sync::Arc};
+use std::{path::Path, sync::Arc};
 use uuid::Uuid;
 
 const SOURCE_MEASURE: Pixels = px(library::EDITOR_MAX_WIDTH);
@@ -820,7 +820,7 @@ fn read_body(
             let body = entry.map_or("", |entry| entry.body.as_ref());
             EntryText::read(&name, entry, words.reading.clone(), body, source)
         },
-        Rc::new(NoLinks),
+        Arc::new(NoLinks),
     )
     .library()
     .empty_value_block(false)

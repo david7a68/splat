@@ -91,30 +91,26 @@ mod tests {
 
     #[test]
     fn comments_are_found_outside_code() {
-        let words = "Seen %% hidden %% seen.\n\n%%\nA block.\n\nStill hidden.\n%%\n\n`%% code %%`\n\n```\n%%\n```\n\nTail %% open";
-        let found: Vec<&str> = comments(words)
-            .into_iter()
-            .map(|range| &words[range])
-            .collect();
-        assert_eq!(
-            found,
-            [
-                "%% hidden %%",
-                "%%\nA block.\n\nStill hidden.\n%%",
-                "%% open"
-            ]
-        );
-        assert!(comments("No marks here.").is_empty());
         // A row's cells past its header's are words the Reader draws: their marks count.
-        let table = "| A | B |\n|---|---|\n| 1 | 2 | %% hidden %% | 3 |\n";
-        let found: Vec<&str> = comments(table)
-            .into_iter()
-            .map(|range| &table[range])
-            .collect();
-        assert_eq!(found, ["%% hidden %%"]);
-        assert_eq!(
-            without_comments(words),
-            "Seen  seen.\n\n\n\n`%% code %%`\n\n```\n%%\n```\n\nTail "
-        );
+        for (words, found) in [
+            ("Seen %% hidden %% seen.", &["%% hidden %%"][..]),
+            (
+                "%%\nA block.\n\nMore.\n%%\n\nSeen.",
+                &["%%\nA block.\n\nMore.\n%%"],
+            ),
+            ("`%% code %%`\n\n```\n%%\n```\n\nTail %% open", &["%% open"]),
+            (
+                "| A |\n|---|\n| 1 | %% hidden %% | 3 |\n",
+                &["%% hidden %%"],
+            ),
+            ("No marks here.", &[]),
+        ] {
+            let ranges = comments(words).into_iter();
+            assert_eq!(ranges.map(|range| &words[range]).collect::<Vec<_>>(), found);
+            let without = found
+                .iter()
+                .fold(words.to_owned(), |words, c| words.replace(c, ""));
+            assert_eq!(without_comments(words), without);
+        }
     }
 }

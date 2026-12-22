@@ -1,18 +1,14 @@
 //! The entry Lookup shows: Lookup's own `world::Reader`,
 //! compact, drawn by the same view as World's reader (`world::reader::render_reader` with
-//! `Host::Lookup`): the title line with Edit, Start fight or Add to fight and Add to Log, the Log
-//! field, the faults and their repairs, the value rows with Change, the NPC's edit form, the
-//! entry as the reader shows every entry (stat block, facts, sections, related entries, the end
-//! sections), what other notes say, and a house rule note's tracker history. Its results and
-//! their Undo, and the history's, sit in the pane's footer, so a result never moves the text.
 use crate::design::outcome::{Messages, Press};
+use crate::gui::pages::reader::entry;
 use crate::gui::pages::world::reader::{Host, render_reader, session_header};
 use crate::gui::theme::S;
 use crate::gui::{SplatRoot, kit};
+use crate::lookup::{ContentIndex, NoteFile};
 use crate::world::FooterAct;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
-/// The entry at `position`, in a pane whose footer holds the reader's messages.
 pub(super) fn render(
     root: &mut SplatRoot,
     position: usize,
@@ -27,10 +23,9 @@ pub(super) fn render(
         return div().into_any_element();
     };
     let Some(campaign) = root.app.campaigns.active_campaign() else {
-        return without_campaign(root, position, cx);
+        return without_campaign(root, index, position, cx);
     };
     let id = item.entry.id;
-    // Lookup and World share the note controls. Each reader owns its view.
     let app = &mut root.app;
     app.lookup.reader.compact = true;
     app.lookup.reader.open_item(item);
@@ -78,7 +73,6 @@ pub(super) fn render(
         footer.extend(deleted);
         footer
     };
-    // The open action's lock, once above the entry, from the text edge (ruling R35).
     let lock = root
         .app
         .lookup
@@ -93,84 +87,60 @@ pub(super) fn render(
         window,
         cx,
     );
-    let find = root.pages.lookup.jump.find.clone();
-    let pane = kit::Pane::new(("lookup-entry", id.as_u128() as u64))
-        .flush()
-        .scroll_ruled(&root.pages.lookup.jump.scroll(id))
-        .find_in_header(&find)
-        .children(lock)
-        .child(body)
-        .messages(footer);
+    let pane = pane(root, id).children(lock).child(body).messages(footer);
     session_header(pane, root, Host::Lookup, item, cx).into_any_element()
 }
 
-/// An entry read with no campaign open (a built-in spell, a package's creature): its title and
-/// kind line, then the entry as the reader shows it. Nothing can be edited or added to a fight.
+fn pane(root: &mut SplatRoot, id: uuid::Uuid) -> kit::Pane {
+    let jump = &mut root.pages.lookup.jump;
+    kit::Pane::new(("lookup-entry", id.as_u128() as u64))
+        .flush()
+        .scroll_ruled(&jump.scroll(id))
+        .find_in_header(&jump.find)
+}
+
+/// A rule or a package's entry, which the DM can only read.
 fn without_campaign(
     root: &mut SplatRoot,
+    index: std::sync::Arc<ContentIndex>,
     position: usize,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let Some(index) = root.app.lookup.index() else {
-        return div().into_any_element();
-    };
-    let item = &index.items[position];
+    let item = index.items[position].clone();
     let id = item.entry.id;
     crate::gui::pages::world::reader::ask_link_heading(root, Host::Lookup, id);
-    // The entry by its id, in the index at the press.
-    let open = kit::on_edit(
-        cx,
-        |root, link: &crate::gui::pages::reader::entry::EntryLink| {
-            let at = root
-                .app
-                .lookup
-                .index()
-                .and_then(|index| link.place_in(&index));
-            if let Some(nav) = at.and_then(|at| root.app.lookup.reader.go_to(at)) {
-                root.app.lookup.follow_nav(nav);
-            }
-        },
-    );
-    let follow = kit::on_edit(cx, move |root, to: &crate::lookup::card::Destination| {
-        let SplatRoot { app, ctx, .. } = root;
-        app.lookup.open_destination(to);
-        ctx.request_repaint();
+    let open = kit::on_edit(cx, |root, link: &entry::EntryLink| {
+        let index = root.app.lookup.index();
+        if let Some(at) = index.and_then(|index| link.place_in(&index)) {
+            root.app.lookup.open_position(at);
+        }
     });
-    let reader = crate::gui::pages::reader::entry::EntryView::of_item(
-        ("lookup-entry-view", id.as_u128() as u64),
-        index.clone(),
-        position,
-        crate::gui::pages::reader::entry::index_links(index.clone()),
-    )
-    .on_open(move |link, window, cx| open(link, window, cx))
-    .on_note(follow)
-    .jump_in(&root.pages.lookup.jump.scroll(id))
-    .lands(root.pages.lookup.jump.asked.landing())
-    .find(&root.pages.lookup.jump.find);
-    kit::Pane::new(("lookup-entry", id.as_u128() as u64))
-        .flush()
-        .scroll_ruled(&root.pages.lookup.jump.scroll(id))
-        .find_in_header(&root.pages.lookup.jump.find)
-        .child(
-            kit::v_flex()
-                .relative()
-                .child(kit::markdown::select::entry(
-                    ("lookup-body", id.as_u128() as u64),
-                    Some(crate::lookup::NoteFile::of(&item.entry)),
-                ))
-                .child(crate::gui::pages::reader::entry::lookup_head(
-                    item,
-                    &item.entry.name,
-                    cx,
-                ))
-                .child(reader)
-                .child(kit::markdown::select::end()),
-        )
-        .into_any_element()
+    let follow = kit::on_edit(cx, |root, to: &crate::lookup::card::Destination| {
+        root.app.lookup.open_destination(to);
+        root.ctx.request_repaint();
+    });
+    let jump = &mut root.pages.lookup.jump;
+    let id_of = |name| (name, id.as_u128() as u64);
+    let reader =
+        entry::EntryView::of_item(id_of("lookup-entry-view"), index.clone(), position, index)
+            .on_open(open)
+            .on_note(follow)
+            .jump_in(&jump.scroll(id))
+            .lands(jump.asked.landing())
+            .find(&jump.find);
+    let file = NoteFile::of(&item.entry);
+    let body = kit::v_flex()
+        .relative()
+        .child(kit::markdown::select::entry(
+            id_of("lookup-body"),
+            Some(file),
+        ))
+        .child(entry::lookup_head(&item, &item.entry.name, cx))
+        .child(reader)
+        .child(kit::markdown::select::end());
+    pane(root, id).child(body).into_any_element()
 }
 
-/// With no entry on show, the words of a Log line whose entry is gone still sit in Lookup's
-/// footer with `Copy text`, until the DM dismisses them.
 pub(super) fn gone_lines(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -200,7 +170,6 @@ pub(super) fn gone_lines(
     )
 }
 
-/// A press in the reader's footer: the reader takes it after its pane; what it opens next goes to Lookup.
 fn footer_press(
     root: &mut SplatRoot,
     press: Press<FooterAct>,

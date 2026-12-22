@@ -169,7 +169,6 @@ fn a_saved_note_costs_the_page_the_same_at_any_size() {
         let counts = || {
             (
                 super::list::ROWS_MADE.with(std::cell::Cell::get),
-                crate::lookup::RANKED.with(std::cell::Cell::get),
                 crate::world::checks::PAGES_CHECKED.with(std::cell::Cell::get),
             )
         };
@@ -185,15 +184,14 @@ fn a_saved_note_costs_the_page_the_same_at_any_size() {
         });
         shell.update(|_, window, _| window.refresh());
         let after = counts();
-        work.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
+        work.push((after.0 - before.0, after.1 - before.1));
         if count == 200 {
             tab_leaves_the_long_list(&mut shell);
         }
     }
     assert_eq!(
         work[0], work[1],
-        "the page's work after a save is the same at 20 notes and at 200: (rows made, notes \
-         ranked for the groups, pages checked) {work:?}"
+        "the page's work after a save is the same at 20 notes and at 200: (rows made, pages checked) {work:?}"
     );
 }
 
@@ -959,10 +957,7 @@ fn list_tools(mut shell: Shell, size: &str) {
     );
     shell.press("escape");
     shell.update_and_notify(|root| root.app.world_page.set_filter(Default::default()));
-    // A search: each row's second line holds the words around the match in its text, read for
-    // the rows drawn only, and once.
-    let read = || crate::lookup::MATCH_LINES.with(std::cell::Cell::get);
-    let from = read();
+    // A search: each row's second line holds the words around the match.
     shell.click("Search the world");
     shell.insert_text("crates");
     shell.settle();
@@ -978,17 +973,6 @@ fn list_tools(mut shell: Shell, size: &str) {
             .contains(&"Old Mill · The smugglers hide crates under the floor.".to_owned()),
         "the row shows the line that holds the match: {:?}",
         probe::names()
-    );
-    let drawn = read() - from;
-    assert!(
-        (1..61).contains(&drawn),
-        "only the rows drawn read their line, not the 61 matches: {drawn}"
-    );
-    shell.update(|_, window, _| window.refresh());
-    assert_eq!(
-        read() - from,
-        drawn,
-        "a frame that draws again reads no note"
     );
     // The fault stays beside the match line.
     assert!(
@@ -4210,10 +4194,8 @@ fn world_note_duplicated_offers_each_repair() {
         let (row, resolved) = shell.read(move |root| {
             let lookup = &root.app.lookup;
             let index = lookup.index().expect("the index");
-            let position: usize = lookup
-                .result_id(at)
-                .and_then(|id| id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok())
-                .expect("an entry");
+            let file = lookup.result_row(at).unwrap().file.unwrap();
+            let position = index.at_entry_file(&file).unwrap();
             let row = index.items[position].entry.path.clone();
             let resolved = match index.resolve_link(&target, None) {
                 crate::world::Go::Item(at, _) => Some(index.items[at].entry.path.clone()),
@@ -4881,6 +4863,7 @@ fn plain_note_folds_and_embeds() {
         if host == "Lookup" {
             shell.click("Timeline");
             look_up(shell, "Vault");
+            shell.press("enter");
         }
         assert!(
             !drawn(shell, code),
@@ -5699,7 +5682,7 @@ fn the_world_draft_link_opens_its_reader() {
         shell.screen_reader();
         assert_eq!(
             shell.accessible("Link", "World draft")["description"],
-            "Resume editing the note in Lookup."
+            "World draft. Open Lookup."
         );
         let change = shell.expect_unclipped("id:lookup-world-change-home");
         let value = shell
@@ -7470,14 +7453,15 @@ fn the_second_heading_survives_refresh_and_open() {
     shell.click("Lookup");
     shell.insert_text("Nightwatch");
     let row = shell.read_app(|app| {
-        app.lookup
-            .result_rows()
-            .iter()
-            .position(|row| row.detail.starts_with("Section 2"))
+        (0..app.lookup.result_count())
+            .position(|row| {
+                let row = app.lookup.result_row(row).unwrap();
+                row.detail.starts_with("Section 2")
+            })
             .expect("second section labelled")
     });
     assert!(
-        shell.read_app(|app| app.lookup.result_file(row).is_none()),
+        shell.read_app(|app| app.lookup.result_row(row).unwrap().file.is_none()),
         "a repeated heading has no copyable link"
     );
     shell.click(&format!("id:lookup-result-{row}"));

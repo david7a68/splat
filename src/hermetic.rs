@@ -1,200 +1,141 @@
-//! The app's routes to per-user state and to values that differ between runs.
-//!
-//! Test builds compile a closed variant of each route, so a test can never reach
-//! the user's character cache, a native file dialog, or real time and randomness.
-//! The settings store, keyring and sign-in are closed the same way where they live
-//! (`persistence::Store::user`, `credentials::Vault`, `auth::connect`). Test builds can
-//! make a `Session`, to show the signed-in state, but each route that would use one
-//! returns first (`dndbeyond::fetch`, `party_sync::refresh`, `party_stream::Stream::start`,
-//! `combat_sync::CombatSync::tick`). So no D&D Beyond request is ever sent.
-use splat::character::Cache;
-use std::path::PathBuf;
-use uuid::Uuid;
+//! The app's routes to per-user state and to values that differ between runs. Test builds use the
+//! `closed` variant, so a test cannot reach the user's files, a native dialog or the real clock.
 
 #[cfg(not(any(test, feature = "test-support")))]
-pub fn character_cache() -> Result<Cache, String> {
-    Cache::user()
-}
+pub use open::*;
 
 #[cfg(not(any(test, feature = "test-support")))]
-pub fn pick_folder() -> Option<PathBuf> {
-    rfd::FileDialog::new().pick_folder()
-}
+mod open {
+    use splat::character::Cache;
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+    use uuid::Uuid;
 
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn pick_images() -> Option<Vec<PathBuf>> {
-    rfd::FileDialog::new()
-        .add_filter("Images", splat::content::art::FORMATS)
-        .pick_files()
-}
+    pub fn character_cache() -> Result<Cache, String> {
+        Cache::user()
+    }
 
-/// The DM's Documents folder (else their home folder): where Splat proposes a first campaign's
-/// folder. Test builds get a folder name under the system's temporary folder, never made.
-pub fn documents() -> Option<PathBuf> {
-    #[cfg(not(any(test, feature = "test-support")))]
-    {
+    pub fn documents() -> Option<PathBuf> {
         let dirs = directories::UserDirs::new()?;
-        Some(
-            dirs.document_dir()
-                .unwrap_or_else(|| dirs.home_dir())
-                .to_path_buf(),
-        )
+        let folder = dirs.document_dir().unwrap_or(dirs.home_dir());
+        Some(folder.to_path_buf())
     }
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        Some(std::env::temp_dir().join("splat-test-documents"))
-    }
-}
 
-pub fn pick_folder_from(parent: Option<&std::path::Path>) -> Option<PathBuf> {
-    #[cfg(not(any(test, feature = "test-support")))]
-    {
+    pub fn pick_folder() -> Option<PathBuf> {
+        pick_folder_from(None)
+    }
+
+    pub fn pick_folder_from(parent: Option<&Path>) -> Option<PathBuf> {
         let dialog = rfd::FileDialog::new();
-        parent
-            .map_or(dialog.clone(), |parent| dialog.set_directory(parent))
-            .pick_folder()
+        match parent {
+            Some(parent) => dialog.set_directory(parent),
+            None => dialog,
+        }
+        .pick_folder()
     }
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        let _ = parent;
-        pick_folder()
+
+    pub fn pick_images() -> Option<Vec<PathBuf>> {
+        rfd::FileDialog::new()
+            .add_filter("Images", splat::content::art::FORMATS)
+            .pick_files()
     }
-}
 
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn new_uuid() -> Uuid {
-    Uuid::new_v4()
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn now() -> u64 {
-    splat::character::now()
-}
-
-/// When a file last changed, in seconds since the epoch.
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn file_time(path: &std::path::Path) -> Option<u64> {
-    std::fs::metadata(path)
-        .ok()
-        .as_ref()
-        .and_then(modified_time)
-}
-
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn modified_time(metadata: &std::fs::Metadata) -> Option<u64> {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|elapsed| elapsed.as_secs())
-}
-
-/// Local time, by the system's zone. A session's date is the DM's date, not UTC's.
-#[cfg(not(any(test, feature = "test-support")))]
-fn local_time() -> libc::tm {
-    let seconds = now() as libc::time_t;
-    // SAFETY: both pointers are valid for this call, and `tm` is plain data.
-    unsafe {
-        let mut time: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&seconds, &mut time);
-        time
+    pub fn new_uuid() -> Uuid {
+        Uuid::new_v4()
     }
-}
 
-/// Today's local date, as `2026-11-01`.
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn today() -> String {
-    let time = local_time();
-    format!(
-        "{:04}-{:02}-{:02}",
-        time.tm_year + 1900,
-        time.tm_mon + 1,
-        time.tm_mday
-    )
-}
+    pub fn now() -> u64 {
+        splat::character::now()
+    }
 
-/// Local time of receipt for a live campaign message.
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn local_clock() -> String {
-    let time = local_time();
-    format!("{:02}:{:02}:{:02}", time.tm_hour, time.tm_min, time.tm_sec)
-}
+    pub fn file_time(path: &Path) -> Option<u64> {
+        modified_time(&std::fs::metadata(path).ok()?)
+    }
 
-/// The local date and time, for a file's name.
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn local_stamp() -> String {
-    let time = local_time();
-    format!("{} {:02}-{:02}", today(), time.tm_hour, time.tm_min)
-}
+    pub fn modified_time(metadata: &std::fs::Metadata) -> Option<u64> {
+        let since = metadata.modified().ok()?;
+        let since = since.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since.as_secs())
+    }
 
-/// The local date and time to the second, for a pasted image's name (`20261206153000`).
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn image_stamp() -> String {
-    let time = local_time();
-    format!(
-        "{:04}{:02}{:02}{:02}{:02}{:02}",
-        time.tm_year + 1900,
-        time.tm_mon + 1,
-        time.tm_mday,
-        time.tm_hour,
-        time.tm_min,
-        time.tm_sec
-    )
-}
+    /// Local time, because a session's date is the DM's date.
+    fn local(format: &std::ffi::CStr) -> String {
+        let seconds = now() as libc::time_t;
+        let mut text = [0u8; 32];
+        // SAFETY: each pointer is valid for its call, and `strftime` writes at most `text.len()`.
+        let len = unsafe {
+            let mut time: libc::tm = std::mem::zeroed();
+            libc::localtime_r(&seconds, &mut time);
+            libc::strftime(text.as_mut_ptr().cast(), text.len(), format.as_ptr(), &time)
+        };
+        String::from_utf8_lossy(&text[..len]).into_owned()
+    }
 
-/// This computer's lasting identity and its name, for `sheet_writer`. The identity lives in the
-/// user's config folder, outside the vault, so each computer keeps its own.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the device id is in the user config folder, outside every campaign"
-)]
-#[cfg(not(any(test, feature = "test-support")))]
-pub fn device() -> (Uuid, String) {
-    static DEVICE: std::sync::OnceLock<(Uuid, String)> = std::sync::OnceLock::new();
-    DEVICE
-        .get_or_init(|| {
+    pub fn today() -> String {
+        local(c"%Y-%m-%d")
+    }
+
+    pub fn local_clock() -> String {
+        local(c"%H:%M:%S")
+    }
+
+    pub fn local_stamp() -> String {
+        local(c"%Y-%m-%d %H-%M")
+    }
+
+    pub fn image_stamp() -> String {
+        local(c"%Y%m%d%H%M%S")
+    }
+
+    /// This computer's lasting identity and its name. The identity is outside the vault, so each
+    /// computer keeps its own.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the device id is in the user config folder, outside every campaign"
+    )]
+    pub fn device() -> (Uuid, String) {
+        static DEVICE: OnceLock<(Uuid, String)> = OnceLock::new();
+        let read = || {
             let file = directories::ProjectDirs::from("", "", "splat")
                 .map(|dirs| dirs.config_dir().join("device-id"));
             let saved = file
                 .as_ref()
-                .and_then(|file| std::fs::read_to_string(file).ok())
-                .and_then(|text| text.trim().parse().ok());
-            let id = saved.unwrap_or_else(|| {
-                let id = Uuid::new_v4();
-                if let Some(file) = &file {
-                    let _ = file
-                        .parent()
-                        .map(std::fs::create_dir_all)
-                        .transpose()
-                        .and_then(|_| std::fs::write(file, id.to_string()));
-                }
-                id
-            });
-            let mut buffer = [0u8; 256];
+                .and_then(|file| std::fs::read_to_string(file).ok());
+            let id = saved
+                .and_then(|text| text.trim().parse().ok())
+                .unwrap_or_else(|| {
+                    let id = Uuid::new_v4();
+                    if let Some(file) = &file {
+                        let _ = file.parent().map(std::fs::create_dir_all);
+                        let _ = std::fs::write(file, id.to_string());
+                    }
+                    id
+                });
+            let mut name = [0u8; 256];
             // SAFETY: the buffer is valid for its length, and the call writes inside it.
-            let ok = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } == 0;
-            let name = ok
-                .then(|| {
-                    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
-                    String::from_utf8_lossy(&buffer[..end]).trim().to_owned()
-                })
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| "another computer".to_owned());
-            (id, name)
-        })
-        .clone()
+            unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) };
+            let name = String::from_utf8_lossy(&name);
+            let name = name.trim_matches(['\0', ' ']);
+            let known = if name.is_empty() {
+                "another computer"
+            } else {
+                name
+            };
+            (id, known.to_owned())
+        };
+        DEVICE.get_or_init(read).clone()
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub use closed::{
-    character_cache, device, file_time, image_stamp, local_clock, local_stamp, modified_time,
-    new_uuid, now, pick_folder, pick_images, today,
-};
+pub use closed::*;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod closed {
-    use super::*;
+    use splat::character::Cache;
+    use std::path::{Path, PathBuf};
     use std::{cell::Cell, sync::OnceLock};
+    use uuid::Uuid;
 
     /// A fixed clock, so "Fetched 3 h ago" renders the same on every run.
     pub const FIXED_NOW: u64 = 1_767_236_400;
@@ -225,6 +166,14 @@ pub mod closed {
             .cloned()
             .map(Cache::at)
             .ok_or_else(|| "Test builds have no character cache.".to_owned())
+    }
+
+    pub fn documents() -> Option<PathBuf> {
+        Some(std::env::temp_dir().join("splat-test-documents"))
+    }
+
+    pub fn pick_folder_from(_: Option<&Path>) -> Option<PathBuf> {
+        pick_folder()
     }
 
     pub fn pick_folder() -> Option<PathBuf> {
@@ -288,7 +237,7 @@ pub mod closed {
         Some(FIXED_NOW)
     }
 
-    pub fn file_time(_: &std::path::Path) -> Option<u64> {
+    pub fn file_time(_: &Path) -> Option<u64> {
         Some(FIXED_NOW)
     }
 }

@@ -329,7 +329,7 @@ fn a_second_timeline_file_has_links_that_refuse_when_it_is_gone() {
     fs::remove_file(&copy).unwrap();
     shell.click(edit);
     assert_eq!(shell.read(|root| root.opened_files.len()), 2);
-    shell.expect_contains("Timeline & B.md is gone");
+    shell.expect_words("This file is no longer there.");
     shell.expect_no_target(show, "the copy is gone");
 }
 
@@ -644,7 +644,7 @@ fn a_journeys_checks() {
     shell.settle();
     let found = shell.read_app(|app| {
         let mut rows = 0..app.lookup.result_count();
-        rows.find(|&row| app.lookup.result_event(row) == Some(&journey))
+        rows.find(|&row| app.lookup.result_row(row).unwrap().event.as_ref() == Some(&journey))
     });
     shell.click(&format!("id:lookup-result-{}", found.unwrap()));
     shell.click("Open on the timeline");

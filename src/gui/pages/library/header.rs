@@ -170,7 +170,7 @@ pub(super) fn render(
             kit::wrapping_row()
                 .gap(S)
                 .pb(S)
-                .child(kit::secondary_text(crate::Page::Library.purpose()))
+                .child(kit::secondary_text(crate::Page::Library.says(None)))
                 .child(kit::secondary_text(help))
                 .child(kit::button::line([button])),
         )

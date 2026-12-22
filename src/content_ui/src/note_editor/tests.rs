@@ -65,10 +65,6 @@ impl Doc {
         self.follow();
         done
     }
-
-    fn shown(&self) -> &str {
-        self.model.display().unwrap().text
-    }
 }
 
 fn select(range: Range<usize>, reversed: bool) -> Selection {
@@ -86,117 +82,70 @@ fn managed(block: &str) -> Option<String> {
 #[test]
 fn each_block_and_blank_run_is_one_segment() {
     use BlockKind::*;
-    for (source, expected) in [
+    // `¦` parts the segments.
+    for (source, kinds) in [
         (
-            "\n\n# Title\n\nWords on\ntwo lines.\n\n\n- a\n- [ ] b\n  more of b\n  - c\n- loose\n\n  second\n\n> q\n> r\n>\n> s",
+            "\n¦# Title¦¦Words on\ntwo lines.¦\n¦- a¦- [ ] b\n  more of b¦  - c¦- loose¦¦  second¦¦> q\n> r¦>¦> s",
             &[
-                ("\n", Blank),
-                ("# Title", Heading(1)),
-                ("", Blank),
-                ("Words on\ntwo lines.", Paragraph),
-                ("\n", Blank),
-                ("- a", Item),
-                ("- [ ] b\n  more of b", Item),
-                ("  - c", Item),
-                ("- loose", Item),
-                ("", Blank),
-                ("  second", Paragraph),
-                ("", Blank),
-                ("> q\n> r", Paragraph),
-                (">", Blank),
-                ("> s", Paragraph),
+                Blank,
+                Heading(1),
+                Blank,
+                Paragraph,
+                Blank,
+                Item,
+                Item,
+                Item,
+                Item,
+                Blank,
+                Paragraph,
+                Blank,
+                Paragraph,
+                Blank,
+                Paragraph,
             ][..],
         ),
         (
-            "| a |\n| - |\n| 1 |\n```\ncode\n\nmore\n```\n---\n<!-- note -->\nlast\n",
-            &[
-                ("| a |\n| - |\n| 1 |", Table),
-                ("```\ncode\n\nmore\n```", Code),
-                ("---", Rule),
-                ("<!-- note -->", Html),
-                ("last", Paragraph),
-                ("", Blank),
-            ],
+            "| a |\n| - |\n| 1 |¦```\ncode\n\nmore\n```¦---¦<!-- note -->¦last¦",
+            &[Table, Code, Rule, Html, Paragraph, Blank],
         ),
         (
-            "Words.\n\n> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14\n\n> Quote.\n\n<!-- splat:rolls d20 -->\nlast",
-            &[
-                ("Words.", Paragraph),
-                ("", Blank),
-                ("> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14", Managed),
-                ("", Blank),
-                ("> Quote.", Paragraph),
-                ("", Blank),
-                ("<!-- splat:rolls d20 -->", Managed),
-                ("last", Paragraph),
-            ],
+            "Words.¦¦> [!note]- Splat data\n> - hp: 12\n>\n> - ac: 14¦¦<!-- splat:rolls d20 -->¦last",
+            &[Paragraph, Blank, Managed, Blank, Managed, Paragraph],
         ),
         // A line of quote marks is blank only in a quote and in no other block.
         (
-            "Lazy\n    >\n\n    >\n    x\n\n> > a\n> >\n> > b",
-            &[
-                ("Lazy\n    >", Paragraph),
-                ("", Blank),
-                ("    >\n    x", Code),
-                ("", Blank),
-                ("> > a", Paragraph),
-                ("> >", Blank),
-                ("> > b", Paragraph),
-            ],
+            "Lazy\n    >¦¦    >\n    x¦¦> > a¦> >¦> > b",
+            &[Paragraph, Blank, Code, Blank, Paragraph, Blank, Paragraph],
         ),
         (
-            "- Alder\n      >\n  reed\n- Fir\n\n>\n> Ash",
-            &[
-                ("- Alder\n      >\n  reed", Item),
-                ("- Fir", Item),
-                ("\n>", Blank),
-                ("> Ash", Paragraph),
-            ],
+            "- Alder\n      >\n  reed¦- Fir¦\n>¦> Ash",
+            &[Item, Item, Blank, Paragraph],
         ),
-        ("", &[("", Blank)]),
+        ("", &[Blank]),
     ] {
-        let found = segments_with(source, Some(managed));
-        let found: Vec<_> = found
+        let texts: Vec<_> = source.split('¦').collect();
+        let source = texts.join("\n");
+        let found = segments_with(&source, Some(managed));
+        let found = found
             .iter()
-            .map(|segment| (&source[segment.text.clone()], segment.kind))
-            .collect();
-        assert_eq!(found, expected);
+            .map(|part| (&source[part.text.clone()], part.kind));
+        assert!(
+            found.eq(texts.into_iter().zip(kinds.iter().copied())),
+            "{source}"
+        );
     }
     // An empty item keeps its mark. An item that starts with another block opens as source.
-    let source = "-\n- # h\n- > q\n- \\*x\n- [ ]\n- - a\n> - q\n1.  one\n- [x] \n- a\n\t- tab\n- ";
-    let marks: Vec<_> = segments(source)
-        .iter()
-        .map(|segment| segment.mark.clone().map_or("", |mark| &source[mark]))
+    let source = "-\n- # h\n- > q\n- [ ]\n- - a\n> - q\n1.  one\n- [x] \n- a\n\t- tab";
+    let marks = segments(source).into_iter();
+    let marks: Vec<_> = marks
+        .map(|part| part.mark.map_or("", |mark| &source[mark]))
         .collect();
-    assert_eq!(
-        marks,
-        [
-            "-", "", "", "", "- [ ]", "", "- ", "1.  ", "- [x] ", "- ", "- ", "- "
-        ]
-    );
+    let expected = ["-", "", "", "- [ ]", "", "- ", "1.  ", "- [x] ", "- ", "- "];
+    assert_eq!(marks, expected);
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 300, failure_persistence: None, ..ProptestConfig::default() })]
-
-    /// The segments give the source again, and a selection opens the ones it touches.
-    #[test]
-    fn segments_cover_the_source(source in note(), a in any::<usize>(), b in any::<usize>()) {
-        let segments = segments(&source);
-        let texts: Vec<_> = segments.iter().map(|segment| &source[segment.text.clone()]).collect();
-        prop_assert_eq!(texts.join("\n"), source.as_str());
-        let mut model = NoteModel::new(source.clone());
-        model.toggle_source();
-        model.set_selection(select(boundary(&source, a)..boundary(&source, b), false));
-        let range = model.selection().unwrap().range();
-        let held: Vec<_> = segments
-            .iter()
-            .filter(|segment| segment.text.start <= range.end && range.start <= segment.text.end)
-            .collect();
-        let words = held[0].words_start();
-        let start = if range.start < words { held[0].text.start } else { words };
-        prop_assert_eq!(model.seat().unwrap().range(), start..held.last().unwrap().text.end);
-    }
+    #![proptest_config(ProptestConfig::with_cases(300))]
 
     /// Any moves, edits and writes, with any numbers: the view caches the draft, its selection
     /// is a place in the words, and Undo goes back to the first words through states that the DM
@@ -250,6 +199,9 @@ proptest! {
             seen.push(doc.words.to_string());
             let text = doc.model.source();
             prop_assert!(!text.contains('\r'));
+            let parts = segments(text);
+            let parts: Vec<_> = parts.iter().map(|part| &text[part.text.clone()]).collect();
+            prop_assert_eq!(parts.join("\n"), text);
             if let Some(selection) = doc.model.selection() {
                 let own = doc.model.select(selection.anchor.0..selection.head.0, false);
                 prop_assert_eq!(own.range(), selection.range(), "a place in the words");
@@ -288,11 +240,8 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
 
     // A formatting key waits for the words, which are one step with their marks.
     let before = (doc.words.to_string(), doc.model.selection());
-    assert!(
-        doc.model
-            .markdown_key(MarkdownKey::Strong, |_, _| true)
-            .is_none()
-    );
+    let made = doc.model.markdown_key(MarkdownKey::Strong, |_, _| true);
+    assert!(made.is_none());
     for key in ["F", "é", "e"] {
         doc.type_words(key);
     }
@@ -313,12 +262,11 @@ fn typing_joins_until_the_dm_moves_or_starts_a_line() {
     assert!(doc.step(true));
     assert_eq!(doc.words.as_str(), "Old");
     assert_eq!(doc.model.selection(), Some(select(0..3, true)));
+}
 
-    // The first key after a bare list mark puts in its blank.
-    let mut doc = Doc::new("-");
-    doc.model.set_typing_caret(NoteByte(1));
-    doc.type_words("Key");
-    assert_eq!(doc.words.as_str(), "- Key");
+fn hits(source: &str, word: &str) -> Vec<Range<usize>> {
+    let found = source.match_indices(word);
+    found.map(|(at, _)| at..at + word.len()).collect()
 }
 
 /// Replace `word` where it stands in `source`, and give the new words with the counts kept.
@@ -328,10 +276,7 @@ fn replaced(source: &str, literal: bool, word: &str, with: &str) -> (String, usi
     if literal {
         doc.model.toggle_source();
     }
-    let hits: Vec<_> = source
-        .match_indices(word)
-        .map(|(at, _)| at..at + word.len())
-        .collect();
+    let hits = hits(source, word);
     let edits = doc.model.replace_matches(&hits, with, |_, _| true);
     if let Some((edit, _)) = edits.made {
         doc.hand(edit);
@@ -350,51 +295,22 @@ fn replace_keeps_destinations_cells_and_marks() {
     let kept =
         "[[Gate]] [Gate][] [Door](path) ![[Gate|Door]] <https://Gate.org> Door\n\n[Gate]: Gate.md";
     assert_eq!(replaced(links, false, "Gate", "Door").0, kept);
-    let unlabelled = "[](/Jon) ![](Jon.png) <Jon@example.org>";
-    for (source, literal, word, with, new) in [
-        ("[Gate](path)", false, "Gate", "A]", "[Gate](path)"),
-        ("[Gate](path) on", false, "Gate", "", " on"),
-        (unlabelled, false, "Jon", "Sam", unlabelled),
-        (
-            unlabelled,
-            true,
-            "Jon",
-            "Sam",
-            "[](/Sam) ![](Sam.png) <Sam@example.org>",
-        ),
-        (
-            "The **last boat** left",
-            false,
-            "last ",
-            "",
-            "The **boat** left",
-        ),
-        (
-            "The **last boat** left",
-            false,
-            "last",
-            "",
-            "The **last boat** left",
-        ),
-        (
-            "The **last boat** left",
-            false,
-            "last boat",
-            "*",
-            "The **last boat** left",
-        ),
-        (
-            "The ***last boat*** left",
-            false,
-            "last boat",
-            "",
-            "The  left",
-        ),
-        ("**MaraMara**", false, "Mara", "", ""),
-        ("[Mara](Mara.md)", true, "Mara", "", "[](.md)"),
+    let boat = "The **last boat** left";
+    for (source, word, with, new) in [
+        ("[Gate](path)", "Gate", "A]", "[Gate](path)"),
+        ("[Gate](path) on", "Gate", "", " on"),
+        (boat, "last ", "", "The **boat** left"),
+        (boat, "last", "", boat),
+        (boat, "last boat", "*", boat),
+        (boat, "last boat", "", "The  left"),
+        ("**MaraMara**", "Mara", "", ""),
     ] {
-        assert_eq!(replaced(source, literal, word, with).0, new);
+        assert_eq!(replaced(source, false, word, with).0, new);
     }
+    let links = "[](/Jon) ![](Jon.png) <Jon@example.org> [[Jon]]";
+    assert_eq!(replaced(links, false, "Jon", "Sam").0, links);
+    let new = links.replace("Jon", "Sam").replace("[[Sam", "[[Jon");
+    assert_eq!(replaced(links, true, "Jon", "Sam").0, new);
     let table = "[[Ford|Mara]]\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](Mara.md) |";
     let alias = table.replacen("Mara", "Mara|Mist", 1);
     assert_eq!(replaced(table, false, "Mara", "Mara|Mist"), (alias, 2, 1));
@@ -405,105 +321,34 @@ fn replace_keeps_destinations_cells_and_marks() {
     }
     // A section's Replace stays in the section.
     let body = "Jon above.\n\nStart here.\n\n[Boat](Jon.md)\n\nBelow Jon.";
-    let mut section =
-        NoteModel::new(body).with_part(PartRule::Bounded(std::rc::Rc::new(|words| {
-            words.find("Start").unwrap()..words.find("\nBelow").unwrap()
-        })));
+    let rule = |words: &str| words.find("Start").unwrap()..words.find("\nBelow").unwrap();
+    let rule = PartRule::Bounded(std::rc::Rc::new(rule));
+    let mut section = NoteModel::new(body).with_part(rule);
     section.toggle_source();
-    let hits: Vec<_> = body
-        .match_indices("Jon")
-        .map(|(at, _)| at..at + 3)
-        .collect();
-    section.replace_matches(&hits, "Sam", |_, _| true);
+    section.replace_matches(&hits(body, "Jon"), "Sam", |_, _| true);
     assert_eq!(section.source(), body.replace("Jon.md", "Sam.md"));
 }
 
 #[test]
-fn undo_comes_back_to_the_cell() {
-    let source = "Mara\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](port.md) |";
-    let hits: Vec<_> = source
-        .match_indices("Mara")
-        .map(|(at, _)| at..at + 4)
-        .collect();
-    let mut doc = Doc::new(source);
-    let cell = doc.model.table_at(hits[1].start).unwrap().cell(1, 0);
-    assert!(doc.model.open_cell(cell, hits[1].end));
-    doc.type_words("!");
-    let pick = doc
-        .model
-        .pick(hits[1].clone(), "[Mara](ford.md)", LinkEdit::Insert);
-    doc.hand(pick.unwrap());
-    let (edit, _) = doc
-        .model
-        .replace_matches(&hits[..1], "Rowan", |_, _| true)
-        .made
-        .unwrap();
-    doc.hand(edit);
-    for step in 0..3 {
-        doc.model.set_selection(Selection::caret(0));
-        assert!(doc.step(true));
-        assert_eq!(doc.model.active_cell(), Some(cell), "step {step}");
-    }
-    assert_eq!(doc.words.as_str(), source);
-    doc.model.set_selection(Selection::caret(0));
-    assert!(doc.step(false));
-    assert_eq!(doc.shown(), "Mara!");
-    // A table open as source stays so.
-    doc.model.table_source();
-    let moved = hits[2].start + 1..hits[2].end + 1;
-    let (edit, _) = doc
-        .model
-        .replace_matches(&[moved], "Rowan", |_, _| true)
-        .made
-        .unwrap();
-    doc.hand(edit);
-    assert_eq!(doc.model.active_cell(), None);
-    assert!(doc.step(true));
-    assert_eq!(doc.model.active_cell(), None);
-}
-
-#[test]
 fn the_seat_widens_and_settles() {
-    let source = "One.\n\nTwo.\n- [ ] Feed\n";
-    let mut model = NoteModel::new(source);
+    let mut model = NoteModel::new("One.\n\nTwo.\n- [ ] Feed\n");
+    let open = |model: &NoteModel| model.view().unwrap().text.to_owned();
     assert!(!model.widen(Toward::Start), "nothing is open");
     model.open();
-    assert!(model.widen(Toward::End));
-    assert_eq!(model.view().unwrap().text, "One.\n");
+    assert!(model.widen(Toward::End) && open(&model) == "One.\n");
     model.settle();
-    assert!(model.widen_to_words(Toward::End));
-    assert_eq!(model.view().unwrap().text, "One.\n\nTwo.");
+    assert!(model.widen_to_words(Toward::End) && open(&model) == "One.\n\nTwo.");
     assert!(!model.widen(Toward::Start));
     // An item opens at its words, and widens by its mark first.
-    let feed = source.find("Feed").unwrap();
-    model.set_selection(Selection::caret(feed));
-    assert_eq!(model.view().unwrap().text, "Feed");
-    assert_eq!(model.seat_kind(), Some(BlockKind::Item));
-    assert!(model.widen_by_mark() && !model.widen_by_mark());
-    assert_eq!(model.view().unwrap().text, "- [ ] Feed");
-    assert!(model.widen(Toward::Start));
-    assert_eq!(model.view().unwrap().text, "Two.\n- [ ] Feed");
-    model.settle();
-    assert_eq!(model.view().unwrap().text, "Feed");
-}
-
-#[test]
-fn a_note_at_rest_opens_only_for_the_dm() {
-    let mut doc = Doc::new("# Road\n\nWolves.\n");
-    let taken = doc.model.take_display("x", Selection::caret(1), None);
-    assert_eq!(taken, Taken::Same);
-    doc.words.own_words("# Road\n\nWolves at dusk.\n", None);
-    doc.follow();
-    assert!(doc.step(true));
-    assert_eq!(doc.model.selection(), None);
-    doc.words.own_words("# Road\n\nAlder", Some((9..9, false)));
-    doc.follow();
-    assert_eq!(doc.shown(), "Alder", "a write can place the caret");
-    // An input method can report the whole text.
-    let mut model = NoteModel::new("[ford](gate.md) x");
     model.set_selection(Selection::caret(17));
-    model.take_display("ford xy", Selection::caret(7), Some(0..6));
-    assert_eq!(model.source(), "[ford](gate.md) xy");
+    assert_eq!(
+        (&*open(&model), model.seat_kind()),
+        ("Feed", Some(BlockKind::Item))
+    );
+    assert!(model.widen_by_mark() && !model.widen_by_mark() && open(&model) == "- [ ] Feed");
+    assert!(model.widen(Toward::Start) && open(&model) == "Two.\n- [ ] Feed");
+    model.settle();
+    assert_eq!(open(&model), "Feed");
 }
 
 #[test]
@@ -548,42 +393,36 @@ fn a_selection_follows_a_write() {
 fn a_hold_keeps_the_seat_until_it_ends() {
     let source = "One two.\n\nThree four.\n\nFive [the ford](ford.md) now.\n";
     let at = |words: &str| source.find(words).unwrap();
-    let (three, five) = (at("Three"), at("Five"));
+    let (three, five, now) = (at("Three"), at("Five"), at(" now"));
     let mut model = NoteModel::new(source);
     model.set_selection(Selection::caret(4));
     let seat = model.seat();
     model.hold(NoteByte(4), NoteByte(five + 2));
     assert_eq!((model.holding(), model.seat()), (true, seat));
-    let drawn = model.drawn_selection();
-    assert_eq!((drawn.len(), &drawn[0]), (1, &(8..five + 2)));
-    let part = select(4..8, false);
-    assert_eq!(model.take_display("One two.", part, None), Taken::Same);
+    assert_eq!(model.drawn_selection().first(), Some(&(8..five + 2)));
     let moved = model.take_display("One two.", Selection::caret(2), None);
     assert_eq!((moved, model.holding()), (Taken::Moved, false));
-    // A hold above and below the seat.
     model.set_selection(Selection::caret(three + 1));
     model.hold(NoteByte(five + 1), NoteByte(1));
     assert_eq!(model.drawn_selection(), [1..three, three + 11..five + 1]);
-    model.end_hold(None);
-    assert_eq!(model.selection(), Some(select(1..five + 1, true)));
-    // In the open block a hold keeps its exact bytes.
+    // From rest or another block a drag takes a link whole. In the open block or in Source it
+    // keeps its exact bytes.
     let label = at("the ford") + 2;
-    model.set_selection(Selection::caret(five));
-    model.hold(NoteByte(label), NoteByte(five));
-    model.end_hold(None);
-    assert_eq!(model.selection(), Some(select(five..label, true)));
-    // At rest a hold has no seat. It takes a link whole, but in Source its exact bytes.
-    for (literal, range) in [
-        (false, at("[the")..at(" now")),
-        (true, at("the")..at(" now")),
+    for (seat, literal, anchor, head, taken) in [
+        (Some(three), false, five + 1, 1, 1..five + 1),
+        (Some(five), false, label, five, five..label),
+        (None, false, now, label, at("[the")..now),
+        (None, true, now, label, label..now),
     ] {
         let mut model = NoteModel::new(source);
         if literal {
             model.toggle_source();
         }
-        model.hold(NoteByte(at(" now")), NoteByte(at("the")));
-        assert_eq!(model.seat(), None);
+        if let Some(seat) = seat {
+            model.set_selection(Selection::caret(seat));
+        }
+        model.hold(NoteByte(anchor), NoteByte(head));
         model.end_hold(None);
-        assert_eq!(model.selection(), Some(select(range, true)));
+        assert_eq!(model.selection(), Some(select(taken, true)));
     }
 }

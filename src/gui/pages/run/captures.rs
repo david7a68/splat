@@ -2297,7 +2297,7 @@ fn run_overrides() {
     );
     shell.capture("run-overrides__01-overridden-participant__1200x800");
     shell.click(
-        Query::child("run-stat-block-actor_rival", "action-text-2", "+4").role(gpui::Role::Link),
+        Query::child("run-stat-block-actor_rival", "action-text-4", "+4").role(gpui::Role::Link),
     );
     assert_eq!(
         shell.read_run(|run| run.card_roll().unwrap().flat),

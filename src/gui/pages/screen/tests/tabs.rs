@@ -1,0 +1,181 @@
+//! Tabs of several kinds in one tile, and rows: what a selection, a caret and the keyboard follow.
+use super::*;
+use crate::gui::harness::MouseInput::{Down, Move, Up};
+
+const MIXED: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+    { "id": "mixed", "col": 0, "row": 0, "cols": 6, "rows": 8, "tabs": [
+      { "id": "party", "kind": "party" }, { "id": "lookup", "kind": "lookup" } ] },
+    { "id": "other", "col": 6, "row": 0, "cols": 6, "rows": 5, "tabs": [
+      { "id": "fights", "kind": "encounters" }, { "id": "due", "kind": "due" } ] } ] } ] }"#;
+
+#[test]
+fn tabs_are_added_moved_and_removed_and_undo_selects_once() {
+    let mut shell = world_at("tile-tabs-mixed", SIZES[0]);
+    playing(&mut shell);
+    write_screen(&mut shell, MIXED);
+    shell.expect_index();
+    let file = shell.screen_file();
+    shell.press("alt-1 tab right");
+    shell.expect_tab_of("mixed", "Lookup", "Right in the strip");
+    shell.press("left ctrl-k");
+    shell.expect_tab_of("mixed", "Lookup", "Ctrl+K shows the tab behind");
+    let pin = |shell: &mut Shell| {
+        click_in(shell, "mixed", "Add tab");
+        shell.type_in("Entry", "gate mechanics");
+        shell.press("enter");
+        shell.expect_tab_of("mixed", "Gate Mechanics", "the new tab");
+    };
+    pin(&mut shell);
+    shell.capture("screen-tile-tabs__01-entry__960x1080");
+    shell.click("Undo pin “Gate Mechanics”");
+    shell.expect_tab_of("mixed", "Lookup", "Undo goes back to the tab before");
+    pin(&mut shell);
+    shell.click_through(&["tab Party", "Undo pin “Gate Mechanics”"]);
+    shell.expect_tab_of("mixed", "Party", "a later choice stays");
+    pin(&mut shell);
+    shell.click_through(&["Tab actions for Gate Mechanics", "Move left"]);
+    shell.expect_tab_of("mixed", "Gate Mechanics", "the moved tab stays selected");
+    shell.press("ctrl-tab");
+    shell.expect_tab_of("mixed", "Lookup", "and stands before Lookup");
+    shell.click_through(&["Undo move tab “Gate Mechanics”", "tab Gate Mechanics"]);
+    remove_tab(&mut shell, "Gate Mechanics");
+    shell.click_through(&["tab Due", "Undo remove tab “Gate Mechanics”"]);
+    shell.expect_tab_of("mixed", "Gate Mechanics", "in its own tile");
+    shell.expect_tab_of("other", "Due", "the other tile keeps its choice");
+
+    // The last tab goes. The empty tile stays until the DM removes it.
+    let one = TWO_GRIDS;
+    write_screen(&mut shell, one);
+    shell.press("alt-1 ctrl-w");
+    file.expect_bytes(one.as_bytes(), "Ctrl+W removes no saved tab");
+    remove_tab(&mut shell, "Party");
+    shell.expect_tile_text("party", "No tabs.", "an empty tile");
+    let empty = file.read().unwrap();
+    shell.click("Remove empty tile");
+    assert_eq!(
+        place_of(&mut shell, "party").map(|place| place.span.cols),
+        Some(8)
+    );
+    shell.click("Undo remove tile “Empty tile”");
+    file.expect_bytes(&empty, "Undo");
+    shell.click_through(&["Remove empty tile", "Undo remove tile “Empty tile”"]);
+}
+
+/// Two Section tabs on one note in one tile: each has its own caret, and a composition keeps its
+/// tab in front.
+#[test]
+fn section_tabs_keep_their_carets_and_a_composition() {
+    const WORDS: &str = "## What happened\n\nWolves.\n\n## Open threads\n\n- Who?\n";
+    const FILE: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "note", "col": 0, "row": 0, "cols": 6, "rows": 6, "tabs": [
+          { "id": "happened", "kind": "section", "heading": "What happened" } ] } ] } ] }"#;
+    let mut shell = plain_session_screen("tile-tabs-compose", SIZES[0]);
+    load_session(&mut shell, WORDS);
+    write_screen(&mut shell, FILE);
+    let file = shell.screen_file();
+    // A heading that stands twice stops the tile, and no picker can choose it.
+    let twice = format!("{WORDS}\n### What   *HAPPENED*\n\nThe tower.\n\n### Open threads\n");
+    load_session(&mut shell, &twice);
+    shell.expect_tile_text("note", "occurs more than once", "the tile stops");
+    shell.press("alt-1 enter");
+    shell.type_text("x");
+    shell.expect_session_words(&twice, "nothing is typed into the first match");
+    shell.click_through(&["Add tab", "Section"]);
+    shell.click("id:screen-section-heading-choice-Open threads");
+    shell.expect_unclipped("Headings");
+    shell.press("escape");
+    shell.click_through(&["Change section…", "Choose another note…"]);
+    shell.replace_in("id:screen-section-heading", "WHAT    happened");
+    shell.click("id:screen-settings-save");
+    shell.expect_unclipped("id:screen-section-heading");
+    shell.click("Cancel");
+    file.expect_bytes(FILE.as_bytes(), "nothing is written");
+    load_session(&mut shell, WORDS);
+
+    shell.click_through(&["Add tab", "Section"]);
+    shell.capture("screen-section-picker__01-add__960x1080");
+    shell.click("id:screen-section-heading-choice-Open threads");
+    shell.expect_tab_of("note", "Open threads", "the new tab");
+    shell.click("tab What happened");
+    shell.press("alt-1 enter");
+    shell.type_text("Rain");
+    let note = editor(&mut shell, "note").expect("the editor");
+    let handle = note.clone();
+    shell.update(move |_, window, cx| handle.compose("か", window, cx));
+    shell.press("ctrl-tab");
+    shell.expect_tab_of("note", "What happened", "a composition keeps its tab");
+    let handle = note.clone();
+    shell.update(move |_, window, cx| handle.commit("楓", window, cx));
+    assert!(session_words(&mut shell).contains("Rain楓"));
+    let caret = shell.inspect(|cx| note.caret(cx));
+    shell.press("ctrl-tab enter");
+    shell.expect_tab_of("note", "Open threads", "then the key works");
+    shell.type_text("Ask.");
+    shell.click("tab What happened");
+    assert_eq!(
+        shell.inspect(|cx| note.caret(cx)),
+        caret,
+        "each tab has its caret"
+    );
+}
+
+const ROWS_SCREEN: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+    { "id": "narrow", "col": 0, "row": 0, "cols": 3, "rows": 4, "tabs": [{ "id": "view", "kind": "test-rows" }] },
+    { "id": "wide", "col": 3, "row": 0, "cols": 7, "rows": 4, "tabs": [{ "id": "view", "kind": "test-rows" }] } ] } ] }"#;
+
+/// The rows contract, with a test kind's rows: the keyboard follows the item, not the place.
+#[test]
+fn rows_follow_their_items_in_a_tile() {
+    use rows::{Parts, pressed};
+    let parts = |act: bool, link: bool, aside: bool| Parts { act, link, aside };
+    let set = |shell: &mut Shell, rows: &[(&str, Parts)]| {
+        rows::set(rows);
+        shell.update(|_, _, cx| cx.notify());
+    };
+    let (a, b, c) = (
+        parts(true, true, false),
+        parts(false, true, true),
+        parts(true, false, false),
+    );
+    let mut shell = at("screen-rows", SIZES[0]);
+    playing(&mut shell);
+    rows::set(&[("a", a), ("b", b), ("c", c)]);
+    write_screen(&mut shell, ROWS_SCREEN);
+    let link = "id:screen-row-link-table-4:wide-view-a~1of1";
+    shell.click(link);
+    assert_eq!(pressed(), ["link a"], "a link runs only its own act");
+    shell.click("id:screen-row-act-table-4:wide-view-a~1of1");
+    assert_eq!(pressed(), ["go a"]);
+    let row = row_press(&mut shell, "table", "wide", 0);
+    let row = shell.bounds(&row).unwrap();
+    let on = shell.expect_unclipped(link).center();
+    let off = gpui::point(row.left() + px(6.), row.center().y);
+    for (input, at) in [(Down, on), (Move, off), (Up, off)] {
+        shell.mouse(input, at, Modifiers::default());
+    }
+    assert!(pressed().is_empty(), "a press given up runs nothing");
+
+    shell.press("alt-2 down down tab");
+    set(
+        &mut shell,
+        &[("a", a), ("b", parts(false, false, true)), ("c", c)],
+    );
+    shell.expect_row(1, "b's link went: its row has the keyboard");
+    shell.press("up");
+    set(&mut shell, &[("c", c), ("b", b), ("a", a)]);
+    shell.expect_row(2, "the keyboard stays on a");
+    shell.press("enter");
+    assert_eq!(pressed(), ["act a"]);
+    set(&mut shell, &[("c", c), ("b", b)]);
+    assert!(tile_has_keyboard(&mut shell, "wide"), "a went");
+    set(&mut shell, &[("x", c), ("x", c)]);
+    assert_eq!(row_ids(&mut shell, "table", "wide"), ["x~1of2", "x~2of2"]);
+    shell.press("down down");
+    set(&mut shell, &[("x", c)]);
+    assert!(
+        tile_has_keyboard(&mut shell, "wide"),
+        "which one is left is not known"
+    );
+    shell.press("enter");
+    assert!(pressed().is_empty());
+}

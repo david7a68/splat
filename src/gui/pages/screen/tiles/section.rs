@@ -121,13 +121,12 @@ pub(crate) struct Kept {
     scroll: Option<Reading>,
 }
 
-/// A tile whose editor holds a composition of the input method. It stays on its draft and
-/// heading until the composition ends, so the letters land where the DM composed them.
+/// A tile whose editor holds a composition of the input method. Its session stays the played one
+/// until the composition ends, so the letters land where the DM composed them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Composing {
     key: TabKey,
     draft: NoteDraft,
-    heading: String,
 }
 
 impl Composing {
@@ -145,14 +144,13 @@ pub(crate) fn poll_editor(
     cx: &mut gpui::App,
 ) -> Option<Composing> {
     let tabs = &root.pages.screen.loaded.as_ref()?.tabs;
-    let (key, (draft, heading), handle) = tabs.iter().find_map(|(key, state)| {
+    let (key, (draft, _), handle) = tabs.iter().find_map(|(key, state)| {
         let (of, handle) = state.kind.section.editor.as_ref()?;
         handle.focused(window, cx).then_some((key, of, handle))
     })?;
     handle.composing(window, cx).then(|| Composing {
         key: key.clone(),
         draft: *draft,
-        heading: heading.clone(),
     })
 }
 
@@ -629,18 +627,8 @@ pub(super) fn current_scene(room: &mut Room) -> View {
 
 pub(super) fn view(room: &mut Room, section: &Section) -> View {
     let active = writing(room.root, &room.key, section, room.window, room.cx);
-    let mut now = source(room.root, &section.target, active);
-    let mut heading = section.heading.clone();
-    if let Some(held) = room.root.pages.screen.composing.clone()
-        && held.key == room.key
-        && let Some(words) = held.draft.words(room.root)
-    {
-        if !matches!(&now, Ok(now) if now.draft() == Some(held.draft)) {
-            now = Ok(Source::of(held.draft, None, words));
-        }
-        heading = held.heading;
-    }
-    let source = match now {
+    let heading = section.heading.clone();
+    let source = match source(room.root, &section.target, active) {
         Ok(source) => source,
         Err(stop) => {
             keyboard_to_tile(room);
@@ -1296,7 +1284,6 @@ fn matching_notes(root: &SplatRoot, target: &Target) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let (best, _) = index.search_best(&query.trim().to_lowercase(), 32);
     best.into_iter()
-        .map(|at| index.entry_of(at))
         .filter(|&at| seen.insert(at) && index.folder_of(at) == crate::lookup::Folder::Campaign)
         .filter(|&at| index.at_path(&index.items[at].entry.path) == Some(at))
         .map(|at| index.items[at].entry.path.clone())

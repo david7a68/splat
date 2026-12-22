@@ -2469,18 +2469,16 @@ fn run_sync_conflict() {
     let closes = shell.update(|root, window, cx| root.should_close(window, cx));
     assert!(!closes, "the app stays open while the conflict waits");
     assert!(
-        shell.shows_text("Brannoch Vale has a sync conflict")
-            && shell.has_target("Review conflict")
-            && shell.has_target("Keep running"),
+        shell.has_target("id:close-editor-0"),
         "the close prompt names the conflict: {:?}",
         crate::gui::kit::probe::names()
     );
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     shell.expect_unclipped("Close now");
     shell.expect_words("Choose which HP to keep, or close and choose next time.");
-    // 04: Review conflict closes the prompt and selects the character.
-    shell.click("Review conflict");
-    shell.expect_no_target("Keep running", "the close prompt is gone");
+    // 04: the conflict's line closes the prompt and selects the character.
+    shell.click("id:close-editor-0");
+    shell.expect_no_target("Close now", "the close prompt is gone");
     assert_eq!(
         selected(&mut shell),
         "Brannoch Vale",
@@ -2808,7 +2806,7 @@ fn run_sync_conflict() {
     small.expect_no_target("Close now", "the slot is not saved");
     assert!(!small.has_text(|words| words.contains("choose next time")));
     small.capture("run-sync-conflict__10-slot-loss__960x640");
-    small.click("Review conflict");
+    small.click("id:close-editor-0");
     let use_slots = conflict_choice_for(&mut small, "Brannoch Vale", "slots", true);
     small.expect_unclipped(&use_slots);
     small.click_through(&["Stop sync", "id:confirm-stop-sync"]);
@@ -3043,7 +3041,7 @@ fn run_correct_sync_editor() {
     assert_eq!(queued, Ok(()), "the rest waits for the next exchange");
     assert!(!shell.close_window(), "a rest still needs its reply");
     shell.expect_contains("sheet action for Iselle Marrowind");
-    shell.click_through(&["Keep running", "Stop sync"]);
+    shell.click_through(&["Stay here", "Stop sync"]);
     assert!(shell.has_text(|text| text.contains("Iselle Marrowind") && text.contains("long rest")));
     shell.click("id:confirm-stop-sync");
     assert!(
