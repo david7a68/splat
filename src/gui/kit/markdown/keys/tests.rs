@@ -104,4 +104,3 @@ fn a_pasted_address_becomes_one_link() {
     assert_eq!(paste(words, "Gate"), None);
     assert_eq!(paste(words, "A ] in"), None);
 }
-mod oracle;

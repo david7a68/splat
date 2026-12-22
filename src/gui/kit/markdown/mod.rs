@@ -345,10 +345,15 @@ impl Markdown {
         self
     }
 
-    /// Tables take the parent's whole width while prose keeps its measure.
-    pub fn wide_tables(mut self) -> Self {
-        self.wide_tables = true;
-        self
+    properties! {
+        /// Tables take the parent's whole width while prose keeps its measure.
+        wide_tables,
+        /// Draw from this byte on. The whole source still parses.
+        start(usize),
+        end(usize),
+        managed(Managed),
+        entry(text),
+        replace(Replacer),
     }
 
     pub(super) fn unruled_headings(mut self) -> Self {
@@ -408,17 +413,6 @@ impl Markdown {
         self
     }
 
-    /// Draw from this byte on. The whole source still parses.
-    pub fn start(mut self, at: usize) -> Self {
-        self.start = at;
-        self
-    }
-
-    pub fn end(mut self, at: usize) -> Self {
-        self.end = Some(at);
-        self
-    }
-
     pub fn source_probe(mut self, probe: &SourceProbe) -> Self {
         self.probe = Some(probe.clone());
         self
@@ -441,11 +435,6 @@ impl Markdown {
         self
     }
 
-    pub fn managed(mut self, managed: Managed) -> Self {
-        self.managed = Some(managed);
-        self
-    }
-
     pub fn sections(mut self, look: SectionLook, at_top: bool) -> Self {
         self.sections = Some(parse::Sections { look, at_top });
         self
@@ -453,11 +442,6 @@ impl Markdown {
 
     pub(crate) fn heading_folds(mut self, folds: HeadingFolds) -> Self {
         self.heading_folds = Some(folds);
-        self
-    }
-
-    pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
-        self.entry = Some(name.into());
         self
     }
 
@@ -480,11 +464,6 @@ impl Markdown {
 
     pub fn lands(mut self, landing: &Landing) -> Self {
         self.landing = Some(landing.clone());
-        self
-    }
-
-    pub fn replace(mut self, replace: Replacer) -> Self {
-        self.replace = Some(replace);
         self
     }
 
@@ -569,7 +548,7 @@ struct Key {
     chain: Vec<Uuid>,
     index: Option<u64>,
     art: Option<u64>,
-    flipped: HashSet<parse::FoldKey>,
+    pressed: HashMap<parse::FoldKey, (bool, bool)>,
     /// Find searches closed callouts too.
     all_open: bool,
 }
@@ -588,13 +567,14 @@ struct Prepared {
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
     /// The table with the open cell keeps its columns while the DM types.
     editing: Option<(Pixels, Rc<table::Laid>)>,
-    focus: HashMap<(Control, u64), FocusHandle>,
+    focus: HashMap<(Control, &'static str), (u64, FocusHandle)>,
     focused: Option<Control>,
     /// A pressed task box, and the words it was drawn for. It acts when they are drawn again.
     ticked: Option<(SharedString, TaskAct)>,
     viewing: Option<viewer::Viewing>,
-    copied_roll: Option<super::Copied<(Control, String)>>,
-    flipped: HashSet<parse::FoldKey>,
+    copied_roll: Option<super::Copied<(u64, String)>>,
+    /// The callouts that the DM opened or closed, and whether Find had words then.
+    pressed: HashMap<parse::FoldKey, (bool, bool)>,
     found: Option<KeptFound>,
     embedded: HashMap<ElementId, Entity<Prepared>>,
 }
@@ -658,9 +638,13 @@ impl Markdown {
         let embeds = prose && !source.source_view() && self.file.is_some();
         let note = self.note();
         self.chain.extend(note);
+        let all_open = self.find_words().is_some();
         kept.update(cx, |kept, _| {
             if kept.key.as_ref().is_some_and(|key| key.file != self.file) {
-                kept.flipped.clear();
+                kept.pressed.clear();
+            }
+            for (_, finding) in kept.pressed.values_mut() {
+                *finding &= all_open;
             }
         });
         let key = Key {
@@ -675,8 +659,8 @@ impl Markdown {
             chain: self.chain.clone(),
             index: index.as_ref().map(|index| index.generation()),
             art: self.ctx.as_ref().and_then(crate::art::generation),
-            flipped: kept.read(cx).flipped.clone(),
-            all_open: self.find_words().is_some(),
+            pressed: kept.read(cx).pressed.clone(),
+            all_open,
         };
         if kept.read(cx).key.as_ref() == Some(&key) {
             return kept;
@@ -692,8 +676,12 @@ impl Markdown {
                 managed: self.managed,
                 sections: self.sections,
                 source,
-                flipped: Some(&|fold| key.flipped.contains(&fold)),
-                all_open: key.all_open,
+                // Find opens each callout, until the DM presses it.
+                pressed: Some(&|fold| {
+                    let (open, finding) = key.pressed.get(&fold)?;
+                    (*finding == all_open).then_some(*open)
+                }),
+                all_open,
                 fold_headings: key.fold_headings,
                 embeds: embeds.then_some(self.chain.as_slice()),
                 previews: key.previews.as_ref(),
@@ -715,9 +703,9 @@ impl Markdown {
             if let Some(old) = &kept.key
                 && old.words != key.words
             {
-                let moved = |at: usize| moved(old.words.as_bytes(), key.words.as_bytes(), at);
+                let moved = moved(old.words.as_bytes(), key.words.as_bytes());
                 let focus = std::mem::take(&mut kept.focus).into_iter();
-                let focus = focus.filter_map(|((at, same), f)| Some(((moved(at)?, same), f)));
+                let focus = focus.filter_map(|((at, kind), f)| Some(((moved(at)?, kind), f)));
                 kept.focus = focus.collect();
                 kept.focused = kept.focused.and_then(moved);
             }
@@ -917,17 +905,21 @@ fn height_keys(
             match &blocks[at] {
                 Block::Gap(gap) => gap.hash(&mut key),
                 Block::Paragraph(p) => {
-                    (&p.words.text, p.depth, p.fold.is_some()).hash(&mut key);
-                    (p.after, p.size, p.words.line).hash(&mut key);
+                    let words = p.lead.iter().chain([&p.words]);
+                    words.for_each(|words| words.hash_height(&mut key));
+                    (p.depth, p.fold.is_some(), p.code_block).hash(&mut key);
+                    (p.after, p.size).hash(&mut key);
                 }
                 Block::Section { title, first, .. } => (title, first).hash(&mut key),
                 Block::Figures(figures, _) => {
                     figures.iter().for_each(|figure| figure.path.hash(&mut key));
                 }
                 Block::Table(table) => {
-                    (table.columns, table.rolls.is_some(), table.implied).hash(&mut key);
+                    let rolls = table.roll();
+                    let rolls = rolls.map(|r| r.map(|r| (r.id, r.marker.per.warning())));
+                    (table.columns, rolls, table.implied).hash(&mut key);
                     let cells = table.rows.iter().flatten();
-                    cells.for_each(|cell| cell.words.text.hash(&mut key));
+                    cells.for_each(|cell| cell.words.hash_height(&mut key));
                 }
                 Block::Fields(rows) => rows.hash(&mut key),
                 Block::Embed(embed) => match &embed.shown {
@@ -943,19 +935,21 @@ fn height_keys(
     rows.iter().map(key).collect()
 }
 
-/// Where byte `at` is after a change. None in the change, or where the change can be on either
-/// side of it: a key must not act on another control.
-fn moved(old: &[u8], new: &[u8], at: usize) -> Option<usize> {
+/// Where a byte is after a change. None in the change, or where the change can be on either side
+/// of it: a key must not act on another control.
+fn moved(old: &[u8], new: &[u8]) -> impl Fn(usize) -> Option<usize> + use<> {
     let same = |(a, b): &(&u8, &u8)| a == b;
     let before = old.iter().zip(new).take_while(same).count();
     let ends = old.iter().rev().zip(new.iter().rev());
     let after = ends.take_while(same).count();
-    let least = old.len().min(new.len());
-    if at < before.min(least - after) {
-        return Some(at);
+    let (old, new) = (old.len(), new.len());
+    let least = old.min(new);
+    move |at| {
+        let kept = at < before.min(least - after);
+        let from_end = old - at;
+        let end = (from_end <= after.min(least - before)).then(|| new - from_end);
+        if kept { Some(at) } else { end }
     }
-    let from_end = old.len() - at;
-    (from_end <= after.min(least - before)).then(|| new.len() - from_end)
 }
 
 fn child(id: &ElementId, name: String) -> ElementId {

@@ -1701,8 +1701,8 @@ fn control_state_follows_its_control_through_a_change() {
          **Old Mirelock** waits by [Ford](https://example.com/ford) and [Mill](https://example.com/mill).\n\n\
          [The long road north runs past the old mill and the ferry landing, then on through the \
          reeds to the far grey hills where the beacon stands](https://example.com/road)\n\n\
-         <!-- splat:rolls key=ferry_toll dice=1d20 -->\n\n| d20 | Toll |\n| --- | --- |\n\
-         | 1-10 | One copper. |\n| 11-20 | One silver. |\n\n\
+         <!-- splat:rolls key=ferry_toll dice=2d6 -->\n\n| 2d6 | Toll |\n| --- | --- |\n\
+         | 2-7 | One copper. |\n| 8-12 | One silver. |\n\n\
          See [the ferry][f] and *the plan* ([plan](https://a/plan.png)).\n\n\
          [f]: https://example.com/ferry\n"
             .to_owned(),
@@ -1899,10 +1899,7 @@ fn control_state_follows_its_control_through_a_change() {
     });
     assert_eq!(result(), Some(rolled), "the result follows its table");
     // A sync changes the table's dice, then its words: each time the result goes.
-    for (from, to) in [
-        ("dice=1d20", "dice=1d19+1"),
-        ("One copper.", "Two coppers."),
-    ] {
+    for (from, to) in [("dice=2d6", "dice=1d11+1"), ("One copper.", "Two coppers.")] {
         shell.scroll_into_view("Your roll for Ferry toll");
         shell.type_in("Your roll for Ferry toll", "7");
         shell.press("enter");
