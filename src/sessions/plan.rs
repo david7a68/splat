@@ -1,11 +1,10 @@
 //! The Session page's plan: its rows (planned, open and played fights, groups and events), the
 //! Add strip, a row's menu and its opened detail.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::DiskLook;
-use super::{Plan, Sessions, kept, kept::NoteEdit};
+use super::{Plan, Sessions};
 use crate::{
     design::{
-        self, Tone,
+        self,
         outcome::{
             Choice, Fault as MessageFault, FaultMessage, KeptLine, MessageChoice, Messages, Notice,
             Outcome, PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
@@ -52,16 +51,71 @@ pub enum FooterAct {
     GoToEncounters,
     DismissFight,
     UndoGroupDiscard,
-    UndoNoteChange,
     UndoDeletedRun,
     Rewards(RewardsAct),
     UndoPlanLine,
-    /// `Undo move` of a moved row (`Sessions::undo_plan_move`).
-    UndoMove,
 }
 
-fn pressed(act: FooterAct) -> super::SessionAct {
-    super::SessionAct::Plan(act)
+/// A press in the plan's footer: the plan's own, or one of the rests that share the footer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SessionAct {
+    Plan(FooterAct),
+    Outside(u8),
+}
+
+pub type FooterPress = design::outcome::Press<SessionAct>;
+pub type FooterLine = design::outcome::plain::PlainLine<SessionAct>;
+
+fn pressed(act: FooterAct) -> SessionAct {
+    SessionAct::Plan(act)
+}
+
+struct RefusalFault<'a>(pub &'a crate::design::results::Refusal);
+
+impl crate::design::outcome::Fault for RefusalFault<'_> {
+    fn severity(&self) -> crate::design::outcome::Severity {
+        match self.0.tone() {
+            crate::design::Tone::Error => crate::design::outcome::Severity::CannotRead,
+            _ => crate::design::outcome::Severity::NeedsFixing,
+        }
+    }
+    fn cause(&self) -> crate::design::outcome::Sentence {
+        self.0.words()
+    }
+}
+
+fn note_cause(
+    fault: &crate::sessions::ActFault,
+    undo: bool,
+) -> (crate::design::results::Cause, crate::design::results::Step) {
+    use crate::design::results::{Cause, File, Step};
+    use crate::sessions::ActFault;
+    let file = File::SessionNote;
+    match fault {
+        ActFault::LineChanged if undo => (Cause::ChangedAfter(file), Step::Check(file)),
+        ActFault::LineChanged => (Cause::LineChanged(file), Step::Check(file)),
+        ActFault::Changed => (Cause::Conflict(file), Step::ChooseWords(file)),
+        ActFault::Missing => (Cause::Gone(file), Step::Check(file)),
+        ActFault::OtherNote => (Cause::Replaced(file), Step::Check(file)),
+        ActFault::Unreadable => (Cause::Unreadable(file), Step::Check(file)),
+        ActFault::NotSaved(..) | ActFault::KeptInDraft(_) | ActFault::TypingNotSaved(_) => {
+            (Cause::NotSaved(file), Step::Check(file))
+        }
+        ActFault::NotShown(why) if why.in_code => {
+            (Cause::CodeNotClosed(file), Step::CloseCode(file))
+        }
+        ActFault::NotShown(why) => (
+            Cause::NotShown {
+                file,
+                heading: crate::design::results::Name::new(why.section).unwrap_or(
+                    crate::design::results::Name::fallback(
+                        crate::design::results::Fallback::ThatSession,
+                    ),
+                ),
+            },
+            Step::Check(file),
+        ),
+    }
 }
 
 /// Words the plan builds as text from its data (event labels, rewards, a removal), or that come
@@ -1174,7 +1228,7 @@ pub(super) enum SceneFault {
 impl MessageFault for SceneFault {
     fn severity(&self) -> Severity {
         match self {
-            Self::Refused(refusal) => kept::RefusalFault(refusal).severity(),
+            Self::Refused(refusal) => RefusalFault(refusal).severity(),
             Self::NotSaved => Severity::NotSaved,
         }
     }
@@ -1396,7 +1450,7 @@ fn scene_fault(
     let what = if matches!(fault, ActFault::NotSaved(..) | ActFault::KeptInDraft(_)) {
         SceneFault::NotSaved
     } else {
-        let (cause, step) = kept::note_cause(&fault, undo);
+        let (cause, step) = note_cause(&fault, undo);
         SceneFault::Refused(design::results::Refusal::new(
             failed,
             cause,
@@ -1723,7 +1777,7 @@ impl PlannedLine {
                 Cause::NotSaved(file)
             }
             // An Undo puts back bytes; it reads nothing back. The note act's own cause.
-            ActFault::NotShown(_) => super::kept::note_cause(fault, true).0,
+            ActFault::NotShown(_) => note_cause(fault, true).0,
         };
         Refusal::new(
             FailedAct::NotRemoved { what, from },
@@ -1743,8 +1797,8 @@ struct Watched {
     path: std::path::PathBuf,
     body: Option<String>,
     generation: u64,
-    /// The disk check (`Sessions::last_check`) that read it.
-    tick: Option<DiskLook>,
+    /// The disk check (`Sessions::disk_checks`) that read it.
+    tick: u64,
 }
 
 /// Where a note's words come from for Timeline: the open draft (its revision), or the file as
@@ -1855,12 +1909,7 @@ fn journey_label(book: &Book, id: &str) -> String {
 }
 
 /// See `Travel::followed`.
-type FollowKey = (
-    Option<Uuid>,
-    Option<Uuid>,
-    Option<(u64, bool)>,
-    Option<DiskLook>,
-);
+type FollowKey = (Option<Uuid>, Option<Uuid>, Option<(u64, bool)>, u64);
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -2067,7 +2116,7 @@ impl Rewards {
     fn in_footer<'f>(
         &self,
         frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
+        messages: &mut Messages<'f, SessionAct>,
         note: Uuid,
         revision: Option<u64>,
     ) {
@@ -3065,7 +3114,7 @@ impl Sessions {
             return NoteSource::Draft(draft.revision());
         }
         let campaign = self.campaign_id();
-        let tick = self.last_check;
+        let tick = self.disk_checks;
         let fresh = self.travel.watched.get(&note).is_some_and(|watched| {
             watched.campaign == campaign && watched.path == path && watched.tick == tick
         });
@@ -3103,7 +3152,7 @@ impl Sessions {
         }
         self.travel.generation += 1;
         self.travel.forget_look();
-        let tick = self.last_check;
+        let tick = self.disk_checks;
         self.travel.watched.insert(
             note,
             Watched {
@@ -3151,7 +3200,7 @@ impl Sessions {
             self.draft
                 .as_ref()
                 .map(|draft| (draft.revision(), draft.unsaved())),
-            self.last_check,
+            self.disk_checks,
         );
         if self.travel.followed == Some(key) {
             return;
@@ -3609,106 +3658,13 @@ impl Sessions {
 
     /// A planned fight's `Edit encounter` that opened nothing: why, on the page where the DM acted.
     pub fn encounter_not_opened(&mut self, why: String) {
-        self.say(Tone::Warning, why, None);
-    }
-
-    /// Editing a note ends only that note's result. An unchanged redraw reads no words.
-    pub(super) fn follow_note_change(&mut self) {
-        if self.note_changes.is_empty() {
-            return;
-        }
-        let owner = self.of_session(self.selected);
-        let (Some(store), Some(draft)) = (self.note_changes.get_mut(&owner), &self.draft) else {
-            return;
-        };
-        let Some(shown) = store.get(&owner) else {
-            return;
-        };
-        if shown.value().revision != draft.revision() {
-            store.source_changed(|removed| {
-                removed.revision = draft.revision();
-                removed.undo.live(draft)
-            });
-            if store.is_empty() {
-                self.note_changes.remove(&owner);
-            }
-        }
-    }
-
-    /// Undo only the result that was shown and only in its own session.
-    pub(super) fn undo_note_change(&mut self, ticket: design::results::Ticket) {
-        let owner = self.of_session(self.selected);
-        let (Some(store), Some(draft)) = (self.note_changes.get_mut(&owner), &mut self.draft)
-        else {
-            return;
-        };
-        match store
-            .undo(&ticket, &owner.root)
-            .apply(|removed| match removed.undo.undo(draft) {
-                Ok(()) | Err(ActFault::NotSaved(..)) => Ok(()),
-                Err(fault) => Err((removed.edit, removed.name.clone(), Box::new(fault))),
-            }) {
-            Ok(_) => {
-                self.note_changes.remove(&owner);
-            }
-            Err(design::results::ByTicket::Failed((edit, name, fault))) => {
-                if matches!(edit, NoteEdit::Remove) {
-                    self.link_fault(&name, *fault, true);
-                } else {
-                    self.say(
-                        Tone::Warning,
-                        format!("Could not undo adding “{name}”. {}", fault.words()),
-                        self.selected,
-                    );
-                }
-            }
-            Err(design::results::ByTicket::Gone) => {}
-        }
-    }
-
-    pub(super) fn note_change_message<'f>(
-        &mut self,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, super::SessionAct>,
-    ) {
-        self.follow_note_change();
-        let owner = self.of_session(self.selected);
-        if let Some(shown) = self
-            .note_changes
-            .get(&owner)
-            .and_then(|store| store.get(&owner))
-        {
-            messages.kept(shown.outcome(frame, |removed| {
-                let (verb, words) = match removed.edit {
-                    NoteEdit::Scene => (Verb::Add, crate::sentence!("Scene added.")),
-                    NoteEdit::Reminder => (Verb::Add, crate::sentence!("Reminder added.")),
-                    NoteEdit::Remove => (
-                        Verb::Remove,
-                        crate::sentence!("Removed “{}” from the plan.", removed.name),
-                    ),
-                    NoteEdit::Plan => (
-                        Verb::Add,
-                        crate::sentence!("Added “{}” to the plan.", removed.name),
-                    ),
-                    NoteEdit::Notes => (
-                        Verb::Add,
-                        crate::sentence!("Added “{}” to the notes.", removed.name),
-                    ),
-                };
-                Said::new(words)
-                    .undo(
-                        UndoStep::of(verb, removed.name.as_str())
-                            .pressed_as(pressed(FooterAct::UndoNoteChange)),
-                    )
-                    .into()
-            }));
-        }
+        self.acts.refuse(why);
     }
 
     pub(super) fn record_plan_add(&mut self, id: &str, book: &mut Book, runs: &SavedRuns) {
         let at = book.position(id);
         let session = at.and_then(|at| book.events()[at].session);
-        let to = Self::session_name(&self.notes, session);
+        let to = self.added_to_name(session);
         book.record_added(id, to.as_deref(), runs);
         self.open_event = None;
     }
@@ -3717,24 +3673,17 @@ impl Sessions {
     /// the caller does after the rows (both UIs).
     pub(super) fn plan_footer_press(
         &mut self,
-        press: design::outcome::Press<super::SessionAct>,
-        book: &mut Book,
-        plan: &Plan<'_>,
+        press: FooterPress,
     ) -> Option<(RewardsAct, Option<design::results::Ticket>)> {
         let mut rewards = None;
         match press.id {
-            super::SessionAct::Plan(act) => match act {
+            SessionAct::Plan(act) => match act {
                 FooterAct::GoToGroup => self.show_group_plan(),
                 FooterAct::GoToEncounters => {
                     self.wants_encounters = self.scenes.refused_fight.take().is_some();
                 }
                 FooterAct::DismissFight => self.scenes.refused_fight = None,
                 FooterAct::UndoGroupDiscard => self.wants_group_undo = press.ticket,
-                FooterAct::UndoNoteChange => {
-                    if let Some(ticket) = press.ticket {
-                        self.undo_note_change(ticket);
-                    }
-                }
                 FooterAct::UndoDeletedRun => {
                     if let Some(ticket) = press.ticket {
                         self.undo_deleted_run(ticket);
@@ -3746,13 +3695,8 @@ impl Sessions {
                         self.undo_plan_line(ticket);
                     }
                 }
-                FooterAct::UndoMove => {
-                    if let Some(ticket) = press.ticket {
-                        self.undo_plan_move(ticket);
-                    }
-                }
             },
-            _ => self.gv_session_press(press, book, plan),
+            SessionAct::Outside(_) => {}
         }
         rewards
     }
@@ -3776,12 +3720,8 @@ impl Sessions {
             return;
         };
         let Some(link) = group_link(draft.body.as_str(), targets, &row.found) else {
-            self.say(
-                Tone::Warning,
-                format!("{name} has no link in the plan. Check the rest of the note."),
-                self.selected,
-            );
-            return;
+            let why = format!("{name} has no link in the plan. Check the rest of the note.");
+            return self.acts.refuse(why);
         };
         self.remove_plan_link(name, &link);
     }
@@ -3797,41 +3737,18 @@ impl Sessions {
         });
         match result {
             Ok(undo) | Err(ActFault::NotSaved(_, undo)) => {
-                self.keep_note_edit(NoteEdit::Remove, name, undo);
+                let words = format!("Removed “{name}” from the plan.");
+                self.note_done(words, format!("Undo remove {name}"), undo);
             }
-            Err(fault) => self.link_fault(&name, fault, false),
+            Err(fault) => self.link_fault(&name, fault),
         }
     }
 
-    pub(super) fn keep_note_edit(
-        &mut self,
-        edit: NoteEdit,
-        name: String,
-        undo: crate::sessions::NoteUndo,
-    ) {
-        let session = self.of_session(self.selected);
-        let Some(draft) = &self.draft else { return };
-        self.note_changes
-            .entry(session.clone())
-            .or_default()
-            .record(kept::NoteChange {
-                session,
-                edit,
-                name,
-                undo,
-                revision: draft.revision(),
-            });
-    }
-
-    pub(super) fn link_fault(&mut self, name: &str, fault: ActFault, undo: bool) {
+    pub(super) fn link_fault(&mut self, name: &str, fault: ActFault) {
         use design::results::{FailedAct, Fallback, Kind, Name, Thing};
-        if !undo && fault == ActFault::LineChanged {
-            self.say(
-                Tone::Warning,
-                format!("{name} was not removed: its plan line changed. Try again."),
-                self.selected,
-            );
-            return;
+        if fault == ActFault::LineChanged {
+            let why = format!("{name} was not removed: its plan line changed. Try again.");
+            return self.acts.refuse(why);
         }
         let (Some(note), Some(draft)) = (self.selected, &self.draft) else {
             return;
@@ -3841,12 +3758,8 @@ impl Sessions {
             Kind::PlanLine,
             Name::new(name).unwrap_or(Name::fallback(Fallback::ThisFight)),
         );
-        let failed = if undo {
-            FailedAct::NotPutBack { what, into: within }
-        } else {
-            FailedAct::NotRemoved { what, from: within }
-        };
-        self.scenes.fault = Some(scene_fault(draft, fault, (failed, undo)));
+        let failed = FailedAct::NotRemoved { what, from: within };
+        self.scenes.fault = Some(scene_fault(draft, fault, (failed, false)));
     }
 
     /// The rewards' act, as the rows or the footer gave it (both UIs).
@@ -3902,7 +3815,7 @@ impl Sessions {
         frame: &'f PaneFrame,
         book: &mut Book,
         plan: &Plan<'_>,
-    ) -> Messages<'f, super::SessionAct> {
+    ) -> Messages<'f, SessionAct> {
         let session = self.selected;
         let here = self.group_session == session;
         let mut messages = Messages::new();
@@ -3919,7 +3832,7 @@ impl Sessions {
                     )),
             );
         }
-        if plan.group_open && self.not_being_played().is_none() {
+        if plan.group_open && self.gv_list_playing() == self.selected {
             let label = self
                 .group_session
                 .and_then(|id| self.gv_note_of(id))
@@ -3952,8 +3865,6 @@ impl Sessions {
         if let Some(fault) = &self.scenes.fault {
             messages.outcome(FaultMessage::new(&fault.what));
         }
-        self.moved_lines(frame, &mut messages, pressed(FooterAct::UndoMove));
-        self.note_change_message(frame, &mut messages);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);
         if let Some(note) = session {
@@ -4115,12 +4026,13 @@ impl Sessions {
                     to: within,
                 };
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    let (edit, kind) = if from_field {
-                        (NoteEdit::Scene, "scene")
+                    let (said, kind) = if from_field {
+                        ("Scene added.", "scene")
                     } else {
-                        (NoteEdit::Reminder, "reminder")
+                        ("Reminder added.", "reminder")
                     };
-                    change = Some((edit, format!("{kind} “{words}”"), undo.clone()));
+                    let label = format!("Undo add {kind} “{words}”");
+                    change = Some((said.to_owned(), label, undo.clone()));
                     scenes.reveal_added = Some(draft.revision());
                     if scenes.fold.overflow || scenes.fold.open == Some(false) {
                         scenes.fold.open = Some(true);
@@ -4166,32 +4078,20 @@ impl Sessions {
                     from: within,
                 };
                 if let Ok(undo) | Err(ActFault::NotSaved(_, undo)) = &result {
-                    change = Some((NoteEdit::Remove, words, undo.clone()));
+                    let said = format!("Removed “{words}” from the plan.");
+                    change = Some((said, format!("Undo remove {words}"), undo.clone()));
                 }
                 (result.map(drop), (failed, false))
             }
         };
         scenes.fault = result.err().map(|fault| scene_fault(draft, fault, failed));
-        if let Some((edit, name, undo)) = change {
-            self.keep_note_edit(edit, name, undo);
-        }
-    }
-
-    /// Detach from a previous folder. The host supplies the campaign's
-    /// store when opening a plan. Editing a note never changes a run file.
-    pub(super) fn follow_deletion_folder(&mut self) {
-        if self
-            .deletion_folder
-            .as_ref()
-            .is_some_and(|page| *page != self.page())
-        {
-            self.deleted_run = Default::default();
-            self.deletion_folder = None;
+        if let Some((said, label, undo)) = change {
+            self.note_done(said, label, undo);
         }
     }
 
     fn record_deleted_run(&mut self, deleted: crate::encounter_run::DeletedRun) {
-        self.deletion_folder = Some(self.page());
+        self.deletion_folder.clone_from(&self.folder);
         self.deleted_run.record(deleted);
         self.wants_runs_refresh = true;
     }

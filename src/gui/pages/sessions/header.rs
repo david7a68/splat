@@ -93,7 +93,6 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
                 })),
         );
     }
-    let revision = root.app.sessions.gv_notes_revision();
     menu.item(
         kit::MenuItem::new("Edit date…")
             .icon(icons::DAY)
@@ -107,9 +106,7 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
             .removal()
             .on_click(kit::clicked(cx, move |root| {
                 if root.app.sessions.gv_selected() == Some(id) {
-                    root.app
-                        .sessions
-                        .delete_row(&root.app.timeline, id, revision);
+                    root.app.sessions.ask_to_delete(&root.app.timeline, id);
                 }
             })),
     )
@@ -156,18 +153,13 @@ pub(super) struct Plan {
 
 impl Inputs {
     fn measure(&self, window: &gpui::Window) -> Plan {
-        use crate::sessions::page::{
-            RecordingStatus,
-            gpui_facade::{MIC_HEARING, MIC_QUIET, MIC_WAITING},
-        };
-        let status = RecordingStatus::live();
-        let detail = [MIC_WAITING, MIC_HEARING, MIC_QUIET]
+        let detail = ["Waiting for sound", "Hearing sound", "Quiet"]
             .map(|word| kit::measure::width(window, Type::Small, word))
             .into_iter()
             .fold(gpui::px(0.), Pixels::max);
-        let microphone = kit::measure::icon_width(window, Type::Strong, status.icon)
+        let microphone = kit::measure::icon_width(window, Type::Strong, icons::RECORD)
             + XS
-            + kit::measure::width(window, Type::Strong, &format!("{} 9:59:59", status.word))
+            + kit::measure::width(window, Type::Strong, "Recording 9:59:59")
             + S
             + session::recording_owner_width(window)
             + S
@@ -365,8 +357,7 @@ pub(super) fn render(
         .map(|note| (note.id, label(note)));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
-    let record = (live || (browsing && id.is_some()))
-        .then(|| sessions.gv_record_control(&root.app.processing));
+    let record = live || (browsing && id.is_some());
     let plan = selected.as_ref().filter(|_| browsing).map(|(_, title)| {
         let inputs = Inputs {
             page,
@@ -379,12 +370,7 @@ pub(super) fn render(
                 Some(true)
             },
             can_play,
-            settings: matches!(
-                record,
-                Some(crate::sessions::page::gpui_facade::RecordControl::Record {
-                    blocked: Some(_)
-                })
-            ),
+            settings: record && !live && sessions.record_blocked(&root.app.processing).is_some(),
         };
         let cached = &mut root.pages.sessions.header;
         if let Some((previous, plan)) = cached
@@ -431,11 +417,10 @@ pub(super) fn render(
                 .into(),
         );
     }
-    let record = record.map(|control| {
-        kit::title::Action::from(session::record_control(root, control, compact, window, cx))
-    });
+    let record = record
+        .then(|| kit::title::Action::from(session::record_control(root, compact, window, cx)));
     if templates {
-        let count = root.app.sessions.gv_templates().len();
+        let count = root.app.sessions.templates.len();
         let context = (count > 0 && !folder_missing)
             .then(|| crate::design::count(count, "template", "templates").into());
         actions.extend(record);

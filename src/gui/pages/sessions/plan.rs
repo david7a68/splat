@@ -14,7 +14,7 @@ use crate::gui::pages::timeline::{self, detail::event_field};
 use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rests::{AskedIn, Rest, Who};
-use crate::sessions::page::gpui_facade::{
+use crate::sessions::page::{
     AddFile, EventRow, FightRow, GroupRow, ManyRow, PlanAct, PlanRead, PlanRow, PlanView,
     SceneCommand, SceneEdit, SceneInput, SceneRow, SecondLine,
 };
@@ -203,7 +203,7 @@ pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
 /// The rests' lines in the plan's footer: the ask pressed in the plan, and the party's rest's
 /// result, while the plan shows the session being played (`Rests::lines`). Their presses carry
 /// `SessionAct::Outside` back to the rests.
-fn rest_lines(root: &mut SplatRoot) -> Vec<crate::sessions::page::gpui_facade::FooterLine> {
+fn rest_lines(root: &mut SplatRoot) -> Vec<crate::sessions::page::FooterLine> {
     let Some(session) = root.app.plan_in_play() else {
         return Vec::new();
     };
@@ -323,7 +323,7 @@ pub(super) fn render(
     );
     let mut footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
     footer.extend(timeline::file_messages(root, cx));
-    let session = root.app.sessions.selected();
+    let session = root.app.sessions.gv_selected();
     let mine = root.app.timeline.acts_in(session).map(|act| act.id);
     // The rest's own result has the words of its event.
     let campaign = root.app.campaigns.active_campaign();
@@ -976,7 +976,7 @@ type AddChoices = kit::picker::Indexed<AddView, AddFile, crate::design::memo::Re
 /// The Add menu reads fights or groups from the last plan view, keyed by file.
 pub(in crate::gui::pages) struct AddView {
     group: bool,
-    names: Option<std::sync::Arc<crate::sessions::page::gpui_facade::AddNames>>,
+    names: Option<std::sync::Arc<crate::sessions::page::AddNames>>,
 }
 
 /// A Timeline kind's icon in the plan.
@@ -1431,7 +1431,7 @@ fn travel_block(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<(St
 fn event_details(
     root: &mut SplatRoot,
     event: &str,
-    details: crate::sessions::page::gpui_facade::EventDetails,
+    details: crate::sessions::page::EventDetails,
     checks: Option<AnyElement>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -1490,7 +1490,7 @@ fn fight_block(
     cx: &mut Context<SplatRoot>,
 ) -> Option<(String, AnyElement)> {
     use crate::gui::pages::trackers::measure;
-    use crate::sessions::page::gpui_facade::FightBlockView;
+    use crate::sessions::page::FightBlockView;
     let (event, view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_fight_block(book, plan)
     })
@@ -1510,7 +1510,7 @@ fn fight_block(
     };
     // The details use the full row after the lead.
     let room = width.map_or(theme::FORM_WIDTH, |width| width - LEAD);
-    let words = |cell: &crate::sessions::page::gpui_facade::FightCell| {
+    let words = |cell: &crate::sessions::page::FightCell| {
         let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
         (
             cell.first.clone(),
@@ -1579,8 +1579,7 @@ fn fight_block(
     let mut block = kit::v_flex().gap(XS).child(grid).child(links);
     if let Some(log) = log {
         // A capped block, not a scroll column of its own: the plan is the scroll column.
-        let fits =
-            crate::sessions::page::gpui_facade::log_room(f32::from(Type::Small.line_px()), 0.0);
+        let fits = crate::sessions::page::log_room(f32::from(Type::Small.line_px()), 0.0);
         let mut rows: Vec<(String, String)> = log
             .iter()
             .take(fits)
@@ -1592,7 +1591,7 @@ fn fight_block(
         let cut = rows.iter().any(|(shown, whole)| shown != whole);
         let notice = (log.len() > rows.len() || cut).then(|| {
             rows.truncate(fits - 1);
-            crate::sessions::page::gpui_facade::log_notice(log.len() - rows.len())
+            crate::sessions::page::log_notice(log.len() - rows.len())
         });
         for (at, (shown, whole)) in rows.into_iter().enumerate() {
             let line = div()

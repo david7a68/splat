@@ -30,7 +30,7 @@ impl Shell {
         set_note(self, &words.replace(old, new));
     }
 
-    fn session_form(&mut self) -> crate::sessions::page::gpui_facade::FormView {
+    fn session_form(&mut self) -> crate::sessions::page::FormView {
         self.update_app(|app| app.sessions.gv_form().unwrap())
     }
 
@@ -666,7 +666,7 @@ fn read_draws_obsidian_constructs() {
             .flatten()
             .expect("the note previews")
         });
-        use crate::sessions::page::gpui_facade::PreviewContent;
+        use crate::sessions::page::PreviewContent;
         let embeds: Vec<(&str, &str)> = parts
             .iter()
             .filter_map(|part| match &part.content {
@@ -1491,7 +1491,7 @@ fn plan_scenes_and_their_fold() {
             super::with_plan(root, |sessions, _, book, plan| {
                 let view = sessions.gv_plan(book, plan, index.as_deref());
                 let scene = view.rows.iter().find_map(|(row, _)| match row {
-                    crate::sessions::page::gpui_facade::PlanRow::Scene(scene)
+                    crate::sessions::page::PlanRow::Scene(scene)
                         if scene.words.contains("Warden Ostrel") =>
                     {
                         Some((scene.detail.clone(), scene.not_found))
@@ -1537,7 +1537,7 @@ fn plan_scenes_and_their_fold() {
                         .rows
                         .iter()
                         .filter_map(|(row, _)| {
-                            if let crate::sessions::page::gpui_facade::PlanRow::Fight(fight) = row {
+                            if let crate::sessions::page::PlanRow::Fight(fight) = row {
                                 Some(fight.open)
                             } else {
                                 None
@@ -3745,12 +3745,7 @@ fn recording_banner_priority() {
         app.sessions
             .gv_recording_rows(&app.processing, &app.timeline)
             .into_iter()
-            .find(|row| {
-                matches!(
-                    row.state,
-                    crate::sessions::page::gpui_facade::RecordingState::Live(_)
-                )
-            })
+            .find(|row| matches!(row.state, crate::sessions::page::RecordingState::Live(_)))
             .unwrap()
             .path
     });
@@ -4729,7 +4724,7 @@ pub(crate) fn expect_table_caret(shell: &mut Shell, row: usize, column: usize, t
 
 #[test]
 fn session_jumps_open_table_cells() {
-    use crate::sessions::page::gpui_facade::FormField;
+    use crate::sessions::page::FormField;
     let mut shell = Shell::new("session-table-search", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
     let words = "## Watch\n\n| Who | Where |\n| --- | --- |\n| Gale | North bridge |\n";
@@ -4838,7 +4833,7 @@ fn list_toggle_key_and_button() {
         "#1092: two notes with one label and date each show their file"
     );
     // #1092: a frame where nothing changed makes no list and only the rows in view.
-    let made = &crate::sessions::page::gpui_facade::LIST_MADE;
+    let made = &crate::sessions::page::LIST_MADE;
     made.set((0, 0));
     let (before, after) = shell.sample_frames(10, || made.get());
     let list = shell.bounds("id:session-list-keys").expect("the list");
@@ -9146,16 +9141,12 @@ fn travel_checks_in_the_plan() {
                 .rows
                 .into_iter()
                 .find_map(|(row, _)| match row {
-                    crate::sessions::page::gpui_facade::PlanRow::Fight(fight)
+                    crate::sessions::page::PlanRow::Fight(fight)
                         if fight.name == "Shrine of Cinders" =>
                     {
                         let second = match fight.second(false) {
-                            crate::sessions::page::gpui_facade::SecondLine::Words {
-                                words, ..
-                            } => words,
-                            crate::sessions::page::gpui_facade::SecondLine::State(state) => {
-                                state.to_owned()
-                            }
+                            crate::sessions::page::SecondLine::Words { words, .. } => words,
+                            crate::sessions::page::SecondLine::State(state) => state.to_owned(),
                         };
                         Some((fight.day, second))
                     }

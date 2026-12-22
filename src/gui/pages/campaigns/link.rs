@@ -147,18 +147,15 @@ fn folder(
         let Some((state, _)) = sessions.folder_row(timeline, lock) else {
             return div().into_any_element();
         };
-        let lines = sessions.folder_lines(timeline, lock.is_some());
-        let handler = kit::messages::handler(cx, |r, press, _, cx| {
-            let app = &mut r.app;
-            app.sessions.folder_act(&app.timeline, press.id);
-            cx.notify();
-        });
+        let question = sessions.folder_question(timeline);
+        let question = question.filter(|_| lock.is_none());
+        let text = sessions.folder_text().to_owned();
         (
             state,
-            sessions.folder_text().to_owned(),
+            text,
             lock.is_some(),
             std::mem::take(&mut root.pages.campaigns.focus_session_folder),
-            kit::messages::lines(messages_id, &scope(), lines, handler),
+            session_messages(root, question, cx),
         )
     };
     let help = match kind {
@@ -243,6 +240,50 @@ fn folder(
         .child(block.field(field).save_row(save).end())
         .children(messages)
         .into_any_element()
+}
+
+/// The question before a new session folder leaves files behind, what stops it, and its result.
+fn session_messages(
+    root: &SplatRoot,
+    question: Option<String>,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    use crate::sessions::page::FolderAct;
+    let act = |id: &'static str, label: &'static str, act| {
+        kit::Button::secondary(id, label)
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                root.app.sessions.folder_act(&root.app.timeline, act)
+            }))
+    };
+    let question = question.map(|words| {
+        let without = "Save without moving";
+        kit::Message::new(kit::Tone::Warning, words)
+            .action(act(
+                "session-folder-move",
+                "Move files and save",
+                FolderAct::Move,
+            ))
+            .action(act(
+                "session-folder-keep",
+                without,
+                FolderAct::WithoutMoving,
+            ))
+    });
+    let sessions = &root.app.sessions;
+    let problem = sessions.folder_problem();
+    let problem = problem.map(|words| kit::Message::new(kit::Tone::Error, words));
+    let standing = question.into_iter().chain(problem);
+    let mut rows: Vec<_> = standing.map(IntoElement::into_any_element).collect();
+    rows.extend(kit::acts(
+        "session-folder-acts",
+        &scope(),
+        sessions.acts.of("folder"),
+        cx,
+        |root| &mut root.app.sessions,
+        |sessions| &mut sessions.acts,
+    ));
+    rows
 }
 
 fn dndbeyond(

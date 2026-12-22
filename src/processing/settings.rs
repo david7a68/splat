@@ -775,7 +775,7 @@ impl ProcessingSettings {
     }
 
     /// The same check applies to Record and to a restart after a stall.
-    pub(crate) fn ready_recorder(&self) -> Result<recording::Tool, &'static str> {
+    pub fn ready_recorder(&self) -> Result<recording::Tool, &'static str> {
         if self.probing() {
             return Err("Looking for a recorder.");
         }

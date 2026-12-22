@@ -552,7 +552,7 @@ impl SplatRoot {
         app.poll_background(ctx);
         let modal = app.window_dialog_open();
         app.sync_party(ctx);
-        app.sessions.on_page = app.page == Page::Sessions;
+        app.sessions.set_on_page(app.page == Page::Sessions);
         app.sessions.modal = modal;
         // The pages' own polls (their GPUI state follows the app's).
         pages::canvas::poll(self, activated);
@@ -854,7 +854,7 @@ impl SplatRoot {
         if self.modal_open(window, cx) {
             return;
         }
-        if self.app.page == Page::Sessions && self.app.sessions.list_toggle_key() {
+        if self.app.page == Page::Sessions && self.app.sessions.panel_available() {
             self.app.sessions.toggle_list();
             cx.notify();
         }
@@ -1310,7 +1310,6 @@ impl Render for SplatRoot {
         let strip = pages::run::strip_height(self)
             .map(|height| pages::run::render_strip(self, height, window, cx));
         let party_bar = pages::party::render_bar(self, window, cx);
-        pages::sessions::prepare_banner(self);
         // One panel beside the page at a time: Lookup, or the session's notes.
         let side_room = self.work_width(window, cx);
         let side_column = self.side_column(window, side_room);

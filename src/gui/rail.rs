@@ -261,15 +261,10 @@ fn status_slot(
         app.sessions.recording_detail(),
     ) {
         let state = status.word;
-        let full = if state == "Processed" && app.sessions.job_warned() {
-            crate::sessions::page::processed_warning().word.to_owned()
-        } else {
-            app.sessions
-                .recording_hover()
-                .unwrap_or_else(|| state.to_owned())
-        };
-        let shown = kit::Status::new(status.icon, words, theme::color(status.word_color()))
-            .icon_color(theme::color(status.icon_color()));
+        let full = app.sessions.recording_hover();
+        let full = full.unwrap_or_else(|| state.to_owned());
+        let shown = kit::Status::new(status.icon, words, theme::color(status.word_color))
+            .icon_color(theme::color(status.icon_color));
         let recording = app.sessions.recording_label();
         let hint = match recording {
             Some(session) => format!(

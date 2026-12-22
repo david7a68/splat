@@ -1,7 +1,7 @@
 //! The Session page's pane footers: the page's own footer lines (`Messages::into_plain`)
 //! drawn by `kit::messages`, each press handed to the page's own press method
 use crate::gui::{SplatRoot, kit};
-use crate::sessions::page::gpui_facade::{FooterLine, FooterPress};
+use crate::sessions::page::{FooterLine, FooterPress};
 use gpui::{AnyElement, Context, Window};
 use std::rc::Rc;
 

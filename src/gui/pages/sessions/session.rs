@@ -1,26 +1,16 @@
 //! The notebook. One panel can sit to the left of the draft. Lookup belongs
 //! to the window on the right.
 use super::super::timeline;
-use super::{NoteView, SessionKey, comparison, footer, with_plan};
+use super::{NoteView, SessionKey, comparison, with_plan};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::Panel;
-use crate::sessions::page::gpui_facade::{LastTimeView, RecordControl, RecordLine};
+use crate::sessions::page::{LastTimeView, Panel, RecordRequest, clock};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, px,
 };
-use std::rc::Rc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
-
-pub(super) fn on_session_press() -> footer::OnPress {
-    Rc::new(|root, press, _, _| {
-        with_plan(root, |sessions, _, book, plan| {
-            sessions.gv_session_press(press, book, plan);
-        });
-    })
-}
 
 pub(super) fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
     let least = super::LIST_MIN + Density::Read.control() * 2. + XS;
@@ -298,25 +288,73 @@ pub(super) fn render(
                         .min_w_0(),
                 ),
         );
-    let history = kit::messages::Footer::new("session-footer", window, cx);
-    let lines = with_plan(root, |sessions, settings, book, plan| {
-        sessions.gv_session_footer(&history.frame, settings, book, plan)
-    })
-    .unwrap_or_default();
     let scope = kit::UndoScope::new("session");
-    let mut footer = footer::lines(history, &scope, lines, on_session_press(), cx);
-    let act = root.app.sessions.gv_event_act();
-    let act = act.filter(|_| !root.app.sessions.agenda_open());
+    let footer = messages(root, &scope, window, cx);
+    let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
+    (pane.into_any_element(), columns)
+}
+
+/// What the page says below the note. The open plan shows the acts itself.
+fn messages(
+    root: &mut SplatRoot,
+    scope: &kit::UndoScope,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let group_open = root.app.encounters.group_open_in_plan();
+    let sessions = &mut root.app.sessions;
+    let recording = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
+    let dated = if !recording && sessions.gv_list_playing() == sessions.gv_selected() {
+        sessions.current_dated()
+    } else {
+        None
+    };
+    let dated = dated.map(|words| {
+        let play = kit::Button::secondary("session-play-this-one", "Play this one")
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, |root| {
+                root.app.sessions.gv_play_this_one()
+            }));
+        kit::Message::new(kit::Tone::Warning, words).action(play)
+    });
+    let elsewhere = sessions.events_go_elsewhere(group_open).map(|words| {
+        let message = kit::Message::new(kit::Tone::Info, words);
+        let target = sessions.events_session(group_open);
+        let target = target.and_then(|id| sessions.gv_note_of(id));
+        let Some((id, number)) = target.map(|note| (note.id, note.number)) else {
+            return message;
+        };
+        let open = kit::Button::secondary("session-open-played", format!("Open Session {number}"));
+        message.action(
+            open.density(Density::Read)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.sessions.gv_open_session(id)
+                })),
+        )
+    });
+    let plan = sessions.agenda_open();
+    let mut rows = Vec::new();
+    if !plan || sessions.gv_editing_group_here(group_open) {
+        rows = super::acts(
+            root,
+            "session-acts",
+            scope,
+            crate::sessions::page::Sessions::act_here,
+            cx,
+        );
+    }
+    let standing = dated.into_iter().chain(elsewhere);
+    rows.extend(standing.map(IntoElement::into_any_element));
+    let act = root.app.sessions.event_act.filter(|_| !plan);
     let shown = |found: &crate::design::acts::Act<_>| Some(found.id) == act;
-    footer.extend(timeline::acts(
+    rows.extend(timeline::acts(
         root,
         "session-timeline-acts",
-        &scope,
+        scope,
         shown,
         cx,
     ));
-    let pane = kit::Pane::editor("session", &scope, top.pb(S), body).messages(footer);
-    (pane.into_any_element(), columns)
+    rows
 }
 
 pub(super) fn note_tools(
@@ -423,59 +461,51 @@ pub(super) fn settings_link() -> kit::Link {
     kit::Link::new("record-settings", "Recording settings")
 }
 
+const RECORD_POPUP: &str = "record-consent";
+
 pub(super) fn record_control(
     root: &mut SplatRoot,
-    control: RecordControl,
     narrow_page: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
-    match control {
-        RecordControl::Finishing { restart } => kit::h_flex()
-            .gap(S)
-            .min_w_0()
-            .children(record_line(root, window, false, cx))
-            .children(restart.then(|| {
-                kit::Button::secondary("session-cancel-restart", "Cancel restart").on_click(
-                    kit::clicked(cx, |root| {
-                        root.app.sessions.gv_stop_recording(&root.ctx);
-                    }),
-                )
-            })),
-        RecordControl::Stop { name } => {
-            let live = record_line(root, window, false, cx);
-            kit::h_flex().gap(S).min_w_0().children(live).child(
-                stop_button(narrow_page)
-                    .name(name.clone())
-                    .hint(name)
-                    .on_click(kit::clicked(cx, |root| {
-                        let ctx = root.ctx.clone();
-                        root.app.sessions.gv_stop_recording(&ctx);
-                    })),
-            )
-        }
-        RecordControl::Record { blocked } => {
-            let id = gpui::ElementId::from("record-consent");
-            if root.app.sessions.gv_consent_requested() {
-                kit::menu::open_popup(id.clone(), window, cx);
-            }
-            let open = kit::menu::is_open(&id, window, cx);
-            let opening = root.app.sessions.gv_record_popup(open);
-            let content = open
-                .then(|| record_line(root, window, opening, cx))
-                .flatten();
-            let trigger = record_button().blocked(blocked.clone());
-            let settings = blocked.map(|_| {
-                settings_link().on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_choose_recording_input()
-                }))
-            });
-            kit::h_flex()
-                .gap(S)
-                .child(kit::Popover::new(id, trigger, div().children(content)))
-                .children(settings)
-        }
+    if let Some(live) = &root.app.sessions.live {
+        let stop = kit::clicked(cx, |root: &mut SplatRoot| {
+            root.app.sessions.stop_recording(&root.ctx)
+        });
+        let button = if !live.recorder.finishing() {
+            let name = match root.app.sessions.gv_selected() == Some(live.session) {
+                true => "Stop recording".to_owned(),
+                false => format!("Stop recording of {}", live.label),
+            };
+            let button = stop_button(narrow_page).name(name.clone()).hint(name);
+            Some(button.on_click(stop))
+        } else {
+            live.recorder.restarting().then(|| {
+                kit::Button::secondary("session-cancel-restart", "Cancel restart").on_click(stop)
+            })
+        };
+        let line = kit::h_flex().gap(S).min_w_0();
+        return line
+            .children(record_line(root, window, cx))
+            .children(button);
     }
+    if std::mem::take(&mut root.app.sessions.asks_to_record) {
+        kit::menu::open_popup(RECORD_POPUP, window, cx);
+    }
+    let open = kit::menu::is_open(&RECORD_POPUP.into(), window, cx);
+    let opening = open && !root.pages.sessions.record_open;
+    root.pages.sessions.record_open = open;
+    let question = open.then(|| record_question(root, window, opening, cx));
+    let blocked = root.app.sessions.record_blocked(&root.app.processing);
+    let settings = blocked.is_some().then(|| {
+        settings_link().on_click(kit::clicked(cx, |root| {
+            root.app.sessions.choose_recording_input()
+        }))
+    });
+    let content = div().children(question.flatten());
+    let popover = kit::Popover::new(RECORD_POPUP, record_button().blocked(blocked), content);
+    kit::h_flex().gap(S).child(popover).children(settings)
 }
 
 pub(super) fn recording_owner_width(window: &Window) -> Pixels {
@@ -483,207 +513,172 @@ pub(super) fn recording_owner_width(window: &Window) -> Pixels {
 }
 
 pub(super) fn record_line(
+    root: &SplatRoot,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> Option<gpui::Div> {
+    let sessions = &root.app.sessions;
+    let live = sessions.live.as_ref()?;
+    let status = sessions.recording_status()?;
+    let time = clock(live.recorder.seconds());
+    let mut words = format!("{} {time}", status.word);
+    let mut detail = sessions.microphone_words()?.to_owned();
+    let mut check = None;
+    if sessions.recording_silence() {
+        words = status.word.to_owned();
+        detail = format!("{detail} · {time} recorded");
+        let input = kit::Button::quiet("session-check-input", "Check the input in Settings");
+        check = Some(
+            input
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.choose_recording_input()
+                })),
+        );
+    }
+    let owner = (sessions.gv_selected() != Some(live.session)).then(|| live.label.clone());
+    let owner = owner.map(|label| {
+        kit::text::one_line(Type::Small, colors().muted, label.clone())
+            .max_w(recording_owner_width(window))
+            .id("recording-owner")
+            .with_tooltip(label)
+    });
+    let icon = theme::color(status.icon_color);
+    let word = kit::text(Type::Strong, theme::color(status.word_color), words);
+    let status = kit::h_flex()
+        .gap(XS)
+        .child(kit::icon(status.icon, Type::Strong, icon))
+        .child(word);
+    Some(
+        kit::wrapping_row()
+            .gap(S)
+            .child(status)
+            .children(owner)
+            .child(kit::secondary_text(detail))
+            .children(check),
+    )
+}
+
+/// The question before a recording starts: what is recorded, and where the audio goes.
+fn record_question(
     root: &mut SplatRoot,
     window: &mut Window,
     opening: bool,
     cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    match root.app.sessions.gv_record_line(&root.app.processing) {
-        RecordLine::None => None,
-        RecordLine::Live {
-            status,
-            words,
-            owner,
-            detail,
-            silent,
-        } => {
-            let check = silent.then(|| {
-                kit::Button::quiet("session-check-input", "Check the input in Settings")
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.sessions.gv_choose_recording_input();
-                    }))
-            });
-            Some(
-                kit::wrapping_row()
-                    .gap(S)
-                    .child(
-                        kit::h_flex()
-                            .gap(XS)
-                            .child(kit::icon(
-                                status.icon,
-                                Type::Strong,
-                                theme::color(status.icon_color()),
-                            ))
-                            .child(kit::text(
-                                Type::Strong,
-                                theme::color(status.word_color()),
-                                words,
-                            )),
-                    )
-                    .children(owner.map(|label| {
-                        kit::text::one_line(Type::Small, colors().muted, label.clone())
-                            .max_w(recording_owner_width(window))
-                            .id("recording-owner")
-                            .with_tooltip(label)
-                    }))
-                    .child(kit::secondary_text(detail))
-                    .children(check)
-                    .into_any_element(),
-            )
-        }
-        RecordLine::Confirm {
-            words,
-            tone,
-            play_this_one,
-            request,
-            storage,
-        } => {
-            let copied = root
-                .pages
-                .sessions
-                .copied_folder
-                .as_ref()
-                .and_then(kit::Copied::owner)
-                == Some(&storage);
-            let folder = kit::h_flex()
-                .gap(S)
-                .child(
-                    kit::text::path_line(Type::Small, colors().muted, storage.clone())
-                        .flex_1()
-                        .min_w_0(),
-                )
-                .child(
-                    kit::IconButton::new(
-                        "record-copy-folder",
-                        if copied { icons::OK } else { icons::COPY },
-                        "Copy recording folder",
-                    )
-                    .hint(if copied {
-                        "Copied".to_owned()
-                    } else {
-                        storage.clone()
-                    })
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        root.pages.sessions.copied_folder = Some(kit::Copied::write(
-                            storage.clone(),
-                            storage.clone(),
-                            window,
-                            cx,
-                        ));
-                    })),
-                );
-            let mut message = kit::Message::new(tone, words).detail(folder).action(
-                kit::Button::secondary("record-not-now", "Not now")
-                    .density(Density::Read)
-                    .on_click(cx.listener(|root, _, window, cx| {
-                        root.app.sessions.gv_not_now();
-                        kit::menu::close_open_popup(window, cx);
-                        cx.notify();
-                    })),
-            );
-            if root
-                .app
-                .processing
-                .tool()
-                .is_some_and(|tool| tool.can_choose_input())
-            {
-                message = message.action(
-                    kit::Button::quiet("record-change-input", "Change input")
-                        .density(Density::Read)
-                        .on_click(cx.listener(|root, _, window, cx| {
-                            kit::menu::close_open_popup(window, cx);
-                            root.app.sessions.gv_ask_to_record();
-                            root.app.sessions.gv_choose_recording_input();
-                            cx.notify();
-                        })),
-                );
-            }
-            if play_this_one {
-                message = message.action(
-                    kit::Button::secondary("record-play-this-one", "Play this one")
-                        .density(Density::Read)
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.sessions.gv_play_this_one();
-                        })),
-                );
-            }
-            if let Some(owner) = request.switch_from {
-                let shown = request.clone();
-                message = message.action(
-                    kit::Button::secondary("record-playing", "Record active session")
-                        .density(Density::Read)
-                        .blocked(
-                            root.app
-                                .sessions
-                                .gv_note_of(owner)
-                                .is_none()
-                                .then_some("Splat cannot find this note."),
-                        )
-                        .on_click(cx.listener(move |root, _, window, cx| {
-                            kit::menu::close_open_popup(window, cx);
-                            let app = &mut root.app;
-                            app.sessions
-                                .gv_start_recording(&app.processing, &shown, owner);
-                            cx.notify();
-                        })),
-                );
-            }
-            if let Some(fight) = request.fight.filter(|_| request.switch_from.is_some()) {
-                message = message.action(
-                    kit::Button::secondary("record-pause", "Pause fight")
-                        .density(Density::Read)
-                        .blocked(root.app.encounters.run().and_then(|run| run.close_block()))
-                        .on_click(cx.listener(move |root, _, window, cx| {
-                            if root
-                                .app
-                                .sessions
-                                .record_request(&root.app.processing)
-                                .as_ref()
-                                == Some(&request)
-                            {
-                                kit::menu::close_open_popup(window, cx);
-                                root.app.sessions.gv_ask_to_record();
-                                super::super::run::pause_for_recording(root, fight, cx);
-                            }
-                        })),
-                );
-            } else {
-                let label = if request.switch_from.is_some() {
-                    "Switch and record"
-                } else {
-                    "Start recording"
-                };
-                let focus = kit::focus::own_handle(&"record-start".into(), window, cx);
-                if opening && request.switch_from.is_none() {
-                    window.focus(&focus, cx);
-                }
-                message = message.action(
-                    kit::Button::primary("record-start", label)
-                        .density(Density::Read)
-                        .focus_handle(&focus)
-                        .on_click(cx.listener(move |root, _, window, cx| {
-                            kit::menu::close_open_popup(window, cx);
-                            let app = &mut root.app;
-                            app.sessions.gv_start_recording(
-                                &app.processing,
-                                &request,
-                                request.session,
-                            );
-                            cx.notify();
-                        })),
-                );
-            }
-            Some(
-                div()
-                    .w(theme::FORM_WIDTH)
-                    .max_w_full()
-                    .p(S)
-                    .child(message)
-                    .into_any_element(),
-            )
-        }
+) -> Option<gpui::Div> {
+    let settings = &root.app.processing;
+    let sessions = &mut root.app.sessions;
+    let request = sessions.record_request(settings)?;
+    let dated = sessions.dated_before_today(request.session);
+    let words = sessions.record_question(&request, dated.as_deref(), settings)?;
+    let tone = match request.switch_from.is_some() || dated.is_some() {
+        true => kit::Tone::Warning,
+        false => kit::Tone::Info,
+    };
+    let play = dated.is_some()
+        && request.switch_from.is_none()
+        && sessions.gv_list_playing() == Some(request.session);
+    let folder = folder_line(root, cx)?;
+    let mut message = kit::Message::new(tone, words).detail(folder).action(
+        kit::Button::secondary("record-not-now", "Not now")
+            .density(Density::Read)
+            .on_click(cx.listener(|_, _, window, cx| {
+                kit::menu::close_open_popup(window, cx);
+                cx.notify();
+            })),
+    );
+    let tool = root.app.processing.tool();
+    if tool.is_some_and(|tool| tool.can_choose_input()) {
+        let change = kit::Button::quiet("record-change-input", "Change input");
+        message = message.action(change.density(Density::Read).on_click(cx.listener(
+            |root, _, window, cx| {
+                kit::menu::close_open_popup(window, cx);
+                root.app.sessions.ask_to_record();
+                root.app.sessions.choose_recording_input();
+                cx.notify();
+            },
+        )));
     }
+    if play {
+        let play = kit::Button::secondary("record-play-this-one", "Play this one");
+        message = message.action(
+            play.density(Density::Read)
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.gv_play_this_one();
+                })),
+        );
+    }
+    if let Some(owner) = request.switch_from {
+        let gone = root.app.sessions.gv_note_of(owner).is_none();
+        message = message.action(
+            kit::Button::secondary("record-playing", "Record active session")
+                .density(Density::Read)
+                .blocked(gone.then_some("Splat cannot find this note."))
+                .on_click(answer(request.clone(), owner, cx)),
+        );
+    }
+    if let Some(fight) = request.fight.filter(|_| request.switch_from.is_some()) {
+        let pause = kit::Button::secondary("record-pause", "Pause fight")
+            .density(Density::Read)
+            .blocked(root.app.encounters.run().and_then(|run| run.close_block()));
+        message = message.action(pause.on_click(cx.listener(move |root, _, window, cx| {
+            let now = root.app.sessions.record_request(&root.app.processing);
+            if now.as_ref() == Some(&request) {
+                kit::menu::close_open_popup(window, cx);
+                root.app.sessions.ask_to_record();
+                super::super::run::pause_for_recording(root, fight, cx);
+            }
+        })));
+    } else {
+        let label = match request.switch_from {
+            Some(_) => "Switch and record",
+            None => "Start recording",
+        };
+        let focus = kit::focus::own_handle(&"record-start".into(), window, cx);
+        if opening && request.switch_from.is_none() {
+            window.focus(&focus, cx);
+        }
+        let session = request.session;
+        message = message.action(
+            kit::Button::primary("record-start", label)
+                .density(Density::Read)
+                .focus_handle(&focus)
+                .on_click(answer(request, session, cx)),
+        );
+    }
+    let question = div().w(theme::FORM_WIDTH).max_w_full().p(S);
+    Some(question.child(message))
+}
+
+fn answer(
+    request: RecordRequest,
+    session: uuid::Uuid,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root, _, window, cx| {
+        kit::menu::close_open_popup(window, cx);
+        let app = &mut root.app;
+        app.sessions
+            .answer_record_request(&app.processing, &request, session);
+        cx.notify();
+    })
+}
+
+fn folder_line(root: &SplatRoot, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
+    let folder = root.app.sessions.recordings_folder()?;
+    let copied = root.pages.sessions.copied_folder.as_ref();
+    let copied = copied.and_then(kit::Copied::owner) == Some(&folder);
+    let icon = if copied { icons::OK } else { icons::COPY };
+    let hint = if copied { "Copied" } else { folder.as_str() }.to_owned();
+    let path = kit::text::path_line(Type::Small, colors().muted, folder.clone());
+    let copy = kit::IconButton::new("record-copy-folder", icon, "Copy recording folder")
+        .hint(hint)
+        .on_click(cx.listener(move |root, _, window, cx| {
+            let copy = kit::Copied::write(folder.clone(), folder.clone(), window, cx);
+            root.pages.sessions.copied_folder = Some(copy);
+        }));
+    let line = kit::h_flex().gap(S);
+    Some(line.child(path.flex_1().min_w_0()).child(copy))
 }
 
 pub(crate) fn navigate(
@@ -808,7 +803,7 @@ fn last_time(
 
 fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let name = root.app.sessions.gv_draft_name();
+    let name = root.app.sessions.note_name();
     let status = root
         .app
         .sessions
@@ -821,19 +816,12 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(status);
     let has_draft = root.app.sessions.gv_has_draft();
     let editor = has_draft.then(|| super::note::render(root, NoteView::Page, false, window, cx));
-    let lines = if has_draft {
-        root.app
-            .sessions
-            .gv_draft_footer(&crate::design::outcome::PaneFrame::new(), false)
-    } else {
-        Vec::new()
-    };
     let scope = kit::UndoScope::new("session-gone");
-    let footer = footer::lines(
-        "session-gone-footer",
+    let footer = super::acts(
+        root,
+        "session-gone-acts",
         &scope,
-        lines,
-        Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, false)),
+        crate::sessions::page::Sessions::act_here,
         cx,
     );
     let header = kit::h_flex().min_h(Density::Scan.control()).child(title);

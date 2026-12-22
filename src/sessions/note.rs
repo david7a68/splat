@@ -1,0 +1,414 @@
+//! The open note: its focus, its caret, the edits of the page's editor, and the lines that
+//! other pages add to it.
+use super::*;
+use crate::sessions::{NoteUndo, NoteView};
+use splat_content_ui::note_editor::{FreshLine, history::Change};
+
+pub type NotePreviews = design::memo::Revised<Arc<[NotePreview]>>;
+
+/// What the editor draws in place of a range of the note.
+#[derive(Clone, Debug)]
+pub struct NotePreview {
+    pub range: std::ops::Range<usize>,
+    pub content: PreviewContent,
+}
+
+#[derive(Clone, Debug)]
+pub enum PreviewContent {
+    Header,
+    Hidden,
+    EmptySection,
+    Summary(String),
+    Warning(String),
+    Embed {
+        from: EmbedFrom,
+        file: crate::lookup::NoteFile,
+        label: String,
+        words: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmbedFrom {
+    Session(Uuid),
+    Note(Uuid),
+}
+
+/// Words that the DM typed before the editor had the focus, for one load of one note.
+pub(super) struct WaitingWords {
+    owner: (Uuid, BodyRevision),
+    words: String,
+}
+
+/// The line that takes the caret when the note opens.
+pub(super) enum NoteLine {
+    Play,
+    Created(BodyRevision),
+}
+
+/// Typing at the end of a line starts a new paragraph, and a step of its own.
+fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
+    let Edit { range, text, .. } = edit;
+    let at = range.start;
+    let ends_words = !edit.cell
+        && !edit.exact
+        && range.is_empty()
+        && !text.is_empty()
+        && !text.starts_with('\n')
+        && words.is_char_boundary(at)
+        && !words[..at].is_empty()
+        && !words[..at].ends_with('\n')
+        && words[at..].chars().next().is_none_or(|c| c == '\n');
+    let brk = Change { at, old: 0, new: 2 };
+    ends_words.then(|| Edit {
+        text: format!("\n\n{text}"),
+        after: brk.kept(edit.after),
+        joining: if edit.joining == Joining::Alone || text.contains('\n') {
+            Joining::Alone
+        } else {
+            Joining::NewThought
+        },
+        ..edit.clone()
+    })
+}
+
+impl Sessions {
+    pub(super) fn draft_owner(&self) -> Option<(Uuid, BodyRevision)> {
+        Some((self.selected?, self.draft.as_ref()?.body.snapshot().load))
+    }
+
+    pub fn after_a_step_back_to_note(&mut self, notes_gave_way: bool) {
+        self.return_focus_to_note();
+        self.break_before_words = (self.refocus_note || notes_gave_way)
+            .then(|| Some((self.selected?, self.draft.as_ref()?.body.revision())))
+            .flatten();
+    }
+
+    pub fn return_focus_to_note(&mut self) {
+        let in_page_editor = self.on_page && self.note_had_focus;
+        self.refocus_note = self.notes_open || in_page_editor;
+    }
+
+    pub fn gv_note_outline(&self) -> Option<(Snapshot, usize)> {
+        let body = &self.draft.as_ref()?.body;
+        Some((body.snapshot(), body.word_count()))
+    }
+
+    pub fn gv_show_in_note(&mut self, at: usize) {
+        let Some(session) = self.selected else {
+            return;
+        };
+        self.caret_to_show = self
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.body.place_now(at..at))
+            .map(|place| (session, place));
+        if self.caret_to_show.is_some() {
+            self.refocus_note = true;
+        }
+    }
+
+    pub fn gv_cancel_note_jump(&mut self) {
+        self.caret_to_show = None;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gv_fail_note_writes(&mut self, code: Option<i32>) {
+        let file = self.draft.as_ref().map(|draft| draft.path.clone());
+        splat_content_ui::note_draft::FAILING_FILE.set(file.zip(code));
+    }
+
+    pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
+        Some(self.draft.as_ref()?.body.snapshot())
+    }
+
+    pub fn gv_played_snapshot(&mut self, played: Uuid) -> Option<Snapshot> {
+        if self.gv_explicit_play() != Some(played) {
+            return None;
+        }
+        if self.played_draft(played).is_some() {
+            return self.gv_note_snapshot().filter(|_| !self.gv_conflict());
+        }
+        self.load_played_plan(played);
+        self.played_plan.as_mut()?.snapshot()
+    }
+
+    pub fn gv_check_link(&self, base: BodyRevision) -> Result<(), crate::world::UnmakeError> {
+        self.draft
+            .iter()
+            .chain(&self.template_draft)
+            .find(|draft| draft.body.revision() == base)
+            .ok_or_else(crate::world::UnmakeError::host_changed)?
+            .check_link(base)
+    }
+
+    pub fn gv_open_played(&mut self) -> Option<Uuid> {
+        if self.draft_held() {
+            return self.selected;
+        }
+        let Played::Session(played) = self.played_session() else {
+            return None;
+        };
+        if self.selected != Some(played) && !self.gv_locked() {
+            self.select(Some(played));
+        }
+        (self.selected == Some(played) && self.draft.is_some()).then_some(played)
+    }
+
+    pub fn gv_composing(&mut self, session: Option<Uuid>) {
+        self.composing_view = session;
+    }
+
+    pub fn gv_note_headings(&self) -> Option<(Snapshot, crate::sessions::SharedHeadings)> {
+        let body = &self.draft.as_ref()?.body;
+        Some((body.snapshot(), body.headings()))
+    }
+
+    pub fn gv_take_caret_to_show(&mut self, view: &NoteView) -> Option<usize> {
+        if !matches!(view, NoteView::Page) {
+            return None;
+        }
+        let (session, place) = self.caret_to_show.take()?;
+        let draft = self.draft.as_ref()?;
+        if Some(session) != self.selected {
+            return None;
+        }
+        Some(draft.body.read(&place)?.start)
+    }
+
+    pub fn gv_take_focus(&mut self) -> Option<FreshLine> {
+        let body = &self.draft.as_ref()?.body;
+        let line = match self.focus_notes.take()? {
+            NoteLine::Play => crate::sessions::fresh_line_in_note(body.as_str()),
+            NoteLine::Created(revision) => {
+                if body.revision() != revision {
+                    return None;
+                }
+                crate::sessions::new_note_line(
+                    &body.headings(),
+                    self.gv_selected_note()?,
+                    self.campaign_name(),
+                )
+            }
+        };
+        self.caret_to_show = None;
+        self.break_before_words = None;
+        Some(line)
+    }
+
+    pub fn gv_caret_moved(&mut self) {
+        self.break_before_words = None;
+    }
+
+    pub fn gv_wants_focus(&self) -> bool {
+        self.focus_notes.is_some() || self.refocus_note
+    }
+
+    pub fn gv_note_has_focus(&mut self, focused: bool) {
+        self.note_had_focus = focused;
+    }
+
+    pub fn gv_conflict_texts(&self, template: bool) -> Option<(u64, Arc<str>, Arc<str>)> {
+        let draft = self.editor_draft(template)?;
+        let DraftState::Conflict { seen_at, words, .. } = &draft.state else {
+            return None;
+        };
+        Some((*seen_at, draft.body.shared(), words.clone()))
+    }
+
+    pub fn gv_has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    pub fn gv_note_status(&self) -> Option<Status<'static>> {
+        let draft = self.draft.as_ref()?;
+        Some(Self::note_state_status(&draft.state))
+    }
+
+    pub fn gv_save_note(&mut self) {
+        if !self.modal
+            && let Some(draft) = &mut self.draft
+        {
+            draft.save();
+        }
+    }
+
+    pub fn gv_note_edit(&mut self, base: BodyRevision, edit: Edit) -> Option<Applied> {
+        let draft = self.draft.as_mut()?;
+        let now = (self.selected, Some(draft.body.revision()));
+        let new_step = self.break_before_words.take();
+        let new_step = new_step.is_some_and(|(id, at)| (Some(id), Some(at)) == now && base == at);
+        let thought = new_step.then(|| new_thought(draft.body.as_str(), &edit));
+        let applied = match thought.flatten() {
+            Some(thought) => draft.body.edit_stating(base, thought),
+            None => draft.body.edit(base, edit),
+        };
+        draft.edited();
+        Some(applied)
+    }
+
+    pub fn gv_note_step(&mut self, back: bool) -> bool {
+        let Some(draft) = &mut self.draft else {
+            return false;
+        };
+        if !draft.body.step(back) {
+            return false;
+        }
+        draft.edited();
+        self.break_before_words = None;
+        true
+    }
+
+    pub fn gv_note_own(&mut self, words: String, caret: usize) {
+        self.own_words(words, Some((caret..caret, false)));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn gv_note_set(&mut self, words: &str) {
+        self.own_words(words.to_owned(), None);
+    }
+
+    fn own_words(&mut self, words: String, caret: Option<(std::ops::Range<usize>, bool)>) {
+        if let Some(draft) = &mut self.draft {
+            if draft.body.own_words(words, caret) {
+                draft.edited();
+            }
+            self.break_before_words = None;
+        }
+    }
+
+    pub fn words_for_note(&mut self, words: String) {
+        self.waiting_words = self.draft_owner().map(|owner| WaitingWords {
+            owner,
+            words: splat_content_ui::note_editor::normalise_line_endings(&words).into_owned(),
+        });
+        self.refocus_note |= self.waiting_words.is_some();
+    }
+
+    /// Give the waiting words to the editor that has the focus back. `Some(false)`: the editor
+    /// cannot take them yet.
+    pub fn gv_take_words(
+        &mut self,
+        insert: impl FnOnce(BodyRevision, &str) -> Option<Edit>,
+    ) -> Option<bool> {
+        if !self.refocus_note {
+            return None;
+        }
+        let owner = self.draft_owner().filter(|_| self.notes_open);
+        let waiting = self.waiting_words.take();
+        if let Some(waiting) = waiting.filter(|waiting| Some(waiting.owner) == owner) {
+            let draft = self.draft.as_mut()?;
+            let revision = draft.body.revision();
+            let Some(edit) = insert(revision, &waiting.words) else {
+                self.waiting_words = Some(waiting);
+                return Some(false);
+            };
+            let edit = new_thought(draft.body.as_str(), &edit).unwrap_or(edit);
+            draft.body.edit_stating(revision, edit);
+            draft.edited();
+            self.break_before_words = None;
+        }
+        self.refocus_note = false;
+        Some(true)
+    }
+
+    /// Add a line to the open note in one act, with its Undo.
+    pub(super) fn insert_line(
+        &mut self,
+        words: String,
+        undo: String,
+        insert: impl FnOnce(&mut String) -> Result<(), crate::sessions::NotShown>,
+    ) -> Result<(), String> {
+        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
+            return Err("Open a session first, then add it.".to_owned());
+        };
+        let mut not_shown = None;
+        let result = draft.insert_checked(session, |body| {
+            let mut body = body.to_owned();
+            match insert(&mut body) {
+                Ok(()) => Some(body),
+                Err(why) => {
+                    not_shown = Some(why);
+                    None
+                }
+            }
+        });
+        let act: NoteUndo = match crate::sessions::with_shown(result, not_shown) {
+            Ok(act) | Err(ActFault::NotSaved(_, act)) => act,
+            Err(fault) => return Err(fault.words().to_owned()),
+        };
+        self.note_done(words, undo, act);
+        Ok(())
+    }
+
+    /// Add words under What happened, and show them.
+    pub(super) fn add_to_note(&mut self, words: &str, name: String) -> bool {
+        let mut end = 0;
+        let said = format!("Added “{name}” to the notes.");
+        let added = self.insert_line(said, format!("Undo add {name}"), |body| {
+            end = insert_in_note(body, words);
+            Ok(())
+        });
+        match added {
+            Ok(()) => self.gv_show_in_note(end),
+            Err(why) if self.draft.is_some() => {
+                self.acts.refuse(why);
+                return false;
+            }
+            Err(_) => return false,
+        }
+        true
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_add_to_note(&mut self, words: &str) -> bool {
+        self.add_to_note(words, "Recording summary".to_owned())
+    }
+
+    pub fn add_to_plan(&mut self, name: &str) {
+        self.add_saved_to_plan(Ok(format!("[[{name}]]")));
+    }
+
+    pub fn add_saved_to_plan(&mut self, link: Result<String, String>) {
+        if self.draft.is_some()
+            && let Err(why) = link.and_then(|link| self.add_link_to_plan(&link))
+        {
+            self.acts.refuse(why);
+        }
+    }
+
+    pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
+        let (line, name) = (format!("- {link}"), plain_links(link));
+        let said = format!("Added “{name}” to the plan.");
+        self.insert_line(said, format!("Undo add {name}"), |body| {
+            insert_in_plan(body, &line)
+        })?;
+        self.scenes.reveal_added = self.draft.as_ref().map(|draft| draft.revision());
+        Ok(())
+    }
+
+    pub fn gv_note_previews(
+        &mut self,
+        index: Option<&crate::lookup::ContentIndex>,
+        plan: &Plan<'_>,
+        beside: bool,
+        events: usize,
+    ) -> Option<NotePreviews> {
+        let model = self.plan_model(index, plan);
+        self.note_previews(index, &model, plan, beside, events)
+    }
+
+    pub fn gv_open_entry(&mut self, id: Uuid) {
+        self.wants_lookup_id = Some(id);
+    }
+
+    pub fn gv_open_link(
+        &mut self,
+        index: Option<&crate::lookup::ContentIndex>,
+        target: &str,
+        from: Option<&crate::lookup::NoteFile>,
+    ) {
+        let to = crate::lookup::card::Destination::from_note(index, target, from);
+        self.gv_open_destination(&to);
+    }
+}

@@ -72,7 +72,9 @@ enum Found {
         mentions: Option<Vec<String>>,
         last: Option<Note>,
     },
-    Unopened { last: Option<Note> },
+    Unopened {
+        last: Option<Note>,
+    },
     Other,
 }
 

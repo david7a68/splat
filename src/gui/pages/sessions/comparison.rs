@@ -2,7 +2,7 @@
 //! the reference does not change the session. Open switches to that note for editing.
 use crate::design::memo::Revision;
 use crate::gui::{SplatRoot, icons, kit, theme::S};
-use crate::sessions::page::gpui_facade::{Comparison, Titles};
+use crate::sessions::page::{Comparison, Titles};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
     Styled, div,

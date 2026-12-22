@@ -3691,7 +3691,7 @@ fn discard_and_close_leaves_the_file() {
     // A pending edit arrives while the same warning is open. Only its contents change.
     let library_only = shell.read_app(crate::unsaved::CloseReview::read).unwrap();
     shell.update_and_notify(|root| {
-        use crate::sessions::page::gpui_facade::FormField;
+        use crate::sessions::page::FormField;
         root.app
             .sessions
             .gv_form_set(FormField::Title, "A winter night");

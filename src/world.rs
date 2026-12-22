@@ -4473,7 +4473,6 @@ pub enum FooterAct {
     TextDiscard(Uuid),
     /// `Undo tick` of an open question: the World page's ticks.
     Untick,
-    UndoThread,
     /// `Edit in Obsidian` of the file the error names.
     OpenEditor(std::path::PathBuf),
 }

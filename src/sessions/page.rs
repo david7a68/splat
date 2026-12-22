@@ -1,38 +1,27 @@
-//! The Sessions page: notes, templates and recordings, one campaign at a time. The
-//! recorder and the processing job live here, and keep going while the DM uses other pages.
+//! The state of the Sessions page: notes, templates and recordings, one campaign at a time.
+//! The recorder and the processing job keep going while the DM uses other pages.
 use super::{
-    Apply, DEFAULT_FOLDER, Draft, DraftState, Dropped, NewNote, Note, Recording, Template, body_of,
-    create_note, create_template, folder_setting, insert_in_note, insert_in_plan, list_recordings,
-    list_templates, new_recording_path, parts_of, plain_links, recording_title, rename_links,
-    rename_links_in_file, save_folder, update_details, without_own_heading,
+    ActFault, Apply, DEFAULT_FOLDER, Draft, DraftState, NewNote, Note, Recording, Template,
+    body_of, create_note, folder_setting, insert_in_note, insert_in_plan, list_templates,
+    new_recording_path, parts_of, plain_links, recording_title, update_details,
+    without_own_heading,
 };
-use crate::design::Color;
 use crate::design::save_row::SaveWord;
-use crate::processing::settings::{RecordingDestination, SettingsLink};
+use crate::design::{self, Color, Status, colors, icons, memo::Changed};
+use crate::processing::settings::{ProcessingSettings, RecordingDestination, SettingsLink};
+use crate::processing::{self, Job, Request};
+use crate::recording::{Health, Recorder};
 use crate::state_context::StateContext;
-use crate::{
-    design::{
-        self, CreateReasons, Status, Tone, colors, icons,
-        outcome::{
-            Choice, Fault, FaultMessage, KeptOutcome, Lost, MessageChoice, Messages, Notice,
-            PaneFrame, Press, Said, Sentence, Severity, UndoStep, Verb,
-        },
-        results::ByTicket,
-    },
-    encounters::PlanFight,
-    lookup::{Written, WrittenIn},
-    persistence::Campaign,
-    processing::{self, Job, Request, settings::ProcessingSettings},
-    recording::{Health, Recorder},
-    timeline::{self, Book, page::SessionLink},
-};
+use crate::timeline::{self, Book};
+use crate::{encounters::PlanFight, persistence::Campaign};
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
 #[cfg(test)]
 use splat_content::recovery::key as draft_key;
 use splat_content::recovery::{Checkpoint, Kind as DraftKind};
-use splat_content_ui::file_act::FileUndoLock;
-use splat_content_ui::note_draft::{ActUndo, BackupRevision, Refused};
+use splat_content_ui::note_draft::BackupRevision;
+use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
+pub use splat_content_ui::session_notes::FolderFault;
 use splat_session_records::encounters::PlannedGroups;
 use std::{
     collections::BTreeMap,
@@ -43,267 +32,65 @@ use std::{
 };
 use uuid::Uuid;
 
-pub struct TemplateDelete {
-    path: PathBuf,
-    read: TemplateRead,
-    pub word: &'static str,
-}
-
-enum TemplateRead {
-    Draft(u64),
-    Listed(String),
-}
-
-impl TemplateDelete {
-    fn new(name: &str, path: &Path, read: TemplateRead) -> Self {
-        let built_in = super::BUILT_IN_TEMPLATES
-            .iter()
-            .any(|(other, _)| *other == name);
-        Self {
-            path: path.to_owned(),
-            read,
-            word: if built_in {
-                "Go back to built-in"
-            } else {
-                "Delete"
-            },
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct DiskLook {
-    at: f64,
-    count: u64,
-}
-
-impl DiskLook {
-    fn after(last: Option<Self>, now: f64) -> Self {
-        Self {
-            at: now,
-            count: last.map_or(1, |last| last.count + 1),
-        }
-    }
-
-    fn due(self) -> Self {
-        Self {
-            at: f64::NEG_INFINITY,
-            ..self
-        }
-    }
-}
-
-impl PartialEq for DiskLook {
-    fn eq(&self, other: &Self) -> bool {
-        self.count == other.count
-    }
-}
-
-impl Eq for DiskLook {}
-
 #[path = "carry.rs"]
 mod carry;
-#[path = "folder_view.rs"]
-mod folder_view;
-#[path = "gpui_facade.rs"]
-pub mod gpui_facade;
-#[path = "kept.rs"]
-mod kept;
+#[path = "files.rs"]
+mod files;
+#[path = "forms.rs"]
+mod forms;
+#[path = "links.rs"]
+mod links;
+#[path = "list.rs"]
+mod list;
+#[path = "note.rs"]
+mod note;
+#[path = "panel.rs"]
+mod panel;
 #[path = "plan.rs"]
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
+#[path = "plan_view.rs"]
+mod plan_view;
 #[path = "play.rs"]
 pub mod play;
+#[path = "recap.rs"]
+mod recap;
+#[path = "recordings.rs"]
+mod recordings;
 #[path = "threads.rs"]
 pub mod threads;
-pub use plan::{FIGHT_SEARCH_FROM, RewardOffer, RewardRow, RewardStatus, RoadFight, RunRewards};
+pub use files::{DraftAct, FolderAct, SessionRemoval};
+pub use forms::{CampaignForm, CloseWork, Form, FormField};
+pub use links::{LinkOffer, WrittenRead, event_key};
+pub use list::{ListModel, Titles};
+pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
+use panel::PanelState;
+pub use panel::{Notebook, NotesPanel, Panel};
+pub use plan::{
+    FIGHT_SEARCH_FROM, RewardOffer, RewardRow, RewardStatus, RoadFight, RunRewards, SessionAct,
+};
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
+pub use plan_view::*;
+#[cfg(test)]
+pub(super) use recap::compact_plan_for_reading;
+pub use recap::{Comparison, LastTimeView};
+use recap::{
+    compact_plan, excerpt_source, has_written_text, recorded_events, words_to_read, written_prose,
+};
+pub use recordings::{
+    Alert, AlertKind, Live, Made, ProcessBlock, ReadMarker, Reading, RecordRequest,
+    RecordingStatus, clock, processing_llm, recording_destination,
+};
 
-const MOVE_FILES: &str = "Move files and save";
-const SAVED_WORD_FOR: Duration = Duration::from_secs(8);
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 const SCAN_EVERY: Duration = Duration::from_secs(5);
-const MISSING_INPUT_ERROR: &str = "no such device";
-const PROCESSING_CANCELLED: &str = "Processing cancelled";
-
-crate::create_reasons! {
-    enum FormReason {
-        Number => "Enter the session number as a whole number.",
-        Date => "Enter a valid date as YYYY-MM-DD.",
-        Unreadable => "Try again or choose another template.",
-        TemplateGone => "The chosen template is gone from the folder. Choose another.",
-    }
-}
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum View {
     #[default]
     Notes,
     Templates,
-}
-
-type FolderFiles = Result<Option<super::StorageCounts>, String>;
-
-struct FolderScan {
-    folder: PathBuf,
-    listed: FolderFiles,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static FOLDER_SCAN_ENDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-pub use splat_content_ui::session_notes::FolderFault;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FolderAct {
-    Save,
-    Move,
-    WithoutMoving,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FolderWait {
-    Recording,
-    Processing,
-    Form,
-    Unsaved,
-    CannotRead,
-    NoChanges,
-}
-
-impl FolderWait {
-    fn words(self) -> &'static str {
-        match self {
-            Self::Recording => "Stop the recording first.",
-            Self::Processing => "Wait for processing to finish.",
-            Self::Form => "Finish or cancel the form on the Session page first.",
-            Self::Unsaved => "Choose what to do with the unsaved file first.",
-            Self::CannotRead => "Could not read the session files. Check the current folder first.",
-            Self::NoChanges => "No changes to save.",
-        }
-    }
-
-    fn sentence(self) -> Sentence {
-        match self {
-            Self::Recording => crate::sentence!("Stop the recording first."),
-            Self::Processing => crate::sentence!("Wait for processing to finish."),
-            Self::Form => crate::sentence!("Finish or cancel the form on the Session page first."),
-            Self::Unsaved => crate::sentence!("Choose what to do with the unsaved file first."),
-            Self::CannotRead => crate::sentence!(
-                "Could not read the session files. Check the current folder first."
-            ),
-            Self::NoChanges => crate::sentence!("No changes to save."),
-        }
-    }
-}
-
-fn folder_keeps(counts: &str) -> Sentence {
-    crate::sentence!(
-        "The current folder keeps {}. If you save without moving, Splat no longer shows these files.",
-        counts
-    )
-}
-
-fn storage_words(counts: super::StorageCounts, events: usize) -> Option<String> {
-    if counts.files == 0 {
-        return None;
-    }
-    let words = [
-        design::count(counts.notes, "note", "notes"),
-        design::count(events, "event", "events"),
-        design::count(counts.templates, "template", "templates"),
-        design::count(counts.recordings, "recording", "recordings"),
-    ]
-    .into_iter()
-    .filter(|count| !count.is_empty())
-    .collect::<Vec<_>>();
-    let words = splat_campaign::and_list(&words);
-    Some(if words.is_empty() {
-        "Timeline.md".to_owned()
-    } else {
-        words
-    })
-}
-
-fn folder_moved<A>(moved: &kept::FolderMoved) -> design::outcome::Done<A> {
-    design::outcome::Done::new(Verb::Move, format!("{} to {}", moved.counts, moved.typed))
-}
-
-struct RecordingSaved {
-    owner: kept::OfSession,
-    path: PathBuf,
-}
-
-impl design::results::Kept for RecordingSaved {
-    type Owner = kept::OfSession;
-    const ENDS: design::results::Ends = design::results::Ends {
-        owner_changed: design::results::OwnerChanged::Ends,
-        disk_changed: design::results::DiskChanged::Checked,
-        press: design::results::Press::Use,
-    };
-    fn owner(&self) -> kept::OfSession {
-        self.owner.clone()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum SessionAct {
-    MoveRunHere {
-        run: Uuid,
-        session: Uuid,
-    },
-    Dismiss,
-    UndoIdentity,
-    Open(Option<Uuid>),
-    UndoCarry(Uuid),
-    DismissSaved,
-    ShowSaved,
-    ShowDeletedFiles(design::memo::Revision),
-    UndoDrop,
-    UndoDeleteTemplate,
-    UndoDeleteSession,
-    UndoDiscardForm(Option<Uuid>),
-    PlayTonight,
-    NewSession,
-    Plan(plan::FooterAct),
-    Outside(u8),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Panel {
-    Compare,
-    Editor,
-    Outline,
-    Canvas,
-    Recordings,
-    List,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum PanelState {
-    #[default]
-    Auto,
-    Open(Panel),
-    Closed(Panel),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Notebook {
-    panel: PanelState,
-    template: Option<String>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Notebook {
-    pub fn with_list() -> Self {
-        Self {
-            panel: PanelState::Open(Panel::List),
-            template: None,
-        }
-    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -317,14 +104,15 @@ enum Agenda {
 pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -> Option<design::outcome::KeptLine<'f, ()>>
     + 'a;
 
+/// What the plan of a session shows from the rest of the app.
 pub struct Plan<'a> {
-    pub targets: std::sync::Arc<plan::Targets>,
+    pub targets: Arc<plan::Targets>,
     pub fights: &'a [PlanFight],
-    pub fight_of_run: &'a std::collections::HashMap<uuid::Uuid, usize>,
+    pub fight_of_run: &'a std::collections::HashMap<Uuid, usize>,
     pub saved_runs: &'a crate::saved_runs::SavedRuns,
     pub saved_runs_revision: design::memo::Revision,
     pub fights_revision: design::memo::Revision,
-    pub groups: &'a [std::sync::Arc<crate::encounter_run::RunGroup>],
+    pub groups: &'a [Arc<crate::encounter_run::RunGroup>],
     pub group_blocked: Option<&'a str>,
     pub group_open: bool,
     pub group_discard: &'a GroupDiscardLine<'a>,
@@ -364,516 +152,7 @@ impl Plan<'_> {
     }
 }
 
-struct LastTime {
-    body: std::sync::Arc<str>,
-    print: splat_campaign::file_batch::Print,
-    id: Uuid,
-    label: String,
-    what_happened: Option<String>,
-    source: Option<Result<carry::Source, String>>,
-    offer: Option<(u64, Option<carry::Offer>)>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CloseWork {
-    Form(Option<Uuid>),
-    NewTemplate,
-    Note,
-    Template,
-    Scene,
-}
-
-pub enum CampaignForm {
-    Session(Option<Uuid>),
-    Template,
-    Scene,
-}
-
-struct UnsentForms<'a> {
-    session: Option<&'a Form>,
-    template: Option<&'a str>,
-    scene: bool,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Form {
-    editing: Option<Note>,
-    #[serde(skip)]
-    date_only: bool,
-    number: String,
-    title: String,
-    date: String,
-    template: String,
-    #[serde(skip)]
-    error: Option<String>,
-    opened: [String; 4],
-}
-
-struct CheckedForm<'a> {
-    form: &'a Form,
-    number: u32,
-}
-
-impl Form {
-    fn check(&self, templates: &[Template]) -> Result<CheckedForm<'_>, FormReason> {
-        let number = self.number.trim().parse().map_err(|_| FormReason::Number)?;
-        if splat_content_ui::note_template::Date::parse(&self.date).is_none() {
-            return Err(FormReason::Date);
-        }
-        if self.editing.is_none() && !templates.is_empty() {
-            let template = templates
-                .iter()
-                .find(|template| template.name == self.template)
-                .ok_or(FormReason::TemplateGone)?;
-            template.body.as_ref().map_err(|_| FormReason::Unreadable)?;
-        }
-        Ok(CheckedForm { form: self, number })
-    }
-
-    fn creation(
-        &self,
-        templates: &[Template],
-        folder: Option<&Path>,
-    ) -> design::layout::Creation<String> {
-        use design::layout::Creation;
-        match self.check(templates) {
-            Err(reason) => Creation::Blocked(reason.words()),
-            Ok(checked) => {
-                Creation::Ready(folder.filter(|_| self.editing.is_none()).map(|folder| {
-                    let path = super::note_path(folder, checked.number, &self.title);
-                    let shown = path.strip_prefix(folder).unwrap_or(&path);
-                    shown.display().to_string()
-                }))
-            }
-        }
-    }
-
-    fn words(&self) -> [&str; 4] {
-        [&self.number, &self.title, &self.date, &self.template]
-    }
-
-    fn opened(mut self) -> Self {
-        self.opened = self.words().map(str::to_owned);
-        self
-    }
-
-    fn changed(&self) -> bool {
-        self.words() != self.opened.each_ref().map(String::as_str)
-    }
-
-    fn owner(&self) -> Option<Uuid> {
-        self.editing.as_ref().map(|note| note.id)
-    }
-
-    fn label(&self) -> String {
-        self.editing
-            .as_ref()
-            .map_or_else(|| "New session".to_owned(), Note::label)
-    }
-
-    fn close_line(&self, label: &str) -> String {
-        match &self.editing {
-            None if !self.title.trim().is_empty() => {
-                format!("The new session “{}” is not made yet.", self.title.trim())
-            }
-            None => "A new session is not made yet.".to_owned(),
-            Some(_) => format!("Changes to “{label}” are not saved."),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Made {
-    Transcript,
-    First,
-    Marked,
-    Review,
-    Summary,
-}
-
-impl Made {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Transcript => "Raw transcript",
-            Self::Marked => "Final transcript",
-            Self::First => "First pass (unchecked)",
-            Self::Review => "What the check changed",
-            Self::Summary => "Summary",
-        }
-    }
-
-    fn path(self, recording: &Path) -> PathBuf {
-        match self {
-            Self::Transcript => processing::transcript_path(recording),
-            Self::First => processing::cleaned_path(recording),
-            Self::Marked => processing::marked_path(recording),
-            Self::Review => processing::review_path(recording),
-            Self::Summary => processing::summary_path(recording),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Suggestion {
-    made: Made,
-    revision: [u8; 32],
-    nth: usize,
-    index: usize,
-    source: timeline::RecordedMarker,
-    title: String,
-    facts: String,
-}
-
-impl Suggestion {
-    fn revision(text: &str) -> [u8; 32] {
-        use sha2::Digest as _;
-        sha2::Sha256::digest(text.as_bytes()).into()
-    }
-
-    pub(super) fn list(path: &Path, session: Uuid) -> Vec<std::sync::Arc<Self>> {
-        let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let mut list = Vec::new();
-        for made in [Made::Marked, Made::Summary] {
-            let Ok(text) = fs::read_to_string(made.path(path)) else {
-                continue;
-            };
-            let revision = Self::revision(&text);
-            for (nth, marker) in timeline::parse_markers(body_of(&text))
-                .into_iter()
-                .enumerate()
-            {
-                let title = if marker.title.is_empty() {
-                    marker.kind.word().to_owned()
-                } else {
-                    marker.title.clone()
-                };
-                let facts = [marker.kind.word(), &marker.duration, &marker.place]
-                    .into_iter()
-                    .filter(|fact| !fact.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                list.push(std::sync::Arc::new(Self {
-                    made,
-                    revision,
-                    nth,
-                    index: list.len(),
-                    source: timeline::RecordedMarker::new(session, &name, marker),
-                    title,
-                    facts,
-                }));
-            }
-        }
-        list
-    }
-
-    fn listed(&self, recording: &Recording) -> bool {
-        recording
-            .markers
-            .get(self.index)
-            .is_some_and(|now| now.as_ref() == self)
-    }
-
-    fn current_text(&self, recording: &Recording) -> Option<String> {
-        if !self.listed(recording) {
-            return None;
-        }
-        fs::read_to_string(self.made.path(&recording.path))
-            .ok()
-            .filter(|text| Self::revision(text) == self.revision)
-    }
-}
-
-fn part_at(parts: &[(String, String)], mut byte: usize) -> Option<(usize, usize)> {
-    for (part, (_, words)) in parts.iter().enumerate() {
-        if byte < words.len() {
-            return Some((part, byte));
-        }
-        byte -= words.len();
-    }
-    None
-}
-
-struct ReadingMarker {
-    suggestion: std::sync::Arc<Suggestion>,
-    part: usize,
-    offset: usize,
-}
-
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Consent {
-    #[default]
-    Closed,
-    Requested,
-    Shown,
-}
-
-struct ReadingPlace {
-    revision: [u8; 32],
-    part: usize,
-    marker: Option<ReadingMarker>,
-}
-
-fn part_seconds(time: &str) -> Option<u32> {
-    let mut fields = time.split(':');
-    let hours: u32 = fields.next()?.parse().ok()?;
-    let minutes: u32 = fields.next()?.parse().ok()?;
-    let seconds: u32 = fields.next()?.parse().ok()?;
-    (hours < 100 && minutes < 60 && seconds < 60).then_some(hours * 3600 + minutes * 60 + seconds)
-}
-
-struct Reading {
-    revision: [u8; 32],
-    places: [Option<ReadingPlace>; 5],
-    resumed: bool,
-    error: Option<String>,
-    summary: Option<String>,
-    marker: Option<ReadingMarker>,
-    recording: PathBuf,
-    name: String,
-    made: Made,
-    parts: Vec<(String, String)>,
-    full_text: std::sync::Arc<str>,
-    marker_ranges: Vec<std::ops::Range<usize>>,
-    part: usize,
-    short_of: Option<(u64, u64)>,
-    shown: Option<ShownPart>,
-}
-
-struct ShownPart {
-    part: usize,
-    body: std::sync::Arc<str>,
-    line: Option<ShownMarker>,
-}
-
-struct ShownMarker {
-    suggestion: std::sync::Arc<Suggestion>,
-    words: std::sync::Arc<str>,
-    after: std::sync::Arc<str>,
-}
-
-#[cfg(test)]
-thread_local! {
-    static SHOWN_PARTS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-impl ShownPart {
-    const WARNING: &str = "> This is a draft from an LLM. Check it against your own memory.\n";
-
-    fn offset(text: &str, body_len: usize, offset: usize) -> usize {
-        let rest = &text[offset..];
-        let visible = rest.len() - rest.matches(Self::WARNING).count() * Self::WARNING.len();
-        body_len.saturating_sub(visible)
-    }
-
-    fn of(reading: &Reading) -> Self {
-        #[cfg(test)]
-        SHOWN_PARTS_MADE.with(|made| made.set(made.get() + 1));
-        let (time, text) = &reading.parts[reading.part];
-        let cleaned = text.replace(Self::WARNING, "");
-        let heading = format!("## {time}");
-        let body = if reading.parts.len() > 1 {
-            cleaned
-                .trim_start()
-                .strip_prefix(&heading)
-                .filter(|rest| rest.starts_with('\n'))
-                .map_or_else(|| cleaned.clone(), |rest| rest.trim_start().to_owned())
-        } else {
-            cleaned
-        };
-        let mut before = body.as_str();
-        let line = reading
-            .marker
-            .as_ref()
-            .filter(|marker| marker.part == reading.part)
-            .and_then(|marker| {
-                let start = Self::offset(text, body.len(), marker.offset);
-                let words = marker.suggestion.source.marker.reading_words();
-                let after = body.get(start..)?.strip_prefix(&words)?;
-                before = &body[..start];
-                Some(ShownMarker {
-                    suggestion: marker.suggestion.clone(),
-                    words: words.strip_prefix("**")?.strip_suffix("**")?.into(),
-                    after: after.into(),
-                })
-            });
-        Self {
-            part: reading.part,
-            body: before.into(),
-            line,
-        }
-    }
-}
-
-#[derive(Default)]
-struct TimedWords(design::memo::Revised<(bool, bool)>);
-
-enum ProcessBlock {
-    Recording(&'static str),
-    Settings(SettingsLink),
-}
-
-impl ProcessBlock {
-    fn words(&self) -> String {
-        match self {
-            Self::Recording(words) => (*words).to_owned(),
-            Self::Settings(link) => link.words().to_owned(),
-        }
-    }
-
-    fn settings_link(self) -> Option<SettingsLink> {
-        match self {
-            Self::Recording(_) => None,
-            Self::Settings(link) => Some(link),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AlertKind {
-    Stopped,
-    Unverified,
-    Failed,
-    Cancelled,
-}
-
-impl AlertKind {
-    fn word(self) -> &'static str {
-        match self {
-            Self::Stopped => "Recording stopped",
-            Self::Unverified => "Check recording",
-            Self::Failed => "Processing failed",
-            Self::Cancelled => PROCESSING_CANCELLED,
-        }
-    }
-
-    fn recording(self) -> bool {
-        matches!(self, Self::Stopped | Self::Unverified)
-    }
-}
-
-struct Alert {
-    kind: AlertKind,
-    words: String,
-    session: Uuid,
-    stopped: Option<PathBuf>,
-    retry: Option<Retry>,
-    said: Option<String>,
-}
-
-struct Retry {
-    path: PathBuf,
-    audio: processing::AudioPlan,
-    summary: bool,
-    label: String,
-    note_problem: Option<String>,
-}
-
-impl Retry {
-    fn new(path: PathBuf, session: Option<String>) -> Self {
-        Self {
-            audio: processing::AudioPlan::read(&path),
-            summary: processing::summary_path(&path).exists(),
-            note_problem: None,
-            label: session.map_or_else(
-                || "Retry earlier session".to_owned(),
-                |session| format!("Retry {session}"),
-            ),
-            path,
-        }
-    }
-}
-
-impl Alert {
-    fn path(&self) -> Option<&Path> {
-        self.stopped
-            .as_deref()
-            .or_else(|| self.retry.as_ref().map(|retry| retry.path.as_path()))
-    }
-
-    fn missing_input(&self) -> bool {
-        self.said
-            .as_deref()
-            .unwrap_or(&self.words)
-            .to_lowercase()
-            .contains(MISSING_INPUT_ERROR)
-    }
-}
-
-struct Live {
-    session: Uuid,
-    label: String,
-    recorder: Recorder,
-}
-
-#[derive(Default)]
-enum Processing {
-    #[default]
-    Idle,
-    Running {
-        job: Job,
-        session: Uuid,
-    },
-    Completed(CompletedProcessing),
-}
-
-struct CompletedProcessing {
-    session: Uuid,
-    recording: PathBuf,
-    warned: bool,
-}
-
-impl CompletedProcessing {
-    fn status(&self) -> Status<'static> {
-        if self.warned {
-            processed_warning()
-        } else {
-            processed_clean()
-        }
-    }
-}
-
-impl Processing {
-    fn job(&self) -> Option<(&Job, Uuid)> {
-        match self {
-            Self::Running { job, session } => Some((job, *session)),
-            _ => None,
-        }
-    }
-
-    fn completed(&self) -> Option<&CompletedProcessing> {
-        match self {
-            Self::Completed(result) => Some(result),
-            _ => None,
-        }
-    }
-}
-
-enum ProcessingMove<'a> {
-    Start(Job, Uuid),
-    Finish(Result<Option<String>, String>),
-    ClearResult,
-    SummaryRemoved(&'a Path),
-}
-
-enum Recorded {
-    Audio,
-    Empty,
-    Unverified,
-}
-
-impl Recorded {
-    fn check(path: &Path) -> Self {
-        if crate::recording::Empty::check(path).is_some_and(crate::recording::Empty::remove) {
-            return Self::Empty;
-        }
-        match crate::recording::Layout::read(path) {
-            Ok(layout) if layout.data_length > 0 => Self::Audio,
-            Ok(_) => Self::Empty,
-            Err(_) => Self::Unverified,
-        }
-    }
-}
-
+/// The session that events from play go to.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 enum EventTarget {
     #[default]
@@ -885,126 +164,17 @@ enum EventTarget {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PlayedInputs {
-    notes: crate::design::memo::Revision,
-    events_to: EventTarget,
-    run_open: bool,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub static PLAYED_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static NOTE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Played {
     No,
     NoNote,
     Session(Uuid),
 }
 
-#[derive(Clone)]
-struct LinkWrite {
-    root: Option<PathBuf>,
-    owner: Option<Uuid>,
-    act: ActUndo,
-    saved: super::WriteUndo,
-    id: Option<Uuid>,
-}
-
-impl LinkWrite {
-    fn within(&self) -> design::results::Name {
-        use design::results::{Fallback, Name};
-        super::parse_note(self.saved.path(), self.saved.written())
-            .and_then(|note| Name::new(note.label()))
-            .unwrap_or(Name::fallback(Fallback::ThatSession))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct LinkUndoRefused {
-    within: design::results::Name,
-    cause: design::results::Cause,
-    recovery: design::results::Recovery,
-}
-
-impl LinkUndoRefused {
-    fn refusal(self, title: &str) -> design::results::Refusal {
-        use design::results::{FailedAct, Name, Refusal};
-        let to = Name::new(title).unwrap_or_else(|| self.within.clone());
-        Refusal::new(
-            FailedAct::LinksNotPutBack {
-                to,
-                within: self.within,
-            },
-            self.cause,
-            self.recovery,
-        )
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-type LinkWriteHook = Box<dyn FnMut(&Path)>;
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static AFTER_LINK_WRITE: std::cell::RefCell<Option<LinkWriteHook>> =
-        std::cell::RefCell::new(None);
-    static BEFORE_UNDO_READ: std::cell::RefCell<Option<LinkWriteHook>> =
-        std::cell::RefCell::new(None);
-    pub(super) static NOTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-pub struct LinkOffer<T = Vec<(Draft, String)>> {
-    event: String,
-    changes: T,
-    title: String,
-    old: Vec<String>,
-    count: usize,
-}
-
-impl<T> LinkOffer<T> {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn old(&self) -> &[String] {
-        &self.old
-    }
-
-    pub fn notice<A>(&self, update: A) -> Notice<A> {
-        Notice::new(crate::sentence!(
-            "Change links from “{}” to “{}”.",
-            self.old.join("” or “"),
-            self.title
-        ))
-        .choice(Choice::named(
-            crate::choice!("Update {}", design::count(self.count, "link", "links")),
-            update,
-        ))
-    }
-}
-
-#[derive(Default)]
-struct Mentioned {
-    notes: Vec<(Uuid, String)>,
-    counts: std::collections::HashMap<String, usize>,
-}
-
-struct TimelineLinks {
-    draft: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
-    events: std::collections::HashMap<String, Mentioned>,
-}
-
-struct WaitingWords {
-    owner: (Uuid, splat_content_ui::note_editor::history::BodyRevision),
-    words: String,
-}
-
-enum NoteLine {
-    Play,
-    Created(splat_content_ui::note_editor::history::BodyRevision),
-}
-
-fn log_link(link: &str) -> String {
-    format!("[[{link}]]")
+/// The last processing that ended well, until the next one.
+struct Processed {
+    session: Uuid,
+    recording: PathBuf,
+    warned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1013,58 +183,6 @@ pub struct SceneLog {
     pub name: String,
     pub words: String,
     pub session: Option<crate::world::SceneSession>,
-}
-
-pub enum DeleteReason {
-    MultipleFiles,
-    Permanent,
-}
-
-pub struct SessionRemoval {
-    pub id: Uuid,
-    pub label: String,
-    files: Vec<(PathBuf, Option<splat_campaign::file_batch::Print>)>,
-    fights: usize,
-    events: usize,
-    recordings: usize,
-    bin: splat_campaign::file_batch::trash::Bin,
-}
-
-impl SessionRemoval {
-    fn reason(
-        files: usize,
-        bin: Option<&splat_campaign::file_batch::trash::Bin>,
-    ) -> Option<DeleteReason> {
-        if bin.is_some_and(|bin| !bin.is_trash()) {
-            Some(DeleteReason::Permanent)
-        } else {
-            (files > 1).then_some(DeleteReason::MultipleFiles)
-        }
-    }
-
-    pub fn paths(&self) -> impl ExactSizeIterator<Item = &PathBuf> {
-        self.files.iter().map(|(path, _)| path)
-    }
-
-    pub fn stays(&self) -> String {
-        let parts: Vec<String> = [
-            (self.fights, "fight", "fights"),
-            (self.events, "Timeline event", "Timeline events"),
-            (self.recordings, "recording", "recordings"),
-        ]
-        .into_iter()
-        .filter(|(count, _, _)| *count > 0)
-        .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
-        .collect();
-        match parts.as_slice() {
-            [] => String::new(),
-            [one] if self.fights + self.events + self.recordings == 1 => {
-                format!("Its {one} stays.")
-            }
-            [one] => format!("Its {one} stay."),
-            [rest @ .., last] => format!("Its {} and {last} stay.", rest.join(", ")),
-        }
-    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -1079,50 +197,109 @@ struct TonightLinks {
     groups: PlannedGroups,
 }
 
-fn relative_path(draft: &Draft, folder: &Path) -> PathBuf {
-    draft
-        .path
-        .strip_prefix(folder)
-        .unwrap_or(&draft.path)
-        .to_owned()
-}
-
 #[derive(Default)]
 pub struct Sessions {
-    draft_editor: splat_content::recovery::Editor,
-    note_copy: Checkpoint<(Uuid, PathBuf, BackupRevision)>,
-    template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
-    separate: design::Results<splat_content_ui::file_act::SeparationOwner<PathBuf>, kept::Separate>,
-    pub party_bar: Option<bool>,
-    pub party_hidden: bool,
-    pub running: Option<Uuid>,
+    /// Results of acts on a session, a form, a template, an event's links or the folder.
+    pub acts: design::acts::Acts<Sessions>,
+    /// Results of acts on the open threads of a story, by the story's id.
+    pub thread_acts: design::acts::Acts<Sessions>,
+    left: std::collections::HashMap<String, (files::Left, u64)>,
+
     campaign: Option<Campaign>,
     folder: Option<PathBuf>,
     folder_error: Option<FolderFault>,
-    folder_scan: Option<FolderScan>,
-    folder_moves: design::Results<kept::FolderLink, kept::FolderMoved>,
-    pub(super) row_reveal: Option<(String, u8, u64)>,
-    link_updates: design::Results<kept::LinkedEvent, kept::LinkUpdate>,
-    link_positions: design::results::FooterIndex<
-        PathBuf,
-        std::collections::HashMap<String, design::results::Position>,
-    >,
-    pub deleted_run: crate::encounter_run::RunDeletions,
     folder_text: String,
     saved_folder_text: String,
+    folder_files: Option<files::FolderFiles>,
+    folder_read: super::folder_read::SessionFolder,
+    notes: design::memo::Revised<Vec<Note>>,
+    notes_revision: u64,
+    ids: design::memo::Memo<design::memo::Revision, Arc<std::collections::HashMap<Uuid, usize>>>,
+    unreadable: Vec<String>,
+    disk_checks: u64,
+    last_check: Option<f64>,
+    last_scan: Option<f64>,
+    followed_write: Option<(PathBuf, u64)>,
+
     view: View,
     initial_panel: PanelState,
     pub notebooks: BTreeMap<Uuid, Notebook>,
+    pub notes_open: bool,
+    before_panel: Option<Uuid>,
+    shown_context: Option<(Option<Uuid>, View)>,
+    pub on_page: bool,
+    pub modal: bool,
+
+    pub list_search: String,
+    list_model: Option<std::rc::Rc<ListModel>>,
+    list_builds: u64,
+    list_twins: design::memo::Memo<design::memo::Revision, Arc<std::collections::HashSet<Uuid>>>,
+
+    selected: Option<Uuid>,
+    draft: Option<Draft>,
+    draft_editor: splat_content::recovery::Editor,
+    note_copy: Checkpoint<(Uuid, PathBuf, BackupRevision)>,
+    focus_notes: Option<note::NoteLine>,
+    refocus_note: bool,
+    note_had_focus: bool,
+    composing_view: Option<Uuid>,
+    waiting_words: Option<note::WaitingWords>,
+    break_before_words: Option<(Uuid, BodyRevision)>,
+    caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
+    pub deleting: Option<SessionRemoval>,
+
+    pub form: Option<Form>,
+    pub other_forms: Vec<Form>,
+    pub focus_form: Option<FormField>,
+
+    pub templates: Vec<Template>,
+    pub template: Option<String>,
+    template_draft: Option<Draft>,
+    template_copy: Checkpoint<(String, PathBuf, BackupRevision)>,
+    new_template: Option<String>,
+    other_template: Option<String>,
+    pub templates_list_only: bool,
+
+    today: Option<String>,
+    today_note: Option<Uuid>,
+    pub running: Option<Uuid>,
+    next_event: Option<Option<Uuid>>,
+    events_to: EventTarget,
+    pub places: BTreeMap<Uuid, play::SessionPlace>,
+    reopened_run: Option<play::ReopenedRun>,
+    pub party_bar: Option<bool>,
+    pub party_hidden: bool,
+
+    last_time: Option<(Uuid, Option<recap::LastTime>)>,
+    carries: carry::Carries,
+    threads: threads::State,
+    links_of: Option<design::memo::Revision>,
+    timeline_links: Option<links::TimelineLinks>,
+
+    pub recordings: Vec<Recording>,
+    pub recordings_error: Option<String>,
+    pub live: Option<Live>,
+    pub asks_to_record: bool,
+    job: Option<(Job, Uuid)>,
+    processed: Option<Processed>,
+    pub alerts: Vec<Alert>,
+    saved_at: Option<(Uuid, PathBuf, f64)>,
+    /// The Timeline's result of an act on this page.
+    pub event_act: Option<design::ResultOrder>,
+    pub reading: Option<Reading>,
+    pub reveal_recording: Option<PathBuf>,
+    pub confirm_delete: Option<super::RecordingShown>,
+    pub confirm_again: Option<processing::Replace>,
+
+    agenda: Agenda,
+    row_reveal: Option<(String, u8, u64)>,
+    pub deleted_run: crate::encounter_run::RunDeletions,
     open_event: Option<String>,
     reveal_event: bool,
     open_planned: std::collections::HashMap<Uuid, (usize, String)>,
     show_fight_log: bool,
-    note_changes: std::collections::HashMap<
-        kept::OfSession,
-        design::Results<kept::OfSession, kept::NoteChange>,
-    >,
     travel: plan::Travel,
-    deletion_folder: Option<kept::Page>,
+    deletion_folder: Option<PathBuf>,
     scenes: plan::Scenes,
     scene_drafts: plan::SceneDrafts,
     rewards: plan::Rewards,
@@ -1130,104 +307,18 @@ pub struct Sessions {
     plan_projection: plan::ProjectionCache,
     played_plan: Option<plan::PlayedPlan>,
     played_reads: u64,
-    coming: Option<(
-        gpui_facade::ComingKey,
-        crate::design::memo::Revised<std::sync::Arc<gpui_facade::Coming>>,
-    )>,
+    coming: Option<(ComingKey, design::memo::Revised<Arc<Coming>>)>,
     fight: Option<plan::KeptFight>,
-    last_time: Option<(Uuid, Option<LastTime>)>,
-    carries: carry::Carries,
-    threads: threads::State,
-    notes: crate::design::memo::Revised<Vec<Note>>,
-    pub(super) list_search: String,
-    pub(super) list_model: Option<(gpui_facade::ListKey, std::rc::Rc<gpui_facade::ListModel>)>,
-    pub(super) list_builds: u64,
-    pub(super) list_twins: crate::design::memo::Memo<
-        crate::design::memo::Revision,
-        std::sync::Arc<std::collections::HashSet<Uuid>>,
-    >,
-    ids: crate::design::memo::Memo<
-        crate::design::memo::Revision,
-        std::sync::Arc<std::collections::HashMap<Uuid, usize>>,
-    >,
-    played: Option<(PlayedInputs, Played, Option<String>)>,
-    links_of: Option<crate::design::memo::Revision>,
-    folder_read: super::folder_read::SessionFolder,
-    timeline_links: Option<TimelineLinks>,
-    unreadable: Vec<String>,
-    selected: Option<Uuid>,
-    today: Option<String>,
-    templates_list_only: bool,
-    today_note: Option<Uuid>,
-    next_event: Option<Option<Uuid>>,
-    events_to: EventTarget,
-    pub places: BTreeMap<Uuid, play::SessionPlace>,
-    reopened_run: Option<play::ReopenedRun>,
-    add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
-    draft: Option<Draft>,
-    form: Option<Form>,
-    other_forms: Vec<Form>,
-    parked_details: std::cell::OnceCell<Arc<FileUndoLock>>,
-    parked_dates: std::cell::OnceCell<std::collections::HashSet<Uuid>>,
-    discarded_forms: std::collections::HashMap<
-        kept::OfSession,
-        design::Results<kept::OfSession, kept::DiscardedForm>,
-    >,
-    other_template: Option<String>,
-    templates: Vec<Template>,
-    template: Option<String>,
-    template_draft: Option<Draft>,
-    new_template: Option<String>,
-    template_error: Option<String>,
-    template_rows: design::results::FooterIndex<PathBuf>,
-    deleted_templates: design::Results<kept::Template, kept::DeletedTemplate>,
-    deleted_rows: design::results::FooterIndex<PathBuf>,
-    deleted_sessions: design::Results<kept::OfSession, kept::DeletedSession>,
-    moved_rows: std::collections::HashMap<
-        kept::OfSession,
-        design::Results<kept::OfSession, kept::MovedRow>,
-    >,
+    add_names: design::memo::Memo<design::memo::Revision, Arc<plan::AddNames>>,
     plan_row_focus: Option<plan_order::RowId>,
-    deletion: design::removal::Removal<SessionRemoval, DeleteReason>,
-    dropped: design::Results<kept::DraftFile, kept::Dropped>,
-    overwrites:
-        std::collections::HashMap<PathBuf, design::Results<kept::DraftFile, kept::Overwritten>>,
-    recordings: Vec<Recording>,
-    recordings_error: Option<String>,
-    live: Option<Live>,
-    consent: Consent,
-    notices: design::Results<kept::Page, kept::PageNotice>,
-    expanded_report: Option<design::memo::Revision>,
-    processing: Processing,
-    alerts: Vec<Alert>,
-    event_act: Option<design::ResultOrder>,
-    saved: design::Results<kept::OfSession, RecordingSaved>,
-    notice_context: Option<(Option<Uuid>, View)>,
-    reading: Option<Reading>,
-    reveal_recording: Option<PathBuf>,
-    confirm_delete: Option<crate::sessions::RecordingShown>,
-    confirm_again: Option<processing::Replace>,
-    pub notes_open: bool,
-    before_panel: Option<Uuid>,
-    focus_notes: Option<NoteLine>,
-    refocus_note: bool,
-    focus_form: Option<gpui_facade::FormField>,
-    agenda: Agenda,
-    waiting_words: Option<WaitingWords>,
-    break_before_words: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
-    composing_view: Option<Uuid>,
-    move_run_here: Option<(Uuid, Uuid, String)>,
-    saved_at: Option<(Uuid, PathBuf, f64)>,
-    timed_words: TimedWords,
-    note_had_focus: bool,
-    caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
-    last_check: Option<DiskLook>,
-    last_scan: Option<f64>,
-    followed_write: Option<(PathBuf, u64)>,
-    pub(super) notes_revision: u64,
+    group_session: Option<Uuid>,
+    pub plan_group_refused: Option<(Option<Uuid>, Uuid)>,
+    rename_problem: Option<String>,
+    tonight_links: Option<TonightLinks>,
+    no_groups: PlannedGroups,
+
+    wants_move_run: Option<(Uuid, Uuid)>,
     pub manifest_changed: Option<PathBuf>,
-    pub on_page: bool,
-    pub modal: bool,
     pub wants_recording_settings: Option<RecordingDestination>,
     pub wants_sessions_page: bool,
     pub wants_event: Option<String>,
@@ -1239,13 +330,8 @@ pub struct Sessions {
     pub wants_encounters: bool,
     pub wants_new_group: bool,
     pub wants_group_undo: Option<design::results::Ticket>,
-    group_session: Option<Uuid>,
-    pub plan_group_refused: Option<(Option<Uuid>, Uuid)>,
-    rename_problem: Option<String>,
     pub wants_arrivals: Option<Uuid>,
     pub wants_group: Option<String>,
-    tonight_links: Option<TonightLinks>,
-    no_groups: PlannedGroups,
     pub wants_back_to_run: bool,
     pub wants_saved_run: Option<PathBuf>,
     pub wants_resume: Option<crate::encounter_run::RunTarget>,
@@ -1258,676 +344,26 @@ pub struct Sessions {
     pub wants_index_refresh: bool,
 }
 
-enum PageFault {
-    Failed(Sentence),
-    Check(Sentence),
-}
-
-impl Fault for PageFault {
-    fn severity(&self) -> Severity {
-        match self {
-            Self::Failed(_) => Severity::NotSaved,
-            Self::Check(_) => Severity::NeedsFixing,
-        }
-    }
-    fn cause(&self) -> Sentence {
-        match self {
-            Self::Failed(words) | Self::Check(words) => words.clone(),
-        }
-    }
-}
-
-use splat_content_ui::session_notes::notice_sentence;
-
-fn add_dropped<'f>(
-    frame: &'f PaneFrame,
-    messages: &mut Messages<'f, SessionAct>,
-    draft: &Draft,
-    name: &str,
-    sessions: &Sessions,
-) {
-    if draft.dropped.is_none() {
-        if let Some(shown) = sessions
-            .overwrites
-            .get(&draft.path)
-            .and_then(|results| results.newest_first(&draft.path).next())
-            .filter(|shown| shown.value().revision == draft.revision())
-        {
-            messages.kept(shown.outcome(frame, |_| {
-                KeptOutcome::Notice(
-                    Notice::new(crate::sentence!("Replaced the file with your draft.")),
-                    UndoStep::of(Verb::Overwrite, name).pressed_as(SessionAct::UndoDrop),
-                )
-            }));
-        }
-        return;
-    }
-    let Some(shown) = sessions.dropped.get(&kept::DraftFile {
-        path: draft.path.clone(),
-    }) else {
-        return;
-    };
-    messages.kept(shown.outcome(frame, |dropped| {
-        if dropped.reloaded {
-            KeptOutcome::Notice(
-                Notice::new(crate::sentence!(
-                    "Reloaded from disk. Undo before you edit, open another note or change the file."
-                )),
-                UndoStep::of(Verb::Reload, name).pressed_as(SessionAct::UndoDrop),
-            )
-        } else {
-            KeptOutcome::Notice(
-                Notice::new(crate::sentence!("Draft discarded.")),
-                UndoStep::of(Verb::Discard, name).pressed_as(SessionAct::UndoDrop),
-            )
-        }
-    }));
-}
-
-fn keep_dropped(
-    dropped: &mut design::Results<kept::DraftFile, kept::Dropped>,
-    draft: &Draft,
-    act: DraftAct,
-) {
-    if matches!(act, DraftAct::Reload | DraftAct::Discard)
-        && let Some(words) = &draft.dropped
-    {
-        dropped.record(kept::Dropped {
-            file: kept::DraftFile {
-                path: draft.path.clone(),
-            },
-            reloaded: matches!(words, Dropped::Reloaded(_)),
-        });
-    }
-}
-
-fn processing_llm(settings: &ProcessingSettings) -> String {
-    let config = settings.in_use();
-    if config.provider == processing::Provider::CodexCli {
-        format!("Codex ({})", config.llm_model.trim())
-    } else {
-        processing::host(&config.llm_url)
-    }
-}
-
-const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events";
-
-fn recording_destination(
-    settings: &ProcessingSettings,
-    plan: processing::AudioPlan,
-    draft: bool,
-) -> String {
-    let llm = processing_llm(settings);
-    let from = if draft { "current draft" } else { "saved file" };
-    let review = format!(
-        "{llm} receives the raw transcript, any saved first pass (unchecked) and {RECORDED_CONTEXT} (notes from the {from})."
-    );
-    let audio = match plan {
-        processing::AudioPlan::TranscriptOnly => {
-            return format!("{review} The audio is not sent again.");
-        }
-        processing::AudioPlan::Remaining { first, total } => {
-            format!("The rest of the audio (parts {first} to {total})")
-        }
-        processing::AudioPlan::All => "The audio".to_owned(),
-    };
-    let config = settings.in_use();
-    let prompt = if processing::accepts_prompt(&config.speech_model) {
-        format!(
-            " Each part includes the session and campaign names and up to {} characters of earlier transcript text.",
-            processing::SPEECH_PROMPT_CHARACTERS
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "{audio} goes to {} for a transcript.{prompt}\n{review}",
-        processing::host(&config.speech_url)
-    )
-}
-
-fn processed_clean() -> Status<'static> {
-    Status {
-        icon: icons::OK,
-        word: "Processed",
-        color: colors().result.success,
-    }
-}
-
-pub fn processed_warning() -> Status<'static> {
+/// The rail's word for a session with an earlier date.
+pub fn old_session() -> Status<'static> {
     Status {
         icon: icons::WARN,
-        word: "Processed, with a warning",
+        word: "Old session",
         color: colors().result.warning,
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct RecordingStatus {
-    pub icon: &'static str,
-    pub word: &'static str,
-    look: RecordingLook,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RecordingLook {
-    Kind(design::StatusKind),
-    One(Color),
-}
-
-impl RecordingStatus {
-    pub fn live() -> Self {
-        let kind = design::StatusKind::Recording;
-        Self {
-            icon: kind.icon(),
-            word: "Recording",
-            look: RecordingLook::Kind(kind),
-        }
-    }
-
-    fn one(status: Status<'static>) -> Self {
-        Self {
-            icon: status.icon,
-            word: status.word,
-            look: RecordingLook::One(status.color),
-        }
-    }
-
-    pub fn icon_color(self) -> Color {
-        match self.look {
-            RecordingLook::Kind(kind) => kind.icon_color(),
-            RecordingLook::One(color) => color,
-        }
-    }
-
-    pub fn word_color(self) -> Color {
-        match self.look {
-            RecordingLook::Kind(kind) => kind.word_color(),
-            RecordingLook::One(color) => color,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct WrittenRead {
-    notes: design::memo::Revision,
-    events: (design::memo::Revision, usize),
-    draft: Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)>,
-}
-
-fn words_to_read(body: &str) -> String {
-    super::without_empty_sections(&crate::timeline::checks::without_marks(body))
-}
-
-fn excerpt_source(body: &str, excerpt: &crate::lookup::panel_view::Excerpt) -> Option<usize> {
-    let words = timeline::checks::without_marks(body);
-    let mut selected = None;
-    let shown = super::read_sections(&words, |number, range| {
-        if range.contains(&excerpt.at) {
-            selected = Some((number, range.start));
-        }
-    });
-    if shown != excerpt.text.as_ref() {
-        return None;
-    }
-    let (number, start) = selected?;
-    let mut lines = body.split_inclusive('\n');
-    let before: usize = lines.by_ref().take(number).map(str::len).sum();
-    let line = lines.next()?;
-    let visible = shown.get(start..)?.lines().next()?;
-    line.starts_with(visible)
-        .then_some(before + (excerpt.at - start))
-}
-
-#[cfg(test)]
-fn updated_event_links(body: &str, book: &Book) -> (String, usize) {
-    links_for_event(body, book, None)
-}
-
-fn links_for_event(body: &str, book: &Book, only: Option<&str>) -> (String, usize) {
-    let shape = book.shape();
-    let days = &shape.days;
-    let mut out = String::new();
-    let mut copied = 0;
-    let mut count = 0;
-    timeline::each_reference(body, |start, end, id, label| {
-        out.push_str(&body[copied..start]);
-        if only.is_none_or(|only| only == id)
-            && let Some(at) = book.position(id)
-            && let Some(event) = book.events().get(at)
-            && let Some(label) = label
-            && book
-                .renamed_links
-                .get(id)
-                .is_some_and(|old| old.iter().any(|old| old == label))
-            && label != timeline::reference_label(event, days[at])
-        {
-            let bar = splat::content::links::Inside::of(&body[start + 2..end - 2]).bar();
-            out.push_str(&timeline::reference(event, days[at]).replacen('|', bar, 1));
-            count += 1;
-        } else {
-            out.push_str(&body[start..end]);
-        }
-        copied = end;
-    });
-    out.push_str(&body[copied..]);
-    (out, count)
-}
-
-fn prose<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let lines: Vec<_> = lines
-        .into_iter()
-        .filter(|line| {
-            let mut prose = line.trim().trim_start_matches(['-', '*', ' ']).to_owned();
-            while let Some(start) = prose.find("[[") {
-                let Some(end) = prose[start..].find("]]") else {
-                    break;
-                };
-                prose.replace_range(start..start + end + 2, "");
-            }
-            !prose.trim().is_empty()
-        })
-        .collect();
-    (!lines.is_empty()).then(|| plain_links(lines.join("\n").trim()))
-}
-
-fn words_in<'a>(
-    found: &'a super::Headings<'_>,
-    range: std::ops::Range<usize>,
-) -> impl Iterator<Item = &'a str> + 'a {
-    found.blocks(range).filter_map(|block| match block.kind {
-        super::Kind::Words(line) => Some(line),
-        super::Kind::Heading | super::Kind::Code { .. } => None,
-    })
-}
-
-fn written_prose(found: &super::Headings<'_>) -> Option<String> {
-    let section = found.section("What happened")?;
-    prose(words_in(found, section.words))
-}
-
-fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
-    let days = timeline::day_numbers(book.events());
-    book.events()
-        .iter()
-        .zip(&days)
-        .filter(|(event, _)| event.is_in(Some(session)))
-        .map(|(event, day)| format!("- {}", event.label(*day)))
-        .collect()
-}
-
-fn recording_context(label: &str, body: &str, events: &[String]) -> String {
-    format!(
-        "{label}\n\n{}\n\nEvents the DM already recorded:\n{}",
-        super::shareable_words(body),
-        events.join("\n")
-    )
-}
-
-fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
-    use pulldown_cmark::{Event, TagEnd};
-
-    let words = recap_prose(body, processed)?;
-    let mut shown = String::new();
-    for (event, _) in splat::content::note_events(&words) {
-        match event {
-            Event::Text(text) | Event::Code(text) => shown.push_str(&text),
-            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item)
-                if !shown.ends_with('\n') =>
-            {
-                shown.push('\n')
-            }
-            _ => {}
-        }
-    }
-    let shown = shown.trim();
-    (!shown.is_empty()).then(|| shown.to_owned())
-}
-
-fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
-    let shared = super::shareable_words(body);
-    let body = shared.as_ref();
-    let found = super::headings(body);
-    if let Some(words) = written_prose(&found) {
-        return Some(words);
-    }
-    if let Some(words) = processed() {
-        return Some(words);
-    }
-    let mut skipped: Vec<_> = ["Recap of last time", super::PLAN]
-        .into_iter()
-        .flat_map(|name| found.sections(name))
-        .map(|section| section.words)
-        .collect();
-    skipped.sort_by_key(|range| range.start);
-    let mut skipped = skipped.into_iter().peekable();
-    found
-        .blocks(0..body.len())
-        .filter(|block| {
-            let at = block.lines.start;
-            while skipped.peek().is_some_and(|range| range.end <= at) {
-                skipped.next();
-            }
-            !skipped.peek().is_some_and(|range| range.contains(&at))
-        })
-        .find_map(|block| {
-            let super::Kind::Words(line) = block.kind else {
-                return None;
-            };
-            let line = super::task_parts(line.trim()).map_or(line, |(_, words)| words);
-            prose([line])
-        })
-}
-
-#[cfg(test)]
-pub(super) fn compact_plan_for_reading(
-    body: &str,
-    fights: &[PlanFight],
-    groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
-    scenes: &[&str],
-    beside: bool,
-) -> String {
-    let mut text = body.to_owned();
-    if let Some((range, summary)) = compact_plan(
-        &super::headings(body),
-        &plan::targets(fights, groups),
-        scenes,
-        0,
-        beside,
-    ) {
-        text.replace_range(range, summary.as_deref().unwrap_or_default());
-    }
-    text
-}
-
-fn compact_plan(
-    headings: &super::Headings<'_>,
-    targets: &plan::Targets,
-    scenes: &[&str],
-    events: usize,
-    beside: bool,
-) -> Option<(std::ops::Range<usize>, Option<String>)> {
-    let found = headings.section(super::PLAN)?;
-    let mut own = false;
-    let lines: Vec<_> = headings
-        .blocks(found.words.clone())
-        .filter_map(|block| match block.kind {
-            super::Kind::Words(line) => Some(line),
-            super::Kind::Heading | super::Kind::Code { .. } => {
-                own = true;
-                None
-            }
-        })
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| crate::timeline::checks::marked(line).0)
-        .collect();
-    let mut fight_count = 0;
-    let mut group_rows = std::collections::HashSet::new();
-    let scene_lines: std::collections::HashSet<_> = scenes.iter().copied().collect();
-    let only_planned_links = !own
-        && !lines.is_empty()
-        && lines.iter().all(|line| {
-            if scene_lines.contains(line.trim_end()) {
-                return true;
-            }
-            let Some(link) = line
-                .trim()
-                .strip_prefix("- ")
-                .or_else(|| line.trim().strip_prefix("* "))
-            else {
-                return false;
-            };
-            let links = super::each_link(link);
-            let [(target, span)] = links.as_slice() else {
-                return false;
-            };
-            if *span != (0..link.len()) {
-                return false;
-            }
-            match targets.resolve(target).one() {
-                Some(plan::Target::Fight(_)) => fight_count += 1,
-                Some(plan::Target::Group(at)) => {
-                    group_rows.insert(*at);
-                }
-                None => return false,
-            }
-            true
-        });
-    if !only_planned_links {
-        return None;
-    }
-    let group_count = group_rows.len();
-    let counts = [
-        (fight_count, "fight", "fights"),
-        (group_count, "group", "groups"),
-        (scenes.len(), "scene", "scenes"),
-        (events, "event", "events"),
-    ]
-    .into_iter()
-    .filter(|(count, _, _)| *count > 0)
-    .map(|(count, one, many)| design::count(count, one, many))
-    .collect::<Vec<_>>();
-    let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
-    Some(if beside {
-        (found.heading.start..found.words.end, None)
-    } else {
-        (found.words, Some(words))
-    })
-}
-
-fn has_written_text(found: &super::Headings<'_>, range: std::ops::Range<usize>) -> bool {
-    found.blocks(range).any(|block| match block.kind {
-        super::Kind::Words(line) => {
-            let line = line.trim();
-            !line.is_empty() && !matches!(line, "-" | "*" | "---")
-        }
-        super::Kind::Code { .. } => true,
-        super::Kind::Heading => false,
-    })
-}
-
-pub struct NotTonight;
-
-impl NotTonight {
-    const TONE: Tone = Tone::Warning;
-
-    fn notice<A>(words: Sentence) -> Notice<A> {
-        match Self::TONE {
-            Tone::Warning => Notice::warning(words),
-            _ => Notice::new(words),
-        }
-    }
-
-    pub fn rail() -> Status<'static> {
-        let (icon, color) = match Self::TONE {
-            Tone::Warning => (icons::WARN, colors().result.warning),
-            _ => (icons::INFO, colors().result.info),
-        };
-        Status {
-            icon,
-            word: "Old session",
-            color,
-        }
-    }
-}
-
-fn session_warning_names(open: &Note, destination: &Note) -> (String, String) {
-    let name = |note: &Note| {
-        if open.number == destination.number {
-            super::path_name(&note.path)
-        } else {
-            note.label()
-        }
+/// The names of two sessions in one sentence. Sessions with one number go by their files.
+fn two_names(open: &Note, other: &Note) -> (String, String) {
+    let name = |note: &Note| match open.number == other.number {
+        true => super::path_name(&note.path),
+        false => note.label(),
     };
-    (name(open), name(destination))
-}
-
-const DISCARDED_GONE: &str = "This file is gone from the folder. The editor shows its last saved words. Save them as a new file to keep them.";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DraftAct {
-    Overwrite,
-    Reload,
-    SaveAgain,
-    SaveMoved,
-    Discard,
-    Save,
+    (name(open), name(other))
 }
 
 impl Sessions {
-    fn apply_draft_act(&mut self, template: bool, revision: u64, act: DraftAct) {
-        let Some(draft) = (if template {
-            self.template_draft.as_mut()
-        } else {
-            self.draft.as_mut()
-        }) else {
-            return;
-        };
-        if draft.revision() != revision {
-            return;
-        }
-        match act {
-            DraftAct::Overwrite => {
-                if let Some(write) = draft.overwrite()
-                    && write.written() != write.replaced()
-                {
-                    self.overwrites
-                        .entry(draft.path.clone())
-                        .or_default()
-                        .record(kept::Overwritten {
-                            file: kept::DraftFile {
-                                path: draft.path.clone(),
-                            },
-                            write,
-                            revision: draft.revision(),
-                        });
-                }
-            }
-            DraftAct::Reload => {
-                drop(draft.reload_keeping_undo());
-            }
-            DraftAct::SaveAgain => draft.save_again(),
-            DraftAct::SaveMoved => draft.save_moved(),
-            DraftAct::Discard => draft.discard(),
-            DraftAct::Save => draft.save(),
-        }
-        keep_dropped(&mut self.dropped, draft, act);
-    }
-}
-
-fn missing_note_words(moved_to: Option<String>) -> String {
-    moved_to.map_or_else(
-        || "This file is gone from the folder. Your draft is still here. Choose where to save it, or discard it.".to_owned(),
-        |path| format!("This note was moved or renamed. It is now {path}. Your draft is still here."),
-    )
-}
-
-fn owned_words(subject: Option<&str>, words: &str) -> String {
-    let Some(subject) = subject else {
-        return words.to_owned();
-    };
-    if let Some(rest) = words
-        .strip_prefix("This note ")
-        .or_else(|| words.strip_prefix("This file "))
-    {
-        format!("{subject} {rest}")
-    } else if let Some(rest) = words.strip_prefix("Not saved. ") {
-        format!("{subject} was not saved. {rest}")
-    } else {
-        format!("{subject}: {words}")
-    }
-}
-
-fn recording_recovery(missing_input: bool) -> &'static str {
-    if missing_input {
-        "Choose an input, then record again."
-    } else {
-        "Check the microphone, then record again."
-    }
-}
-
-fn plain_recorder_words(said: &str) -> Option<&'static str> {
-    let said = said.to_lowercase();
-    [
-        (MISSING_INPUT_ERROR, "the microphone is no longer connected"),
-        (
-            "device or resource busy",
-            "another program is using the microphone",
-        ),
-        (
-            "permission denied",
-            "the system did not let Splat use the microphone",
-        ),
-    ]
-    .into_iter()
-    .find(|(known, _)| said.contains(known))
-    .map(|(_, plain)| plain)
-}
-
-fn recorder_said(said: &str) -> String {
-    format!(
-        "The recorder said: {}.",
-        said.trim().trim_end_matches(['.', '!', '?'])
-    )
-}
-
-fn recording_detail(words: &str, missing_input: bool, recovery: bool) -> String {
-    if let Some(cancelled) = words.strip_prefix("Processing cancelled: ") {
-        if let Some(tail) = cancelled.strip_prefix("Transcribing part ") {
-            let part = tail.split('.').next().unwrap_or(tail);
-            return format!("Cancelled at part {part}. Continue processing goes on from there.");
-        }
-        let step = cancelled.split(". Cancelled.").next().unwrap_or(cancelled);
-        return format!("Cancelled during {step}. Continue processing goes on from there.");
-    }
-    if let Some(said) = words.strip_prefix("Stopped by itself:") {
-        let said = said.trim().trim_end_matches('.');
-        let reason = plain_recorder_words(said).unwrap_or(said);
-        let mut detail = format!("Stopped by itself: {reason}.");
-        if recovery {
-            detail.push(' ');
-            detail.push_str(recording_recovery(missing_input));
-        }
-        return detail;
-    }
-    let detail = words.strip_prefix("Failed: ").unwrap_or(words);
-    if let Some((step, rest)) = detail.split_once(", ")
-        && let Some((elapsed, error)) = rest.split_once(". ")
-        && (elapsed.ends_with(" s") || elapsed.ends_with(" min"))
-    {
-        return format!(
-            "Processing stopped at {}, after {elapsed}. {error}",
-            step.replacen(": ", ", ", 1).to_lowercase()
-        );
-    }
-    detail.to_owned()
-}
-
-fn clock(seconds: u64) -> String {
-    if seconds < 3600 {
-        format!("{}:{:02}", seconds / 60, seconds % 60)
-    } else {
-        format!(
-            "{}:{:02}:{:02}",
-            seconds / 3600,
-            (seconds / 60) % 60,
-            seconds % 60
-        )
-    }
-}
-
-use processing::elapsed as spoken_length;
-
-fn file_size(bytes: u64) -> String {
-    match bytes {
-        0 => "0 KB".to_owned(),
-        1..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
-        _ => format!("{:.0} MB", bytes as f64 / 1_000_000.0),
-    }
-}
-
-impl Sessions {
-    pub(crate) fn campaign_root(&self) -> Option<std::path::PathBuf> {
+    pub(crate) fn campaign_root(&self) -> Option<PathBuf> {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
 
@@ -1935,45 +371,8 @@ impl Sessions {
         Some(self.campaign.as_ref()?.id)
     }
 
-    pub fn end_superseded(&mut self) {
-        let event = design::results::FileEvent::Superseded;
-        self.link_updates
-            .disk_changed(kept::LinkUpdate::still_owned);
-        self.separate.files_changed(&event, |value| value.act());
-        self.deleted_templates
-            .files_changed(&event, |value| &value.act);
-        self.overwrites.retain(|_, results| {
-            results.disk_changed(|result| !result.write.act().superseded());
-            !results.is_empty()
-        });
-    }
-
-    fn end_dropped(&mut self) {
-        self.dropped.end_unreachable(|result| {
-            [self.draft.as_ref(), self.template_draft.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|draft| draft.path == result.file.path && draft.dropped.is_some())
-        });
-        for draft in [self.draft.as_ref(), self.template_draft.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            let Some(results) = self.overwrites.get_mut(&draft.path) else {
-                continue;
-            };
-            results.disk_changed(|result| {
-                if result.revision == draft.revision() {
-                    return true;
-                }
-                result.revision = draft.revision();
-                draft.state == DraftState::Clean
-                    && draft.file_text() == Some(result.write.written())
-            });
-            if results.is_empty() {
-                self.overwrites.remove(&draft.path);
-            }
-        }
+    fn campaign_name(&self) -> &str {
+        self.campaign.as_ref().map_or("", |campaign| &campaign.name)
     }
 
     pub fn poll(&mut self, ctx: &StateContext, active: Option<&Campaign>, book: &mut Book) {
@@ -1983,23 +382,9 @@ impl Sessions {
         self.link_book(book);
         book.open(self.folder.as_deref());
         self.follow_fight(book);
-        self.end_dropped();
-        if let Some(live) = &mut self.live {
-            live.recorder.poll();
-            if live.recorder.finishing() || matches!(live.recorder.health(), Health::Stopped(_)) {
-                self.stop_recorder();
-                ctx.request_repaint_after(Duration::from_millis(50));
-            } else {
-                ctx.request_repaint_after(Duration::from_secs(1));
-            }
-        }
-        if let Processing::Running { job, .. } = &mut self.processing {
-            if let Some(result) = job.poll() {
-                self.move_processing(ProcessingMove::Finish(result));
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(250));
-            }
-        }
+        self.move_run_here(book);
+        self.follow_left();
+        self.poll_recordings(ctx);
         for draft in [&mut self.draft, &mut self.template_draft]
             .into_iter()
             .flatten()
@@ -2013,37 +398,13 @@ impl Sessions {
             }
         }
         let now = crate::frame_clock::now();
-        if self
-            .last_check
-            .is_none_or(|look| now - look.at >= CHECK_DISK_EVERY.as_secs_f64())
-        {
-            self.last_check = Some(DiskLook::after(self.last_check, now));
-            self.check_saved_recordings();
-            for retry in self
-                .alerts
-                .iter_mut()
-                .filter_map(|alert| alert.retry.as_mut())
-            {
-                retry.audio = processing::AudioPlan::read(&retry.path);
-                retry.summary = processing::summary_path(&retry.path).exists();
-            }
-            if self.live.as_ref().map(|live| live.session) == self.selected
-                && self.selected.is_some()
-            {
-                self.refresh_recordings();
-            } else if self
-                .selected
-                .is_some_and(|session| self.recording_row_here(session))
-            {
-                for row in &mut self.recordings {
-                    row.audio = processing::AudioPlan::read(&row.path);
-                    row.transcript = processing::transcript_path(&row.path).exists();
-                    row.summary = processing::summary_path(&row.path).exists();
-                    row.first = processing::cleaned_path(&row.path).exists();
-                    row.marked = processing::marked_path(&row.path).exists();
-                    row.review = processing::review_path(&row.path).exists();
-                }
-            }
+        let due = |last: Option<f64>, every: Duration| {
+            last.is_none_or(|last| now - last >= every.as_secs_f64())
+        };
+        if due(self.last_check, CHECK_DISK_EVERY) {
+            self.last_check = Some(now);
+            self.disk_checks += 1;
+            self.follow_recordings();
             for draft in [&mut self.draft, &mut self.template_draft]
                 .into_iter()
                 .flatten()
@@ -2054,12 +415,6 @@ impl Sessions {
                 read.follow_disk(&mut self.played_reads);
             }
         }
-        if self.saved_at.is_some() || !self.saved.is_empty() {
-            let since = self.last_check.map_or(CHECK_DISK_EVERY, |look| {
-                Duration::from_secs_f64((now - look.at).clamp(0.0, CHECK_DISK_EVERY.as_secs_f64()))
-            });
-            ctx.request_repaint_after(CHECK_DISK_EVERY.saturating_sub(since));
-        }
         if let Some(id) = self.draft.as_mut().and_then(|draft| draft.restored.take()) {
             self.refresh();
             let missing = self.selected.filter(|old| self.gv_note_of(*old).is_none());
@@ -2068,168 +423,18 @@ impl Sessions {
             self.refresh_recordings();
         }
         self.follow_own_write();
-        if self
-            .last_scan
-            .is_none_or(|at| now - at >= SCAN_EVERY.as_secs_f64())
-        {
+        if due(self.last_scan, SCAN_EVERY) {
             self.last_scan = Some(now);
             self.scan_folder();
         }
         self.link_book(book);
         self.follow_plan_line();
-        self.follow_note_change();
         self.end_plan_answers_of_lost_journeys(book);
         book.poll(ctx);
-        self.settle_timed(ctx);
-    }
-
-    fn recordings_here(&self, session: Uuid) -> bool {
-        self.on_page
-            && self.selected == Some(session)
-            && self.panel_state() == PanelState::Open(Panel::Recordings)
-            && self.panel_available()
-            && self.reading.is_none()
-    }
-
-    fn recording_row_here(&self, session: Uuid) -> bool {
-        self.recordings_here(session) && !self.recordings.is_empty()
-    }
-
-    fn live_row_here(&self, live: &Live) -> bool {
-        self.recording_row_here(live.session)
-            && self
-                .recordings
-                .iter()
-                .any(|row| row.path == live.recorder.path())
-    }
-
-    fn alert_row_here(&self, alert: &Alert) -> bool {
-        self.recordings_here(alert.session)
-            && alert
-                .path()
-                .is_some_and(|path| self.recordings.iter().any(|row| row.path == path))
-    }
-
-    fn stalled_elsewhere(&self) -> Option<&Live> {
-        self.live
-            .as_ref()
-            .filter(|live| live.recorder.stalled() && !self.live_row_here(live))
-    }
-
-    fn recording_recovery_row(&self) -> Option<usize> {
-        let path = if let Some(live) = &self.live {
-            if !live.recorder.stalled() {
-                return None;
-            }
-            live.recorder.path()
-        } else {
-            self.alerts
-                .iter()
-                .find_map(|alert| alert.stopped.as_deref())?
-        };
-        self.recordings.iter().position(|row| row.path == path)
-    }
-
-    fn process_row(&self, settings: &ProcessingSettings) -> Option<usize> {
-        self.recordings.iter().position(|row| {
-            !row.summary
-                && self
-                    .processing_blocked(&row.path, row.audio, row.summary, settings)
-                    .is_none()
-        })
-    }
-
-    fn banner_primary_owner(&self, settings: &ProcessingSettings) -> Option<usize> {
-        if self.consent != Consent::Closed {
-            return None;
-        }
-        if self.stalled_elsewhere().is_some() {
-            return Some(usize::MAX);
-        }
-        let visible = |alert: &&Alert| !self.alert_row_here(alert);
-        self.alerts
-            .iter()
-            .enumerate()
-            .find(|(_, alert)| {
-                visible(alert)
-                    && alert.kind == AlertKind::Stopped
-                    && (settings.input_missing()
-                        || alert.missing_input()
-                        || self.record_blocked(settings).is_none())
-            })
-            .or_else(|| {
-                if self
-                    .selected
-                    .is_some_and(|session| self.recording_row_here(session))
-                    && (self.recording_recovery_row().is_some()
-                        || self.process_row(settings).is_some())
-                {
-                    return None;
-                }
-                self.alerts.iter().enumerate().find(|(_, alert)| {
-                    visible(alert)
-                        && alert.retry.as_ref().is_some_and(|retry| {
-                            self.processing_blocked(
-                                &retry.path,
-                                retry.audio,
-                                retry.summary,
-                                settings,
-                            )
-                            .is_none()
-                        })
-                })
-            })
-            .map(|(index, _)| index)
-    }
-
-    fn notice_arrived(&self) -> bool {
-        self.notice().is_some_and(|notice| notice.arrived)
-    }
-
-    fn processed_notice_read_here(&self) -> bool {
-        self.notice_arrived()
-            && self
-                .notice_session()
-                .is_some_and(|session| self.recording_row_here(session))
-    }
-
-    fn notebook_visible(&self) -> bool {
-        self.on_page
-            && self.view == View::Notes
-            && (!self.gv_form_open() || self.gv_editing_details())
-    }
-
-    fn has_banner_notices(&self) -> bool {
-        let notes = self.notebook_visible();
-        let selected = self.gv_selected_note();
-        (notes
-            && self.notice_arrived()
-            && !self.processed_notice_read_here()
-            && (self.notice_session().is_none() || self.notice_session() == self.selected))
-            || (notes && selected.is_some_and(|note| !note.also.is_empty()))
-            || (notes && !self.unreadable.is_empty())
-            || self.draft.as_ref().is_some_and(Draft::needs_attention)
-            || (self.on_page
-                && self.view == View::Templates
-                && self
-                    .template_draft
-                    .as_ref()
-                    .is_some_and(Draft::needs_attention))
-    }
-
-    fn note_name(&self) -> Option<String> {
-        self.draft.as_ref()?;
-        self.gv_selected_note()
-            .map(Note::label)
-            .or_else(|| self.gv_draft_name())
-    }
-
-    fn banner_has_primary(&self, settings: &ProcessingSettings) -> bool {
-        self.banner_primary_owner(settings).is_some()
     }
 
     fn scan_folder(&mut self) {
-        self.end_folder_listing();
+        self.folder_files = None;
         if self.form.is_some() {
             if let Some(folder) = &self.folder {
                 self.templates = list_templates(folder);
@@ -2237,124 +442,27 @@ impl Sessions {
             return;
         }
         self.refresh();
-        if let (Some(id), Some(draft)) = (self.selected, &self.draft) {
-            if !draft.unsaved() && draft.dropped.is_none() {
-                match self.notes.iter().find(|note| note.id == id) {
-                    Some(note) if note.path != draft.path && !self.draft_held() => {
-                        let moved = note
-                            .also
-                            .is_empty()
-                            .then(|| (draft.path.clone(), note.path.clone()));
-                        if let Some(leaving) = self.draft.take() {
-                            self.rewards.park(id, leaving);
-                        }
-                        self.select(Some(id));
-                        if let Some((from, to)) = moved {
-                            let owner = self.of_session(Some(id));
-                            if let Some(links) = self.note_changes.get_mut(&owner) {
-                                links.source_changed(|link| {
-                                    link.undo.moved(&from, &to);
-                                    true
-                                });
-                            }
-                            self.carries.moved(&from, &to);
-                        }
-                    }
-                    None => {
-                        self.draft = None;
-                        self.select(self.notes.first().map(|note| note.id));
-                    }
-                    Some(_) => {}
-                }
-            }
+        let (Some(id), Some(draft)) = (self.selected, &self.draft) else {
+            return;
+        };
+        if draft.unsaved() || draft.dropped.is_some() {
+            return;
         }
-    }
-
-    fn move_processing(&mut self, to: ProcessingMove<'_>) {
-        let result = match to {
-            ProcessingMove::Start(job, session) => {
-                self.processing = Processing::Running { job, session };
-                return;
-            }
-            ProcessingMove::ClearResult => {
-                if self.processing.completed().is_some() {
-                    self.processing = Processing::Idle;
-                }
-                return;
-            }
-            ProcessingMove::SummaryRemoved(path) => {
-                if self
-                    .processing
-                    .completed()
-                    .is_some_and(|result| result.recording == path)
-                {
-                    self.processing = Processing::Idle;
-                }
-                return;
-            }
-            ProcessingMove::Finish(result) => result,
+        let from = draft.path.clone();
+        let Some(note) = self.notes.iter().find(|note| note.id == id) else {
+            self.draft = None;
+            self.select(self.notes.first().map(|note| note.id));
+            return;
         };
-        let Processing::Running { job, session } = std::mem::take(&mut self.processing) else {
-            unreachable!("only a running job can finish");
-        };
-        let state = Owned::RecordingState {
-            recording: &job.recording,
-        };
-        let label = self.recording_session_label(session);
-        match result {
-            Ok(warning) => {
-                owned::remove(state).ok();
-                let warned = warning.is_some();
-                self.processing = Processing::Completed(CompletedProcessing {
-                    session,
-                    recording: job.recording.clone(),
-                    warned,
-                });
-                if warned {
-                    self.end_notice();
-                } else {
-                    self.post_notice(
-                        Tone::Success,
-                        format!(
-                            "“{label}” is processed. Read the result, and add the events you want to the Timeline."
-                        ),
-                        Some(session),
-                        true,
-                    );
-                }
+        if note.path != from && !self.draft_held() {
+            let to = note.also.is_empty().then(|| note.path.clone());
+            if let Some(leaving) = self.draft.take() {
+                self.rewards.park(id, leaving);
             }
-            Err(error) => {
-                let (kind, status, words) = if error == processing::CANCELLED {
-                    (
-                        AlertKind::Cancelled,
-                        "Processing cancelled",
-                        format!("Processing cancelled. {}", processing::CONTINUE_ADVICE),
-                    )
-                } else {
-                    (
-                        AlertKind::Failed,
-                        "Failed",
-                        format!("Processing “{label}” failed. What is done is kept. {error}"),
-                    )
-                };
-                let progress = job.progress.words();
-                owned::write(state, format!("{status}: {progress}. {error}").as_bytes()).ok();
-                self.end_notice();
-                self.raise(Alert {
-                    session,
-                    stopped: None,
-                    retry: Some(Retry::new(
-                        job.recording.clone(),
-                        self.added_to_name(Some(session)),
-                    )),
-                    said: None,
-                    kind,
-                    words,
-                });
+            self.select(Some(id));
+            if let Some(to) = to {
+                self.left_moved(id, &from, &to);
             }
-        }
-        if self.selected == Some(session) {
-            self.refresh_recordings();
         }
     }
 
@@ -2363,118 +471,59 @@ impl Sessions {
         self.draft_editor = Default::default();
         self.draft = None;
         self.template_draft = None;
-        self.end_dropped();
-        self.overwrites.clear();
+        self.acts.clear();
+        self.thread_acts.clear();
+        self.left.clear();
+        self.deleting = None;
         self.selected = None;
         self.before_panel = None;
         self.template = None;
-        self.gv_cancel_new_template();
+        self.new_template = None;
+        self.other_template = None;
         self.reading = None;
         self.form = None;
-        self.notices = design::Results::new();
+        self.other_forms.clear();
         self.deletion_folder = None;
-        self.link_updates = design::Results::new();
-        self.note_changes.clear();
         self.scenes = plan::Scenes::default();
         self.scene_drafts = plan::SceneDrafts::default();
         self.open_planned.clear();
-        self.parked_forms_mut().clear();
-        self.other_template = None;
         self.rewards = plan::Rewards::default();
         self.deleted_run = Default::default();
         self.travel = plan::Travel::default();
         self.threads = threads::State::default();
-        self.saved = design::Results::new();
+        self.event_act = None;
+        self.wants_move_run = None;
         self.saved_at = None;
         self.campaign = active.cloned();
         self.initial_panel = PanelState::Auto;
         self.folder_error = None;
-        match active {
-            Some(campaign) => {
-                self.folder_text =
-                    folder_setting(campaign).unwrap_or_else(|_| DEFAULT_FOLDER.to_owned());
-                self.saved_folder_text.clone_from(&self.folder_text);
-                match super::open_folder_typed(campaign) {
-                    Ok(folder) => self.folder = Some(folder),
-                    Err(fault) => {
-                        self.folder = None;
-                        self.folder_error = Some(fault);
-                    }
-                }
+        self.folder = None;
+        if let Some(campaign) = active {
+            self.folder_text =
+                folder_setting(campaign).unwrap_or_else(|_| DEFAULT_FOLDER.to_owned());
+            self.saved_folder_text.clone_from(&self.folder_text);
+            match super::open_folder_typed(campaign) {
+                Ok(folder) => self.folder = Some(folder),
+                Err(fault) => self.folder_error = Some(fault),
             }
-            None => self.folder = None,
         }
         self.refresh();
         self.today();
         self.target(self.after_play());
         self.alerts.clear();
-        self.move_processing(ProcessingMove::ClearResult);
+        self.processed = None;
         self.select(self.current().or(self.notes.first().map(|note| note.id)));
     }
 
-    pub fn notes_revision(&self) -> u64 {
-        self.notes_revision
-    }
-
-    pub fn planned(
-        &self,
-    ) -> &crate::design::memo::Revised<splat_session_records::encounters::PlannedIn> {
-        self.folder_read.planned()
-    }
-
-    pub fn chosen_session(&self) -> Option<Option<Uuid>> {
-        match self.events_to {
-            EventTarget::Chosen(session) => Some(session),
-            _ => None,
-        }
-    }
-
-    fn destination(&self) -> Option<Option<Uuid>> {
-        match self.events_to {
-            EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
-            EventTarget::Playing(id) => Some(Some(id)),
-            _ => self.chosen_session(),
-        }
-    }
-
-    fn end_folder_listing(&mut self) {
-        #[cfg(any(test, feature = "test-support"))]
-        FOLDER_SCAN_ENDS.with(|ends| ends.set(ends.get() + 1));
-        self.folder_scan = None;
-    }
-
-    fn link_book(&mut self, book: &mut Book) {
-        if self.links_of == Some(self.notes.revision())
-            && (book.session_links.is_empty() == self.notes.is_empty())
-        {
-            return;
-        }
-        self.links_of = Some(self.notes.revision());
-        book.session_links = self
-            .notes
-            .iter()
-            .map(|note| (note.id, note.link()))
-            .collect();
-    }
-
+    /// Read the folder again: the notes that changed since the last scan, and the templates.
     pub fn refresh(&mut self) {
-        self.end_folder_listing();
-        self.folder_moves.disk_changed(|moved| {
-            moved.to.metadata().map_or_else(
-                |error| error.kind() != std::io::ErrorKind::NotFound,
-                |meta| meta.is_dir(),
-            )
-        });
-        self.separate
-            .files_changed(&design::results::FileEvent::Reload, |value| value.act());
-        self.deleted_templates
-            .files_changed(&design::results::FileEvent::Reload, |value| &value.act);
-        let Some(folder) = &self.folder else {
+        self.folder_files = None;
+        let Some(folder) = self.folder.clone() else {
             if !self.notes.is_empty() {
                 self.notes_revision += 1;
                 self.notes.revise(|notes| {
                     notes.clear();
-                    crate::design::memo::Changed::Yes
+                    Changed::Yes
                 });
             }
             self.today_note = None;
@@ -2485,12 +534,11 @@ impl Sessions {
             return;
         };
         if !folder.is_dir() {
-            self.folder_error = Some(FolderFault::Missing(folder.clone()));
+            self.folder_error = Some(FolderFault::Missing(folder));
             self.folder_read.forget_plans();
             return;
         }
         self.folder_error = None;
-        let folder = folder.clone();
         if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
             self.take_folder_read();
         }
@@ -2504,43 +552,24 @@ impl Sessions {
 
     fn take_folder_read(&mut self) {
         self.timeline_links = None;
-        let folder = self.folder.as_ref();
-        self.discarded_forms.retain(|owner, results| {
-            Some(&owner.root) != folder
-                || results.get(owner).is_some_and(|shown| {
-                    let discard = shown.value();
-                    discard.form.editing.as_ref().is_none_or(|note| {
-                        match self.folder_read.note_print(&note.path) {
-                            Some(print) if discard.source.is_some() => {
-                                Some(print) == discard.source
-                            }
-                            _ => discard.check_source().unwrap_or(true),
-                        }
-                    })
-                })
-        });
         let notes = self.folder_read.notes().to_vec();
         let today = self.today();
         self.today_note = notes
             .iter()
             .find(|note| note.date == today)
             .map(|note| note.id);
-        let changed = notes.len() != self.notes.len()
-            || notes
-                .iter()
-                .zip(self.notes.iter())
-                .any(|(a, b)| a.id != b.id || a.path != b.path || a.label() != b.label());
-        self.wants_index_refresh |= changed;
-        if changed {
+        let named =
+            |(a, b): (&Note, &Note)| a.id == b.id && a.path == b.path && a.label() == b.label();
+        if notes.len() != self.notes.len() || !notes.iter().zip(self.notes.iter()).all(named) {
+            self.wants_index_refresh = true;
             self.notes_revision += 1;
         }
-        self.notes.revise(|kept| {
-            if *kept == notes {
-                return crate::design::memo::Changed::No;
-            }
-            *kept = notes;
-            crate::design::memo::Changed::Yes
-        });
+        if *self.notes != notes {
+            self.notes.revise(|kept| {
+                *kept = notes;
+                Changed::Yes
+            });
+        }
         self.unreadable = self.folder_read.unreadable().to_vec();
         if let Some(Some(id)) = self.next_event
             && self.gv_note_of(id).is_none()
@@ -2569,22 +598,13 @@ impl Sessions {
         let Some(draft) = &self.draft else {
             return;
         };
-        let writes = draft.writes();
-        if self
-            .followed_write
-            .as_ref()
-            .is_some_and(|(path, followed)| *path == draft.path && *followed == writes)
-        {
+        let now = (draft.path.clone(), draft.writes());
+        if self.followed_write.as_ref() == Some(&now) {
             return;
         }
-        let path = draft.path.clone();
-        self.followed_write = Some((path.clone(), writes));
-        if writes > 0 {
-            self.separate.files_changed(
-                &design::results::FileEvent::Written([path.as_path()].into()),
-                |value| value.act(),
-            );
-            self.read_file_again(&path);
+        self.followed_write = Some(now.clone());
+        if now.1 > 0 {
+            self.read_files_again([now.0.as_path()]);
         }
     }
 
@@ -2593,53 +613,9 @@ impl Sessions {
     }
 
     fn read_files_again<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
-        if self
-            .folder_read
-            .read_again(paths, std::time::SystemTime::now())
-        {
+        let now = std::time::SystemTime::now();
+        if self.folder_read.read_again(paths, now) {
             self.take_folder_read();
-        }
-    }
-
-    fn mentions_of(&self, id: Uuid) -> &[String] {
-        match &self.draft {
-            Some(draft) if self.selected == Some(id) => draft.body.mentions(),
-            _ => self.folder_read.mentions_of(id),
-        }
-    }
-
-    fn refresh_recordings(&mut self) {
-        (self.recordings, self.recordings_error) = match (&self.folder, self.selected) {
-            (Some(folder), Some(session)) => super::read_recordings(folder, session),
-            _ => Default::default(),
-        };
-        if let Some(live) = &self.live
-            && let Some(row) = self
-                .recordings
-                .iter_mut()
-                .find(|row| row.path == live.recorder.path())
-        {
-            let destination = live.recorder.destination();
-            row.name = destination
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            row.title = recording_title(destination);
-            self.recordings.sort_by(|a, b| b.name.cmp(&a.name));
-        }
-        self.check_saved_recordings();
-    }
-
-    fn check_saved_recordings(&mut self) {
-        let gone = |path: &Path| matches!(path.try_exists(), Ok(false));
-        self.saved.disk_changed(|saved| !gone(&saved.path));
-        if self
-            .saved_at
-            .as_ref()
-            .is_some_and(|(_, path, _)| gone(path))
-        {
-            self.saved_at = None;
         }
     }
 
@@ -2669,25 +645,92 @@ impl Sessions {
             || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
     }
 
-    pub fn show_group_plan(&mut self) {
-        if let Some(session) = self.group_session {
-            self.open(session);
-            if self.selected == self.group_session && !self.gv_locked() {
-                self.agenda = Agenda::Open;
-            }
-        }
+    pub fn gv_folder_fault(&self) -> String {
+        let fault = self.folder_problem();
+        fault.unwrap_or_else(|| "The session folder is not available.".to_owned())
     }
 
+    pub fn gv_notes(&self) -> &[Note] {
+        &self.notes
+    }
+
+    pub fn gv_notes_revision(&self) -> design::memo::Revision {
+        self.notes.revision()
+    }
+
+    pub fn notes_revision(&self) -> u64 {
+        self.notes_revision
+    }
+
+    /// The names of the files in the folder that Splat cannot read as notes.
+    pub fn unreadable(&self) -> &[String] {
+        &self.unreadable
+    }
+
+    pub fn planned(&self) -> &design::memo::Revised<splat_session_records::encounters::PlannedIn> {
+        self.folder_read.planned()
+    }
+
+    pub fn gv_note_of(&mut self, id: Uuid) -> Option<&Note> {
+        let at = *self.note_places().get(&id)?;
+        self.notes.get(at)
+    }
+
+    pub fn gv_selected(&self) -> Option<Uuid> {
+        self.selected
+    }
+
+    pub fn gv_selected_note(&self) -> Option<&Note> {
+        self.notes.get(self.place_of(self.selected?)?)
+    }
+
+    pub fn note_name(&self) -> Option<String> {
+        let draft = self.draft.as_ref()?;
+        let name = || draft.path.file_stem().unwrap_or_default().to_string_lossy();
+        let label = self.gv_selected_note().map(Note::label);
+        Some(label.unwrap_or_else(|| name().into_owned()))
+    }
+
+    pub fn gv_locked(&self) -> bool {
+        self.draft.as_ref().is_some_and(Draft::needs_attention)
+    }
+
+    pub fn gv_conflict(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| draft.state.is_conflict())
+    }
+
+    pub fn unsaved_note(&self) -> Option<&Draft> {
+        self.draft.as_ref().filter(|draft| draft.needs_attention())
+    }
+
+    pub fn has_unsaved_words(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| draft.unsaved())
+    }
+
+    /// An input method composes in this note: the draft must stay.
     pub(super) fn draft_held(&self) -> bool {
         self.composing_view.is_some()
             && self.composing_view == self.selected
             && self.draft.is_some()
     }
 
+    pub fn open(&mut self, session: Uuid) {
+        self.view = View::Notes;
+        self.leave_form();
+        self.select(Some(session));
+    }
+
+    pub fn gv_open_session(&mut self, id: Uuid) {
+        self.select(Some(id));
+    }
+
+    /// Open a session's note. A note that needs the DM's choice stays open.
     pub fn select(&mut self, session: Option<Uuid>) {
         self.before_panel = None;
         self.flush();
-        if self.draft.as_ref().is_some_and(Draft::needs_attention) {
+        if self.gv_locked() {
             self.gv_cancel_note_jump();
             return;
         }
@@ -2706,7 +749,9 @@ impl Sessions {
         if self.selected != session {
             self.scene_drafts.select(session);
             self.scenes = plan::Scenes::default();
+            self.end_refusal();
         }
+        self.deleting = None;
         self.played_plan = None;
         self.tonight_links = None;
         if let (Some(id), Some(draft)) = (self.selected, self.draft.take()) {
@@ -2721,21 +766,42 @@ impl Sessions {
         self.reading = None;
         self.open_event = None;
         self.fight = None;
-        if self.notice().is_some_and(|notice| notice.session.is_none()) {
-            self.end_notice();
-        }
-        self.consent = Consent::Closed;
+        self.asks_to_record = false;
         self.confirm_again = None;
         self.refresh_recordings();
     }
 
+    fn end_refusal(&mut self) {
+        let refusal = self
+            .acts
+            .newest_first()
+            .find(|act| design::acts::Acts::is_refusal(act));
+        let refusal = refusal.map(|act| act.id);
+        if let Some(id) = refusal {
+            self.acts.dismiss(id);
+        }
+    }
+
+    pub fn chosen_session(&self) -> Option<Option<Uuid>> {
+        match self.events_to {
+            EventTarget::Chosen(session) => Some(session),
+            _ => None,
+        }
+    }
+
+    fn destination(&self) -> Option<Option<Uuid>> {
+        match self.events_to {
+            EventTarget::Interrupted(_) | EventTarget::Unassigned => Some(None),
+            EventTarget::Playing(id) => Some(Some(id)),
+            _ => self.chosen_session(),
+        }
+    }
+
+    /// The session that is played, or that would be played next.
     pub fn current(&self) -> Option<Uuid> {
         if let Some(choice) = self.destination() {
             let id = choice?;
-            let present = self.ids.get(self.notes.revision()).map_or_else(
-                || self.notes.iter().any(|note| note.id == id),
-                |places| places.contains_key(&id),
-            );
+            let present = self.place_of(id).is_some();
             if present || self.play_lock().is_some() || self.explicit_play().is_some() {
                 return present.then_some(id);
             }
@@ -2744,64 +810,21 @@ impl Sessions {
     }
 
     fn latest_destination(&self) -> Option<Uuid> {
-        let id = self
-            .today_note
-            .or_else(|| self.notes.first().map(|note| note.id))?;
+        let first = || self.notes.first().map(|note| note.id);
+        let id = self.today_note.or_else(first)?;
         (!self.resume_offer().is_some_and(|place| place.session == id)).then_some(id)
     }
 
-    pub fn current_link(&mut self) -> Option<String> {
-        let Played::Session(played) = self.played_session() else {
-            return None;
-        };
-        self.link_to(played)
-    }
-
-    pub(super) fn link_to(&mut self, session: Uuid) -> Option<String> {
-        self.gv_note_of(session).map(|note| log_link(&note.link()))
-    }
-
-    pub fn relink_log_sessions(&mut self, readers: [&mut crate::world::Reader; 2]) {
-        let Some(campaign) = self.campaign_id() else {
-            return;
-        };
-        for reader in readers {
-            reader.relink_log_sessions(campaign, self.notes_revision, |id| self.link_to(id));
-        }
-    }
-
     pub fn played_session(&mut self) -> Played {
-        self.played_now().0
-    }
-
-    fn played_now(&mut self) -> (Played, Option<String>) {
-        let inputs = PlayedInputs {
-            notes: self.notes.revision(),
-            events_to: self.events_to,
-            run_open: self.running.is_some(),
-        };
-        if let Some((seen, played, dated)) = &self.played
-            && *seen == inputs
-        {
-            return (*played, dated.clone());
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        PLAYED_WORK.with(|work| work.set(work.get() + 1));
-        let today = self.today();
-        let current = self.current();
-        let note = current.and_then(|current| self.notes.iter().find(|note| note.id == current));
-        let dated = note
-            .and_then(|note| self.dated_before_today(note, &today))
-            .map(|words| words.as_str().to_owned());
-        let played = match self.events_to {
-            EventTarget::Playing(_) => current.map_or(Played::NoNote, Played::Session),
+        match self.events_to {
+            EventTarget::Playing(_) => self
+                .gv_list_playing()
+                .map_or(Played::NoNote, Played::Session),
             EventTarget::Unassigned | EventTarget::Interrupted(_) if self.running.is_some() => {
                 Played::NoNote
             }
             _ => Played::No,
-        };
-        self.played = Some((inputs, played, dated.clone()));
-        (played, dated)
+        }
     }
 
     fn today(&mut self) -> String {
@@ -2811,137 +834,33 @@ impl Sessions {
     }
 
     pub fn party_bar_shows(&mut self) -> bool {
-        if let Some(chosen) = self.party_bar {
-            return chosen;
+        self.party_bar
+            .unwrap_or_else(|| self.played_session() != Played::No)
+    }
+
+    /// The words for a session from an earlier day that the DM did not choose to play.
+    pub fn dated_before_today(&mut self, id: Uuid) -> Option<String> {
+        let today = self.today();
+        if self.explicit_play() == Some(id) {
+            return None;
         }
-        self.played_session() != Played::No
+        let note = self.gv_note_of(id).filter(|note| note.date < today)?;
+        let date = &note.date;
+        Some(format!(
+            "This session is dated {date}. Play it tonight, or start a new one."
+        ))
     }
 
-    fn session_open(&self) -> bool {
-        self.gv_selected_note().is_some()
-    }
-
-    fn notebook(&self) -> Option<&Notebook> {
-        self.notebooks.get(&self.campaign_id()?)
-    }
-
-    fn panel_state(&self) -> PanelState {
-        match self.notebook().map(|book| book.panel) {
-            None | Some(PanelState::Auto) => self.initial_panel,
-            Some(panel) => panel,
+    pub fn set_on_page(&mut self, on_page: bool) {
+        if self.on_page && !on_page {
+            self.end_refusal();
         }
-    }
-
-    fn set_panel(&mut self, panel: PanelState) {
-        if let Some(campaign) = &self.campaign {
-            self.notebooks.entry(campaign.id).or_default().panel = panel;
-        } else {
-            self.initial_panel = panel;
-        }
-    }
-
-    fn panel_choice(&self) -> Panel {
-        let choice = match self.panel_state() {
-            PanelState::Auto => Panel::Compare,
-            PanelState::Open(panel) | PanelState::Closed(panel) => panel,
-        };
-        if choice == Panel::Compare && self.notes.len() < 2 {
-            Panel::Outline
-        } else {
-            choice
-        }
-    }
-
-    pub fn gv_init_panel(&mut self, compare: bool) {
-        if self.panel_state() == PanelState::Auto && self.notes.len() > 1 {
-            self.initial_panel = if compare {
-                PanelState::Open(Panel::Compare)
-            } else {
-                PanelState::Closed(Panel::Compare)
-            };
-        }
-    }
-
-    pub fn gv_left_panel(&self) -> (Panel, bool) {
-        if !self.session_open() {
-            return (Panel::List, true);
-        }
-        (
-            self.panel_choice(),
-            matches!(self.panel_state(), PanelState::Open(_)),
-        )
-    }
-
-    pub fn gv_choose_panel(&mut self, panel: Panel) {
-        let previous = self.panel_choice();
-        if previous != panel {
-            if previous == Panel::Recordings || panel == Panel::Recordings {
-                self.clear_notice();
-            }
-            self.clear_success();
-        }
-        self.set_panel(PanelState::Open(panel));
-    }
-
-    pub fn agenda_open(&self) -> bool {
-        self.agenda != Agenda::Closed && (self.panel_available() || self.gv_editing_details())
-    }
-
-    pub fn toggle_agenda(&mut self) {
-        self.agenda = match self.agenda {
-            Agenda::Closed => Agenda::FocusAdd,
-            Agenda::FocusAdd | Agenda::Open => Agenda::Closed,
-        };
-    }
-
-    pub fn gv_hide_panel(&mut self) {
-        self.set_panel(PanelState::Closed(self.panel_choice()));
-    }
-
-    pub fn gv_toggle_panel(&mut self) {
-        let (panel, open) = self.gv_left_panel();
-        if open {
-            self.gv_hide_panel();
-        } else {
-            self.gv_choose_panel(panel);
-        }
-    }
-
-    pub fn list_open(&self) -> bool {
-        self.panel_state() == PanelState::Open(Panel::List)
-    }
-
-    pub fn panel_available(&self) -> bool {
-        self.list_toggle_key()
-    }
-
-    pub fn list_toggle_key(&self) -> bool {
-        self.view == View::Notes
-            && !self.gv_form_open()
-            && self.session_open()
-            && self.folder.is_some()
-            && !self.folder_missing()
-    }
-
-    pub fn toggle_list(&mut self) {
-        if self.list_open() {
-            self.gv_hide_panel();
-        } else {
-            self.gv_choose_panel(Panel::List);
-        }
-    }
-
-    fn dated_before_today(&self, note: &Note, today: &str) -> Option<Sentence> {
-        (self.explicit_play() != Some(note.id) && note.date.as_str() < today).then(|| {
-            crate::sentence!(
-                "This session is dated {}. Play it tonight, or start a new one.",
-                note.date
-            )
-        })
+        self.on_page = on_page;
     }
 
     pub fn current_dated(&mut self) -> Option<String> {
-        self.played_now().1
+        let id = self.gv_list_playing()?;
+        self.dated_before_today(id)
     }
 
     pub fn play_current(&mut self) {
@@ -2954,7 +873,7 @@ impl Sessions {
         }
     }
 
-    fn start_new_session(&mut self) {
+    pub fn gv_start_new_session(&mut self) {
         self.view = View::Notes;
         self.gv_open_form();
         self.wants_sessions_page = true;
@@ -2968,42 +887,38 @@ impl Sessions {
         }
     }
 
-    fn not_being_played(&mut self) -> Option<Sentence> {
-        let selected = self.selected?;
-        let current = self.gv_list_playing();
-        if current == Some(selected) {
-            return None;
+    /// The session that the words of `events_go_elsewhere` name.
+    pub fn events_session(&mut self, group_open: bool) -> Option<Uuid> {
+        match self.group_session.filter(|_| group_open) {
+            Some(id) => Some(id),
+            None => self.gv_list_playing(),
         }
-        let note = self.gv_note_of(selected)?.clone();
-        let Some(played) = current.and_then(|id| self.gv_note_of(id)) else {
-            return Some(crate::sentence!("Events from play have no session."));
-        };
-        let (open, destination) = session_warning_names(&note, played);
-        Some(if note.number == played.number {
-            crate::sentence!(
-                "You are editing {}. Events from play go to {}.",
-                open,
-                destination
-            )
-        } else {
-            crate::sentence!("Events from play go to {}.", destination)
-        })
     }
 
-    fn not_being_played_words(&mut self, note: &Note, plan: &Plan<'_>) -> Option<Sentence> {
-        let words = self.not_being_played()?;
-        if plan.group_open
-            && let Some(group) = self.group_session.and_then(|id| self.gv_note_of(id))
-        {
-            let (open, group) = session_warning_names(note, group);
-            return Some(crate::sentence!(
-                "You are preparing {}. A group is being assembled in {}.",
-                open,
-                group
+    /// Where events from play go, when that is not the open session.
+    pub fn events_go_elsewhere(&mut self, group_open: bool) -> Option<String> {
+        let played = self.gv_list_playing();
+        if played == self.selected {
+            return None;
+        }
+        let note = self.gv_selected_note()?.clone();
+        if group_open && let Some(group) = self.group_session.and_then(|id| self.gv_note_of(id)) {
+            let (open, group) = two_names(&note, group);
+            return Some(format!(
+                "You are preparing {open}. A group is being assembled in {group}."
             ));
         }
-        (self.explicit_play().is_some() || self.running.is_some() || self.recording())
-            .then_some(words)
+        if self.explicit_play().is_none() && self.running.is_none() && !self.recording() {
+            return None;
+        }
+        let Some(played) = played.and_then(|id| self.gv_note_of(id)) else {
+            return Some("Events from play have no session.".to_owned());
+        };
+        let (open, to) = two_names(&note, played);
+        Some(match note.number == played.number {
+            true => format!("You are editing {open}. Events from play go to {to}."),
+            false => format!("Events from play go to {to}."),
+        })
     }
 
     pub fn play_lock(&self) -> Option<&'static str> {
@@ -3027,2004 +942,72 @@ impl Sessions {
         self.next_event = None;
     }
 
-    pub fn note_choices(&self) -> Vec<(Uuid, &std::path::Path, String)> {
-        let folder = self.folder.as_deref();
-        self.notes
-            .iter()
-            .map(|note| {
-                let file = folder
-                    .and_then(|folder| note.path.strip_prefix(folder).ok())
-                    .unwrap_or(note.path.as_path());
-                (note.id, file, note.label())
-            })
-            .collect()
-    }
-
-    pub fn links(&self) -> Vec<SessionLink> {
-        self.notes
-            .iter()
-            .map(|note| SessionLink {
-                id: note.id,
-                label: note.label(),
-                mentions: self.mentions_of(note.id).to_vec(),
-            })
-            .collect()
-    }
-
-    fn timeline_links(&mut self, event: &str) -> Option<&Mentioned> {
-        let draft = self
-            .selected
-            .zip(self.draft.as_ref().map(|d| d.body.revision()));
-        if self
-            .timeline_links
-            .as_ref()
-            .is_none_or(|links| links.draft != draft)
-        {
-            let mut events = std::collections::HashMap::<String, Mentioned>::new();
-            for note in self.notes.iter() {
-                for id in self.mentions_of(note.id) {
-                    events
-                        .entry(id.clone())
-                        .or_default()
-                        .notes
-                        .push((note.id, note.label()));
-                }
-                let edited;
-                let labels = if let Some(active) = self
-                    .draft
-                    .as_ref()
-                    .filter(|_| self.selected == Some(note.id))
-                {
-                    edited = super::folder_read::timeline_labels(&active.body);
-                    &edited[..]
-                } else {
-                    self.folder_read.labels_of(note.id)
-                };
-                for (id, label) in labels {
-                    let counts = &mut events.entry(id.clone()).or_default().counts;
-                    *counts.entry(label.clone()).or_default() += 1;
-                }
-            }
-            self.timeline_links = Some(TimelineLinks { draft, events });
-        }
-        self.timeline_links.as_ref()?.events.get(event)
-    }
-
-    pub fn mentioning(&mut self, event: &str) -> &[(Uuid, String)] {
-        self.timeline_links(event)
-            .map_or(&[], |links| links.notes.as_slice())
-    }
-
-    pub fn shown_link_offer(&mut self, book: &Book, event: &str) -> Option<LinkOffer<()>> {
-        let renamed = book.renamed_links.get(event)?;
-        let at = book.position(event)?;
-        let title = timeline::reference_label(&book.events()[at], book.shape().days[at]);
-        let links = self.timeline_links(event)?;
-        let mut count = 0;
-        let mut old = Vec::new();
-        for label in renamed {
-            if label != &title
-                && let Some(n) = links.counts.get(label)
-            {
-                count += *n;
-                old.push(label.clone());
-            }
-        }
-        (count > 0).then_some(LinkOffer {
-            event: event.to_owned(),
-            changes: (),
-            title,
-            old,
-            count,
-        })
-    }
-
-    pub fn selected(&self) -> Option<Uuid> {
-        self.selected
-    }
-
-    pub fn open(&mut self, session: Uuid) {
-        self.view = View::Notes;
-        self.leave_form();
-        self.select(Some(session));
-    }
-
-    pub fn open_live_recording(&mut self) {
-        let target = self
-            .live
-            .as_ref()
-            .map(|live| (live.session, Some(live.recorder.path().to_owned())))
-            .or_else(|| {
-                self.processing
-                    .job()
-                    .map(|(job, session)| (session, Some(job.recording.clone())))
-            })
-            .or_else(|| {
-                self.alerts
-                    .last()
-                    .map(|alert| (alert.session, alert.path().map(Path::to_owned)))
-            })
-            .or_else(|| {
-                self.processing
-                    .completed()
-                    .map(|result| (result.session, Some(result.recording.clone())))
-            })
-            .or_else(|| {
-                self.saved_at
-                    .as_ref()
-                    .map(|(session, path, _)| (*session, Some(path.clone())))
-            })
-            .or_else(|| self.notice_session().map(|session| (session, None)));
-        if let Some((session, path)) = target {
-            self.open_recording(session, path);
-        }
-    }
-
-    fn open_recording(&mut self, session: Uuid, path: Option<PathBuf>) {
-        self.open(session);
-        if self.selected == Some(session) {
-            self.reading = None;
-            self.set_panel(PanelState::Open(Panel::Recordings));
-            self.reveal_recording = path;
-        }
+    fn label_of(&self, session: Uuid) -> Option<String> {
+        Some(self.notes[self.place_of(session)?].label())
     }
 
     pub fn added_to_name(&self, session: Option<Uuid>) -> Option<String> {
-        Self::session_name(&self.notes, session)
+        let note = &self.notes[self.place_of(session?)?];
+        Some(format!("Session {}", note.number))
     }
 
-    fn session_name(notes: &[Note], session: Option<Uuid>) -> Option<String> {
-        notes
-            .iter()
-            .find(|note| Some(note.id) == session)
-            .map(|note| format!("Session {}", note.number))
-    }
-
-    pub fn event_link_offer(&self, book: &Book, event: &str) -> Option<LinkOffer> {
-        let renamed = book.renamed_links.get(event)?;
-        let at = book.position(event)?;
-        let current = &book.events()[at];
-        let mut changes = Vec::new();
-        let mut count = 0;
-        let mut said = std::collections::BTreeSet::new();
-        for note in self.notes.iter() {
-            let draft =
-                if let Some(draft) = self.draft.as_ref().filter(|draft| draft.path == note.path) {
-                    draft.clone()
-                } else if let Ok(draft) = Draft::open(&note.path, note.id) {
-                    draft.in_campaign(self.campaign_root().as_deref())
-                } else {
-                    continue;
-                };
-            let (body, found) = links_for_event(&draft.body, book, Some(event));
-            if found > 0 {
-                count += found;
-                timeline::each_reference(&draft.body, |_, _, id, label| {
-                    if id == event
-                        && let Some(label) = label
-                    {
-                        said.insert(label.to_owned());
-                    }
-                });
-                changes.push((draft, body));
+    pub fn show_group_plan(&mut self) {
+        if let Some(session) = self.group_session {
+            self.open(session);
+            if self.selected == self.group_session && !self.gv_locked() {
+                self.agenda = Agenda::Open;
             }
         }
-        let day = book.shape().days[at];
-        (count > 0).then(|| LinkOffer {
-            event: event.to_owned(),
-            changes,
-            title: timeline::reference_label(current, day),
-            old: renamed
-                .iter()
-                .filter(|old| said.contains(*old))
-                .cloned()
-                .collect(),
-            count,
-        })
     }
 
-    pub fn accept_event_link_offer(&mut self, offer: LinkOffer) {
-        self.update_event_link_notes(&offer.event, offer.changes, offer.title);
+    pub fn gv_editing_group_here(&self, group_open: bool) -> bool {
+        group_open
+            && self.group_session.is_some()
+            && self.group_session == self.selected
+            && self.agenda_open()
     }
 
-    fn linked_event(&self, event: &str) -> kept::LinkedEvent {
-        kept::LinkedEvent {
-            page: self.page(),
-            event: event.to_owned(),
-        }
-    }
-
-    pub fn undo_event_link_update(&mut self, ticket: design::results::Ticket) {
-        self.undo_link_update(&ticket);
-    }
-
-    fn undo_link_update(&mut self, ticket: &design::results::Ticket) -> Option<LinkUndoRefused> {
-        let page = self.page();
-        self.link_updates.get_by(ticket)?.value().writes()?;
-        let mut updates = std::mem::take(&mut self.link_updates);
-        let mut left = None;
-        updates
-            .undo(ticket, &page.root)
-            .report(|update| {
-                let Some(writes) = update.writes() else {
-                    return Ok(());
-                };
-                match self.undo_event_link_notes(writes) {
-                    None => Ok(()),
-                    Some((refused, remaining)) => {
-                        let refusal = refused.clone().refusal(&update.title);
-                        left = Some((refused, remaining));
-                        Err(refusal)
-                    }
-                }
-            })
-            .ok();
-        let refused = left.map(|(refused, writes)| {
-            updates
-                .revise_by(ticket, |update| {
-                    update.state = kept::LinkState::Written {
-                        writes,
-                        partial: None,
-                    };
-                })
-                .ok();
-            refused
-        });
-        self.link_updates = updates;
-        refused
-    }
-
-    fn shown_link_update(
-        &self,
-        event: &str,
-    ) -> Option<design::results::Shown<'_, kept::LinkUpdate>> {
-        let root = self.page().root;
-        let positions = self
-            .link_positions
-            .get(self.link_updates.revision(), root.clone(), || {
-                self.link_updates
-                    .positions(&root)
-                    .map(|(at, shown)| (shown.value().owner.event.clone(), at))
-                    .collect()
-            });
-        self.link_updates.at_position(*positions.get(event)?)
-    }
-
-    pub fn event_link_line<'f, A: 'static>(
-        &self,
-        event: &str,
-        frame: &'f PaneFrame,
-        undo: A,
-    ) -> Option<design::outcome::KeptLine<'f, A>> {
-        let shown = self.shown_link_update(event)?;
-        shown.value().writes()?;
-        Some(shown.outcome(frame, |update| {
-            Said::new(crate::sentence!("Links now say “{}”.", update.title))
-                .undo(crate::library::LINK_UPDATE_UNDO.pressed_as(undo))
-                .into()
-        }))
-    }
-
-    pub fn event_link_problem(&self, event: &str) -> Option<&str> {
-        self.shown_link_update(event)?.value().problem()
-    }
-
-    fn update_event_link_notes(
+    pub fn gv_menu_choose(
         &mut self,
-        event: &str,
-        changes: Vec<(Draft, String)>,
-        title: String,
-    ) {
-        let Some(state) = self.write_event_links(changes) else {
-            return;
-        };
-        self.link_updates.record(kept::LinkUpdate {
-            owner: self.linked_event(event),
-            title,
-            state,
-        });
-    }
-
-    fn write_event_links(&mut self, changes: Vec<(Draft, String)>) -> Option<kept::LinkState> {
-        let blocked = changes.iter().find(|(before, _)| {
-            before.needs_attention()
-                || self
-                    .draft
-                    .as_ref()
-                    .is_some_and(|open| open.path == before.path && open.needs_attention())
-                || !before.file_unchanged()
-        });
-        if let Some((before, _)) = blocked {
-            return Some(kept::LinkState::Blocked(format!(
-                "No links changed. {} changed or needs a choice first; resolve it and try again.",
-                super::path_name(&before.path)
-            )));
-        }
-        let mut written = Vec::new();
-        let mut failed = None;
-        for (mut next, body) in changes {
-            let owner = next.owner();
-            let (act, saved) = match next.write_act(body) {
-                Ok(written) => written,
-                Err(reason) => {
-                    let name = super::path_name(&next.path);
-                    let why = if reason.is_empty() {
-                        "It changed on disk.".to_owned()
-                    } else {
-                        reason
-                    };
-                    failed = Some(format!("{name} was not written. {why}"));
-                    break;
-                }
-            };
-            let write = LinkWrite {
-                root: next.root.clone(),
-                owner,
-                id: super::note_identity(saved.path(), saved.written()),
-                act,
-                saved,
-            };
-            if self
-                .draft
-                .as_ref()
-                .is_some_and(|draft| draft.path == next.path)
-            {
-                self.draft = Some(next);
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            AFTER_LINK_WRITE.with(|hook| {
-                if let Some(hook) = hook.borrow_mut().as_mut() {
-                    hook(write.saved.path());
-                }
-            });
-            written.push(write);
-        }
-        self.last_time = None;
-        let partial = match failed {
-            None => None,
-            Some(failed) if written.is_empty() => {
-                return Some(kept::LinkState::Blocked(format!(
-                    "No links changed. {failed}"
-                )));
-            }
-            Some(failed) => {
-                let names: Vec<String> = written
-                    .iter()
-                    .map(|write| write.saved.file_name())
-                    .collect();
-                Some(format!(
-                    "Links changed only in {}. {failed} Undo link update puts {} back.",
-                    names.join(", "),
-                    if names.len() == 1 { "it" } else { "them" }
-                ))
-            }
-        };
-        self.read_files_again(written.iter().map(|write| write.saved.path()));
-        let writes = kept::LinkWrites::new(written)?;
-        Some(kept::LinkState::Written { writes, partial })
-    }
-
-    fn undo_event_link_notes(
-        &mut self,
-        writes: &kept::LinkWrites,
-    ) -> Option<(LinkUndoRefused, kept::LinkWrites)> {
-        use design::results::{Cause, File, Recovery, Step};
-        let mut remaining = Vec::new();
-        let mut refused = None;
-        for write in writes.as_slice() {
-            if write.saved.act().superseded() {
-                continue;
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            BEFORE_UNDO_READ.with(|hook| {
-                if let Some(hook) = hook.borrow_mut().as_mut() {
-                    hook(write.saved.path());
-                }
-            });
-            let current = match self
-                .draft
-                .as_ref()
-                .filter(|draft| draft.path == write.saved.path())
-            {
-                Some(open) => Ok(open.clone()),
-                None => Draft::open_for(write.saved.path(), write.owner)
-                    .map(|draft| draft.in_campaign(write.root.as_deref())),
-            };
-            let check = |cause| (cause, Recovery::First(Step::Check(File::SessionNote)));
-            let by_state = |draft: &Draft| match &draft.state {
-                DraftState::Failed(_) => Some(check(Cause::NotSaved(File::SessionNote))),
-                DraftState::Conflict { .. } => Some((
-                    Cause::Conflict(File::SessionNote),
-                    Recovery::First(Step::ChooseWords(File::SessionNote)),
-                )),
-                DraftState::Missing { .. } => Some(check(Cause::Gone(File::SessionNote))),
-                _ => None,
-            };
-            let why = match current {
-                Err(Refused::Unreadable(_)) => Some(check(Cause::Unreadable(File::SessionNote))),
-                Err(Refused::OtherNote) => Some(check(Cause::Replaced(File::SessionNote))),
-                Err(_) => Some(check(Cause::Gone(File::SessionNote))),
-                Ok(draft) if draft.needs_attention() => by_state(&draft),
-                Ok(draft)
-                    if draft
-                        .file_text()
-                        .and_then(|text| super::note_identity(&draft.path, text))
-                        != write.id =>
-                {
-                    Some(check(Cause::Replaced(File::SessionNote)))
-                }
-                Ok(draft)
-                    if draft.file_text() != Some(write.saved.written())
-                        || !draft.left_by(&write.act) =>
-                {
-                    let within = write.within();
-                    Some((
-                        Cause::EditedSince(within.clone()),
-                        Recovery::First(Step::Resolve(within)),
-                    ))
-                }
-                Ok(mut current) => {
-                    let _undone = current.undo_act(&write.act);
-                    current.save();
-                    let why = current.unsaved().then(|| {
-                        by_state(&current)
-                            .unwrap_or_else(|| check(Cause::NotSaved(File::SessionNote)))
-                    });
-                    if self
-                        .draft
-                        .as_ref()
-                        .is_some_and(|draft| draft.path == current.path)
-                    {
-                        self.draft = Some(current);
-                    }
-                    why
-                }
-            };
-            if let Some((cause, recovery)) = why {
-                refused.get_or_insert(LinkUndoRefused {
-                    within: write.within(),
-                    cause,
-                    recovery,
-                });
-                remaining.push(write.clone());
-            }
-        }
-        self.last_time = None;
-        self.read_files_again(writes.as_slice().iter().map(|write| write.saved.path()));
-        refused.zip(kept::LinkWrites::new(remaining))
-    }
-
-    pub fn recording(&self) -> bool {
-        self.live.is_some()
-    }
-
-    pub fn rail_recording_status(&self) -> Option<RecordingStatus> {
-        let c = colors();
-        if let Some(status) = self.recording_status() {
-            return Some(status);
-        }
-        if self.processing() {
-            return Some(RecordingStatus::one(Status {
-                icon: icons::AUDIO,
-                word: "Processing",
-                color: c.connection.busy,
-            }));
-        }
-        if let Some(word) = self.alert_words().last() {
-            return Some(RecordingStatus::one(Status {
-                icon: if word == PROCESSING_CANCELLED {
-                    icons::WARN
-                } else {
-                    icons::ERROR
-                },
-                word,
-                color: if word == PROCESSING_CANCELLED {
-                    c.result.warning
-                } else {
-                    c.result.error
-                },
-            }));
-        }
-        if let Some(result) = self.processing.completed() {
-            return Some(RecordingStatus::one(Status {
-                word: "Processed",
-                ..result.status()
-            }));
-        }
-        self.just_saved().then_some(RecordingStatus::one(Status {
-            icon: icons::OK,
-            word: "Recording saved",
-            color: c.document.saved,
-        }))
-    }
-
-    pub fn recording_detail(&self) -> Option<String> {
-        let Some(live) = self.live.as_ref() else {
-            return self
-                .rail_recording_status()
-                .map(|status| status.word.to_owned());
-        };
-        let word = self.recording_status()?.word;
-        Some(
-            if matches!(word, "Not saving audio" | "Recording silence") {
-                word.to_owned()
-            } else {
-                format!("{} {}", word, clock(live.recorder.seconds()))
-            },
-        )
-    }
-
-    pub fn recording_hover(&self) -> Option<String> {
-        if self.live.is_none()
-            && let Some((job, _)) = self.processing.job()
-        {
-            return Some(format!("Processing · {}", job.progress.words()));
-        }
-        if let Some(live) = &self.live
-            && !live.recorder.finishing()
-            && *live.recorder.health() == Health::Silent
-        {
-            return Some(format!(
-                "Recording silence · {} recorded",
-                clock(live.recorder.seconds())
-            ));
-        }
-        self.recording_detail()
-    }
-
-    pub fn recording_status(&self) -> Option<RecordingStatus> {
-        let c = colors();
-        self.live.as_ref().map(|live| match live.recorder.health() {
-            _ if live.recorder.finishing() => RecordingStatus::one(Status {
-                icon: icons::BUSY,
-                word: if live.recorder.restarting() {
-                    "Restarting"
-                } else {
-                    "Stopping"
-                },
-                color: c.connection.busy,
-            }),
-            Health::Stalled | Health::Stopped(_) => RecordingStatus::one(Status {
-                icon: icons::ERROR,
-                word: "Not saving audio",
-                color: c.result.error,
-            }),
-            Health::Silent => RecordingStatus::one(Status {
-                icon: icons::WARN,
-                word: "Recording silence",
-                color: c.result.warning,
-            }),
-            Health::Starting | Health::Hearing => RecordingStatus::live(),
-        })
-    }
-
-    pub fn run_notice(&self) -> Option<&'static str> {
-        self.live
-            .as_ref()
-            .filter(|live| !live.recorder.finishing() && *live.recorder.health() == Health::Silent)
-            .map(|_| "Recording silence. Check the input in Settings.")
-    }
-
-    pub fn just_saved(&self) -> bool {
-        self.saved_at.is_some()
-    }
-
-    fn settle_timed(&mut self, ctx: &StateContext) {
-        self.settle_words(ctx);
-    }
-
-    fn settle_words(&mut self, ctx: &StateContext) {
-        if let Some((_, _, at)) = self.saved_at {
-            if crate::frame_clock::passed(at, SAVED_WORD_FOR) {
-                self.saved_at = None;
-            } else {
-                let left = SAVED_WORD_FOR.as_secs_f64() - (crate::frame_clock::now() - at);
-                ctx.request_repaint_after(Duration::from_secs_f64(left.max(0.0)));
-            }
-        }
-        let hearing = self.live.as_mut().is_some_and(|live| {
-            if let Some(left) = live.recorder.expire() {
-                ctx.request_repaint_after(left);
-            }
-            live.recorder.heard_just_now()
-        });
-        self.timed_words.0.set((self.just_saved(), hearing));
-    }
-
-    pub fn job_warned(&self) -> bool {
-        self.processing
-            .completed()
-            .is_some_and(|result| result.warned)
-    }
-
-    pub fn alert_words(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.alerts.iter().map(|alert| alert.kind.word())
-    }
-
-    fn raise(&mut self, alert: Alert) {
-        self.alerts
-            .retain(|old| old.kind.recording() != alert.kind.recording());
-        self.alerts.push(alert);
-    }
-
-    pub fn recording_label(&self) -> Option<&str> {
-        self.live.as_ref().map(|live| live.label.as_str())
-    }
-
-    pub fn processing(&self) -> bool {
-        self.processing.job().is_some()
-    }
-
-    pub fn processing_label(&self) -> Option<String> {
-        let (_, session) = self.processing.job()?;
-        self.notes
-            .iter()
-            .find(|note| note.id == session)
-            .map(Note::label)
-    }
-
-    pub fn unsaved_note(&self) -> Option<&Draft> {
-        self.draft.as_ref().filter(|draft| draft.needs_attention())
-    }
-
-    pub fn has_unsaved_words(&self) -> bool {
-        self.draft.as_ref().is_some_and(|draft| draft.unsaved())
-    }
-
-    pub fn draft_links_to(
-        &self,
-        root: &Path,
-        book: &Book,
-        target: &crate::world::creation::Target,
-    ) -> bool {
-        if book.unsaved() {
-            let path = book
-                .path()
-                .map(|path| crate::world::indexed_path(root, path));
-            let path = path.as_deref().unwrap_or(timeline::FILE);
-            if book.events().iter().any(|event| {
-                book.event_unsaved(&event.id)
-                    && (target.at_place(&event.place)
-                        || target.linked(path, &event.place)
-                        || target.linked(path, &event.title)
-                        || target.linked(path, &event.notes))
-            }) {
-                return true;
-            }
-        }
-        self.draft.iter().chain(&self.template_draft).any(|draft| {
-            draft.unsaved()
-                && target.linked(
-                    &crate::world::indexed_path(root, &draft.path),
-                    draft.body.as_str(),
-                )
-        })
-    }
-
-    fn parked_forms_mut(&mut self) -> &mut Vec<Form> {
-        self.parked_dates.take();
-        self.parked_details.take();
-        &mut self.other_forms
-    }
-
-    pub fn leave_form(&mut self) {
-        if let Some(form) = self.form.take()
-            && form.changed()
-        {
-            self.parked_forms_mut().push(form);
-        }
-    }
-
-    fn resume_form(&mut self, session: Option<Uuid>) -> bool {
-        if self.form.is_none() {
-            self.discarded_forms.remove(&self.of_session(session));
-        }
-        if self.form.is_none()
-            && let Some(at) = self
-                .other_forms
-                .iter()
-                .position(|form| form.owner() == session)
-        {
-            self.form = Some(self.parked_forms_mut().swap_remove(at));
-        }
-        self.form.is_some()
-    }
-
-    pub fn gv_form_cancel(&mut self) {
-        if let Some(form) = self.form.take().filter(Form::changed) {
-            let owner = self.of_session(form.editing.as_ref().map(|note| note.id));
-            let source = form
-                .editing
-                .as_ref()
-                .and_then(|note| self.folder_read.note_print(&note.path));
-            self.discarded_forms
-                .entry(owner.clone())
-                .or_default()
-                .record(kept::DiscardedForm {
-                    owner,
-                    form,
-                    source,
-                });
-        }
-    }
-
-    fn undo_discard_form(&mut self, session: Option<Uuid>, ticket: design::results::Ticket) {
-        if self.form.is_some() || self.gv_locked() || session.is_some() && session != self.selected
-        {
-            return;
-        }
-        let owner = self.of_session(session);
-        let Some(result) = self.discarded_forms.get_mut(&owner) else {
-            return;
-        };
-        let undone =
-            result
-                .undo(&ticket, &owner.root)
-                .apply(|discard| match discard.check_source() {
-                    Ok(true) => Ok(()),
-                    Ok(false) => Err(super::NOTE_CHANGED.to_owned()),
-                    Err(error) => Err(error.message()),
-                });
-        if let Err(ByTicket::Failed(error)) = undone {
-            self.say(Tone::Error, error, session);
-        } else if let Ok((discarded, ())) = undone {
-            self.discarded_forms.remove(&owner);
-            self.form = Some(Form {
-                date_only: false,
-                ..discarded.form
-            });
-            self.focus_form = Some(gpui_facade::FormField::Title);
-        }
-    }
-
-    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        let Some(campaign) = self.campaign.as_ref() else {
-            return;
-        };
-        if drafts.campaign() != Some(campaign.id) {
-            return;
-        }
-
-        let Some(folder) = self.folder.clone() else {
-            return;
-        };
-        type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
-        let (scenes, scenes_work) =
-            drafts.claim::<Lines>(&self.draft_editor, DraftKind::SESSION_SCENES);
-        if let Some((active, mut others)) = scenes_work {
-            if let Some((id, words)) = active {
-                others.insert(id, words);
-                if self.gv_note_of(id).is_some() {
-                    self.select(Some(id));
-                    self.agenda = Agenda::Open;
-                }
-            }
-            self.scene_drafts.restore(others, self.selected);
-        }
-        let (session, session_work) =
-            drafts.claim::<(Option<Form>, Vec<Form>)>(&self.draft_editor, DraftKind::SESSION_FORM);
-        if let Some((active, others)) = session_work {
-            *self.parked_forms_mut() = others;
-            if let Some(form) = active {
-                if let Some(note) = &form.editing
-                    && self.gv_note_of(note.id).is_some()
-                {
-                    self.select(Some(note.id));
-                }
-                let owner = form.owner();
-                self.form = Some(form);
-                self.keep_editing(CloseWork::Form(owner));
-            }
-        }
-        self.recover_note(drafts, &folder);
-        self.recover_template(drafts, &folder.join(super::TEMPLATES));
-        let forms = self.unsent_forms();
-        session.changes(
-            drafts,
-            forms.session.is_some() || !self.other_forms.is_empty(),
-            || (forms.session, &self.other_forms),
-        );
-        let lines = self.scene_drafts.backup();
-        scenes.changes(drafts, lines.is_some(), || lines);
-    }
-
-    fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
-        use splat_content_ui::note_draft::{Backup, FileDraft};
-        let (note_copy, note_copy_work) =
-            drafts.claim::<(Uuid, PathBuf, Backup)>(&self.draft_editor, DraftKind::SESSION_NOTE);
-        if let Some((id, relative, backup)) = note_copy_work {
-            let path = self
-                .gv_note_of(id)
-                .filter(|note| note.also.is_empty())
-                .map_or_else(|| folder.join(relative), |note| note.path.clone());
-            if !path.starts_with(folder) || self.has_unsaved_words() {
-                return;
-            }
-            let file = FileDraft::recover(&path, super::SessionNote, Some(id), backup);
-            self.select(Some(id));
-            let draft = Draft::from_core(file).in_campaign(self.campaign_root().as_deref());
-            if draft.needs_attention() {
-                self.gv_cancel_note_jump();
-            }
-            self.draft = Some(draft);
-        }
-        let note = self
-            .selected
-            .zip(self.draft.as_ref())
-            .filter(|(_, draft)| draft.unsaved());
-        let key =
-            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup_revision()));
-        self.note_copy.capture(note_copy, drafts, key, || {
-            note.map(|(id, draft)| (id, relative_path(draft, folder), draft.backup()))
-        });
-    }
-
-    fn recover_template(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
-        use splat_content_ui::note_draft::{Backup, FileDraft};
-        let (template_copy, template_copy_work) =
-            drafts.claim::<(String, PathBuf, Backup)>(&self.draft_editor, DraftKind::TEMPLATE_BODY);
-        if let Some((name, file_name, backup)) = template_copy_work {
-            let path = folder.join(file_name);
-            if path.parent() != Some(folder)
-                || self
-                    .template_draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.unsaved())
-            {
-                return;
-            }
-            let file = FileDraft::recover(&path, super::SessionNote, None, backup);
-            self.template = Some(name);
-            self.template_draft = Some(Draft::from_core(file));
-        }
-        let template = self
-            .template
-            .as_ref()
-            .zip(self.template_draft.as_ref())
-            .filter(|(_, draft)| draft.unsaved());
-        let key = template.map(|(name, draft)| {
-            (
-                name.clone(),
-                relative_path(draft, folder),
-                draft.backup_revision(),
-            )
-        });
-        self.template_copy.capture(template_copy, drafts, key, || {
-            template.map(|(name, draft)| (name, relative_path(draft, folder), draft.backup()))
-        });
-    }
-
-    fn unsent_forms(&self) -> UnsentForms<'_> {
-        UnsentForms {
-            session: self.form.as_ref().filter(|form| form.changed()),
-            template: self
-                .new_template
-                .as_deref()
-                .or(self.other_template.as_deref())
-                .filter(|name| !name.is_empty()),
-            scene: self.scene_drafts.backup().is_some(),
-        }
-    }
-
-    pub fn campaign_forms(&self) -> impl Iterator<Item = CampaignForm> {
-        let forms = self.unsent_forms();
-        [
-            forms
-                .session
-                .map(|form| CampaignForm::Session(form.owner())),
-            forms.template.map(|_| CampaignForm::Template),
-            self.scene_drafts.line().map(|_| CampaignForm::Scene),
-        ]
-        .into_iter()
-        .flatten()
-    }
-
-    fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
-        let forms = self
-            .unsent_forms()
-            .session
-            .into_iter()
-            .chain(&self.other_forms);
-        let mut counts = std::collections::HashMap::new();
-        for note in forms.clone().filter_map(|form| form.editing.as_ref()) {
-            *counts.entry(note.label()).or_insert(0) += 1;
-        }
-        forms.map(move |form| {
-            let mut label = form.label();
-            if let Some(note) = &form.editing
-                && counts[&label] > 1
-            {
-                label.push_str(&format!(" · {}", note.link()));
-            }
-            (form, label)
-        })
-    }
-
-    pub fn form_drafts(&self) -> impl Iterator<Item = (Option<Uuid>, String)> + '_ {
-        self.named_forms()
-            .map(|(form, label)| (form.owner(), label))
-    }
-
-    fn has_unsent_forms(&self) -> bool {
-        self.campaign_forms().next().is_some()
-    }
-
-    pub fn holds_campaign(&self) -> bool {
-        self.has_unsent_forms() || self.holds_files()
-    }
-
-    pub fn holds_files(&self) -> bool {
-        self.folder_unsaved()
-            || self.has_unsaved_words()
-            || self
-                .template_draft
-                .as_ref()
-                .is_some_and(|draft| draft.unsaved())
-    }
-
-    pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
-        let mut items = Vec::new();
-        let forms = self.unsent_forms();
-        items.extend(
-            self.named_forms().map(|(form, label)| {
-                (form.close_line(&label), CloseWork::Form(form.owner()), None)
-            }),
-        );
-        for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
-            let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-            let line = if matches!(item, CloseWork::Note) {
-                let label = self.note_name().unwrap_or_else(|| name.to_string());
-                format!("Notes in “{label}” are not saved.")
-            } else {
-                format!("Template “{name}” is not saved.")
-            };
-            let remedy = match &draft.state {
-                DraftState::Failed(_) => draft.problem().map(|error| {
-                    error
-                        .strip_prefix("Not saved. ")
-                        .unwrap_or(&error)
-                        .to_owned()
-                }),
-                DraftState::Conflict { .. } => {
-                    Some("The file changed on disk. Compare both copies before saving.".to_owned())
-                }
-                DraftState::Missing { .. } => Some(
-                    "The file moved or disappeared. Choose where to save your draft.".to_owned(),
-                ),
-                _ => None,
-            };
-            items.push((line, item, remedy));
-        }
-        if forms.scene {
-            items.push((
-                "The new scene is not added to the plan yet.".to_owned(),
-                CloseWork::Scene,
-                None,
-            ));
-        }
-        items
-    }
-
-    pub fn can_save_on_close(&self, item: CloseWork) -> bool {
-        match item {
-            CloseWork::Form(owner) => {
-                self.other_forms.is_empty()
-                    && self.form.as_ref().is_some_and(|form| {
-                        owner.is_some()
-                            && form.owner() == owner
-                            && form.check(&self.templates).is_ok()
-                    })
-            }
-            CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
-            CloseWork::Template => self
-                .template_draft
-                .as_ref()
-                .is_some_and(|draft| draft.can_save()),
-            CloseWork::NewTemplate | CloseWork::Scene => false,
-        }
-    }
-
-    pub fn save_for_close(&mut self, save_details: bool, book: &Book) -> bool {
-        self.flush();
-        if self.busy_with_edit() {
-            return false;
-        }
-        if save_details {
-            if !self.can_save_on_close(CloseWork::Form(self.selected)) {
-                return false;
-            }
-            self.gv_form_create(book);
-            return self.form.is_none();
-        }
-        true
-    }
-
-    pub fn keep_editing(&mut self, item: CloseWork) {
-        match item {
-            CloseWork::NewTemplate | CloseWork::Template => {
-                self.view = View::Templates;
-                self.templates_list_only = false;
-                if matches!(item, CloseWork::NewTemplate) {
-                    self.gv_new_template();
-                } else if self.unsent_forms().template.is_none() {
-                    self.new_template = None;
-                }
-            }
-            CloseWork::Form(owner) => {
-                if self.form.as_ref().is_none_or(|form| form.owner() != owner) {
-                    if !self.other_forms.iter().any(|form| form.owner() == owner) {
-                        return;
-                    }
-                    if let Some(id) = owner {
-                        self.select(Some(id));
-                        if self.selected != owner {
-                            return;
-                        }
-                    }
-                    self.leave_form();
-                    self.resume_form(owner);
-                }
-                self.view = View::Notes;
-                self.focus_form = Some(if self.gv_date_only() && self.gv_editing_details() {
-                    gpui_facade::FormField::Date
-                } else {
-                    gpui_facade::FormField::Title
-                });
-            }
-            CloseWork::Scene | CloseWork::Note => {
-                self.view = View::Notes;
-                if self.unsent_forms().session.is_none() {
-                    self.form = None;
-                }
-                if matches!(item, CloseWork::Scene) {
-                    if self.scene_drafts.line().is_none()
-                        && let Some(id) = self
-                            .notes
-                            .iter()
-                            .map(|note| note.id)
-                            .find(|id| self.scene_drafts.has_parked(*id))
-                    {
-                        self.select(Some(id));
-                    }
-                    self.agenda = Agenda::Open;
-                    self.scenes.focus_now = true;
-                } else {
-                    self.gv_cancel_note_jump();
-                    self.refocus_note = true;
-                }
-            }
-        }
-    }
-
-    pub fn form_not_saved(&self) -> Option<String> {
-        self.unsent_forms()
-            .session
-            .map(|form| form.close_line(&form.label()))
-    }
-
-    pub fn edited_files(&self) -> impl Iterator<Item = (CloseWork, &Draft)> {
-        self.draft
-            .iter()
-            .map(|draft| (CloseWork::Note, draft))
-            .chain(
-                self.template_draft
-                    .iter()
-                    .map(|draft| (CloseWork::Template, draft)),
-            )
-    }
-
-    pub fn busy_with_edit(&self) -> bool {
-        self.edited_files()
-            .any(|(_, draft)| draft.needs_attention())
-    }
-
-    pub fn gv_stop_recording(&mut self, ctx: &StateContext) {
-        if let Some(live) = &mut self.live {
-            live.recorder.restart_after_stop(None);
-        }
-        self.stop_recorder();
-        self.settle_words(ctx);
-    }
-
-    fn stop_recorder(&mut self) {
-        let Some(mut live) = self.live.take() else {
-            return;
-        };
-        let Some(finished) = live.recorder.try_stop() else {
-            self.live = Some(live);
-            return;
-        };
-        let Live {
-            session,
-            label,
-            recorder,
-        } = live;
-        let path = finished.path;
-        let recorded = Recorded::check(&path);
-        if matches!(recorded, Recorded::Unverified) {
-            self.raise(Alert {
-                kind: AlertKind::Unverified,
-                words: format!("Splat could not verify the recording of “{label}”. Please check the Recordings folder for moved or hidden WAV files."),
-                session,
-                stopped: None,
-                retry: None,
-                said: None,
-            });
-        } else if let Health::Stopped(words) = recorder.health() {
-            let reason = words.trim_end_matches(['.', '!', '?']);
-            let state = format!("Stopped by itself: {reason}.");
-            owned::write(Owned::RecordingState { recording: &path }, state.as_bytes()).ok();
-            let kept = if matches!(recorded, Recorded::Audio) {
-                "What it captured is kept."
-            } else {
-                "Nothing was captured."
-            };
-            let plain = plain_recorder_words(words);
-            self.raise(Alert {
-                kind: AlertKind::Stopped,
-                session,
-                stopped: Some(path),
-                retry: None,
-                words: match plain {
-                    Some(plain) => format!("The recording of “{label}” stopped by itself: {plain}. {kept}"),
-                    None => format!("The recording of “{label}” stopped by itself. {kept} The recorder said: {reason}."),
-                },
-                said: plain.map(|_| recorder_said(words)),
-            });
-        } else if matches!(recorded, Recorded::Audio) {
-            self.saved_at = Some((session, path.clone(), crate::frame_clock::now()));
-            self.saved.record(RecordingSaved {
-                owner: self.of_session(Some(session)),
-                path,
-            });
-        } else {
-            self.say(
-                Tone::Warning,
-                format!("Nothing was recorded for “{label}”."),
-                Some(session),
-            );
-        }
-        self.refresh_recordings();
-        if let Some(restart) = finished.restart
-            && let Err(error) =
-                self.begin_recording(session, restart.tool, restart.input.as_deref())
-        {
-            self.raise(Alert {
-                kind: AlertKind::Stopped,
-                words: format!("The recording did not start again. {error}"),
-                session,
-                stopped: None,
-                retry: None,
-                said: None,
-            });
-        }
-    }
-
-    fn start_recording(
-        &mut self,
-        settings: &ProcessingSettings,
-        session: Uuid,
+        group: bool,
+        file: &plan::AddFile,
+        plan: &Plan<'_>,
     ) -> Result<(), String> {
-        if let Some(reason) = self.play_blocked(Some(session)) {
-            return Err(reason.to_owned());
-        }
-        let tool = settings.ready_recorder()?;
-        if let Some(live) = &mut self.live {
-            if live.session != session || !live.recorder.finishing() {
-                return Err("Wait for the recorder to finish.".to_owned());
-            }
-            live.recorder
-                .restart_after_stop(Some(crate::recording::Restart {
-                    tool,
-                    input: settings.input().map(str::to_owned),
-                }));
-            return Ok(());
-        }
-        self.begin_recording(session, tool, settings.input())
-    }
-
-    fn recording_session_label(&mut self, session: Uuid) -> String {
-        self.gv_note_of(session)
-            .map_or_else(|| "this session".to_owned(), Note::label)
-    }
-
-    fn begin_recording(
-        &mut self,
-        session: Uuid,
-        tool: crate::recording::Tool,
-        input: Option<&str>,
-    ) -> Result<(), String> {
-        let Some(folder) = self.folder.as_ref().filter(|folder| folder.is_dir()) else {
-            return Err(
-                "Session folder is gone. Edit the session folder before recording.".to_owned(),
-            );
-        };
-        let path = new_recording_path(folder, session);
-        let label = self.recording_session_label(session);
-        let recorder = Recorder::start(tool, input, path)?;
-        self.play_for_activity(session, label.clone());
-        self.move_processing(ProcessingMove::ClearResult);
-        self.end_notice();
-        self.alerts
-            .retain(|alert| !(alert.kind.recording() && alert.session == session));
-        self.saved.owner_changed(&self.of_session(Some(session)));
-        self.live = Some(Live {
-            session,
-            label,
-            recorder,
-        });
-        self.refresh_recordings();
-        Ok(())
-    }
-
-    fn recorder_may_write(&self, path: &Path) -> bool {
-        self.live.as_ref().is_some_and(|live| {
-            let current = live.recorder.path();
-            current == path || !current.is_file()
-        })
-    }
-
-    pub fn can_open_audio(&self, path: &Path) -> bool {
-        !self.recorder_may_write(path) && path.is_file()
-    }
-
-    fn require_idle_recording(&mut self, path: &Path) -> bool {
-        if self
-            .processing
-            .job()
-            .is_some_and(|(job, _)| job.recording == path)
-        {
-            self.say(Tone::Warning, "This recording is in use.".to_owned(), None);
-            return false;
-        }
-        if self.recorder_may_write(path) {
-            self.say(Tone::Warning, "Stop recording first.".to_owned(), None);
-            return false;
-        }
-        true
-    }
-
-    fn processing_blocked(
-        &self,
-        recording: &Path,
-        audio: processing::AudioPlan,
-        summary: bool,
-        settings: &ProcessingSettings,
-    ) -> Option<ProcessBlock> {
-        if !recording.exists() {
-            Some(ProcessBlock::Recording(
-                "Audio removed. Restore the WAV file to process it.",
-            ))
-        } else if self.recorder_may_write(recording) {
-            Some(ProcessBlock::Recording("Stop recording first."))
-        } else if self.processing() {
-            Some(ProcessBlock::Recording(
-                "One recording is processed at a time.",
-            ))
-        } else if summary && audio != processing::AudioPlan::TranscriptOnly {
-            Some(ProcessBlock::Recording(
-                "Restore the complete raw transcript before processing again.",
-            ))
-        } else {
-            settings.problem(audio).map(ProcessBlock::Settings)
-        }
-    }
-
-    fn clear_retry(&mut self, recording: &Path) {
-        self.alerts.retain(|alert| {
-            alert
-                .retry
-                .as_ref()
-                .is_none_or(|retry| retry.path != recording)
-        });
-    }
-
-    pub fn processing_context(&mut self, session: Uuid, book: &Book) -> Option<(String, String)> {
-        let input = self.read_processing_context(session, book);
-        if let Some(retry) = self
-            .alerts
-            .iter_mut()
-            .filter(|alert| alert.session == session)
-            .find_map(|alert| alert.retry.as_mut())
-        {
-            retry.note_problem = input.as_ref().err().cloned();
-        }
-        if let Err(reason) = &input
-            && self.recordings_here(session)
-        {
-            self.say(Tone::Warning, reason.clone(), Some(session));
-        }
-        input.ok()
-    }
-
-    fn read_processing_context(
-        &mut self,
-        session: Uuid,
-        book: &Book,
-    ) -> Result<(String, String), String> {
-        let note = self
-            .note_places()
-            .get(&session)
-            .copied()
-            .map(|at| &self.notes[at]);
-        let unavailable = || {
-            let name = note
-                .map(|note| note.path.as_path())
-                .or_else(|| self.folder_read.last_path(session))
-                .map_or_else(|| "the session note".to_owned(), super::path_name);
-            format!("Splat cannot open {name}. Check the session folder and try again.")
-        };
-        let saved;
-        let (label, body) = if self.selected == Some(session) {
-            let draft = self
-                .draft
-                .as_ref()
-                .filter(|draft| draft.owner() == Some(session))
-                .ok_or_else(unavailable)?;
-            let label = note.map_or_else(|| super::path_name(&draft.path), Note::label);
-            (label, draft.body.as_str())
-        } else {
-            let note = note.ok_or_else(unavailable)?;
-            saved = fs::read_to_string(&note.path)
-                .map_err(splat_content::file_fault::on_read(&note.path))?;
-            if super::note_identity(&note.path, &saved) != Some(session) {
-                return Err(format!(
-                    "{} no longer belongs to this session. Restore the note and try again.",
-                    super::path_name(&note.path)
-                ));
-            }
-            (note.label(), body_of(&saved))
-        };
-        let context = recording_context(&label, body, &recorded_events(book, session));
-        Ok((label, context))
-    }
-
-    fn review_replacement(&mut self, session: Uuid, recording: &Path) {
-        self.wants_sessions_page = true;
-        self.open_recording(session, Some(recording.to_owned()));
-        if self.selected == Some(session) {
-            self.refresh_recordings();
-            self.confirm_again = Some(processing::Replace::of(recording));
-        }
-    }
-
-    fn process_recording(
-        &mut self,
-        ctx: &StateContext,
-        (session, recording): (Uuid, &Path),
-        settings: &ProcessingSettings,
-        book: &Book,
-        approved: processing::AudioPlan,
-        replace: Option<processing::Replace>,
-    ) {
-        let summary = processing::summary_path(recording).exists();
-        if let Some(reason) = self.processing_blocked(recording, approved, summary, settings) {
-            self.say(Tone::Warning, reason.words(), None);
-            return;
-        }
-        if replace.is_none() && summary {
-            self.review_replacement(session, recording);
-            return;
-        }
-        let Some((note, context)) = self.processing_context(session, book) else {
-            return;
-        };
-        self.end_notice();
-        owned::remove(Owned::RecordingState { recording }).ok();
-        self.clear_retry(recording);
-        let job = processing::start(
-            ctx,
-            Request {
-                recording: recording.to_owned(),
-                config: settings.in_use().clone(),
-                context,
-                speech_hint: format!(
-                    "A Dungeons & Dragons session at the table. {note}, in the campaign {}.",
-                    self.campaign.as_ref().map_or("", |c| c.name.as_str())
-                ),
-                speech_key: None,
-                llm_key: None,
-                codex_program: "codex".into(),
-                replace,
-            },
-            approved,
-            settings.key_loader(approved),
-        );
-        self.move_processing(ProcessingMove::Start(job, session));
-    }
-
-    fn record_blocked(&self, settings: &ProcessingSettings) -> Option<String> {
-        if self.folder.as_ref().is_none_or(|folder| !folder.is_dir()) {
-            Some("Session folder is gone. Edit the session folder before recording.".into())
-        } else if let Some(live) = &self.live {
-            Some(format!("Stop the recording of {} first.", live.label))
-        } else {
-            settings.ready_recorder().err().map(str::to_owned)
-        }
-    }
-
-    fn note_save_status(draft: &Draft) -> Status<'static> {
-        Self::note_state_status(&draft.state)
-    }
-
-    pub fn note_state_status(state: &DraftState) -> Status<'static> {
-        let c = colors();
-        let (icon, word, color) = match state {
-            DraftState::Clean | DraftState::Saved => (icons::OK, SaveWord::Saved, c.document.clean),
-            DraftState::Unsaved => return SaveWord::Saving.status(),
-            DraftState::Conflict { .. } => return SaveWord::ChangedOnDisk.status(),
-            DraftState::Missing { .. } => (icons::WARN, SaveWord::NotSaved, c.document.external),
-            DraftState::Failed(_) => return SaveWord::NotSaved.status(),
-        };
-        Status {
-            icon,
-            word: word.words(),
-            color,
-        }
-    }
-
-    pub fn attention_files(
-        &self,
-    ) -> impl Iterator<Item = (CloseWork, Status<'static>, &'static str, String)> {
-        self.edited_files()
-            .filter(|(_, draft)| draft.needs_attention())
-            .map(|(owner, draft)| {
-                let word = match (owner, draft.state.is_conflict()) {
-                    (CloseWork::Template, true) => "Template changed",
-                    (CloseWork::Template, false) => "Template not saved",
-                    (_, true) => "Notes changed",
-                    (_, false) => "Notes not saved",
-                };
-                let name = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-                let change = if draft.state.is_conflict() {
-                    " on disk"
-                } else {
-                    ""
-                };
-                (
-                    owner,
-                    Self::note_save_status(draft),
-                    word,
-                    format!("{word}{change} · {name}"),
-                )
-            })
-    }
-
-    fn editor_draft(&self, template: bool) -> Option<&Draft> {
-        if template {
-            self.template_draft.as_ref()
-        } else {
-            self.draft.as_ref()
-        }
-    }
-
-    fn draft_messages<'f>(&self, frame: &'f PaneFrame, template: bool) -> Messages<'f, SessionAct> {
-        let mut messages = Messages::new();
-        if let Some(draft) = self.editor_draft(template) {
-            let name = if template {
-                self.template.clone()
-            } else {
-                self.note_name()
-            };
-            add_dropped(frame, &mut messages, draft, &name.unwrap_or_default(), self);
-        }
-        if template {
-            self.template_lines(frame, &mut messages);
-            if let Some(error) = &self.template_error {
-                messages.outcome(FaultMessage::new(&PageFault::Failed(notice_sentence(
-                    error,
-                ))));
-            }
-        }
-        messages
-    }
-
-    pub fn gv_draft_press(&mut self, press: Press<SessionAct>, template: bool) {
-        let Some(ticket) = press.ticket else {
-            return;
-        };
-        match press.id {
-            SessionAct::UndoDrop => self.undo_draft_choice(template, ticket),
-            SessionAct::UndoDeleteTemplate => self.undo_delete_template(ticket),
-            _ => {}
-        }
-    }
-
-    fn undo_draft_choice(&mut self, template: bool, ticket: design::results::Ticket) {
-        let Some(draft) = (if template {
-            self.template_draft.as_mut()
-        } else {
-            self.draft.as_mut()
-        }) else {
-            return;
-        };
-        if draft.dropped.is_some() {
-            if self.dropped.undo(&ticket, &draft.path).take().is_some() {
-                draft.undo_dropped();
-            }
-            return;
-        }
-        let Some(results) = self.overwrites.get_mut(&draft.path) else {
-            return;
-        };
-        let error = match results
-            .undo(&ticket, &draft.path)
-            .apply(|result| draft.undo_overwrite(&result.write))
-        {
-            Ok((_, ())) => {
-                self.overwrites.remove(&draft.path);
-                None
-            }
-            Err(ByTicket::Failed(error)) => {
-                if !draft.file_unchanged() {
-                    self.overwrites.remove(&draft.path);
-                }
-                Some(error)
-            }
-            Err(ByTicket::Gone) => return,
-        };
-        if template {
-            self.template_error = error;
-        } else if let Some(error) = error {
-            self.say(Tone::Error, error, self.selected);
-        }
-    }
-
-    pub fn gv_open_form(&mut self) {
-        self.focus_form = Some(gpui_facade::FormField::Title);
-        if self.resume_form(None) {
-            return;
-        }
-        self.flush();
-        self.refresh();
-        let number = self.notes.iter().map(|note| note.number).max().unwrap_or(0) + 1;
-        let template = self
-            .templates
-            .iter()
-            .find(|template| {
-                self.notebook().and_then(|book| book.template.as_ref()) == Some(&template.name)
-            })
-            .or_else(|| {
-                self.templates
-                    .iter()
-                    .find(|template| template.name == super::BUILT_IN_TEMPLATES[0].0)
-            })
-            .or(self.templates.first())
-            .map_or_else(String::new, |template| template.name.clone());
-        self.form = Some(
-            Form {
-                editing: None,
-                date_only: false,
-                number: number.to_string(),
-                title: String::new(),
-                date: crate::hermetic::today(),
-                template,
-                error: None,
-                opened: Default::default(),
-            }
-            .opened(),
-        );
-    }
-
-    fn press_create(&mut self, mut form: Form, book: &Book) -> Option<Form> {
-        if form.editing.is_none()
-            && let Some(folder) = &self.folder
-        {
-            self.templates = list_templates(folder);
-        }
-        let Ok(checked) = form.check(&self.templates) else {
-            return Some(form);
-        };
-        match self.submit_form(checked) {
-            Ok(id) => {
-                self.refresh();
-                self.select(Some(id));
-                if form.editing.is_none() {
-                    self.say_where_the_run_stays(id, book);
-                    if self.selected == Some(id) {
-                        self.gv_cancel_note_jump();
-                        self.focus_notes = self
-                            .draft
-                            .as_ref()
-                            .map(|draft| NoteLine::Created(draft.body.revision()));
-                    }
-                    if let Some(campaign) = &self.campaign {
-                        self.notebooks.entry(campaign.id).or_default().template =
-                            Some(form.template.clone());
-                    }
-                }
-                None
-            }
-            Err(error) => {
-                form.error = Some(error);
-                self.focus_form = Some(gpui_facade::FormField::Title);
-                Some(form)
-            }
-        }
-    }
-
-    fn say_where_the_run_stays(&mut self, new: Uuid, book: &Book) {
-        let Some(fight) = &book.open_fight else {
-            return;
-        };
-        let Some(session) = book.run_session(fight.id).filter(|session| *session != new) else {
-            return;
-        };
-        let Some(note) = self.gv_note_of(session) else {
-            return;
-        };
-        let words = format!("{} stays in {}.", fight.name, note.label());
-        self.move_run_here = Some((fight.id, new, words.clone()));
-        self.say(Tone::Info, words, Some(new));
-    }
-
-    fn move_run_to_session(&mut self, book: &mut Book, run: Uuid, session: Uuid) {
-        let note = self.gv_note_of(session);
-        let name = note.map_or("Session 1".to_owned(), |note| {
-            format!("Session {}", note.number)
-        });
-        if book.move_run_to_session(run, session, &name) {
-            self.event_act = book.acts.newest_first().next().map(|act| act.id);
-            self.end_notice();
-            self.move_run_here = None;
-        }
-    }
-
-    fn page(&self) -> kept::Page {
-        kept::Page {
-            root: self.folder.clone().unwrap_or_default(),
-        }
-    }
-
-    fn notice(&self) -> Option<&kept::PageNotice> {
-        self.notices.get(&self.page()).map(|shown| shown.value())
-    }
-
-    fn notice_session(&self) -> Option<Uuid> {
-        self.notice().and_then(|notice| notice.session)
-    }
-
-    fn say(&mut self, tone: Tone, words: String, session: Option<Uuid>) {
-        self.post_notice(tone, words, session, false);
-    }
-
-    fn post_notice(&mut self, tone: Tone, words: String, session: Option<Uuid>, arrived: bool) {
-        let page = self.page();
-        self.notices.record(kept::PageNotice {
-            page,
-            tone,
-            words,
-            session,
-            arrived,
-            files: None,
-        });
-    }
-
-    fn end_notice(&mut self) {
-        let page = self.page();
-        self.notices.owner_changed(&page);
-    }
-
-    fn of_session(&self, session: Option<Uuid>) -> kept::OfSession {
-        kept::OfSession {
-            root: self.folder.clone().unwrap_or_default(),
-            session,
-        }
-    }
-
-    fn campaign_name(&self) -> &str {
-        self.campaign.as_ref().map_or("", |campaign| &campaign.name)
-    }
-
-    fn submit_form(
-        &mut self,
-        CheckedForm { form, number }: CheckedForm<'_>,
-    ) -> Result<Uuid, String> {
-        if let Some(note) = &form.editing {
-            let current = self
-                .gv_note_of(note.id)
-                .filter(|current| current.also.is_empty() || current.path == note.path)
-                .ok_or_else(|| "This session is gone from the folder.".to_owned())?;
-            let mut note = note.clone();
-            note.path.clone_from(&current.path);
-            self.flush();
-            if self.draft.as_ref().is_some_and(Draft::needs_attention) {
-                return Err("Choose what to do with the unsaved notes first.".to_owned());
-            }
-            update_details(&note, &form.title, &form.date, number, self.campaign_name())?;
-            self.draft = None;
-            return Ok(note.id);
-        }
-        let folder = self.folder.as_ref().ok_or("No session folder.")?;
-        let campaign = self.campaign.as_ref().ok_or("No campaign.")?;
-        let template = self
-            .templates
-            .iter()
-            .find(|template| template.name == form.template)
-            .map(|template| template.body.as_ref().map(|text| text.source.as_str()))
-            .transpose()
-            .map_err(Clone::clone)?
-            .unwrap_or_default();
-        let note = create_note(
-            folder,
-            &NewNote {
-                number,
-                title: &form.title,
-                date: form.date.trim(),
-                campaign: &campaign.name,
-                template,
-            },
-        )?;
-        if self.notes.is_empty()
-            && self.running.is_some()
-            && self.run_destination().is_none()
-            && self.resume_offer().is_none()
-            && note.date == self.today()
-        {
-            self.play_for_activity(note.id, note.label());
-        } else if self.resume_offer().is_none()
-            && self.explicit_play().is_none()
-            && self.play_lock().is_none()
-        {
-            self.choose(None);
-        }
-        Ok(note.id)
-    }
-
-    pub fn fresh_focus_in_panel(&mut self) {
-        self.focus_notes = (self.notes_open && self.current().is_some()).then_some(NoteLine::Play);
-    }
-
-    pub(super) fn add_to_note(&mut self, words: &str, name: String) -> bool {
-        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
-            return false;
-        };
-        let mut end = 0;
-        let result = draft.insert_checked(session, |before| {
-            let mut after = before.to_owned();
-            end = insert_in_note(&mut after, words);
-            Some(after)
-        });
-        match result {
-            Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
-                self.keep_note_edit(kept::NoteEdit::Notes, name, undo);
-                self.gv_show_in_note(end);
-                true
-            }
-            Err(fault) => {
-                self.say(Tone::Warning, fault.words().to_owned(), Some(session));
-                false
-            }
-        }
-    }
-
-    pub fn words_for_note(&mut self, words: String) {
-        self.waiting_words = self.draft_owner().map(|owner| WaitingWords {
-            owner,
-            words: splat_content_ui::note_editor::normalise_line_endings(&words).into_owned(),
-        });
-        if self.waiting_words.is_some() {
-            self.refocus_note = true;
-        }
-    }
-
-    pub(super) fn draft_owner(
-        &self,
-    ) -> Option<(Uuid, splat_content_ui::note_editor::history::BodyRevision)> {
-        Some((self.selected?, self.draft.as_ref()?.body.snapshot().load))
-    }
-
-    pub(super) fn take_waiting_words(&mut self) -> Option<String> {
-        let waiting = self.waiting_words.take()?;
-        (self.notes_open && Some(waiting.owner) == self.draft_owner()).then_some(waiting.words)
-    }
-
-    pub fn after_a_step_back_to_note(&mut self, notes_gave_way: bool) {
-        self.return_focus_to_note();
-        self.break_before_words = (self.refocus_note || notes_gave_way)
-            .then(|| Some((self.selected?, self.draft.as_ref()?.body.revision())))
-            .flatten();
-    }
-
-    pub fn return_focus_to_note(&mut self) {
-        let in_page_editor = self.on_page && self.note_had_focus;
-        self.refocus_note = self.notes_open || in_page_editor;
-    }
-
-    pub fn notes_hint(&mut self) -> String {
-        if self.form.is_some() {
-            return "Press Escape to keep the draft, then press Ctrl+J for Notes.".into();
-        }
-        let Some(id) = self.current() else {
-            return if self.resume_offer().is_some() {
-                "Resume or dismiss the interrupted session before taking notes."
-            } else {
-                "Choose a session to play before taking notes."
-            }
-            .into();
-        };
-        let back = if self.selected.is_some() && self.selected != Some(id) {
-            " Alt+Left goes back."
-        } else {
-            ""
-        };
-        let name = self
-            .gv_note_of(id)
-            .map_or_else(|| "the current session".to_owned(), Note::label);
-        format!("Go to What happened in {name} (Ctrl+J).{back}")
-    }
-
-    pub fn toggle_notes(&mut self, on_this_page: bool) {
-        self.gv_cancel_note_jump();
-        if on_this_page && self.form.is_some() {
-            let hint = self.notes_hint();
-            if let Some(form) = &mut self.form {
-                form.error.get_or_insert(hint);
-            }
-            return;
-        }
-        let open = on_this_page || !self.notes_open;
-        if !on_this_page {
-            self.notes_open = open;
-        }
-        if open {
-            let Some(current) = self.current() else {
-                if on_this_page {
-                    let hint = self.notes_hint();
-                    self.say(Tone::Info, hint, self.selected);
-                }
-                return;
-            };
-            if self.selected != Some(current) {
-                let previous = self.before_panel.or(self.selected);
-                self.select(Some(current));
-                if !on_this_page && self.selected == Some(current) {
-                    self.before_panel = previous;
-                }
-            }
-            if self.selected != Some(current) {
-                self.notes_open = false;
-                self.wants_sessions_page = true;
-                return;
-            }
-            self.focus_notes = Some(NoteLine::Play);
-            if on_this_page {
-                self.view = View::Notes;
-            }
-        }
-    }
-
-    pub fn notes_come_back(&mut self) {
-        self.gv_cancel_note_jump();
-        if self.selected.is_some() && self.current() == self.selected {
-            self.notes_open = true;
-            self.refocus_note = true;
-        } else if !self.on_page {
-            self.toggle_notes(false);
-        }
-    }
-
-    fn panel_messages<'f>(&mut self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
-        let today = self.today();
-        let dated = self
-            .gv_selected_note()
-            .and_then(|note| self.dated_before_today(note, &today));
-        let mut messages = Messages::new();
-        if let Some(draft) = &self.draft {
-            let name = self.note_name().unwrap_or_default();
-            add_dropped(frame, &mut messages, draft, &name, self);
-        }
-        if let Some(words) = dated {
-            messages.outcome(
-                NotTonight::notice(words)
-                    .choice(Choice::new(
-                        MessageChoice::Choice("Play it tonight"),
-                        SessionAct::PlayTonight,
-                    ))
-                    .choice(Choice::new(
-                        MessageChoice::Choice("New session"),
-                        SessionAct::NewSession,
-                    )),
-            );
-        }
-        messages
-    }
-
-    pub fn gv_panel_press(&mut self, press: Press<SessionAct>) {
-        match press.id {
-            SessionAct::UndoDrop => self.gv_draft_press(press, false),
-            SessionAct::PlayTonight => self.gv_play_this_one(),
-            SessionAct::NewSession => self.start_new_session(),
-            _ => {}
-        }
+        let link = plan::plan_link_to(plan, group, file)?;
+        self.add_link_to_plan(&link)
     }
 
     pub fn forget_fight(&mut self) {
         self.fight = None;
     }
 
-    pub fn no_entry_named(&mut self, name: &str) {
-        self.say(Tone::Info, format!("No entry is named {name}."), None);
-    }
-
-    pub fn add_to_plan(&mut self, name: &str) {
-        self.add_saved_to_plan(Ok(format!("[[{name}]]")));
-    }
-
-    pub fn add_saved_to_plan(&mut self, link: Result<String, String>) {
-        if self.draft.is_none() || self.selected.is_none() {
-            return;
-        }
-        if let Err(why) = link.and_then(|link| self.add_link_to_plan(&link)) {
-            self.say(Tone::Warning, why, None);
-        }
-    }
-
-    pub fn add_link_to_plan(&mut self, link: &str) -> Result<(), String> {
-        let (Some(draft), Some(session)) = (&mut self.draft, self.selected) else {
-            return Err("Open a session first, then add it.".to_owned());
-        };
-        let line = format!("- {link}");
-        let mut not_shown = None;
-        let result = draft.insert_checked(session, |words| {
-            let mut words = words.to_owned();
-            insert_in_plan(&mut words, &line)
-                .map_err(|why| not_shown = Some(why))
-                .ok()?;
-            Some(words)
-        });
-        match crate::sessions::with_shown(result, not_shown) {
-            Ok(undo) | Err(crate::sessions::ActFault::NotSaved(_, undo)) => {
-                self.scenes.reveal_added = Some(draft.revision());
-                self.keep_note_edit(
-                    kept::NoteEdit::Plan,
-                    crate::sessions::plain_links(link),
-                    undo,
-                );
-                Ok(())
+    pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
+        use crate::lookup::card::Destination;
+        match to {
+            Destination::Timeline(id) => self.wants_event = Some(id.clone()),
+            Destination::Nothing { words } => {
+                self.acts.refuse(format!("No entry is named {words}."));
             }
-            Err(fault) => Err(fault.words().to_owned()),
+            to => self.wants_destination = Some(to.clone()),
         }
     }
 
-    pub fn rename_links(&mut self, old: &str, new: &str) {
-        if let Some(campaign) = &self.campaign {
-            let other_entry = splat::content::read_directory(&campaign.path)
-                .is_ok_and(|(entries, _)| entries.iter().any(|entry| same_name(&entry.name, old)));
-            let session_folder = self.folder.as_deref().unwrap_or(&campaign.path);
-            let other_note = crate::world::scan(&campaign.path, session_folder)
-                .notes
-                .iter()
-                .any(|note| same_name(&note.name, old));
-            if other_entry || other_note {
-                self.rename_problem = Some(format!(
-                    "More than one note can answer to {old}. Links were kept. Choose the group in each note before renaming its link."
-                ));
-                return;
-            }
+    pub fn gv_event_open(&self) -> bool {
+        self.open_event.is_some()
+    }
+
+    pub fn gv_take_plan_focus(&mut self) -> bool {
+        let focus = self.agenda == Agenda::FocusAdd;
+        if focus {
+            self.agenda = Agenda::Open;
         }
-        if let (Some(draft), Some(_)) = (&mut self.draft, self.selected) {
-            let renamed = draft
-                .body
-                .own(|body| body.edit(|body| rename_links(body, old, new)));
-            if renamed {
-                draft.edited();
-            }
-        }
-        self.played_plan = None;
-        let kept: Vec<String> = self
-            .notes
-            .iter()
-            .filter(|note| Some(note.id) != self.selected)
-            .filter(|note| rename_links_in_file(&note.path, old, new).is_err())
-            .map(Note::label)
-            .collect();
-        self.rename_problem = (!kept.is_empty()).then(|| {
-            format!(
-                "{} could not be changed, and still links {old}. Change the link to {new}.",
-                kept.join(", ")
-            )
-        });
+        focus
+    }
+
+    pub fn gv_group_opened(&mut self) {
+        self.plan_group_refused = None;
+        self.group_session = self.selected;
+        self.show_group_plan();
     }
 
     pub fn tonight_groups(
@@ -5042,28 +1025,20 @@ impl Sessions {
             )
         } else {
             self.load_played_plan(id);
-            let Some(plan) = &self.played_plan else {
-                return self.no_groups.clone();
-            };
-            let Ok(body) = plan.body() else {
+            let Some((plan, Ok(body))) = self.played_plan.as_ref().map(|plan| (plan, plan.body()))
+            else {
                 return self.no_groups.clone();
             };
             (TonightRead::Disk(plan.revision()), body)
         };
-        if let Some(kept) = &self.tonight_links
-            && kept.read == read
-            && kept.files == files
-        {
+        let kept = self.tonight_links.as_ref();
+        if let Some(kept) = kept.filter(|kept| kept.read == read && kept.files == files) {
             return kept.groups.clone();
         }
         let names = super::linked_names_in(&super::headings(body));
         let targets = targets();
-        let groups = PlannedGroups::new(Arc::new(
-            names
-                .iter()
-                .filter_map(|link| targets.one_group(link))
-                .collect(),
-        ));
+        let groups = names.iter().filter_map(|link| targets.one_group(link));
+        let groups = PlannedGroups::new(Arc::new(groups.collect()));
         self.tonight_links = Some(TonightLinks {
             read,
             files,
@@ -5072,1245 +1047,80 @@ impl Sessions {
         groups
     }
 
-    fn written_session(&self, note: &Note) -> Option<Written> {
-        let body = self
-            .draft
-            .as_ref()
-            .filter(|_| self.selected == Some(note.id))
-            .map(|draft| draft.body.as_str())
-            .or_else(|| self.folder_read.lookup_body(&note.path))?;
-        let body = without_own_heading(body, note, self.campaign_name());
-        Some(Written {
-            title: note.label(),
-            detail: format!("Session note · {}", note.date),
-            text: words_to_read(body).into(),
-            place: WrittenIn::Session(note.id),
-        })
-    }
-
-    fn written_event(book: &Book, at: usize) -> Written {
-        let event = &book.events()[at];
-        let summary = event.facts(event.result.trim());
-        Written {
-            title: event.label(book.shape().days[at]),
-            detail: if summary.is_empty() {
-                "Timeline".to_owned()
-            } else {
-                format!("Timeline · {summary}")
-            },
-            text: timeline::page::written_text(event).into(),
-            place: WrittenIn::Event(event.id.clone()),
-        }
-    }
-
-    pub fn written(&self, book: &Book) -> Vec<Written> {
-        self.notes
-            .iter()
-            .filter_map(|note| self.written_session(note))
-            .chain((0..book.events().len()).map(|at| Self::written_event(book, at)))
-            .collect()
-    }
-
-    pub fn follow_written(
-        &mut self,
-        book: &Book,
-        lookup: &mut crate::lookup::Lookup,
-        seen: &mut Option<WrittenRead>,
-    ) {
-        let now = WrittenRead {
-            notes: self.notes.revision(),
-            events: (book.shape_revision(), book.words_edited().len()),
-            draft: self
-                .selected
-                .zip(self.draft.as_ref().map(|draft| draft.body.revision())),
-        };
-        let mut changed = self.folder_read.take_lookup_edits();
-        let previous = seen.replace(now);
-        if previous == Some(now) && changed.is_empty() {
-            return;
-        }
-        if let Some(previous) = previous
-            && previous.notes == now.notes
-            && previous.events.0 == now.events.0
+    /// The page shows another session or view: the result of its last Timeline act ends.
+    pub fn gv_follow_context(&mut self) {
+        if let Some(previous) = self.before_panel.take()
+            && self.gv_note_of(previous).is_some()
+            && !self.gv_locked()
         {
-            if now.draft != previous.draft {
-                changed.extend(previous.draft.map(|(id, _)| id));
-                changed.extend(now.draft.map(|(id, _)| id));
-            }
-            let mut edits = book.words_edited()[previous.events.1..].to_vec();
-            edits.sort_unstable();
-            edits.dedup();
-            let edits = edits.into_iter();
-            let mut updates: Vec<_> = edits.map(|at| Self::written_event(book, at)).collect();
-            for id in changed {
-                let Some(&at) = self.note_places().get(&id) else {
-                    continue;
-                };
-                let Some(note) = self.written_session(&self.notes[at]) else {
-                    lookup.set_written(self.written(book));
-                    return;
-                };
-                updates.push(note);
-            }
-            if lookup.replace_written(updates) {
-                return;
-            }
+            self.select(Some(previous));
         }
-        lookup.set_written(self.written(book));
-    }
-
-    fn see_last_time(&mut self, book: &Book, plan: &Plan<'_>) -> Option<Uuid> {
-        let selected = self.selected?;
-        if self.last_time.as_ref().map(|(id, _)| *id) != Some(selected) {
-            let previous = self
-                .notes
-                .iter()
-                .position(|note| note.id == selected)
-                .and_then(|at| self.notes.get(at + 1));
-            let found = previous.map(|note| {
-                let text = fs::read_to_string(&note.path).unwrap_or_default();
-                let body = body_of(&text);
-                let label = note.label();
-                let shared = self
-                    .notes
-                    .iter()
-                    .any(|other| other.id != note.id && other.label() == label);
-                let label = match note.path.file_name() {
-                    Some(file) if shared => format!("{label} ({})", file.to_string_lossy()),
-                    _ => label,
-                };
-                let source = self.carry_source(note, plan, book);
-                let what_happened = recap_preview(
-                    without_own_heading(body, note, self.campaign_name()),
-                    || match &source {
-                        Some(Ok(source)) if source.id == note.id => {
-                            source.processed().map(str::to_owned)
-                        }
-                        _ => carry::processed_recap(self.folder.as_deref()?, note.id),
-                    },
-                );
-                LastTime {
-                    body: splat_content_ui::note_editor::normalise_line_endings(body).into(),
-                    print: splat_campaign::file_batch::Print::of(text.as_bytes()),
-                    id: note.id,
-                    label,
-                    what_happened,
-                    source,
-                    offer: None,
-                }
-            });
-            self.last_time = Some((selected, found));
-        }
-        Some(selected)
-    }
-
-    fn clear_success(&mut self) {
-        if self
-            .notice()
-            .is_some_and(|notice| notice.tone == Tone::Success)
-            && (self.notice_session().is_none() || self.notice_session() == self.selected)
-        {
-            self.end_notice();
-        }
-    }
-
-    fn open_reading(
-        &mut self,
-        recording: &Recording,
-        made: Made,
-        target: Option<(std::sync::Arc<Suggestion>, String)>,
-    ) {
-        let path = made.path(&recording.path);
-        let (suggestion, text, mut error) = match target {
-            Some((suggestion, text)) => (Some(suggestion), text, None),
-            None => match fs::read_to_string(&path) {
-                Ok(text) => (None, text, None),
-                Err(error) => (
-                    None,
-                    String::new(),
-                    Some(splat_content::file_fault::on_read(&path)(error)),
-                ),
-            },
-        };
-        let (body, marker_ranges) = timeline::markers_for_reading_with_ranges(body_of(&text));
-        if error.is_none() && body.trim().is_empty() {
-            error = Some(format!("{} has no text.", path.display()));
-        }
-        let summary = (made == Made::Summary && error.is_none())
-            .then(|| crate::sessions::nested_in_note(body.trim()));
-        let parts = parts_of(&body);
-        let marker = suggestion.and_then(|suggestion| {
-            let (part, offset) = part_at(&parts, marker_ranges.get(suggestion.nth)?.start)?;
-            Some(ReadingMarker {
-                suggestion,
-                part,
-                offset,
-            })
-        });
-        self.clear_success();
-        let part = marker.as_ref().map_or(0, |marker| marker.part);
-        self.reading = Some(Reading {
-            revision: Suggestion::revision(&text),
-            places: Default::default(),
-            resumed: false,
-            error,
-            summary,
-            marker,
-            recording: recording.path.clone(),
-            name: recording.title.clone(),
-            made,
-            parts,
-            full_text: body.into(),
-            marker_ranges,
-            part,
-            short_of: matches!(made, Made::Transcript)
-                .then(|| processing::transcript_short_of(&recording.path))
-                .flatten(),
-            shown: None,
-        });
-    }
-
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "staged: the notice slot of the page keeps its own order (`outcome_at`, design::results::STAGED)"
-    )]
-    fn session_messages<'f>(
-        &mut self,
-        frame: &'f PaneFrame,
-        _settings: &ProcessingSettings,
-        book: &Book,
-        plan: &Plan<'_>,
-        note: &Note,
-    ) -> Messages<'f, SessionAct> {
-        self.end_carry_results();
-        let shown = self.notice_session().is_none() || self.notice_session() == self.selected;
-        let mut messages = Messages::new();
-        let dismiss = || Choice::new(MessageChoice::Dismiss(Lost::Nothing), SessionAct::Dismiss);
-        if !self.agenda_open() || self.gv_editing_group_here(plan.group_open) {
-            self.note_change_message(frame, &mut messages);
-        }
-        if let Some(draft) = &self.draft {
-            let name = self.note_name().unwrap_or_default();
-            add_dropped(frame, &mut messages, draft, &name, self);
-        }
-        if let Some(notice) = self.notice().filter(|_| shown && !self.notice_arrived()) {
-            let revision = self.notices.revision();
-            let expanded = self.expanded_report == Some(revision);
-            let words = if expanded {
-                notice.files.as_ref().unwrap_or(&notice.words)
-            } else {
-                &notice.words
-            };
-            let tone = notice.tone;
-            let here = self
-                .move_run_here
-                .as_ref()
-                .filter(|(run, session, notice)| {
-                    Some(*session) == self.selected
-                        && notice == words
-                        && book.open_id() == Some(*run)
-                })
-                .map(|&(run, session, _)| SessionAct::MoveRunHere { run, session });
-            let sentence = notice_sentence(words);
-            let files = !expanded && notice.files.is_some();
-            let details = || {
-                Choice::new(
-                    MessageChoice::Choice("Show files"),
-                    SessionAct::ShowDeletedFiles(revision),
-                )
-            };
-            if let Some(action) = here {
-                messages.outcome(
-                    Notice::new(sentence)
-                        .choice(Choice::new(MessageChoice::Choice("Move it here"), action)),
-                );
-            } else {
-                match tone {
-                    Tone::Error | Tone::Warning => {
-                        let fault = if tone == Tone::Error {
-                            PageFault::Failed(sentence)
-                        } else {
-                            PageFault::Check(sentence)
-                        };
-                        let mut result = FaultMessage::new(&fault);
-                        if files {
-                            result = result.choice(details());
-                        }
-                        messages.outcome(result.choice(dismiss()));
-                    }
-                    Tone::Success => {
-                        if let Some(shown) = self.notices.get(&self.page()) {
-                            messages.kept(shown.outcome(frame, |_| {
-                                let mut result = Said::new(sentence);
-                                if files {
-                                    result = result.choice(details());
-                                }
-                                result.choice(dismiss()).into()
-                            }));
-                        }
-                    }
-                    Tone::Info => {
-                        messages.outcome(Notice::new(sentence).choice(dismiss()));
-                    }
-                }
-            }
-        }
-        self.kept_lines(frame, &mut messages);
-        let today = self.today();
-        if self.consent == Consent::Closed
-            && self.gv_list_playing() == self.selected
-            && let Some(words) = self.dated_before_today(note, &today)
-        {
-            messages.outcome(NotTonight::notice(words).choice(Choice::new(
-                MessageChoice::Choice("Play this one"),
-                SessionAct::PlayTonight,
-            )));
-        }
-        if let Some(words) = self.not_being_played_words(note, plan) {
-            let destination = self.gv_list_playing();
-            let current = if plan.group_open {
-                self.group_session
-            } else {
-                destination
-            };
-            let mut notice = Notice::new(words);
-            if let Some(target) = current.and_then(|id| self.gv_note_of(id)) {
-                notice = notice.choice(Choice::named(
-                    crate::choice!("Open {}", format!("Session {}", target.number)),
-                    SessionAct::Open(current),
-                ));
-            }
-            messages.outcome(notice);
-        }
-        self.carry_in_messages(frame, &mut messages);
-        messages
-    }
-
-    fn separation_lock(&self) -> (FileUndoLock, Arc<FileUndoLock>) {
-        let mut open = FileUndoLock::default();
-        if let Some(draft) = &self.draft
-            && (draft.unsaved() || self.draft_held())
-        {
-            open.add(draft.owner(), draft.path.clone());
-        }
-        if let Some(note) = self
-            .form
-            .as_ref()
-            .filter(|form| form.changed())
-            .and_then(|form| form.editing.as_ref())
-        {
-            open.add(Some(note.id), note.path.clone());
-        }
-        let parked = self.parked_details.get_or_init(|| {
-            let mut lock = FileUndoLock::default();
-            for note in self
-                .other_forms
-                .iter()
-                .filter_map(|form| form.editing.as_ref())
-            {
-                lock.add(Some(note.id), note.path.clone());
-            }
-            Arc::new(lock)
-        });
-        (open, parked.clone())
-    }
-
-    fn kept_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
-        let page = self.page();
-        let (open, parked) = self.separation_lock();
-        for (shown, filename, step) in splat_content_ui::file_act::named_separations(
-            frame,
-            &self.separate,
-            &page.root,
-            |_| Some(&page.root),
-            Some("session"),
-        ) {
-            messages.kept(shown.outcome(frame, |result| {
-                Said::new(crate::sentence!("{} is now a separate session.", filename))
-                    .undo(result.undo_step(
-                        step.pressed_as(SessionAct::UndoIdentity),
-                        [&open, parked.as_ref()],
-                    ))
-                    .into()
-            }));
-        }
-        self.deleted_lines(frame, messages);
-        let mine = self.of_session(self.selected);
-        if let Some(shown) = self.saved.get(&mine) {
-            messages.kept(shown.outcome(frame, |saved| {
-                Said::new(crate::sentence!(
-                    "Recording saved: {}.",
-                    recording_title(&saved.path)
-                ))
-                .choice(Choice::new(
-                    MessageChoice::Choice("Show recordings"),
-                    SessionAct::ShowSaved,
-                ))
-                .choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    SessionAct::DismissSaved,
-                ))
-                .into()
-            }));
-        }
-    }
-
-    fn kept_press(&mut self, press: Press<SessionAct>) -> Option<Press<SessionAct>> {
-        match press.id {
-            SessionAct::UndoIdentity => {
-                if let Some(ticket) = press.ticket {
-                    let (open, parked) = self.separation_lock();
-                    match self
-                        .separate
-                        .undo(&ticket, &self.page().root)
-                        .apply(|separate| {
-                            if let Some(reason) = separate.undo_lock([&open, parked.as_ref()]) {
-                                return Err(reason.as_str().to_owned());
-                            }
-                            separate.data.restore_session()
-                        }) {
-                        Ok((_, ())) => self.refresh(),
-                        Err(ByTicket::Failed(error)) => {
-                            self.say(Tone::Error, error, None);
-                        }
-                        Err(ByTicket::Gone) => {}
-                    }
-                }
-            }
-            SessionAct::ShowDeletedFiles(revision) => {
-                if revision == self.notices.revision() {
-                    self.expanded_report = Some(revision);
-                }
-            }
-            SessionAct::ShowSaved => {
-                if let Some(ticket) = press.ticket
-                    && let Some(saved) = self.saved.use_press_by(ticket)
-                    && saved.owner == self.of_session(self.selected)
-                {
-                    self.reading = None;
-                    self.gv_choose_panel(Panel::Recordings);
-                    self.reveal_recording = Some(saved.path);
-                }
-            }
-            SessionAct::DismissSaved => {
-                if let Some(ticket) = press.ticket {
-                    let _ = self.saved.use_press_by(ticket);
-                }
-            }
-            SessionAct::UndoDiscardForm(session) => {
-                if let Some(ticket) = press.ticket {
-                    self.undo_discard_form(session, ticket);
-                }
-            }
-            SessionAct::UndoDeleteSession => {
-                if let Some(ticket) = press.ticket {
-                    self.undo_delete_session(ticket);
-                }
-            }
-            _ => return Some(press),
-        }
-        None
-    }
-
-    pub fn gv_session_press(&mut self, press: Press<SessionAct>, book: &mut Book, plan: &Plan<'_>) {
-        let Some(press) = self.kept_press(press) else {
-            return;
-        };
-        match press.id {
-            SessionAct::MoveRunHere { run, session } => {
-                if book.open_id() == Some(run)
-                    && self.selected == Some(session)
-                    && self
-                        .move_run_here
-                        .as_ref()
-                        .is_some_and(|&(original, to, _)| (original, to) == (run, session))
-                {
-                    self.move_run_to_session(book, run, session);
-                }
-            }
-            SessionAct::UndoIdentity
-            | SessionAct::ShowDeletedFiles(_)
-            | SessionAct::ShowSaved
-            | SessionAct::DismissSaved
-            | SessionAct::UndoDiscardForm(_)
-            | SessionAct::UndoDeleteSession => {}
-            SessionAct::Dismiss => match press.ticket {
-                Some(ticket) => {
-                    let _ = self.notices.use_press_by(ticket);
-                }
-                None => self.end_notice(),
-            },
-            SessionAct::Open(session) if plan.group_open && session == self.group_session => {
-                self.show_group_plan();
-            }
-            SessionAct::Open(session) => self.select(session),
-            SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
-            SessionAct::UndoDrop => self.gv_draft_press(press, false),
-            SessionAct::PlayTonight => self.gv_play_this_one(),
-            SessionAct::NewSession => self.start_new_session(),
-            SessionAct::Plan(plan::FooterAct::UndoNoteChange) => {
-                if let Some(ticket) = press.ticket {
-                    self.undo_note_change(ticket);
-                }
-            }
-            SessionAct::UndoDeleteTemplate | SessionAct::Plan(_) | SessionAct::Outside(_) => {}
-        }
-    }
-
-    fn select_template(&mut self, name: &str) {
-        self.flush();
-        if self
-            .template_draft
-            .as_ref()
-            .is_some_and(Draft::needs_attention)
-        {
-            return;
-        }
-        self.template = Some(name.to_owned());
-        self.template_draft = self
-            .templates
-            .iter()
-            .find(|template| template.name == name)
-            .and_then(|template| template.path.as_deref())
-            .and_then(|path| Draft::without_id(path).ok());
-    }
-
-    fn list_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
-        let mut messages = Messages::new();
-        self.template_lines(frame, &mut messages);
-        messages
-    }
-
-    fn template_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
-        let page = self.page();
-        let rows = self
-            .template_rows
-            .positions(&self.deleted_templates, page.root.clone());
-        for shown in self.deleted_templates.visible(frame, &rows) {
-            messages.kept(shown.outcome(frame, |deleted| {
-                Said::new(crate::sentence!("Deleted “{}”.", deleted.name))
-                    .undo(
-                        UndoStep::of(Verb::Delete, deleted.name.clone())
-                            .pressed_as(SessionAct::UndoDeleteTemplate),
-                    )
-                    .into()
-            }));
-        }
-    }
-
-    fn undo_delete_template(&mut self, ticket: design::results::Ticket) {
-        match self
-            .deleted_templates
-            .undo(&ticket, &self.page().root)
-            .apply(|deleted| super::restore_template(&deleted.act))
-        {
-            Ok((deleted, ())) => {
-                self.refresh();
-                self.select_template(&deleted.name);
-                self.template_error = None;
-            }
-            Err(ByTicket::Failed(error)) => self.template_error = Some(error),
-            Err(ByTicket::Gone) => {}
-        }
-    }
-
-    pub fn delete_label(&mut self, id: Uuid) -> &'static str {
-        if self
-            .gv_note_of(id)
-            .and_then(|note| SessionRemoval::reason(1 + note.also.len(), None))
-            .is_some()
-        {
-            "Delete session…"
-        } else {
-            "Delete session"
-        }
-    }
-
-    pub fn delete_row(&mut self, book: &Book, id: Uuid, revision: design::memo::Revision) {
-        if revision != self.gv_notes_revision()
-            || self.gv_locked()
-            || self.form.is_some()
-            || self.delete_blocked(book, id).is_some()
-        {
-            return;
-        }
-        if self.selected != Some(id) {
-            let Some(path) = self.gv_note_of(id).map(|note| note.path.clone()) else {
-                return;
-            };
-            let seen = self.folder_read.note_print(&path);
-            self.select(Some(id));
-            if self.selected != Some(id) || self.gv_locked() {
-                return;
-            }
-            let now = self
-                .draft
-                .as_ref()
-                .filter(|draft| draft.path == path)
-                .and_then(|draft| draft.file_text())
-                .map(|text| splat_campaign::file_batch::Print::of(text.as_bytes()));
-            if seen.is_none() || seen != now {
-                self.say(
-                    Tone::Error,
-                    "Not deleted. The session changed on disk. Check the file and try again."
-                        .to_owned(),
-                    Some(id),
-                );
-                return;
-            }
-        }
-        self.press_delete_session(book);
-    }
-
-    pub fn press_delete_session(&mut self, book: &Book) {
-        let Some(id) = self.selected else {
-            return;
-        };
-        if self.form.is_some() || self.gv_locked() {
-            return;
-        }
-        let Some(note) = self.gv_selected_note() else {
-            return;
-        };
-        let Some(folder) = &self.folder else {
-            return;
-        };
-        if let Some(words) = self.delete_blocked(book, id) {
-            self.say(Tone::Error, words.to_owned(), Some(id));
-            return;
-        }
-        let (mut fights, mut events) = (0, 0);
-        for &at in book.shape().of_session(Some(id)) {
-            let event = &book.events()[at];
-            if event.run.is_some() {
-                fights += 1;
-            } else {
-                events += 1;
-            }
-        }
-        let files = std::iter::once(&note.path)
-            .chain(&note.also)
-            .map(|path| (path.clone(), self.folder_read.note_print(path)))
-            .collect();
-        let target = SessionRemoval {
-            files,
-            id,
-            label: note.label(),
-            fights,
-            events,
-            recordings: list_recordings(folder, id).len(),
-            bin: splat_campaign::file_batch::trash::Bin::of(folder),
-        };
-        let reason = SessionRemoval::reason(target.files.len(), Some(&target.bin));
-        if let Some(now) = self.deletion.request(target, reason) {
-            self.delete_session(book, &now);
-        }
-    }
-
-    pub fn delete_ask(&self) -> Option<&design::removal::Review<SessionRemoval, DeleteReason>> {
-        self.deletion.review()
-    }
-
-    pub fn confirm_delete_session(&mut self, book: &Book, shown: design::removal::Question) {
-        if let Some(target) = self.deletion.answer(shown) {
-            self.delete_session(book, &target);
-        }
-    }
-
-    pub fn keep_session(&mut self, shown: design::removal::Question) -> bool {
-        self.deletion.answer(shown).is_some()
-    }
-
-    pub fn delete_blocked(&self, book: &Book, id: Uuid) -> Option<&'static str> {
-        let open_fight = book
-            .open_id()
-            .is_some_and(|run| book.of_run(run).any(|(_, event)| event.is_in(Some(id))));
-        if open_fight {
-            Some("Not deleted. A fight of this session is open. Close the fight first.")
-        } else if self.live.as_ref().is_some_and(|live| live.session == id) {
-            Some("Not deleted. This session is recording. Stop the recording first.")
-        } else if self
-            .processing
-            .job()
-            .is_some_and(|(_, session)| session == id)
-        {
-            Some(
-                "Not deleted. A recording of this session is processing. Wait for it, or cancel it.",
-            )
-        } else {
-            None
-        }
-    }
-
-    fn delete_session(&mut self, book: &Book, ask: &SessionRemoval) {
-        let id = ask.id;
-        if self.selected != Some(id) || self.form.is_some() {
-            return;
-        }
-        let Some(note) = self.notes.iter().find(|note| note.id == id).cloned() else {
-            return;
-        };
-        let label = note.label();
-        let refuse =
-            |sessions: &mut Self, words: String| sessions.say(Tone::Error, words, Some(id));
-        if std::iter::once(&note.path)
-            .chain(&note.also)
-            .ne(ask.paths())
-            || ask
-                .files
-                .iter()
-                .any(|(path, print)| self.folder_read.note_print(path) != *print)
-        {
-            refuse(
-                self,
-                "Not deleted. The session files changed. Check the files and try again.".to_owned(),
-            );
-            return;
-        }
-        if let Some(words) = self.delete_blocked(book, id) {
-            refuse(self, words.to_owned());
-            return;
-        }
-        let open = self
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.path == note.path);
-        if open && let Some(draft) = &mut self.draft {
-            draft.save();
-            if draft.unsaved() {
-                refuse(
-                    self,
-                    format!(
-                        "Not deleted. “{label}” has words that are not saved. Save them first."
-                    ),
-                );
-                return;
-            }
-        }
-        use splat_campaign::file_batch::{Print, Refusal, trash_seen};
-        let (mut trashed, mut gone) = (Vec::new(), 0);
-        let mut error = None;
-        for (path, print) in &ask.files {
-            let seen = match (&self.draft, open && *path == note.path) {
-                (Some(draft), true) => draft.file_text().map(|text| Print::of(text.as_bytes())),
-                _ => *print,
-            };
-            let Some(seen) = seen else {
-                error = Some(super::not_deleted_by(path, &Refusal::Changed));
-                break;
-            };
-            if let Some(failed) = super::failing_remove(path) {
-                error = Some(super::not_deleted(path, &failed));
-                break;
-            }
-            let slot = match trash_seen(path, &seen, &ask.bin) {
-                Ok(slot) => slot,
-                Err(refusal) => {
-                    error = Some(super::not_deleted_by(path, &refusal));
-                    break;
-                }
-            };
-            gone += 1;
-            trashed.extend(slot);
-        }
-        if gone == 0 {
-            if let Some(words) = error {
-                refuse(self, words);
-            }
-            return;
-        }
-        let next = self.next_in_list(id);
-        if open {
-            self.draft = None;
-        }
-        self.note_changes.remove(&self.of_session(Some(id)));
-        let scene = self.scene_drafts.delete(id, error.is_none());
-        if !trashed.is_empty() {
-            self.deleted_sessions.record(kept::DeletedSession {
-                session: self.of_session(Some(id)),
-                label,
-                stays: ask.stays(),
-                scene,
-                trashed,
-            });
-        }
-        if self.selected == Some(id) {
-            self.selected = None;
-            self.scenes = plan::Scenes::default();
-        }
-        self.refresh();
-        if self.explicit_play() == Some(id) && self.gv_note_of(id).is_none() {
-            self.gv_end_play();
-        }
-        self.select(next);
-        if let Some(error) = error {
-            self.say(Tone::Error, error, next);
-        }
-    }
-
-    fn undo_delete_session(&mut self, ticket: design::results::Ticket) {
-        let taken = self
-            .deleted_sessions
-            .undo(&ticket, &self.page().root)
-            .apply(|deleted| {
-                for trashed in &deleted.trashed {
-                    splat_campaign::file_batch::take_back(trashed)
-                        .map_err(|refusal| super::not_put_back(trashed.path(), &refusal))?;
-                }
-                Ok(())
-            });
-        match taken {
-            Ok((deleted, ())) => {
-                if let Some(scene) = deleted.scene {
-                    self.scene_drafts.undo(scene);
-                }
-                self.refresh();
-                self.select(deleted.session.session);
-            }
-            Err(ByTicket::Failed(error)) => {
-                self.refresh();
-                self.say(Tone::Error, error, self.selected);
-            }
-            Err(ByTicket::Gone) => {}
-        }
-    }
-
-    fn deleted_lines<'f>(&self, frame: &'f PaneFrame, messages: &mut Messages<'f, SessionAct>) {
-        let page = self.page();
-        if self.form.is_none() && !self.gv_locked() {
-            for session in std::iter::once(None).chain(self.selected.map(Some)) {
-                let owner = self.of_session(session);
-                if let Some(shown) = self.discarded_forms.get(&owner).and_then(|r| r.get(&owner)) {
-                    messages.kept(shown.outcome(frame, |discarded| {
-                        let name = discarded.form.editing.as_ref().map_or_else(
-                            || "new session".to_owned(),
-                            |note| format!("details for {}", note.label()),
-                        );
-                        Said::new(crate::sentence!("Discarded {}.", name))
-                            .undo(
-                                UndoStep::of(Verb::Discard, name)
-                                    .pressed_as(SessionAct::UndoDiscardForm(session)),
-                            )
-                            .into()
-                    }));
-                }
-            }
-        }
-        let rows = self
-            .deleted_rows
-            .positions(&self.deleted_sessions, page.root.clone());
-        for shown in self.deleted_sessions.visible(frame, &rows) {
-            messages.kept(shown.outcome(frame, |deleted| {
-                let words = if deleted.stays.is_empty() {
-                    crate::sentence!("Deleted “{}”.", deleted.label)
-                } else {
-                    crate::sentence!(
-                        "Deleted “{}”. {}.",
-                        deleted.label,
-                        deleted.stays.trim_end_matches('.')
-                    )
-                };
-                Said::new(words)
-                    .undo(
-                        UndoStep::of(Verb::Delete, deleted.label.clone())
-                            .pressed_as(SessionAct::UndoDeleteSession),
-                    )
-                    .into()
-            }));
-        }
-    }
-
-    fn deleted_messages<'f>(&self, frame: &'f PaneFrame) -> Messages<'f, SessionAct> {
-        let mut messages = Messages::new();
-        if self.selected.is_none()
-            && let Some(notice) = self.notice()
-            && notice.session.is_none()
-            && !notice.arrived
-            && notice.tone == Tone::Error
-        {
-            messages.outcome(
-                FaultMessage::new(&PageFault::Failed(notice_sentence(&notice.words))).choice(
-                    Choice::new(MessageChoice::Dismiss(Lost::Nothing), SessionAct::Dismiss),
-                ),
-            );
-        }
-        self.deleted_lines(frame, &mut messages);
-        messages
-    }
-
-    fn deleted_press(&mut self, press: Press<SessionAct>) {
-        match (press.id, press.ticket) {
-            (SessionAct::Dismiss, None) => self.end_notice(),
-            (SessionAct::UndoDeleteSession, Some(ticket)) => self.undo_delete_session(ticket),
-            (SessionAct::UndoDiscardForm(session), Some(ticket)) => {
-                self.undo_discard_form(session, ticket)
-            }
-            _ => {}
-        }
-    }
-
-    fn create_new_template(&mut self, name: &str) -> bool {
-        use splat_content_ui::note_template::{SESSION_TITLE, WORLD_TITLE};
-        let Some(folder) = &self.folder else {
-            return false;
-        };
-        let title = if super::world_template(&super::file_safe(name)) {
-            WORLD_TITLE
-        } else {
-            SESSION_TITLE
-        };
-        match create_template(folder, name, &format!("{title}\n\n")) {
-            Ok(template) => {
-                self.template_error = None;
-                self.refresh();
-                self.select_template(&template.name);
-                true
-            }
-            Err(error) => {
-                self.template_error = Some(error);
-                false
-            }
-        }
-    }
-
-    fn customize_template(&mut self, index: usize) {
-        let Some(folder) = &self.folder else {
-            return;
-        };
-        let name = self.templates[index].name.clone();
-        let Ok(text) = &self.templates[index].body else {
-            return;
-        };
-        match create_template(folder, &name, &text.source) {
-            Ok(created) => {
-                self.refresh();
-                self.select_template(&created.name);
-            }
-            Err(error) => self.template_error = Some(error),
-        }
-    }
-
-    pub fn gv_delete_template(&mut self, target: &TemplateDelete) {
-        let path = &target.path;
-        let Some(template) = self
-            .templates
-            .iter()
-            .find(|t| t.path.as_ref() == Some(path))
-        else {
-            return;
-        };
-        let name = template.name.clone();
-        let draft = self
-            .template_draft
-            .as_mut()
-            .filter(|draft| draft.path == *path);
-        let owns_draft = draft.is_some();
-        let read = match (&target.read, draft) {
-            (TemplateRead::Draft(revision), Some(draft)) if draft.revision() == *revision => {
-                draft.save();
-                if draft.unsaved() {
-                    self.template_error = Some(format!(
-                        "Not deleted. “{name}” has words that are not saved. Save them first."
-                    ));
-                    return;
-                }
-                let Some(read) = draft.file_text() else {
-                    return;
-                };
-                read.to_owned()
-            }
-            (TemplateRead::Draft(_), Some(_)) => {
-                self.template_error = Some(format!(
-                    "Not deleted. “{name}” changed. Look at it again, then delete it."
-                ));
-                return;
-            }
-            (TemplateRead::Listed(read), None) => read.clone(),
-            _ => return,
-        };
-        if let Some(error) = super::failing_remove(path) {
-            self.template_error = Some(super::not_deleted(path, &error));
-            return;
-        }
-        use splat_campaign::file_batch::{Change, FileAct};
-        let change = Change {
-            path: path.clone(),
-            before: Some(read.into_bytes()),
-            after: None,
-        };
-        match FileAct::write(vec![change]) {
-            Ok(act) => {
-                if owns_draft {
-                    self.template_draft = None;
-                    self.template = None;
-                }
-                self.deleted_templates.record(kept::DeletedTemplate {
-                    template: kept::Template {
-                        root: self.page().root,
-                        path: path.clone(),
-                    },
-                    name,
-                    act,
-                });
-                self.refresh();
-            }
-            Err(words) => self.template_error = Some(words),
-        }
-    }
-
-    fn folder_edit_wait(&self) -> Option<FolderWait> {
-        if self.busy_with_edit() {
-            Some(FolderWait::Unsaved)
-        } else if self.has_unsent_forms() {
-            Some(FolderWait::Form)
-        } else {
-            None
-        }
-    }
-
-    fn folder_wait(&self, book: &Book, changed: bool, files: &FolderFiles) -> Option<FolderWait> {
-        if self.live.is_some() {
-            Some(FolderWait::Recording)
-        } else if self.processing() {
-            Some(FolderWait::Processing)
-        } else if let Some(wait) = self.folder_edit_wait() {
-            Some(wait)
-        } else if book.not_saved() {
-            Some(FolderWait::Unsaved)
-        } else if files.is_err() {
-            Some(FolderWait::CannotRead)
-        } else if !changed {
-            Some(FolderWait::NoChanges)
-        } else {
-            None
-        }
-    }
-
-    fn save_folder_act(&mut self, campaign: &Campaign, book: &Book, act: FolderAct) {
-        let move_files = act == FolderAct::Move;
-        self.flush();
-        if let Some(wait) = self.folder_edit_wait() {
-            if wait == FolderWait::Unsaved {
-                self.folder_error = Some(FolderFault::NoteNotSaved);
-            }
-            return;
-        }
-        let shown = {
-            let drawn = self.folder_files();
-            self.folder_move_counts(book, &drawn)
-        };
-        self.end_folder_listing();
-        let now = self.folder_files();
-        if let Err(error) = &now {
-            self.folder_error = Some(FolderFault::CannotRead(error.clone()));
-            return;
-        }
-        match act {
-            FolderAct::Save
-                if now
-                    .as_ref()
-                    .is_ok_and(|now| now.is_some_and(|now| now.files > 0)) =>
-            {
-                self.folder_error = Some(FolderFault::FilesCame);
-                return;
-            }
-            FolderAct::WithoutMoving if self.folder_move_counts(book, &now) != shown => {
-                self.folder_error = Some(if self.folder_move_counts(book, &now).is_none() {
-                    FolderFault::FilesGone
-                } else {
-                    FolderFault::FilesChanged
-                });
-                return;
-            }
-            _ => {}
-        }
-        let campaign = campaign.clone();
-        let link = kept::FolderLink {
-            campaign: campaign.path.clone(),
-        };
-        self.folder_moves.owner_changed(&link);
-        let events = book.events().len();
-        let saved = if move_files {
-            super::move_storage(&campaign, &self.folder_text)
-                .map(|(folder, moved)| (folder, storage_words(moved, events)))
-        } else {
-            save_folder(&campaign, &self.folder_text).map(|folder| (folder, None))
-        };
-        match saved {
-            Ok((folder, moved)) => {
-                if let Some(counts) = moved {
-                    self.folder_moves.record(kept::FolderMoved {
-                        link,
-                        counts,
-                        typed: self.folder_text.clone(),
-                        to: folder.clone(),
-                    });
-                }
-                self.folder = Some(folder);
-                self.saved_folder_text.clone_from(&self.folder_text);
-                self.folder_error = None;
-                self.manifest_changed = Some(campaign.path.clone());
-                self.form = None;
-                self.gv_cancel_new_template();
-                self.draft = None;
-                self.template_draft = None;
-                self.template = None;
-                self.refresh();
-                self.select(self.notes.first().map(|note| note.id));
-            }
-            Err(error) => {
-                self.folder_error = Some(FolderFault::NotSaved(error));
-            }
-        }
-    }
-
-    fn folder_link(&self) -> Option<kept::FolderLink> {
-        self.campaign.as_ref().map(|campaign| kept::FolderLink {
-            campaign: campaign.path.clone(),
-        })
-    }
-
-    fn folder_files(&mut self) -> FolderFiles {
-        let Some(folder) = &self.folder else {
-            return Ok(None);
-        };
-        if self
-            .folder_scan
-            .as_ref()
-            .is_none_or(|scan| &scan.folder != folder)
-        {
-            let listed = super::storage_files(folder)
-                .map(|files| Some(super::StorageCounts::of(folder, &files)));
-            self.folder_scan = Some(FolderScan {
-                folder: folder.clone(),
-                listed,
-            });
-        }
-        self.folder_scan
-            .as_ref()
-            .map_or(Ok(None), |scan| scan.listed.clone())
-    }
-
-    fn folder_move_counts(&self, book: &Book, files: &FolderFiles) -> Option<String> {
-        self.folder.as_ref().filter(|_| self.folder_unsaved())?;
-        storage_words(*files.as_ref().ok()?.as_ref()?, book.events().len())
-    }
-
-    fn folder_messages<'f>(
-        &mut self,
-        frame: &'f PaneFrame,
-        messages: &mut impl design::outcome::plain::Sink<'f, FolderAct>,
-        book: &Book,
-        page_locked: bool,
-    ) {
-        let files = self.folder_files();
-        if let Some(fault) = &self.folder_error {
-            messages.outcome(FaultMessage::new(fault).into());
-        }
-        if let Some(counts) = self.folder_move_counts(book, &files) {
-            let mut warning = Notice::warning(folder_keeps(&counts));
-            if !page_locked {
-                let wait = self.folder_wait(book, self.folder_unsaved(), &files);
-                for (words, act) in [
-                    (MOVE_FILES, FolderAct::Move),
-                    ("Save without moving", FolderAct::WithoutMoving),
-                ] {
-                    let mut choice = Choice::new(MessageChoice::Choice(words), act);
-                    if let Some(wait) = wait {
-                        choice = choice.locked_when(true, wait.sentence());
-                    }
-                    warning = warning.choice(choice);
-                }
-            }
-            messages.outcome(warning.into());
-        }
-        if let Some(shown) = self.folder_link().and_then(|link| {
-            self.folder_moves
-                .get(&link)
-                .map(|shown| shown.outcome(frame, |moved| folder_moved(moved).into()))
-        }) {
-            messages.kept(shown);
+        let context = Some((self.selected, self.view));
+        if self.shown_context != context {
+            self.shown_context = context;
+            self.clear_notice();
         }
     }
 
     pub fn clear_notice(&mut self) {
         self.event_act = None;
     }
-}
 
-impl Sessions {
+    /// Read the files on the disk at the next poll.
     pub fn check_files(&mut self) {
-        self.last_check = self.last_check.map(DiskLook::due);
+        self.last_check = None;
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Sessions {
     pub fn busy(&self) -> bool {
-        self.processing.job().is_some_and(|(job, _)| !job.is_held())
+        self.job.as_ref().is_some_and(|(job, _)| !job.is_held())
     }
 
     pub fn simulate_today(&mut self, date: &str) {
         self.today = Some(date.to_owned());
-        self.today_note = self
-            .notes
-            .iter()
-            .find(|note| note.date == date)
-            .map(|note| note.id);
-        self.played = None;
-    }
-
-    pub fn simulate_recordings_read(&mut self) {
-        self.refresh_recordings();
-    }
-
-    pub fn recording_saved_shown(&self) -> bool {
-        self.saved.get(&self.of_session(self.selected)).is_some()
+        let today = self.notes.iter().find(|note| note.date == date);
+        self.today_note = today.map(|note| note.id);
     }
 
     pub fn simulate_job_finished(&mut self) {
         let session = self.selected.expect("an open session");
         let folder = self.folder.as_deref().expect("an open session folder");
         let path = new_recording_path(folder, session);
-        let job = Job::held(path, processing::Progress::Reading);
-        self.move_processing(ProcessingMove::Start(job, session));
-        self.move_processing(ProcessingMove::Finish(Ok(None)));
+        self.job = Some((Job::held(path, processing::Progress::Reading), session));
+        self.simulate_job_end(Ok(None));
     }
 
     pub fn simulate_job(&mut self, progress: processing::Progress) {
-        self.end_notice();
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
-        if let processing::Progress::Transcribing { part, of } = &progress {
-            splat_campaign::file_batch::outside::write(
-                processing::transcript_path(&path),
-                format!(
-                    "---\ntranscript_parts_done: {part}\ntranscript_parts: {of}\n---\n\nThe party held the bridge.\n"
-                ),
-            )
-            .expect("a partial raw transcript before cancellation");
-            self.refresh_recordings();
+        let parts = match &progress {
+            processing::Progress::Transcribing { part, of } => Some((*part, *of)),
+            processing::Progress::Asking { .. } => Some((1, 1)),
+            _ => None,
+        };
+        if let Some((done, of)) = parts {
+            let words = format!(
+                "---\ntranscript_parts_done: {done}\ntranscript_parts: {of}\n---\n\nThe party held the bridge.\n"
+            );
+            splat_campaign::file_batch::outside::write(processing::transcript_path(&path), words)
+                .expect("a raw transcript");
         }
-        if matches!(progress, processing::Progress::Asking { .. }) {
-            splat_campaign::file_batch::outside::write(
-                processing::transcript_path(&path),
-                "---\ntranscript_parts_done: 1\ntranscript_parts: 1\n---\n\nThe party held the bridge.\n",
-            )
-            .expect("a complete raw transcript before the LLM pass");
-            self.refresh_recordings();
-        }
-        self.move_processing(ProcessingMove::Start(Job::held(path, progress), session));
+        self.job = Some((Job::held(path, progress), session));
+        self.processed = None;
+        self.refresh_recordings();
     }
 
     pub fn simulate_job_end_warned(&mut self, words: &str) {
-        let (job, _) = self.processing.job().expect("a job");
+        let (job, _) = self.job.as_ref().expect("a job");
         splat_campaign::file_batch::outside::write(processing::warning_path(&job.recording), words)
             .expect("the warning");
         self.simulate_job_end(Ok(Some(words.to_owned())));
     }
 
     pub fn simulate_job_end(&mut self, result: Result<Option<String>, String>) {
-        self.move_processing(ProcessingMove::Finish(result));
+        self.finish_job(result);
     }
 
     pub fn simulate_conflict(&mut self) {
@@ -6327,22 +1137,11 @@ impl Sessions {
         self.last_scan = None;
     }
 
-    pub fn check_disk_now(&mut self) {
-        self.check_files();
-    }
-
     pub fn simulate_disk_change(&mut self) {
         let draft = self.draft.as_ref().expect("an open note");
         let text = fs::read_to_string(&draft.path).expect("the note");
-        splat_campaign::file_batch::outside::write(
-            &draft.path,
-            format!("{text}\nWritten in Obsidian.\n"),
-        )
-        .expect("the note");
-    }
-
-    pub fn simulated_recording_input(&self) -> Option<&str> {
-        self.live.as_ref()?.recorder.simulated_input.as_deref()
+        let text = format!("{text}\nWritten in Obsidian.\n");
+        splat_campaign::file_batch::outside::write(&draft.path, text).expect("the note");
     }
 
     pub fn simulate_recorder_health(&mut self, health: Health) {

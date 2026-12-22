@@ -444,7 +444,7 @@ pub(crate) fn stop_recording(
     cx: &mut Context<SplatRoot>,
 ) {
     if root.app.sessions.recording() {
-        root.app.sessions.gv_stop_recording(&root.ctx);
+        root.app.sessions.stop_recording(&root.ctx);
         cx.notify();
     }
 }

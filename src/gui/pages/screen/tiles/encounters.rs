@@ -32,7 +32,7 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{FreeWords, TabKey, TileAnswer};
-use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, PlayedFault, SecondLine};
+use crate::sessions::page::{Coming, ComingRow, PlanAct, PlayedFault, SecondLine};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };

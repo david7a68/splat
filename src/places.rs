@@ -409,7 +409,7 @@ impl Splat {
         };
         let item = match page {
             Page::World => self.world_page.place().map(Box::new).map(Item::World),
-            Page::Sessions => self.sessions.selected().map(Item::Session),
+            Page::Sessions => self.sessions.gv_selected().map(Item::Session),
             Page::Timeline => self.timeline_page.selected.clone().map(Item::Event),
             Page::Settings => Some(Item::Tab(PageTab::Settings(self.settings_tab))),
             Page::Campaign => Some(Item::Tab(PageTab::Campaign(self.campaign_tab()))),
@@ -504,7 +504,7 @@ impl Splat {
             }
             Item::Session(id) => {
                 self.sessions.select(Some(*id));
-                self.sessions.selected() == Some(*id)
+                self.sessions.gv_selected() == Some(*id)
             }
             Item::Event(id) => {
                 self.timeline_page.reveal(id, &self.timeline);

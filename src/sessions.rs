@@ -27,10 +27,10 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::{Entry, links};
-use splat_content_ui::note_editor::{FreshLine, normalise_line_endings};
 pub use splat_content_ui::note_draft::headings::{
     Heading, HeadingKey, Headings, Kind, Section, SharedHeadings, headings,
 };
+use splat_content_ui::note_editor::{FreshLine, normalise_line_endings};
 use std::{
     fs,
     ops::Range,
@@ -47,16 +47,13 @@ pub(crate) fn open_folder_typed(campaign: &Campaign) -> Result<PathBuf, page::Fo
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
     if !entry.fields.contains_key(FOLDER_FIELD) {
-        write_folder(campaign, &folder_setting(campaign)?).map_err(page::FolderFault::NotSaved)
+        save_folder(campaign, &folder_setting(campaign)?).map_err(page::FolderFault::NotSaved)
     } else {
         folder_typed(campaign)
     }
 }
 
 pub fn save_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
-    write_folder(campaign, name)
-}
-fn write_folder(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let path = resolve(campaign, name)?;
     fs::create_dir_all(&path).map_err(|error| not_created(&error))?;
     let document = CampaignDocument::load(campaign)?;
@@ -83,48 +80,19 @@ use splat_campaign::file_batch;
 use splat_campaign::note::first_number;
 pub use splat_content_ui::session_notes::*;
 
-#[derive(Clone, Debug)]
-pub struct SessionCopy {
-    campaign: Option<Uuid>,
-    folder: PathBuf,
-    path: PathBuf,
-    expected: Uuid,
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "assign a fresh identity to this session copy"
-)]
-fn new_identity(
-    folder: &Path,
-    campaign: Option<Uuid>,
-    copy: &SessionCopy,
-) -> Result<(Uuid, WriteUndo), String> {
-    let path = &copy.path;
-    let name = path.strip_prefix(&copy.folder).unwrap_or(path).display();
-    if folder != copy.folder || campaign != copy.campaign {
-        return Err(format!(
-            "The campaign or session folder changed. Splat left {name} alone."
-        ));
-    }
-    let unread = |error| format!("{name}: {}", not_read(&error));
-    let resolve = |path: &Path| path.canonicalize().map_err(unread);
-    if folder.as_os_str().is_empty()
-        || !path.starts_with(folder)
-        || !resolve(path)?.starts_with(resolve(folder)?)
-    {
-        return Err(format!(
-            "{name} is outside the current session folder. Nothing was changed."
-        ));
-    }
-    let before = fs::read_to_string(path).map_err(unread)?;
-    if note_identity(path, &before) != Some(copy.expected) {
+/// Give a copy of a session's file an identity of its own.
+fn new_identity(path: &Path, expected: Uuid) -> Result<(Uuid, WriteUndo), String> {
+    let name = path_name(path);
+    let before = fs::read_to_string(path);
+    let before = before.map_err(|error| format!("{name}: {}", not_read(&error)))?;
+    if note_identity(path, &before) != Some(expected) {
         return Err(format!(
             "{name} no longer belongs to that session. Nothing was changed."
         ));
     }
     let id = crate::hermetic::new_uuid();
     let after = patch_fields(&before, &[("session_id", Some(id.to_string().into()))])?;
+    #[allow(clippy::disallowed_methods, reason = "the bytes are checked here")]
     splat_content_ui::file_act::replace_session(path, &before, &after).map(|undo| (id, undo))
 }
 
@@ -212,11 +180,6 @@ pub fn note_path(folder: &Path, number: u32, title: &str) -> PathBuf {
     free_path(folder, &stem, "md")
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static STORAGE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn scan_fault(path: &Path, error: &std::io::Error) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     format!(
@@ -225,18 +188,7 @@ fn scan_fault(path: &Path, error: &std::io::Error) -> String {
     )
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    pub(crate) static FAILING_SCAN: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
-}
-
 pub fn storage_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
-    #[cfg(any(test, feature = "test-support"))]
-    STORAGE_SCANS.with(|scans| scans.set(scans.get() + 1));
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(code) = FAILING_SCAN.with(std::cell::Cell::get) {
-        return Err(scan_fault(folder, &std::io::Error::from_raw_os_error(code)));
-    }
     fn files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         if !root.exists() {
             return Ok(());
@@ -315,266 +267,81 @@ impl StorageCounts {
             }),
         }
     }
+
+    pub fn words(&self, events: usize) -> Option<String> {
+        let words = [
+            crate::design::count(self.notes, "note", "notes"),
+            crate::design::count(events, "event", "events"),
+            crate::design::count(self.templates, "template", "templates"),
+            crate::design::count(self.recordings, "recording", "recordings"),
+        ];
+        let words: Vec<_> = words
+            .into_iter()
+            .filter(|words| !words.is_empty())
+            .collect();
+        let words = match words.is_empty() {
+            true => "Timeline.md".to_owned(),
+            false => splat_campaign::and_list(&words),
+        };
+        (self.files > 0).then_some(words)
+    }
 }
 
-pub(crate) fn move_storage(
-    campaign: &Campaign,
-    name: &str,
-) -> Result<(PathBuf, StorageCounts), String> {
+/// Move each session file to another folder. All files move, or none.
+pub(crate) fn move_storage(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
     let old = folder(campaign)?;
     let new = resolve(campaign, name)?;
-    if old == new {
-        return save_folder(campaign, name).map(|folder| (folder, StorageCounts::default()));
-    }
-    let files = storage_files(&old)?;
-    let moved = StorageCounts::of(&old, &files);
-    let pairs = files
-        .iter()
-        .map(|path| {
-            let relative = path.strip_prefix(&old).map_err(|_| {
-                format!(
-                    "Not moved. {} is outside the session folder.",
-                    path.display()
-                )
-            })?;
-            Ok((path, new.join(relative)))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    if let Some((_, target)) = pairs.iter().find(|(_, target)| target.exists()) {
-        return Err(format!(
-            "Not moved. {} already exists. Choose another folder.",
-            target.display()
-        ));
-    }
-    let mut copied = Vec::new();
-    let result = (|| {
-        for (source, target) in &pairs {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|error| {
-                    TransferFault::Refused {
-                        source: (*source).clone(),
-                        read: false,
-                        error,
-                    }
-                    .words(false)
-                })?;
-            }
-            transfer_file(source, target, false, || {}).map_err(|fault| fault.words(false))?;
-            copied.push((*source, target));
-        }
-        save_folder(campaign, name)
-    })();
-    if let Err(error) = result {
-        let mut errors = vec![error];
-        let mut stranded = false;
-        for (source, target) in copied.into_iter().rev() {
-            if let Err(fault) = transfer_file(target, source, false, || {}) {
-                stranded = true;
-                errors.push(fault.words(true));
-            }
-        }
-        if stranded {
-            errors.push(format!(
-                "The session folder is still {}. Move the files named above back into it, or \
-                 choose {} again.",
-                path_name(&old),
-                path_name(&new)
+    let mut pairs = Vec::new();
+    for source in storage_files(&old)? {
+        let target = new.join(source.strip_prefix(&old).unwrap_or(&source));
+        if target.exists() {
+            let target = target.display();
+            return Err(format!(
+                "Not moved. {target} already exists. Choose another folder."
             ));
         }
-        return Err(errors.join(" "));
+        pairs.push((source, target));
     }
-    Ok((new, moved))
-}
-
-#[derive(Debug)]
-pub(crate) enum TransferFault {
-    Refused {
-        source: PathBuf,
-        read: bool,
-        error: std::io::Error,
-    },
-    BothKept {
-        source: PathBuf,
-        target: PathBuf,
-        error: std::io::Error,
-    },
-    Changed { source: PathBuf, target: PathBuf },
-    Gone {
-        source: PathBuf,
-        copy: Option<PathBuf>,
-    },
-}
-
-impl TransferFault {
-    pub fn words(&self, back: bool) -> String {
-        use crate::world::file_fault::FileFault;
-        let folder = |path: &Path| path.parent().map_or_else(String::new, path_name);
-        let fault = |read: bool, error: &std::io::Error| {
-            let fault = if read {
-                FileFault::read("", error)
-            } else {
-                FileFault::write("", error)
-            };
-            format!("{}. {}", fault.cause(), fault.recovery())
-        };
-        let moved = if back { "moved back" } else { "moved" };
-        match self {
-            Self::Refused {
-                source,
-                read,
-                error,
-            } => format!(
-                "{} was not {moved}. It is still in {}. {}",
-                path_name(source),
-                folder(source),
-                fault(*read, error)
-            ),
-            Self::BothKept {
-                source,
-                target,
-                error,
-            } => format!(
-                "{} was copied to {} but not removed from {}, so it is in both. {} Then delete \
-                 the copy you do not need.",
-                path_name(source),
-                folder(target),
-                folder(source),
-                fault(false, error)
-            ),
-            Self::Changed { source, target } => format!(
-                "{} changed during the move. Both files were kept, in {} and {}.",
-                source.display(),
-                folder(source),
-                folder(target)
-            ),
-            Self::Gone { source, copy } => {
-                let mut words = format!(
-                    "{} was not {moved}: it is no longer in {}. It was moved or deleted outside \
-                     Splat.",
-                    path_name(source),
-                    folder(source)
-                );
-                if let Some(copy) = copy {
-                    words.push_str(&format!(" A copy is in {}.", folder(copy)));
-                }
-                words
+    let mut moved = 0;
+    let result = pairs.iter().try_for_each(|(source, target)| {
+        transfer_file(source, target)?;
+        moved += 1;
+        Ok(())
+    });
+    let result = result.and_then(|()| save_folder(campaign, name));
+    result.map_err(|mut why| {
+        for (source, target) in pairs[..moved].iter().rev() {
+            if let Err(stuck) = transfer_file(target, source) {
+                let old = old.display();
+                why.push_str(&format!(" {stuck} Move it back to {old} by hand."));
             }
         }
-    }
+        why
+    })
 }
 
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FailAt {
-    Start,
-    Remove,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static FAILING_TRANSFERS: std::cell::Cell<Option<(u32, i32, FailAt)>> =
-        const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-fn failing_transfer(at: FailAt) -> Option<std::io::Error> {
-    let (left, code, step) = FAILING_TRANSFERS.with(std::cell::Cell::get)?;
-    if step != at {
-        return None;
-    }
-    if left == 0 {
-        Some(std::io::Error::from_raw_os_error(code))
-    } else {
-        FAILING_TRANSFERS.with(|failing| failing.set(Some((left - 1, code, step))));
-        None
-    }
-}
-
-fn transfer_file(
-    source: &Path,
-    target: &Path,
-    force_copy: bool,
-    before_delete: impl FnOnce(),
-) -> Result<(), TransferFault> {
-    let refused = |read| {
-        move |error| TransferFault::Refused {
-            source: source.to_owned(),
-            read,
-            error,
-        }
+fn transfer_file(source: &Path, target: &Path) -> Result<(), String> {
+    use crate::world::file_fault::FileFault;
+    let not_moved = |error: std::io::Error| {
+        let fault = FileFault::write("", &error);
+        let (cause, recovery) = (fault.cause(), fault.recovery());
+        format!("{} was not moved. {cause}. {recovery}", source.display())
     };
-    let refused_source = |read| {
-        move |error: std::io::Error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                TransferFault::Gone {
-                    source: source.to_owned(),
-                    copy: None,
-                }
-            } else {
-                refused(read)(error)
-            }
-        }
-    };
-    let gone_after_copy = || TransferFault::Gone {
-        source: source.to_owned(),
-        copy: Some(target.to_owned()),
-    };
-    #[cfg(test)]
-    if let Some(error) = failing_transfer(FailAt::Start) {
-        return Err(refused_source(false)(error));
+    fs::create_dir_all(target.parent().unwrap_or(target)).map_err(not_moved)?;
+    match file_batch::move_new(source, target) {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
+        moved => return moved.map_err(not_moved),
     }
-    let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
-    let target_folder = target.parent().ok_or_else(gone).map_err(refused(false))?;
-    #[cfg(target_os = "linux")]
-    if !force_copy {
-        match file_batch::move_new(source, target) {
-            Ok(()) => {
-                if let Some(source_folder) = source.parent() {
-                    drop(sync_folder_io(source_folder));
-                }
-                drop(sync_folder_io(target_folder));
-                return Ok(());
-            }
-            Err(error) if error.raw_os_error() != Some(libc::EXDEV) => {
-                return Err(refused_source(false)(error));
-            }
-            Err(_) => {}
-        }
-    }
-    let bytes = fs::read(source).map_err(refused_source(true))?;
-    file_batch::create(target, &bytes).map_err(refused(false))?;
-    let both = |error| TransferFault::BothKept {
-        source: source.to_owned(),
-        target: target.to_owned(),
-        error,
-    };
-    sync_folder_io(target_folder).map_err(both)?;
-    before_delete();
-    use splat_campaign::file_batch::{Refusal, remove_read};
-    let remove_failed = |error: std::io::Error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            gone_after_copy()
-        } else {
-            both(error)
-        }
-    };
-    #[cfg(test)]
-    if let Some(error) = failing_transfer(FailAt::Remove) {
-        return Err(remove_failed(error));
-    }
-    match remove_read(source, &bytes) {
-        Ok(_) => Ok(()),
-        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) if !source.exists() => {
-            Err(gone_after_copy())
-        }
-        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => {
-            Err(TransferFault::Changed {
-                source: source.to_owned(),
-                target: target.to_owned(),
-            })
-        }
-        Err(Refusal::Io(failed)) => Err(remove_failed(failed.error)),
-    }
+    let bytes = fs::read(source).map_err(not_moved)?;
+    file_batch::create(target, &bytes).map_err(not_moved)?;
+    file_batch::remove_read(source, &bytes).map_err(|refusal| {
+        let target = target.display();
+        format!(
+            "{} A copy is in {target}. Both files were kept.",
+            refusal.words(source)
+        )
+    })?;
+    Ok(())
 }
 
 fn require_folder(folder: &Path) -> Result<(), String> {
@@ -696,7 +463,7 @@ fn not_read(error: &std::io::Error) -> String {
     file_batch::not_saved_because(&fault)
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Template {
     pub name: String,
     pub path: Option<PathBuf>,
@@ -826,11 +593,13 @@ pub(crate) fn not_put_back(path: &Path, refusal: &file_batch::Refusal) -> String
     refusal.words(path)
 }
 
+pub fn file_stem(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default();
+    stem.to_string_lossy().into_owned()
+}
+
 pub fn recording_title(path: &Path) -> String {
-    let stem = path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let stem = file_stem(path);
     match stem.split_once(' ') {
         Some((date, time)) => format!("{date} {}", time.replace('-', ":")),
         None => stem,
@@ -845,21 +614,88 @@ pub struct Recording {
     pub seconds: Option<u64>,
     pub bytes: u64,
     pub transcript: bool,
-    pub(crate) audio: crate::processing::AudioPlan,
+    pub audio: crate::processing::AudioPlan,
     pub summary: bool,
     pub marked: bool,
     pub first: bool,
     pub review: bool,
     pub warning: Option<String>,
     pub status: Option<String>,
-    pub(crate) markers: Vec<std::sync::Arc<page::Suggestion>>,
+    pub markers: Vec<std::sync::Arc<Suggestion>>,
 }
 
 impl Recording {
+    pub fn read(path: &Path, session: Uuid) -> Self {
+        use crate::processing as made;
+        Self {
+            name: file_stem(path),
+            title: recording_title(path),
+            seconds: crate::recording::Layout::read(path)
+                .ok()
+                .map(|layout| layout.seconds()),
+            bytes: fs::metadata(path).map_or(0, |metadata| metadata.len()),
+            transcript: made::transcript_path(path).exists(),
+            audio: made::AudioPlan::read(path),
+            summary: made::summary_path(path).exists(),
+            marked: made::marked_path(path).exists(),
+            first: made::cleaned_path(path).exists(),
+            review: made::review_path(path).exists(),
+            warning: fs::read_to_string(made::warning_path(path)).ok(),
+            status: fs::read_to_string(path.with_extension("state.txt")).ok(),
+            markers: Suggestion::list(path, session),
+            path: path.to_owned(),
+        }
+    }
+
     pub fn check_missing(&self) -> bool {
         self.warning
             .as_deref()
             .is_some_and(|warning| warning.contains(crate::processing::NO_CHECK_WARNING))
+    }
+}
+
+/// An event that processing marked in a recording's text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggestion {
+    pub made: page::Made,
+    /// Its place among the markers of that text, and in the recording's list.
+    pub nth: usize,
+    pub index: usize,
+    pub source: crate::timeline::RecordedMarker,
+}
+
+impl Suggestion {
+    fn list(path: &Path, session: Uuid) -> Vec<std::sync::Arc<Self>> {
+        use page::Made;
+        let name = file_stem(path);
+        let mut list = Vec::new();
+        for made in [Made::Marked, Made::Summary] {
+            let text = fs::read_to_string(made.path(path)).unwrap_or_default();
+            let markers = crate::timeline::parse_markers(body_of(&text)).into_iter();
+            for (nth, marker) in markers.enumerate() {
+                list.push(std::sync::Arc::new(Self {
+                    made,
+                    nth,
+                    index: list.len(),
+                    source: crate::timeline::RecordedMarker::new(session, &name, marker),
+                }));
+            }
+        }
+        list
+    }
+
+    /// The text that holds the marker, if it still does.
+    pub fn text(&self, path: &Path) -> Option<String> {
+        let text = fs::read_to_string(self.made.path(path)).ok()?;
+        let markers = crate::timeline::parse_markers(body_of(&text));
+        (markers.get(self.nth) == Some(&self.source.marker)).then_some(text)
+    }
+
+    pub fn title(&self) -> &str {
+        match self.source.marker.title.as_str() {
+            "" => self.source.marker.kind.word(),
+            title => title,
+        }
     }
 }
 
@@ -878,11 +714,8 @@ fn read_recordings(folder: &Path, session: Uuid) -> (Vec<Recording>, Option<Stri
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Default::default(),
         Err(error) => return recording_entries(&directory, session, std::iter::once(Err(error))),
     };
-    recording_entries(
-        &directory,
-        session,
-        entries.map(|entry| entry.map(|file| file.path())),
-    )
+    let entries = entries.map(|entry| entry.map(|file| file.path()));
+    recording_entries(&directory, session, entries)
 }
 
 fn recording_entries(
@@ -890,62 +723,34 @@ fn recording_entries(
     session: Uuid,
     entries: impl Iterator<Item = std::io::Result<PathBuf>>,
 ) -> (Vec<Recording>, Option<String>) {
-    let fault = |error: std::io::Error| {
-        format!(
-            "Splat could not list all recordings in {}. {}",
-            directory.display(),
-            splat_content::file_fault::cause(&error)
-        )
-    };
     let mut problem = None;
-    let paths: std::collections::BTreeSet<PathBuf> = entries
-        .filter_map(|entry| entry.map_err(|error| problem = Some(fault(error))).ok())
-        .filter_map(|path| {
-            let name = path.file_name()?.to_str()?;
-            crate::recording::EXTENSIONS
-                .iter()
-                .find_map(|suffix| name.strip_suffix(suffix))
-                .map(|stem| path.with_file_name(format!("{stem}.wav")))
-        })
-        .collect();
-    let mut recordings: Vec<Recording> = paths
-        .into_iter()
-        .map(|path| Recording {
-            name: path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            title: recording_title(&path),
-            seconds: crate::recording::Layout::read(&path)
-                .ok()
-                .map(|l| l.seconds()),
-            bytes: fs::metadata(&path).map_or(0, |metadata| metadata.len()),
-            transcript: crate::processing::transcript_path(&path).exists(),
-            audio: crate::processing::AudioPlan::read(&path),
-            summary: crate::processing::summary_path(&path).exists(),
-            marked: crate::processing::marked_path(&path).exists(),
-            first: crate::processing::cleaned_path(&path).exists(),
-            review: crate::processing::review_path(&path).exists(),
-            warning: fs::read_to_string(crate::processing::warning_path(&path)).ok(),
-            status: fs::read_to_string(path.with_extension("state.txt")).ok(),
-            markers: page::Suggestion::list(&path, session),
-            path,
-        })
-        .collect();
-    recordings.sort_by(|a, b| b.name.cmp(&a.name));
-    (recordings, problem)
+    let mut paths = std::collections::BTreeSet::new();
+    for entry in entries {
+        match entry {
+            Ok(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let mut suffixes = crate::recording::EXTENSIONS.iter();
+                if let Some(stem) = suffixes.find_map(|suffix| name.strip_suffix(suffix)) {
+                    paths.insert(path.with_file_name(format!("{stem}.wav")));
+                }
+            }
+            Err(error) => {
+                problem = Some(format!(
+                    "Splat could not list all recordings in {}. {}",
+                    directory.display(),
+                    splat_content::file_fault::cause(&error)
+                ));
+            }
+        }
+    }
+    let newest_first = paths.iter().rev();
+    let recordings = newest_first.map(|path| Recording::read(path, session));
+    (recordings.collect(), problem)
 }
 
 fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
     let directory = recordings_folder(folder, session);
     directory.join(format!("{}.wav", crate::hermetic::local_stamp()))
-}
-
-pub(crate) fn not_deleted(path: &Path, error: &std::io::Error) -> String {
-    format!(
-        "Not deleted. {}",
-        not_done(path, error, file_batch::Act::Delete)
-    )
 }
 
 pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
@@ -956,7 +761,7 @@ fn not_done(path: &Path, error: &std::io::Error, act: file_batch::Act) -> String
     crate::world::file_fault::FileFault::of(act, path_name(path), error).message()
 }
 
-fn path_name(path: &Path) -> String {
+pub fn path_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -986,22 +791,18 @@ fn failing_remove(path: &Path) -> Option<std::io::Error> {
 }
 
 fn made_from(recording: &Path) -> [(&'static str, PathBuf); 6] {
+    use crate::processing as made;
     [
-        (
-            "raw transcript",
-            crate::processing::transcript_path(recording),
-        ),
-        ("summary", crate::processing::summary_path(recording)),
-        (
-            "final transcript",
-            crate::processing::marked_path(recording),
-        ),
-        ("first pass", crate::processing::cleaned_path(recording)),
-        ("review", crate::processing::review_path(recording)),
-        ("warning", crate::processing::warning_path(recording)),
+        ("raw transcript", made::transcript_path(recording)),
+        ("summary", made::summary_path(recording)),
+        ("final transcript", made::marked_path(recording)),
+        ("first pass", made::cleaned_path(recording)),
+        ("review", made::review_path(recording)),
+        ("warning", made::warning_path(recording)),
     ]
 }
 
+/// A recording and its files as the question before the delete showed them.
 #[derive(Clone, Debug)]
 pub struct RecordingShown {
     pub path: PathBuf,
@@ -1012,205 +813,86 @@ pub struct RecordingShown {
 }
 
 impl RecordingShown {
-    pub fn contents(&self) -> String {
-        self.audio
-            .iter()
-            .map(|_| "audio")
-            .chain(
-                self.made
-                    .iter()
-                    .filter_map(|(label, _, print)| print.is_some().then_some(*label)),
-            )
-            .chain(self.status.then_some("recording status"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
     pub fn of(path: &Path) -> Self {
+        let print = |made: &Path| {
+            let bytes = fs::read(made).ok()?;
+            Some(file_batch::Print::of(&bytes))
+        };
         Self {
             path: path.to_owned(),
             bin: file_batch::trash::Bin::of(path.parent().unwrap_or(path)),
             audio: file_batch::Identity::of(path).ok(),
             status: path.with_extension("state.txt").is_file(),
             made: made_from(path)
-                .into_iter()
                 .map(|(label, made)| {
-                    let print = fs::read(&made)
-                        .ok()
-                        .map(|bytes| file_batch::Print::of(&bytes));
+                    let print = print(&made);
                     (label, made, print)
                 })
-                .collect(),
+                .into(),
         }
+    }
+
+    pub fn contents(&self) -> String {
+        let made = self.made.iter();
+        let made = made.filter_map(|(label, _, print)| print.is_some().then_some(*label));
+        let files = self.audio.iter().map(|_| "audio").chain(made);
+        let files = files.chain(self.status.then_some("recording status"));
+        files.collect::<Vec<_>>().join(", ")
     }
 }
 
-pub fn delete_recording(shown: &RecordingShown) -> RecordingDeleted {
+/// Remove the files that the question showed: the audio last, and no file that changed since.
+/// Says what went and what stays, or where it stopped.
+pub fn delete_recording(shown: &RecordingShown) -> Result<String, String> {
     use file_batch::{Refusal, Seen};
-    let summary = crate::processing::summary_path(&shown.path);
-    let trashed = shown.bin.is_trash();
-    let mut result = RecordingDeleted {
-        trashed,
-        ..RecordingDeleted::default()
+    let act = match shown.bin.is_trash() {
+        true => file_batch::Act::Trash,
+        false => file_batch::Act::Delete,
     };
-    let refused = |path: &Path, error: &std::io::Error| {
-        not_done(
-            path,
-            error,
-            if trashed {
-                file_batch::Act::Trash
-            } else {
-                file_batch::Act::Delete
-            },
-        )
-    };
-    let put = |list: &mut Vec<String>, path: &Path| {
-        if path == shown.path {
-            list.insert(0, path_name(path));
-        } else {
-            list.push(path_name(path));
-        }
-    };
-    let files: Vec<_> = shown
-        .made
-        .iter()
-        .map(|(_, path, print)| (path, print))
-        .chain(std::iter::once((&shown.path, &None)))
-        .collect();
-    for (at, &(path, print)) in files.iter().enumerate() {
-        let stop = |result: &mut RecordingDeleted, words: String| {
-            result.stopped = Some(words);
-            result.left = files[at + 1..]
-                .iter()
-                .filter(|(path, _)| path.exists())
-                .count();
-        };
-        if let Some(error) = failing_remove(path) {
-            stop(&mut result, refused(path, &error));
-            return result;
-        }
-        let removed = match (print, &shown.audio) {
-            (Some(print), _) => file_batch::discard(path, Seen::Print(print), &shown.bin),
-            (None, Some(audio)) if path == &shown.path => {
-                file_batch::discard(path, Seen::Identity(audio), &shown.bin)
-            }
-            (None, _) => {
-                if path.exists() {
-                    put(&mut result.kept, path);
-                }
-                continue;
-            }
+    let (mut gone, mut kept, mut stopped) = (Vec::new(), Vec::new(), None);
+    let made = shown.made.iter();
+    let made = made.map(|(_, path, print)| (path, print.as_ref().map(Seen::Print)));
+    let audio = shown.audio.as_ref().map(Seen::Identity);
+    for (path, seen) in made.chain([(&shown.path, audio)]) {
+        let removed = match (failing_remove(path), seen) {
+            (Some(error), _) => Err(Refusal::Io(file_batch::Failed::new(act)(error))),
+            (None, Some(seen)) => file_batch::discard(path, seen, &shown.bin).map(|_| true),
+            (None, None) => Ok(false),
         };
         match removed {
-            Ok(_) => {
-                result.summary_removed |= path == &summary;
-                put(&mut result.gone, path);
+            Ok(true) => gone.push(path_name(path)),
+            Ok(false) | Err(Refusal::Changed | Refusal::Exists) => {
+                kept.extend(path.exists().then(|| path_name(path)));
             }
-            Err(Refusal::Changed | Refusal::Exists) if path.exists() => {
-                put(&mut result.kept, path);
-            }
-            Err(Refusal::Changed | Refusal::Exists) => put(&mut result.missing, path),
-            Err(refusal @ (Refusal::Io(_) | Refusal::Unreadable(_))) => {
-                let words = refusal.words(path);
-                stop(&mut result, words);
-                return result;
+            Err(refusal) => {
+                stopped = Some(refusal.words(path));
+                break;
             }
         }
     }
     let state = file_batch::owned::Owned::RecordingState {
         recording: &shown.path,
     };
-    let error = failing_remove(&state.path()).map_or_else(|| file_batch::owned::remove(state), Err);
-    if let Err(error) = error {
-        result.stopped = Some(not_done(&state.path(), &error, file_batch::Act::Delete));
+    if stopped.is_none() {
+        let error = failing_remove(&state.path());
+        let removed = error.map_or_else(|| file_batch::owned::remove(state), Err);
+        stopped = removed
+            .err()
+            .map(|error| not_done(&state.path(), &error, file_batch::Act::Delete));
     }
-    result
-}
-
-#[derive(Debug, Default, PartialEq)]
-pub struct RecordingDeleted {
-    pub trashed: bool,
-    pub gone: Vec<String>,
-    pub(crate) summary_removed: bool,
-    pub kept: Vec<String>,
-    pub missing: Vec<String>,
-    pub stopped: Option<String>,
-    pub left: usize,
-}
-
-impl RecordingDeleted {
-    pub fn tone(&self) -> crate::design::Tone {
-        if self.stopped.is_some() {
-            crate::design::Tone::Error
-        } else if self.kept.is_empty() && self.missing.is_empty() {
-            crate::design::Tone::Success
-        } else {
-            crate::design::Tone::Warning
-        }
+    let names = splat_campaign::and_list(&gone);
+    let mut words = match shown.bin.is_trash() {
+        _ if gone.is_empty() => "Nothing was deleted.".to_owned(),
+        true => format!("Moved {names} to the Trash."),
+        false => format!("Deleted {names}."),
+    };
+    if !kept.is_empty() {
+        let kept = splat_campaign::and_list(&kept);
+        words.push_str(&format!(" Kept {kept}: changed after you chose Delete."));
     }
-
-    pub fn brief(&self) -> String {
-        let mut facts = Vec::new();
-        if let Some(reason) = &self.stopped {
-            facts.push(reason.clone());
-            if self.left > 0 {
-                facts.push("The other files stay.".to_owned());
-            }
-        }
-        for name in &self.kept {
-            let what = if name.ends_with(".summary.md") {
-                "summary"
-            } else if name.ends_with(".wav") {
-                "recording"
-            } else {
-                "file"
-            };
-            facts.push(format!("Kept the changed {what} ({name})."));
-        }
-        for name in &self.missing {
-            facts.push(format!("{name} was already missing."));
-        }
-        let files = crate::design::count(self.gone.len(), "file", "files");
-        facts.push(match (self.gone.is_empty(), self.trashed) {
-            (true, _) => "Nothing was deleted.".to_owned(),
-            (false, true) => format!("Moved {files} to the Trash."),
-            (false, false) => format!("Deleted {files} for good."),
-        });
-        facts.join(" ")
-    }
-
-    pub fn words(&self) -> String {
-        fn names(list: &[String]) -> String {
-            match list {
-                [] => String::new(),
-                [one] => one.clone(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            }
-        }
-        let mut words = match (self.gone.is_empty(), self.trashed) {
-            (true, _) => "Nothing was deleted.".to_owned(),
-            (false, true) => format!("Moved {} to the Trash.", names(&self.gone)),
-            (false, false) => format!("Deleted {}.", names(&self.gone)),
-        };
-        if !self.kept.is_empty() {
-            let they = if self.kept.len() == 1 { "it" } else { "they" };
-            words.push_str(&format!(
-                " Splat kept {}: {they} changed on disk after you chose Delete.",
-                names(&self.kept)
-            ));
-        }
-        if !self.missing.is_empty() {
-            let is = if self.missing.len() == 1 { "is" } else { "are" };
-            words.push_str(&format!(" {} {is} no longer there.", names(&self.missing)));
-        }
-        if let Some(stopped) = &self.stopped {
-            words.push(' ');
-            words.push_str(stopped);
-            if self.left > 0 {
-                words.push_str(" Splat stopped there, so the other files stay.");
-            }
-        }
-        words
+    match stopped {
+        Some(why) => Err(format!("{words} {why} The other files stay.")),
+        None => Ok(words),
     }
 }
 
@@ -1929,7 +1611,7 @@ impl NoteFile for SessionNote {
 #[derive(Clone)]
 pub struct Draft {
     core: FileDraft<SessionNote>,
-    search_folder: PathBuf,
+    pub search_folder: PathBuf,
     pub restored: Option<Uuid>,
     pub dropped: Option<Dropped>,
     rewards: Option<(RewardsRecord, String)>,
@@ -1974,8 +1656,6 @@ impl Draft {
     }
 
     fn open_for(path: &Path, note: Option<Uuid>) -> Result<Self, Refused> {
-        #[cfg(any(test, feature = "test-support"))]
-        page::NOTE_READS.with(|reads| reads.set(reads.get() + 1));
         Ok(Self::from_core(FileDraft::open(path, SessionNote, note)?))
     }
 
@@ -2252,19 +1932,6 @@ impl Draft {
             return Err(ActFault::NotSaved(self.problem().unwrap_or_default(), undo));
         }
         Ok(undo)
-    }
-
-    fn write_act(&mut self, words: String) -> Result<(ActUndo, WriteUndo), String> {
-        if self.unsaved() && self.save_now().is_none() {
-            return Err(self.problem().unwrap_or_default());
-        }
-        let act = self.core.act(None, &words, false);
-        self.dropped = None;
-        let wrote = self
-            .save_now()
-            .ok_or_else(|| self.problem().unwrap_or_default())?;
-        let undo = WriteUndo::of(&wrote).ok_or("A note changed while it was written.")?;
-        Ok((act, undo))
     }
 
     fn rewards_now(&self) -> Option<&RewardsRecord> {

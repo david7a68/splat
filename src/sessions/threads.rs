@@ -1,16 +1,11 @@
 //! A World reader shows open tasks from the note being played. Carry over owns the
 //! section rule. Earlier sessions are sources for reading only.
-use super::{Played, Sessions, carry, kept::OfSession, plan::NoteSource};
+use super::{Played, Sessions, carry, plan::NoteSource};
 use crate::{
-    design::{
-        self,
-        outcome::{Done, FaultMessage, Messages, PaneFrame, Verb},
-        results::{Ends, Kept, Ticket},
-    },
     lookup::{ContentIndex, NoteFile},
     note_editor::comments::{Commented, without_comments},
-    sessions::{ActFault, Apply, Draft, Kind, Note, NoteUndo, headings, task_mark, task_parts},
-    world::{self, FooterAct, Go},
+    sessions::{ActFault, Apply, Draft, Kind, headings, task_mark, task_parts},
+    world::{self, Go},
 };
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
@@ -166,37 +161,12 @@ fn completing_a_thread_changes_only_its_visible_box() {
     );
 }
 
-struct Changed {
-    owner: OfSession,
-    subjects: Vec<Uuid>,
-    verb: Verb,
-    label: String,
-    undo: NoteUndo,
-}
-
-impl Kept for Changed {
-    type Owner = OfSession;
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> OfSession {
-        self.owner.clone()
-    }
-}
-
 #[derive(Default)]
 pub(super) struct State {
     cache: Option<((Uuid, NoteSource, u64), Arc<Threads>)>,
-    results: design::Results<OfSession, Changed>,
-    error: Option<(Uuid, Uuid, String)>,
 }
 
 impl Sessions {
-    fn thread_owner(&self, session: Uuid) -> Option<OfSession> {
-        Some(OfSession {
-            root: self.folder.clone()?,
-            session: Some(session),
-        })
-    }
-
     pub fn open_threads(&mut self, index: &ContentIndex) -> Option<Arc<Threads>> {
         let Played::Session(session) = self.played_session() else {
             return None;
@@ -205,7 +175,7 @@ impl Sessions {
         if !note.also.is_empty() {
             return None;
         }
-        let path = note.path.clone();
+        let (path, label) = (note.path.clone(), note.label());
         let seen = self.note_source(session, &path);
         let key = (session, seen, index.generation());
         if let Some((old, view)) = &self.threads.cache
@@ -213,20 +183,9 @@ impl Sessions {
         {
             return Some(view.clone());
         }
-        let label = self.gv_note_of(session)?.label();
         let body = self.source_words(session, seen)?;
-        let root = self.campaign_root()?;
-        let source = NoteFile::session(&root, &path);
+        let source = NoteFile::session(&self.campaign_root()?, &path);
         let view = Arc::new(Threads::read(session, label, &source, body, index));
-        let owner = self.thread_owner(session)?;
-        if self
-            .threads
-            .results
-            .get(&owner)
-            .is_some_and(|result| result.value().undo.after() != body)
-        {
-            self.threads.results.owner_changed(&owner);
-        }
         self.threads.cache = Some((key, view.clone()));
         Some(view)
     }
@@ -239,28 +198,11 @@ impl Sessions {
         if self.played_session() != Played::Session(session) || self.draft_held() {
             return Err(ActFault::Changed);
         }
-        let note = self.gv_note_of(session).ok_or(ActFault::Missing)?;
-        if !note.also.is_empty() {
-            return Err(ActFault::OtherNote);
-        }
-        let path = note.path.clone();
-        let result = if let Some(draft) = self.session_draft(session) {
-            if draft.path != path {
-                return Err(ActFault::Changed);
-            }
-            act(draft)
-        } else {
-            let mut draft = Draft::open_for(&path, Some(session))
-                .map_err(ActFault::from)?
-                .in_campaign(self.campaign_root().as_deref());
-            let result = act(&mut draft);
-            self.read_note_again(session, &path);
-            result
-        };
         self.threads.cache = None;
-        result
+        self.with_note(session, act)
     }
 
+    /// Add or complete a thread of the story `subject` in the note of the played session.
     pub fn change_thread(
         &mut self,
         index: &ContentIndex,
@@ -268,128 +210,48 @@ impl Sessions {
         subject: Uuid,
         change: Edit,
     ) -> bool {
-        let Some(owner) = self.thread_owner(session) else {
-            return false;
-        };
-        let (verb, words) = match &change {
-            Edit::Complete(thread) => (Verb::Tick, &thread.line),
-            Edit::Add(words) => (Verb::Add, words),
+        let line = match &change {
+            Edit::Complete(thread) => &thread.line,
+            Edit::Add(words) => words,
         };
         let (Some(root), Some(note)) = (self.campaign_root(), self.gv_note_of(session)) else {
             return false;
         };
-        let subjects = linked(index, &NoteFile::session(&root, &note.path), words);
-        if !subjects.contains(&subject) {
-            self.threads.error = Some((
-                session,
-                subject,
-                "Include a link to this note in the thread.".into(),
-            ));
+        let label = note.label();
+        if !linked(index, &NoteFile::session(&root, &note.path), line).contains(&subject) {
+            self.thread_acts
+                .refuse("Include a link to this note in the thread.");
             return false;
         }
         let result = self.with_thread_note(session, |draft| {
             draft.apply(session, Apply::Now, |body| change.patch(body))
         });
-        match result {
+        let undo = match result {
             Err(ActFault::NotSaved(why, _)) if self.session_draft(session).is_none() => {
-                self.threads.error = Some((session, subject, why.to_string()));
-                false
+                self.thread_acts.refuse(why);
+                return false;
             }
-            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => {
-                let label = self
-                    .gv_note_of(session)
-                    .map(Note::label)
-                    .unwrap_or_default();
-                self.threads.error = None;
-                self.threads.results.record(Changed {
-                    owner,
-                    subjects,
-                    verb,
-                    label,
-                    undo,
-                });
-                true
+            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => undo,
+            Err(fault) => {
+                self.thread_acts.refuse(fault.words());
+                return false;
             }
-            result => {
-                self.threads.error = result
-                    .err()
-                    .map(|fault| (session, subject, fault.words().to_owned()));
-                false
-            }
-        }
-    }
-
-    pub fn thread_messages<'f>(
-        &mut self,
-        index: &ContentIndex,
-        subject: Uuid,
-        frame: &'f PaneFrame,
-        messages: &mut Messages<'f, FooterAct>,
-    ) {
-        let Some(threads) = self.open_threads(index) else {
-            return;
         };
-        let Some(owner) = self.thread_owner(threads.session) else {
-            return;
+        let (done, verb) = match change {
+            Edit::Complete(_) => ("Completed", "complete"),
+            Edit::Add(_) => ("Added", "add"),
         };
-        if let Some(result) = self
-            .threads
-            .results
-            .get(&owner)
-            .filter(|shown| shown.value().subjects.contains(&subject))
-        {
-            let undo = &result.value().undo;
-            let saved = !(self.draft.as_ref()).is_some_and(|draft| undo.waits(draft));
-            messages.kept(result.outcome(frame, |change| {
-                Done::new(change.verb, "thread")
-                    .within(change.label.clone())
-                    .undo(FooterAct::UndoThread)
-                    .into()
-            }));
-            if !saved {
-                messages.outcome(FaultMessage::new(&world::ReaderFault::Action(
-                    "The thread is in the session draft. Save the session note.".into(),
-                )));
-            }
-        }
-        if let Some((_, _, why)) = self
-            .threads
-            .error
-            .as_ref()
-            .filter(|(session, id, _)| *session == threads.session && *id == subject)
-        {
-            messages.outcome(FaultMessage::new(&world::ReaderFault::Action(why.clone())));
-        }
-    }
-
-    pub fn undo_thread(&mut self, subject: Uuid, ticket: Ticket) {
-        let Some(shown) = self.threads.results.get_by(&ticket) else {
-            return;
-        };
-        let change = shown.value();
-        let Some(session) = change.owner.session else {
-            return;
-        };
-        let Some(owner) = self.thread_owner(session) else {
-            return;
-        };
-        if !change.subjects.contains(&subject) || owner != change.owner {
-            return;
-        }
-        let undo = change.undo.clone();
-        match self.with_thread_note(session, |draft| undo.undo(draft)) {
-            Ok(()) => {
-                if self
-                    .threads
-                    .results
-                    .undo(&ticket, &owner.root)
-                    .take()
-                    .is_some()
-                {
-                    self.threads.error = None;
+        let words = format!("{done} the thread in {label}.");
+        let act = format!("Undo {verb} thread");
+        self.thread_acts.done(subject, words, act, move |sessions| {
+            match sessions.with_thread_note(session, |draft| undo.undo(draft)) {
+                Ok(()) | Err(ActFault::NotSaved(..)) => {
+                    sessions.wants_index_refresh = true;
+                    Ok(())
                 }
+                Err(fault) => Err(fault.words().to_owned()),
             }
-            Err(fault) => self.threads.error = Some((session, subject, fault.words().to_owned())),
-        }
+        });
+        true
     }
 }

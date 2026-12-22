@@ -1,20 +1,19 @@
 //! Carry-over (F5 of `docs/design/session-cycle.md`): what the last session left, added to this
 //! session's note in one act with its exact Undo; and an embed of a session note's heading,
-use super::gpui_facade::{NotePreview, NotePreviews, PreviewContent};
+use super::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use super::{Plan, Sessions, written_prose};
 use crate::note_editor::comments::Commented;
 use crate::{
     content_workspace::patch_fields,
     design::{self},
     sessions::{
-        ActFault, Headings, Kind, Note, NoteUndo, PlanLine, body_of, headings, list_recordings,
+        ActFault, Headings, Kind, Note, PlanLine, body_of, headings, list_recordings,
         properties_yaml, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
 };
 #[cfg(test)]
 use crate::{encounter_run::RunGroup, encounters::PlanFight};
-use design::results::{Cause, FailedAct, Fallback, File, Name, Recovery, Refusal, Step};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
@@ -598,111 +597,19 @@ pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Unca
     Ok((text, offer))
 }
 
-enum Outcome {
-    Done {
-        words: String,
-        undo: NoteUndo,
-        seen: u64,
-        from: String,
-    },
-    Refused { refusal: Refusal, seen: u64 },
-    UndoNotSaved { seen: u64 },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CarryOwner {
-    session: Uuid,
-}
-
-design::results::result_scope!(CarryOwner, ());
-
-struct CarryMark(CarryOwner);
-
-impl design::results::Kept for CarryMark {
-    type Owner = CarryOwner;
-    const ENDS: design::results::Ends = design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> CarryOwner {
-        self.0.clone()
-    }
-}
-
-fn carry_refusal(fault: &ActFault, from: &str, into: &str, undo: bool) -> Refusal {
-    let name = |name: &str, fallback| Name::new(name).unwrap_or(Name::fallback(fallback));
-    let (from, into) = (
-        name(from, Fallback::ThatSession),
-        name(into, Fallback::ThatSession),
-    );
-    let (cause, step) = super::kept::note_cause(fault, undo);
-    let act = if undo {
-        FailedAct::CarryNotUndone { from, into }
-    } else {
-        FailedAct::NotCarried { from, into }
-    };
-    Refusal::new(act, cause, Recovery::First(step))
-}
-
+/// What the notes tell again only when they change.
 #[derive(Default)]
 pub(super) struct Carries {
-    results: BTreeMap<Uuid, Outcome>,
-    marks: design::Results<CarryOwner, CarryMark>,
     read: Option<(ReadKey, NotePreviews)>,
     embeds: Option<(EmbedKey, Embeds)>,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) read_counts: crate::test_support::Counts,
     preparing: Option<(PreparingKey, bool)>,
 }
 
-type PreparingKey = (
-    Uuid,
-    Option<Uuid>,
-    Option<Uuid>,
-    crate::design::memo::Revision,
-);
+type PreparingKey = (Uuid, Option<Uuid>, Option<Uuid>, design::memo::Revision);
 
 impl Carries {
-    fn record(&mut self, session: Uuid, outcome: Outcome) {
-        self.results.insert(session, outcome);
-        self.marks.record(CarryMark(CarryOwner { session }));
-    }
-
-    fn end(&mut self, session: Uuid) {
-        self.results.remove(&session);
-        self.marks.owner_changed(&CarryOwner { session });
-    }
-
     pub(super) fn scanned(&mut self) {
-        self.read = None;
-        self.embeds = None;
-        self.preparing = None;
-    }
-
-    pub(super) fn moved(&mut self, from: &Path, to: &Path) {
-        self.read = None;
-        self.embeds = None;
-        for outcome in self.results.values_mut() {
-            if let Outcome::Done { undo, .. } = outcome {
-                undo.moved(from, to);
-            }
-        }
-    }
-
-    fn end_what_changed(&mut self, session: Uuid, draft: Option<&crate::sessions::Draft>) {
-        let Some(draft) = draft else {
-            return;
-        };
-        let revision = draft.revision();
-        let ended = match self.results.get_mut(&session) {
-            Some(Outcome::Done { undo, seen, .. }) if *seen != revision => {
-                *seen = revision;
-                !undo.live(draft)
-            }
-            Some(Outcome::Refused { seen, .. }) => *seen != revision,
-            Some(Outcome::UndoNotSaved { seen }) => *seen != revision || !draft.unsaved(),
-            _ => false,
-        };
-        if ended {
-            self.end(session);
-        }
+        *self = Self::default();
     }
 }
 
@@ -781,6 +688,7 @@ impl Sessions {
         }
     }
 
+    /// Add what the last session left to the open note, if it still is what the DM was shown.
     pub(super) fn carry_over(
         &mut self,
         session: Uuid,
@@ -794,211 +702,59 @@ impl Sessions {
         let Some(previous) = self.notes.iter().find(|note| note.id == previous) else {
             return;
         };
-        let shown = self
-            .last_time
-            .as_ref()
-            .and_then(|(_, last)| last.as_ref()?.source.clone());
-        let now = self.carry_source(previous, plan, book);
-        let into_label = self
-            .notes
-            .iter()
-            .find(|note| note.id == session)
-            .map_or_else(String::new, Note::label);
-        let from_label = match &now {
-            Some(Ok(source)) => self
-                .notes
-                .iter()
-                .find(|note| note.id == source.id)
-                .map_or_else(|| source.name.clone(), Note::label),
-            _ => previous.label(),
-        };
-        let name = |label: &str| Name::new(label).unwrap_or(Name::fallback(Fallback::ThatSession));
-        let (from, into) = (name(&from_label), name(&into_label));
-        let seen = self
-            .draft
-            .as_ref()
-            .map_or(0, crate::sessions::Draft::revision);
-        let source = match (&now, &shown) {
-            (Some(Ok(now)), Some(Ok(shown))) if now == shown => now.clone(),
-            (Some(Err(_)), _) => {
-                let refusal = Refusal::new(
-                    FailedAct::NotCarried { from, into },
-                    Cause::Unreadable(File::LastSessionNote),
-                    Recovery::First(Step::Check(File::LastSessionNote)),
-                );
-                self.carries
-                    .record(session, Outcome::Refused { refusal, seen });
-                return;
+        let shown = self.last_time.as_ref();
+        let shown = shown.and_then(|(_, last)| last.as_ref()?.source.clone());
+        let source = match self.carry_source(previous, plan, book) {
+            None => return,
+            Some(Err(why)) => {
+                return self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
-            (Some(Ok(_)), _) => {
-                let refusal = Refusal::new(
-                    FailedAct::NotCarried { from, into },
-                    Cause::OfferChanged,
-                    Recovery::First(Step::CheckOffer),
-                );
+            Some(Ok(now)) if shown != Some(Ok(now.clone())) => {
                 self.last_time = None;
-                self.carries
-                    .record(session, Outcome::Refused { refusal, seen });
-                return;
+                let why = "The last session changed. Check the offer, then try again.";
+                return self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
-            (None, _) => return,
+            Some(Ok(now)) => now,
         };
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        let mut offer = None;
-        let mut not_shown = None;
-        let mut unclosed = false;
+        let mut carried = Err(Uncarried::Nothing);
         let result = draft.apply_with_properties(session, |text| match carry(text, &source) {
-            Ok((text, done)) => {
-                offer = Some(done);
+            Ok((text, offer)) => {
+                carried = Ok(offer);
                 Some(text)
             }
-            Err(Uncarried::NotShown(why)) => {
-                not_shown = Some(why);
+            Err(why) => {
+                carried = Err(why);
                 None
             }
-            Err(Uncarried::Unclosed) => {
-                unclosed = true;
-                None
-            }
-            Err(Uncarried::Nothing) => None,
         });
-        if unclosed {
-            let refusal = Refusal::new(
-                FailedAct::NotCarried { from, into },
-                Cause::CodeNotClosed(File::LastSessionNote),
-                Recovery::First(Step::CloseCode(File::LastSessionNote)),
-            );
-            let seen = draft.revision();
-            self.carries
-                .record(session, Outcome::Refused { refusal, seen });
-            return;
-        }
-        let result = crate::sessions::with_shown(result, not_shown);
-        let seen = draft.revision();
-        let outcome = match result {
-            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => Outcome::Done {
-                words: offer.map(|offer| offer.result(&source)).unwrap_or_default(),
-                undo,
-                seen,
-                from: source.name.clone(),
-            },
-            Err(fault) => Outcome::Refused {
-                refusal: carry_refusal(&fault, &from_label, &into_label, false),
-                seen,
-            },
-        };
-        self.carries.record(session, outcome);
-    }
-
-    pub(super) fn carry_in_messages<'f>(
-        &self,
-        frame: &'f crate::design::outcome::PaneFrame,
-        messages: &mut crate::design::outcome::Messages<'f, super::SessionAct>,
-    ) {
-        use crate::design::outcome::{FaultMessage, KeptOutcome, Said, UndoStep, Verb};
-        let Some(session) = self.selected else {
-            return;
-        };
-        let Some(shown) = self.carries.marks.get(&CarryOwner { session }) else {
-            return;
-        };
-        match self.carries.results.get(&session) {
-            Some(Outcome::UndoNotSaved { .. }) => {
-                messages.outcome(FaultMessage::new(&super::PageFault::Failed(
-                    crate::sentence!("Notes not saved."),
-                )));
+        let undo = match (result, &carried) {
+            (Ok(undo) | Err(ActFault::NotSaved(_, undo)), _) => undo,
+            (Err(ActFault::LineChanged), Err(Uncarried::Unclosed)) => {
+                let name = &source.name;
+                return self.acts.refuse(format!(
+                    "Nothing was carried over. A code block in {name} is not closed. Close it, then try again."
+                ));
             }
-            Some(Outcome::Refused { refusal, .. }) => {
-                messages.outcome(FaultMessage::new(&super::kept::RefusalFault(refusal)));
+            (Err(fault), carried) => {
+                let not_shown = match carried {
+                    Err(Uncarried::NotShown(why)) => Some(*why),
+                    _ => None,
+                };
+                let fault = crate::sessions::with_shown(Err::<(), _>(fault), not_shown);
+                let why = fault.map_or_else(|fault| fault.words(), |()| "");
+                return self.acts.refuse(format!("Nothing was carried over. {why}"));
             }
-            Some(Outcome::Done {
-                words, undo, from, ..
-            }) => {
-                let step = UndoStep::of(Verb::CarryOver, format!("from {from}"))
-                    .pressed_as(super::SessionAct::UndoCarry(session));
-                let waits = self.draft.as_ref().is_some_and(|draft| undo.waits(draft));
-                messages.kept(shown.outcome(frame, |_| {
-                    if !waits {
-                        Said::new(super::notice_sentence(words)).undo(step).into()
-                    } else {
-                        KeptOutcome::Fault(
-                            FaultMessage::new(&super::PageFault::Failed(crate::sentence!(
-                                "Notes not saved."
-                            ))),
-                            step,
-                        )
-                    }
-                }));
-            }
-            None => {}
-        }
-    }
-
-    pub(super) fn end_carry_results(&mut self) {
-        if let Some(session) = self.selected {
-            self.carries.end_what_changed(session, self.draft.as_ref());
-        }
-    }
-
-    pub(super) fn undo_carry(&mut self, session: Uuid, ticket: Option<design::results::Ticket>) {
-        let Some(ticket) = ticket else {
-            return;
         };
-        if self.carries.marks.undo(&ticket, &()).take().is_none() {
-            return;
-        }
-        let into = self
-            .notes
-            .iter()
-            .find(|note| note.id == session)
-            .map_or_else(String::new, Note::label);
-        let (Some(Outcome::Done { undo, from, .. }), Some(draft)) =
-            (self.carries.results.remove(&session), self.draft.as_mut())
-        else {
-            return;
-        };
-        match undo.undo(draft) {
-            Ok(()) => {}
-            Err(ActFault::NotSaved(..)) => {
-                let seen = draft.revision();
-                self.carries.record(session, Outcome::UndoNotSaved { seen });
-            }
-            Err(fault) => {
-                let seen = draft.revision();
-                self.carries.record(
-                    session,
-                    Outcome::Refused {
-                        refusal: carry_refusal(&fault, &from, &into, true),
-                        seen,
-                    },
-                );
-            }
-        }
+        let words = carried.map(|offer| offer.result(&source));
+        let label = format!("Undo carry over from {}", source.name);
+        self.note_done(words.unwrap_or_default(), label, undo);
     }
 }
 
 pub(super) use crate::lookup::embed::Fault as EmbedFault;
-
-#[derive(Clone, Debug)]
-pub(super) struct EmbedGone {
-    name: String,
-    heading: String,
-}
-
-impl design::outcome::Fault for EmbedGone {
-    fn severity(&self) -> design::outcome::Severity {
-        design::outcome::Severity::NeedsFixing
-    }
-    fn cause(&self) -> design::outcome::Sentence {
-        crate::sentence!(
-            "The recap’s source is gone: {} › {}. Link the session again.",
-            self.name,
-            self.heading
-        )
-    }
-}
 
 type Embeds = std::collections::HashMap<String, Option<PreviewContent>>;
 type EmbedKey = (Option<Uuid>, Option<u64>, design::memo::Revision);
@@ -1068,18 +824,10 @@ impl Sessions {
             events,
             playing: self.selected.is_some() && self.explicit_play() == self.selected,
         };
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.carries.read_counts.reached += 1;
-        }
         if let Some((seen, items)) = &self.carries.read
             && *seen == key
         {
             return Some(items.clone());
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.carries.read_counts.work += 1;
         }
         let selected = self
             .selected
@@ -1176,13 +924,10 @@ impl Sessions {
         name: &str,
         heading: Option<&str>,
     ) -> Option<PreviewContent> {
-        use super::gpui_facade::EmbedFrom;
         let gone = |heading: &str| {
-            let gone = EmbedGone {
-                name: name.to_owned(),
-                heading: heading.to_owned(),
-            };
-            PreviewContent::Warning(design::outcome::fault_words(&gone).as_str().to_owned())
+            PreviewContent::Warning(format!(
+                "The recap’s source is gone: {name} › {heading}. Link the session again."
+            ))
         };
         let fault = |fault: EmbedFault| {
             PreviewContent::Warning(design::outcome::fault_words(&fault).as_str().to_owned())

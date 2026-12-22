@@ -527,7 +527,7 @@ fn register(editor: Editor) -> Registration {
                     .is_some_and(|fact| !matches!(fact.state, timeline::RunState::Ended(_)));
                 if filing && app.old_session {
                     rail.at(Rail::Warnings).push((
-                        sessions::page::NotTonight::rail(),
+                        sessions::page::old_session(),
                         Some(Resume(CloseWork::page(Page::Sessions, Decision))),
                     ));
                 }

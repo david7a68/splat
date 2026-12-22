@@ -1,7 +1,7 @@
 //! The Session page, the notes panel beside other pages, and the session banner (state:
 //! `src/sessions/`, `src/sessions.rs`, `src/sessions_ui/`, `src/session_records/`).
 mod banner;
-pub(crate) use banner::{prepare as prepare_banner, render as render_banner};
+pub(crate) use banner::render as render_banner;
 mod comparison;
 mod footer;
 mod form;
@@ -24,6 +24,7 @@ pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 #[cfg(test)]
 pub(crate) mod tests;
 
+use crate::design::acts::Act;
 use crate::encounter_run::SavedRunInfo;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::processing::settings::ProcessingSettings;
@@ -45,7 +46,7 @@ pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
     header: Option<(header::Inputs, header::Plan)>,
-    banner: Option<crate::sessions::page::gpui_facade::Banner>,
+    record_open: bool,
     copied_draft: Option<kit::Copied<splat_content_ui::note_editor::history::BodyRevision>>,
     pub(super) note: note::State,
     copied_folder: Option<kit::Copied<String>>,
@@ -197,6 +198,25 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
 
 pub(crate) fn poll(root: &mut SplatRoot) {
     planner::follow_play(root);
+}
+
+fn acts(
+    root: &SplatRoot,
+    id: &'static str,
+    scope: &kit::UndoScope,
+    shown: impl Fn(&Sessions, &Act<Sessions>) -> bool,
+    cx: &Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let sessions = &root.app.sessions;
+    let acts = sessions.acts.newest_first();
+    kit::acts(
+        id,
+        scope,
+        acts.filter(|act| shown(sessions, act)),
+        cx,
+        |root| &mut root.app.sessions,
+        |sessions| &mut sessions.acts,
+    )
 }
 
 pub(crate) fn with_plan<R>(
@@ -406,15 +426,7 @@ fn notes_view(
             list::render(root, width, false, cx)
         };
         let scope = kit::UndoScope::new("session-empty");
-        let history = kit::messages::Footer::new("session-empty-footer", window, cx);
-        let lines = root.app.sessions.gv_deleted_footer(&history.frame);
-        let footer = footer::lines(
-            history,
-            &scope,
-            lines,
-            std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
-            cx,
-        );
+        let footer = acts(root, "session-empty-acts", &scope, Sessions::act_here, cx);
         let pane = kit::Pane::form("session-empty", &scope)
             .fixed()
             .child(div().flex_1().min_h_0().child(content))
@@ -485,7 +497,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     }
 }
 
-pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::gpui_facade::PlanAct) {
+pub(crate) fn travel_act(root: &mut SplatRoot, act: crate::sessions::page::PlanAct) {
     plan::act(root, act);
 }
 

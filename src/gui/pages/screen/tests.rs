@@ -2114,7 +2114,7 @@ fn encounter_rows(shell: &mut Shell, id: &str) -> Vec<String> {
     rows.into_iter().map(|(_, name)| name).collect()
 }
 
-fn session_plan(shell: &mut Shell) -> Option<crate::sessions::page::gpui_facade::PlanView> {
+fn session_plan(shell: &mut Shell) -> Option<crate::sessions::page::PlanView> {
     shell.update(|root, _, _| {
         let index = root.app.lookup.index();
         crate::gui::pages::sessions::with_plan(root, |sessions, _, book, plan| {
@@ -2125,7 +2125,7 @@ fn session_plan(shell: &mut Shell) -> Option<crate::sessions::page::gpui_facade:
 
 /// The plan's own fights and groups still to come, by name, as the Sessions plan draws them.
 fn plan_rows(shell: &mut Shell) -> Vec<String> {
-    use crate::sessions::page::gpui_facade::PlanRow;
+    use crate::sessions::page::PlanRow;
     session_plan(shell)
         .expect("a plan")
         .rows
@@ -2141,8 +2141,8 @@ fn plan_rows(shell: &mut Shell) -> Vec<String> {
 
 /// The Sessions plan's row for a line that names several files. `None`
 /// when the plan draws that name as any other row.
-fn plan_many(shell: &mut Shell, name: &str) -> Option<crate::sessions::page::gpui_facade::ManyRow> {
-    use crate::sessions::page::gpui_facade::PlanRow;
+fn plan_many(shell: &mut Shell, name: &str) -> Option<crate::sessions::page::ManyRow> {
+    use crate::sessions::page::PlanRow;
     session_plan(shell)?
         .rows
         .into_iter()
@@ -2352,11 +2352,11 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         if window == SIZES[1] {
             // A frame with no change works the rows out none.
             shell.display_frame(std::time::Duration::from_millis(16));
-            crate::sessions::page::gpui_facade::COMING_WORK.set(0);
+            crate::sessions::page::COMING_WORK.set(0);
             shell.display_frame(std::time::Duration::from_millis(16));
             shell.display_frame(std::time::Duration::from_millis(16));
             assert_eq!(
-                crate::sessions::page::gpui_facade::COMING_WORK.get(),
+                crate::sessions::page::COMING_WORK.get(),
                 0,
                 "an unchanged frame does not work out the encounter tile's rows"
             );
@@ -3079,10 +3079,10 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.click("DM screen");
         let quiet = |shell: &mut Shell| {
             shell.display_frame(std::time::Duration::from_millis(16));
-            crate::sessions::page::gpui_facade::COMING_WORK.set(0);
+            crate::sessions::page::COMING_WORK.set(0);
             shell.display_frame(std::time::Duration::from_millis(16));
             shell.display_frame(std::time::Duration::from_millis(16));
-            crate::sessions::page::gpui_facade::COMING_WORK.get()
+            crate::sessions::page::COMING_WORK.get()
         };
         assert_eq!(
             quiet(&mut shell),
@@ -11407,7 +11407,7 @@ fn a_rest_undo_is_the_timelines_undo_of_its_add() {
     shell.update(|root, _, _| {
         crate::gui::pages::sessions::plan_act(
             root,
-            crate::sessions::page::gpui_facade::PlanAct::Add(crate::timeline::Kind::Day),
+            crate::sessions::page::PlanAct::Add(crate::timeline::Kind::Day),
         );
     });
     shell.click("Undo add Long rest");

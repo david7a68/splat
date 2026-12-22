@@ -192,7 +192,7 @@ impl Host {
             Host::Session(None) => app.sessions.gv_selected().is_none(),
             Host::Template(path) => app
                 .sessions
-                .gv_templates()
+                .templates
                 .iter()
                 .any(|template| template.path.as_deref() == Some(path.as_ref())),
             Host::Event(id) => app.timeline.position(id).is_some(),

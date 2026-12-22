@@ -4,7 +4,7 @@ use super::NoteView;
 use super::with_plan;
 use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::gpui_facade::{EmbedFrom, PreviewContent};
+use crate::sessions::page::{EmbedFrom, PreviewContent};
 use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window, div,
@@ -373,18 +373,16 @@ fn drawn_editor(
     let handle = state
         .editors
         .entry((campaign, session, view))
-        .or_insert_with(|| {
-            match view {
-                NoteView::Panel => kit::NoteHandle::part(
-                    "",
-                    splat_content_ui::note_editor::PartRule::ToTheEnd(
-                        crate::sessions::notes_part_start,
-                    ),
-                    window,
-                    cx,
+        .or_insert_with(|| match view {
+            NoteView::Panel => kit::NoteHandle::part(
+                "",
+                splat_content_ui::note_editor::PartRule::ToTheEnd(
+                    crate::sessions::notes_part_start,
                 ),
-                NoteView::Page | NoteView::Left => kit::NoteHandle::new("", window, cx),
-            }
+                window,
+                cx,
+            ),
+            NoteView::Page | NoteView::Left => kit::NoteHandle::new("", window, cx),
         })
         .clone();
     let find = handle.search(cx);

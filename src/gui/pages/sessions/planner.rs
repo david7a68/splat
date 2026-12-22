@@ -989,7 +989,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 .icon(icons::STOP_RECORDING)
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_stop_recording(&root.ctx)
+                    root.app.sessions.stop_recording(&root.ctx)
                 })),
         );
     }

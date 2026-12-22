@@ -97,8 +97,6 @@ pub(super) fn render(
                 .world
                 .threads
                 .messages(campaign.id, item.entry.id, frame, messages);
-            app.sessions
-                .thread_messages(index, item.entry.id, frame, messages);
         },
     );
     root.pages.world.jump.campaign = Some(campaign.id);
@@ -116,6 +114,18 @@ pub(super) fn render(
         cx,
         kit::messages::handler(cx, footer::pressed),
     );
+    let acts = &root.app.sessions.thread_acts;
+    let of_entry = |act: &&crate::design::acts::Act<_>| {
+        act.object == item.entry.id.to_string() || crate::design::acts::Acts::is_refusal(act)
+    };
+    footer.extend(kit::acts(
+        "world-thread-acts",
+        &super::detail_scope(),
+        acts.newest_first().filter(of_entry),
+        cx,
+        |root| &mut root.app.sessions,
+        |sessions| &mut sessions.thread_acts,
+    ));
     footer.extend(super::super::trackers::history::results(
         root,
         item.entry.id,

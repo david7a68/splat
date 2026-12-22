@@ -227,10 +227,6 @@ pub enum FolderFault {
     Missing(PathBuf),
     CannotRead(String),
     NotSaved(String),
-    NoteNotSaved,
-    FilesCame,
-    FilesChanged,
-    FilesGone,
 }
 
 impl From<String> for FolderFault {
@@ -249,8 +245,8 @@ impl Fault for FolderFault {
     fn severity(&self) -> Severity {
         match self {
             Self::CannotRead(_) => Severity::CannotRead,
-            Self::NotSaved(_) | Self::NoteNotSaved => Severity::NotSaved,
-            _ => Severity::NeedsFixing,
+            Self::NotSaved(_) => Severity::NotSaved,
+            Self::Missing(_) => Severity::NeedsFixing,
         }
     }
     fn cause(&self) -> Sentence {
@@ -260,18 +256,6 @@ impl Fault for FolderFault {
                 folder.display()
             ),
             Self::CannotRead(words) | Self::NotSaved(words) => notice_sentence(words),
-            Self::NoteNotSaved => crate::sentence!(
-                "Not changed. Your file could not be saved. Choose what to do with it first."
-            ),
-            Self::FilesCame => crate::sentence!(
-                "Not changed. The current folder now keeps session files. Choose to move them or not."
-            ),
-            Self::FilesChanged => crate::sentence!(
-                "Not changed. The files in the current folder changed. Check the new counts, then choose again."
-            ),
-            Self::FilesGone => crate::sentence!(
-                "Not changed. The current folder has no files now. Use Save session folder."
-            ),
         }
     }
 }

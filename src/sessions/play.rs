@@ -59,7 +59,6 @@ impl Sessions {
     pub(super) fn target(&mut self, target: EventTarget) {
         self.events_to = target;
         self.next_event = None;
-        self.played = None;
         if self.notes_open && self.current() != self.selected {
             self.notes_open = false;
         }
@@ -237,6 +236,23 @@ impl Sessions {
                 .as_mut()
                 .is_some_and(|draft| draft.check_for_act(id, super::Apply::Now).is_ok())
             && self.begin_play(id, offer.section.clone())
+    }
+
+    pub fn gv_start_play(&mut self, id: Uuid) -> bool {
+        self.begin_play(id, None)
+    }
+
+    pub fn gv_end_play(&mut self) -> bool {
+        let free = self.play_lock().is_none();
+        if free {
+            self.choose(None);
+        }
+        free
+    }
+
+    pub fn gv_explicit_play(&mut self) -> Option<Uuid> {
+        self.explicit_play()
+            .filter(|id| self.note_places().contains_key(id))
     }
 
     pub(super) fn explicit_play(&self) -> Option<Uuid> {
