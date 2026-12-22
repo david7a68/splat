@@ -362,7 +362,10 @@ impl Run {
         self.state.last_change = Some(label.clone());
         let step = Step::between(before, self.state.clone());
         self.undone.clear();
+        // The DM's answer to a conflict is what the action waits for.
+        let waiting = self.waiting.take();
         self.push_step(Step { label, ..step });
+        self.waiting = waiting;
         self.dock.offer = None;
     }
 

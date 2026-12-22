@@ -824,8 +824,6 @@ fn a_sync_conflict_waits_for_the_dm() {
     );
     shell.expect_unclipped("Resume Ember Burst");
     shell.capture("run-sync-conflict__05-conflict-panel__1200x800");
-    shell.click("Resume Ember Burst");
-    assert!(shell.read_run(|run| run.armed().is_some() && !run.amount().is_empty()));
     assert!(!shell.close_window());
     shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
@@ -851,6 +849,8 @@ fn a_sync_conflict_waits_for_the_dm() {
     let choice = conflict_choice(&mut shell, HERO, "hp", true);
     shell.click(&choice);
     assert_ne!(sync_of(&mut shell, HERO), Some(SyncState::Conflict));
+    shell.click("Resume Ember Burst");
+    assert!(shell.read_run(|run| run.armed().is_some() && !run.amount().is_empty()));
 
     // A changed sheet says what changed and what Undo lost; the next turn ends the notice.
     shell.update_app(|app| app.encounters.simulate_connection());

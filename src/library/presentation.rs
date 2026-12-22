@@ -1,6 +1,6 @@
 //! Library navigation and reading order, independent of note storage.
 use crate::design;
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use splat::content::Entry;
 use std::ops::Range;
 
@@ -150,12 +150,13 @@ pub fn list_subtitle(line: &str, source: Option<&str>) -> String {
 }
 
 /// The warning for a first heading that is not the entry's name, and the place of its words.
-/// A heading with a link or a style in it has no such place: the correction could lose that.
+/// A heading with a character of Markdown has no such place: the correction could lose a link
+/// or a style.
 pub fn heading_differs(entry: &Entry) -> Option<(String, Option<Range<usize>>)> {
-    let options = Options::ENABLE_WIKILINKS;
-    let mut events = splat_content::markdown_events::offset_events(&entry.body, options);
+    let (body, name) = (&entry.body, &entry.name);
+    let mut events = splat::content::note_events(body);
     let mut depth = 0;
-    events.find(|(event, _)| {
+    let (_, range) = events.find(|(event, _)| {
         let top = depth == 0;
         match event {
             Event::Start(_) => depth += 1,
@@ -165,19 +166,18 @@ pub fn heading_differs(entry: &Entry) -> Option<(String, Option<Range<usize>>)> 
         let level = HeadingLevel::H1;
         top && matches!(event, Event::Start(Tag::Heading { level: it, .. }) if *it == level)
     })?;
+    let source = body[range.clone()].trim_start_matches('#').trim();
     let inside = events.take_while(|(event, _)| !matches!(event, Event::End(TagEnd::Heading(_))));
-    let (mut words, mut place) = (String::new(), None);
-    let mut plain = true;
-    for (event, range) in inside {
-        plain &= matches!(event, Event::Text(_));
-        if let Event::Text(text) | Event::Code(text) = event {
-            words.push_str(&text);
-            place = Some(place.map_or(range.start, |place: Range<usize>| place.start)..range.end);
-        }
-    }
-    let name = &entry.name;
+    let words = inside.filter_map(|(event, _)| match event {
+        Event::Text(words) | Event::Code(words) => Some(words.into_string()),
+        _ => None,
+    });
+    let words: String = words.collect();
+    let marked = source.contains(|c| r"*_~=^%$#|`<>[]\".contains(c));
+    let start = range.start + body[range].find(source)?;
+    let place = (!marked).then_some(start..start + source.len());
     let warning = format!("The first heading says {words}, but the name is {name}.");
-    (place.is_some() && words != *name).then_some((warning, place.filter(|_| plain)))
+    (!source.is_empty() && words != *name).then_some((warning, place))
 }
 
 /// The note with the entry's name in its first heading.

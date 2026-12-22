@@ -261,8 +261,8 @@ pub struct Run {
     pub roster_faults: Vec<crate::encounters::RosterFault>,
     roster_names: BTreeMap<String, String>,
     dock: rolling::Dock,
-    /// The action that waits for the review of a sheet, with its turn and the number of rows.
-    waiting: Option<(rolling::TurnAndRows, rolling::Cast)>,
+    /// The action that waits for the review of a sheet.
+    waiting: Option<rolling::Cast>,
     pub inspiration: Option<Inspiration>,
     sheet_inspiration: BTreeMap<usize, bool>,
     pub recovery: Recovery,

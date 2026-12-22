@@ -1492,12 +1492,16 @@ pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     out
 }
 
-/// The DM's words after an initiative and its passive score.
-fn after_initiative(cell: &str) -> &str {
-    let rest = cell.split_once(' ').map_or("", |(_, rest)| rest).trim();
-    let passive = rest.strip_prefix('(').and_then(|it| it.split_once(')'));
-    let passive = passive.filter(|(score, _)| score.trim().parse::<i64>().is_ok());
-    passive.map_or(rest, |(_, words)| words.trim())
+/// The cell with a new number. The words after the number, and after the passive score of an
+/// initiative, are the DM's.
+fn with_number(cell: &str, number_words: &str, passive: bool) -> String {
+    let end = cell.find(char::is_whitespace).unwrap_or(cell.len());
+    let words = cell[end..].trim();
+    let score = words.strip_prefix('(').filter(|_| passive);
+    let score = score.and_then(|it| it.split_once(')'));
+    let score = score.filter(|(score, _)| score.trim().parse::<i64>().is_ok());
+    let words = score.map_or(words, |(_, words)| words.trim());
+    format!("{number_words} {words}").trim_end().to_owned()
 }
 
 pub(super) fn patch(
@@ -1572,25 +1576,15 @@ pub(super) fn patch(
                 };
                 let changed =
                     before.and_then(|r| r.get(column)).map(|c| c.value.as_str()) != Some(value);
-                let edit = if abilities && column == 2 {
-                    !value.is_empty()
-                        && cell.and_then(|c| number(&c.value, true).ok())
-                            != number(value, true).ok()
-                } else {
-                    changed
-                };
-                if !edit || cell.is_some_and(|c| c.value == value) {
+                if !changed || cell.is_some_and(|c| c.value == value) {
                     continue;
                 }
                 if let Some(cell) = cell {
-                    let initiative = name == "Initiative";
-                    let words = if initiative {
-                        after_initiative(&cell.value)
-                    } else {
-                        ""
-                    };
-                    let value = format!("{value} {words}");
-                    edits.push((cell.range.clone(), layout::replacement(value.trim_end())?));
+                    let passive = name == "Initiative";
+                    let counts = (passive || abilities) && number(&cell.value, false).is_ok();
+                    let words = counts.then(|| with_number(&cell.value, value, passive));
+                    let value = words.as_deref().unwrap_or(value);
+                    edits.push((cell.range.clone(), layout::replacement(value)?));
                 } else if current.is_some() {
                     return Err("Cell not found".into());
                 } else {

@@ -116,15 +116,31 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
         saved,
         original.replace("| Dex | 15 | +2", "| Dex | 16 | +3")
     );
-    let row = |total| format!("| Initiative | {total} with advantage in the forest |\n| Speed |");
-    let text = original.replace("| Initiative |  |\n| Speed |", &row("+0 (10)"));
-    let saved = edit(&text, "splat_stats", |s| {
-        s["initiative"]["value"] = 3.into()
-    });
-    assert_eq!(
-        saved,
-        original.replace("| Initiative |  |\n| Speed |", &row("+3 (13)"))
+    // The DM's words after a number stay, also where the number changes.
+    let words = |initiative: &str, dex: &str| {
+        let initiative = format!("| Initiative | {initiative} |\n| Speed |");
+        let text = original.replace("| Initiative |  |\n| Speed |", &initiative);
+        text.replace("| Dex | 15 | +2 | +4 |", &format!("| Dex | {dex} |"))
+    };
+    let before = words(
+        "+0\t(10) Advantage in the forest",
+        "15 | +3 with the ring | +4 (cloak)",
     );
+    let saved = edit(&before, "splat_stats", |s| {
+        s["initiative"]["value"] = 3.into();
+        s["dexterity"]["value"] = 18.into();
+    });
+    let after = words(
+        "+3 (13) Advantage in the forest",
+        "18 | +4 with the ring | +4 (cloak)",
+    );
+    assert_eq!(saved, after);
+    let text = words(
+        "+0 (10) with advantage",
+        "15 | +3 with the ring | +4 (cloak)",
+    );
+    let saved = edit(&text, "splat_stats", |s| s["max_hp"]["value"] = 23.into());
+    assert_eq!(saved, text.replace("| **HP** | 22", "| **HP** | 23"));
     for unsafe_value in [
         "22 | extra\n| HP | 999",
         "trailing\\",

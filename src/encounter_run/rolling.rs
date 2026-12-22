@@ -38,9 +38,6 @@ impl Armed {
     }
 }
 
-/// The round, whose turn it is, and how many rows there are.
-pub(super) type TurnAndRows = (u64, Option<usize>, usize);
-
 fn is_attack(link: &RollLink) -> bool {
     matches!(
         link,
@@ -1658,21 +1655,15 @@ impl Run {
         }
     }
 
-    /// The action that the review of a sheet put aside, while its turn goes on.
+    /// The action that the review of a sheet put aside. The next act of the fight ends it.
     pub fn waiting_action(&self) -> Option<String> {
-        let (turn, cast) = self.waiting.as_ref()?;
+        let armed = self.waiting.as_ref()?.dock.armed.as_ref()?;
         let idle = self.armed().is_none() && self.amount().is_empty();
-        let armed = cast.dock.armed.as_ref()?;
-        let words = || format!("Resume {}", rolls::link_label(&armed.link));
-        (idle && *turn == self.turn_and_rows()).then(words)
-    }
-
-    fn turn_and_rows(&self) -> TurnAndRows {
-        (self.state.round, self.current(), self.rows().len())
+        idle.then(|| format!("Resume {}", rolls::link_label(&armed.link)))
     }
 
     pub fn resume_action(&mut self) {
-        if let Some((_, cast)) = self.waiting.take() {
+        if let Some(cast) = self.waiting.take() {
             self.resume_cast(cast);
             self.page.show(Panel::Reference);
             self.page.scroll = true;
@@ -1681,7 +1672,7 @@ impl Run {
 
     pub(super) fn put_action_aside(&mut self) {
         if self.armed().is_some() {
-            self.waiting = Some((self.turn_and_rows(), self.cast_now()));
+            self.waiting = Some(self.cast_now());
         }
         self.dock = Dock::default();
         self.clear_targets();
@@ -2458,13 +2449,20 @@ mod tests {
         run.enter();
         assert_eq!(run.hps(), before);
         assert_eq!(run.waiting_action().unwrap(), "Resume Fire Breath");
-        run.play(Command::Next);
-        assert!(run.waiting_action().is_none(), "its turn is over");
-        run.undo();
         run.resume_action();
         assert_eq!([run.badge_of(1), run.badge_of(2)], badges);
         assert_eq!((run.sorted_targets(), run.amount().to_owned()), ready);
-        assert!(run.waiting_action().is_none());
+        // The next act ends the wait: Undo, Redo, or any other.
+        run.enter();
+        let before = run.hps();
+        for act in [Run::undo, Run::redo, Run::next_turn, Run::undo] {
+            run.armed().is_none().then(|| run.use_link(breath()));
+            run.review_conflict(None);
+            assert!(run.waiting_action().is_some());
+            act(&mut run);
+            assert!(run.waiting_action().is_none());
+        }
+        assert_eq!(run.hps(), before);
     }
 
     #[test]

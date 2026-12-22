@@ -294,6 +294,7 @@ impl Run {
         step.id = self.next_step;
         self.next_step += 1;
         self.added.clear();
+        self.waiting = None;
         self.steps.push(step);
         self.dm_steps += 1;
         self.count_step();
@@ -341,6 +342,7 @@ impl Run {
             }
         } else {
             self.steps.pop();
+            self.waiting = None;
             self.dm_steps += 1;
             self.count_step();
             self.added.clear();

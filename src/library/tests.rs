@@ -485,7 +485,8 @@ fn a_line_that_differs_from_its_entry_is_corrected_in_one_press() {
     for (heading, differs, corrected) in [
         ("# [Elm](../maps/oak.md)", false, None),
         ("# [[Ash]]", true, None),
-        ("# The **old** elm", true, None),
+        ("# ~~Ash~~ Elm", true, None),
+        ("# Ash ^ash", true, None),
         ("> # Ash\n\n# Birch", true, Some("> # Ash\n\n# Elm")),
     ] {
         let text = rule("Elm").replace("# Elm", heading);
