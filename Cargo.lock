@@ -6914,9 +6914,7 @@ dependencies = [
 name = "splat-party"
 version = "0.1.0"
 dependencies = [
- "directories",
  "htmd",
- "keyring",
  "reqwest",
  "serde",
  "serde_json",
@@ -6929,7 +6927,6 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -6942,7 +6939,6 @@ dependencies = [
  "splat-content-ui",
  "splat-design",
  "splat-party",
- "uuid",
 ]
 
 [[package]]
