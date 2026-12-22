@@ -47,19 +47,31 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     let disk = draft.id().filter(|_| save.conflict);
     let disk = disk.and_then(|id| Some(&hand.member(id)?.form));
     let conflict = save.conflict.then(|| {
-        let words = if disk.is_some() {
-            "The note changed. Keep your edits on the new note, or load what the file holds."
+        let twice = draft.id().is_some_and(|id| hand.copies(id));
+        let (words, keep) = if twice {
+            (splat_party::members::two_notes(&draft.saved.name), false)
+        } else if disk.is_some() {
+            let words = "The note changed. Keep your edits on the new note, or load the file.";
+            (words.to_owned(), true)
         } else {
-            "The note is gone. Keep your edits to save the character again."
+            let words = "The note is gone. Keep your edits to save the character again.";
+            (words.to_owned(), true)
         };
-        let keep = kit::Button::secondary("party-hand-keep", "Keep my edits")
-            .on_click(kit::clicked(cx, |root| root.app.party.by_hand.keep_edits()));
-        let load = kit::Button::secondary("party-hand-load", "Load the file")
+        let message = kit::Message::new(kit::Tone::Warning, words).actions_under();
+        let keep = keep.then(|| {
+            kit::Button::secondary("party-hand-keep", "Keep my edits")
+                .on_click(kit::clicked(cx, |root| root.app.party.by_hand.keep_edits()))
+        });
+        let load = if disk.is_some() {
+            "Load the file"
+        } else {
+            "Discard my edits"
+        };
+        let load = kit::Button::secondary("party-hand-load", load)
             .on_click(kit::clicked(cx, |root| root.app.party.by_hand.discard()));
-        kit::Message::new(kit::Tone::Warning, words)
-            .actions_under()
-            .action(keep)
-            .action(load)
+        keep.into_iter()
+            .chain([load])
+            .fold(message, kit::Message::action)
     });
     let error = draft
         .error

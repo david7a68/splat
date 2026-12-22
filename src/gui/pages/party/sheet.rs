@@ -66,7 +66,7 @@ impl Search {
         *self = Self::default();
     }
 
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.text.is_empty() && self.picked.is_none()
     }
 

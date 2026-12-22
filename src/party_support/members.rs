@@ -496,7 +496,7 @@ fn read(root: &Path) -> Read {
     read
 }
 
-fn two_notes(name: &str) -> String {
+pub fn two_notes(name: &str) -> String {
     format!("Two notes hold {name}. Keep one and delete the other.")
 }
 
@@ -734,7 +734,7 @@ impl ByHand {
         };
         let Some(id) = old.id().filter(|id| self.member(*id).is_some()) else {
             // The note is gone: Save makes it again.
-            old.of = None;
+            old.of = old.of.filter(|(id, ..)| self.copies(*id));
             self.form = Some(old);
             return;
         };
@@ -785,7 +785,8 @@ impl ByHand {
         }
     }
 
-    fn copies(&self, id: Uuid) -> bool {
+    /// Whether two notes hold this member, so that neither is in the party.
+    pub fn copies(&self, id: Uuid) -> bool {
         self.faults().iter().any(|fault| fault.copy_of == Some(id))
     }
 
@@ -812,7 +813,7 @@ impl ByHand {
         }
         self.selected = self.selected.filter(|selected| *selected != id);
         self.reload();
-        let words = format!("Deleted {name}.");
+        let words = format!("Deleted “{name}”.");
         let undo = format!("Undo delete {name}");
         self.acts.done(id, words, undo, move |hand| {
             hand.reload();
