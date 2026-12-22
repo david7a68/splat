@@ -1,0 +1,398 @@
+//! Entry tabs: pins, their Reader, links, the tab strip, and the search that adds a tab.
+use super::*;
+use crate::gui::pages::reader::entry::quiet_frame;
+use crate::lookup::Place;
+
+/// The pin of the entry named `name`, as the file keeps it.
+fn pin_of(shell: &mut Shell, name: &str) -> serde_json::Value {
+    shell.read_app(|app| {
+        let index = app.lookup.index().expect("the index");
+        let at = index.items.iter().position(|item| item.entry.name == name);
+        let found = crate::screen::resolve_at(&index, at.expect("the entry"));
+        let pin = crate::screen::Pin::of(&index, *found.one().expect("one file"));
+        serde_json::json!({ "entry": pin.entry.as_str(), "name": pin.name })
+    })
+}
+
+fn pins_of(shell: &mut Shell, names: &[&str]) -> Vec<serde_json::Value> {
+    names.iter().map(|name| pin_of(shell, name)).collect()
+}
+
+/// A grid with an entry tile of `pins`, and the Lookup tile beside it.
+fn entries_screen(pins: &[serde_json::Value], cols: u16, rows: u32) -> String {
+    let tabs = pins
+        .iter()
+        .map(|pin| serde_json::json!({ "id": pin["entry"], "kind": "entry", "pin": pin }));
+    let tabs = tabs.collect::<Vec<_>>();
+    serde_json::json!({ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "pins", "col": 0, "row": 0, "cols": cols, "rows": rows, "tabs": tabs },
+        { "id": "look", "col": 6, "row": 0, "cols": 6, "rows": 10,
+          "tabs": [{ "id": "view", "kind": "lookup" }] } ] } ] })
+    .to_string()
+}
+
+fn show(shell: &mut Shell, pins: &[serde_json::Value], cols: u16, rows: u32) {
+    write_screen(shell, &entries_screen(pins, cols, rows));
+    shell.expect_index();
+}
+
+fn world(name: &str, window: (f32, f32)) -> Shell {
+    let mut shell = world_at(name, window);
+    playing(&mut shell);
+    shell.expect_index();
+    shell
+}
+
+fn control() -> Modifiers {
+    Modifiers {
+        control: true,
+        ..Modifiers::default()
+    }
+}
+
+#[test]
+fn entry_tabs_show_replace_and_close_their_pins() {
+    let mut shell = world("screen-entries", SIZES[1]);
+    let mut pins = pins_of(&mut shell, &["Gate Mechanics", "Setting", "Goblin Boss"]);
+    let gone = serde_json::json!({ "entry": "gone:thing/lost-lantern", "name": "Lost Lantern" });
+    pins.insert(2, gone);
+    show(&mut shell, &pins, 6, 8);
+    shell.expect_tab("Gate Mechanics", "the first tab shows");
+    shell.expect_no_target("Tab actions for Setting", "only the shown tab has a menu");
+    shell.expect_tile_text("pins", "Every forced trip rolls here.", "the Reader");
+    shell.expect_unclipped("Roll 1d20");
+    shell.press("alt-1 ctrl-f");
+    shell.type_text("forced trip");
+    shell.expect_unclipped("Find");
+    shell.press("escape");
+    shell.expect_no_target("Find", "Escape goes back to the pin");
+    assert_eq!(quiet_frame(&mut shell, "the entry tile"), Ok(()));
+    shell.capture("screen-entries__01-tabs__1920x1080");
+
+    // Ctrl+Tab goes round. The tab shown is kept by campaign, grid and tile.
+    shell.press("ctrl-shift-tab");
+    shell.expect_tab("Goblin Boss", "round to the last");
+    shell.press("ctrl-tab ctrl-shift-tab ctrl-shift-tab");
+    shell.expect_tab("Lost Lantern", "the missing entry");
+    let kept = shell.read_app(|app| {
+        let campaign = app.campaigns.active_id().unwrap();
+        let kept = &app.screen_kept.tabs[&campaign][0];
+        format!("{} {} {}", kept.grid, kept.tile, kept.tab)
+    });
+    assert_eq!(kept, "table pins gone:thing/lost-lantern");
+
+    // Replace the missing pin. The first match is another tab, so Enter refuses it.
+    let words = "Splat cannot find “Lost Lantern”.";
+    shell.expect_tile_text("pins", words, "a missing entry names itself");
+    let file = shell.screen_file();
+    let original = file.read().unwrap();
+    shell.type_in("Replace entry", "goblin");
+    shell.press("enter enter");
+    shell.expect_painted("Already pinned here", "the refusal");
+    file.expect_bytes(&original, "a refused choice writes nothing");
+    shell.press("ctrl-a");
+    shell.type_text("wolf");
+    shell.press("enter");
+    file.expect_pins(
+        &["Gate Mechanics", "Setting", "Wolf", "Goblin Boss"],
+        "in its place",
+    );
+    shell.expect_tab("Wolf", "the same tab stays selected");
+    shell.click("Undo replace “Wolf”");
+    file.expect_bytes(&original, "Undo gives the exact bytes back");
+
+    // A pin on a narrow tile: remove it, and its result stands in the page's footer.
+    show(&mut shell, &pins, 3, 3);
+    shell.click("tab Lost Lantern");
+    shell.capture("screen-entries__02-missing-narrow__1920x1080");
+    remove_tab(&mut shell, "Lost Lantern");
+    file.expect_pins(&["Gate Mechanics", "Setting", "Goblin Boss"], "removed");
+    let undo = undo_named(&mut shell, "Undo remove");
+    result_at_footer(&mut shell, &undo);
+    shell.click_through(&["tab Setting", "Open in Lookup"]);
+    shell.expect_entry("Setting", "Open in Lookup");
+    shell.expect_lookup(Place::Tile, "in the Lookup tile");
+}
+
+#[test]
+fn a_tab_strip_scrolls_and_keeps_the_shown_tab_whole() {
+    let mut shell = world("screen-entries-narrow", SIZES[0]);
+    let names: Vec<String> = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let creatures = index
+            .items
+            .iter()
+            .filter(|item| item.entry.kind == "creature");
+        creatures
+            .map(|item| item.entry.name.clone())
+            .take(8)
+            .collect()
+    });
+    let pins: Vec<_> = names.iter().map(|name| pin_of(&mut shell, name)).collect();
+    show(&mut shell, &pins, 3, 4);
+    // Each name that is drawn is on a tab that the strip shows whole.
+    let none_cut = |shell: &mut Shell, shown: &str| {
+        let strip = shell.expect_bounds("tabs pins", "the strip");
+        let texts = shell.texts().into_iter();
+        let row =
+            texts.filter(|(_, at)| strip.top() <= at.center().y && at.center().y < strip.bottom());
+        let drawn: Vec<_> = row
+            .map(|(words, _)| words)
+            .filter(|w| names.contains(w))
+            .collect();
+        assert!(
+            drawn.iter().any(|name| name == shown),
+            "{shown} is in {drawn:?}"
+        );
+        for name in drawn {
+            let tab = shell.bounds(&format!("tab {name}")).expect("the tab");
+            assert!(tab.left() >= strip.left() - px(0.5) && tab.right() <= strip.right() + px(0.5));
+        }
+    };
+    none_cut(&mut shell, &names[0]);
+    shell.expect_no_target("More tabs before", "no ‹ at the start");
+    shell.press("alt-1 ctrl-shift-tab");
+    none_cut(&mut shell, &names[7]);
+    shell.expect_no_target("More tabs after", "no › at the end");
+    shell.press("ctrl-shift-tab ctrl-shift-tab ctrl-shift-tab");
+    none_cut(&mut shell, &names[4]);
+    assert!(shell.has_target("More tabs before") && shell.has_target("More tabs after"));
+    shell.click("More tabs before");
+    shell.expect_unclipped(&format!("Tab actions for {}", names[4]));
+    shell.capture("screen-entries-narrow__01-middle__960x1080");
+
+    // Each tab has its own reading place. The keys page the body.
+    let offset = |shell: &mut Shell| tab_state(shell, "pins", |tab| tab.body.offset().y);
+    shell.press("alt-1 pagedown");
+    let down = offset(&mut shell);
+    assert!(down < px(0.));
+    shell.press("ctrl-tab");
+    assert_eq!(offset(&mut shell), px(0.), "another tab starts at its top");
+    shell.press("ctrl-shift-tab");
+    assert_eq!(offset(&mut shell), down, "and the first keeps its place");
+
+    // The search at the least span.
+    show(&mut shell, &pins, 3, 3);
+    shell.press("alt-1 alt-n");
+    shell.type_text("goblin");
+    shell.expect_unclipped("Search entries to pin");
+    shell.expect_unclipped("Clear search");
+    first_found(&mut shell).expect("the results");
+    shell.capture("screen-entries-narrow__02-search__960x1080");
+    shell.click("Cancel");
+    assert!(tile_has_keyboard(&mut shell, "pins"));
+}
+
+#[test]
+fn an_entry_search_pins_once_and_undo_gives_the_bytes_back() {
+    let mut shell = world("screen-entries-search", SIZES[1]);
+    show(&mut shell, &[], 4, 6);
+    shell.expect_tile_text("pins", "No tabs", "an empty tile");
+    shell.press("ctrl-j");
+    click_in(&mut shell, "pins", "Add tab");
+    shell.click("Entry");
+    shell.type_text("gob");
+    shell.press("f6 shift-f6 escape");
+    shell.expect_no_target(
+        "Clear search",
+        "the search keeps the keyboard: Escape clears it",
+    );
+    shell.press("escape");
+    shell.expect_no_target("Search entries to pin", "then closes it");
+    assert!(shell.notes_open(), "and leaves the Notes panel");
+    shell.press("ctrl-j");
+
+    let pins = pins_of(&mut shell, &["Goblin Boss", "Setting"]);
+    show(&mut shell, &pins, 4, 6);
+    let file = shell.screen_file();
+    let held = file.read().unwrap();
+    shell.press("alt-1 ctrl-tab alt-n");
+    shell.type_text("goblin");
+    shell.press("down up enter");
+    shell.expect_tab("Goblin Boss", "an entry pinned already is shown");
+    file.expect_bytes(&held, "and nothing is written");
+    shell.press("alt-n");
+    shell.type_text("goblin");
+    shell.press("down enter");
+    let pinned = pins_in_file(&file);
+    assert!(
+        pinned.len() == 3 && pinned[2] != "Goblin Boss",
+        "the second result"
+    );
+    shell.expect_tab(&pinned[2], "the new tab is shown");
+    let undo = undo_named(&mut shell, "Undo pin");
+    result_at_footer(&mut shell, &undo);
+    shell.capture("screen-entries-search__01-pinned__1920x1080");
+    shell.click(&undo);
+    file.expect_bytes(&held, "the pin's Undo");
+
+    // Bytes by hand stay through a remove and its Undo. A later change of another object too.
+    let mut by_hand = b" \n".to_vec();
+    by_hand.extend(&held);
+    shell.outside_change(&by_hand);
+    remove_tab(&mut shell, "Goblin Boss");
+    let undo = undo_named(&mut shell, "Undo remove");
+    shell.click(&undo);
+    file.expect_bytes(&by_hand, "Undo gives the DM's own bytes back");
+    remove_tab(&mut shell, "Goblin Boss");
+    shell.update_and_notify(|root| {
+        let renamed = root.app.screen.rename_grid("table", "Night");
+        super::super::taken(root, renamed);
+    });
+    shell.click("1 older result");
+    let undo = undo_named(&mut shell, "Undo remove");
+    shell.click(&undo);
+    file.expect_pins(&["Goblin Boss", "Setting"], "the tab is back");
+    shell.expect_grid("Night", "and the later rename stays");
+
+    // An outside change of the pins ends the search. A new one adds to the file as it is now.
+    shell.press("alt-1 alt-n");
+    shell.type_text("wolf");
+    let outside = pins_of(&mut shell, &["Setting", "Verori"]);
+    show(&mut shell, &outside, 4, 6);
+    shell.expect_no_target("Search entries to pin", "its pins changed");
+    shell.press("alt-1 alt-n");
+    shell.type_text("wolf");
+    shell.press("enter");
+    file.expect_pins(&["Setting", "Verori", "Wolf"], "the outside change is kept");
+
+    // A creature and its sync copy have one id: neither file is pinned.
+    let creature = crate::library::note_text("Wayglass", "creature", None);
+    let folder = shell.campaign().path;
+    fs::write(folder.join("Wayglass.md"), &creature).unwrap();
+    let copy = format!("{creature}\nOther numbers.\n");
+    fs::write(folder.join("Wayglass (conflict).md"), copy).unwrap();
+    shell.reload_index(None);
+    let before = file.read().unwrap();
+    shell.press("alt-1 alt-n");
+    shell.type_text("wayglass");
+    let first = first_found(&mut shell).expect("a result");
+    shell.click(&first);
+    shell.press("enter");
+    shell.expect_painted(
+        "In more than one file",
+        "the search says why and stays open",
+    );
+    file.expect_bytes(&before, "nothing is pinned");
+}
+
+#[test]
+fn links_in_a_pin_open_in_lookup_and_ctrl_pins_them() {
+    let mut shell = world_at("screen-entries-links", SIZES[1]);
+    shell.click("DM screen");
+    shell.expect_index();
+    let pins = pins_of(&mut shell, &["Setting", "Verori"]);
+    show(&mut shell, &pins, 6, 8);
+    shell.click("View grid");
+    let link = link_at(&mut shell);
+    shell.click_at(link);
+    shell.expect_entry("Verori", "a link works before play");
+    let play = shell.update_app(|app| app.sessions.gv_explicit_play());
+    assert_eq!(play, None, "and starts no session");
+    shell.click("Session choices");
+
+    playing(&mut shell);
+    let file = shell.screen_file();
+    let held = file.read().unwrap();
+    let link = link_at(&mut shell);
+    shell.click_at_with(link, control());
+    shell.expect_tab("Verori", "Ctrl shows the tab that is there");
+    file.expect_bytes(&held, "nothing is pinned twice");
+
+    // A link to a heading, and a bold name.
+    let folder = shell.campaign().path;
+    let filler = "A line of the keep.\n\n".repeat(60);
+    let keep = format!("# Keep\n\n{filler}## Vault\n\nThe vault is under the keep.\n");
+    fs::write(folder.join("Keep.md"), keep).unwrap();
+    let gate = "# Gate\n\nThe **Goblin Boss** waits. See [[Keep#Vault|the vault]].\n";
+    fs::write(folder.join("Gate.md"), gate).unwrap();
+    shell.reload_index(None);
+    let pins = pins_of(&mut shell, &["Gate", "Setting"]);
+    show(&mut shell, &pins, 6, 8);
+    let vault = link_named(&mut shell, "pins", "the vault");
+    shell.click_at(vault);
+    shell.expect_entry("Keep", "the link's note");
+    let look = tile(&mut shell, "Lookup");
+    let mut texts = shell.texts().into_iter();
+    assert!(texts.any(|(words, at)| words == "Vault" && look.contains(&at.center())));
+    let bold = link_named(&mut shell, "pins", "Goblin Boss");
+    shell.click_at_with(bold, control());
+    shell.expect_tab("Goblin Boss", "Ctrl on a bold name pins its entry");
+
+    // The Lookup tab in the same tile: Back returns to the source tab and its place.
+    let mut screen: serde_json::Value = serde_json::from_str(&entries_screen(&pins, 6, 8)).unwrap();
+    let tiles = &mut screen["grids"][0]["tiles"];
+    let look = tiles[1]["tabs"][0].take();
+    tiles.as_array_mut().unwrap().truncate(1);
+    tiles[0]["tabs"].as_array_mut().unwrap().push(look);
+    write_screen(&mut shell, &screen.to_string());
+    shell.expect_index();
+    shell.click("tab Setting");
+    let link = link_at(&mut shell);
+    shell.click_at(link);
+    shell.expect_tab("Lookup", "the link opens the tab");
+    shell.click("id:lookup-tile-back");
+    shell.expect_tab("Setting", "Back returns to the source tab");
+
+    // A reader far down the grid is revealed.
+    let mut far: serde_json::Value = serde_json::from_str(&entries_screen(&pins, 6, 8)).unwrap();
+    far["grids"][0]["tiles"][1]["row"] = 30.into();
+    write_screen(&mut shell, &far.to_string());
+    shell.click("tab Setting");
+    let link = link_at(&mut shell);
+    shell.click_at(link);
+    shell.expect_unclipped("tile Lookup");
+    shell.expect_tile_text("look", "Verori", "the distant reader shows the entry");
+}
+
+/// A package creature and a member with the same name and actions share no result.
+#[test]
+fn rolls_in_a_pin_follow_the_file() {
+    let mut shell = at("screen-preview", SIZES[1]);
+    playing(&mut shell);
+    shell.expect_index();
+    let wolf = crate::fixtures::module_entry_id("cinder_wolf");
+    let pin = pin_of(&mut shell, "Cinder Wolf");
+    let body = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        index.items[index.position(wolf).unwrap()]
+            .entry
+            .body
+            .clone()
+    });
+    let form = splat_party::members::Form {
+        name: "Cinder Wolf".into(),
+        level: "1".into(),
+        armor_class: "13".into(),
+        max_hp: "22".into(),
+        ..Default::default()
+    };
+    let (path, mut note) = splat_party::members::new_note(&form).unwrap();
+    note.push_str(&body);
+    let member = splat::content::Entry::parse(&path, &note).unwrap().id;
+    fs::write(shell.campaign().path.join(path), note).unwrap();
+    shell.reload_index(Some(member));
+    let hand = serde_json::json!({ "entry": member, "name": "Cinder Wolf" });
+    show(&mut shell, &[pin, hand], 6, 12);
+    let names = crate::gui::kit::probe::names().into_iter();
+    let twins = names.filter(|name| name.starts_with("tab Cinder Wolf · "));
+    assert_eq!(twins.count(), 2, "each twin names its source");
+    shell.click("Bite");
+    let original = shell
+        .attack_preview("Bite")
+        .expect("the package pin rolled");
+    shell.press("alt-1 ctrl-tab");
+    assert_eq!(shell.attack_preview("Bite"), None, "the member did not");
+    shell.click("Bite");
+    let other = shell.attack_preview("Bite").expect("the member rolled");
+    shell.update_app(|app| app.lookup.open_id(wolf));
+    shell.expect_unclipped(&other);
+    shell.expect_unclipped(&original);
+    shell.press("alt-1 ctrl-tab");
+    let both = crate::gui::kit::probe::find_all(&original);
+    assert_eq!(
+        both.len(),
+        2,
+        "the pin and Lookup show one result of one file"
+    );
+}
