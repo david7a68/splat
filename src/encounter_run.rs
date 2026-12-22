@@ -2879,8 +2879,9 @@ mod tests {
         };
         let turns = |run: &Run| {
             let state = run.state();
-            let totals: Vec<_> = run.rows().iter().map(|row| row.initiative).collect();
-            (state.round, run.current(), state.order.clone(), totals)
+            let rows = run.rows().iter();
+            let places: Vec<_> = rows.map(|row| (row.initiative, row.present)).collect();
+            (state.round, run.current(), state.order.clone(), places)
         };
         let mut undone = 0;
         for walk in 0..200 {
@@ -2890,7 +2891,7 @@ mod tests {
             for turn in 0..24 {
                 let rows = run.rows().len();
                 let (row, total) = (pick(rows), 10 + 5 * pick(4) as i64);
-                let act = pick(8);
+                let act = pick(10);
                 trace.push((act, row, total));
                 match act {
                     0 | 1 => read_sheet(&mut run, max, 5 + turn % 2),
@@ -2902,7 +2903,10 @@ mod tests {
                             run.play(Command::MoveArrivalBefore(first, other));
                         }
                     }
-                    4 | 5 => run.play(Command::Next),
+                    // With nobody present there is no next turn.
+                    4 | 5 if run.apply(Command::Next).is_err() => continue,
+                    4 | 5 => {}
+                    6 | 7 => run.play(Command::Presence(row, !run.row(row).present)),
                     _ => run.play(Command::Initiative(row, Some(total))),
                 }
                 if act > 2 {
@@ -2916,8 +2920,10 @@ mod tests {
                 assert!(stood.contains(&turns(&run)), "{trace:?}");
                 stood.push(turns(&run));
             }
-            while run.step_count() > 0 {
-                run.undo();
+            let steps = run.step_count();
+            for back in 0..2 * steps {
+                let act = if back < steps { Run::undo } else { Run::redo };
+                act(&mut run);
                 assert!(stood.contains(&turns(&run)), "{trace:?}");
             }
         }

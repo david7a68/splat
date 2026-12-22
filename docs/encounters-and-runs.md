@@ -341,6 +341,8 @@ work. If you continue the fight, sync resumes if it was on.
   unchanged run value takes the sheet value. When you changed a value and
   the sheet differs, open the conflict and choose which value to keep.
 - A sheet change to HP or conditions can remove Undo steps for that character.
+  If one of them changed the turn, an initiative total or the turn order, the
+  older steps that did so go too.
   The log names removed steps when an earlier action can no longer be undone.
 - If the connection ends, **Unsent sheet changes** marks pending changes. Wait for sync
   before closing, or turn it off to cancel queued work. Requests already

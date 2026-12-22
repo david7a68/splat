@@ -47,14 +47,14 @@ impl Step {
         turn(&self.rest[0]) != turn(&self.rest[1])
     }
 
-    /// Whether the act changed whose turn it is, the order of the turns, or a total, which the
-    /// order comes from.
+    /// Whether the act changed whose turn it is, the order of the turns, or what they come from:
+    /// a total or who is present.
     pub fn turns(&self) -> bool {
-        let total = |row: &Option<Participant>| row.as_ref().map(|p| p.initiative);
+        let place = |row: &Option<Participant>| row.as_ref().map(|p| (p.initiative, p.present));
         let mut rows = self.rows.values();
         self.turned()
             || self.rest[0].order != self.rest[1].order
-            || rows.any(|[was, now]| total(was) != total(now))
+            || rows.any(|[was, now]| place(was) != place(now))
     }
 
     /// Take the act back in this state, or do it again (`forward`). The turns are as the act left
