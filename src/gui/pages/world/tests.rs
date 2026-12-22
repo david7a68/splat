@@ -288,7 +288,7 @@ fn world_list_and_new_npc() {
     shell.update_app(|app| {
         app.world_page
             .reader
-            .open_log(campaign.id, story, "The crossing", "Keep my line")
+            .open_log((campaign.id, story), "The crossing", "Keep my line", None)
     });
     look_up(&mut shell, "The guild");
     let undo = "Undo create The guild";
@@ -1094,7 +1094,8 @@ fn world_fields_are_written_in_place() {
         let file = root.join("NPCs/Reed.md");
         open(shell, reed);
         shell.choose_menu("Add field", "Visibility");
-        shell.click(Query::menu("Known to party"));
+        shell.type_text("known to party");
+        shell.press("enter");
         shell.reload_index(None);
         shell.expect_words("Known to party");
         shell.choose_menu("Add field", "Edit text fields");
@@ -1136,10 +1137,7 @@ fn world_fields_are_written_in_place() {
         open(shell, story);
         let story_file = root.join("Storylines/The seal.md");
         let before = read_note(&story_file);
-        shell.click_through(&["Change type", "Make NPC…"]);
-        shell.press("enter");
-        expect_disk(&story_file, &before, "Enter keeps the type");
-        shell.choose_menu("Make NPC…", "Make NPC");
+        shell.choose_menu("Change type", "NPC");
         shell.reload_index(Some(story));
         assert!(read_note(&story_file).contains("splat_type: npc"));
         shell.click("Undo change to Type");
@@ -1151,7 +1149,7 @@ fn world_fields_are_written_in_place() {
         shell.press("enter");
         assert!(read_note(&file).contains("[[Bridge Watch]]"));
         shell.reload_index(Some(watch));
-        shell.click("Undo add member");
+        shell.click("Undo change to Part of");
         expect_disk(&file, &saved, "Undo the member");
         shell.reload_index(Some(watch));
         shell.type_in("Change Leader", "Nerava");
@@ -1946,22 +1944,10 @@ fn plain_note_properties(shell: &mut Shell) {
     );
     let path = shell.campaign().path.join("Harbor Log.md");
     let before = std::fs::read(&path).unwrap();
-    shell.click(Query::under(
-        ("world-reader", harbor.as_u128() as u64),
-        "Give this note a type",
-    ));
-    shell.click("Make NPC…");
-    shell.expect_unclipped("Keep plain note");
-    shell.press("enter");
-    assert_eq!(
-        std::fs::read(&path).unwrap(),
-        before,
-        "the first choice keeps the note plain"
-    );
     let undo_type = "Undo change to Type";
     let mut board = crate::canvas::Board::create(&shell.campaign().path, "Harbor").unwrap();
     board.add("Harbor Log.md", None, 20, 40, 240, 280).unwrap();
-    shell.choose_menu("Make NPC…", "Make NPC");
+    shell.choose_menu("Give this note a type", "NPC");
     shell.reload_index(None);
     let assigned = note_id(shell, "Harbor Log");
     assert_ne!(assigned, harbor);
@@ -2613,7 +2599,7 @@ fn world_note_deleted() {
     for (note, typed, other) in [(bell, " Bell words.", gate), (gate, " Then deleted.", bell)] {
         let copy = shell.expect_unclipped(&copy_of(note));
         let expected = shell
-            .read_app(|app| app.world_page.reader.texts().words_of(campaign, note))
+            .read_app(|app| app.world_page.reader.texts().words(campaign, note))
             .unwrap();
         assert!(expected.contains(typed));
         shell.click_at(copy.center());
@@ -2859,7 +2845,7 @@ fn ambiguous_links_end_when_either_reader_changes() {
                 if lookup {
                     root.app.lookup.open_destination(&to);
                 } else {
-                    root.app.world_page.reader.follow_to(&index, &to);
+                    root.app.world_page.reader.follow(&index, &to);
                 }
             });
             assert_eq!(
@@ -3323,7 +3309,7 @@ fn world_continuity() {
             assert_eq!(proposed_place(app), Some("Beacon Hall"), "{why}");
         });
     };
-    shell.click("Show the new note");
+    shell.click("Show the note");
     kept(&mut shell, "after a restart");
     show(&mut shell, hall);
     shell.click_through(&["New ▾", "Location…"]);
@@ -3466,7 +3452,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
                 .iter()
                 .flat_map(|group| &group.pages)
                 .filter(|page| page.0 == index.position(story).unwrap())
-                .flat_map(|page| page.2.iter().map(|line| line.text.as_str()))
+                .flat_map(|page| page.2.iter().map(|line| line.0.as_str()))
                 .collect();
             assert_eq!(
                 lines,

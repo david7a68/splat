@@ -365,7 +365,7 @@ fn request(
         .name(format!("New note for {name}"))
         .on_click(act(cx, move |root, _, index, _, _| {
             let place = SuggestedPlace::of(index, id);
-            root.app.world_page.begin_named(&new, place);
+            root.app.world_page.begin_form("note", &new, place);
         }));
     let head = kit::wrapping_row()
         .gap_x(theme::S)

@@ -1,7 +1,6 @@
 //! One reader of World notes: the note it shows, its open fields and Log lines, and each act on
 //! the note. The World page, Lookup and a canvas have one each.
 use super::{
-    file_fault::read_note,
     files::{Target, Watch},
     *,
 };
@@ -62,11 +61,8 @@ pub enum FieldState {
     Idle,
     Waiting(SaveDeadline<Instant>),
     Failed(String),
-    /// The file holds another value: its words, and the whole file when the value is unreadable.
-    Conflict {
-        theirs: String,
-        unread: Option<String>,
-    },
+    /// The file holds another value: its words.
+    Conflict(String),
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -76,13 +72,10 @@ pub struct FieldDraft {
     pub note: Uuid,
     pub field: InlineField,
     start: String,
-    was_unread: bool,
     pub words: String,
     name: String,
     #[serde(skip)]
     pub state: FieldState,
-    #[serde(skip)]
-    accepted: Option<String>,
 }
 
 impl FieldDraft {
@@ -94,14 +87,13 @@ impl FieldDraft {
     }
 
     fn follow(&mut self, entry: &Entry) {
-        let (start, unread) = (self.field.read(entry), self.field.unread(entry).is_some());
+        let start = self.field.read(entry);
         // The same value keeps the words: the DM can have typed a space so far.
-        if start == self.start && unread == self.was_unread {
-            return;
+        if start != self.start {
+            self.words.clone_from(&start);
+            self.start = start;
+            self.state = FieldState::Idle;
         }
-        (self.start, self.was_unread) = (start, unread);
-        self.words.clone_from(&self.start);
-        self.state = FieldState::Idle;
     }
 }
 
@@ -165,6 +157,13 @@ impl LogDraft {
     fn owner(&self) -> (Uuid, Uuid) {
         (self.campaign, self.note)
     }
+
+    fn reminder(&self) -> Option<&stories::Reminder> {
+        match &self.source {
+            LogSource::Reminder(reminder) => Some(reminder),
+            _ => None,
+        }
+    }
 }
 
 /// What the Log line editor shows.
@@ -227,13 +226,12 @@ pub struct FieldCreation {
     pub place: Option<Uuid>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PickAct {
     Match(usize),
     Remove(usize),
     Clear,
-    Create(String, Option<Uuid>),
-    CreateChosen,
+    Create(FieldCreation),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,7 +290,6 @@ pub struct AddToFight {
 }
 
 pub struct LinkChoice {
-    generation: u64,
     pub positions: Vec<usize>,
     pub words: String,
     heading: Option<String>,
@@ -302,8 +299,7 @@ pub struct TitleFacts {
     pub title: String,
     pub kind_line: String,
     pub add_log: bool,
-    pub start: Option<StartFight>,
-    pub add: Option<StartFight>,
+    pub fight: Option<StartFight>,
 }
 
 #[derive(Default)]
@@ -324,7 +320,6 @@ pub struct Reader {
     logs: Vec<LogDraft>,
     links_from: Option<(Uuid, u64)>,
     pub picker: Option<Picker>,
-    pub other_type: String,
     pub adding: Option<Adding>,
     pub many: Option<LinkChoice>,
     place_choices_open: bool,
@@ -353,6 +348,14 @@ pub struct NoteFacts {
 
 fn object(campaign: Uuid, note: Uuid, part: &str) -> String {
     format!("{campaign}/{note}/{part}")
+}
+
+/// Ends the refusal on screen and gives its words.
+pub fn take_refusal<W>(acts: &mut Acts<W>) -> Option<String> {
+    let refusal = acts.newest_first().find(|act| Acts::is_refusal(act))?;
+    let (id, words) = (refusal.id, refusal.words.clone());
+    acts.dismiss(id);
+    Some(words)
 }
 
 const NOT_SHOWN: &str = "The note changed. Choose it again.";
@@ -386,6 +389,7 @@ impl Reader {
         }
         if moved {
             self.index = index.cloned();
+            self.many = None;
         }
         if !moved && !written {
             return;
@@ -424,58 +428,41 @@ impl Reader {
             self.showing = Some((id, item.entry.path.clone()));
             return;
         }
-        self.drop_refusal();
+        take_refusal(&mut self.acts);
         self.fields.retain(FieldDraft::dirty);
         self.logs.retain(|log| log.unsaved() || log.note == id);
         self.showing = Some((id, item.entry.path.clone()));
         self.focus_field = None;
         self.many = None;
         self.picker = None;
-        self.other_type.clear();
         self.place_choices_open = false;
     }
 
-    fn drop_refusal(&mut self) {
-        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act));
-        if let Some(id) = refusal.map(|act| act.id) {
-            self.acts.dismiss(id);
-        }
-    }
-
     pub fn error(&self) -> Option<&str> {
-        self.acts
-            .newest_first()
-            .find(|act| Acts::is_refusal(act))
+        let mut acts = self.acts.newest_first();
+        acts.find(|act| Acts::is_refusal(act))
             .map(|act| act.words.as_str())
     }
 
     pub fn take_picker_refusal(&mut self) -> Option<String> {
         self.picker.as_ref()?;
-        let words = self.error().map(str::to_owned);
-        self.drop_refusal();
-        words
+        take_refusal(&mut self.acts)
     }
 
     /// Whether the reader shows the result of `object` beside the note `open`.
     pub fn shows_act(&self, object: &str, open: Option<Uuid>) -> bool {
-        let mut parts = object.split('/');
-        let (campaign, note, part) = (parts.next(), parts.next(), parts.next());
-        let id = |words: Option<&str>| words.and_then(|words| Uuid::parse_str(words).ok());
-        let (Some(campaign), Some(note)) = (id(campaign), id(note)) else {
+        let (Some((campaign, Some(note), part)), Some(own)) =
+            (files::act_parts(object), &self.campaign)
+        else {
             return false;
         };
-        self.campaign.as_ref().is_some_and(|c| c.id == campaign)
+        let lost = |index: &Arc<ContentIndex>| index.position(note).is_none();
+        let mut elsewhere = self.elsewhere.iter();
+        own.id == campaign
             && (open == Some(note)
-                || self
-                    .elsewhere
-                    .iter()
-                    .any(|(other, on)| other == object && open == Some(*on))
-                || (part != Some("")
-                    && self
-                        .index
-                        .as_ref()
-                        .is_some_and(|index| index.position(note).is_none())))
-            && (part != Some("reload") || self.texts.reloaded(campaign, note))
+                || elsewhere.any(|(other, on)| other == object && open == Some(*on))
+                || (!part.is_empty() && self.index.as_ref().is_some_and(lost)))
+            && (part != "reload" || self.texts.reloaded(campaign, note))
     }
 
     pub fn clear(&mut self) {
@@ -567,21 +554,15 @@ impl Reader {
         self.unsaved_words().any(|(note, ..)| note == id) || self.texts.unsaved_at(id, place)
     }
 
-    pub fn any_edit_in_reader(
-        &self,
-        place: texts::Place,
-        mut found: impl FnMut(Uuid, &str) -> bool,
-    ) -> bool {
-        self.unsaved_words().any(|(id, name, _)| found(id, name))
-            || self.texts.any_edit_in(place, found)
-    }
-
     pub fn unsaved_edits_in(&self, place: texts::Place) -> Vec<(Uuid, String)> {
-        let mut names = Vec::new();
-        self.any_edit_in_reader(place, |id, name| {
-            names.push((id, name.to_owned()));
-            false
-        });
+        let own = self
+            .unsaved_words()
+            .map(|(id, name, _)| (id, name.to_owned()));
+        let mut names: Vec<_> = own.collect();
+        if let Some(campaign) = &self.campaign {
+            let texts = self.texts.waiting(campaign.id, place, |_| false);
+            names.extend(texts.into_iter().map(|(id, name, _)| (id, name)));
+        }
         names.sort_by(|a, b| a.1.cmp(&b.1));
         names.dedup();
         names
@@ -641,7 +622,7 @@ impl Reader {
                 } else {
                     format!("Your unsaved text of {name} waits: its note changed on disk and cannot be written now. Copy the text, or repair the note.")
                 },
-                words: self.texts.words_of(campaign.id, note).unwrap_or_default(),
+                words: self.texts.words(campaign.id, note).unwrap_or_default(),
             });
         }
         waiting
@@ -848,7 +829,6 @@ impl Reader {
         match make_entry(&self.texts, &campaign, &index.items[at], kind) {
             Ok((id, change)) => {
                 self.record(&campaign, id, change);
-                self.other_type.clear();
                 self.nav = Some(Nav::Show(id));
             }
             Err(why) => self.acts.refuse(why),
@@ -880,56 +860,17 @@ impl Reader {
 
     /// Adds a person to the shown group, in the person's note.
     pub fn add_member(&mut self, person: Uuid) -> Result<(), String> {
-        let (campaign, index, at) = self.shown().ok_or(NOT_SHOWN)?;
-        let group = &index.items[at].entry;
+        let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
         let member = &index.items[index.position(person).ok_or(NOT_SHOWN)?];
-        if !accepts_members(&index.items[at], &index) {
+        if !accepts_members(&index.items[at], &index)
+            || !edit::editable(member, &index)
+            || world_type(&member.entry) != WorldType::NPC
+        {
             return Err(NOT_SHOWN.into());
         }
-        let path = &member.entry.path;
-        if !edit::editable(member, &index) || world_type(&member.entry) != WorldType::NPC {
-            return Err(format!("Choose a campaign NPC. {path} is unavailable."));
-        }
-        let current = Entry::parse(&group.path, &read_note(&campaign.path, &group.path)?)?;
-        if current.id != group.id
-            || current.name != group.name
-            || world_type(&current) != world_type(group)
-        {
-            return Err(format!("{} changed. Choose the group again.", group.path));
-        }
-        let stamp = self.log_as();
-        let written = self.texts.write(&campaign, path, person, |now| {
-            let entry = Entry::parse(path, now)?;
-            if world_type(&entry) != WorldType::NPC || entry.name != member.entry.name {
-                return Err(format!("{path} changed. Choose the member again."));
-            }
-            if let Some(unread) = fields::unread_groups(&entry) {
-                return Err(format!("{path} · {}", unread.reason));
-            }
-            let mut groups = link_values(&entry, "part_of").to_vec();
-            if groups
-                .iter()
-                .any(|value| index.world_value_target(value) == Some(at))
-            {
-                return Err(format!("{} is already a member.", entry.name));
-            }
-            groups.push(picked_link(&index, at, true));
-            let value = Value::Sequence(groups);
-            let set = set_value(
-                &index,
-                now,
-                "part_of",
-                &value,
-                value.clone(),
-                stamp.as_deref(),
-            )?;
-            set.after
-                .ok_or_else(|| "This group is already in Part of.".into())
-        })?;
-        let word = format!("Added “{}” to “{}”.", member.entry.name, group.name);
-        let change = written.change(campaign.id, path, word, "Undo add member".into())?;
-        let object = self.record(&campaign, person, change);
-        self.elsewhere.push((object, group.id));
+        let group = Some(picked_link(&index, at, true));
+        let object = self.link(member, "part_of", group, &[], None)?;
+        self.elsewhere.extend(object.zip(self.showing()));
         Ok(())
     }
 
@@ -943,8 +884,8 @@ impl Reader {
         }
         let mut table = match act {
             TableAct::Log(roll) => {
-                self.open_log(campaign.id, item.entry.id, &item.entry.name, &roll);
-                return;
+                let owner = (campaign.id, item.entry.id);
+                return self.open_log(owner, &item.entry.name, &roll, None);
             }
             TableAct::Mark(table) => table,
         };
@@ -975,95 +916,112 @@ impl Reader {
         });
     }
 
-    /// Writes a value of the shown note, with the new note that it links to.
-    fn change(&mut self, key: &str, value: Value, plan: Option<PlannedNote>) -> bool {
-        let Some((campaign, index, at)) = self.shown() else {
-            return false;
-        };
-        let item = &index.items[at];
-        let entry = &item.entry;
-        let list = is_link_list(key);
+    /// Writes a link of a note on the values that its file holds now: `out` goes and `to` comes,
+    /// with the new note that `to` names. Gives the object of the result.
+    fn link(
+        &mut self,
+        item: &Item,
+        key: &str,
+        to: Option<Value>,
+        out: &[Value],
+        plan: Option<PlannedNote>,
+    ) -> Result<Option<String>, String> {
+        let campaign = self.campaign.clone().ok_or(NOT_SHOWN)?;
+        let index = self.index.clone().ok_or(NOT_SHOWN)?;
+        let (entry, list) = (&item.entry, is_link_list(key));
         let label = field_label(key, item);
-        let one = |value: &Value| match edit::value_target(&index, value) {
-            Some(at) => index.shown_name(at),
-            None => edit::value_name(&index, value, label),
-        };
-        let name = |value: &Value| match value.as_sequence() {
-            Some(links) if links.is_empty() => None,
-            Some(links) => Some(links.iter().map(one).collect::<Vec<_>>().join(", ")),
-            None => (!empty_optional(value)).then(|| one(value)),
+        let name = |value: &Value| {
+            let values = value
+                .as_sequence()
+                .map_or(std::slice::from_ref(value), Vec::as_slice);
+            let values = values.iter().filter(|value| !empty_optional(value));
+            let names = values.map(|value| match edit::value_target(&index, value) {
+                Some(at) => index.shown_name(at),
+                None => link_name(value, label),
+            });
+            names.collect::<Vec<_>>().join(", ")
         };
         let stamp = self.log_as();
         let texts = self.texts.clone();
-        let (mut word, mut made) = (String::new(), Vec::new());
+        let (mut word, mut made) = (String::new(), None);
         let written = texts.write(&campaign, &entry.path, entry.id, |now| {
-            let mut value = value;
-            if list {
-                let disk = Entry::parse(&entry.path, now)?;
-                if key == "part_of"
-                    && let Some(unread) = fields::unread_groups(&disk)
-                {
-                    return Err(unread.reason);
-                }
-                let wanted = value.as_sequence().map_or(&[][..], Vec::as_slice);
-                let (seen, disk) = (link_values(entry, key), link_values(&disk, key));
-                value = Value::Sequence(merge_groups(&index, seen, wanted, disk));
-            }
+            let value = if list {
+                let target = |value: &Value| index.world_value_target(value);
+                let same = |a: &Value, b: &Value| {
+                    a == b || target(a).is_some_and(|at| target(b) == Some(at))
+                };
+                let mut links = link_values(&Entry::parse(&entry.path, now)?, key).to_vec();
+                links.retain(|link| !out.iter().any(|out| same(link, out)));
+                links.extend(to.filter(|to| !links.iter().any(|link| same(link, to))));
+                Value::Sequence(links)
+            } else {
+                to.unwrap_or_default()
+            };
             let stored = edit::stored_value(&index, value.clone());
-            let set = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
+            let (before, after) = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
             if let Some(plan) = plan {
-                if set.unread || (!list && set.before.as_ref() != reader_field(entry, key)) {
+                if !list && before.as_ref() != reader_field(entry, key) {
                     return Err(crate::library::NOTE_CHANGED.as_str().into());
                 }
-                if set.after.is_none() {
+                if after.is_none() {
+                    let path = &entry.path;
                     return Err(format!(
-                        "{} already holds that value. Nothing was made.",
-                        entry.path
+                        "{path} already holds that value. Nothing was made."
                     ));
                 }
-                made.push(plan.make(&texts, &campaign)?);
+                made = Some(plan.make(&texts, &campaign)?);
             }
             word = change_words(
                 label,
-                set.before.as_ref().and_then(name).as_deref(),
-                name(&value).as_deref(),
+                &before.as_ref().map(name).unwrap_or_default(),
+                &name(&value),
             );
-            Ok(set.after.unwrap_or_else(|| now.to_owned()))
+            if self.showing() != Some(entry.id) {
+                word = format!("{}: {word}", entry.name);
+            }
+            Ok(after.unwrap_or_else(|| now.to_owned()))
         });
-        let written = match written {
-            Ok(written) if !written.changed() => {
-                self.picker = None;
-                self.place_choices_open = false;
-                return true;
+        let change = written.and_then(|written| {
+            let undo = format!("Undo change to {label}");
+            let change = written.changed();
+            change
+                .then(|| written.change(campaign.id, &entry.path, word, undo))
+                .transpose()
+        });
+        match change {
+            Ok(Some(mut change)) => {
+                change.created.extend(made);
+                Ok(Some(self.record(&campaign, entry.id, change)))
             }
-            written => written.and_then(|written| {
-                written.change(
-                    campaign.id,
-                    &entry.path,
-                    word,
-                    format!("Undo change to {label}"),
-                )
-            }),
-        };
-        match written {
-            Ok(mut change) => {
-                change.created = made;
-                self.record(&campaign, entry.id, change);
-                self.picker = None;
-                self.place_choices_open = false;
-                true
-            }
-            Err(mut why) => {
-                for made in made {
-                    if let Err(stays) = unmake(&campaign, &made, &texts) {
-                        let stays = stays.reason();
-                        why = format!("{why} {} was made and stays. {stays}", made.relative);
+            Ok(None) => Ok(None),
+            Err(why) => Err(
+                match made.map(|made| (unmake(&campaign, &made, &texts), made)) {
+                    Some((Err(stays), made)) => {
+                        format!(
+                            "{why} {} was made and stays. {}",
+                            made.relative,
+                            stays.reason()
+                        )
                     }
-                }
-                self.acts.refuse(why);
-                false
-            }
+                    _ => why,
+                },
+            ),
         }
+    }
+
+    /// Changes a link of the shown note.
+    fn change(
+        &mut self,
+        key: &str,
+        to: Option<Value>,
+        out: &[Value],
+        plan: Option<PlannedNote>,
+    ) -> Result<(), String> {
+        let (_, index, at) = self.shown().ok_or(NOT_SHOWN)?;
+        self.link(&index.items[at], key, to, out, plan)?;
+        self.picker = None;
+        self.place_choices_open = false;
+        Ok(())
     }
 }
 
@@ -1074,35 +1032,30 @@ impl Reader {
             return;
         };
         let entry = &index.items[at].entry;
-        let Some(field) = InlineField::of_key(key) else {
-            if unread_field(entry, key).is_none() {
-                self.picker = Some(Picker {
-                    key,
-                    focus: true,
-                    creation: None,
-                });
-            }
-            return;
-        };
-        if field != InlineField::Status && field.unread(entry).is_some() {
+        if details::unread(entry, key).is_some() {
             return;
         }
+        let Some(field) = InlineField::of_key(key) else {
+            self.picker = Some(Picker {
+                key,
+                focus: true,
+                creation: None,
+            });
+            return;
+        };
         self.picker = None;
         self.focus_field = Some(field);
         if self.field_at(entry.id, field).is_none() {
-            let mut draft = FieldDraft {
+            let words = field.read(entry);
+            self.fields.push(FieldDraft {
                 campaign: campaign.id,
                 note: entry.id,
                 field,
-                start: String::new(),
-                was_unread: false,
-                words: String::new(),
+                start: words.clone(),
+                words,
                 name: entry.name.clone(),
                 state: FieldState::Idle,
-                accepted: None,
-            };
-            draft.follow(entry);
-            self.fields.push(draft);
+            });
         }
     }
 
@@ -1125,13 +1078,10 @@ impl Reader {
     pub fn choose_place(&mut self, at: usize) {
         if let Some((_, index, _)) = self.shown() {
             let path = index.items[at].entry.path.trim_end_matches(".md");
-            self.change("in", format!("[[{path}]]").into(), None);
-        }
-    }
-
-    pub fn preview_creation(&mut self, name: &str, place: Option<Uuid>) {
-        if let Some(picker) = &mut self.picker {
-            picker.creation = FieldCreation::of(picker.key, name, place);
+            let link = Some(format!("[[{path}]]").into());
+            if let Err(why) = self.change("in", link, &[], None) {
+                self.acts.refuse(why);
+            }
         }
     }
 
@@ -1166,62 +1116,25 @@ impl Reader {
     }
 
     pub fn pick(&mut self, act: PickAct) {
-        let Some((_, index, at)) = self.shown() else {
+        let (Some((_, index, at)), Some(picker)) = (self.shown(), &self.picker) else {
             return;
         };
-        let item = &index.items[at];
-        let Some(picker) = self.picker.clone() else {
-            return;
+        let (key, links) = (picker.key, self.picked_links(&index.items[at]));
+        let done = match act {
+            PickAct::Match(to) => {
+                let link = picked_link(&index, to, is_link_list(key));
+                self.change(key, Some(link), &[], None)
+            }
+            PickAct::Remove(at) => {
+                self.change(key, None, links.get(at..=at).unwrap_or_default(), None)
+            }
+            PickAct::Clear => self.change(key, None, links, None),
+            PickAct::Create(new) => self
+                .plan_creation(key, &new)
+                .and_then(|(link, plan)| self.change(key, Some(link), &[], Some(plan))),
         };
-        let (key, list) = (picker.key, is_link_list(picker.key));
-        let mut links = self.picked_links(item).to_vec();
-        let creation = match act {
-            PickAct::Match(at) if list => {
-                links.push(picked_link(&index, at, true));
-                None
-            }
-            PickAct::Match(at) => {
-                self.change(key, picked_link(&index, at, false), None);
-                return;
-            }
-            PickAct::Remove(at) if at < links.len() => {
-                links.remove(at);
-                None
-            }
-            PickAct::Remove(_) => return,
-            PickAct::Clear => {
-                links.clear();
-                None
-            }
-            PickAct::Create(name, place) => match FieldCreation::of(key, &name, place) {
-                Some(creation) => Some(creation),
-                None => return,
-            },
-            PickAct::CreateChosen => match picker.creation {
-                Some(creation) => Some(creation),
-                None => return,
-            },
-        };
-        let Some(creation) = creation else {
-            let value = if list {
-                Value::Sequence(links)
-            } else {
-                Value::Null
-            };
-            self.change(key, value, None);
-            return;
-        };
-        match self.plan_creation(key, &creation) {
-            Ok((link, plan)) => {
-                let value = if list {
-                    links.push(link);
-                    Value::Sequence(links)
-                } else {
-                    link
-                };
-                self.change(key, value, Some(plan));
-            }
-            Err(why) => self.acts.refuse(why),
+        if let Err(why) = done {
+            self.acts.refuse(why);
         }
     }
 
@@ -1251,7 +1164,7 @@ impl Reader {
 }
 
 impl FieldCreation {
-    fn of(key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
+    pub fn of(key: &str, name: &str, place: Option<Uuid>) -> Option<Self> {
         let kind = field_creation(key)?.kind();
         let name = name.trim().to_owned();
         (!name.is_empty()).then_some(Self { name, kind, place })
@@ -1271,8 +1184,13 @@ impl Reader {
         self.field_in(self.campaign.as_ref()?.id, note, field)
     }
 
+    /// The place of a draft of the shown note.
+    fn open_at(&self, field: InlineField) -> Option<usize> {
+        self.field_at(self.showing()?, field)
+    }
+
     pub fn field(&self, field: InlineField) -> Option<&FieldDraft> {
-        Some(&self.fields[self.field_at(self.showing()?, field)?])
+        Some(&self.fields[self.open_at(field)?])
     }
 
     pub fn open_fields(&self) -> impl Iterator<Item = InlineField> + '_ {
@@ -1319,16 +1237,16 @@ impl Reader {
     }
 
     pub fn set_field_text(&mut self, field: InlineField, words: &str) {
-        let at = self.showing().and_then(|id| self.field_at(id, field));
-        let Some(draft) = at.map(|at| &mut self.fields[at]) else {
+        let Some(at) = self.open_at(field) else {
             return;
         };
+        let draft = &mut self.fields[at];
         if draft.words == words {
             return;
         }
         words.clone_into(&mut draft.words);
         let previous = match &draft.state {
-            FieldState::Conflict { .. } => return,
+            FieldState::Conflict(_) => return,
             FieldState::Waiting(deadline) => Some(*deadline),
             _ => None,
         };
@@ -1347,7 +1265,7 @@ impl Reader {
 
     /// Escape and Discard: a clean field closes, a changed one leaves an Undo.
     pub fn close_field(&mut self, field: InlineField) {
-        if let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) {
+        if let Some(at) = self.open_at(field) {
             if self.fields[at].dirty() {
                 self.discard_draft(at);
             } else {
@@ -1363,15 +1281,8 @@ impl Reader {
         if let FieldState::Waiting(_) = draft.state {
             draft.state = FieldState::Idle;
         }
-        let name = self.field_name(&draft);
+        let name = draft.field.name();
         self.discarded(draft.object(), name, move |reader| reader.put_back(&draft));
-    }
-
-    fn field_name(&self, draft: &FieldDraft) -> &'static str {
-        self.index
-            .as_ref()
-            .and_then(|index| Some(&index.items[index.position(draft.note)?]))
-            .map_or(draft.field.name(), |item| draft.field.label(item))
     }
 
     fn put_back(&mut self, draft: &FieldDraft) -> Result<(), String> {
@@ -1388,20 +1299,19 @@ impl Reader {
 
     /// Saves over the value that the file holds now, after the DM saw it.
     pub fn overwrite_field(&mut self, field: InlineField) {
-        let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
+        let Some(at) = self.open_at(field) else {
             return;
         };
         let draft = &mut self.fields[at];
-        if let FieldState::Conflict { theirs, unread } = std::mem::take(&mut draft.state) {
+        if let FieldState::Conflict(theirs) = std::mem::take(&mut draft.state) {
             draft.start = theirs;
-            draft.accepted = unread;
             self.save_field(field);
         }
     }
 
     /// Enter and Save. They wait while the file holds another value.
     pub fn save_field(&mut self, field: InlineField) {
-        let Some(at) = self.showing().and_then(|id| self.field_at(id, field)) else {
+        let Some(at) = self.open_at(field) else {
             return;
         };
         if !self.fields[at].dirty() {
@@ -1422,21 +1332,21 @@ impl Reader {
     }
 
     pub fn save_fields_due(&mut self, now: Instant) {
-        let Some(campaign) = self.campaign.as_ref().map(|campaign| campaign.id) else {
-            return;
-        };
-        let mut at = 0;
-        while at < self.fields.len() {
-            let draft = &mut self.fields[at];
-            let due = matches!(draft.state, FieldState::Waiting(deadline) if deadline.due <= now);
-            at += 1;
-            if due && draft.campaign == campaign {
+        let campaign = self.campaign.as_ref().map(|campaign| campaign.id);
+        let mut due = Vec::new();
+        for draft in &mut self.fields {
+            if Some(draft.campaign) == campaign
+                && matches!(draft.state, FieldState::Waiting(deadline) if deadline.due <= now)
+            {
                 draft.state = FieldState::Idle;
                 if self.played.is_none() || !logged_in_play(draft.field.key()) {
-                    let count = self.fields.len();
-                    self.commit_field(at - 1, true);
-                    at -= count - self.fields.len();
+                    due.push((draft.note, draft.field));
                 }
+            }
+        }
+        for (note, field) in due {
+            if let Some(at) = self.field_at(note, field) {
+                self.commit_field(at, true);
             }
         }
     }
@@ -1453,7 +1363,7 @@ impl Reader {
         let Ok(value) = field.value(&draft.words) else {
             return false;
         };
-        if !edit::editable(item, &index) || matches!(draft.state, FieldState::Conflict { .. }) {
+        if !edit::editable(item, &index) || matches!(draft.state, FieldState::Conflict(_)) {
             return false;
         }
         let entry = &item.entry;
@@ -1462,50 +1372,35 @@ impl Reader {
         let stamp = self.log_as();
         let (mut word, mut conflict) = (String::new(), None);
         let written = self.texts.write(&campaign, &entry.path, entry.id, |now| {
-            let set = set_value(&index, now, key, &value, value.clone(), stamp.as_deref())?;
-            let theirs = field.words(set.before.as_ref());
-            let Some(after) = set.after else {
-                return Ok(now.to_owned());
-            };
-            let accepted = draft.accepted.as_deref() == Some(now);
-            if theirs.trim() != draft.start.trim()
-                || (!accepted && (set.unread || draft.was_unread))
-            {
-                let unread = (set.unread || draft.was_unread).then(|| now.to_owned());
-                conflict = Some(FieldState::Conflict { theirs, unread });
-                return Ok(now.to_owned());
+            let (before, after) =
+                set_value(&index, now, key, &value, value.clone(), stamp.as_deref())?;
+            let theirs = field.words(before.as_ref());
+            word = change_words(label, &theirs, &saved);
+            if after.is_some() && theirs.trim() != draft.start.trim() {
+                conflict = Some(theirs);
+                return Err(String::new());
             }
-            let words = |words: &str| {
-                let words = words.trim().to_owned();
-                (!words.is_empty()).then_some(words)
-            };
-            word = change_words(label, words(&theirs).as_deref(), words(&saved).as_deref());
-            Ok(after)
+            Ok(after.unwrap_or_else(|| now.to_owned()))
         });
-        let changed = match written {
+        match written {
             Err(why) => {
-                self.fields[at].state = FieldState::Failed(why);
+                self.fields[at].state =
+                    conflict.map_or(FieldState::Failed(why), FieldState::Conflict);
                 return false;
             }
             Ok(written) if written.changed() => {
                 let label = format!("Undo change to {label}");
-                written.change(campaign.id, &entry.path, word, label).ok()
+                let change = written.change(campaign.id, &entry.path, word, label);
+                if let Ok(change) = change {
+                    self.record(&campaign, entry.id, change);
+                }
             }
-            Ok(_) => None,
-        };
-        if let Some(conflict) = conflict {
-            self.fields[at].state = conflict;
-            return false;
-        }
-        if let Some(change) = changed {
-            self.record(&campaign, entry.id, change);
+            Ok(_) => {}
         }
         self.acts.changed(draft.object());
         if timer && self.showing() == Some(draft.note) {
             self.fields[at] = FieldDraft {
                 start: saved,
-                was_unread: false,
-                accepted: None,
                 state: FieldState::Idle,
                 ..draft
             };
@@ -1524,14 +1419,13 @@ impl FieldDraft {
 
 /// The Log lines.
 impl Reader {
-    fn log_at(&self, note: Uuid) -> Option<usize> {
-        let owner = (self.campaign.as_ref()?.id, note);
+    fn log_at(&self) -> Option<usize> {
+        let owner = (self.campaign.as_ref()?.id, self.showing()?);
         self.logs.iter().position(|log| log.owner() == owner)
     }
 
     fn log(&mut self) -> Option<&mut LogDraft> {
-        let at = self.log_at(self.showing()?)?;
-        Some(&mut self.logs[at])
+        self.log_at().map(|at| &mut self.logs[at])
     }
 
     pub fn can_log(&self, item: &Item, index: &ContentIndex) -> bool {
@@ -1546,15 +1440,11 @@ impl Reader {
         if let Some(open) = self.log() {
             open.focus = true;
         } else if edit::editable(&index.items[at], &index) {
-            self.open_log(campaign.id, entry.id, &entry.name, "");
+            self.open_log((campaign.id, entry.id), &entry.name, "", None);
         }
     }
 
-    pub fn open_log(&mut self, campaign: Uuid, note: Uuid, name: &str, words: &str) {
-        self.open_scene_log((campaign, note), name, words, None);
-    }
-
-    pub fn open_scene_log(
+    pub fn open_log(
         &mut self,
         (campaign, note): (Uuid, Uuid),
         name: &str,
@@ -1590,8 +1480,8 @@ impl Reader {
     fn start_log(&mut self, mut next: LogDraft) {
         self.links_from = None;
         let same = |log: &LogDraft| {
-            log.owner() == next.owner()
-                && matches!((&log.source, &next.source), (LogSource::Reminder(a), LogSource::Reminder(b)) if a.same_prompt(b))
+            let both = log.reminder().zip(next.reminder());
+            log.owner() == next.owner() && both.is_some_and(|(a, b)| a.same_prompt(b))
         };
         if let Some(at) = self.logs.iter().position(same) {
             next = self.logs.remove(at);
@@ -1613,7 +1503,7 @@ impl Reader {
     }
 
     pub fn next_log(&mut self) {
-        if let Some(at) = self.showing().and_then(|id| self.log_at(id)) {
+        if let Some(at) = self.log_at() {
             let log = self.logs.remove(at);
             self.logs.push(log);
             if let Some(next) = self.log() {
@@ -1664,7 +1554,7 @@ impl Reader {
     }
 
     pub fn press_stamp(&mut self) {
-        if let Some(at) = self.showing().and_then(|id| self.log_at(id)) {
+        if let Some(at) = self.log_at() {
             let next = self.next_stamp(&self.stamp_of(&self.logs[at]));
             self.logs[at].stamp = Some(next);
         }
@@ -1695,7 +1585,7 @@ impl Reader {
     }
 
     pub fn log_view(&self, item: &Item, index: &ContentIndex) -> Option<LogView> {
-        if !takes_log(item, index) {
+        if !edit::editable(item, index) {
             return None;
         }
         let owner = (self.campaign.as_ref()?.id, item.entry.id);
@@ -1716,10 +1606,7 @@ impl Reader {
         });
         Some(LogView {
             more: lines.next().is_some(),
-            reminder: match &open.source {
-                LogSource::Reminder(reminder) => Some(reminder.describe()),
-                _ => None,
-            },
+            reminder: open.reminder().map(stories::Reminder::describe),
             stamp,
             words: open.words.clone(),
             name: format!("Log line for {}", item.entry.name),
@@ -1735,24 +1622,20 @@ impl Reader {
     }
 
     pub fn set_log_words(&mut self, words: &str) {
-        let source = self.log().map(|open| open.source.clone());
-        let Some(first) = source.map(|source| self.first_stamp(&source)) else {
+        let Some(at) = self.log_at() else {
             return;
         };
-        if let Some(open) = self.log() {
-            open.stamp = (!words.is_empty()).then(|| open.stamp.take().unwrap_or(first));
-            words.clone_into(&mut open.words);
-        }
+        let stamp = self.stamp_of(&self.logs[at]);
+        let open = &mut self.logs[at];
+        open.stamp = (!words.is_empty()).then_some(stamp);
+        words.clone_into(&mut open.words);
     }
 
     pub fn save_log(&mut self) {
-        let Some((campaign, index, at)) = self.shown() else {
+        let (Some((campaign, index, at)), Some(open)) = (self.shown(), self.log()) else {
             return;
         };
         let item = &index.items[at];
-        let Some(open) = self.log() else {
-            return;
-        };
         if !open.unsaved() {
             open.focus = true;
             return;
@@ -1763,20 +1646,16 @@ impl Reader {
             Some(stamp) => format!("{stamp}: {words}"),
             None => words.to_owned(),
         };
-        let reminder = match &open.source {
-            LogSource::Reminder(reminder) => Some(reminder),
-            _ => None,
-        };
-        let labels = if reminder.is_some() {
-            (
+        let reminder = open.reminder();
+        let labels = match reminder {
+            Some(_) => (
                 "Logged the outcome and cleared the reminder.".to_owned(),
                 "Undo log and clear".to_owned(),
-            )
-        } else {
-            (
+            ),
+            None => (
                 format!("Added to the Log for “{}”.", item.entry.name),
                 "Undo add Log line".to_owned(),
-            )
+            ),
         };
         let object = self.write((&campaign, item), labels, |before| match reminder {
             Some(reminder) => reminder.record(before, &line),
@@ -1793,7 +1672,7 @@ impl Reader {
     }
 
     pub fn discard_log(&mut self) {
-        if let Some(at) = self.showing().and_then(|id| self.log_at(id)) {
+        if let Some(at) = self.log_at() {
             self.discard_log_at(at);
         }
     }
@@ -1816,33 +1695,12 @@ impl Reader {
 impl Reader {
     pub fn follow(
         &mut self,
-        from: &crate::lookup::NoteFile,
-        index: &ContentIndex,
-        target: &str,
-    ) -> Option<Nav> {
-        match index.resolve_link(target, Some(from)) {
-            Go::Own(heading) => self.go(index.at_file(from.id(), from.path())?, heading),
-            Go::Item(at, heading) => self.go(at, heading),
-            Go::Many(positions, heading) => {
-                self.choose_link(index, positions, target, heading);
-                None
-            }
-            Go::Missing(words) => Some(Nav::Missing(words)),
-            Go::Timeline(id) => {
-                self.asks.push(Ask::Event(id));
-                None
-            }
-        }
-    }
-
-    pub fn follow_to(
-        &mut self,
         index: &ContentIndex,
         to: &crate::lookup::card::Destination,
     ) -> Option<Nav> {
         use crate::lookup::card::Destination;
         match to {
-            Destination::Pending(link) => self.follow_to(index, &link.resolve(index)),
+            Destination::Pending(link) => self.follow(index, &link.resolve(index)),
             Destination::Object { id, path, heading } => {
                 self.go(index.at_file(*id, path)?, heading.clone())
             }
@@ -1851,7 +1709,7 @@ impl Reader {
                 words,
                 heading,
             } => {
-                self.offer_files(index, files, words, heading.clone());
+                self.choose_link(index, files, words, heading.clone());
                 None
             }
             Destination::Nothing { words } => {
@@ -1865,11 +1723,7 @@ impl Reader {
         }
     }
 
-    pub fn go_to(&mut self, at: usize) -> Option<Nav> {
-        self.go(at, None)
-    }
-
-    fn go(&mut self, at: usize, heading: Option<String>) -> Option<Nav> {
+    pub fn go(&mut self, at: usize, heading: Option<String>) -> Option<Nav> {
         self.many = None;
         self.show_passage(None, heading.map(Passage::Heading));
         Some(Nav::Item(at))
@@ -1878,53 +1732,30 @@ impl Reader {
     pub fn choose_link(
         &mut self,
         index: &ContentIndex,
-        positions: Vec<usize>,
+        files: &[crate::lookup::NoteFile],
         words: &str,
         heading: Option<String>,
     ) {
+        let found = |file: &crate::lookup::NoteFile| index.at_file(file.id(), file.path());
+        let positions: Vec<_> = files.iter().filter_map(found).collect();
         self.many = (!positions.is_empty()).then(|| LinkChoice {
-            generation: index.generation(),
             positions,
             words: words.to_owned(),
             heading,
         });
     }
 
-    pub fn offer_files(
-        &mut self,
-        index: &ContentIndex,
-        files: &[crate::lookup::NoteFile],
-        words: &str,
-        heading: Option<String>,
-    ) {
-        let positions = files
-            .iter()
-            .filter_map(|file| index.at_file(file.id(), file.path()))
-            .collect();
-        self.choose_link(index, positions, words, heading);
-    }
-
     pub fn link_choices(&self) -> &[usize] {
         self.many.as_ref().map_or(&[], |choice| &choice.positions)
     }
 
-    pub fn refresh_choice(&mut self, index: &ContentIndex) {
-        self.many
-            .take_if(|choice| choice.generation != index.generation());
-    }
-
     pub fn choose_many(&mut self, index: &ContentIndex, position: usize) -> Option<Nav> {
-        self.refresh_choice(index);
         let choice = self
             .many
             .take_if(|choice| choice.positions.contains(&position))?;
         let target = choice.heading.map(Passage::Heading);
         self.show_passage(Some(index.items[position].entry.id), target);
         Some(Nav::Item(position))
-    }
-
-    pub fn drop_choice(&mut self) {
-        self.many = None;
     }
 
     pub fn show_heading(&mut self, heading: Option<String>) {
@@ -1957,7 +1788,7 @@ impl Reader {
 /// The run: a fight to start, and the form that adds the note to one.
 impl Reader {
     pub fn title_facts(&self, item: &Item, index: &ContentIndex) -> TitleFacts {
-        let own = self.campaign.is_some();
+        let (id, own) = (item.entry.id, self.campaign.is_some());
         let duplicate = index.duplicate_world.contains_key(&item.entry.path);
         let kind = if own && has_status_row(item, index) {
             type_label(&world_type(&item.entry))
@@ -1966,25 +1797,18 @@ impl Reader {
         } else {
             item.subtitle.clone()
         };
-        let id = item.entry.id;
-        let fight = || start_fight(item, index);
+        let path = (self.compact && own && duplicate).then(|| format!(" · {}", item.entry.path));
+        let here = self.in_run.contains_key(&id) || self.join_form(id).is_some();
+        let offers = self.sides.is_some() || !self.beside_editor;
+        let fight = offers.then(|| start_fight(item, index)).flatten();
         TitleFacts {
             title: item.reading().map_or_else(
                 || index.name_of(item).to_owned(),
                 |reading| reading.title.clone(),
             ),
-            kind_line: if self.compact && own && duplicate {
-                format!("{kind} · {} · {}", item.owner, item.entry.path)
-            } else {
-                format!("{kind} · {}", item.owner)
-            },
+            kind_line: format!("{kind} · {}{}", item.owner, path.unwrap_or_default()),
             add_log: self.can_log(item, index),
-            start: (self.sides.is_none() && !self.beside_editor)
-                .then(fight)
-                .flatten(),
-            add: self.sides.as_ref().and_then(|_| fight()).filter(|fight| {
-                !fight.npc || !(self.in_run.contains_key(&id) || self.join_form(id).is_some())
-            }),
+            fight: fight.filter(|fight| self.sides.is_none() || !fight.npc || !here),
         }
     }
 
@@ -1993,15 +1817,17 @@ impl Reader {
             return;
         };
         let item = &index.items[at];
-        let facts = self.title_facts(item, &index);
-        if self.start_blocked.is_none() {
-            self.asks.extend(facts.start.map(Ask::StartFight));
-        }
-        if let Some(fight) = facts.add {
-            match fight.addition(item.entry.id) {
-                Some(add) => self.asks.push(Ask::AddToFight(add)),
-                None => self.adding = Some(self.new_join(item, &index)),
+        let Some(fight) = self.title_facts(item, &index).fight else {
+            return;
+        };
+        if self.sides.is_none() {
+            if self.start_blocked.is_none() {
+                self.asks.push(Ask::StartFight(fight));
             }
+        } else if let Some(add) = fight.addition(item.entry.id) {
+            self.asks.push(Ask::AddToFight(add));
+        } else {
+            self.adding = Some(self.new_join(item, &index));
         }
     }
 
@@ -2050,8 +1876,7 @@ impl Reader {
         };
         let stat = &index.items[stat].entry;
         if form.save && self.join_saves(item) {
-            if !self.change("creature", stored_link(stat), None) {
-                let why = self.error().unwrap_or_default().to_owned();
+            if let Err(why) = self.change("creature", Some(stored_link(stat)), &[], None) {
                 self.acts.refuse(format!("{why} To add without saving, clear “Save this as their stat block” and try again."));
                 return;
             }
@@ -2079,10 +1904,6 @@ impl Reader {
                 *run = Some((campaign, current));
             }
         }
-    }
-
-    pub fn in_run_of(&self, id: Uuid) -> Option<(usize, Option<i64>)> {
-        self.in_run.get(&id).copied()
     }
 }
 
@@ -2121,20 +1942,50 @@ impl Reader {
     }
 
     pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
-        field_rows(Some(self), item, index)
+        let entry = &item.entry;
+        let definition = world_type(entry).definition();
+        let editable = edit::editable(item, index);
+        let offered = |key| {
+            editable
+                && definition
+                    .map_or_else(|| WorldDefinition::common(key), |kind| kind.suggests(key))
+        };
+        let joining = self.join_form(entry.id).is_some();
+        let links = std::iter::once("creature").chain(CREATION_FIELDS.iter().copied());
+        let fields = InlineField::ALL.iter().map(|field| field.key());
+        let rows = links.chain(fields).filter_map(|key| {
+            let field = InlineField::of_key(key);
+            let blocked = details::unread(entry, key);
+            let value = match field {
+                _ if blocked.is_some() => ValueShown::NotRead,
+                None => linked_value(item, index, key),
+                Some(field) => {
+                    let words = match field {
+                        InlineField::Status if stories::is_story(item) => stories::group(item).1,
+                        _ => field.read(entry),
+                    };
+                    match words.trim().is_empty() {
+                        true => ValueShown::NotSet,
+                        false => ValueShown::Words(words),
+                    }
+                }
+            };
+            let set = value != ValueShown::NotSet;
+            let shows = match key {
+                "status" => has_status_row(item, index),
+                "creature" if joining => set,
+                _ => set || offered(key),
+            };
+            let open = field.is_some_and(|field| self.field_at(entry.id, field).is_some());
+            (shows || open).then(|| ValueRow {
+                key,
+                label: field_label(key, item),
+                value,
+                blocked,
+            })
+        });
+        rows.collect()
     }
-
-    pub fn duplicate_rows(item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
-        field_rows(None, item, index)
-    }
-}
-
-/// The note's unreadable properties: a short message and the whole one.
-pub fn flag_words(entry: &Entry) -> Vec<(String, String)> {
-    let words = |flag: &splat::content::layout::Flag| {
-        (flag.short_message().to_owned(), flag.message.to_string())
-    };
-    entry.flags.iter().map(words).collect()
 }
 
 /// The buttons that give one of two files with one id its own id, first the one to choose.
@@ -2163,122 +2014,39 @@ pub fn separations(item: &Item, index: &ContentIndex) -> Vec<(DuplicateCopy, Str
         .collect()
 }
 
-fn linked_value(
-    item: &Item,
-    index: &ContentIndex,
-    key: &str,
-    label: &str,
-    use_cache: bool,
-) -> ValueShown {
+fn linked_value(item: &Item, index: &ContentIndex, key: &str) -> ValueShown {
     let entry = &item.entry;
+    let name = |value| link_name(value, field_label(key, item));
     if is_link_list(key) {
-        let shown = |name: String, target: Option<usize>| {
-            (target.map_or(name, |at| index.shown_name(at)), target)
-        };
-        return ValueShown::Groups(if use_cache && key == "part_of" {
-            index
-                .groups_of(entry)
-                .iter()
-                .map(|(name, target)| shown(name.to_string(), *target))
-                .collect()
-        } else {
-            link_values(entry, key)
-                .iter()
-                .map(|value| shown(link_name(value, label), index.world_value_target(value)))
-                .collect()
+        let links = link_values(entry, key).iter().map(|value| {
+            let target = index.world_value_target(value);
+            let shown = target.map(|at| index.shown_name(at));
+            (shown.unwrap_or_else(|| name(value)), target)
         });
+        let links: Vec<_> = links.collect();
+        return match links.is_empty() {
+            true => ValueShown::NotSet,
+            false => ValueShown::Groups(links),
+        };
     }
     let Some(value) = reader_field(entry, key) else {
         return ValueShown::NotSet;
     };
-    let place = use_cache && key == "in";
-    let target = if place {
-        index.place_of(entry.id)
-    } else {
-        index.world_value_target(value)
+    let place = key == "in" && !index.duplicate_world.contains_key(&entry.path);
+    let (target, choices) = match place {
+        true => (
+            index.place_of(entry.id),
+            index.place_choices(entry.id).len(),
+        ),
+        false => (index.world_value_target(value), 0),
     };
-    let name = link_name(value, label);
-    let choices = || index.place_choices(entry.id).len();
     match target {
         Some(at) => ValueShown::Link(at, index.shown_name(at)),
-        None if place && choices() > 0 => {
-            ValueShown::PlaceChoices(place_choices_words(&name, choices()))
+        None if choices > 0 => {
+            ValueShown::PlaceChoices(format!("{} · {choices} matches", name(value)))
         }
-        None => ValueShown::Missing(name),
+        None => ValueShown::Missing(name(value)),
     }
-}
-
-fn field_rows(reader: Option<&Reader>, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
-    let mut rows = Vec::new();
-    let entry = &item.entry;
-    let definition = world_type(entry).definition();
-    let editable = reader.is_some() && edit::editable(item, index);
-    let offered = |key| {
-        editable
-            && definition.map_or_else(|| WorldDefinition::common(key), |kind| kind.suggests(key))
-    };
-    let joining = reader.is_some_and(|reader| reader.join_form(entry.id).is_some());
-    for key in std::iter::once("creature").chain(CREATION_FIELDS.iter().copied()) {
-        let blocked = if key == "part_of" {
-            fields::unread_groups(entry).map(|unread| unread.reason)
-        } else {
-            unread_field(entry, key).map(str::to_owned)
-        };
-        let label = field_label(key, item);
-        let value = if blocked.is_some() {
-            ValueShown::NotRead
-        } else if reader_field(entry, key).is_none_or(is_empty_list) {
-            if !offered(key) || (key == "creature" && joining) {
-                continue;
-            }
-            ValueShown::NotSet
-        } else {
-            linked_value(item, index, key, label, reader.is_some())
-        };
-        rows.push(ValueRow {
-            key,
-            label,
-            value,
-            blocked,
-        });
-    }
-    for &field in InlineField::ALL {
-        let open = reader.is_some_and(|reader| reader.field_at(entry.id, field).is_some());
-        let key = field.key();
-        let unread = field.unread(entry).is_some();
-        let words = field.read(entry);
-        let empty = words.trim().is_empty();
-        let status = field == InlineField::Status;
-        let shows = if status {
-            has_status_row(item, index)
-        } else {
-            unread || !empty || offered(key)
-        };
-        if !open && !shows {
-            continue;
-        }
-        rows.push(ValueRow {
-            key,
-            label: field.label(item),
-            value: if unread {
-                ValueShown::NotRead
-            } else if status && stories::is_story(item) {
-                ValueShown::Words(stories::group(item).1)
-            } else if empty {
-                ValueShown::NotSet
-            } else {
-                ValueShown::Words(words)
-            },
-            blocked: (!status && unread).then(|| {
-                let what = match field {
-                    InlineField::When | InlineField::Until => "date",
-                    _ => "field",
-                };
-                format!("Correct the {what} in Obsidian first.")
-            }),
-        });
-    }
-    rows
 }
 
 pub fn accepts_members(item: &Item, index: &ContentIndex) -> bool {

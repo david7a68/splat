@@ -4,7 +4,7 @@ use crate::gui::{kit, theme};
 use crate::lookup::ContentIndex;
 use crate::world::page::{View, WorldPage};
 use crate::world::related::{FromGroup, PageFacts, RelatedFacts, related_facts};
-use crate::world::{edit, reader::accepts_members, type_label, world_type};
+use crate::world::{edit, reader::accepts_members};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -23,33 +23,12 @@ pub(super) struct Connections {
     lines: usize,
 }
 
-/// Clears the detail of rows that all say the type of their note and no more.
-fn compact(pages: &mut [PageFacts], index: &ContentIndex) {
-    let Some(first) = pages.first().map(|page| page.detail.clone()) else {
-        return;
-    };
-    let same = |page: &PageFacts| {
-        let item = &index.items[page.position];
-        let kind = type_label(&world_type(&item.entry));
-        page.detail == first && item.summary().is_empty() && first == kind
-    };
-    if pages.len() > 1 && pages.iter().all(same) {
-        for page in pages {
-            page.detail.clear();
-        }
-    }
-}
-
 impl Connections {
     fn new(item: &Item, index: &ContentIndex) -> Self {
-        let mut facts = related_facts(item, index);
-        let members = facts.members.iter_mut().map(|(_, pages)| pages);
-        for pages in [&mut facts.here, &mut facts.residents, &mut facts.linked]
-            .into_iter()
-            .chain(members)
-        {
-            compact(pages, index);
-        }
+        let facts = related_facts(item, index);
+        let members = facts.members.iter().map(|(_, pages)| pages.len());
+        let from = facts.from.iter().map(|group| group.pages.len());
+        let also = facts.also.iter().map(Vec::len);
         let row = crate::world::lines::Kind::Row;
         Self {
             id: item.entry.id,
@@ -60,21 +39,11 @@ impl Connections {
                 + facts.relationships.len()
                 + facts.here.len()
                 + facts.residents.len()
-                + members_of(&facts)
                 + facts.history.len()
-                + pages_of(&facts.from)
-                + facts.also.len(),
+                + members.chain(from).chain(also).sum::<usize>(),
             facts: Arc::new(facts),
         }
     }
-}
-
-fn members_of(facts: &RelatedFacts) -> usize {
-    facts.members.iter().map(|(_, pages)| pages.len()).sum()
-}
-
-fn pages_of(groups: &[FromGroup]) -> usize {
-    groups.iter().map(|group| group.pages.len()).sum()
 }
 
 fn view<'a>(
@@ -219,12 +188,11 @@ fn add_rows<C: ParentElement, E: IntoElement>(
     &Rows { host, id, .. }: &Rows,
     (key, first, total): (String, usize, usize),
     cx: &mut Context<SplatRoot>,
-    row: impl FnMut(usize, &mut Context<SplatRoot>) -> E,
+    mut row: impl FnMut(&mut SplatRoot, usize, &mut Context<SplatRoot>) -> E,
 ) -> C {
-    let mut row = row;
     let more = &host.jump(root).visit(id).more;
     let shown = more.get(&key).copied().unwrap_or(first).min(total);
-    let rows: Vec<_> = (0..shown).map(|at| row(at, cx)).collect();
+    let rows: Vec<_> = (0..shown).map(|at| row(root, at, cx)).collect();
     let more = (shown < total).then(|| {
         let next = (total - shown).min(SHOWN);
         let more = host.id(format!("world-more-{key}"));
@@ -263,7 +231,7 @@ pub(super) fn related(
         if !pages.is_empty() {
             let list = (group.to_owned(), SHOWN, pages.len());
             column = column.child(title(name));
-            column = add_rows(column, root, rows, list, cx, |at, cx| {
+            column = add_rows(column, root, rows, list, cx, |_, at, cx| {
                 rows.page(group, &pages[at], cx)
             });
         }
@@ -277,7 +245,7 @@ pub(super) fn related(
             let head = head.map(|name| kit::group_heading(name, pages.len(), false));
             let key = format!("members-{}", name.as_deref().unwrap_or_default());
             let list = (key, SHOWN, pages.len());
-            column = add_rows(column.children(head), root, rows, list, cx, |at, cx| {
+            column = add_rows(column.children(head), root, rows, list, cx, |_, at, cx| {
                 rows.page("world-member", &pages[at], cx)
             });
         }
@@ -301,7 +269,7 @@ pub(super) fn related(
     if !facts.history.is_empty() {
         let list = ("history".to_owned(), SHOWN, facts.history.len());
         column = column.child(title("History"));
-        column = add_rows(column, root, rows, list, cx, |at, cx| {
+        column = add_rows(column, root, rows, list, cx, |_, at, cx| {
             let (date, page) = &facts.history[at];
             let date = kit::secondary_text(date.clone().unwrap_or_default());
             let date = div().w(px(120.0)).flex_none().pt(theme::XS).child(date);
@@ -309,21 +277,22 @@ pub(super) fn related(
             row.child(rows.page("world-history", page, cx))
         });
     }
-    if !facts.from.is_empty() || !facts.also.is_empty() {
+    if !facts.from.is_empty() || facts.also.iter().any(|notes| !notes.is_empty()) {
         column = column.child(title("From other notes"));
     }
     for group in &facts.from {
         column = column.child(from_group(root, rows, group, cx));
     }
-    for (backlink, label) in [(true, "Also linked from"), (false, "Also mentioned in")] {
-        let sources = facts.also.iter();
-        let sources: Vec<_> = sources.filter(|(.., linked)| *linked == backlink).collect();
+    for (label, sources) in ["Also linked from", "Also mentioned in"]
+        .into_iter()
+        .zip(&facts.also)
+    {
         if !sources.is_empty() {
             let line = kit::wrapping_row().gap_x(theme::S);
             let line = line.child(kit::secondary_text(label));
             let list = (label.to_owned(), SHOWN, sources.len());
-            column = column.child(add_rows(line, root, rows, list, cx, |at, cx| {
-                let (at, name, _) = sources[at];
+            column = column.child(add_rows(line, root, rows, list, cx, |_, at, cx| {
+                let (at, name) = &sources[at];
                 rows.link(("world-also", *at), name.clone(), *at, cx)
             }));
         }
@@ -354,18 +323,19 @@ fn from_group(
     if !open {
         return section;
     }
-    let mut pages: Vec<_> = Vec::new();
-    for (source, name, lines) in &group.pages {
+    let sources = format!("from-{kind}-{}", group.title);
+    let sources = (sources, SHOWN, group.pages.len());
+    add_rows(section, root, rows, sources, cx, |root, at, cx| {
+        let (source, name, lines) = &group.pages[at];
         let source = *source;
         let to = index.items[source].entry.id;
         let name_key = format!("world-from-page-{kind}-{source}");
         let can_link = mentions && edit::editable_text(&index.items[source], index);
         let list = (format!("lines-{kind}-{to}"), EXCERPTS, lines.len());
         let page = kit::v_flex().child(rows.link(name_key, name.clone(), source, cx));
-        pages.push(add_rows(page, root, rows, list, cx, |at, cx| {
-            let (line, origin) = (&lines[at], lines[at].source);
+        add_rows(page, root, rows, list, cx, |_, at, cx| {
+            let (words, origin) = (lines[at].0.clone(), lines[at].1);
             let key = format!("world-from-line-{kind}-{source}-{}", origin.number);
-            let words = format!("{}{}", line.label, line.text);
             let link = rows.link(key, words, source, cx).small();
             let link = link.on_click(on_note(cx, host, id, go_excerpt(to, origin)));
             let generation = index.generation();
@@ -379,7 +349,6 @@ fn from_group(
                 kit::button::line([make])
             });
             kit::v_flex().child(link).children(make)
-        }));
-    }
-    section.children(pages)
+        })
+    })
 }

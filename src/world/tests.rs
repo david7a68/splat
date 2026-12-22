@@ -345,7 +345,7 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
     let status = InlineField::Status;
     let with = |words: &str| hob().replace("alive # Checked.", words);
     let shown = |desk: &Desk| match &desk.reader.field(status).unwrap().state {
-        FieldState::Conflict { theirs, .. } => Some(theirs.clone()),
+        FieldState::Conflict(theirs) => Some(theirs.clone()),
         _ => None,
     };
     for timer in [false, true] {
@@ -386,22 +386,17 @@ fn a_field_and_a_file_that_disagree_wait_for_the_dm() {
     desk.load();
     assert_eq!(desk.reader.field_words(status), Some("alive"));
 
-    // A value that Splat cannot read is replaced only as the DM saw it.
+    // A value that Splat cannot read stays in the file, and the DM's words stay in the field.
     let mut desk = Desk::hob(&[]);
     let unread = with("[alive, asleep] # Mine.");
     desk.field(status, "missing");
     desk.put(HOB, &unread);
     desk.load();
     desk.reader.save_field(status);
-    assert!(shown(&desk).is_some());
-    let changed = unread.clone() + "More.\n";
-    desk.put(HOB, &changed);
-    desk.reader.overwrite_field(status);
-    assert_eq!(desk.read(HOB), changed);
-    desk.reader.overwrite_field(status);
-    assert_eq!(desk.read(HOB), with("missing") + "More.\n");
-    desk.undo().unwrap();
-    assert_eq!(desk.read(HOB), changed);
+    let state = &desk.reader.field(status).unwrap().state;
+    assert!(matches!(state, FieldState::Failed(why) if why.contains("Correct it in Obsidian")));
+    assert_eq!(desk.reader.field_words(status), Some("missing"));
+    assert_eq!(desk.read(HOB), unread);
 
     // Until an index has a saved value, the field shows what was saved and not the older index.
     let mut desk = Desk::hob(&[]);
@@ -467,7 +462,7 @@ fn a_discarded_field_comes_back_only_to_its_own_place() {
     let (campaign, note) = (desk.campaign().id, desk.item(HOB).entry.id);
     for (day, words) in [(1, "Arrived."), (2, "Arrived."), (2, "Left.")] {
         desk.reader.day = Some(day);
-        desk.reader.open_log(campaign, note, "Hob", words);
+        (desk.reader).open_log((campaign, note), "Hob", words, None);
     }
     fs::remove_file(desk.dir.path().join(HOB)).unwrap();
     desk.crash();
@@ -506,9 +501,9 @@ fn a_discarded_field_comes_back_only_to_its_own_place() {
 
 #[test]
 fn a_group_change_writes_only_its_own_group() {
-    let zarel = "- \"[[Zarel|the Archdevil]]\" # Keep the alias.\n";
-    let sync = "- '[[Outside Guild]]' # Added in Obsidian.\n";
-    let header = "splat_part_of: # Keep the stored groups.\n";
+    let zarel = "- '[[Zarel|the Archdevil]]'\n";
+    let sync = "- '[[Outside Guild]]'\n";
+    let header = "splat_part_of:\n";
     let note = |field: &str| {
         let status = "splat_status: alive # Checked.\n";
         hob().replace(status, &format!("{field}{status}"))
@@ -552,14 +547,14 @@ fn a_group_change_writes_only_its_own_group() {
         ),
         (
             "a flow list",
-            "splat_part_of: ['[[Zarel]]'] # Flow.\n".into(),
-            "splat_part_of: ['[[Zarel]]', \"[[Guild]]\"] # Flow.\n".into(),
+            "splat_part_of: ['[[Zarel]]']\n".into(),
+            format!("{header}- '[[Zarel]]'\n- '[[Guild]]'\n"),
             &add,
         ),
         (
-            "an indent",
-            "splat_part_of:\n  - '[[Zarel]]' # Indent.\n".into(),
-            "splat_part_of:\n  - '[[Zarel]]' # Indent.\n  - '[[Guild]]'\n".into(),
+            "a comment of the DM",
+            format!("{header}  - '[[Zarel]]' # Mine.\n"),
+            format!("{header}  - '[[Zarel]]' # Mine.\n"),
             &add,
         ),
         (
@@ -608,7 +603,8 @@ fn a_group_change_writes_only_its_own_group() {
 fn a_note_made_for_a_link_goes_only_while_nothing_else_uses_it() {
     let make = |desk: &mut Desk| {
         desk.reader.press_change("in");
-        desk.reader.pick(PickAct::Create("Old Ford".into(), None));
+        let new = FieldCreation::of("in", "Old Ford", None).unwrap();
+        desk.reader.pick(PickAct::Create(new));
         desk.load();
     };
     let ford = "Locations/Old Ford.md";
@@ -680,7 +676,7 @@ fn log_lines_keep_their_session_their_order_and_their_words() {
     desk.reader.played = Some("[[Session 2]]".into());
     desk.reader.played_id = Some(scene(2).id);
     let owner = (desk.campaign().id, item.entry.id);
-    (desk.reader).open_scene_log(owner, "Fire", "Met the mayor.", Some(scene(3)));
+    (desk.reader).open_log(owner, "Fire", "Met the mayor.", Some(scene(3)));
     desk.crash();
     // The session of the scene got another name.
     let named = |id| (id == scene(3).id).then(|| "[[The Mayor]]".to_owned());
@@ -1076,10 +1072,10 @@ fn a_new_note_takes_a_free_path_that_was_promised() {
 
     let mut stat = note_entry("Creatures/Varra.md", "Varra", "A captain.".into());
     stat.kind = "creature".into();
-    let made = make_npc_note(&campaign, &stat).unwrap();
+    let made = make_npc_note(&campaign, None, &stat).unwrap();
     let npc = Entry::parse(&made.relative, &desk.read(&made.relative)).unwrap();
     assert_eq!(creature(&npc), Some(Reference::Id(stat.id)));
-    assert!(make_npc_note(&campaign, &stat).is_err());
+    assert!(make_npc_note(&campaign, None, &stat).is_err());
 }
 
 #[test]
@@ -1217,7 +1213,7 @@ fn unread_values_are_named_with_their_line() {
 }
 
 #[test]
-fn list_values_keep_their_comments_and_an_empty_list_leaves_no_property() {
+fn list_values_keep_words_of_the_dm_and_an_empty_list_leaves_no_property() {
     let before = typed(1, "Zarel", "splat_type: npc", "Keep this.\n");
     for (key, flat, first, second) in [
         ("part_of", "splat_part_of", "[[Arena Guild]]", "[[Verori]]"),
@@ -1245,14 +1241,11 @@ fn list_values_keep_their_comments_and_an_empty_list_leaves_no_property() {
         };
         let list =
             |values: &[&str]| Value::Sequence(values.iter().map(|&value| value.into()).collect());
-        let original = with(&format!("['{first}'] # keep this"));
+        let original = with(&format!("['{first}']"));
         let updated = fields::patch(&original, key, list(&[first, second])).unwrap();
-        assert!(
-            updated.contains(&format!("{flat}: ['{first}',"))
-                && updated.contains("] # keep this\n"),
-            "{updated}"
-        );
         assert_eq!(fields::patch(&updated, key, list(&[])).unwrap(), before);
+        let comment = with(&format!("['{first}'] # keep this"));
+        assert!(fields::patch(&comment, key, list(&[first, second])).is_err());
         let unread = with("[17]");
         assert!(fields::patch(&unread, key, list(&[first])).is_err());
         let other = fields::patch(&unread, "occupation", "Sailor".into()).unwrap();
@@ -1261,9 +1254,9 @@ fn list_values_keep_their_comments_and_an_empty_list_leaves_no_property() {
             unread.replacen("\n---\n\n", "\nsplat_occupation: Sailor\n---\n\n", 1)
         );
         if key == "aliases" {
-            for input in [original, with(&format!("'{first}' # keep this"))] {
+            assert!(fields::keep_alias(&comment, second).is_err());
+            for input in [original, with(&format!("'{first}'"))] {
                 let renamed = fields::keep_alias(&input, second).unwrap();
-                assert!(renamed.contains("# keep this"), "{renamed}");
                 let entry = Entry::parse("Zarel.md", &renamed).unwrap();
                 assert_eq!(aliases(&entry), [first, second]);
                 assert_eq!(fields::keep_alias(&renamed, first).unwrap(), renamed);
@@ -1296,7 +1289,7 @@ fn note_text_reads_as_obsidian_reads_it() {
         images.add(path, Path::new("/c").join(path));
     }
     images.add_outside("Art.png");
-    let shows = |words: &str| with_named_links(words, &images, &HashMap::new());
+    let shows = |words: &str| with_named_links(words, &images, &HashMap::new(), false);
     for (written, read) in [
         ("See [[Verori]].", "[Verori](<splat-note:Verori>)"),
         ("[[Gates#Lock]]", "[Lock](<splat-note:Gates#Lock>)"),
@@ -1318,7 +1311,7 @@ fn note_text_reads_as_obsidian_reads_it() {
         ),
         (
             "![[plan.png]]",
-            "(Two images are named plan\\.png. Write the folder in the link.)",
+            "(Several images are named plan\\.png. Write the folder in the link.)",
         ),
         ("![[Attic/map.png]]", "(Image not found: Attic\\/map\\.png)"),
         (

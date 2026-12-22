@@ -1079,7 +1079,7 @@ impl Splat {
                 if let Some(campaign) = active {
                     let note = (campaign.id, log.entry);
                     let reader = &mut self.lookup.reader;
-                    reader.open_scene_log(note, &log.name, &log.words, log.session);
+                    reader.open_log(note, &log.name, &log.words, log.session);
                 }
             }
             Ask::PlanLink(link) => self.sessions.add_saved_to_plan(link),

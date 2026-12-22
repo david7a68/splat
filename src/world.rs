@@ -16,7 +16,6 @@ mod fields;
 pub mod file_fault;
 #[path = "world/files.rs"]
 pub mod files;
-pub use files as creation;
 #[path = "world/lines.rs"]
 pub mod lines;
 #[path = "world/passage.rs"]
@@ -101,9 +100,14 @@ pub struct Images {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ImageFound<'a> {
     Found(&'a Path),
-    Several(String, usize),
+    Several(String),
     Outside(String),
     Missing,
+}
+
+/// A path in lower case, and the same path without each of its folders in turn.
+fn tails(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |path| Some(path.split_once('/')?.1))
 }
 
 impl Images {
@@ -114,13 +118,9 @@ impl Images {
     }
 
     fn add_tails(&mut self, path: &str, file: &Path) {
-        let lower = path.to_lowercase();
-        let starts = std::iter::once(0).chain(lower.match_indices('/').map(|(at, _)| at + 1));
-        for start in starts {
-            self.tails
-                .entry(lower[start..].to_owned())
-                .or_default()
-                .push(file.to_path_buf());
+        for tail in tails(&path.to_lowercase()) {
+            let files = self.tails.entry(tail.to_owned()).or_default();
+            files.push(file.to_path_buf());
         }
     }
 
@@ -138,20 +138,14 @@ impl Images {
         if let Some(file) = self.exact.get(wanted) {
             return ImageFound::Found(file);
         }
+        let name = wanted.rsplit('/').next().unwrap_or(wanted);
         match self.tails.get(&wanted.to_lowercase()).map(Vec::as_slice) {
-            None | Some([]) => {
-                let name = wanted.rsplit('/').next().unwrap_or(wanted);
-                if self.outside.contains(&name.to_lowercase()) {
-                    ImageFound::Outside(name.to_owned())
-                } else {
-                    ImageFound::Missing
-                }
-            }
             Some([file]) => ImageFound::Found(file),
-            Some(many) => {
-                let name = wanted.rsplit('/').next().unwrap_or(wanted).to_owned();
-                ImageFound::Several(name, many.len())
+            Some([_, _, ..]) => ImageFound::Several(name.to_owned()),
+            _ if self.outside.contains(&name.to_lowercase()) => {
+                ImageFound::Outside(name.to_owned())
             }
+            _ => ImageFound::Missing,
         }
     }
 
@@ -160,15 +154,9 @@ impl Images {
         let Some(file) = self.exact.remove(&path) else {
             return;
         };
-        let lower = path.to_lowercase();
-        let starts = std::iter::once(0).chain(lower.match_indices('/').map(|(at, _)| at + 1));
-        for start in starts {
-            let tail = &lower[start..];
+        for tail in tails(&path.to_lowercase()) {
             if let Some(files) = self.tails.get_mut(tail) {
                 files.retain(|other| *other != file);
-                if files.is_empty() {
-                    self.tails.remove(tail);
-                }
             }
         }
     }
@@ -187,13 +175,8 @@ pub fn is_image(target: &str) -> bool {
 
 pub fn image_words(found: &ImageFound, target: &str, name: impl Fn(&str) -> String) -> String {
     match found {
-        ImageFound::Several(file, count) => format!(
-            "({} images are named {}. Write the folder in the link.)",
-            match count {
-                2 => "Two".to_owned(),
-                3 => "Three".to_owned(),
-                many => many.to_string(),
-            },
+        ImageFound::Several(file) => format!(
+            "(Several images are named {}. Write the folder in the link.)",
             name(file)
         ),
         ImageFound::Outside(file) => format!(
@@ -312,12 +295,8 @@ pub(crate) fn plain_note(
         Some(name) => (name, Role::Transcript),
         None => {
             let role = role_of(&relative, front, path.strip_prefix(sessions_folder).ok())?;
-            let stem = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            (stem, role)
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            (stem.into_owned(), role)
         }
     };
     let path = relative;
@@ -375,11 +354,7 @@ pub(crate) fn scan_after(
         }
     }
     for path in files {
-        let extension = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        if FORMATS.contains(&extension.as_str()) {
+        if is_image(&path.to_string_lossy()) {
             if let Ok(place) = path.strip_prefix(root) {
                 scan.images.add(&place.to_string_lossy(), path.clone());
             } else if let Ok(place) = path.strip_prefix(sessions_folder) {
@@ -548,32 +523,24 @@ pub fn each_link(text: &str) -> Vec<(std::ops::Range<usize>, bool, String, Optio
 }
 
 pub fn first_image(body: &str) -> Option<String> {
-    let comments = crate::note_editor::comments::comments(body);
-    crate::note_editor::parse(body)
-        .into_iter()
-        .find_map(|(event, range)| {
-            let Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                ..
-            }) = event
-            else {
-                return None;
-            };
-            if comments
-                .iter()
-                .any(|comment| comment.start <= range.start && range.start < comment.end)
-            {
-                return None;
-            }
-            let target = match link_type {
-                LinkType::WikiLink { .. } => dest_url.to_string(),
-                _ if dest_url.contains(':') => return None,
-                _ => splat::content::links::percent_decoded(&dest_url)
-                    .unwrap_or_else(|| dest_url.to_string()),
-            };
-            is_image(&target).then_some(target)
-        })
+    let comments = crate::note_editor::comments::Commented::of(body);
+    let events = crate::note_editor::parse(body).into_iter();
+    let mut images = events.filter_map(|(event, range)| match event {
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            ..
+        }) if !comments.holds(range.start) => Some((link_type, dest_url.to_string())),
+        _ => None,
+    });
+    images.find_map(|(kind, target)| {
+        let target = match kind {
+            LinkType::WikiLink { .. } => target,
+            _ if target.contains(':') => return None,
+            _ => splat::content::links::percent_decoded(&target).unwrap_or(target),
+        };
+        is_image(&target).then_some(target)
+    })
 }
 
 pub fn links_in(body: &str) -> Vec<String> {
@@ -660,54 +627,6 @@ pub(crate) fn plain_named_links(text: &str, names: &HashMap<String, String>) -> 
     out
 }
 
-pub fn with_named_links(body: &str, images: &Images, names: &HashMap<String, String>) -> String {
-    rewrite_links(body, images, names, false).0
-}
-
-pub fn with_named_links_keeping_embeds(
-    body: &str,
-    images: &Images,
-    names: &HashMap<String, String>,
-) -> String {
-    rewrite_links(body, images, names, true).0
-}
-
-fn rewritten_links(body: &str) -> Vec<std::ops::Range<usize>> {
-    let mut found = Vec::new();
-    let mut tables = 0_usize;
-    for (event, range) in crate::note_editor::parse(body) {
-        match event {
-            Event::Start(Tag::Table(_)) => tables += 1,
-            Event::End(TagEnd::Table) => tables = tables.saturating_sub(1),
-            Event::Start(
-                Tag::Link {
-                    link_type: LinkType::WikiLink { has_pothole },
-                    ..
-                }
-                | Tag::Image {
-                    link_type: LinkType::WikiLink { has_pothole },
-                    ..
-                },
-            ) => {
-                if has_pothole && tables == 0 && before_delimiter_row(body, range.end) {
-                    continue;
-                }
-                let start = if body[..range.start].ends_with('!')
-                    && matches!(event, Event::Start(Tag::Image { .. }))
-                    && !body[range.clone()].starts_with('!')
-                {
-                    range.start - 1
-                } else {
-                    range.start
-                };
-                found.push(start..range.end);
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
 fn before_delimiter_row(body: &str, at: usize) -> bool {
     let Some(end) = body[at..].find('\n') else {
         return false;
@@ -719,17 +638,27 @@ fn before_delimiter_row(body: &str, at: usize) -> bool {
             .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
-/// Gives the new text and, for each link, its old place and its new length.
-fn rewrite_links(
+/// The text with each link as Markdown shows it: the name of its note, and its image or note.
+pub fn with_named_links(
     body: &str,
     images: &Images,
     names: &HashMap<String, String>,
     keep_embeds: bool,
-) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
-    let mut replaced = Vec::new();
+) -> String {
     let mut output = String::with_capacity(body.len());
-    let mut copied = 0;
-    for source in rewritten_links(body) {
+    let (mut copied, mut tables) = (0, 0_usize);
+    for (event, source) in crate::note_editor::parse(body) {
+        let Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. }) = event else {
+            tables += usize::from(matches!(event, Event::Start(Tag::Table(_))));
+            tables -= usize::from(matches!(event, Event::End(TagEnd::Table)));
+            continue;
+        };
+        let LinkType::WikiLink { has_pothole } = link_type else {
+            continue;
+        };
+        if has_pothole && tables == 0 && before_delimiter_row(body, source.end) {
+            continue;
+        }
         let Some((_, embed, target, words)) = each_link(&body[source.clone()]).into_iter().next()
         else {
             continue;
@@ -739,32 +668,24 @@ fn rewrite_links(
         }
         output.push_str(&body[copied..source.start]);
         copied = source.end;
-        let made = output.len();
         if embed && is_image(&target) {
-            let plain = |words: &str| -> String {
-                let escape = |c: char| c.is_ascii_punctuation().then_some('\\');
-                words
-                    .chars()
-                    .flat_map(|c| escape(c).into_iter().chain([c]))
-                    .collect()
-            };
+            let escape = |c: char| c.is_ascii_punctuation().then_some('\\');
+            let escaped = |c| escape(c).into_iter().chain([c]);
             output.push_str(&match images.find(&target) {
-                ImageFound::Found(path) => {
-                    format!("[image](<{FILE_LINK}{}>)", path.display())
-                }
-                found => image_words(&found, &target, plain),
+                ImageFound::Found(path) => format!("[image](<{FILE_LINK}{}>)", path.display()),
+                found => image_words(&found, &target, |words| {
+                    words.chars().flat_map(escaped).collect()
+                }),
             });
-            replaced.push((source, output.len() - made));
             continue;
         }
         let words = words.unwrap_or_else(|| link_words(&target, names));
         let shown = words.replace('[', "\\[").replace(']', "\\]");
         let target = target.replace(['<', '>'], "");
         output.push_str(&format!("[{shown}](<{NOTE_LINK}{target}>)"));
-        replaced.push((source, output.len() - made));
     }
     output.push_str(&body[copied..]);
-    (output, replaced)
+    output
 }
 
 pub fn headings(body: &str) -> Vec<String> {
@@ -797,59 +718,6 @@ fn world_field<'a>(entry: &'a Entry, name: &str) -> Option<&'a Value> {
 
 fn reader_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a Value> {
     world_field(entry, key).filter(|value| !empty_optional(value))
-}
-
-#[derive(PartialEq)]
-enum GroupKey {
-    Found(usize),
-    Link(String),
-    Text(Value),
-}
-
-fn group_key(index: &ContentIndex, value: &Value) -> GroupKey {
-    if let Some(at) = index.world_value_target(value) {
-        return GroupKey::Found(at);
-    }
-    value
-        .as_str()
-        .or_else(|| value.get("link").and_then(Value::as_str))
-        .and_then(|raw| raw.trim().strip_prefix("[[")?.strip_suffix("]]"))
-        .and_then(|link| link.split(['|', '#']).next())
-        .map_or_else(
-            || GroupKey::Text(value.clone()),
-            |target| GroupKey::Link(target.trim().trim_end_matches(".md").to_lowercase()),
-        )
-}
-
-fn group_keys(index: &ContentIndex, groups: &[Value]) -> Vec<GroupKey> {
-    groups.iter().map(|group| group_key(index, group)).collect()
-}
-
-fn merge_groups(
-    index: &ContentIndex,
-    before: &[Value],
-    after: &[Value],
-    disk: &[Value],
-) -> Vec<Value> {
-    let before = group_keys(index, before);
-    let after_keys = group_keys(index, after);
-    let (mut groups, mut keys): (Vec<_>, Vec<_>) = disk
-        .iter()
-        .zip(group_keys(index, disk))
-        .filter(|(_, key)| !before.contains(key) || after_keys.contains(key))
-        .map(|(group, key)| (group.clone(), key))
-        .unzip();
-    for (group, key) in after.iter().zip(after_keys) {
-        if !before.contains(&key) && !keys.contains(&key) {
-            groups.push(group.clone());
-            keys.push(key);
-        }
-    }
-    groups
-}
-
-fn place_choices_words(name: &str, count: usize) -> String {
-    format!("{name} · {count} matches")
 }
 
 fn empty_optional(value: &Value) -> bool {
@@ -903,24 +771,12 @@ pub fn aliases(entry: &Entry) -> Vec<&str> {
     splat::content::formats::aliases(entry)
 }
 
-pub fn part_of(entry: &Entry) -> Vec<&Value> {
-    world_field(entry, "part_of")
-        .and_then(Value::as_sequence)
-        .into_iter()
-        .flatten()
-        .collect()
-}
-
 pub fn when(entry: &Entry) -> Option<&str> {
-    world_field(entry, "when")
-        .and_then(Value::as_str)
-        .filter(|words| !words.trim().is_empty())
+    reader_field(entry, "when")?.as_str()
 }
 
-pub fn until(entry: &Entry) -> Option<&str> {
-    world_field(entry, "until")
-        .and_then(Value::as_str)
-        .filter(|words| !words.trim().is_empty())
+fn until(entry: &Entry) -> Option<&str> {
+    reader_field(entry, "until")?.as_str()
 }
 
 pub fn ago(date: &str) -> Option<u64> {
@@ -984,10 +840,6 @@ pub fn is_world(item: &Item) -> bool {
     item.entry.kind == "world" || item.is_world_note()
 }
 
-pub fn takes_log(item: &Item, index: &ContentIndex) -> bool {
-    edit::editable(item, index)
-}
-
 pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
     let entry = &item.entry;
     if is_world(item) {
@@ -1014,17 +866,9 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
 }
 
 pub fn link_name(value: &Value, fallback: &str) -> String {
-    value
-        .as_str()
-        .or_else(|| value.get("link").and_then(Value::as_str))
-        .map(|link| {
-            link.trim_matches(['[', ']'])
-                .split('|')
-                .next_back()
-                .unwrap_or(link)
-                .to_owned()
-        })
-        .unwrap_or_else(|| fallback.to_owned())
+    let link = value.as_str().or_else(|| value.get("link")?.as_str());
+    let words = link.and_then(|link| link.trim_matches(['[', ']']).split('|').next_back());
+    words.unwrap_or(fallback).to_owned()
 }
 
 fn creature(entry: &Entry) -> Option<Reference> {
@@ -1215,7 +1059,7 @@ fn entry_fields(
     name: &str,
     kind: &WorldType,
     existing: &properties::Properties,
-) -> Vec<(&'static str, Value)> {
+) -> Vec<(&'static str, Option<Value>)> {
     let mut fields = vec![
         ("splat_schema", 2.into()),
         ("splat_id", id.to_string().into()),
@@ -1240,6 +1084,9 @@ fn entry_fields(
         }
     }
     fields
+        .into_iter()
+        .map(|(key, value)| (key, Some(value)))
+        .collect()
 }
 
 fn typed_text(
@@ -1277,43 +1124,21 @@ fn typed_text(
         let at = front.len();
         filled.insert_str(at, &format!("# {name}\n\n"));
     }
-    let fields: Mapping = entry_fields(id, name, kind, &properties)
-        .into_iter()
-        .map(|(key, value)| (key.into(), value))
-        .collect();
+    let fields = mapping(entry_fields(id, name, kind, &properties));
     note_from(&filled, &fields, &template.name)
 }
 
+fn mapping(fields: Vec<(&'static str, Option<Value>)>) -> Mapping {
+    let fields = fields.into_iter();
+    fields
+        .filter_map(|(key, value)| Some((key.into(), value?)))
+        .collect()
+}
+
 fn frontmatter(id: Uuid, name: &str, kind: &WorldType) -> Result<String, String> {
-    let fields: Mapping = entry_fields(id, name, kind, &properties::Properties::None)
-        .into_iter()
-        .map(|(key, value)| (key.into(), value))
-        .collect();
+    let fields = mapping(entry_fields(id, name, kind, &properties::Properties::None));
     let yaml = serde_yaml_ng::to_string(&fields).map_err(|e| e.to_string())?;
     Ok(format!("---\n{yaml}---\n"))
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result<Uuid, String> {
-    create_made(campaign, name, kind, "").map(|made| made.id)
-}
-
-/// A link of a note that names no note, or more than one.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct LinkProblem {
-    pub words: String,
-    /// The link has a note to name, but not one.
-    fixing: bool,
-}
-
-pub fn link_problem_words(problems: &[LinkProblem]) -> String {
-    match problems {
-        [one] => one.words.clone(),
-        many if many.iter().any(|problem| problem.fixing) => {
-            design::count(many.len(), "link needs fixing", "links need fixing")
-        }
-        many => design::count(many.len(), "broken link", "broken links"),
-    }
 }
 
 pub fn renamed_file(item: &Item, index: &ContentIndex) -> Option<String> {
@@ -1332,7 +1157,6 @@ fn note_fault(at: usize, index: &ContentIndex) -> Option<String> {
     let item = &index.items[at];
     let entry = &item.entry;
     let tables = crate::roll_table::fault_count(&entry.body);
-    let problems = broken_links(item, index);
     if index.duplicate_world.contains_key(&entry.path) {
         Some("Same note in two files".into())
     } else if !entry.flags.is_empty() {
@@ -1340,43 +1164,35 @@ fn note_fault(at: usize, index: &ContentIndex) -> Option<String> {
         Some(design::count(count, "value not read", "values not read"))
     } else if tables > 0 {
         Some(design::count(tables, "table fault", "table faults"))
-    } else if !problems.is_empty() {
-        Some(link_problem_words(&problems))
     } else {
-        let stem = renamed_file(item, index)?;
-        Some(match index.shared_folder(at).is_some() {
-            true => format!("File name differs · {stem}.md"),
-            false => "File name differs".into(),
+        broken_links(item, index).or_else(|| {
+            let stem = renamed_file(item, index)?;
+            Some(match index.shared_folder(at).is_some() {
+                true => format!("File name differs · {stem}.md"),
+                false => "File name differs".into(),
+            })
         })
     }
 }
 
+/// The notes with a fault, in the order of the list, and the row of each note in it.
 #[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
-    by_position: imbl::HashMap<usize, String>,
-    listed: imbl::OrdMap<usize, usize>,
-    notes: usize,
-    rows: std::sync::Arc<HashMap<usize, usize>>,
+    listed: imbl::OrdMap<usize, (usize, String)>,
+    rows: Arc<HashMap<usize, usize>>,
 }
 
 impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
-        let mut faults = Self::default();
-        let mut rows = HashMap::new();
-        for &(at, _) in index
-            .world_groups_filtered("", &Default::default())
-            .values()
-            .flatten()
-        {
-            rows.insert(at, faults.notes);
-            faults.notes += 1;
-            if let Some(fault) = note_fault(at, index) {
-                faults.by_position.insert(at, fault);
-                faults.listed.insert(faults.notes - 1, at);
-            }
+        let groups = index.world_groups_filtered("", &Default::default());
+        let notes = groups.values().flatten().enumerate();
+        let rows: HashMap<_, _> = notes.map(|(row, &(at, _))| (at, row)).collect();
+        let faults = rows.iter();
+        let faults = faults.filter_map(|(&at, &row)| Some((row, (at, note_fault(at, index)?))));
+        Self {
+            listed: faults.collect(),
+            rows: Arc::new(rows),
         }
-        faults.rows = std::sync::Arc::new(rows);
-        faults
     }
 
     pub(crate) fn changed(&mut self, at: usize, index: &ContentIndex) {
@@ -1384,74 +1200,70 @@ impl NoteFaults {
             return;
         };
         match note_fault(at, index) {
-            Some(fault) => {
-                self.by_position.insert(at, fault);
-                self.listed.insert(row, at);
-            }
-            None => {
-                self.listed.remove(&row);
-                self.by_position.remove(&at);
-            }
-        }
+            Some(fault) => self.listed.insert(row, (at, fault)),
+            None => self.listed.remove(&row),
+        };
     }
 
     pub fn of_note(&self, at: usize) -> Option<&str> {
-        self.by_position.get(&at).map(String::as_str)
+        let (_, fault) = self.listed.get(self.rows.get(&at)?)?;
+        Some(fault)
     }
 
     pub fn listed(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        self.listed.values().copied()
+        self.listed.values().map(|(at, _)| *at)
     }
 
     pub fn notes(&self) -> usize {
-        self.notes
+        self.rows.len()
     }
 }
 
-pub fn broken_links(item: &Item, index: &ContentIndex) -> Vec<LinkProblem> {
+/// The link of a note that names no note, or more than one, and how many when there are more.
+pub fn broken_links(item: &Item, index: &ContentIndex) -> Option<String> {
     let entry = &item.entry;
     let mut problems = Vec::new();
-    let mut add = |words: String, fixing| problems.push(LinkProblem { words, fixing });
+    let mut add = |words: String| problems.push(words);
     let lost = |key| reader_field(entry, key).is_some() && index.world_target(entry, key).is_none();
     if reader_field(entry, "in").is_some() && index.place_of(entry.id).is_none() {
         match index.place_choices(entry.id).len() {
-            0 => add("Place not found".into(), false),
-            count => add(format!("Place has {count} matches"), true),
+            0 => add("Place not found".into()),
+            count => add(format!("Place has {count} matches")),
         }
     }
     if lost("home") {
-        add("Home base not found".into(), false);
+        add("Home base not found".into());
     }
     if index.in_place_loop(entry.id) {
-        add("Place loop".into(), true);
+        add("Place loop".into());
     }
     if lost("creature") {
-        add("Stat block not found".into(), false);
+        add("Stat block not found".into());
     }
     let found = index.groups_of(entry);
-    for (at, value) in part_of(entry).into_iter().enumerate() {
+    for (at, value) in link_values(entry, "part_of").iter().enumerate() {
         let target = match found.get(at) {
             Some((name, target)) if *name == link_name(value, "Group") => *target,
             _ => index.world_value_target(value),
         };
         if target.is_none() && !empty_optional(value) {
-            add("Group not found".into(), false);
+            add("Group not found".into());
         }
     }
     related::each_relationship(entry, index, |key, _, target| {
         if target.is_none() {
-            add(format!("{} link not found", link_label(key)), false);
+            add(format!("{} link not found", link_label(key)));
         }
     });
-    problems
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn create_generated(
-    campaign: &Campaign,
-    npc: &crate::npc_generator::Generated,
-) -> Result<Uuid, String> {
-    create_made(campaign, &npc.name, &WorldType::NPC, &npc.details()).map(|made| made.id)
+    let count = problems.len();
+    match count {
+        0 | 1 => problems.pop(),
+        _ => Some(design::count(
+            count,
+            "link needs fixing",
+            "links need fixing",
+        )),
+    }
 }
 
 /// How many notes of each type each folder has.
@@ -1466,14 +1278,11 @@ impl TypeFolders {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
         let folders = self.0.entry(kind.clone()).or_default();
         let count = folders.get(folder).copied().unwrap_or(0);
-        match if add {
-            count + 1
-        } else {
-            count.saturating_sub(1)
-        } {
-            0 => drop(folders.remove(folder)),
-            count => drop(folders.insert(folder.to_owned(), count)),
-        }
+        match (add, count) {
+            (true, _) => folders.insert(folder.to_owned(), count + 1),
+            (false, 0 | 1) => folders.remove(folder),
+            (false, _) => folders.insert(folder.to_owned(), count - 1),
+        };
         if folders.is_empty() {
             self.0.remove(&kind);
         }
@@ -1575,16 +1384,6 @@ fn default_folder(kind: &WorldType) -> String {
     }
 }
 
-fn folder_for(campaign: &Campaign, kind: &WorldType) -> String {
-    let entries = splat::content::read_directory(&campaign.path)
-        .map(|(entries, _)| entries)
-        .unwrap_or_default();
-    let notes = entries.iter().filter(|entry| entry.kind == "world");
-    type_folders(notes.map(|entry| (entry.path.as_str(), world_type(entry))))
-        .preferred(kind)
-        .unwrap_or_else(|| default_folder(kind))
-}
-
 pub fn new_body(name: &str) -> String {
     format!("# {name}\n")
 }
@@ -1611,6 +1410,7 @@ impl MadeNote {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_made(
     campaign: &Campaign,
     name: &str,
@@ -1725,10 +1525,7 @@ pub fn planned_entry(
     if name.is_empty() {
         return Err(EMPTY_ENTRY_NAME.to_owned());
     }
-    let relative = match index {
-        Some(index) => new_entry_path(Some(index), name, kind),
-        None => path_in(&folder_for(campaign, kind), name),
-    };
+    let relative = new_entry_path(index, name, kind);
     let folder =
         sessions::folder(campaign).unwrap_or_else(|_| campaign.path.join(sessions::DEFAULT_FOLDER));
     if let Some(problem) = invalid_entry_path(&relative, campaign, &folder) {
@@ -1827,20 +1624,14 @@ pub fn create_placed(
     details: &str,
 ) -> Result<MadeNote, String> {
     let relative = planned_entry(campaign, index, name, kind)?;
-    let field = if let Some(place) = place.filter(|_| !kind.is_none()) {
-        let link = index
-            .and_then(|index| place.checked_link(campaign, index))
-            .ok_or_else(|| {
-                format!(
-                    "Cannot verify “{}”. Choose a location again or clear the place.",
-                    place.name
-                )
-            })?;
-        Some(("in", link))
-    } else {
-        None
-    };
-    create_at(campaign, relative, field, name, kind, details)
+    let place = place.filter(|_| !kind.is_none());
+    let field = place.map(|place| {
+        let link = index.and_then(|index| place.checked_link(campaign, index));
+        let name = &place.name;
+        let why = || format!("Cannot verify “{name}”. Choose a location again or clear the place.");
+        Ok::<_, String>(("in", link.ok_or_else(why)?))
+    });
+    create_at(campaign, relative, field.transpose()?, name, kind, details)
 }
 
 fn create_at(
@@ -1908,10 +1699,6 @@ fn create_at(
     })
 }
 
-pub const TYPE_HELP: &str = "A type adds the fields for that kind of note, such as an NPC’s place and stat block. Its text stays the same.";
-pub const TYPE_STORAGE: &str = "Splat adds fields that start with splat_ (the type, name and an ID) to the front matter \
-     at the top of the file.";
-
 fn make_entry(
     texts: &texts::Texts,
     campaign: &Campaign,
@@ -1940,11 +1727,7 @@ fn make_entry(
             if let Some(words) = properties.unread_words() {
                 return Err(words);
             }
-            let changes = entry_fields(id, name, kind, &properties)
-                .into_iter()
-                .map(|(key, value)| (key, Some(value)))
-                .collect::<Vec<_>>();
-            patch_fields(text, &changes)?
+            patch_fields(text, &entry_fields(id, name, kind, &properties))?
         } else {
             format!("{}\n{text}", frontmatter(id, name, kind)?)
         };
@@ -2081,12 +1864,7 @@ fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Va
     )
 }
 
-struct ValueSet {
-    before: Option<Value>,
-    unread: bool,
-    after: Option<String>,
-}
-
+/// The value of a field in a file, and the file with another one, if it is another one.
 fn set_value(
     index: &ContentIndex,
     text: &str,
@@ -2094,34 +1872,23 @@ fn set_value(
     shown: &Value,
     stored: Value,
     stamp: Option<&str>,
-) -> Result<ValueSet, String> {
+) -> Result<(Option<Value>, Option<String>), String> {
     let entry = Entry::parse("World.md", text)?;
-    let unread = details::unread_field(&entry, key);
-    if let Some(reason) = unread
-        && matches!(key, "when" | "until")
-    {
-        return Err(format!("{reason} Correct the date in Obsidian first."));
+    if let Some(reason) = details::unread(&entry, key) {
+        return Err(reason);
     }
     let before = world_field(&entry, key)
         .filter(|value| !empty_optional(value) && !is_empty_list(value))
         .cloned();
-    if unread.is_none() && holds_value(index, key, before.as_ref(), shown, &stored) {
-        return Ok(ValueSet {
-            before,
-            unread: false,
-            after: None,
-        });
+    if holds_value(index, key, before.as_ref(), shown, &stored) {
+        return Ok((before, None));
     }
     let mut after = fields::patch(text, key, stored)?;
     if let Some(stamp) = stamp.filter(|_| logged_in_play(key)) {
         let words = log_words(index, key, before.as_ref(), shown);
         after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
-    Ok(ValueSet {
-        before,
-        unread: unread.is_some(),
-        after: Some(after),
-    })
+    Ok((before, Some(after)))
 }
 
 fn is_empty_list(value: &Value) -> bool {
@@ -2157,12 +1924,12 @@ fn holds_value(
         || targets(before).is_some_and(|then| Some(&then) == targets(shown).as_ref())
 }
 
-fn change_words(label: &str, before: Option<&str>, after: Option<&str>) -> String {
-    match (before, after) {
-        (None, Some(after)) => format!("Set {label} to “{after}”."),
-        (Some(before), Some(after)) => format!("Set {label} to “{after}”. It was “{before}”."),
-        (Some(before), None) => format!("Cleared {label}. It was “{before}”."),
-        (None, None) => format!("Cleared {label}."),
+fn change_words(label: &str, before: &str, after: &str) -> String {
+    match (before.trim(), after.trim()) {
+        ("", "") => format!("Cleared {label}."),
+        ("", after) => format!("Set {label} to “{after}”."),
+        (before, "") => format!("Cleared {label}. It was “{before}”."),
+        (before, after) => format!("Set {label} to “{after}”. It was “{before}”."),
     }
 }
 
@@ -2198,18 +1965,15 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
     })
 }
 
-pub fn make_npc_note(campaign: &Campaign, entry: &Entry) -> Result<MadeNote, String> {
-    let kind = &WorldType::NPC;
-    let relative = planned_entry(campaign, None, &entry.name, kind)?;
+pub fn make_npc_note(
+    campaign: &Campaign,
+    index: Option<&ContentIndex>,
+    entry: &Entry,
+) -> Result<MadeNote, String> {
+    let (name, kind) = (&entry.name, &WorldType::NPC);
+    let relative = planned_entry(campaign, index, name, kind)?;
     let link = serde_yaml_ng::to_value(EntryRef::id(entry.id)).map_err(|e| e.to_string())?;
-    create_at(
-        campaign,
-        relative,
-        Some(("creature", link)),
-        &entry.name,
-        kind,
-        "",
-    )
+    create_at(campaign, relative, Some(("creature", link)), name, kind, "")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

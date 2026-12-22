@@ -9,7 +9,8 @@ use crate::{
         self, MadeNote, Nav, Passage, Reader, SuggestedPlace, WorldType,
         checks::{self, Checks, Found, decide_file, reopening},
         file_fault::{FileFault, read_note},
-        files::{Files, SavedCard, Went},
+        files::{Files, SavedCard, Went, act_parts},
+        reader::take_refusal,
         repair::Repair,
         texts::DraftUse,
     },
@@ -29,16 +30,16 @@ pub const PROBLEMS_INTRO: &str = "These lists show notes with a date outside an 
 /// The heading of a list group: its order, then its words.
 pub type GroupKey = (u8, String);
 
-fn places_key() -> GroupKey {
-    (1, "Places".into())
-}
+const PLACES: &str = "Places";
 
-fn unplaced_key() -> GroupKey {
-    (2, "No place".into())
-}
-
-fn directory_key() -> GroupKey {
-    (4, "Directory".into())
+/// The heading of a group of the places and the directory.
+fn heading(words: &str) -> GroupKey {
+    let order = match words {
+        PLACES => 1,
+        "No place" => 2,
+        _ => 4,
+    };
+    (order, words.to_owned())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -232,6 +233,17 @@ pub struct AnswerDraft {
     pub tick: Tick,
 }
 
+/// What the pane shows in place of the note or the view. Each draft stays when this changes.
+#[derive(Clone, Default, PartialEq)]
+enum Open {
+    #[default]
+    Note,
+    Form,
+    Card,
+    /// The path of a note that Splat cannot read.
+    Repair(String),
+}
+
 pub enum Pane {
     Canvases,
     Repair,
@@ -275,12 +287,10 @@ pub struct WorldPage {
     campaign: Option<Uuid>,
     draft_editor: Editor,
     form: Option<NewForm>,
-    form_shown: bool,
     repairs: Vec<Repair>,
-    repair: Option<String>,
     repair_seen: u64,
     card: Option<OpenCard<GeneratedCard>>,
-    card_shown: bool,
+    open: Open,
     /// The answers that the DM writes, each under its question.
     answers: Vec<AnswerDraft>,
     ticks: Vec<Tick>,
@@ -370,11 +380,9 @@ impl WorldPage {
         };
         self.widened = None;
         self.form = None;
-        self.form_shown = false;
         self.repairs.clear();
-        self.repair = None;
         self.card = None;
-        self.card_shown = false;
+        self.open = Open::Note;
         self.answers.clear();
         self.reveal = None;
         self.reader.clear();
@@ -460,30 +468,20 @@ impl WorldPage {
 
     /// Whether a result shows with the open pane.
     pub fn shows_act(&self, object: &str) -> bool {
-        let mut parts = object.splitn(3, '/');
-        let (campaign, note, part) = (parts.next(), parts.next(), parts.next());
-        let is = |words: Option<&str>, id: Option<Uuid>| {
-            id.is_some_and(|id| words == Some(id.to_string().as_str()))
+        let Some((campaign, note, part)) = act_parts(object) else {
+            return false;
         };
-        is(campaign, self.campaign)
-            && match note {
-                Some("form" | "npc") => self.repair.is_none(),
-                Some("repair") => part == self.repair.as_deref(),
-                _ if self.at.view == View::Questions => part != Some("repaired"),
-                _ => self.at.view == View::Reader && is(note, self.at.note),
+        self.campaign == Some(campaign)
+            && match (note, part.strip_prefix("repair/")) {
+                (None, Some(path)) => self.repair_open(path),
+                (None, None) => !matches!(self.open, Open::Repair(_)),
+                _ if self.at.view == View::Questions => part != "repaired",
+                _ => self.at.view == View::Reader && note == self.at.note,
             }
     }
 
     fn object(&self, part: impl std::fmt::Display) -> String {
         format!("{}/{part}", self.campaign.unwrap_or_default())
-    }
-
-    /// The last refusal ends when the DM goes on.
-    fn drop_refusal(&mut self) {
-        let refusal = self.acts.newest_first().find(|act| Acts::is_refusal(act));
-        if let Some(id) = refusal.map(|act| act.id) {
-            self.acts.dismiss(id);
-        }
     }
 }
 
@@ -498,36 +496,30 @@ impl WorldPage {
     }
 
     pub fn pane(&self, index: &ContentIndex) -> Pane {
-        if self.at.view == View::Canvases {
-            Pane::Canvases
-        } else if self.repair.is_some() {
-            Pane::Repair
-        } else if self.form_shown || self.card_shown {
-            Pane::Creation
-        } else if self.at.view != View::Reader {
-            Pane::Checks(self.at.view)
-        } else {
-            let note = self.at.note.and_then(|id| index.position(id));
-            note.map_or(Pane::Empty, Pane::Note)
+        match (&self.open, self.at.view) {
+            (_, View::Canvases) => Pane::Canvases,
+            (Open::Repair(_), _) => Pane::Repair,
+            (Open::Form | Open::Card, _) => Pane::Creation,
+            (Open::Note, View::Reader) => {
+                let note = self.at.note.and_then(|id| index.position(id));
+                note.map_or(Pane::Empty, Pane::Note)
+            }
+            (Open::Note, view) => Pane::Checks(view),
         }
     }
 
     pub fn row_selected(&self, id: Uuid) -> bool {
-        self.at.note == Some(id)
-            && self.at.view == View::Reader
-            && self.repair.is_none()
-            && !self.form_shown
-            && !self.card_shown
+        let shown = (self.at.note, self.at.view) == (Some(id), View::Reader);
+        shown && self.open == Open::Note
     }
 
     /// Closes what the pane shows, and keeps each draft.
     pub fn leave_pane(&mut self) {
         self.answers.retain(|draft| !draft.tick.answer.is_empty());
-        self.close_repair();
+        self.repairs.retain(Repair::dirty);
         self.form.take_if(|form| !form.touched());
-        self.form_shown = false;
-        self.card_shown = false;
-        self.drop_refusal();
+        self.open = Open::Note;
+        take_refusal(&mut self.acts);
     }
 
     pub fn open_view(&mut self, view: View) {
@@ -618,7 +610,9 @@ impl WorldPage {
                         Some(SavedCard::Lookup(card)) => Some(card),
                         Some(SavedCard::World(card)) => {
                             self.card = Some(OpenCard::new(card));
-                            self.card_shown = shown;
+                            if shown {
+                                self.open = Open::Card;
+                            }
                             None
                         }
                         _ => {
@@ -665,7 +659,7 @@ impl WorldPage {
     }
 
     /// Opens a new form, or the one that the DM did not finish.
-    fn begin_form(&mut self, kind: &str, name: &str, place: Option<SuggestedPlace>) {
+    pub fn begin_form(&mut self, kind: &str, name: &str, place: Option<SuggestedPlace>) {
         self.open_held_form();
         match &self.form {
             None => self.form = Some(NewForm::new(kind, name, place)),
@@ -682,31 +676,27 @@ impl WorldPage {
         if let Some(form) = &mut self.form {
             form.focus_name = true;
         }
-        self.form_shown = true;
-    }
-
-    pub fn begin_named(&mut self, name: &str, place: Option<SuggestedPlace>) {
-        self.begin_form("note", name, place);
+        self.open = Open::Form;
     }
 
     /// The form that waits, when the pane does not show it.
     pub fn held_form(&self) -> Option<&NewForm> {
-        self.form.as_ref().filter(|_| !self.form_shown)
+        self.form.as_ref().filter(|_| self.open != Open::Form)
     }
 
     pub fn new_form(&self) -> Option<&NewForm> {
-        self.form.as_ref().filter(|_| self.form_shown)
+        self.form.as_ref().filter(|_| self.open == Open::Form)
     }
 
     pub fn edit_form(&mut self, edit: impl FnOnce(&mut NewForm)) {
         if let Some(form) = &mut self.form {
             edit(form);
-            self.drop_refusal();
+            take_refusal(&mut self.acts);
         }
     }
 
     pub fn take_focus_new_name(&mut self) -> bool {
-        let form = self.form.as_mut().filter(|_| self.form_shown);
+        let form = self.form.as_mut().filter(|_| self.open == Open::Form);
         form.is_some_and(|form| std::mem::take(&mut form.focus_name))
     }
 
@@ -763,7 +753,7 @@ impl WorldPage {
     }
 
     pub fn card(&self) -> Option<&OpenCard<GeneratedCard>> {
-        self.card.as_ref().filter(|_| self.card_shown)
+        self.card.as_ref().filter(|_| self.open == Open::Card)
     }
 
     pub fn has_generated(&self) -> bool {
@@ -777,13 +767,13 @@ impl WorldPage {
 
     /// The name of a card that the pane does not show.
     pub fn held_name(&self) -> Option<&str> {
-        self.held_npc().filter(|_| !self.card_shown)
+        self.held_npc().filter(|_| self.open != Open::Card)
     }
 
     pub fn open_held(&mut self) {
         if self.card.is_some() {
             self.open_view(View::Reader);
-            self.card_shown = true;
+            self.open = Open::Card;
         }
     }
 
@@ -830,12 +820,12 @@ impl WorldPage {
     pub fn edit_card(&mut self, edit: impl FnOnce(&mut GeneratedCard)) {
         if let Some(card) = &mut self.card {
             edit(card.edit());
-            self.drop_refusal();
+            take_refusal(&mut self.acts);
         }
     }
 
     pub fn card_act(&mut self, act: CardAct, campaign: &Campaign, index: &ContentIndex) {
-        let Some(open) = self.card.as_mut().filter(|_| self.card_shown) else {
+        let Some(open) = self.card.as_mut().filter(|_| self.open == Open::Card) else {
             return;
         };
         let action = match act {
@@ -843,7 +833,8 @@ impl WorldPage {
             CardAct::Reroll(part) => Reroll::Part(part),
             CardAct::UndoReroll => {
                 open.undo();
-                return self.drop_refusal();
+                take_refusal(&mut self.acts);
+                return;
             }
             CardAct::Save => {
                 let card = open.current().clone();
@@ -853,7 +844,6 @@ impl WorldPage {
                 match world::create_placed(campaign, Some(index), place, name, &kind, &details) {
                     Ok(made) => {
                         self.card = None;
-                        self.card_shown = false;
                         self.made(campaign, made, Some(SavedCard::World(card)));
                     }
                     Err(why) => self.acts.refuse(why),
@@ -863,7 +853,7 @@ impl WorldPage {
             CardAct::Discard => return self.discard_card(),
         };
         match open.reroll(action, index.npc_tables()) {
-            Ok(()) => self.drop_refusal(),
+            Ok(()) => drop(take_refusal(&mut self.acts)),
             Err(why) => self.acts.refuse(why),
         }
     }
@@ -872,7 +862,7 @@ impl WorldPage {
         let Some(card) = self.card.take().map(OpenCard::into_current) else {
             return;
         };
-        self.card_shown = false;
+        self.open = Open::Note;
         self.discarded("npc", card.npc.name.clone(), move |page| {
             if let Some(other) = page.held_npc() {
                 return Err(format!("Save or discard {other} first."));
@@ -898,22 +888,29 @@ impl WorldPage {
                 Err(why) => return self.acts.refuse(why),
             }
         }
-        self.repair = Some(path.to_owned());
+        self.open = Open::Repair(path.to_owned());
     }
 
     pub fn open_repair(&self) -> Option<&Repair> {
-        let path = self.repair.as_ref()?;
-        self.repairs.iter().find(|repair| repair.path == *path)
+        self.repairs
+            .iter()
+            .find(|repair| self.repair_open(&repair.path))
+    }
+
+    pub fn repair_open(&self, path: &str) -> bool {
+        matches!(&self.open, Open::Repair(open) if open == path)
     }
 
     fn open_repair_mut(&mut self) -> Option<&mut Repair> {
-        let path = self.repair.as_ref()?;
+        let Open::Repair(path) = &self.open else {
+            return None;
+        };
         self.repairs.iter_mut().find(|repair| repair.path == *path)
     }
 
     /// Closes the editor. Unsaved words stay as a draft.
     pub fn close_repair(&mut self) {
-        self.repair = None;
+        self.open = Open::Note;
         self.repairs.retain(Repair::dirty);
     }
 
@@ -981,10 +978,6 @@ impl WorldPage {
         dirty.map(|repair| repair.path.as_str())
     }
 
-    pub fn repair_open(&self, path: &str) -> bool {
-        self.repair.as_deref() == Some(path)
-    }
-
     /// The unreadable notes that match the search: path, cause and the whole words.
     pub fn broken_rows(&self) -> impl Iterator<Item = &(String, String, String)> {
         let search = self.at.search.to_lowercase();
@@ -994,11 +987,10 @@ impl WorldPage {
 
     /// The repairs whose note can be read now, or is gone.
     pub fn draft_repairs(&self) -> Vec<String> {
+        let broken = |path: &str| self.broken.iter().any(|(broken, ..)| broken == path);
+        let waits = |path: &&str| !self.repair_open(path) && !broken(path);
         self.dirty_repairs()
-            .filter(|&path| {
-                self.repair.as_deref() != Some(path)
-                    && !self.broken.iter().any(|(broken, ..)| broken == path)
-            })
+            .filter(waits)
             .map(str::to_owned)
             .collect()
     }
@@ -1381,9 +1373,9 @@ impl WorldPage {
         let tree = self.tree_shown();
         let key = match self.at.layout {
             Layout::Storylines => world::stories::group(&index.items[position]),
-            Layout::Directory(_) => directory_key(),
-            _ if tree && on_tree(index, position) => places_key(),
-            _ if tree => unplaced_key(),
+            Layout::Directory(_) => heading("Directory"),
+            _ if tree && on_tree(index, position) => heading(PLACES),
+            _ if tree => heading("No place"),
             _ => index.world_group_key(position),
         };
         self.set_folded(&key, true);
@@ -1446,7 +1438,7 @@ impl WorldPage {
     pub fn has_heading(&self, groups: &WorldGroups, key: &GroupKey) -> bool {
         match self.at.layout {
             Layout::Directory(_) => false,
-            Layout::Places => groups.len() > 1 || *key != places_key(),
+            Layout::Places => groups.len() > 1 || key.1 != PLACES,
             _ => true,
         }
     }
@@ -1572,7 +1564,7 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
             };
             if !rows.is_empty() {
                 rows.sort_unstable_by(|&(a, _), &(b, _)| index.compare_items(a, b));
-                groups.insert(directory_key(), rows);
+                groups.insert(heading("Directory"), rows);
             }
         }
         Layout::Places if plain => {
@@ -1581,11 +1573,11 @@ fn groups_of(layout: Layout, index: &ContentIndex, search: &str, filter: &Filter
             if !unplaced.is_empty() {
                 index.sort_positions(&mut unplaced);
                 let rows = unplaced.into_iter().map(|at| (at, 0)).collect();
-                groups.insert(unplaced_key(), rows);
+                groups.insert(heading("No place"), rows);
             }
             if !tree.is_empty() {
                 index.sort_positions(&mut tree);
-                groups.insert(places_key(), index.location_tree(&tree));
+                groups.insert(heading(PLACES), index.location_tree(&tree));
             }
         }
         Layout::Places | Layout::Types => return index.world_groups_filtered(search, filter),

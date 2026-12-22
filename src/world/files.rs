@@ -43,6 +43,15 @@ impl Watch {
     }
 }
 
+/// The campaign and the note of a result’s object, and the rest of its words.
+pub fn act_parts(object: &str) -> Option<(Uuid, Option<Uuid>, &str)> {
+    let (campaign, rest) = object.split_once('/')?;
+    let (note, part) = rest.split_once('/').unwrap_or((rest, ""));
+    let note = Uuid::parse_str(note).ok();
+    let part = if note.is_some() { part } else { rest };
+    Some((Uuid::parse_str(campaign).ok()?, note, part))
+}
+
 /// The index of the files as they are now, with the open texts saved first.
 pub fn fresh(texts: &texts::Texts, index: &Arc<ContentIndex>) -> Result<Arc<ContentIndex>, String> {
     texts.save_pending();
@@ -405,16 +414,12 @@ impl Files {
     /// Whether the result of `object` shows beside the note `open`. The World page shows the
     /// deleted notes too.
     pub fn shows_act(&self, object: &str, open: Option<Uuid>, gone: bool) -> bool {
-        let Some((campaign, note)) = object.split_once('/') else {
+        let (Some((campaign, Some(note), _)), Some(own)) = (act_parts(object), &self.campaign)
+        else {
             return false;
         };
-        let id = |words: &str| Uuid::parse_str(words).ok();
-        self.campaign.as_ref().map(|campaign| campaign.id) == id(campaign)
-            && (id(note) == open
-                || (gone
-                    && self.index.as_ref().is_some_and(|index| {
-                        id(note).is_some_and(|note| index.position(note).is_none())
-                    })))
+        let lost = |index: &Arc<ContentIndex>| index.position(note).is_none();
+        own.id == campaign && (open == Some(note) || gone && self.index.as_ref().is_some_and(lost))
     }
 
     fn fresh(&self) -> Result<(Campaign, Arc<ContentIndex>), String> {
@@ -615,15 +620,10 @@ impl Files {
             let file = timeline::FILE;
             return Err(format!("{file} links to this note. Remove the link first."));
         }
-        let plan = plan_move(campaign, index, at, to, retitle)?;
-        if self.texts.writing_files(campaign.id, plan.edits.paths()) {
+        let (before, after, edits) = plan_move(campaign, index, at, to, retitle)?;
+        if self.texts.writing_files(campaign.id, edits.paths()) {
             return Err("Save or discard the unsaved text in the linked notes first.".into());
         }
-        let Plan {
-            before,
-            after,
-            edits,
-        } = plan;
         move_retitled(&campaign.path, &note.path, to, &before, &after)?;
         self.texts.moved(campaign, Some(note.id), to);
         let moved = Moved {
@@ -683,12 +683,6 @@ impl Files {
     }
 }
 
-struct Plan {
-    before: String,
-    after: String,
-    edits: PlannedEdits,
-}
-
 /// A file that moved, and the links that followed it.
 struct Moved {
     from: String,
@@ -708,22 +702,20 @@ impl Moved {
             format!("The file is now {to}.md.")
         };
         let boards = self.links.canvases();
-        match self.links.files() - boards {
-            0 => {}
-            1 => words.push_str(" Links in 1 file now name it."),
-            files => words.push_str(&format!(" Links in {files} files now name it.")),
+        let files = self.links.files() - boards;
+        if files > 0 {
+            let files = design::count(files, "file", "files");
+            words.push_str(&format!(" Links in {files} now name it."));
         }
-        match boards {
-            0 => {}
-            1 => words.push_str(" Updated 1 canvas."),
-            _ => words.push_str(&format!(" Updated {boards} canvases.")),
+        if boards > 0 {
+            let boards = design::count(boards, "canvas", "canvases");
+            words.push_str(&format!(" Updated {boards}."));
         }
         if let Some(first) = self.links.report.details().next() {
             words.push_str(&format!(" {first}"));
-            match self.links.report.len() - 1 {
-                0 => {}
-                rest => words.push_str(&format!(" {rest} more.")),
-            }
+        }
+        if self.links.report.len() > 1 {
+            words.push_str(&format!(" {} more.", self.links.report.len() - 1));
         }
         words
     }
@@ -755,14 +747,14 @@ impl Moved {
     }
 }
 
-/// The renamed note's new words and the edits of every file that links to it.
+/// The words of the renamed note before and after, and the edits of every file that links to it.
 fn plan_move(
     campaign: &Campaign,
     index: &ContentIndex,
     at: usize,
     to: &str,
     retitle: Option<bool>,
-) -> Result<Plan, String> {
+) -> Result<(String, String, PlannedEdits), String> {
     let entry = &index.items[at].entry;
     let from = entry.path.as_str();
     let changed =
@@ -850,11 +842,7 @@ fn plan_move(
             after = fields::keep_alias(&after, &entry.name)?;
         }
     }
-    Ok(Plan {
-        before,
-        after,
-        edits,
-    })
+    Ok((before, after, edits))
 }
 
 fn retitled(text: &str, item: &Item, name: &str, to: &str) -> Result<String, String> {

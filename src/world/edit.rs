@@ -1,5 +1,5 @@
 //! The text of a World note between its fields and its title, and the words of its values.
-use super::{link_name, picked_link, reference};
+use super::{picked_link, reference};
 use crate::{
     lookup::{ContentIndex, Item},
     session_notes as sessions,
@@ -55,18 +55,6 @@ pub(super) fn value_target(index: &ContentIndex, value: &Value) -> Option<usize>
     index
         .world_value_target(value)
         .or_else(|| reference(value).and_then(|reference| index.position_of(&reference)))
-}
-
-pub(super) fn value_name(index: &ContentIndex, value: &Value, label: &str) -> String {
-    value_target(index, value)
-        .map(|at| index.items[at].entry.name.clone())
-        .unwrap_or_else(|| {
-            if super::empty_optional(value) {
-                "not set".into()
-            } else {
-                link_name(value, label)
-            }
-        })
 }
 
 pub(super) fn stored_value(index: &ContentIndex, mut value: Value) -> Value {

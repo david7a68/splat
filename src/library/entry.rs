@@ -1007,11 +1007,11 @@ impl Library {
         self.asks.push(Ask::Copy(source));
     }
 
-    pub fn make_npc_note(&mut self) {
+    pub fn make_npc_note(&mut self, index: Option<&crate::lookup::ContentIndex>) {
         let Some(note) = self.open_note() else { return };
         if let (Owner::Campaign(campaign), Some(entry)) = (&note.owner, &note.entry) {
             let campaign = campaign.clone();
-            match crate::world::make_npc_note(&campaign, entry) {
+            match crate::world::make_npc_note(&campaign, index, entry) {
                 Ok(made) => {
                     self.wrote(campaign.path.clone());
                     self.asks.push(Ask::NpcMade(campaign, made));

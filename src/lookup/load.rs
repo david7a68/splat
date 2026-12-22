@@ -122,7 +122,7 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && links::names_of(x) == links::names_of(y)
         && links::copy_origin(x) == links::copy_origin(y)
         && world::aliases(x) == world::aliases(y)
-        && world::part_of(x) == world::part_of(y)
+        && world::link_values(x, "part_of") == world::link_values(y, "part_of")
         && world::world_type(x) == world::world_type(y)
         && world::when(x) == world::when(y)
         && ["in", "home"]
@@ -385,8 +385,8 @@ impl ContentIndex {
             if let Some(home) = self.world_target(entry, "home") {
                 self.residents.entry(id(home)).or_default().push(at);
             }
-            let groups: Vec<_> = world::part_of(entry)
-                .into_iter()
+            let groups: Vec<_> = world::link_values(entry, "part_of")
+                .iter()
                 .map(|value| {
                     let name = world::link_name(value, "Group");
                     (name, self.world_value_target(value))

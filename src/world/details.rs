@@ -79,7 +79,7 @@ impl InlineField {
         }
     }
 
-    pub(super) fn read(self, entry: &Entry) -> String {
+    pub fn read(self, entry: &Entry) -> String {
         self.words(world_field(entry, self.key()))
     }
 
@@ -121,10 +121,6 @@ impl InlineField {
                 .ok_or_else(|| "Choose DM only, Known to party or Partially revealed.".into());
         }
         Ok(words.into())
-    }
-
-    pub(super) fn unread(self, entry: &Entry) -> Option<&str> {
-        unread_field(entry, self.key())
     }
 }
 
@@ -196,8 +192,13 @@ pub fn link_values<'a>(entry: &'a Entry, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-pub(super) fn unread_field<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
-    splat::content::formats::unread_world(entry, key).map(|flag| flag.message.as_str())
+/// Why Splat cannot change a value: it cannot read what the file holds.
+pub(super) fn unread(entry: &Entry, key: &str) -> Option<String> {
+    let flag = splat::content::formats::unread_world(entry, key)?;
+    Some(format!(
+        "{} Correct it in Obsidian first.",
+        flag.short_message()
+    ))
 }
 
 macro_rules! link_fields {

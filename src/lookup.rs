@@ -818,7 +818,7 @@ fn finish_world_entry(
     }
     item.headings();
     let body = &item.entry.body;
-    item.entry.body = world::with_named_links_keeping_embeds(body, images, session_names).into();
+    item.entry.body = world::with_named_links(body, images, session_names, true).into();
 }
 fn note_item(
     note: world::PlainNote,
@@ -1022,9 +1022,7 @@ impl ContentIndex {
     pub fn result_detail(&self, at: usize) -> String {
         let item = &self.items[at];
         let world = item.entry.kind == "world";
-        let problems = world.then(|| world::broken_links(item, self));
-        let problems = problems.filter(|problems| !problems.is_empty());
-        let words = problems.map(|problems| world::link_problem_words(&problems));
+        let words = world.then(|| world::broken_links(item, self)).flatten();
         item.result_detail(words.as_deref())
     }
 

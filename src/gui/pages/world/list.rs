@@ -33,14 +33,12 @@ enum Flat {
         id: Uuid,
         depth: usize,
     },
-    BrokenHeading(usize),
-    Broken {
+    /// A file that cannot be read, or the draft of its repair, which has no `hover` words.
+    File {
         path: String,
         cause: String,
-        hover: String,
+        hover: Option<String>,
     },
-    DraftHeading(usize),
-    Draft(String),
 }
 
 impl Flat {
@@ -48,8 +46,7 @@ impl Flat {
         match self {
             Self::Check(_, title, _) => Some(format!("check:{title}").into()),
             Self::Note { id, .. } => Some(id.to_string().into()),
-            Self::Broken { path, .. } => Some(format!("broken:{path}").into()),
-            Self::Draft(path) => Some(format!("draft:{path}").into()),
+            Self::File { path, .. } => Some(format!("file:{path}").into()),
             _ => None,
         }
     }
@@ -58,8 +55,6 @@ impl Flat {
         match self {
             Self::Note { id, .. } => kit::RowKey::of(id),
             Self::Heading { key, .. } => kit::RowKey::of(&("heading", key)),
-            Self::BrokenHeading(_) => kit::RowKey::of(&"broken"),
-            Self::DraftHeading(_) => kit::RowKey::of(&"drafts"),
             Self::Nothing(_) => kit::RowKey::of(&"nothing"),
             row => kit::RowKey::of(&row.id()),
         }
@@ -170,17 +165,25 @@ impl Default for ListCache {
 
 fn repairs(root: &SplatRoot) -> Vec<Flat> {
     let page = &root.app.world_page;
+    let file = |path, cause, hover| Flat::File { path, cause, hover };
     let broken = page.broken_rows().cloned();
-    let mut rows: Vec<_> = broken
-        .map(|(path, cause, hover)| Flat::Broken { path, cause, hover })
-        .collect();
-    if !rows.is_empty() {
-        rows.insert(0, Flat::BrokenHeading(rows.len()));
-    }
-    let drafts = page.draft_repairs();
-    if !drafts.is_empty() {
-        rows.push(Flat::DraftHeading(drafts.len()));
-        rows.extend(drafts.into_iter().map(Flat::Draft));
+    let broken = broken.map(|(path, cause, hover)| file(path, cause, Some(hover)));
+    let drafts = page.draft_repairs().into_iter();
+    let drafts = drafts.map(|path| file(path, "Unsaved repair".into(), None));
+    let mut rows = Vec::new();
+    for (title, files) in [
+        ("Cannot be read", broken.collect::<Vec<_>>()),
+        ("Repair drafts", drafts.collect()),
+    ] {
+        if !files.is_empty() {
+            rows.push(Flat::Heading {
+                key: (u8::MAX, title.into()),
+                count: files.len(),
+                first: false,
+                open: None,
+            });
+            rows.extend(files);
+        }
     }
     rows
 }
@@ -216,7 +219,7 @@ fn search_row(index: &ContentIndex, rows: &[Flat], search: &str) -> Option<usize
                 let found = index.items[*at].name_match(&words);
                 Some((found.map_or(u8::MAX, |(tier, _)| tier), row))
             }
-            Flat::Note { .. } | Flat::Broken { .. } => Some((u8::MAX, row)),
+            Flat::Note { .. } | Flat::File { .. } => Some((u8::MAX, row)),
             _ => None,
         });
     let exact = ranks.clone().filter(|(rank, _)| *rank == 0).take(2).count();
@@ -373,7 +376,7 @@ pub(super) fn render(
             });
         }
         let first = search_row(index, &rows.all, &search);
-        let result = |row: &Flat| matches!(row, Flat::Note { .. } | Flat::Broken { .. });
+        let result = |row: &Flat| matches!(row, Flat::Note { .. } | Flat::File { .. });
         let reveal = first.is_some_and(|at| rows.all[..at].iter().any(result));
         keys(count).suggest(root, first, reveal);
     }
@@ -625,9 +628,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
                     });
                     page.open_passage(*id, target);
                 }
-                Flat::Broken { path, .. } | Flat::Draft(path) => {
-                    page.press_repair(&campaign, path);
-                }
+                Flat::File { path, .. } => page.press_repair(&campaign, path),
                 _ => return,
             }
             cx.notify();
@@ -743,18 +744,17 @@ fn draw(
                 .child(row)
                 .into_any_element()
         }
-        Flat::BrokenHeading(count) => tree_heading("Cannot be read", *count, false, None),
-        Flat::Broken { path, cause, hover } => {
-            let open = page.repair_open(path);
+        Flat::File { path, cause, hover } => {
+            let (open, c) = (page.repair_open(path), theme::colors());
             let id = |part| SharedString::from(format!("world-broken-{part}-{path}"));
+            let (icon, color) = match hover {
+                Some(_) => (icons::ERROR, c.result.error),
+                None => (icons::DRAFT, c.document.unsaved),
+            };
             let cause_line = kit::flex_row()
                 .items_start()
                 .gap(theme::XS)
-                .child(kit::icon(
-                    icons::ERROR,
-                    theme::Type::Small,
-                    theme::colors().result.error,
-                ))
+                .child(kit::icon(icon, theme::Type::Small, color))
                 .child(kit::secondary_text(cause.clone()).flex_1().min_w_0());
             let row = kit::Row::new(id("row"), format!("{path} · {cause}"))
                 .height(px(40.0))
@@ -771,16 +771,10 @@ fn draw(
                 );
             div()
                 .id(id("place"))
-                .tooltip(kit::tooltip::tip(SharedString::from(hover.clone())))
+                .when_some(hover.clone(), |place, words| {
+                    place.tooltip(kit::tooltip::tip(SharedString::from(words)))
+                })
                 .child(row)
-                .into_any_element()
-        }
-        Flat::DraftHeading(count) => tree_heading("Repair drafts", *count, false, None),
-        Flat::Draft(path) => {
-            let id = SharedString::from(format!("world-draft-{path}"));
-            kit::two_line_row(id, path.clone(), "Unsaved repair", false)
-                .bind(keys, at, entity.clone())
-                .height(px(40.0))
                 .into_any_element()
         }
     }

@@ -36,9 +36,6 @@ pub(crate) const SUMMARY_LINE: FreshLine = FreshLine {
     then: "\n\n",
 };
 
-pub(crate) type OnTable =
-    std::rc::Rc<dyn Fn(&crate::roll_table::TableAct, &mut Window, &mut gpui::App)>;
-
 /// Runs an act on the reader while it still shows the note `id`, then goes where the act leads.
 fn on_note<E: ?Sized + 'static>(
     cx: &mut Context<SplatRoot>,
@@ -56,7 +53,7 @@ fn on_note<E: ?Sized + 'static>(
 }
 
 fn go(to: Uuid) -> impl Fn(&mut Reader, &ContentIndex) {
-    move |reader, index| reader.nav = index.position(to).and_then(|at| reader.go_to(at))
+    move |reader, index| reader.nav = index.position(to).and_then(|at| reader.go(at, None))
 }
 
 fn go_excerpt(
@@ -74,7 +71,7 @@ fn go_excerpt(
 pub(super) fn render(
     root: &mut SplatRoot,
     campaign: &Campaign,
-    index: &ContentIndex,
+    index: &Arc<ContentIndex>,
     at: usize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -90,7 +87,7 @@ pub(super) fn render(
     footer.extend(super::super::trackers::history::results(
         root, id, scope, cx,
     ));
-    let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
+    let body = render_reader(root, Host::World, at, index, campaign, window, cx);
     let jump = &mut root.pages.world.jump;
     let pane = kit::Pane::form(("world-reader", id.as_u128() as u64), scope)
         .scroll(&jump.scroll(id))
@@ -350,9 +347,7 @@ pub(crate) fn link_choices(
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let reader = host.reader(root);
-    reader.refresh_choice(index);
-    let many = reader.many.as_ref()?;
+    let many = host.reader(root).many.as_ref()?;
     let words = (!many.words.is_empty()).then(|| many.words.clone());
     let words = words.map(|words| kit::text(theme::Type::Strong, theme::colors().text, words));
     let choices = many.positions.iter().map(|&position| {
@@ -382,9 +377,7 @@ pub(crate) fn link_choices(
         .children(choices);
     let cancel = kit::Button::quiet(host.id("world-many-cancel"), "Cancel")
         .density(theme::Density::Read)
-        .on_click(kit::clicked(cx, move |root| {
-            host.reader(root).drop_choice()
-        }));
+        .on_click(kit::clicked(cx, move |root| host.reader(root).many = None));
     Some(
         column
             .child(kit::button::flush_line([cancel]))
@@ -449,28 +442,19 @@ fn open_session(
 pub(crate) fn render_reader(
     root: &mut SplatRoot,
     host: Host,
-    (item, at): (&Item, usize),
-    index: &ContentIndex,
+    at: usize,
+    index: &Arc<ContentIndex>,
     campaign: &Campaign,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let item = &index.items[at];
     let id = item.entry.id;
     ask_link_heading(root, host, id);
-    let shared = root.app.lookup.index();
-    let shared = shared.filter(|shared| shared.generation() == index.generation());
     let world = item.entry.kind == "world" || item.is_world_note();
     let duplicate = index.duplicate_world.contains_key(&item.entry.path);
     let writable = edit::editable_text(item, index);
     let facts = host.reader(root).facts(item, index);
-    let faults = Faults::of(item, index, facts.warnings.clone());
-    // A note with no fault has the commands of its file in its menu.
-    let file_line = world && item.is_private();
-    let in_menu = file_line
-        && !item.is_note()
-        && !index.shared_folder(at).is_some()
-        && faults.none()
-        && Note::of(index, id).is_some();
 
     let jump = host.jump(root);
     let within = |handle: &Option<gpui::FocusHandle>, cx: &gpui::App| {
@@ -492,7 +476,7 @@ pub(crate) fn render_reader(
             host.id(("world-entry", id.as_u128() as u64)),
             Some(crate::lookup::NoteFile::of(&item.entry)),
         ))
-        .child(title_line(root, host, item, index, campaign, in_menu, cx));
+        .child(title_line(root, host, at, index, campaign, cx));
 
     let log = host.reader(root).log_view(item, index);
     let fields_open = host.reader(root).open_fields().next().is_some();
@@ -507,36 +491,17 @@ pub(crate) fn render_reader(
         (log.is_some() && log_focused) || field_focused || (writable && text_focused),
     );
     column = column.children(log.map(|log| log_field(root, host, id, log, cx)));
-    if !stories::is_story(item)
-        && !duplicate
-        && let Some(shared) = &shared
-    {
-        column = column.children(super::stories::for_note(shared, at, host, cx));
+    if !stories::is_story(item) && !duplicate {
+        column = column.children(super::stories::for_note(index, at, host, cx));
     }
-    let file_line = file_line && !in_menu;
-    column = column.child(faults.draw(
-        host,
-        item,
-        index.shared_folder(at).is_some(),
-        file_line,
-        campaign,
-        cx,
-    ));
+    column = column.child(faults(host, item, index, facts.warnings.clone(), cx));
     let mut empty_values = false;
     if item.entry.kind == "world" {
-        let rows = match duplicate {
-            true => Reader::duplicate_rows(item, index),
-            false => host.reader(root).value_rows(item, index),
-        };
-        empty_values =
-            !duplicate && rows.is_empty() && !fields_open && !crate::world::fights(&item.entry);
-        column = if duplicate {
-            column.child(values::read_only(host, item, index, rows, window, cx))
-        } else if empty_values {
-            column
-        } else {
-            column.child(values::values(root, host, item, index, rows, window, cx))
-        };
+        let rows = host.reader(root).value_rows(item, index);
+        empty_values = rows.is_empty() && !fields_open && !crate::world::fights(&item.entry);
+        if !empty_values {
+            column = column.child(values::values(root, host, item, index, rows, window, cx));
+        }
     }
     if world && !facts.has_prose && !writable {
         let none = kit::secondary_text("Nothing written yet.");
@@ -560,27 +525,18 @@ pub(crate) fn render_reader(
     let history = (!plain)
         .then(|| super::super::trackers::history::render(root, host, &item.entry, window, cx));
     let related = inline.then(|| connections::related(root, host, item, index, cx));
-    column = match shared {
-        Some(shared) if plain => column
-            .child(plain_text(root, host, (shared, at), text, cx))
-            .children(related),
-        Some(shared) => {
-            let related = kit::v_flex().children(history.flatten()).children(related);
-            let unflagged = facts.unflagged.clone();
-            let entry = (shared, at, unflagged);
-            column.child(entry_text(
-                root,
-                host,
-                entry,
-                (empty_values, text),
-                related,
-                cx,
-            ))
-        }
-        None => column.children(related),
+    let shared = Arc::clone(index);
+    column = if plain {
+        let text = plain_text(root, host, (shared, at), text, cx);
+        column.child(text).children(related)
+    } else {
+        let related = kit::v_flex().children(history.flatten()).children(related);
+        let entry = (shared, at, facts.unflagged.clone());
+        let text = (empty_values, text);
+        column.child(entry_text(root, host, entry, text, related, cx))
     };
     if world && writable {
-        column = column.child(make_type(root, host, item, cx));
+        column = column.child(type_menu(host, item, window, cx));
     }
     column
         .child(kit::markdown::select::end())
@@ -685,7 +641,7 @@ fn follow_destination(
 ) -> impl Fn(&Destination, &mut Window, &mut gpui::App) + 'static {
     kit::on_edit(cx, move |root, to: &Destination| {
         if let Some((_, index)) = super::world(root)
-            && let Some(nav) = host.reader(root).follow_to(&index, to)
+            && let Some(nav) = host.reader(root).follow(&index, to)
         {
             host.take_nav(root, nav, &index);
         }
@@ -847,7 +803,8 @@ fn text_editor(
     let from = file.clone();
     let follow = kit::on_edit(cx, move |root, note: &str| {
         if let Some((_, index)) = super::world(root)
-            && let Some(nav) = host.reader(root).follow(&from, &index, note)
+            && let to = Destination::from_note(Some(&index), note, Some(&from))
+            && let Some(nav) = host.reader(root).follow(&index, &to)
         {
             host.take_nav(root, nav, &index);
         }
@@ -871,8 +828,14 @@ fn text_editor(
         .when(
             can_log && !matches!(view.state, TextState::Missing),
             |editor| {
-                let on_table = table_acts(host, id, cx);
-                editor.on_table(move |act, window, cx| on_table(&act, window, cx))
+                let press = cx.listener(move |root, act: &crate::roll_table::TableAct, _, cx| {
+                    let reader = host.reader(root);
+                    if reader.showing() == Some(id) {
+                        reader.press_table(act.clone());
+                        cx.notify();
+                    }
+                });
+                editor.on_table(move |act, window, cx| press(&act, window, cx))
             },
         )
         .scroll_in(&scroll)
@@ -893,33 +856,35 @@ fn text_editor(
             answer.ok().flatten()
         });
     let selected = handle.has_selection(cx);
-    let escape = move |root: &mut SplatRoot,
-                       event: &gpui::KeyDownEvent,
-                       window: &mut Window,
-                       cx: &mut Context<SplatRoot>| {
-        let key = &event.keystroke;
-        if !selected && key.key == "escape" && !key.modifiers.modified() {
-            window.focus(&root.focus, cx);
-            cx.stop_propagation();
-            cx.notify();
-        }
-    };
-    let warning = |words: String| kit::Message::new(kit::Tone::Warning, words).small();
+    let escape = cx.listener(
+        move |root: &mut SplatRoot, event: &gpui::KeyDownEvent, window, cx| {
+            let key = &event.keystroke;
+            if !selected && key.key == "escape" && !key.modifiers.modified() {
+                window.focus(&root.focus, cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        },
+    );
     kit::v_flex()
         .gap(theme::S)
         .w_full()
-        .children(not_found.map(warning))
+        .children(not_found.map(|words| warning(words).small()))
         .child(kit::markdown::select::editor())
         .child(
             div()
                 .w_full()
                 .track_focus(&focus)
-                .on_key_down(cx.listener(escape))
+                .on_key_down(escape)
                 .child(editor),
         )
         .child(kit::markdown::select::end())
         .children(text_state(root, host, item, campaign_id, view, window, cx))
         .into_any_element()
+}
+
+fn warning(words: impl Into<SharedString>) -> kit::Message {
+    kit::Message::new(kit::Tone::Warning, words)
 }
 
 /// What stands between the words in the editor and their file.
@@ -933,36 +898,31 @@ fn text_state(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let id = item.entry.id;
-    let warning = |words: String| kit::Message::new(kit::Tone::Warning, words).small();
-    let (disk, seen_at) = match view.state {
-        TextState::Conflict { disk, seen_at } => (disk, seen_at),
-        state => {
-            host.jump(root).comparing = false;
-            return match state {
-                TextState::Writing => match view.read_only {
-                    Some(words) => Some(warning(words.to_owned()).into_any_element()),
-                    None => view.saved.then(|| {
-                        let saved = theme::colors().document.saved;
-                        let saved = kit::Status::new(icons::OK, "Text saved to file", saved);
-                        kit::status(&saved).into_any_element()
-                    }),
-                },
-                TextState::Failed(words) if !root.has_draft_warning(campaign, id) => {
-                    let retry = host.id("world-text-retry");
-                    let retry = SplatRoot::retry_text(retry, campaign, id, cx);
-                    let message = kit::Message::new(kit::Tone::Error, words);
-                    Some(message.small().action(retry).into_any_element())
-                }
-                TextState::Missing => Some(
-                    warning(format!(
-                        "{} is gone from its folder. Your text waits here until it is back.",
-                        item.entry.path
-                    ))
-                    .into_any_element(),
-                ),
-                _ => None,
-            };
+    if !matches!(view.state, TextState::Conflict { .. }) {
+        host.jump(root).comparing = false;
+    }
+    let message = match (view.state, view.read_only) {
+        (TextState::Conflict { disk, seen_at }, _) => Err((disk, seen_at)),
+        (TextState::Writing, Some(words)) => Ok(warning(words)),
+        (TextState::Writing, None) if view.saved => {
+            let saved = theme::colors().document.saved;
+            let saved = kit::Status::new(icons::OK, "Text saved to file", saved);
+            return Some(kit::status(&saved).into_any_element());
         }
+        (TextState::Failed(words), _) if !root.has_draft_warning(campaign, id) => {
+            let retry = host.id("world-text-retry");
+            let retry = SplatRoot::retry_text(retry, campaign, id, cx);
+            Ok(kit::Message::new(kit::Tone::Error, words).action(retry))
+        }
+        (TextState::Missing, _) => Ok(warning(format!(
+            "{} is gone from its folder. Your text waits here until it is back.",
+            item.entry.path
+        ))),
+        _ => return None,
+    };
+    let (disk, seen_at) = match message {
+        Ok(message) => return Some(message.small().into_any_element()),
+        Err(conflict) => conflict,
     };
     let comparing = host.jump(root).comparing;
     let name = item.entry.name.clone();
@@ -1010,84 +970,54 @@ fn text_state(
 fn title_line(
     root: &mut SplatRoot,
     host: Host,
-    item: &Item,
-    index: &ContentIndex,
+    at: usize,
+    index: &Arc<ContentIndex>,
     campaign: &Campaign,
-    file: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let item = &index.items[at];
     let id = item.entry.id;
     let read = theme::Density::Read;
-    let unsaved = root.app.world_note_unsaved(id);
+    let quiet = |key, label| kit::Button::quiet(host.id(key), label).density(read);
     let pinned = host == Host::World || root.app.lookup.reading_section().is_none();
     let pin = host.id("world-pin");
-    let pin = pinned
-        .then(|| crate::gui::pages::screen::placement::pin_button(root, id, pin, cx))
-        .flatten();
+    let pin = pinned.then(|| crate::gui::pages::screen::placement::pin_button(root, id, pin, cx));
     let reader = host.reader(root);
     let facts = reader.title_facts(item, index);
     let logging = reader.log_view(item, index).is_some();
     let mut actions = Vec::new();
-    if let Some(start) = &facts.start {
-        let start = kit::Button::quiet(host.id("world-start-fight"), "Start fight")
-            .icon(icons::RUN)
-            .density(read)
-            .name(format!("Start a fight with {}", start.name))
-            .blocked(reader.start_blocked)
-            .on_click(on_note(cx, host, id, |reader, _| reader.press_fight()));
-        actions.push(start.into_any_element());
-    }
-    if let Some(add) = &facts.add {
-        let button = kit::Button::quiet(host.id("world-add-to-fight"), "Add to fight");
-        let button = match add.addition(id) {
-            Some(_) => button,
-            None => button.opens_form(),
+    if let Some(fight) = &facts.fight {
+        let name = &fight.name;
+        let button = if reader.sides.is_none() {
+            quiet("world-start-fight", "Start fight")
+                .icon(icons::RUN)
+                .name(format!("Start a fight with {name}"))
+                .blocked(reader.start_blocked)
+        } else {
+            let button = quiet("world-add-to-fight", "Add to fight")
+                .icon(icons::ADD)
+                .name(format!("Add {name} to the fight"));
+            match fight.addition(id) {
+                Some(_) => button,
+                None => button.opens_form(),
+            }
         };
-        let button = button
-            .icon(icons::ADD)
-            .density(read)
-            .name(format!("Add {} to the fight", add.name))
-            .on_click(on_note(cx, host, id, |reader, _| reader.press_fight()));
-        actions.push(button.into_any_element());
+        let press = on_note(cx, host, id, |reader, _| reader.press_fight());
+        actions.push(button.on_click(press).into_any_element());
     }
-    actions.extend(pin);
-    if facts.add_log {
-        if !logging {
-            let add = kit::Button::quiet(host.id("world-add-to-log"), "Add to Log")
-                .icon(icons::ADD_TO_LOG)
-                .density(read)
-                .on_click(on_note(cx, host, id, |reader, _| reader.add_to_log()));
-            actions.push(add.into_any_element());
-        }
-        if !logging
-            && stories::is_story(item)
-            && !index.duplicate_world.contains_key(&item.entry.path)
-            && let Some(shared) = root.app.lookup.index()
-            && shared.generation() == index.generation()
-            && let Some(at) = index.position(id)
-        {
-            actions.extend(super::stories::for_note(&shared, at, host, cx));
+    actions.extend(pin.flatten());
+    if facts.add_log && !logging {
+        let add = quiet("world-add-to-log", "Add to Log").icon(icons::ADD_TO_LOG);
+        let add = add.on_click(on_note(cx, host, id, |reader, _| reader.add_to_log()));
+        actions.push(add.into_any_element());
+        if stories::is_story(item) && !index.duplicate_world.contains_key(&item.entry.path) {
+            actions.extend(super::stories::for_note(index, at, host, cx));
         }
     }
-    let files = file.then(|| {
-        let path = campaign.path.join(&item.entry.path);
-        let edit = kit::OpenFile::Edit(path.clone());
-        let show = kit::OpenFile::Show(path);
-        let open = |label: &'static str, file: kit::OpenFile, cx: &mut Context<SplatRoot>| {
-            let open = cx.listener(move |root, _, _, cx| root.open_file(&file, cx));
-            kit::MenuItem::new(label).on_click(open)
-        };
-        let path = item.entry.path.clone();
-        [
-            open(crate::gui::kit::file::EDIT_IN_OBSIDIAN, edit, cx).detail(path),
-            open(crate::gui::kit::file::SHOW_FILE, show, cx),
-        ]
-    });
     if edit::editable_text(item, index) {
         actions.push(sections::menu(root, host, campaign.id, id, cx).into_any_element());
     }
     if host == Host::World {
-        actions.extend(super::files::title_menu(root, id, files, cx));
         if root.pages.world.list.copied_title(id) {
             actions.push(kit::secondary_text("Copied").into_any_element());
         }
@@ -1099,11 +1029,11 @@ fn title_line(
                 }));
             actions.push(show.into_any_element());
         }
-    } else if let Some([edit, show]) = files {
-        let menu = host.id(("world-file-menu", id.as_u128() as u64));
-        let menu = kit::MenuButton::more(menu, host.id("world-file-more"), &item.entry.name);
-        actions.push(menu.item(edit).item(show).into_any_element());
     }
+    if root.app.world_note_unsaved(id) {
+        actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
+    }
+    let menu = super::files::title_menu(root, host, item, campaign, cx);
     let head = if host == Host::Lookup && !item.is_world_note() && item.entry.kind != "world" {
         entry::lookup_head(item, &facts.title, cx)
     } else {
@@ -1113,18 +1043,17 @@ fn title_line(
         Host::Lookup => theme::READER_MEASURE,
         Host::World => theme::LIST_MEASURE,
     };
-    let row = kit::wrapping_row().gap(theme::XS).children(actions);
+    // The menu of the file stays beside the actions that wrap.
+    let row = kit::wrapping_row().gap(theme::XS).min_w_0();
+    let row = kit::flex_row()
+        .items_start()
+        .gap(theme::XS)
+        .child(row.children(actions))
+        .children(menu.map(|menu| div().flex_none().child(menu)));
     kit::v_flex()
         .w_full()
-        .child(
-            div()
-                .min_w_0()
-                .max_w_full()
-                .child(div().max_w(width).child(head)),
-        )
-        .child(row.when(unsaved, |row| {
-            row.child(kit::unsaved_mark(host.id("world-title-unsaved")))
-        }))
+        .child(div().max_w(width).child(head))
+        .child(row)
         .into_any_element()
 }
 
@@ -1225,120 +1154,69 @@ fn log_field(
 }
 
 /// What is wrong with the file of a note, and the acts that repair it.
-struct Faults {
-    flags: Vec<(String, String)>,
-    copies: Vec<(crate::content_workspace::DuplicateCopy, String, String)>,
-    renamed: Option<String>,
+fn faults(
+    host: Host,
+    item: &Item,
+    index: &ContentIndex,
     warnings: Vec<String>,
-}
-
-impl Faults {
-    fn of(item: &Item, index: &ContentIndex, warnings: Vec<String>) -> Self {
-        Self {
-            flags: crate::world::reader::flag_words(&item.entry),
-            copies: crate::world::reader::separations(item, index),
-            renamed: crate::world::renamed_file(item, index),
-            warnings,
-        }
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let id = item.entry.id;
+    let button = |key: gpui::ElementId, label| {
+        kit::Button::secondary(host.id(key), label).density(theme::Density::Read)
+    };
+    let mut column = kit::v_flex().gap(theme::S).max_w(theme::READER_MEASURE);
+    for (at, flag) in item.entry.flags.iter().enumerate() {
+        let whole = SharedString::from(flag.message.to_string());
+        let line = div().id(host.id(("world-notice", at)));
+        let line = line.tooltip(kit::tooltip::tip(whole));
+        column = column.child(line.child(warning(flag.short_message().to_owned())));
     }
-
-    fn none(&self) -> bool {
-        self.flags.is_empty()
-            && self.copies.is_empty()
-            && self.renamed.is_none()
-            && self.warnings.is_empty()
-    }
-
-    fn draw(
-        self,
-        host: Host,
-        item: &Item,
-        shared_name: bool,
-        file_line: bool,
-        campaign: &Campaign,
-        cx: &mut Context<SplatRoot>,
-    ) -> gpui::Div {
-        let id = item.entry.id;
-        let read = theme::Density::Read;
-        let warning = |words: String| kit::Message::new(kit::Tone::Warning, words);
-        let mut column = kit::v_flex().gap(theme::S).max_w(theme::READER_MEASURE);
-        if file_line {
-            let path = campaign.path.join(&item.entry.path);
-            let edit = kit::OpenFile::Edit(path.clone()).link(host.id("world-file-edit"));
-            let show = kit::OpenFile::Show(path).link(host.id("world-file-show"));
-            let words = kit::secondary_text(item.entry.path.clone())
-                .when(!shared_name, |words| words.truncate());
-            let row = kit::wrapping_row().gap_x(theme::S).pt(theme::XS);
-            column = column.child(row.child(words).child(edit).child(show));
-        }
-        for (at, (short, whole)) in self.flags.into_iter().enumerate() {
-            let line = div()
-                .id(host.id(("world-notice", at)))
-                .tooltip(kit::tooltip::tip(SharedString::from(whole)));
-            column = column.child(line.child(warning(short)));
-        }
-        if let Some(stem) = self.renamed {
-            let name = &item.entry.name;
-            let mut message = warning(format!("The file is {stem}.md, but the name is {name}."));
-            let note = kit::Button::secondary(
-                host.id("world-rename-note"),
-                format!("Rename the note to {stem}"),
-            );
-            let note = note.density(read);
-            message = message.action(note.on_click(on_note(cx, host, id, move |reader, _| {
-                reader.rename_note(&stem);
+    if let Some(stem) = crate::world::renamed_file(item, index) {
+        let name = &item.entry.name;
+        let words = format!("The file is {stem}.md, but the name is {name}.");
+        let note = button(
+            "world-rename-note".into(),
+            format!("Rename the note to {stem}"),
+        );
+        let mut message =
+            warning(words).action(note.on_click(on_note(cx, host, id, move |reader, _| {
+                reader.rename_note(&stem)
             })));
-            if let Some(to) = crate::world::files::renamed_path(&item.entry.path, name) {
-                let to = to.rsplit('/').next().unwrap_or(&to).to_owned();
-                let file = kit::Button::secondary(
-                    host.id("world-rename-file"),
-                    format!("Rename the file to {to}"),
-                );
-                let rename = act(cx, move |root, _, index, _, _| {
-                    if let Some(note) = Note::of(index, id) {
-                        super::footer::protect(root);
-                        root.app.world_page.files.rename_file(&note);
-                    }
-                });
-                message = message.action(file.density(read).on_click(rename));
-            }
-            column = column.child(message);
+        if let Some(to) = crate::world::files::renamed_path(&item.entry.path, name) {
+            let to = to.rsplit('/').next().unwrap_or(&to);
+            let file = button(
+                "world-rename-file".into(),
+                format!("Rename the file to {to}"),
+            );
+            message = message.action(file.on_click(act(cx, move |root, _, index, _, _| {
+                if let Some(note) = Note::of(index, id) {
+                    super::footer::protect(root);
+                    root.app.world_page.files.rename_file(&note);
+                }
+            })));
         }
-        if !self.copies.is_empty() {
-            let words = "These two files claim to be the same note.";
-            let mut block = kit::v_flex()
-                .gap(theme::XS)
-                .pb(theme::M)
-                .child(warning(words.to_owned()));
-            for (at, (copy, label, consequence)) in self.copies.into_iter().enumerate() {
-                let separate = kit::Button::secondary(host.id(("world-separate", at)), label)
-                    .density(read)
-                    .on_click(on_note(cx, host, id, move |reader, _| {
-                        reader.separate(&copy)
-                    }));
-                let choice = kit::v_flex()
-                    .pl(theme::S + theme::ICON_SLOT)
-                    .items_start()
-                    .gap(theme::XS)
-                    .child(separate);
-                block = block.child(choice.child(kit::help(consequence)));
-            }
-            column = column.child(block);
-        }
-        column.children(self.warnings.into_iter().map(warning))
+        column = column.child(message);
     }
-}
-
-fn table_acts(host: Host, id: Uuid, cx: &mut Context<SplatRoot>) -> OnTable {
-    std::rc::Rc::new(cx.listener(
-        move |root: &mut SplatRoot, act: &crate::roll_table::TableAct, _, cx| {
-            let reader = host.reader(root);
-            if reader.showing() == Some(id) {
-                reader.press_table(act.clone());
-                cx.notify();
-            }
-        },
-    ))
+    let copies = crate::world::reader::separations(item, index);
+    if !copies.is_empty() {
+        column = column.child(warning("These two files claim to be the same note."));
+    }
+    for (at, (copy, label, consequence)) in copies.into_iter().enumerate() {
+        let separate = button(("world-separate", at).into(), label);
+        let separate = separate.on_click(on_note(cx, host, id, move |reader, _| {
+            reader.separate(&copy)
+        }));
+        column = column.child(
+            kit::v_flex()
+                .pl(theme::S + theme::ICON_SLOT)
+                .items_start()
+                .gap(theme::XS)
+                .child(separate)
+                .child(kit::help(consequence)),
+        );
+    }
+    column.children(warnings.into_iter().map(warning))
 }
 
 fn properties(host: Host, item: &Item) -> Option<gpui::Div> {
@@ -1353,90 +1231,30 @@ fn properties(host: Host, item: &Item) -> Option<gpui::Div> {
     Some(column.child(section))
 }
 
-fn make_type(
-    root: &mut SplatRoot,
+fn type_menu(
     host: Host,
     item: &Item,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    use crate::world::{BUILTINS, TYPE_HELP, TYPE_STORAGE, WorldType, type_label, world_type};
+) -> impl IntoElement {
     let id = item.entry.id;
-    let number = id.as_u128() as u64;
-    let plain = item.is_world_note();
-    let current = world_type(&item.entry);
-    let words = host.reader(root).other_type.clone();
-    let other = WorldType::from_words(&words);
-    let show_other = !other.is_none() && other != current;
-    let make = |cx: &mut Context<SplatRoot>, key: &str, label: String, kind: WorldType| {
-        let key = SharedString::from(format!("world-make-{key}"));
-        let new_type = type_label(&kind);
-        let question = if plain {
-            format!("Give this note the type “{new_type}”?")
-        } else {
-            let current = type_label(&current);
-            format!("Change type from “{current}” to “{new_type}”?")
-        };
-        let keep = match plain {
-            true => "Keep plain note",
-            false => "Keep current type",
-        };
-        let button = host.id(gpui::ElementId::NamedInteger(key.clone(), number));
-        let button = kit::Button::quiet(button, format!("{label}…")).density(theme::Density::Read);
-        let make = kit::MenuItem::new(label).rule_before();
-        kit::MenuButton::new(host.id(gpui::ElementId::Name(key)), button)
-            .heading(question)
-            .item(kit::MenuItem::new(keep).on_click(|_, _, _| {}))
-            .item(make.on_click(act(cx, move |root, _, index, _, _| {
-                super::footer::protect(root);
-                if host.reader(root).showing() == Some(id) {
-                    host.reader(root).make_type(&kind);
-                    host.settle(root, index);
-                }
-            })))
+    let menu = match host {
+        Host::World => "world-make-type",
+        Host::Lookup => "lookup-make-type",
     };
-    let types = BUILTINS
-        .iter()
-        .filter(|entry| entry.key != current.as_str());
-    let types: Vec<_> = types
-        .map(|entry| make(cx, entry.key, format!("Make {}", entry.label), entry.kind()))
-        .collect();
-    let field = kit::TextField::new(host.id(("world-other-type", number)), words)
-        .name("Another type")
-        .on_enter(on_key(cx, move |_, _, _, window, cx| {
-            if show_other {
-                kit::menu::open_popup(host.id("world-make-other"), window, cx);
-            }
-        }))
-        .on_change(on_words(cx, move |root, words| {
-            words.clone_into(&mut host.reader(root).other_type);
-        }));
-    let example = Some("A word of your own, such as faction.".into());
-    let field = kit::field("Another type", example, None, field);
-    let (title, help) = if plain {
-        ("Give this note a type", TYPE_HELP)
-    } else {
-        (
-            "Change type",
-            "The new type changes which fields you see. Your text, file and existing values stay in place.",
-        )
+    let label = match item.is_world_note() {
+        true => "Give this note a type",
+        false => "Change type",
     };
-    let other = show_other.then(|| {
-        make(
-            cx,
-            "other",
-            format!("Make {}", other.as_str()),
-            other.clone(),
-        )
-    });
-    let storage = plain.then(|| {
-        let storage = host.id(("world-type-storage", number));
-        kit::QuietSection::new(storage, "Technical details").child(kit::help(TYPE_STORAGE))
-    });
-    let section = kit::QuietSection::new(host.id(("world-make-type", number)), title)
-        .child(kit::help(help))
-        .child(kit::wrapping_row().gap(theme::S).children(types))
-        .child(div().max_w(theme::FORM_WIDTH).child(field))
-        .when_some(other, |section, other| section.child(other))
-        .when_some(storage, |section, storage| section.child(storage));
-    div().pt(theme::M).child(section).into_any_element()
+    let make = move |root: &mut SplatRoot, kind, _: &mut Window, _: &mut Context<SplatRoot>| {
+        super::footer::protect(root);
+        if host.reader(root).showing() == Some(id)
+            && let Some((_, index)) = super::world(root)
+        {
+            host.reader(root).make_type(&kind);
+            host.settle(root, &index);
+        }
+    };
+    let menu = kit::world_type::choose(menu, label, window, cx, make);
+    div().pt(theme::M).child(menu)
 }

@@ -125,7 +125,7 @@ fn may_reference(
 /// added with this note may go back in the same batch as the note.
 pub(crate) fn check_removal(
     root: &Path,
-    target: &crate::world::creation::Target,
+    target: &crate::world::files::Target,
     boards: &[(String, crate::world::Stamp)],
     original: Option<Arc<FileAct>>,
 ) -> Result<Option<Change>, String> {
@@ -140,7 +140,7 @@ pub(crate) fn check_retired_id(root: &Path, id: Uuid) -> Result<(), String> {
 fn check_cards(
     root: &Path,
     id: Uuid,
-    target: Option<&crate::world::creation::Target>,
+    target: Option<&crate::world::files::Target>,
     original: Option<Arc<FileAct>>,
     boards: &[(String, crate::world::Stamp)],
 ) -> Result<Option<Change>, String> {
@@ -716,7 +716,7 @@ mod tests {
 
         let entry = crate::world::note_entry("Places/Élan.md", "Élan", String::new());
         let id = entry.id;
-        let target = crate::world::creation::Target::for_links(&entry);
+        let target = crate::world::files::Target::for_links(&entry);
         let check = |text: &str| {
             outside::write(&board.path, text).unwrap();
             let boards = stamps(root.path()).unwrap();

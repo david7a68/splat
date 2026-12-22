@@ -13,23 +13,25 @@ pub(super) fn type_menu(host: Host) -> &'static str {
     }
 }
 
-/// The place that a note made for the value `key` of `source` starts with.
-pub(super) fn parent(
+/// The note to make for the value `key` of `source`, with the place that it starts with.
+pub(super) fn creation(
     root: &SplatRoot,
     host: Host,
     source: Uuid,
     key: &str,
-    index: &ContentIndex,
-) -> Option<Uuid> {
+    name: &str,
+) -> Option<FieldCreation> {
+    let (_, index) = super::super::world(root)?;
     let place = match host {
-        Host::World => root.app.world_page.place_for_new(index, Some(source)),
-        Host::Lookup => world::SuggestedPlace::of(index, source),
-    }?
-    .id(index)?;
-    if key == "in" && place == source {
-        return Some(index.items[index.place_of(source)?].entry.id);
+        Host::World => root.app.world_page.place_for_new(&index, Some(source)),
+        Host::Lookup => world::SuggestedPlace::of(&index, source),
+    };
+    let mut place = place.and_then(|place| place.id(&index));
+    if key == "in" && place == Some(source) {
+        let above = index.place_of(source);
+        place = above.map(|at| index.items[at].entry.id);
     }
-    Some(place)
+    FieldCreation::of(key, name, place)
 }
 
 /// Changes the open form of the value `key`.
@@ -74,8 +76,9 @@ pub(super) fn preview(
         reader.escape();
     }));
     let create = kit::Button::secondary(host.id("world-link-create"), "Create and link");
-    let create = create.on_click(on_note(cx, host, id, |reader, _| {
-        reader.pick(PickAct::CreateChosen);
+    let new = creation.clone();
+    let create = create.on_click(on_note(cx, host, id, move |reader, _| {
+        reader.pick(PickAct::Create(new.clone()));
     }));
     kit::v_flex()
         .gap(theme::XS)

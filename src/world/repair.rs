@@ -2,10 +2,6 @@
 use crate::{design::text_draft::TextDraft, persistence::Campaign};
 use uuid::Uuid;
 
-pub fn editor_name(path: &str) -> String {
-    format!("Note text: {path}")
-}
-
 /// Why the draft cannot be saved, and the line of the fault.
 pub fn refusal(
     campaign: &Campaign,

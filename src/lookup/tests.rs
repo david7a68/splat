@@ -1184,8 +1184,9 @@ fn back_and_forward_return_to_what_was_on_screen() {
     let recent: Vec<_> = lookup.recent().into_iter().map(|row| row.1).collect();
     assert_eq!(recent, ["Veldrin", "Qorvax Landing", "Bay"]);
     // A choice of two notes is no place. Back takes it away.
-    let (index, twins) = (lookup.index().unwrap(), vec![bay, qorvax]);
-    lookup.reader.choose_link(&index, twins, "Twin", None);
+    let index = lookup.index().unwrap();
+    let twins = [bay, qorvax].map(|at| NoteFile::of(&index.items[at].entry));
+    lookup.reader.choose_link(&index, &twins, "Twin", None);
     assert_eq!(lookup.showing(), Showing::Choice);
     lookup.go(Step::Back);
     assert_eq!(place(&lookup), "Qorvax");

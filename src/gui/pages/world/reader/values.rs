@@ -7,7 +7,7 @@ use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::requests::Ask;
 use crate::world::reader::{Adding, FieldState, PickAct, ValueRow, ValueShown};
-use crate::world::{InlineField, Reader, WorldType, edit, is_link_list, stories, world_type};
+use crate::world::{InlineField, WorldType, edit, is_link_list, stories, world_type};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -18,7 +18,7 @@ const LABEL_COLUMN: Pixels = px(104.0);
 const VALUE_COLUMN: Pixels = px(240.0);
 
 fn change_id(host: Host, key: &str) -> gpui::ElementId {
-    host.id(gpui::ElementId::Name(format!("world-change-{key}").into()))
+    host.id(format!("world-change-{key}"))
 }
 
 fn value_label(label: &str) -> gpui::Div {
@@ -55,22 +55,6 @@ fn value_row(
         )
 }
 
-/// The values of a second file with the same id: nothing to change until the files are separate.
-pub(super) fn read_only(
-    host: Host,
-    item: &Item,
-    index: &ContentIndex,
-    rows: Vec<ValueRow>,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::Div {
-    let rows = rows.into_iter().map(|row| {
-        let (_, value) = display(host, item, row.key, row.value, index, window, cx);
-        value_row(row.label, value, VALUE_COLUMN, None)
-    });
-    kit::v_flex().children(rows.collect::<Vec<_>>())
-}
-
 pub(super) fn values(
     root: &mut SplatRoot,
     host: Host,
@@ -103,18 +87,16 @@ pub(super) fn values(
     let width = width.min(VALUE_COLUMN) + px(1.0);
     let mut column = kit::v_flex().pt(theme::S).max_w(theme::READER_MEASURE);
     if creating {
-        let escape = move |root: &mut SplatRoot,
-                           _: &crate::gui::Dismiss,
-                           window: &mut Window,
-                           cx: &mut Context<SplatRoot>| {
-            let typing = root.modal_open(window, cx) || kit::field::typing(window);
-            if typing || !host.reader(root).escape() {
-                cx.propagate();
-            } else {
-                cx.notify();
-            }
-        };
-        column = column.on_action(cx.listener(escape));
+        column = column.on_action(cx.listener(
+            move |root: &mut SplatRoot, _: &crate::gui::Dismiss, window, cx| {
+                let typing = root.modal_open(window, cx) || kit::field::typing(window);
+                if typing || !host.reader(root).escape() {
+                    cx.propagate();
+                } else {
+                    cx.notify();
+                }
+            },
+        ));
     }
     let (mut quick, mut fields, mut picker_last) = (Vec::new(), Vec::new(), false);
     for (key, label, blocked, unset, value) in rows {
@@ -152,14 +134,17 @@ pub(super) fn values(
         }
         let button =
             kit::Button::quiet(change_id(host, key), "Change").name(format!("Change {label}"));
-        let button = if !writable {
-            None
-        } else if key == "status" && stories::is_story(item) && blocked.is_none() {
-            Some(story_status(host, item, button, cx).into_any_element())
-        } else {
-            let button = button.blocked(blocked).on_click(change(cx));
-            Some(button.into_any_element())
-        };
+        let menu = field.filter(|field| match field {
+            InlineField::Status => stories::is_story(item),
+            field => *field == InlineField::Visibility,
+        });
+        let button = writable.then(|| match menu.filter(|_| blocked.is_none()) {
+            Some(field) => usual_words(host, item, field, button, cx).into_any_element(),
+            None => button
+                .blocked(blocked)
+                .on_click(change(cx))
+                .into_any_element(),
+        });
         column = column.child(value_row(label, value, width, button));
         if key == "in" && host.reader(root).place_chooser_open(item, index) {
             column = column.child(place_chooser(host, id, index, width, cx));
@@ -192,7 +177,7 @@ pub(super) fn values(
     }
     if crate::world::fights(&item.entry) {
         let reader = host.reader(root);
-        if let Some((arrival, initiative)) = reader.in_run_of(id) {
+        if let Some((arrival, initiative)) = reader.in_run.get(&id).copied() {
             let initiative = initiative.map_or("unknown".to_owned(), |n| n.to_string());
             let words = format!("In the run · initiative {initiative}");
             let status = kit::Status::new(icons::RUN, words, theme::colors().accent);
@@ -207,31 +192,42 @@ pub(super) fn values(
     column.into_any_element()
 }
 
-/// The stages of a storyline in a menu, with a field for a word of the DM's own.
-fn story_status(
+/// The usual words of a field in a menu, with the field itself for others.
+fn usual_words(
     host: Host,
     item: &Item,
+    field: InlineField,
     button: kit::Button,
     cx: &mut Context<SplatRoot>,
 ) -> kit::MenuButton {
-    let id = item.entry.id;
-    let status = crate::world::status(&item.entry).to_owned();
-    let mut menu = kit::MenuButton::new(host.id("story-status"), button.icon(icons::DOWN));
-    for stage in stories::STAGES {
-        let now = status.eq_ignore_ascii_case(stage);
-        let item = kit::MenuItem::new(stage).checked(now);
-        menu = menu.item(item.on_click(on_note(cx, host, id, move |reader, _| {
-            if now {
+    let (id, now) = (item.entry.id, field.read(&item.entry));
+    let button = button.icon(icons::DOWN);
+    let mut menu = kit::MenuButton::new(host.id(("world-usual", field as u64)), button);
+    let story = field == InlineField::Status;
+    let words = match story {
+        true => &stories::STAGES[..],
+        false => &crate::world::VISIBILITY[..],
+    };
+    for &word in words {
+        let same = now.eq_ignore_ascii_case(word);
+        let choose = on_note(cx, host, id, move |reader, _| {
+            if same {
                 return;
             }
-            reader.press_change("status");
-            if !reader.field_unsaved(InlineField::Status) {
-                reader.set_field_text(InlineField::Status, &stage.to_lowercase());
-                reader.save_field(InlineField::Status);
+            reader.press_change(field.key());
+            if !reader.field_unsaved(field) {
+                match story {
+                    true => reader.set_field_text(field, &word.to_lowercase()),
+                    false => reader.set_field_text(field, word),
+                }
+                reader.save_field(field);
             }
-        })));
+        });
+        menu = menu.item(kit::MenuItem::new(word).checked(same).on_click(choose));
     }
-    let other = on_note(cx, host, id, |reader, _| reader.press_change("status"));
+    let other = on_note(cx, host, id, move |reader, _| {
+        reader.press_change(field.key())
+    });
     menu.item(kit::MenuItem::new("Other…").on_click(other))
 }
 
@@ -282,16 +278,14 @@ fn display(
                 crate::world::ImageFound::Found(path) => {
                     let size = theme::XXL * 3.0;
                     let width = kit::measure::width(window, Small, target).max(size);
-                    let preview = gpui::ElementId::Name(format!("world-image-{id}").into());
-                    let preview = kit::markdown::image_preview(
-                        host.id(preview),
-                        path.to_owned(),
-                        target.to_owned(),
-                        size,
-                    );
-                    let name = kit::secondary_text(target.to_owned());
-                    let column = kit::v_flex().gap(theme::XS).child(preview).child(name);
-                    (width, column.into_any_element())
+                    let preview = host.id(format!("world-image-{id}"));
+                    let (path, name) = (path.to_owned(), target.to_owned());
+                    let preview = kit::markdown::image_preview(preview, path, name.clone(), size);
+                    let column = kit::v_flex().gap(theme::XS).child(preview);
+                    (
+                        width,
+                        column.child(kit::secondary_text(name)).into_any_element(),
+                    )
                 }
                 found => {
                     let text = crate::world::image_words(&found, target, str::to_owned);
@@ -390,7 +384,7 @@ fn picker_of(
         return relationships::preview(host, id, key, creation, index, window, cx);
     }
     let list = is_link_list(key);
-    let picker_id = host.id(gpui::ElementId::Name(format!("world-picker-{key}").into()));
+    let picker_id = host.id(format!("world-picker-{key}"));
     if std::mem::take(&mut picker.focus) {
         kit::picker::open(picker_id.clone(), window, cx);
     } else if !list && !kit::menu::is_open(&picker_id, window, cx) {
@@ -401,19 +395,15 @@ fn picker_of(
     let leave_out = reader.picker_leave_out(item, index);
     let removes = reader.picker_removes(item, index);
     let label = crate::world::field_label(key, item);
-    let (trigger, placeholder) = match key {
-        "in" => ("Place", "Choose a place"),
-        "home" => ("Home base", "Choose a home base"),
-        "part_of" => ("Add to a group", "Add to a group"),
-        "creature" => ("Stat block", "Choose a stat block"),
-        _ => (label, label),
-    };
-    let search = match key {
-        "in" | "connected_locations" | "territory" | "relevant_locations" => "Find a location",
-        "home" => "Find a home base",
-        "part_of" => "Find a group",
-        "creature" => "Find a stat block",
-        _ => "Find a note",
+    let (trigger, placeholder, search) = match key {
+        "in" => ("Place", "Choose a place", "Find a location"),
+        "home" => ("Home base", "Choose a home base", "Find a home base"),
+        "part_of" => ("Add to a group", "Add to a group", "Find a group"),
+        "creature" => ("Stat block", "Choose a stat block", "Find a stat block"),
+        "connected_locations" | "territory" | "relevant_locations" => {
+            (label, label, "Find a location")
+        }
+        _ => (label, label, "Find a note"),
     };
     let linked = leave_out.get(1).filter(|_| list);
     let chosen = linked.and_then(|id| index.position(*id)).or(now);
@@ -435,9 +425,9 @@ fn picker_of(
                             words: &str,
                             window: &mut Window,
                             cx: &mut Context<SplatRoot>| {
-            if let Some((_, index)) = world(root) {
-                let place = relationships::parent(root, host, id, key, &index);
-                host.reader(root).preview_creation(words, place);
+            let new = relationships::creation(root, host, id, key, words);
+            if let Some(picker) = &mut host.reader(root).picker {
+                picker.creation = new;
                 kit::menu::open_popup(relationships::type_menu(host), window, cx);
             }
         };
@@ -458,7 +448,10 @@ fn picker_of(
             },
             kit::Pick::Clear => PickAct::Clear,
             kit::Pick::Create(words) => {
-                PickAct::Create(words, relationships::parent(root, host, id, key, &index))
+                match relationships::creation(root, host, id, key, &words) {
+                    Some(new) => PickAct::Create(new),
+                    None => return kit::Answer::Took,
+                }
             }
         };
         let reader = host.reader(root);
@@ -515,23 +508,17 @@ fn inline_field(
     };
     let (words, unsaved, state) = (draft.words.clone(), draft.dirty(), draft.state.clone());
     let label = key.label(item);
-    if key == InlineField::Visibility && !unsaved {
-        return visibility(root, host, id, label, words, select, window, cx);
-    }
     let refused = reader.field_error(key);
-    let conflict = matches!(state, FieldState::Conflict { .. });
-    let cancel = if conflict {
-        kit::Button::quiet(
-            host.id(("world-field-reload", key as u64)),
-            crate::design::RELOAD_DRAFT,
-        )
-    } else if unsaved {
-        kit::Button::quiet(host.id(("world-field-discard", key as u64)), "Discard")
-            .name(format!("Discard {}", key.key()))
-    } else {
-        kit::Button::quiet(host.id(("world-field-cancel", key as u64)), "Cancel")
-            .name(format!("Cancel {}", key.key()))
+    let conflict = matches!(state, FieldState::Conflict(_));
+    let part = |part| host.id((part, key as u64));
+    let cancel = match (conflict, unsaved) {
+        (true, _) => crate::design::RELOAD_DRAFT,
+        (_, true) => "Discard",
+        _ => "Cancel",
     };
+    let cancel = kit::Button::quiet(part("world-field-cancel"), cancel).when(!conflict, |button| {
+        button.name(format!("{cancel} {}", key.key()))
+    });
     let close = on_note(cx, host, id, move |reader, _| reader.close_field(key));
     let cancel = cancel.reserve_label("Discard").on_click(close);
     let relation = (key == InlineField::Relationships).then(|| relation(host, id, key, cx));
@@ -564,15 +551,15 @@ fn inline_field(
     let blocked = refused.clone();
     let blocked = blocked.or_else(|| (!unsaved).then(|| "No changes to save.".to_owned()));
     let save = if conflict {
-        let id = host.id(("world-field-overwrite", key as u64));
-        kit::Button::secondary(id, crate::design::OVERWRITE_DRAFT)
-    } else {
-        kit::Button::primary_when(
-            host == Host::World && focused && unsaved,
-            host.id(("world-save-field", key as u64)),
-            format!("Save {}", label.to_lowercase()),
+        kit::Button::secondary(
+            part("world-field-overwrite"),
+            crate::design::OVERWRITE_DRAFT,
         )
-        .key_when("Ctrl+S", focused)
+    } else {
+        let first = host == Host::World && focused && unsaved;
+        let label = format!("Save {}", label.to_lowercase());
+        kit::Button::primary_when(first, part("world-save-field"), label)
+            .key_when("Ctrl+S", focused)
     };
     let save =
         save.blocked(blocked)
@@ -582,11 +569,10 @@ fn inline_field(
             }));
     let error = refused.or(match state {
         FieldState::Failed(why) => Some(why),
-        FieldState::Conflict { theirs, unread } => {
-            let now = match (unread, theirs.trim()) {
-                (Some(_), _) => "a value that Splat cannot read".to_owned(),
-                (None, "") => "no value".to_owned(),
-                (None, theirs) => format!("“{theirs}”"),
+        FieldState::Conflict(theirs) => {
+            let now = match theirs.trim() {
+                "" => "no value".to_owned(),
+                theirs => format!("“{theirs}”"),
             };
             Some(format!(
                 "The file now has {now} for {label}. Your words are safe until you choose."
@@ -612,45 +598,6 @@ fn inline_field(
         .into_any_element()
 }
 
-/// Visibility has a fixed set of values, so a menu takes the place of the field.
-#[allow(clippy::too_many_arguments)]
-fn visibility(
-    root: &mut SplatRoot,
-    host: Host,
-    id: Uuid,
-    label: &'static str,
-    words: String,
-    open: bool,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let key = InlineField::Visibility;
-    let menu_id = host.id("world-visibility-menu");
-    if open {
-        kit::menu::open_popup(menu_id.clone(), window, cx);
-    } else if !kit::menu::is_open(&menu_id, window, cx) {
-        host.reader(root).close_field(key);
-        window.refresh();
-        return div().into_any_element();
-    }
-    let button = kit::Button::quiet(host.id(key.input_id()), label).icon(icons::DOWN);
-    let mut menu = kit::MenuButton::new(menu_id, button);
-    for choice in crate::world::VISIBILITY.iter().copied().chain([""]) {
-        let title = match choice {
-            "" => "Clear value",
-            choice => choice,
-        };
-        let item = kit::MenuItem::new(title).checked(words.eq_ignore_ascii_case(choice));
-        menu = menu.item(item.on_click(on_note(cx, host, id, move |reader, _| {
-            if reader.field(key).is_some_and(|draft| !draft.dirty()) {
-                reader.set_field_text(key, choice);
-                reader.save_field(key);
-            }
-        })));
-    }
-    menu.into_any_element()
-}
-
 /// Adds the link of a chosen note after the role that the DM typed.
 fn relation(
     host: Host,
@@ -673,7 +620,7 @@ fn relation(
             let kit::Pick::Row(to) = pick else {
                 return kit::Answer::Took;
             };
-            let reader: &mut Reader = host.reader(root);
+            let reader = host.reader(root);
             let shown = reader.showing() == Some(id);
             let current = reader.field_words(key).filter(|_| shown);
             let (Some(at), Some(current)) = (index.position(to), current) else {

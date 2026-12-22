@@ -5,32 +5,25 @@ use crate::gui::theme::Density;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, GeneratedCard};
 use crate::persistence::Campaign;
-use crate::world::page::{CardAct, Layout, NewForm, Pane};
+use crate::world::page::{CardAct, Layout, NewForm, Pane, WorldPage};
 use crate::world::{SuggestedPlace, WorldType};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub(super) fn render(
     root: &mut SplatRoot,
     campaign: &Campaign,
-    index: &ContentIndex,
+    index: &Arc<ContentIndex>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let page = &root.app.world_page;
-    let npc = page.held_name().map(str::to_owned);
-    let form = page.held_form().map(|form| form.title().to_owned());
-    let held = npc.is_some() || form.is_some();
     let pane = match root.app.world_page.pane(index) {
         Pane::Canvases => {
-            return crate::gui::pages::canvas::render(
-                root,
-                root.page_width(window, cx),
-                window,
-                cx,
-            );
+            let width = root.page_width(window, cx);
+            return crate::gui::pages::canvas::render(root, width, window, cx);
         }
         Pane::Repair => repair(root, campaign, window, cx),
         Pane::Creation => creation(root, index, window, cx),
@@ -41,21 +34,31 @@ pub(super) fn render(
         Pane::Note(at) => super::reader::render(root, campaign, index, at, window, cx),
         Pane::Empty => empty(root, cx),
     };
-    kit::v_flex()
-        .size_full()
-        .children(npc.map(|name| {
-            let show = kit::Link::new("world-held-show", "Show")
-                .on_click(kit::clicked(cx, |root| root.app.world_page.open_held()));
-            kit::npc_card::held_row(crate::world::UNSAVED_NPC, &name, show)
-        }))
-        .children(form.map(|name| {
-            let show = kit::Link::new("world-held-form", "Show").name("Show the new note");
-            let show = show.on_click(kit::clicked(cx, |root| {
-                root.app.world_page.open_held_form();
-            }));
-            kit::npc_card::held_row("Unsaved note", &name, show)
-        }))
-        .children(held.then(|| kit::rule().mb(theme::S)))
+    let mut column = kit::v_flex().size_full();
+    let held = |id: &'static str, title, name: &str, open: fn(&mut WorldPage)| {
+        let show = kit::Link::new(id, "Show").name(format!("Show the {title}"));
+        let show = show.on_click(kit::clicked(cx, move |root| open(&mut root.app.world_page)));
+        kit::npc_card::held_row(&format!("Unsaved {title}"), name, show)
+    };
+    let page = &root.app.world_page;
+    let npc = page.held_name();
+    let npc = npc.map(|name| held("world-held-show", "NPC", name, WorldPage::open_held));
+    let form = page.held_form();
+    let form = form.map(|form| {
+        held(
+            "world-held-form",
+            "note",
+            form.title(),
+            WorldPage::open_held_form,
+        )
+    });
+    let rows = [npc, form];
+    if rows.iter().any(Option::is_some) {
+        column = column
+            .children(rows.into_iter().flatten())
+            .child(kit::rule().mb(theme::S));
+    }
+    column
         .child(div().flex_1().min_h_0().child(pane))
         .into_any_element()
 }
@@ -209,14 +212,12 @@ fn new_form(
         }))
         .on_enter(enter(cx))
         .on_escape(escape(cx));
+    let title = format!("New {subject}");
     let mut column = kit::v_flex()
         .w_full()
         .max_w(theme::FORM_WIDTH)
-        .child(kit::heading(
-            kit::Heading::Panel(&format!("New {subject}")),
-            true,
-        ));
-    column = column.child(kit::field("Name", None, None, name));
+        .child(kit::heading(kit::Heading::Panel(&title), true))
+        .child(kit::field("Name", None, None, name));
     if plain {
         let set = move |root: &mut SplatRoot, words: &str| {
             let page = &mut root.app.world_page;
@@ -353,25 +354,6 @@ pub(crate) fn open_note(root: &mut SplatRoot, path: &str) {
     crate::markdown_view::send_note_link(&root.ctx, path.to_owned(), None);
 }
 
-/// The name of a file, its folder, and `links` to open it.
-fn file_head(path: &str, links: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
-    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
-    let folder = (!folder.is_empty()).then(|| kit::secondary_text(format!("{folder}/")));
-    kit::v_flex()
-        .gap(theme::S)
-        .child(kit::text(
-            theme::Type::Display,
-            theme::colors().text,
-            file.to_owned(),
-        ))
-        .child(
-            kit::wrapping_row()
-                .gap(theme::S)
-                .children(folder)
-                .children(links),
-        )
-}
-
 fn repair(
     root: &mut SplatRoot,
     campaign: &Campaign,
@@ -385,18 +367,19 @@ fn repair(
     let path = campaign.path.join(&repair.path);
     let close = kit::Button::quiet("world-repair-close", "Close note")
         .on_click(kit::clicked(cx, |root| root.app.world_page.close_repair()));
-    let head = file_head(
-        &repair.path,
-        [
-            kit::OpenFile::Edit(path.clone())
-                .link("world-repair-edit")
-                .into_any_element(),
-            kit::OpenFile::Show(path)
-                .link("world-repair-show")
-                .into_any_element(),
-            close.into_any_element(),
-        ],
-    );
+    let (folder, file) = repair.path.rsplit_once('/').unwrap_or(("", &repair.path));
+    let folder = (!folder.is_empty()).then(|| kit::secondary_text(format!("{folder}/")));
+    let title = theme::Type::Display;
+    let links = kit::wrapping_row()
+        .gap(theme::S)
+        .children(folder)
+        .child(kit::OpenFile::Edit(path.clone()).link("world-repair-edit"))
+        .child(kit::OpenFile::Show(path).link("world-repair-show"))
+        .child(close);
+    let head = kit::v_flex()
+        .gap(theme::S)
+        .child(kit::text(title, theme::colors().text, file.to_owned()))
+        .child(links);
     let text = SharedString::from(repair.draft.as_str().to_owned());
     let key = format!("world-repair-{}-{}", campaign.id, repair.path);
     if let Some(disk) = repair.disk.clone() {
@@ -517,23 +500,18 @@ pub(super) fn conflict_message(
         })
     };
     let overwrite = button("overwrite", crate::design::OVERWRITE_DRAFT);
-    let mut message = kit::Message::new(kit::Tone::Warning, words).copy_draft(part("copy"), draft);
-    if let Some(first) = first {
-        message = message.action(first);
+    let message = kit::Message::new(kit::Tone::Warning, words).copy_draft(part("copy"), draft);
+    let message = first.into_iter().fold(message, kit::Message::action);
+    let reload = button("reload", crate::design::RELOAD_DRAFT);
+    let message = message.action(reload.on_click(press(false, cx)));
+    if !ask {
+        return message.action(overwrite.on_click(press(true, cx)));
     }
-    let message =
-        message.action(button("reload", crate::design::RELOAD_DRAFT).on_click(press(false, cx)));
-    if ask {
-        let replace = kit::MenuItem::new("Replace file")
-            .destructive()
-            .on_click(press(true, cx));
-        message.action(
-            kit::MenuButton::new(part("confirm"), overwrite)
-                .heading("You cannot undo this.")
-                .item(kit::MenuItem::new("Cancel").on_click(|_, _, _| {}))
-                .item(replace),
-        )
-    } else {
-        message.action(overwrite.on_click(press(true, cx)))
-    }
+    let replace = kit::MenuItem::new("Replace file").destructive();
+    message.action(
+        kit::MenuButton::new(part("confirm"), overwrite)
+            .heading("You cannot undo this.")
+            .item(kit::MenuItem::new("Cancel").on_click(|_, _, _| {}))
+            .item(replace.on_click(press(true, cx))),
+    )
 }

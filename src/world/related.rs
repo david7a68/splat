@@ -1,8 +1,6 @@
 //! What other pages say about the one on show. A fact has one home, and these lists bring it
-#![warn(deprecated)]
-use super::{
-    Role, WorldType, date_words, lines::Line, stories, type_group, type_label, world_type,
-};
+use super::lines::{Line, SourceLine};
+use super::{Role, WorldType, date_words, stories, type_group, type_label, world_type};
 use crate::lookup::{ContentIndex, Item, Mention};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -183,39 +181,30 @@ fn source_name(index: &ContentIndex, item: &Item, source: usize) -> String {
     }
 }
 
-#[derive(Clone)]
 pub struct PageFacts {
     pub position: usize,
     pub name: String,
     pub detail: String,
 }
 
-#[derive(Clone)]
-pub struct LineFacts {
-    pub label: String,
-    pub text: String,
-    pub source: super::lines::SourceLine,
-}
-
-#[derive(Clone)]
+/// The notes of one kind that link to a note or name it, each with the lines that do.
 pub struct FromGroup {
     pub mentions: bool,
     pub title: String,
     pub count: usize,
     pub open: bool,
-    pub pages: Vec<(usize, String, Arc<[LineFacts]>)>,
+    pub pages: Vec<(usize, String, Vec<(String, SourceLine)>)>,
 }
 
-#[derive(Clone)]
 pub struct PlayedLine {
     pub source: usize,
-    pub origin: super::lines::SourceLine,
+    pub origin: SourceLine,
     pub name: String,
     pub words: String,
     line: usize,
 }
 
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub struct RelatedFacts {
     pub recent: Vec<PlayedLine>,
     pub relationships: Vec<PageFacts>,
@@ -225,7 +214,8 @@ pub struct RelatedFacts {
     pub members: Vec<(Option<String>, Vec<PageFacts>)>,
     pub history: Vec<(Option<String>, PageFacts)>,
     pub from: Vec<FromGroup>,
-    pub also: Vec<(usize, String, bool)>,
+    /// The notes with no line to show: those that link to this one, and those that name it.
+    pub also: [Vec<(usize, String)>; 2],
 }
 
 fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
@@ -241,19 +231,32 @@ fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
     }
 }
 
+/// The notes of a list, without the type when each says only one and the same type.
+fn page_list(index: &ContentIndex, positions: &[usize]) -> Vec<PageFacts> {
+    let mut pages: Vec<_> = positions.iter().map(|&at| page_facts(index, at)).collect();
+    let bare = |page: &PageFacts| {
+        page.detail == pages[0].detail && index.items[page.position].summary().is_empty()
+    };
+    if pages.len() > 1 && pages.iter().all(bare) {
+        pages.iter_mut().for_each(|page| page.detail.clear());
+    }
+    pages
+}
+
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     if stories::is_story(item) {
-        let mut seen = std::collections::HashSet::new();
+        let mut linked = Vec::new();
         for target in item.lines.iter().flat_map(Line::link_targets) {
             if let super::Go::Item(at, _) = index.follow(target, item)
                 && index.items[at].entry.id != item.entry.id
                 && super::is_world(&index.items[at])
-                && seen.insert(at)
+                && !linked.contains(&at)
             {
-                facts.linked.push(page_facts(index, at));
+                linked.push(at);
             }
         }
+        facts.linked = page_list(index, &linked);
     }
     let here = index.inside(&item.entry);
     let mut listed: std::collections::HashSet<_> = here.iter().copied().collect();
@@ -263,24 +266,19 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         facts.relationships = index.relationships.pages(index, at);
         listed.extend(facts.relationships.iter().map(|page| page.position));
     }
-    facts.here = here.iter().map(|&at| page_facts(index, at)).collect();
+    facts.here = page_list(index, &here);
     let residents = index.residents(item.entry.id);
     listed.extend(residents);
-    facts.residents = residents
-        .iter()
-        .map(|&at| {
-            let mut page = page_facts(index, at);
-            let entry = &index.items[at].entry;
-            let place = index.place_of(entry.id);
-            if place.is_none_or(|at| index.items[at].entry.id != item.entry.id) {
-                page.detail = place.map_or_else(
-                    || "Place unknown".into(),
-                    |at| format!("Now at {}", index.shown_name(at)),
-                );
-            }
-            page
-        })
-        .collect();
+    facts.residents = page_list(index, residents);
+    for page in &mut facts.residents {
+        let place = index.place_of(index.items[page.position].entry.id);
+        if place.is_none_or(|at| index.items[at].entry.id != item.entry.id) {
+            page.detail = place.map_or_else(
+                || "Place unknown".into(),
+                |at| format!("Now at {}", index.shown_name(at)),
+            );
+        }
+    }
     let members = index.members(item.entry.id);
     listed.extend(members);
     let mut groups: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
@@ -293,12 +291,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let several = groups.len() > 1;
     facts.members = groups
         .into_iter()
-        .map(|((_, title), positions)| {
-            (
-                several.then_some(title),
-                positions.iter().map(|&at| page_facts(index, at)).collect(),
-            )
-        })
+        .map(|((_, title), notes)| (several.then_some(title), page_list(index, &notes)))
         .collect();
     let history = index.history_of(item.entry.id);
     listed.extend(&history);
@@ -364,9 +357,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                 let own = |at| index.items[at].entry.id == item.entry.id;
                 let backlink =
                     said.any(|at| linked(&from.lines[at])) || index.property_targets(from).any(own);
-                facts
-                    .also
-                    .push((source, source_name(index, item, source), backlink));
+                facts.also[usize::from(!backlink)].push((source, source_name(index, item, source)));
             }
         } else {
             let (links, plain): (Vec<_>, Vec<_>) = lines.into_iter().partition(|line| linked(line));
@@ -384,35 +375,17 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         .into_iter()
         .map(|((mentions, (_, title)), pages)| {
             let count: usize = pages.iter().map(|(_, lines)| lines.len()).sum();
+            let words = |line: &Line| (line.snippet(&names, LINE_WIDTH), line.source);
+            let pages = pages.into_iter().map(|(source, lines)| {
+                let lines = lines.into_iter().map(words).collect();
+                (source, source_name(index, item, source), lines)
+            });
             FromGroup {
                 mentions,
                 title,
                 count,
                 open: count <= OPEN_LINES,
-                pages: pages
-                    .into_iter()
-                    .map(|(source, lines)| {
-                        let shown = lines
-                            .iter()
-                            .map(|line| {
-                                let words = line.snippet(&names, LINE_WIDTH);
-                                let (label, text) = match &line.label {
-                                    Some(label) if words.starts_with(&format!("{label}:")) => {
-                                        let (label, text) = words.split_at(label.len() + 1);
-                                        (label.to_owned(), text.to_owned())
-                                    }
-                                    _ => (String::new(), words.clone()),
-                                };
-                                LineFacts {
-                                    label,
-                                    text,
-                                    source: line.source,
-                                }
-                            })
-                            .collect();
-                        (source, source_name(index, item, source), shown)
-                    })
-                    .collect(),
+                pages: pages.collect(),
             }
         })
         .collect();

@@ -1,5 +1,4 @@
 //! A World note's read and write in plain words. The words themselves have one owner,
-#![warn(deprecated)]
 use crate::persistence::Campaign;
 use splat_content::file_fault::shown;
 use std::{io, path::Path};

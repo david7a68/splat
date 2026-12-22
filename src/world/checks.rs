@@ -1,5 +1,4 @@
 //! What the world's notes still need: the questions the DM left open, and the places where a
-#![warn(deprecated)]
 use crate::lookup::{ContentIndex, Item};
 use imbl::{OrdMap, OrdSet};
 use std::{
@@ -336,13 +335,9 @@ impl Words {
                 words,
                 open_box: None,
             };
-            if line.task == Some(true) {
-                resolved.push(Found {
-                    open_box: line.open_box.clone(),
-                    ..found(line.words())
-                });
-            } else if line.task == Some(false) {
-                questions.push(Found {
+            if let Some(done) = line.task {
+                let list = if done { &mut resolved } else { &mut questions };
+                list.push(Found {
                     open_box: line.open_box.clone(),
                     ..found(line.words())
                 });

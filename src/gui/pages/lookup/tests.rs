@@ -463,7 +463,7 @@ fn a_new_note_keeps_its_place_and_its_undo() {
     assert_eq!(writing, Some((campaign, id)), "the new NPC takes the caret");
     shell.update_app(|app| {
         let reader = &mut app.world_page.reader;
-        reader.open_log(campaign, id, name, "Keep my line");
+        reader.open_log((campaign, id), name, "Keep my line", None);
     });
     let path = folder.join(format!("NPCs/{name}.md"));
     shell.click(&undo_create(name));
@@ -692,7 +692,9 @@ fn npc_in_lookup() {
             .unwrap()
             .contains("The lamps stay lit.")
     );
-    assert!(shell.read_app(|app| app.world_page.reader.texts().any_unsaved()));
+    let campaign = shell.campaign().id;
+    let texts = shell.read_app(|app| app.world_page.reader.texts().clone());
+    assert!(!texts.unsaved(campaign).is_empty());
 }
 
 /// The form of a new fighter keeps its stat block and initiative when the note or the run
