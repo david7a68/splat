@@ -556,6 +556,7 @@ impl Campaigns {
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
         if self.data.active_campaign_id != data.active_campaign_id {
+            self.wants_encounters = false;
             self.packages.clear();
             self.manifests.clear();
             self.opened_after_removal = None;
@@ -1189,12 +1190,15 @@ impl Campaigns {
         self.import_id() == Some(remote)
     }
 
-    pub fn take_added(&mut self, id: Uuid) -> bool {
-        if self.active_id() != Some(id) || self.added.as_ref().map(|a| a.0) != Some(id) {
-            return false;
+    pub fn follow_added(&mut self, id: Uuid) -> bool {
+        if self.active_id() == Some(id)
+            && let Some((owner, words)) = &mut self.added
+            && *owner == id
+        {
+            words.clear();
+            return true;
         }
-        self.added = None;
-        true
+        false
     }
 
     pub fn focus_add(&mut self) {
