@@ -569,8 +569,6 @@ impl Presses {
         };
         let mut boxes = Vec::new();
         let hits = self.hits.borrow();
-        #[cfg(test)]
-        kit::note_editor::TINT_VISITS.with(|visits| visits.set(visits.get() + hits.len()));
         for hit in hits.iter().filter(|hit| meets(hit.range.clone())) {
             match &hit.kind {
                 Kind::Words(layout, _, map) => {
