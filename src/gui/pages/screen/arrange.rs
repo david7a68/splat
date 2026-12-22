@@ -69,7 +69,7 @@ pub(crate) struct State {
     pub(super) gauge: Option<Gauge>,
     /// Where the last frame drew the grid, and its scroll offset then.
     drawn: Rc<Cell<(Point<Pixels>, Point<Pixels>)>>,
-    scroll: gpui::ScrollHandle,
+    pub(super) scroll: gpui::ScrollHandle,
 }
 
 impl State {

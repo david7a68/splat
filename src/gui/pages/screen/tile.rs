@@ -634,7 +634,7 @@ type Handles = [FocusHandle; 5];
 pub(crate) struct RowFocus {
     /// Each item's key, with a number when several have it.
     pub(crate) ids: Vec<String>,
-    handles: Vec<Handles>,
+    pub(super) handles: Vec<Handles>,
     spans: Vec<(f32, f32)>,
     view: Pixels,
     drawn: bool,

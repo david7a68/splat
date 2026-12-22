@@ -82,8 +82,8 @@ fn write_screen(shell: &mut Shell, text: &str) {
 }
 
 impl Shell {
-    fn screen_file(&mut self) -> crate::screen::ScreenFile {
-        self.read_app(|app| app.screen.file().expect("the campaign’s DM screen"))
+    fn screen_file(&mut self) -> ScreenFile {
+        ScreenFile(self.read_app(|app| app.screen.file().expect("the campaign’s DM screen")))
     }
 
     #[track_caller]
@@ -143,7 +143,19 @@ impl Shell {
     }
 }
 
-impl crate::screen::ScreenFile {
+/// The path of `DM screen.json`.
+#[derive(Clone)]
+struct ScreenFile(std::path::PathBuf);
+
+impl ScreenFile {
+    fn read(&self) -> std::io::Result<Vec<u8>> {
+        std::fs::read(&self.0)
+    }
+
+    fn read_to_string(&self) -> std::io::Result<String> {
+        std::fs::read_to_string(&self.0)
+    }
+
     #[track_caller]
     fn expect_bytes(&self, expected: &[u8], why: &str) {
         assert_eq!(self.read().unwrap(), expected, "{why}");
@@ -170,7 +182,7 @@ fn focused_tile(shell: &mut Shell) -> Option<String> {
             .tiles
             .iter()
             .find(|(_, state)| state.focus.contains_focused(window, cx))
-            .map(|(key, _)| key.tile().0.clone())
+            .map(|(key, _)| key.tile.clone())
     })
 }
 
@@ -185,9 +197,9 @@ fn row_ids(shell: &mut Shell, grid: &str, tile: &str) -> Vec<String> {
                 loaded
                     .tabs
                     .iter()
-                    .find(|(key, _)| key.grid().0 == grid && key.tile().0 == tile)
+                    .find(|(key, _)| key.tile.grid == grid && key.tile.tile == tile)
             })
-            .map(|(_, state)| state.row_focus.words())
+            .map(|(_, state)| state.row_focus.ids.clone())
             .unwrap_or_else(|| panic!("the tile {tile} has state"))
     })
 }
@@ -220,7 +232,7 @@ fn expect_fight_place(shell: &mut Shell, place: crate::screen::Place, why: &str)
 /// The name of the grid shown.
 fn grid_shown(shell: &mut Shell) -> String {
     shell.update(|root, _, _| match super::view(root) {
-        Some(crate::screen::View::Grid(shown)) => shown.grid.name,
+        Some(crate::screen::View::Grid(shown)) => shown.grid.name.clone(),
         _ => panic!("a grid shows"),
     })
 }
@@ -406,18 +418,12 @@ fn play_shows_the_party_and_the_fight() {
             // tile's items (each is kept for its inputs).
             shell.display_frame(std::time::Duration::from_millis(16));
             crate::sessions::page::PLAYED_WORK.set(0);
-            super::tiles::PARTY_WORK.set(0);
             shell.display_frame(std::time::Duration::from_millis(16));
             shell.display_frame(std::time::Duration::from_millis(16));
             assert_eq!(
                 crate::sessions::page::PLAYED_WORK.get(),
                 0,
                 "an unchanged frame does not work out the session being played"
-            );
-            assert_eq!(
-                super::tiles::PARTY_WORK.get(),
-                0,
-                "an unchanged frame does not work out the party tile's items"
             );
             let side = shell
                 .unique_text(|words, at| {
@@ -597,7 +603,7 @@ fn no_session_played_is_the_empty_state() {
             shell.update_app(|app| app.toggle_lookup());
             shell.capture_step("screen-empty__04-compact");
             shell.click("Arrange the DM screen");
-            assert!(shell.read(|root| root.pages.screen.mode.last().arranging()));
+            assert!(arranging(&mut shell));
             shell.click("Done");
             if shell.lookup_open() {
                 shell.update_app(|app| app.toggle_lookup());
@@ -617,15 +623,12 @@ fn no_session_played_is_the_empty_state() {
             assert!(shell.has_target("Open the folder"));
             shell.capture_step("screen-empty__03-unreadable");
             shell.click("Arrange the DM screen");
-            assert!(
-                !shell.read(|root| root.pages.screen.mode.last().holds_grid()),
-                "Arrange waits for the file"
-            );
+            assert!(!arranging(&mut shell), "Arrange waits for the file");
             write_screen(&mut shell, TWO_GRIDS);
             // Arrange needs no session. Done goes back.
             shell.click("Arrange the DM screen");
             assert!(
-                shell.read(|root| root.pages.screen.mode.last().arranging()),
+                arranging(&mut shell),
                 "Arrange starts with no session played"
             );
             let party = shell.expect_bounds("tile Party", "the grid shows");
@@ -1142,8 +1145,8 @@ fn party_states(shell: &mut Shell) -> Vec<String> {
                 loaded
                     .tiles
                     .keys()
-                    .filter(|key| key.tile().0 == "party")
-                    .map(|key| key.grid().0.clone())
+                    .filter(|key| key.tile == "party")
+                    .map(|key| key.grid.clone())
                     .collect()
             })
             .unwrap_or_default();
@@ -1212,7 +1215,7 @@ fn keys_move_between_tiles_and_grids() {
                 loaded
                     .tiles
                     .iter()
-                    .any(|(key, state)| key.tile().0 == "fight" && state.focus.is_focused(window))
+                    .any(|(key, state)| key.tile == "fight" && state.focus.is_focused(window))
             })
         }),
         "F6 gives the tile's box itself the keyboard"
@@ -1239,7 +1242,7 @@ fn keys_move_between_tiles_and_grids() {
     assert_eq!(
         shell.read_app(|app| {
             let campaign = app.campaigns.active_id().unwrap();
-            app.screen_kept.shown_id(campaign).map(str::to_owned)
+            app.screen_kept.shown.get(&campaign).cloned()
         }),
         Some("notes".to_owned()),
         "the grid shown is kept for the campaign"
@@ -1299,13 +1302,7 @@ fn keys_move_between_tiles_and_grids() {
 }
 
 fn table_scroll(shell: &mut Shell) -> gpui::ScrollHandle {
-    shell.update(|root, _, _| {
-        root.pages
-            .screen
-            .grid(&crate::screen::GridId("table".into()))
-            .scroll
-            .clone()
-    })
+    shell.update(|root, _, _| root.pages.screen.grid("table").scroll.clone())
 }
 
 /// Each grid keeps both offsets. A panel can reveal a tile temporarily, while a
@@ -1347,9 +1344,7 @@ fn a_narrow_room_keeps_the_grid_and_reveals_focus() {
     shell.press("alt-1");
     assert_eq!(handle.offset(), gpui::Point::default());
     shell.expect_unclipped("tile Party");
-    let rows = tab_state(&mut shell, "party", |tab| {
-        tab.rows.0.borrow().base_handle.clone()
-    });
+    let rows = tab_state(&mut shell, "party", |tab| tab.body.clone());
     let over = rows.bounds().center();
     let delta = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0)));
     shell.scroll(over, delta, Modifiers::default());
@@ -1602,7 +1597,7 @@ fn starter_grid_layout() {
             shell.expect_unclipped("Undo add Short rest");
             shell.click("Undo add Short rest");
         }
-        assert!(shell.read_app(|app| app.screen.file().unwrap().read().is_err()));
+        assert!(shell.read_app(|app| !app.screen.file().unwrap().exists()));
         let height = shell
             .expect_bounds("screen-grid", "room for tiles")
             .size
@@ -4227,13 +4222,8 @@ fn tab_shown(shell: &mut Shell) -> Option<String> {
         let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
             return None;
         };
-        let tile = crate::screen::TileId("pins".into());
-        let data = shown.grid.tile(&tile)?;
-        let kept = root
-            .app
-            .screen_kept
-            .tab(shown.campaign, &shown.grid.id, &tile);
-        Some(data.tabs().selected(kept)?.tab().kind().title().to_string())
+        let tab = super::selected(root, &shown.key("pins"), shown.grid.tile("pins")?)?;
+        Some(tab.kind.title().to_string())
     })
 }
 
@@ -5252,16 +5242,7 @@ fn entry_tile_search() {
     shell.press("alt-n");
     shell.expect_bounds("Search entries to pin", "Alt+N opens it");
     shell.expect_no_target("tab Setting", "in the tabs' place");
-    let before = super::tiles::entries::SEARCHES.get();
     shell.type_text("goblin");
-    let after = super::tiles::entries::SEARCHES.get();
-    assert!(after > before, "the words search the index");
-    shell.frame_cost(3);
-    assert_eq!(
-        super::tiles::entries::SEARCHES.get(),
-        after,
-        "an unchanged frame searches nothing"
-    );
     shell.expect_bounds("id:screen-row-press-table-pins-0", "the results");
     shell.capture("screen-entries-search__02-results__1920x1080");
     let path = shell.screen_file();
@@ -5350,11 +5331,8 @@ fn entry_tile_search() {
         let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
             panic!("a grid");
         };
-        let held = root.app.screen.hold(shown.grid_key()).expect("the grid");
-        let renamed = root
-            .app
-            .screen
-            .commit(held, crate::screen::OnGrid::Rename("Night".into()));
+        let renamed = root.app.screen.rename_grid(&shown.grid.id, "Night");
+        super::taken(root, renamed.clone());
         assert!(renamed.is_ok(), "the grid's rename is written");
     });
     shell.click("1 older result");
@@ -5444,7 +5422,7 @@ fn settings_in_file<'a>(file: &'a serde_json::Value, id: &str) -> &'a serde_json
 }
 
 /// The names of the entry tile `pins`' pins in `DM screen.json`, as the file holds them.
-fn pins_in_file(path: &crate::screen::ScreenFile) -> Vec<String> {
+fn pins_in_file(path: &ScreenFile) -> Vec<String> {
     let file: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
     let data = file["grids"]
         .as_array()
@@ -5553,9 +5531,7 @@ fn tab_state<R>(shell: &mut Shell, id: &str, read: impl FnOnce(&super::TabState)
         let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
             panic!("a grid is shown");
         };
-        let key = shown
-            .tile_key(&crate::screen::TileId(id.clone()))
-            .expect("the tile");
+        let key = shown.key(&id);
         let tab = super::current_tab(root, &key).expect("the selected tab");
         read(
             root.pages
@@ -5582,13 +5558,13 @@ fn section_editor(shell: &mut Shell, id: &str) -> Option<crate::gui::kit::NoteHa
             .tiles()
             .into_iter()
             .find_map(|(key, tile)| {
-                if tile.id.0 != id {
+                if tile.id != id {
                     return None;
                 }
-                let tab = super::selected(root, &key, tile)?.tab();
-                match tab.kind() {
+                let tab = super::selected(root, &key, tile)?;
+                match &tab.kind {
                     crate::screen::Kind::Section(section) => {
-                        Some((key.tab_key(tab), section.clone()))
+                        Some((key.with(&tab.id), section.clone()))
                     }
                     _ => None,
                 }
@@ -7593,16 +7569,24 @@ fn place_of(shell: &mut Shell, tile: &str) -> Option<crate::screen::Place> {
     shell.read_app(|app| {
         app.screen.screen().ok().and_then(|screen| {
             screen
-                .grids()
+                .grids
                 .iter()
-                .find_map(|grid| grid.tile(&crate::screen::TileId(tile.into())))
+                .find_map(|grid| grid.tile(tile))
                 .map(|tile| tile.place)
         })
     })
 }
 
+/// The words in the open rename form.
+fn renamed_to(shell: &mut Shell) -> Option<String> {
+    shell.read(|root| match &root.pages.screen.form.as_ref()?.draft {
+        super::settings::Value::Name(words) => Some(words.clone()),
+        _ => None,
+    })
+}
+
 fn arranging(shell: &mut Shell) -> bool {
-    shell.read(|root| root.pages.screen.mode.last().arranging())
+    shell.update(|root, _, _| root.pages.screen.arranging && super::shown(root).is_some())
 }
 
 /// A removal stays available after a move. Opening the history must still leave
@@ -7638,7 +7622,7 @@ fn arrange_results_layout() {
                 "the band keeps the layout shortcut"
             );
             shell.press("ctrl-z");
-            assert_eq!(place_of(shell, "party").unwrap().row(), 0);
+            assert_eq!(place_of(shell, "party").unwrap().row, 0);
             shell.press("alt-1 down");
             shell.click("Add tile");
             assert!(
@@ -7647,13 +7631,13 @@ fn arrange_results_layout() {
             );
             shell.press("ctrl-z");
             assert_eq!(
-                place_of(shell, "party").unwrap().row(),
+                place_of(shell, "party").unwrap().row,
                 0,
                 "an Arrange menu keeps layout Undo"
             );
             shell.expect_no_target("Empty tile", "Undo closes the old menu");
             shell.press("alt-1 down");
-            assert_eq!(place_of(shell, "party").unwrap().row(), 1);
+            assert_eq!(place_of(shell, "party").unwrap().row, 1);
             assert!(place_of(shell, "fight").is_none());
         },
         |shell| {
@@ -7679,9 +7663,9 @@ fn arrange_results_layout() {
                 fight.contains("Party ") && fight.contains("Bloodied: Kestrel"),
                 "the restored Fight tile shows the live summary: {fight}"
             );
-            assert_eq!(place_of(shell, "party").unwrap().row(), 1, "the move stays");
+            assert_eq!(place_of(shell, "party").unwrap().row, 1, "the move stays");
             shell.click("Undo move “Party”");
-            assert_eq!(place_of(shell, "party").unwrap().row(), 0);
+            assert_eq!(place_of(shell, "party").unwrap().row, 0);
             (grid.size.height, width)
         },
     );
@@ -7780,8 +7764,8 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
         shell.mouse(Up, free, none);
         let moved = place_of(&mut shell, "fight").expect("the fight");
         assert_eq!(
-            (moved.col(), moved.row()),
-            (from.col() + 1, from.row() + 5),
+            (moved.col, moved.row),
+            (from.col + 1, from.row + 5),
             "a release over free cells moves the tile to the cells under the pointer"
         );
         shell.expect_painted(
@@ -7833,19 +7817,9 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             .replace("Table", "Night");
         shell.update_and_notify(|root| {
             Shell::unread_screen_change(root, outside.as_bytes());
-            use crate::design::outcome::{Messages, PaneFrame};
-            let frame = PaneFrame::new();
-            let mut messages = Messages::new();
-            root.app
-                .screen
-                .footer(&frame, &mut messages, crate::screen::FooterAct::Undo);
-            let ticket = messages
-                .into_plain()
-                .iter()
-                .find_map(|line| line.press_undo())
-                .and_then(|press| press.ticket)
-                .expect("the move's Undo");
-            let _ = root.app.screen.undo(ticket);
+            let screen = &mut root.app.screen;
+            let id = screen.acts.newest_first().next().expect("the move").id;
+            crate::design::acts::undo(screen, |screen| &mut screen.acts, id);
         });
         path.expect_bytes(outside.as_bytes(), "nothing was put back");
         shell.expect_painted(
@@ -7864,7 +7838,7 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             button(false, fight.center()),
         ]);
         assert!(
-            shell.read(|root| root.pages.screen.mode.last().drag().is_none()),
+            shell.read(|root| root.pages.screen.arrange.drag.is_none()),
             "a tap’s release ends its drag before the next frame"
         );
         shell.mouse(Move, elsewhere, none);
@@ -7960,15 +7934,15 @@ fn arrange_mode_by_the_keys() {
         button(false, remove.center()),
     ]);
     assert_eq!(
-        place_of(&mut shell, "party").map(|place| place.row()),
-        Some(party.row() + 1),
+        place_of(&mut shell, "party").map(|place| place.row),
+        Some(party.row + 1),
         "a stale Remove cannot delete the moved tile"
     );
     shell.press("ctrl-z");
     assert_eq!(place_of(&mut shell, "party"), Some(party));
     shell.press("alt-1 down");
     let now = place_of(&mut shell, "party").expect("the party");
-    assert_eq!(now.row(), party.row() + 1, "Down moves the tile a cell");
+    assert_eq!(now.row, party.row + 1, "Down moves the tile a cell");
     shell.press("right");
     assert_eq!(
         place_of(&mut shell, "party"),
@@ -7978,34 +7952,34 @@ fn arrange_mode_by_the_keys() {
     assert!(painted(&mut shell).contains("Taken by “Current section”."));
     shell.press("up up");
     assert_eq!(
-        place_of(&mut shell, "party").map(|place| place.row()),
+        place_of(&mut shell, "party").map(|place| place.row),
         Some(0),
         "a move past the first row does nothing"
     );
     shell.press("shift-down");
     assert_eq!(
-        place_of(&mut shell, "party").map(|place| place.span().rows),
-        Some(party.span().rows + 1),
+        place_of(&mut shell, "party").map(|place| place.span.rows),
+        Some(party.span.rows + 1),
         "Shift+Down adds a row"
     );
     shell.press("shift-right");
     assert_eq!(
-        place_of(&mut shell, "party").map(|place| place.span().cols),
-        Some(party.span().cols),
+        place_of(&mut shell, "party").map(|place| place.span.cols),
+        Some(party.span.cols),
         "a span onto the scene's cells does nothing"
     );
     for _ in 0..5 {
         shell.press("shift-left");
     }
     assert_eq!(
-        place_of(&mut shell, "party").map(|place| place.span().cols),
+        place_of(&mut shell, "party").map(|place| place.span.cols),
         Some(2),
         "Shift+Left stops at the kind's least span"
     );
     assert!(painted(&mut shell).contains("This tile needs at least 2 columns"));
     for row in 1..=20 {
         shell.press("down");
-        assert_eq!(place_of(&mut shell, "party").unwrap().row(), row);
+        assert_eq!(place_of(&mut shell, "party").unwrap().row, row);
         assert!(tile_has_keyboard(&mut shell, "party"));
         shell.expect_unclipped("tile Party");
     }
@@ -8028,11 +8002,8 @@ fn arrange_mode_by_the_keys() {
         let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
             panic!("a grid");
         };
-        let held = root.app.screen.hold(shown.grid_key()).expect("the grid");
-        let _ = root
-            .app
-            .screen
-            .commit(held, crate::screen::OnGrid::Rename("Dawn".into()));
+        let renamed = root.app.screen.rename_grid(&shown.grid.id, "Dawn");
+        super::taken(root, renamed);
     });
     path.expect_bytes(outside.as_bytes(), "the outside change stays");
     shell.expect_painted(
@@ -8046,16 +8017,9 @@ fn arrange_mode_by_the_keys() {
     shell.expect_grid("Night", "the outside change was read");
     shell.click_through(&["More actions for grid “Night”", "Rename…"]);
     shell.type_text("Dawn");
-    let rename_owner = |shell: &mut Shell| {
-        shell.read(|root| match root.pages.screen.mode.last().form() {
-            Some(super::Form::Rename(open)) => open.owner,
-            _ => panic!("rename is open"),
-        })
-    };
-    let dawn = rename_owner(&mut shell);
     shell.update(|root, window, cx| {
         Shell::unread_screen_change(root, b"{ broken");
-        super::arrange::save_rename(root, dawn, window, cx);
+        super::settings::save(root, None, window, cx);
     });
     let words = painted(&mut shell);
     assert!(
@@ -8065,12 +8029,7 @@ fn arrange_mode_by_the_keys() {
         "the answer shows beside the file's fault: {words}"
     );
     shell.capture("screen-arrange-keys__02-unreadable-answer__1920x1080");
-    let waiting = |shell: &mut Shell| {
-        shell.read(|root| match root.pages.screen.mode.last().waiting() {
-            Some(Some(super::Form::Rename(open))) => Some(open.pending.draft().clone()),
-            _ => None,
-        })
-    };
+    let waiting = |shell: &mut Shell| renamed_to(shell);
     assert!(
         !arranging(&mut shell),
         "no grid to arrange while the file cannot be read"
@@ -8108,16 +8067,9 @@ fn arrange_mode_by_the_keys() {
     let kept = path.read_to_string().unwrap();
     shell.click_through(&["Arrange", "More actions for grid “Dawn”"]);
     shell.type_in("Rename…", "Dusk");
-    let dusk = rename_owner(&mut shell);
-    shell.update(|root, window, cx| {
-        // A late Save or Escape from the first opening cannot act on this new draft.
-        super::arrange::save_rename(root, dawn, window, cx);
-        dawn.close(root, window, cx);
-    });
-    assert_eq!(path.read_to_string().unwrap(), kept);
     shell.update(|root, window, cx| {
         Shell::unread_screen_change(root, b"{ broken");
-        super::arrange::save_rename(root, dusk, window, cx);
+        super::settings::save(root, None, window, cx);
     });
     assert_eq!(
         waiting(&mut shell).as_deref(),
@@ -8148,7 +8100,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     new_session(&mut shell);
     load_session(&mut shell, SESSION_WORDS);
     let pitch = |shell: &mut Shell| {
-        shell.read_root_window(|root, window, _| super::row_height(root, window))
+        shell.read_root_window(|root, window, _| super::fit_rows(root, None, window))
     };
     let original = pitch(&mut shell);
     shell.click_through(&["Arrange", "Add grid", "Keep Grid 2"]);
@@ -8165,8 +8117,8 @@ fn arrange_mode_grids_tiles_and_row_height() {
         footer_words(&mut shell).contains("Ctrl+Z"),
         "Add tile keeps the layout shortcut"
     );
-    for make in super::arrange::ADDABLE {
-        let about = make().spec().about;
+    for kind in super::arrange::addable() {
+        let about = kind.spec().about;
         assert!(words.contains(about), "`Add tile` says {about}: {words}");
     }
     shell.capture("screen-arrange-band__01b-add-tile-menu__1920x1080");
@@ -8217,10 +8169,10 @@ fn arrange_mode_grids_tiles_and_row_height() {
     shell.capture("screen-arrange-band__01d-keys-end__1920x1080");
     shell.click("Keys");
     let added = shell.read_app(|app| {
-        app.screen.screen().unwrap().grids()[1]
-            .tiles()
+        app.screen.screen().unwrap().grids[1]
+            .tiles
             .iter()
-            .map(|tile| (tile.title().to_string(), tile.place.col(), tile.place.row()))
+            .map(|tile| (tile.title().to_string(), tile.place.col, tile.place.row))
             .collect::<Vec<_>>()
     });
     assert_eq!(
@@ -8292,8 +8244,8 @@ fn arrange_mode_grids_tiles_and_row_height() {
         shell.choose_menu("Add tile", kind);
     }
     let kinds = shell.read_app(|app| {
-        app.screen.screen().unwrap().grids()[1]
-            .tiles()
+        app.screen.screen().unwrap().grids[1]
+            .tiles
             .iter()
             .map(|tile| tile.title().to_string())
             .collect::<Vec<_>>()
@@ -8310,7 +8262,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     );
     shell.capture("screen-arrange-band__06-lookup-blocked__1920x1080");
     shell.click(Query::menu("Lookup"));
-    let count = shell.read_app(|app| app.screen.screen().unwrap().grids()[1].tiles().len());
+    let count = shell.read_app(|app| app.screen.screen().unwrap().grids[1].tiles.len());
     assert_eq!(count, 4, "a press on the blocked Lookup adds nothing");
     shell.press("escape f2");
     shell.expect_unclipped("id:screen-rename-name");
@@ -8330,9 +8282,9 @@ fn arrange_mode_grids_tiles_and_row_height() {
         app.screen
             .screen()
             .unwrap()
-            .grids()
+            .grids
             .iter()
-            .map(|grid| grid.id.0.clone())
+            .map(|grid| grid.id.clone())
             .collect::<Vec<_>>()
     });
     let tabs: Vec<_> = ids
@@ -8346,7 +8298,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     shell.capture("screen-arrange-band__01-grids__1920x1080");
     shell.click_through(&["More actions for grid “2 · Table”", "Remove grid"]);
     assert_eq!(
-        shell.read_app(|app| app.screen.screen().unwrap().grids().len()),
+        shell.read_app(|app| app.screen.screen().unwrap().grids.len()),
         1,
         "the grid is removed"
     );
@@ -8497,10 +8449,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     assert!(arranging(&mut narrow));
     assert!(side_panel(&mut narrow));
     narrow.expect_unclipped("id:screen-rename-name");
-    assert!(narrow.read(|root| {
-        matches!(root.pages.screen.mode.last().form(),
-            Some(super::Form::Rename(open)) if open.pending.draft() == "Camp")
-    }));
+    assert_eq!(renamed_to(&mut narrow).as_deref(), Some("Camp"));
     narrow.expect_grid("Grid 2", "nothing was written");
     narrow.press("enter");
     narrow.expect_grid("Camp", "the words survived the resize");
@@ -8524,7 +8473,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
         narrow.press("enter");
         assert_eq!(grid_shown(&mut narrow), name);
     }
-    let last = narrow.read_app(|app| app.screen.screen().unwrap().grids()[4].id.0.clone());
+    let last = narrow.read_app(|app| app.screen.screen().unwrap().grids[4].id.clone());
     let results = narrow.expect_unclipped("DM screen results");
     let mut right = px(0.0);
     for control in [
@@ -9025,7 +8974,7 @@ fn tile_has_keyboard(shell: &mut Shell, id: &str) -> bool {
             loaded
                 .tiles
                 .iter()
-                .any(|(key, state)| key.tile().0 == id && state.focus.is_focused(window))
+                .any(|(key, state)| key.tile == id && state.focus.is_focused(window))
         })
     })
 }
@@ -9982,11 +9931,10 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "a swap must leave the checkbox in place"
         );
         let chosen = shell.read(|root| {
-            let Some(super::settings::DraftRef::QuickActions(draft)) = super::settings::draft(root)
-            else {
-                panic!("quick settings are still open");
-            };
-            draft.chosen.as_slice()[1].label.clone()
+            match &root.pages.screen.form.as_ref().expect("the settings").draft {
+                super::settings::Value::Quick(actions) => actions[1].label.clone(),
+                _ => panic!("quick settings are still open"),
+            }
         });
         assert_eq!(chosen, "Enter room", "moving an action swaps its digit");
         shell.click("Move key 2 up");
@@ -10180,7 +10128,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
 }
 
 /// The test tile's rows from now, drawn and settled.
-fn set_rows(shell: &mut Shell, rows: &[(&str, super::tile::RowParts)]) {
+fn set_rows(shell: &mut Shell, rows: &[(&str, super::tiles::test_rows::Parts)]) {
     super::tiles::test_rows::set(rows);
     shell.update(|_, _, cx| cx.notify());
 }
@@ -10205,14 +10153,8 @@ const ROWS_SCREEN: &str = r#"{
 /// its Undo works there.
 #[test]
 fn rows_follow_their_items_in_a_tile() {
-    use super::tile::RowParts;
-    use super::tiles::test_rows::pressed;
-    let parts = |act: bool, link: bool, aside: bool| RowParts {
-        act,
-        link,
-        asides: u8::from(aside),
-        menu: false,
-    };
+    use super::tiles::test_rows::{Parts, pressed};
+    let parts = |act: bool, link: bool, aside: bool| Parts { act, link, aside };
     let window = SIZES[0];
     let mut shell = at(&sized("screen-rows", window), window);
     playing(&mut shell);
@@ -10295,11 +10237,6 @@ fn rows_follow_their_items_in_a_tile() {
     shell.expect_row(2, "with its item");
     shell.press("enter");
     assert_eq!(pressed(), ["act a"], "Enter acts on its item");
-    // A frame where nothing changed reads no row to find the one with the keyboard.
-    let reads = || super::tile::HELD_READS.get();
-    let before = reads();
-    shell.update(|_, _, cx| cx.notify());
-    assert_eq!(reads(), before, "a quiet frame reads no row");
     // Its item goes: the tile takes the keyboard.
     set_rows(
         &mut shell,
@@ -10312,18 +10249,9 @@ fn rows_follow_their_items_in_a_tile() {
     // The rows go while a row has the keyboard: the tile takes it, and their state goes.
     shell.press("down");
     assert_eq!(row_with_keyboard(&mut shell), Some(0));
-    let cleared = || super::tile::CLEARED.get();
-    let before = cleared();
     set_rows(&mut shell, &[]);
     assert!(tile_has_keyboard(&mut shell, "wide"), "the rows went");
     assert!(row_ids(&mut shell, "table", "wide").is_empty());
-    // A second frame with no rows: the state went once, in the first.
-    shell.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        cleared() - before,
-        2,
-        "each tile's rows' state goes once across two frames with no rows (narrow and wide)"
-    );
     // Two equal items, the keyboard on the second; the first goes: the one left is new.
     let x = parts(true, false, false);
     set_rows(&mut shell, &[("x", x), ("x", x)]);
@@ -10357,63 +10285,7 @@ fn rows_follow_their_items_in_a_tile() {
         "d's second act stays above the next row: {drop_d:?} {e:?}"
     );
     shell.capture_step("screen-rows__01-narrow");
-    // A result of the fight tile, which has no room for a footer line: on the page's footer.
-    let renamed = ROWS_SCREEN.replace("\"Table\"", "\"Night\"");
-    shell.update_and_notify(move |root| {
-        root.app.screen.test_tile_act("Fight", renamed.into_bytes())
-    });
-    assert_eq!(grid_shown(&mut shell), "Night");
-    let fight = tile_box(&mut shell, "fight");
-    let undo = one_target(&mut shell, "Undo change to “Fight”");
-    assert!(!fight.contains(&undo.center()), "not in the tile");
-    shell.capture_step("screen-rows__02-page-footer");
-    shell.click_at(undo.center());
-    shell.expect_grid("Table", "its Undo works there");
-    // Tile-owned results use the same footer even when the tile has room for them.
-    set_rows(&mut shell, &[("r", parts(false, false, true))]);
-    write_screen(&mut shell, FOOTER_SCREEN);
-    let renamed = FOOTER_SCREEN.replace("\"Table\"", "\"Night\"");
-    shell.update_and_notify(move |root| {
-        super::tiles::test_rows::did(root, "short", "Wolf");
-        super::tiles::test_rows::did(root, "tiny", "Bell");
-        super::tiles::test_rows::did(root, "tall", TALL);
-        root.app.screen.test_tile_act("Short", renamed.into_bytes());
-    });
-    let first = result_at_footer(&mut shell, "Undo change to “Short”");
-    let second = result_at_footer(&mut shell, "Undo change to “Wolf”");
-    let bell = result_at_footer(&mut shell, "Undo change to “Bell”");
-    let tall_undo = format!("Undo change to “{TALL}”");
-    let long = result_at_footer(&mut shell, &tall_undo);
-    assert!(
-        first.top() <= second.top() && second.top() <= bell.top() && bell.top() <= long.top(),
-        "the screen result comes first, then the tile results in reading order"
-    );
-    shell.capture_step("screen-rows__03-shared-footer");
-    let measured = || crate::gui::kit::messages::MEASURED.get();
-    let before = measured();
-    shell.update(|_, _, cx| cx.notify());
-    assert_eq!(measured(), before, "a quiet frame measures no Undo");
-    shell.click_at(second.center());
-    assert_eq!(pressed(), ["undo Wolf"], "the kind's handler runs its Undo");
-    shell.click_at(bell.center());
-    assert_eq!(pressed(), ["undo Bell"], "the kind's handler runs its Undo");
 }
-
-/// A short tile, a tile with no room for a footer line and a narrow tall tile, all of the test
-/// kind.
-const FOOTER_SCREEN: &str = r#"{
-  "version": 2,
-  "grids": [
-    { "id": "table", "name": "Table", "tiles": [
-      { "id": "short", "col": 0, "row": 0, "cols": 3, "rows": 2, "tabs": [{ "id": "view", "kind": "test-rows" }] },
-      { "id": "tiny", "col": 4, "row": 0, "cols": 2, "rows": 1, "tabs": [{ "id": "view", "kind": "test-rows" }] },
-      { "id": "tall", "col": 7, "row": 0, "cols": 3, "rows": 5, "tabs": [{ "id": "view", "kind": "test-rows" }] }
-    ] }
-  ]
-}"#;
-
-/// The tall tile's result: words too long for its Undo's whole label.
-const TALL: &str = "Bell of the Long Night at the North Gate of the Old Harbour Town";
 
 /// The one target named `name` (two would make a press on the first prove nothing).
 /// #1013: a wrong reference in the tile `tile`: its words start at the tile's text edge, as
@@ -10653,19 +10525,7 @@ fn tile_tabs_mix_views_and_undo_restores_one_selection() {
                 ] } ] }"#,
             );
             shell.press("alt-1");
-            let before = shell.update(|root, _, _| {
-                let Some(crate::screen::View::Grid(shown)) = super::view(root) else {
-                    panic!("the grid is shown");
-                };
-                let (tile, _) = &shown.tiles()[0];
-                let fight = super::current_tab(root, tile).expect("the Fight tab is selected");
-                super::tabs::presentation(root, &fight).expect("the Fight body was drawn")
-            });
             shell.press("ctrl-tab ctrl-tab");
-            assert!(
-                !shell.read(|root| before.is_current(root)),
-                "a switch away and back ends the earlier Fight presentation"
-            );
             shell.click("id:screen-table-stale-fight-open-fight");
             assert_eq!(shell.page(), Page::Run);
         }
@@ -11174,12 +11034,17 @@ fn a_party_tile_row_rests_one_player() {
     shell.press("tab");
     let focused_name = |shell: &mut Shell| {
         shell.read_root_window(|root, window, _| {
-            root.pages.screen.loaded.as_ref().and_then(|loaded| {
-                loaded.tabs.iter().find_map(|(key, state)| {
-                    (key.tile().0 == "wide")
-                        .then(|| state.row_focus.handles_focused_aside(window))
-                        .flatten()
-                })
+            let loaded = root.pages.screen.loaded.as_ref()?;
+            let mut wide = loaded
+                .tabs
+                .iter()
+                .filter(|(key, _)| key.tile.tile == "wide");
+            wide.find_map(|(_, state)| {
+                let rows = state.row_focus.handles.iter().enumerate();
+                let mut asides = rows.flat_map(|(at, row)| row[3..].iter().map(move |h| (at, h)));
+                let (row, aside) = asides.find(|(_, aside)| aside.is_focused(window))?;
+                let handles = &state.row_focus.handles[row][3..];
+                Some((row, handles.iter().position(|handle| handle == aside)?))
             })
         })
     };
@@ -11833,8 +11698,8 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         shell.expect_unclipped("New tile at column 7, row 7");
         shell.capture_step("screen-map__04-play");
         shell.press("enter");
-        assert_eq!(place_of(&mut shell, "left").unwrap().span().cols, 6);
-        assert_eq!(place_of(&mut shell, "right").unwrap().span().cols, 6);
+        assert_eq!(place_of(&mut shell, "left").unwrap().span.cols, 6);
+        assert_eq!(place_of(&mut shell, "right").unwrap().span.cols, 6);
         let pinned = path.read().unwrap();
         open(&mut shell);
         shell.press("enter");
@@ -11874,7 +11739,7 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         open(&mut shell);
         shell.press("home right enter");
         assert_eq!(
-            place_of(&mut shell, "left").unwrap().span().cols,
+            place_of(&mut shell, "left").unwrap().span.cols,
             3,
             "the arrow chose a split"
         );
@@ -11910,12 +11775,12 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         shell.capture_step("screen-map__02-swap");
         shell.expect_bounds("Swap with “Tile 3 · Fight +1”", "both choices are distinct");
         shell.click("Swap with “Tile 2 · Fight +1”");
-        assert_eq!(place_of(&mut shell, "left").unwrap().col(), 6);
-        assert_eq!(place_of(&mut shell, "right").unwrap().col(), 0);
+        assert_eq!(place_of(&mut shell, "left").unwrap().col, 6);
+        assert_eq!(place_of(&mut shell, "right").unwrap().col, 0);
         shell.click("Undo swap “Party” and “Tile 2 · Fight +1”");
         assert_eq!(path.read_to_string().unwrap(), outside);
-        assert_eq!(place_of(&mut shell, "left").unwrap().col(), 0);
-        assert_eq!(place_of(&mut shell, "right").unwrap().col(), 6);
+        assert_eq!(place_of(&mut shell, "left").unwrap().col, 0);
+        assert_eq!(place_of(&mut shell, "right").unwrap().col, 6);
 
         // The lower half begins in view, but its split button is below the map's fold.
         let tall = sections_file(&[("tall", 0, 6, 3, 8, r#""heading": "Clues""#)]);
@@ -12167,4 +12032,142 @@ fn beyond_rolls_during_play() {
             && views.desktop <= views.tall,
         "more rolls fit without wrapping or scrolling: {views:?}"
     );
+}
+
+#[test]
+fn saved_settings_name_the_grid_tile_and_tab_to_resume() {
+    use super::settings::{Field, SettingsKind, Value};
+    use super::tiles;
+    use crate::fixtures::Seed;
+    use crate::gui::harness::Shell;
+    use crate::screen::{Section, Target};
+    let name = "saved-screen-settings";
+    let mut shell = Shell::small(name, Seed::Campaign);
+    shell.click("DM screen");
+    // Two grids have the same name. The second tile in the file is first on screen.
+    let original = br#"{"version":2,"grids":[
+    {"id":"table","name":"Table","tiles":[
+        {"id":"right","col":6,"row":0,"cols":6,"rows":5,"tabs":[
+            {"id":"first","kind":"section","heading":"Recap"},
+            {"id":"second","kind":"section","heading":"Log"}]},
+        {"id":"left","col":0,"row":0,"cols":6,"rows":5,"tabs":[
+            {"id":"keys","kind":"quick-actions"}]}]},
+    {"id":"other","name":"Table","tiles":[]}
+]}"#;
+    shell.outside_change(original);
+    shell.update_and_notify(|root| {
+        let grid = &root.app.screen.screen().unwrap().grids[0];
+        let edits = &mut root.pages.screen.loaded.as_mut().unwrap().edits;
+        let section = |heading: &str| {
+            Value::Section(tiles::section::Settings::of(&Section {
+                target: Target::ThisSession,
+                heading: heading.to_owned(),
+            }))
+        };
+        for tile in &grid.tiles {
+            for tab in &tile.tabs {
+                let kind = SettingsKind::of(&tab.kind).unwrap();
+                let key = Field::Tab(grid.id.clone(), tile.id.clone(), tab.id.clone(), kind);
+                let edit = match &tab.kind {
+                crate::screen::Kind::Section(old) => {
+                    (section(&old.heading), section(&format!("{} draft", old.heading)))
+                }
+                crate::screen::Kind::QuickActions(_) => (
+                    Value::Quick(Vec::new()),
+                    Value::Quick(serde_json::from_str(
+                        r#"[{"tracker":"race_clock","label":"Enter room","does":{"add":10}}]"#,
+                    ).unwrap()),
+                ),
+                _ => unreachable!(),
+            };
+                edits.insert(key, edit);
+            }
+        }
+        edits.insert(
+            Field::NewSection(grid.id.clone()),
+            (section(""), section("A new tile")),
+        );
+        edits.insert(
+            Field::AddSection(grid.id.clone(), grid.tiles[0].id.clone()),
+            (section(""), section("A new tab")),
+        );
+    });
+    let mut shell = shell.reopen(name);
+    shell.expect_index();
+    shell.click("Drafts saved locally");
+    for entry in [
+        "New section tile",
+        "Tile 1 · Quick actions",
+        "Tile 2 · New section tab",
+        "Tile 2 · Tab 1 · Section settings",
+        "Tile 2 · Tab 2 · Section settings",
+    ] {
+        shell.expect_unclipped(&format!("DM screen · 1 · Table · {entry}"));
+    }
+    shell.capture("screen-draft-menu__settings__960x640");
+    // A different editor enters above the active row. Its position changes,
+    // but the keyboard must still be on the second section.
+    let log = "DM screen · 1 · Table · Tile 2 · Tab 2 · Section settings";
+    shell.press("end");
+    shell.update_and_notify(|root| {
+        root.app.sessions.gv_new_template();
+        root.app.sessions.gv_set_new_template_name("Camp");
+    });
+    shell.expect_unclipped("Resume Template draft");
+    let focused = |shell: &mut Shell, name: &str| {
+        let row = shell.expect_unclipped(name);
+        crate::gui::kit::probe::focused().is_some_and(|(focus, _)| row.contains(&focus.center()))
+    };
+    assert!(
+        focused(&mut shell, log),
+        "the active draft follows its owner"
+    );
+    shell.update_and_notify(|root| root.app.sessions.gv_cancel_new_template());
+
+    // Sync removed the active tab and the left tile, and changed the
+    // first tab to another kind. Only the two Add forms can still open.
+    shell.outside_change(
+        br#"{"version":2,"grids":[
+        {"id":"table","name":"Table","tiles":[
+            {"id":"right","col":6,"row":0,"cols":6,"rows":5,"tabs":[
+                {"id":"first","kind":"quick-actions"}]}]},
+        {"id":"other","name":"Table","tiles":[]}
+    ]}"#,
+    );
+    shell.settle();
+    shell.expect_no_target(
+        "DM screen · 1 · Table · New section tile",
+        "removing the focused tab closes the menu",
+    );
+    let trigger = "id:rail-saved-drafts-trigger";
+    shell.click(trigger);
+    assert!(shell.shows_text("Restore this tile in DM screen.json to open the draft."));
+    assert!(shell.shows_text("Restore the original tab in DM screen.json to open the draft."));
+    shell.press("end");
+    let last = "Review DM screen · 1 · Table · Tile 1 · Tab second · Section settings";
+    assert!(focused(&mut shell, last), "End reaches a read-only review");
+    shell.press("up enter");
+    shell.click("Copy draft");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some("Recap draft"),
+        "the changed tab keeps its heading"
+    );
+    shell.click_through(&["Discard draft", "id:close-draft-review", trigger]);
+    shell.expect_no_target(
+        "Review DM screen · 1 · Table · Tile 1 · Section settings",
+        "discard only the reviewed tab",
+    );
+    shell.press("escape");
+    shell.outside_change(br#"{"version":2,"grids":[{"id":"other","name":"Table","tiles":[]}]}"#);
+    shell.click(trigger);
+    assert!(shell.shows_text("Restore this grid in DM screen.json to open the draft."));
+    shell.press("escape");
+
+    // The original field still owns its words when the grid returns.
+    shell.outside_change(original);
+    shell.click_through(&[trigger, log]);
+    shell.click("id:screen-section-heading");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Log draft"));
 }

@@ -221,7 +221,7 @@ pub(super) struct Picker {
     origin: Option<FocusHandle>,
     focus: FocusHandle,
     error: Option<String>,
-    scroll: gpui::ScrollHandle,
+    pub(super) scroll: gpui::ScrollHandle,
     reveal: std::cell::Cell<bool>,
 }
 

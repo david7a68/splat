@@ -12964,10 +12964,7 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
         shell.click("Return to play");
         shell.expect_unclipped("Tower");
         add_current_scene(&mut shell);
-        let layout = shell
-            .read_app(|app| app.screen.file().unwrap())
-            .read()
-            .unwrap();
+        let layout = std::fs::read(shell.read_app(|app| app.screen.file().unwrap())).unwrap();
         let before = std::fs::read(&path).unwrap();
         let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
         assert_eq!(shell.page(), Page::Screen);
@@ -13010,10 +13007,7 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
             "Resume reads inside the saved tile"
         );
         assert_eq!(
-            shell
-                .read_app(|app| app.screen.file().unwrap())
-                .read()
-                .unwrap(),
+            std::fs::read(shell.read_app(|app| app.screen.file().unwrap())).unwrap(),
             layout
         );
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(ferry));
@@ -13533,8 +13527,8 @@ fn planner_and_play_keep_different_places() {
         }
         let place = |shell: &mut Shell, title: &str| {
             shell.read_app(|app| {
-                app.screen.screen().unwrap().grids()[0]
-                    .tiles()
+                app.screen.screen().unwrap().grids[0]
+                    .tiles
                     .iter()
                     .find(|tile| tile.title().words() == title)
                     .expect("the tile is on Table")
@@ -13559,8 +13553,8 @@ fn planner_and_play_keep_different_places() {
         shell.press("alt-5 down shift-down enter");
         // The grid scrolls to reveal the resized tile in a short window.
         let resized = place(&mut shell, "Current section");
-        assert_eq!(resized.row(), added.row() + 1);
-        assert_eq!(resized.span().rows, added.span().rows + 1);
+        assert_eq!(resized.row, added.row + 1);
+        assert_eq!(resized.span.rows, added.span.rows + 1);
         let room = shell.expect_bounds("tile Current section", "the resized reader");
         assert!(room.size.height > scene.size.height);
         assert_eq!(place(&mut shell, "What happened"), pin, "the pin stays put");

@@ -130,8 +130,6 @@ pub(crate) enum MouseInput {
     Up,
 }
 
-pub(crate) use outside::OutsideWriter;
-
 /// The two ways a test lands a change of the DM screen's file, as a sync or an editor would:
 /// [`Shell::outside_change`] and [`Shell::unread_screen_change`]. They are this module's only
 /// code, so nothing else in the harness can make the leave they write with.

@@ -559,7 +559,7 @@ fn headings(
 }
 
 /// Write the draft, or the picked heading. A refusal keeps the form with its reason.
-fn save(
+pub(super) fn save(
     root: &mut SplatRoot,
     heading: Option<&str>,
     window: &mut Window,
