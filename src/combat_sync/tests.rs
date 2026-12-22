@@ -532,9 +532,9 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
         && m.body["entityTypeId"] == 21));
     // D&D Beyond refuses one value: the others still go, and only that one needs review.
     let mut fake = Fake::new(r.clone());
-    fake.refuses = Some("/spell/slots");
+    fake.refuses = Some("/action/limited-use");
     let sent = exchange(&mut fake, Some(&r), &desired, &BTreeSet::new(), false).unwrap();
-    assert_eq!(sent.blocked.keys().collect::<Vec<_>>(), ["slots"]);
+    assert_eq!(sent.blocked.keys().collect::<Vec<_>>(), ["limited/21/20"]);
     assert_eq!(fake.writes.len(), 2);
 }
 #[test]
