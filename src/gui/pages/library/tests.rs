@@ -1929,6 +1929,14 @@ fn duplicate_repair_layout() {
                     && first.bottom() <= help.top()
                     && help.bottom() <= second.top()
             );
+            let manifest = package_folder(shell).join("Package.md");
+            std::fs::write(manifest, "---\nlicense: [CC\n---\nOur own words.\n").unwrap();
+            reload(shell);
+            scope(shell, "Ashen Marches");
+            shell.click("id:library-about");
+            shell.expect_unclipped("Replace with a basic Package.md");
+            shell.expect_contains("It removes “license”.");
+            shell.capture_layout("package-about__05-manifest-cannot-be-read");
             editor.size
         },
     );
