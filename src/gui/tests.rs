@@ -1095,9 +1095,14 @@ fn an_open_menu_follows_its_items() {
     let (draws, choose, options) = (shown.clone(), chosen.clone(), sessions.clone());
     shell.show_preview(Rc::new(move |_, _, _| {
         let choose = choose.clone();
-        let session = Dropdown::keyed("sync-session", "Session", options.borrow().clone(), None)
+        let rows = options.borrow().clone();
+        let linked = rows
+            .clone()
+            .into_iter()
+            .filter(|row| row.1.ends_with("linked"));
+        let session = Dropdown::keyed("sync-session", "Session", rows, None)
             .on_select(move |id, _, _| choose.borrow_mut().push(*id));
-        let session = (11..90).step_by(2).fold(session, |menu, id| {
+        let session = linked.fold(session, |menu, (id, _)| {
             menu.blocked_choice(id, "This one is linked to another campaign.")
         });
         let more = MenuButton::new("gone-menu", Button::secondary("gone-more", "More"))
@@ -1121,27 +1126,27 @@ fn an_open_menu_follows_its_items() {
     shell.press("enter");
     assert_eq!(chosen.take(), [2], "the renamed twin");
     // The active row goes or is blocked: none is active, and the menu keeps the keyboard.
-    for (row, after) in [
-        ("home", listed(&[(2, "Session"), (3, "Session 3")])),
-        ("end", listed(&[(1, "Session"), (2, "Session")])),
-        ("home", listed(&[(11, "Session"), (2, "Session")])),
+    for (row, next, after) in [
+        ("home", 2, [(2, "Session"), (3, "Session 3")]),
+        ("end", 1, [(1, "Session"), (2, "Session")]),
+        ("home", 2, [(1, "Session linked"), (2, "Session")]),
     ] {
         *sessions.borrow_mut() = twins.clone();
         redraw(&mut shell);
         shell.click("id:sync-session");
         shell.press(row);
-        let next = after.iter().map(|(id, _)| *id).find(|id| *id < 10);
-        sessions.replace(after);
+        sessions.replace(listed(&after));
         redraw(&mut shell);
         shell.press("enter");
         assert!(chosen.borrow().is_empty(), "{row}: {chosen:?}");
         assert!(shell.read_window(kit::menu::keyboard_inside), "{row}");
         shell.press("down enter");
-        assert_eq!(chosen.take(), [next.unwrap()]);
+        assert_eq!(chosen.take(), [next]);
     }
 
     // A page is what is in view, also when each second row has two lines.
-    sessions.replace((10..90).map(|id| (id, format!("Session {id}"))).collect());
+    let words = |id| format!("Session {id}{}", if id % 2 == 1 { " linked" } else { "" });
+    sessions.replace((10..90).map(|id| (id, words(id))).collect());
     redraw(&mut shell);
     shell.click("id:sync-session");
     let mut top = |id: usize| shell.expect_bounds(&format!("Session {id}"), "a row").top();
