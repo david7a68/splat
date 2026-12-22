@@ -12,6 +12,7 @@ use super::state::{Ed, NoteState, edit};
 use crate::gui::kit::picker::{Answer, Hosted, Pick};
 use crate::gui::links::{anchors, with_section};
 use crate::sessions::StoryTask;
+use crate::world::attach::SHOWN_FORMATS;
 use crate::world::{BUILTINS, WorldDefinition};
 use gpui::{App, AppContext as _, Entity, Window};
 use splat_content_ui::note_editor::history::{BodyRevision, LinkEdit};
@@ -930,6 +931,10 @@ impl Ed<'_, '_> {
                 }
                 Err(why) if total == 1 => return Err(why),
                 Err(why) => {
+                    let why = why.replace(", so nothing was added.", ".");
+                    let said = refused.contains(SHOWN_FORMATS);
+                    let detail = why.strip_prefix(SHOWN_FORMATS).filter(|_| said);
+                    let why = detail.unwrap_or(&why).trim_start();
                     let name = name.filter(|name| !why.contains(name.as_str()));
                     let name = name.map(|name| format!("“{name}” — "));
                     refused += &format!(" {}{why}", name.unwrap_or_default());

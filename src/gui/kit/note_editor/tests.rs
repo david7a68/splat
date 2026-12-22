@@ -7,7 +7,10 @@ use crate::gui::harness::{Query, Shell, pointer};
 use crate::gui::kit::{self, markdown::FOCUSED};
 use crate::gui::links::Host;
 use crate::gui::theme::{Type, TypeFace as _};
-use gpui::{Bounds, ClipboardItem, Modifiers, MouseButton, Pixels, Point, point, prelude::*, px};
+use gpui::{
+    App, Bounds, ClipboardItem, Modifiers, MouseButton, Pixels, Point, Window, point, prelude::*,
+    px,
+};
 use splat_content_ui::note_editor::history::Versions;
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
@@ -97,10 +100,14 @@ impl Bench {
         Self::over(Shell::new(name, Seed::Empty))
     }
 
-    fn over(mut shell: Shell) -> Self {
+    fn over(shell: Shell) -> Self {
+        Self::with(shell, |window, cx| NoteHandle::new("", window, cx))
+    }
+
+    fn with(mut shell: Shell, note: impl FnOnce(&mut Window, &mut App) -> NoteHandle) -> Self {
         let draft: Rc<RefCell<Draft>> = Rc::default();
         let size = Rc::new(Cell::new((520., 560.)));
-        let note = shell.update(|_, window, cx| NoteHandle::new("", window, cx));
+        let note = shell.update(|_, window, cx| note(window, cx));
         let (shown, edits, sized) = (note.clone(), draft.clone(), size.clone());
         shell.show_preview(Rc::new(move |root, _, cx| {
             let links = crate::gui::links::note_links(root, cx, Host::Session(None));
@@ -110,6 +117,7 @@ impl Bench {
                 .handle(&shown)
                 .name("Note editor")
                 .file(std::path::Path::new("Notes/Note.md"))
+                .managed(crate::world::texts::managed_block)
                 .fill()
                 .on_edit(move |edit, base, _, _| {
                     let mut draft = edits.borrow_mut();
@@ -1010,6 +1018,46 @@ fn sections_fold() {
     bench.expect_words(words);
 }
 
+/// A view of one section, and a block that Splat writes, leave the words around them.
+#[test]
+fn a_part_of_a_note_keeps_the_rest() {
+    use splat_content_ui::note_editor::PartRule;
+    let section = |words: &str| {
+        let start = words
+            .find("## Open\n")
+            .map_or(0, |at| at + "## Open\n".len());
+        let rest = &words[start..];
+        start..start + rest.find("## Loot").unwrap_or(rest.len())
+    };
+    let shell = Shell::new("note-part", Seed::Empty);
+    let mut bench = Bench::with(shell, move |window, cx| {
+        NoteHandle::part("", PartRule::Bounded(Rc::new(section)), window, cx)
+    });
+    let words = "## Plan\n\nMeet the ferry.\n\n## Open\n\nAsk Rowan.\n\n## Loot\n\nOne oar.";
+    bench.load(words);
+    assert!(bench.painted("Ask Rowan"));
+    assert!(!bench.painted("Meet the ferry") && !bench.painted("One oar"));
+    bench.click_word("Ask");
+    bench.press("ctrl-end");
+    bench.type_text("Now.");
+    let typed = bench.words();
+    assert!(
+        typed.contains("Now.") && typed.find("Now.") < typed.find("## Loot"),
+        "{typed}"
+    );
+    bench.press("ctrl-z");
+    bench.expect_words(words);
+    // A block that Splat writes is one line with its name; the keys go over it.
+    let mut bench = Bench::new("note-managed");
+    let data = "Lead.\n\n> [!note]- Splat data\n> hp: 3\n\nLast.";
+    bench.set(&format!("‸{data}"));
+    assert!(bench.painted("Splat data") && !bench.painted("hp: 3"));
+    bench.capture("note-editor__11-managed__1200x800");
+    bench.press("ctrl-end");
+    bench.type_text("Q");
+    bench.expect_words(&format!("{data}Q"));
+}
+
 #[test]
 fn find_and_replace_in_the_note() {
     let mut bench = Bench::new("note-find");
@@ -1666,7 +1714,7 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     );
     shell.press("ctrl-z");
     assert_eq!(shell.inspect(|cx| note.read(cx).words), words);
-    shell.update(|_, window, cx| note.select(caret, window, cx));
+    shell.update(|_, window, cx| note.select(caret.clone(), window, cx));
     let start = place(shell, from + 1);
     let column = shell.inspect(|cx| note.scroll(cx).bounds());
     let below = point(start.x, column.bottom() + px(30.));
@@ -1678,6 +1726,11 @@ pub(crate) fn page_drag(shell: &mut Shell, note: &NoteHandle, words: &str, from:
     shell.release(below);
     let now = shell.inspect(|cx| note.read(cx).selection);
     assert!(now.start == from + 1 && now.end > to, "{now:?}");
+    shell.update(|_, window, cx| {
+        note.select(caret, window, cx);
+        note.scroll(cx).set_offset(point(px(0.), before));
+        window.refresh();
+    });
 }
 
 /// A press in the page's padding around the rows, or on the scroll bar, leaves the caret. `own`
@@ -1689,7 +1742,7 @@ pub(crate) fn a_press_in_the_hosts_padding_keeps_the_caret(
     host: &str,
     own: &[&str],
 ) {
-    let first = shell.inspect(|cx| note.window(cx).start);
+    let (first, before) = shell.inspect(|cx| (note.window(cx).start, note.scroll(cx).offset()));
     for side in ["left", "right", "above", "below", "bar"] {
         if own.contains(&side) {
             continue;
@@ -1715,6 +1768,10 @@ pub(crate) fn a_press_in_the_hosts_padding_keeps_the_caret(
             first..first,
             "{host}: a press {side} at {at:?} in {frame:?}"
         );
+        shell.update(|_, window, cx| {
+            note.scroll(cx).set_offset(before);
+            window.refresh();
+        });
     }
 }
 
