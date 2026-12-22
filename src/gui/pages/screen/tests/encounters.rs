@@ -160,7 +160,7 @@ fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
     shell.click("DM screen");
     let before = in_fight(&mut shell);
     let add = format!("Add to fight now for {GROUP_GOBLINS}");
-    let added = format!("Added “{GROUP_GOBLINS}” to the fight.");
+    let added = format!("Encounter group {GROUP_GOBLINS} joined: ");
     shell.click(&add);
     assert!(in_fight(&mut shell) > before, "the group joined");
     assert!(footer_words(&mut shell).contains(&added));
@@ -194,7 +194,7 @@ fn a_group_joins_the_open_fight_and_the_keyboard_keeps_its_line() {
     shell.expect_row(3, "the keyboard follows its line");
     shell.press("tab tab enter");
     shell.expect_painted(
-        &format!("Added “{GROUP_RIVALS}” to the fight."),
+        &format!("Encounter group {GROUP_RIVALS} joined: "),
         "its own line",
     );
     shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());

@@ -90,6 +90,15 @@ impl RunPage {
         self.wants_side_closed = true;
     }
 
+    pub fn corrects(&self, row: usize) -> bool {
+        let shown = self.record.unwrap_or(self.selected);
+        self.panel == Panel::Record && !self.hide_panel && shown == row
+    }
+
+    pub fn inline_total(&self, row: usize) -> bool {
+        self.live_initiative == Some(row) && !self.corrects(row)
+    }
+
     pub fn make_room(&mut self) {
         self.wants_side_closed |= self.hide_panel;
     }
@@ -197,8 +206,16 @@ mod tests {
                 );
             }
         }
+        run.page.correct(1);
+        run.open_initiative(1);
+        assert!(run.page.wants_row(&keys[1], RowFocus::CorrectTotal) && !run.page.inline_total(1));
+        run.page.show(Panel::Reference);
         // An open editor stays while its row does.
         run.open_initiative(1);
+        assert!(run.page.inline_total(1));
+        run.page.inspect_record(1);
+        assert!(!run.page.inline_total(1), "Correct takes the open total");
+        run.page.show(Panel::Reference);
         for (rows, open) in [(2, Some(1)), (1, None)] {
             run.fixture_state().participants.truncate(rows);
             run.forget_removed_participants();
