@@ -54,22 +54,19 @@ pub(super) fn render(
                 app.world_page.creations.checking(),
             ),
         );
-        crate::world::TrackerUi::history_footer(
-            &crate::trackers::Reader(&mut app.trackers),
-            id,
-            frame,
-            &mut messages,
-        );
         messages.into_plain()
     };
     let lines = Host::Lookup.receipts(root, lines);
     let press = kit::messages::handler(cx, move |root, press, window, cx| {
         footer_press(root, press, Some(id), window, cx);
     });
+    let deleted =
+        super::super::trackers::history::results(root, id, &root.pages.lookup.undo_scope(), cx);
     let footer = if root.app.page == crate::Page::Screen {
+        super::super::screen::embed(root, deleted);
         super::super::screen::embedded_results(root, window, cx, history, lines, press)
     } else {
-        kit::messages::lines_in(
+        let mut footer = kit::messages::lines_in(
             history,
             &root.pages.lookup.undo_scope(),
             lines,
@@ -77,7 +74,9 @@ pub(super) fn render(
             window,
             cx,
             press,
-        )
+        );
+        footer.extend(deleted);
+        footer
     };
     // The open action's lock, once above the entry, from the text edge (ruling R35).
     let lock = root
@@ -201,8 +200,7 @@ pub(super) fn gone_lines(
     )
 }
 
-/// A press in the reader's footer: the trackers take their Undo, the reader every other press
-/// after its pane; what it opens next goes to Lookup.
+/// A press in the reader's footer: the reader takes it after its pane; what it opens next goes to Lookup.
 fn footer_press(
     root: &mut SplatRoot,
     press: Press<FooterAct>,
@@ -216,11 +214,6 @@ fn footer_press(
     }
     if let FooterAct::UndoCreation(id) = press.id {
         root.undo_creation(id, press.ticket, cx);
-        return;
-    }
-    if press.id == FooterAct::Trackers {
-        root.app.trackers.undo_remove(press.ticket);
-        cx.notify();
         return;
     }
     let Some(campaign) = root.app.lookup.campaign().cloned() else {

@@ -1,14 +1,13 @@
-//! Convert provider snapshots into ordinary campaign content, independently of execution.
 use super::*;
 use crate::content::character::{
-    Attack, CastingTotal, Check, Class, EntryRef, Feature, Gap, KnownSpell, Sense, Sheet,
+    Attack, CastingTotal, Class, EntryRef, Feature, Gap, KnownSpell, Sense, Sheet,
 };
 
 #[derive(Clone)]
 pub struct ContentNote {
+    pub(super) entry: Entry,
     pub relative_path: String,
     pub markdown: String,
-    /// The D&D Beyond definitions it holds, as `feature:ID`, `action:ID`, `item:KEY` or `spell:ID`.
     pub sources: Vec<String>,
 }
 pub(super) fn prose(value: &Value) -> String {
@@ -35,7 +34,6 @@ fn duration(value: &Value) -> String {
     }
 }
 
-/// Custom spells can have a snippet and a blank full description.
 pub fn spell_description(def: &Value) -> Option<&str> {
     ["description", "snippet"]
         .into_iter()
@@ -43,8 +41,6 @@ pub fn spell_description(def: &Value) -> Option<&str> {
         .find(|words| !words.trim().is_empty())
 }
 
-/// One conversion for an imported spell note and the same spell on a linked sheet.
-/// The sheet keeps the provider's own definition even if another spell shares its name.
 pub fn spell_casting(d: &Value) -> Value {
     let components = list(&d["components"])
         .iter()
@@ -80,23 +76,16 @@ pub(super) fn reference_id(record: &EntitySnapshot, kind: &str, source: &str) ->
         record.source.character_id
     ))
 }
-/// The D&D Beyond ID of an item. An item with no key has none: it cannot be told from another.
 pub(super) fn item_identity(definition: &Value) -> Option<String> {
     let key = string(&definition["definitionKey"]);
     (!key.is_empty()).then(|| format!("item:{key}"))
 }
-/// The D&D Beyond ID of a spell, with the fallbacks that give the spell its local identity.
 pub(super) fn spell_identity(definition: &Value) -> String {
     let source = id(&definition["id"])
         .or_else(|| definition["definitionKey"].as_str().map(str::to_owned))
         .unwrap_or_else(|| string(&definition["name"]).to_owned());
     format!("spell:{source}")
 }
-fn note(mut fields: Value, gaps: Vec<Gap>, body: &str) -> Result<String, String> {
-    super::rules::write_coverage(&mut fields, gaps, Vec::new(), Vec::new())?;
-    super::rules::written("Import.md", &fields, body)
-}
-
 pub(super) fn character_filename(name: &str) -> String {
     let safe: String = name
         .chars()
@@ -112,7 +101,6 @@ fn gap(gaps: &mut Vec<Gap>, path: impl Into<String>, reason: impl Into<String>) 
     });
 }
 pub(super) fn named_key(prefix: &str, value: &Value) -> String {
-    // A change to totals or remaining uses must not change identity.
     format!(
         "{prefix}_{}",
         id(&value["id"]).unwrap_or_else(|| stable_id(&format!(
@@ -125,23 +113,9 @@ pub(super) fn named_key(prefix: &str, value: &Value) -> String {
 }
 
 impl EntitySnapshot {
-    /// The final note is the creature; preceding notes are its campaign-owned dependencies.
-    /// Used by both fresh reads and cached records, so publishing from the cache requires no
-    /// network request.
-    ///
-    /// The notes depend only on the snapshot and the built-in rules. One load and save asks
-    /// for them several times (validate, route, save), so the last few are remembered.
     pub fn content_notes(&self) -> Result<Vec<ContentNote>, String> {
-        static NOTES: crate::memo::Memo<Result<Vec<ContentNote>, String>> =
-            crate::memo::Memo::new(16);
-        match serde_json::to_vec(self) {
-            Ok(snapshot) => NOTES.get_or(&[&snapshot], || self.build_content_notes()),
-            Err(_) => self.build_content_notes(),
-        }
-    }
-
-    fn build_content_notes(&self) -> Result<Vec<ContentNote>, String> {
-        let mut notes = Vec::new();
+        let mut rules = rules::Rules::new(self);
+        let c = &self.character;
         let mut gaps = Vec::new();
         let mut fields = serde_json::to_value(&self.definition).map_err(|e| e.to_string())?;
         fields["splat_initial"] = serde_json::to_value(&self.initial).map_err(|e| e.to_string())?;
@@ -152,10 +126,9 @@ impl EntitySnapshot {
         }).collect::<Vec<_>>());
         fields["splat_external"] = json!({"provider":"dndbeyond","character_id":self.source.character_id,"campaign_id":self.source.campaign_id,"fetched_at":self.source.fetched_at,"raw_fetched_at":self.source.raw_fetched_at,"source_hash":self.source.content_hash,"read_only":true});
         let mut sheet = Sheet {
-            level: self.character.level,
-            species: self.character.species.clone(),
-            classes: self
-                .character
+            level: c.level,
+            species: c.species.clone(),
+            classes: c
                 .classes
                 .iter()
                 .map(|c| Class {
@@ -164,22 +137,8 @@ impl EntitySnapshot {
                     subclass: c["subclassName"].as_str().map(str::to_owned),
                 })
                 .collect(),
-            checks: self
-                .character
-                .skills
-                .iter()
-                .map(|s| Check {
-                    name: s.name.clone(),
-                    stat: s.stat.clone(),
-                    proficient: s.proficient,
-                    expertise: s.expertise,
-                    half_proficient: s.half_proficient,
-                    advantage: s.advantage,
-                    disadvantage: s.disadvantage,
-                })
-                .collect(),
-            senses: self
-                .character
+            checks: c.skills.clone(),
+            senses: c
                 .senses
                 .iter()
                 .map(|s| Sense {
@@ -190,47 +149,39 @@ impl EntitySnapshot {
             ..Sheet::default()
         };
         for (name, values) in [
-            ("resistance", &self.character.resistances),
-            ("immunity", &self.character.immunities),
-            ("vulnerability", &self.character.vulnerabilities),
+            ("resistance", &c.resistances),
+            ("immunity", &c.immunities),
+            ("vulnerability", &c.vulnerabilities),
         ] {
-            sheet.defenses.insert(
-                name.into(),
-                values
-                    .iter()
-                    .map(|v| {
-                        v.as_str()
-                            .or_else(|| v["name"].as_str())
-                            .unwrap_or("Unknown defense")
-                            .to_owned()
-                    })
-                    .collect(),
-            );
+            let names = sheet.defenses.entry(name.into()).or_default();
+            for v in values {
+                names.push(
+                    v.as_str()
+                        .or_else(|| v["name"].as_str())
+                        .unwrap_or("Unknown defense")
+                        .into(),
+                );
+            }
         }
         for (name, source) in [
             ("ability_modifier", "modifiers"),
             ("save_dc", "saveDcs"),
             ("attack_bonus", "spellAttacks"),
         ] {
-            sheet.casting.insert(
-                name.into(),
-                list(&self.character.casting[source])
-                    .iter()
-                    .filter_map(|v| {
-                        Some(CastingTotal {
-                            value: v["value"].as_i64()?,
-                            sources: list(&v["sources"])
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_owned)
-                                .collect(),
-                        })
-                    })
-                    .collect(),
-            );
+            let totals = sheet.casting.entry(name.into()).or_default();
+            for v in list(&c.casting[source]) {
+                if let Some(value) = v["value"].as_i64() {
+                    let sources = list(&v["sources"])
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    totals.push(CastingTotal { value, sources });
+                }
+            }
         }
         let mut proficiencies = json!({});
-        for group in &self.character.proficiencies {
+        for group in &c.proficiencies {
             let values = string(&group["values"])
                 .split(',')
                 .map(str::trim)
@@ -242,32 +193,32 @@ impl EntitySnapshot {
                 proficiencies[key(string(&group["group"]))] = json!(values);
             }
         }
-        proficiencies["skills"] = json!(
-            self.character
-                .skills
-                .iter()
-                .filter(|s| s.proficient || s.expertise || s.half_proficient)
-                .map(|s| (
-                    key(&s.name),
-                    if s.expertise {
-                        "expertise"
-                    } else if s.half_proficient {
-                        "half_proficient"
-                    } else {
-                        "proficient"
-                    }
-                ))
-                .collect::<BTreeMap<_, _>>()
-        );
+
+        let mut training = BTreeMap::new();
+        for s in &c.skills {
+            let level = match (s.expertise, s.half_proficient, s.proficient) {
+                (true, ..) => "expertise",
+                (_, true, _) => "half_proficient",
+                (_, _, true) => "proficient",
+                _ => continue,
+            };
+            training.insert(key(&s.name), level);
+        }
+        proficiencies["skills"] = json!(training);
         fields["splat_proficiencies"] = proficiencies;
-        let dice = list(&self.source.raw["classes"]).iter().filter_map(|c| Some((format!("class_{}",id(&c["id"])?),json!({"count":c["level"],"die":format!("d{}",c["definition"]["hitDice"].as_u64()?)})))).collect::<BTreeMap<_,_>>();
+        let mut dice = json!({});
         for class in list(&self.source.raw["classes"]) {
-            if class["definition"]["hitDice"].as_u64().is_none() {
+            if let Some(sides) = class["definition"]["hitDice"].as_u64() {
+                if let Some(id) = id(&class["id"]) {
+                    dice[format!("class_{id}")] =
+                        json!({"count":class["level"],"die":format!("d{sides}")});
+                }
+            } else {
                 gap(
                     &mut gaps,
                     "splat_hit_dice",
                     "A class hit-die size was not supplied; spent hit dice remain recorded.",
-                );
+                )
             }
         }
         fields["splat_hit_dice"] = json!({"classes":dice});
@@ -278,71 +229,64 @@ impl EntitySnapshot {
                 .map(|(k, v)| (format!("class_{k}"), v))
                 .collect::<BTreeMap<_, _>>()
         );
-        // Keep source descriptions without pretending that prose is a rule implementation.
-        for feature in &self.character.features {
-            let d = feature_definition(feature);
+
+        let features = c.features.iter().map(|v| (None, feature_definition(v)));
+        let actions = source_actions(&self.source.raw).map(|(g, a)| (Some(g), a));
+        for (group, d) in features.chain(actions) {
             let name = string(&d["name"]);
             if name.is_empty() {
                 continue;
             }
-            let k = super::rules::feature_key(d);
-            gap(
-                &mut gaps,
-                format!("splat_character/features/{k}"),
-                format!("{name}: descriptive feature; rule conversion is pending."),
-            );
-            sheet.features.insert(
-                k,
-                Feature {
-                    name: name.into(),
-                    description: prose(&d["description"]),
-                    activation: activation(&d["activation"]),
-                    resource: None,
-                    source_key: string(&d["definitionKey"]).into(),
-                },
-            );
-        }
-        for (category, action) in source_actions(&self.source.raw) {
-            let name = string(&action["name"]);
-            if name.is_empty() {
-                continue;
-            }
-            let k = named_key(&format!("action_{}", key(category)), action);
-            let pool = format!("feature_{}", id(&action["id"]).unwrap_or_else(|| key(name)));
-            gap(
-                &mut gaps,
-                format!("splat_character/features/{k}"),
-                format!(
-                    "{name}: activation and description imported; resolution rules are pending."
+            let (kind, k, source_key, reason) = match group {
+                Some(g) => (
+                    "action",
+                    named_key(&format!("action_{}", key(g)), d),
+                    id(&d["id"]).unwrap_or_default(),
+                    "activation and description imported; resolution rules are pending.",
                 ),
-            );
+                None => (
+                    "feature",
+                    rules::feature_key(d),
+                    string(&d["definitionKey"]).to_owned(),
+                    "descriptive feature; rule conversion is pending.",
+                ),
+            };
+            let source = rules::source_id(&d["id"]);
+            let rule = rules.add_source(&format!("{kind}:{source}"), d)?;
+            if let Some(id) = rule {
+                sheet.rules.insert(k.clone(), EntryRef { id });
+            } else {
+                gap(
+                    &mut gaps,
+                    format!("splat_character/features/{k}"),
+                    format!("{name}: {reason}"),
+                )
+            }
+            let pool = pool_key(d);
+            let resource = (group.is_some() && self.definition.splat_resources.contains_key(&pool))
+                .then_some(pool);
+            if let Some(pool) = &resource {
+                let field = &mut fields["splat_resources"][pool];
+                add_recovery(field, &d["limitedUse"], &mut gaps, pool);
+                if rule.is_some() && source == "9414000" {
+                    field["recovery"] = json!([{"key":"short_rest","mechanic":"dnd2024:short_rest","restore":{"add":1}},{"key":"long_rest","mechanic":"dnd2024:long_rest","restore":"all"}]);
+                }
+            }
+            let description = if group.is_some() && d["description"].is_null() {
+                &d["snippet"]
+            } else {
+                &d["description"]
+            };
             sheet.features.insert(
                 k,
                 Feature {
                     name: name.into(),
-                    description: prose(
-                        action
-                            .get("description")
-                            .filter(|v| !v.is_null())
-                            .unwrap_or(&action["snippet"]),
-                    ),
-                    activation: activation(&action["activation"]),
-                    resource: self
-                        .definition
-                        .splat_resources
-                        .contains_key(&pool)
-                        .then_some(pool.clone()),
-                    source_key: id(&action["id"]).unwrap_or_default(),
+                    description: prose(description),
+                    activation: activation(&d["activation"]),
+                    resource,
+                    source_key,
                 },
             );
-            if self.definition.splat_resources.contains_key(&pool) {
-                add_recovery(
-                    &mut fields["splat_resources"][&pool],
-                    &action["limitedUse"],
-                    &mut gaps,
-                    &pool,
-                );
-            }
         }
         self.profile().apply(&mut sheet, &mut gaps);
         for (pool, definition) in &self.definition.splat_resources {
@@ -355,7 +299,7 @@ impl EntitySnapshot {
             }
         }
         let mut actions = json!({});
-        for attack in &self.character.attacks {
+        for attack in &c.attacks {
             let k = unique(&sheet.attacks, named_key("attack", attack));
             let damage = &attack["damage"]["value"];
             sheet.attacks.insert(
@@ -382,7 +326,6 @@ impl EntitySnapshot {
                 || self.inventory.iter().any(|i| {
                     i.name == string(&attack["name"]) && i.definition["filterType"] == "Weapon"
                 });
-            // A spell's attack total alone does not give its casting costs or effects.
             if let Some(action) = weapon.then(|| attack_action(attack)).flatten() {
                 actions[&k] = action;
                 gap(
@@ -403,8 +346,28 @@ impl EntitySnapshot {
         }
         fields["splat_actions"] = actions;
         let folder = format!("Definitions/{}", self.definition.splat_id);
+
         let mut definitions = BTreeMap::new();
-        let mut definition_sources = BTreeMap::new();
+        let mut insert = |id, n: ContentNote, name: &str| -> Result<(), String> {
+            if definitions
+                .insert(id, n.clone())
+                .is_some_and(|prev: ContentNote| prev.markdown != n.markdown)
+            {
+                return Err(format!("Conflicting source definitions for {name}"));
+            }
+            Ok(())
+        };
+        let parents: BTreeSet<_> = self
+            .inventory
+            .iter()
+            .filter_map(|i| i.holder_source_id.as_ref())
+            .collect();
+        let containers: BTreeSet<_> = self
+            .inventory
+            .iter()
+            .filter(|i| parents.contains(&i.source_id))
+            .map(|i| i.definition_id)
+            .collect();
         let mut inventory = BTreeMap::<Option<String>, Vec<String>>::new();
         let mut details = json!({});
         let mut source_ids = BTreeSet::new();
@@ -423,10 +386,7 @@ impl EntitySnapshot {
                 continue;
             }
             let d = &item.definition;
-            let shared = super::rules::shared_reference(
-                &format!("item:{}", string(&d["definitionKey"])),
-                d,
-            )?;
+            let shared = rules.shared(&format!("item:{}", string(&d["definitionKey"])), d)?;
             let def_id = shared
                 .unwrap_or_else(|| reference_id(self, "item", &item.definition_id.to_string()));
             let row = format!("item_{}", item.source_id);
@@ -438,7 +398,6 @@ impl EntitySnapshot {
                 return Err(format!("{} has an unknown source container", item.name));
             }
             let parent = parent.map(|p| format!("item_{p}"));
-            // Beyond's equipped flag does not distinguish held, worn or currently wielded.
             let equipment = if parent.is_some() {
                 "stored"
             } else if item.equipped && d["filterType"] == "Armor" && d["armorTypeId"] != 4 {
@@ -467,17 +426,8 @@ impl EntitySnapshot {
             if let Some(weight) = d["weight"].as_f64() {
                 item_fields["splat_item"]["mass"] = json!({"value":weight,"unit":"lb"});
             }
-            if d["isContainer"] == true
-                || self
-                    .inventory
-                    .iter()
-                    .filter(|i| i.definition_id == item.definition_id)
-                    .any(|container| {
-                        self.inventory
-                            .iter()
-                            .any(|i| i.holder_source_id.as_ref() == Some(&container.source_id))
-                    })
-            {
+
+            if d["isContainer"] == true || containers.contains(&item.definition_id) {
                 item_fields["splat_item"]["containment"] = json!({"capacity_weight_lb":d["capacityWeight"].as_f64().filter(|n| *n > 0.0),"description":string(&d["capacity"])});
             }
             if let Some(ac) = d["armorClass"].as_i64() {
@@ -487,25 +437,17 @@ impl EntitySnapshot {
                 item_fields["splat_item"]["weapon"] = json!({"damage_dice":d["damage"]["diceString"].as_str(),"damage_modifier":d["damage"]["fixedValue"].as_i64(),"damage_fixed":d["fixedDamage"].as_i64(),"damage_type":string(&d["damageType"]).to_lowercase(),"range_feet":d["range"].as_u64(),"long_range_feet":d["longRange"].as_u64()});
             }
             item_fields["splat_item"]["properties"]=json!(list(&d["properties"]).iter().map(|p| json!({"name":string(&p["name"]),"description":prose(&p["description"])})).collect::<Vec<_>>());
-            let markdown = note(
-                item_fields,
-                vec![Gap {
-                    path: "splat_item".into(),
-                    reason: "Item description and equipment facts imported; granted mechanics and charge recovery require conversion.".into(),
-                }],
-                &format!("# {}\n\n{}", item.name, prose(&d["description"])),
+
+            let gap=Gap{path:"splat_item".into(),reason:"Item description and equipment facts imported; granted mechanics and charge recovery require conversion.".into()};
+            let body = format!("# {}\n\n{}", item.name, prose(&d["description"]));
+            insert(
+                def_id,
+                rules.dependency(item_identity(d), d, item_fields, gap, &body)?,
+                &item.name,
             )?;
-            if let Some(previous) = definitions.insert(def_id, markdown.clone())
-                && previous != markdown
-            {
-                return Err(format!("Conflicting source definitions for {}", item.name));
-            }
-            if let Some(identity) = item_identity(d) {
-                definition_sources.insert(def_id, identity);
-            }
         }
         fields["splat_inventory_details"] = details;
-        for spell in &self.character.spells {
+        for spell in &c.spells {
             let d = &spell["definition"];
             let name = string(&d["name"]);
             if name.is_empty() {
@@ -516,13 +458,12 @@ impl EntitySnapshot {
                 );
                 continue;
             }
-            let source = id(&d["id"])
-                .or_else(|| d["definitionKey"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| name.to_owned());
-            let shared = super::rules::shared_reference(&format!("spell:{source}"), d)?;
-            let def_id = shared.unwrap_or_else(|| reference_id(self, "spell", &source));
+
+            let identity = spell_identity(d);
+            let shared = rules.shared(&identity, d)?;
+            let def_id = shared.unwrap_or_else(|| reference_id(self, "spell", &identity[6..]));
             let k = named_key("spell", spell);
-            let known = KnownSpell {
+            let mut known = KnownSpell {
                 entry: EntryRef { id: def_id },
                 name: name.into(),
                 prepared: spell["prepared"] == true,
@@ -534,8 +475,13 @@ impl EntitySnapshot {
                 restriction: string(&spell["restriction"]).into(),
                 casting: None,
             };
-            // Same spell can be granted by several sources with distinct casting permissions.
-            let k = if sheet.spells.contains_key(&k) {
+            let duplicate = sheet.spells.contains_key(&k);
+            rules::bind_spell(
+                self,
+                &mut known,
+                if duplicate { &Value::Null } else { spell },
+            );
+            let k = if duplicate {
                 format!("{k}_{}", stable_id(&spell.to_string()).simple())
             } else {
                 k
@@ -545,39 +491,23 @@ impl EntitySnapshot {
                 continue;
             }
             let spell_fields = json!({"splat_id":def_id,"splat_kind":"spell","splat_name":name,"splat_spell": spell_casting(d)});
-            let markdown = note(
-                spell_fields,
-                vec![Gap {
-                    path: "splat_spell".into(),
-                    reason: format!(
-                        "{name}: casting facts and description imported; spell resolution requires conversion."
-                    ),
-                }],
-                &format!(
-                    "# {name}\n\n{}",
-                    super::description_text(spell_description(d).unwrap_or_default())
+
+            let gap = Gap {
+                path: "splat_spell".into(),
+                reason: format!(
+                    "{name}: casting facts and description imported; spell resolution requires conversion."
                 ),
+            };
+            let body = format!(
+                "# {name}\n\n{}",
+                description_text(spell_description(d).unwrap_or_default())
+            );
+            insert(
+                def_id,
+                rules.dependency(Some(identity), d, spell_fields, gap, &body)?,
+                name,
             )?;
-            if let Some(previous) = definitions.insert(def_id, markdown.clone())
-                && previous != markdown
-            {
-                return Err(format!("Conflicting spell definitions for {name}"));
-            }
-            definition_sources.insert(def_id, spell_identity(d));
         }
-        for (uuid, markdown) in definitions {
-            notes.push(ContentNote {
-                relative_path: format!("{folder}/{uuid}.md"),
-                markdown,
-                sources: definition_sources.remove(&uuid).into_iter().collect(),
-            });
-        }
-        fields["splat_character"] = serde_json::to_value(&sheet).map_err(|e| e.to_string())?;
-        gap(
-            &mut gaps,
-            "splat_stats",
-            "Supplied totals do not expose their contributions; rebuilding totals after equipment or effect changes requires conversion.",
-        );
         for message in &self.coverage {
             if !message.starts_with("Computed totals,")
                 && !message.starts_with("Descriptions, choices,")
@@ -585,81 +515,68 @@ impl EntitySnapshot {
                 gap(&mut gaps, "source", message);
             }
         }
+
+        let name = &self.definition.splat_name;
+        let level = c.level;
+        let species = &c.species;
+        let classes = sheet
+            .classes
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let InitialState {
+            hp,
+            temporary_hp: temp,
+            inspiration,
+            ..
+        } = &self.initial;
+        let id = &self.source.character_id;
+        let stat = |key: &str| self.stat(key).unwrap_or(0);
+        let ac = stat("armor_class");
+        let init = stat("initiative");
+        let max = stat("max_hp");
+        let inspiration = if *inspiration { "Yes" } else { "No" };
         let mut body = format!(
-            "# {}\n\nLevel {} {} · {}. HP: {}; temporary HP: {}.\n\n[Open D&D Beyond sheet](https://www.dndbeyond.com/characters/{})\n\n",
-            self.definition.splat_name,
-            sheet.level,
-            sheet.species,
-            sheet
-                .classes
-                .iter()
-                .map(|c| c.name.as_str())
-                .collect::<Vec<_>>()
-                .join(" / "),
-            self.initial.hp,
-            self.initial.temporary_hp,
-            self.source.character_id
+            "# {name}\n\nLevel {level} {species} · {classes}. HP: {hp}; temporary HP: {temp}.\n\n[Open D&D Beyond sheet](https://www.dndbeyond.com/characters/{id})\n\nAC: {ac} · Initiative: {init:+} · Maximum HP: {max} · Inspiration: {inspiration}.\n\n"
         );
-        body.push_str(&format!(
-            "AC: {} · Initiative: {:+} · Maximum HP: {} · Inspiration: {}.\n\n",
-            self.stat("armor_class").unwrap_or(0),
-            self.stat("initiative").unwrap_or(0),
-            self.stat("max_hp").unwrap_or(0),
-            if self.initial.inspiration {
-                "Yes"
-            } else {
-                "No"
-            }
-        ));
-        let summary = [
-            sheet
-                .background
-                .as_ref()
-                .map(|b| format!("Background: {}", crate::content::inline_text(&b.name))),
-            sheet
-                .details
-                .alignment
-                .as_ref()
-                .map(|a| format!("Alignment: {a}")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+        let mut summary = vec![];
+        if let Some(b) = &sheet.background {
+            summary.push(format!(
+                "Background: {}",
+                crate::content::inline_text(&b.name)
+            ))
+        }
+        if let Some(a) = &sheet.details.alignment {
+            summary.push(format!("Alignment: {a}"))
+        }
         if !summary.is_empty() {
-            body.push_str(&format!("{}.\n\n", summary.join(" · ")));
+            body += &format!("{}.\n\n", summary.join(" · "))
         }
         body.push_str("| Ability | Score | Modifier | Save |\n| --- | --- | --- | --- |\n");
-        for ability in ABILITIES {
-            body.push_str(&format!(
-                "| {} | {} | {:+} | {:+} |\n",
-                ability[..1].to_uppercase() + &ability[1..],
-                self.stat(ability).unwrap_or(0),
-                self.stat(&format!("{ability}_modifier")).unwrap_or(0),
-                self.stat(&format!("{ability}_save")).unwrap_or(0)
-            ));
+
+        for a in ABILITIES {
+            let name = a[..1].to_uppercase() + &a[1..];
+            let score = stat(a);
+            let modifier = stat(&format!("{a}_modifier"));
+            let save = stat(&format!("{a}_save"));
+            body += &format!("| {name} | {score} | {modifier:+} | {save:+} |\n");
         }
-        body.push_str("\n## Skills\n\n| Skill | Total | Proficiency | Roll flags |\n| --- | --- | --- | --- |\n");
-        for check in &sheet.checks {
-            body.push_str(&format!(
-                "| {} | {:+} | {} | {}{} |\n",
-                check.name,
-                self.stat(&check.stat).unwrap_or(0),
-                if check.expertise {
-                    "expertise"
-                } else if check.proficient {
-                    "proficient"
-                } else if check.half_proficient {
-                    "half proficient"
-                } else {
-                    "—"
-                },
-                if check.advantage { "advantage " } else { "" },
-                if check.disadvantage {
-                    "disadvantage"
-                } else {
-                    ""
-                }
-            ));
+        body += "\n## Skills\n\n| Skill | Total | Proficiency | Roll flags |\n| --- | --- | --- | --- |\n";
+        for s in &sheet.checks {
+            let level = match (s.expertise, s.proficient, s.half_proficient) {
+                (true, ..) => "expertise",
+                (_, true, _) => "proficient",
+                (_, _, true) => "half proficient",
+                _ => "—",
+            };
+            let adv = if s.advantage { "advantage " } else { "" };
+            let dis = if s.disadvantage { "disadvantage" } else { "" };
+            body += &format!(
+                "| {} | {:+} | {level} | {adv}{dis} |\n",
+                s.name,
+                stat(&s.stat)
+            );
         }
         body.push_str(
             "\n## Resources\n\n| Resource | Remaining | Maximum |\n| --- | --- | --- |\n",
@@ -673,7 +590,7 @@ impl EntitySnapshot {
             ));
         }
         body.push_str("\n## Training, movement, and senses\n\n");
-        for group in &self.character.proficiencies {
+        for group in &c.proficiencies {
             let values = string(&group["values"]);
             if !values.is_empty() {
                 body.push_str(&format!("- {}: {values}\n", string(&group["group"])));
@@ -708,48 +625,40 @@ impl EntitySnapshot {
             }
         }
         body.push_str("\n## Attacks\n\n");
-        for attack in sheet.attacks.values() {
-            body.push_str(&format!(
-                "- **{}**: attack {}; damage {} {}; range {}.\n",
-                attack.name,
-                attack
-                    .attack_bonus
-                    .map(|n| format!("{n:+}"))
-                    .unwrap_or_else(|| "not supplied".into()),
-                attack
-                    .damage_fixed
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| format!(
-                        "{}{:+}",
-                        attack.damage_dice.as_deref().unwrap_or("unknown"),
-                        attack.damage_modifier.unwrap_or(0)
-                    )),
-                attack.damage_type,
-                if attack.range_origin == "Touch" {
-                    "touch".into()
-                } else {
-                    attack
-                        .range_feet
-                        .map(|n| format!("{n} ft"))
-                        .unwrap_or_else(|| "not supplied".into())
-                }
-            ));
+
+        for a in sheet.attacks.values() {
+            let name = &a.name;
+            let kind = &a.damage_type;
+            let bonus = a
+                .attack_bonus
+                .map_or("not supplied".into(), |n| format!("{n:+}"));
+            let damage = match a.damage_fixed {
+                Some(n) => n.to_string(),
+                None => format!(
+                    "{}{:+}",
+                    a.damage_dice.as_deref().unwrap_or("unknown"),
+                    a.damage_modifier.unwrap_or(0)
+                ),
+            };
+            let range = match (a.range_origin.as_str(), a.range_feet) {
+                ("Touch", _) => "touch".into(),
+                (_, Some(n)) => format!("{n} ft"),
+                _ => "not supplied".into(),
+            };
+            body +=
+                &format!("- **{name}**: attack {bonus}; damage {damage} {kind}; range {range}.\n");
         }
-        body.push_str("## Spells\n\n");
-        for spell in sheet.spells.values() {
-            let link = super::rules::shared_source_link(spell.entry.id)?
-                .unwrap_or_else(|| format!("{folder}/{}.md", spell.entry.id));
-            body.push_str(&format!(
-                "- [{}]({link}){}\n",
-                spell.name,
-                if spell.always_prepared {
-                    " (always prepared)"
-                } else if spell.prepared {
-                    " (prepared)"
-                } else {
-                    ""
-                }
-            ));
+        body += "## Spells\n\n";
+        for s in sheet.spells.values() {
+            let id = s.entry.id;
+            let link =
+                rules::shared_source_link(id)?.unwrap_or_else(|| format!("{folder}/{id}.md"));
+            let label = match (s.always_prepared, s.prepared) {
+                (true, _) => " (always prepared)",
+                (_, true) => " (prepared)",
+                _ => "",
+            };
+            body += &format!("- [{}]({link}){label}\n", s.name);
         }
         body.push_str("\n## Equipment\n\n");
         for (container, rows) in inventory {
@@ -758,11 +667,8 @@ impl EntitySnapshot {
                 None => "<!-- splat:inventory -->\n\n".into(),
             });
             body.push_str("| Key | Item | Quantity | Equipment | Attuned | Link |\n| --- | --- | --- | --- | --- | --- |\n");
-            for row in rows {
-                body.push_str(&row);
-                body.push('\n');
-            }
-            body.push('\n');
+            body += &rows.join("\n");
+            body += "\n\n";
         }
         body.push_str(&super::profile::equipment_markdown(&sheet));
         body.push_str("\n## Features\n\n");
@@ -774,17 +680,15 @@ impl EntitySnapshot {
             ));
         }
         body.push_str(&super::profile::markdown(&sheet));
-        notes.push(ContentNote {
-            sources: Vec::new(),
-            relative_path: character_filename(&self.definition.splat_name),
-            markdown: note(fields, gaps, &body)?,
-        });
-        // The conversion status follows this body.
-        super::rules::complete(self, &mut notes, &body)?;
-        let entries = notes
-            .iter()
-            .map(|n| Entry::parse(&n.relative_path, &n.markdown))
-            .collect::<Result<Vec<_>, _>>()?;
+
+        let notes = rules.complete(
+            definitions.into_values().collect(),
+            sheet,
+            fields,
+            gaps,
+            body,
+        )?;
+        let entries: Vec<_> = notes.iter().map(|n| n.entry.clone()).collect();
         let report = crate::content::validate_with_builtin(&entries)?;
         if !report.errors.is_empty() {
             return Err(format!("Invalid imported content: {:?}", report.errors));
@@ -835,7 +739,6 @@ fn attack_action(a: &Value) -> Option<Value> {
         let dice = damage["diceString"].as_str()?;
         let modifier = damage["fixedValue"].as_i64().unwrap_or(0);
         let expression = format!("{dice}{modifier:+}");
-        // Parsing is a syntax check only; it does not establish rule coverage.
         if splat_content::dice::Dice::parse(&expression).is_err() {
             return None;
         }

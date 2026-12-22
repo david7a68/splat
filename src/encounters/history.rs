@@ -162,10 +162,10 @@ pub(super) fn arrange<'a>(
     open: Option<&'a SavedRunInfo>,
     told: &Told<'a>,
 ) -> Arranged<'a> {
-    // The open run stands over its own row: its id, or its file (`runs::covers`).
+    // The open run stands over its own row: its id, or its file (`SavedRunInfo::covers`).
     let on_disk = runs
         .into_iter()
-        .filter(|run| open.is_none_or(|open| !super::runs::covers(open, run)));
+        .filter(|run| open.is_none_or(|open| !open.covers(run)));
     let mut page = Arranged::default();
     if let Some(open) = open.filter(|run| run.standing == Standing::Unfinished) {
         page.in_progress.push(open);
@@ -337,7 +337,7 @@ mod tests {
             ),
         ] {
             let files = super::super::runs::Rows::new(saved.iter().copied().cloned().collect());
-            let runs = super::super::runs::RunsNow::new(None, &files);
+            let runs = files;
             for (repeatable, bridge_ready) in [false, true].into_iter().zip(ready) {
                 let templates = Templates::new(vec![
                     Template {

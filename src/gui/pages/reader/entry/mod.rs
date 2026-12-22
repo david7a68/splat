@@ -1252,8 +1252,7 @@ mod tests;
 
 /// Tests: a frame where nothing changed does no work over an entry's words (issue 1017): it
 /// makes no text, reads no `splat_reading`, resolves no Spellcasting and compares no entry's
-/// or document's words with a kept copy (`library::view::EntryWork`, and the Markdown view's
-/// `WORDS_COMPARED`). `host` names the reader on screen, for the message.
+/// words with a kept copy (`library::view::EntryWork`). `host` names the reader on screen, for the message.
 #[cfg(test)]
 pub(crate) fn assert_quiet_frame(shell: &mut crate::gui::harness::Shell, host: &str) {
     if let Err(loud) = quiet_frame(shell, host) {
@@ -1280,28 +1279,20 @@ pub(crate) fn quiet_frame(
     };
     Err(format!(
         "{host}: a frame where nothing changed did work over an entry's words, in two frames: \
-         {first:?} and {second:?} ([parse, reading, text, resolve, compare], documents compared)"
+         {first:?} and {second:?} ([parse, reading, text, resolve, compare])"
     ))
 }
 
 /// Tests: the work over an entry's words that one frame did, when it did any.
 #[cfg(test)]
-fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<(Vec<usize>, usize)> {
-    let counts = || {
-        (
-            crate::library::view::entry_work_done(),
-            kit::markdown::WORDS_COMPARED.get(),
-        )
-    };
-    let before = counts();
+fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<Vec<usize>> {
+    let before = crate::library::view::entry_work_done();
     shell.update(|_, _, cx| cx.notify());
-    let after = counts();
+    let after = crate::library::view::entry_work_done();
     let work: Vec<_> = before
-        .0
         .iter()
-        .zip(after.0)
+        .zip(after)
         .map(|(before, after)| after - before)
         .collect();
-    let compared = after.1 - before.1;
-    (work.iter().any(|n| *n > 0) || compared > 0).then_some((work, compared))
+    work.iter().any(|n| *n > 0).then_some(work)
 }

@@ -9,7 +9,7 @@ use crate::library::view::Links;
 use crate::roll_table::TableRoll;
 use splat::content::loot::Loot;
 #[cfg(test)]
-pub(crate) use splat_session_records::rewards::rewards;
+pub(crate) use splat_session_records::rewards::checked_rewards;
 pub use splat_session_records::rewards::{Holder, Rewards, place};
 use splat_session_records::rewards::{and_list, holders, note_lines, plain_roll, reward_holders};
 

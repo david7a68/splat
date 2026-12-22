@@ -99,18 +99,12 @@ pub(super) fn render(
                 .messages(campaign.id, item.entry.id, frame, messages);
             app.sessions
                 .thread_messages(index, item.entry.id, frame, messages);
-            crate::world::TrackerUi::history_footer(
-                &crate::trackers::Reader(&mut app.trackers),
-                item.entry.id,
-                frame,
-                messages,
-            );
         },
     );
     root.pages.world.jump.campaign = Some(campaign.id);
     root.pages.world.jump.passage = app.world_page.passage();
     let scroll = root.pages.world.jump.scroll(item.entry.id);
-    let footer = kit::messages::lines_in(
+    let mut footer = kit::messages::lines_in(
         history,
         &super::detail_scope(),
         Host::World.receipts(root, lines),
@@ -122,6 +116,12 @@ pub(super) fn render(
         cx,
         kit::messages::handler(cx, footer::pressed),
     );
+    footer.extend(super::super::trackers::history::results(
+        root,
+        item.entry.id,
+        &super::detail_scope(),
+        cx,
+    ));
     let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
     let find = root.pages.world.jump.find.clone();
     let pane = kit::Pane::form(
@@ -616,7 +616,6 @@ pub(crate) fn render_reader(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    super::super::trackers::history::reader_shows(root, host, id);
     ask_link_heading(root, host, id);
     let jump = host.jump(root);
     jump.connection_size = Connections::size(window.viewport_size().height);

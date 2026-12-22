@@ -1,5 +1,3 @@
-//! Form groups stay in the same reading and Tab order when the room changes.
-//! Short pairs can share a line sooner than groups with help text.
 use super::Pane;
 use crate::gui::kit::{UndoScope, flex_row, v_flex};
 use crate::gui::theme::{
@@ -7,7 +5,6 @@ use crate::gui::theme::{
 };
 use gpui::{AnyElement, Div, IntoElement, ParentElement, Pixels, ScrollHandle, Styled, div, px};
 
-/// The width of the page after side panels, before scroll bars.
 #[derive(Clone, Copy)]
 pub struct FormLayout {
     width: Pixels,
@@ -18,12 +15,10 @@ impl FormLayout {
         Self { width }
     }
 
-    /// One scroll bar and the clear space between the fields and its lane.
     pub fn room(self) -> Pixels {
         (self.width - SCROLL_BAR_WIDTH - S).max(px(0.))
     }
 
-    /// A pinned row can use the scroll lane, up to the maximum width of the groups.
     pub fn groups_width(self) -> Pixels {
         let room = self.room();
         self.width.min(if room >= READER_MEASURE * 2.0 + XXL {
@@ -33,7 +28,6 @@ impl FormLayout {
         })
     }
 
-    /// Two groups in one scroll, each with room for its field help.
     pub fn groups(self, first: Div, second: Div) -> Div {
         let width = self.room().min(self.groups_width());
         if width > FORM_WIDTH {
@@ -47,7 +41,6 @@ impl FormLayout {
         }
     }
 
-    /// Paired controls and the rows under them share both column edges.
     pub fn pair(first: impl IntoElement, second: impl IntoElement) -> Div {
         let column = || div().flex_1().min_w(PANEL_MIN_WIDTH).max_w(FORM_WIDTH);
         flex_row()
@@ -59,7 +52,6 @@ impl FormLayout {
             .child(column().child(second))
     }
 
-    /// Instructions stay below paired fields until there is a whole column for them.
     pub fn with_instructions(self, fields: Div, instructions: impl IntoElement) -> Div {
         let fields = fields.w_full().max_w(FORM_WIDTH * 2.0 + XL);
         if self.room() >= FORM_WIDTH * 2.0 + XL * 2.0 + PANEL_MIN_WIDTH {
@@ -75,13 +67,10 @@ impl FormLayout {
         }
     }
 
-    /// Maximum span of paired fields and their instructions for a shared header.
     pub fn header_width() -> Pixels {
         FORM_WIDTH * 2.0 + XL * 2.0 + READER_MEASURE
     }
 
-    /// Independent groups get independent scrolling and Undo when there is room.
-    /// Keep the first scroll handle through a resize in either direction.
     pub fn settings(
         self,
         first: &'static str,
@@ -108,8 +97,6 @@ enum Scopes {
     Separate(UndoScope, UndoScope),
 }
 
-/// A pair of settings groups. The scopes given to the results are the ones
-/// installed on the panes that contain them.
 pub struct Settings {
     first: &'static str,
     second: &'static str,

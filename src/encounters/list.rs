@@ -48,7 +48,7 @@ pub(super) fn ready_detail(template: &Template) -> &str {
 /// FJ7: whether a Ready row's run is open, and the short reason its Start is blocked; the long
 /// form is on Start's hover. An open run also gets its link, at the reason.
 pub(super) fn ready_reason(
-    runs: &super::runs::RunsNow<'_>,
+    runs: &super::runs::Rows,
     row: &history::ReadyRow<'_>,
     live: Option<&SavedRunInfo>,
 ) -> (bool, Option<&'static str>) {
@@ -213,7 +213,7 @@ pub const KEPT_BY_RUNS: &str = "Its saved fights keep it. Delete them first.";
 /// but names it. Only an encounter with none can be removed (`removal_blocked`).
 pub(super) fn has_saved_run(
     templates: &Templates,
-    runs: &super::runs::RunsNow<'_>,
+    runs: &super::runs::Rows,
     row: &history::ReadyRow<'_>,
 ) -> bool {
     row.unfinished_run || removal_blocked(templates, runs, row.template).is_some()
@@ -223,7 +223,7 @@ pub(super) fn has_saved_run(
 /// History reads it through them. The ONE test: Remove and the Undo of a Duplicate both ask it.
 pub(super) fn removal_blocked(
     templates: &Templates,
-    runs: &super::runs::RunsNow<'_>,
+    runs: &super::runs::Rows,
     template: &Template,
 ) -> Option<&'static str> {
     (templates
@@ -279,7 +279,7 @@ mod iter_2_c_tests {
         };
         let runs = [run(1, Standing::Unfinished), run(2, Standing::Ended)];
         let rows = super::super::runs::Rows::new(runs.to_vec());
-        let now = super::super::runs::RunsNow::new(None, &rows);
+        let now = rows;
         let templates = Templates::new(templates.into());
         let book = Book::default();
         let told = history::Told::new(book.run_events(), &[]);

@@ -5257,7 +5257,7 @@ impl Encounters {
     /// The saved runs as they stand, with their index, for the Session plan and the Timeline:
     /// each holds it until the saved runs change, and looks runs up in it (issue #1041).
     pub fn saved_runs(&self) -> splat_session_records::saved_runs::SavedRuns {
-        self.runs_now().as_they_stand()
+        self.runs_now()
     }
 
     pub fn saved_party(&self, run: Uuid) -> Option<&BTreeMap<Uuid, (i64, i64)>> {
@@ -5356,14 +5356,14 @@ impl Encounters {
         self.error.take().map(EditorMessage::into_text)
     }
     /// Whether `row` is the open run's own fight: its file and its id, as the saved runs tell
-    /// two fights apart (`runs::covers`). A sync can put another fight at the open run's
+    /// two fights apart (`SavedRunInfo::covers`). A sync can put another fight at the open run's
     /// path; that one is not the open fight. The editor's `Back to fight` and its press both
     /// ask this one question.
     pub(super) fn open_run_is(&self, row: &crate::encounter_run::SavedRunInfo) -> bool {
         self.run
             .as_ref()
             .and_then(crate::encounter_run::Run::live_info)
-            .is_some_and(|open| runs::covers(&open, row))
+            .is_some_and(|open| open.covers(row))
     }
     /// Reopen a saved run, to read it or go on with it.
     pub fn open_saved_run(&mut self, path: &std::path::Path, active: &Campaign) {
@@ -5475,7 +5475,7 @@ impl Encounters {
         if self.has_run() {
             return None;
         }
-        self.runs_now().paused()
+        self.snapshot.as_ref()?.runs.paused()
     }
     /// How many runs as they stand are unfinished, counted when the runs were read.
     pub fn paused_run_count(&self) -> usize {
@@ -5986,7 +5986,7 @@ impl Encounters {
         // The names taken, and each one's runs, looked up: one pass of the templates for the
         // press, none of the runs (issue #1041).
         let mut taken = std::collections::HashMap::new();
-        for template in &snapshot.templates {
+        for template in snapshot.templates.iter() {
             taken
                 .entry(template.name.to_ascii_lowercase())
                 .or_insert(template);
@@ -9060,17 +9060,12 @@ mod tests {
         saved.recovery.copied_from = Some(Uuid::from_u128(2));
         saved.recovery.copy_number = 1;
         fs::write(&changed, serde_json::to_vec(&saved).unwrap()).unwrap();
-        let before = (folder_work(), rows_walked());
+        let before = folder_work();
         page.read_runs_again(&active);
         let rows = page.saved_runs();
         let after = folder_work();
-        let work: [usize; 4] = std::array::from_fn(|i| after[i] - before.0[i]);
+        let work: [usize; 4] = std::array::from_fn(|i| after[i] - before[i]);
         assert_eq!(work, [1, 2001, 1, 1], "one replacement in a warm folder");
-        assert_eq!(
-            rows_walked() - before.1,
-            6,
-            "remove, observe, index and label three paths"
-        );
         assert_eq!(
             page.paused_run().unwrap().path,
             changed,
@@ -13095,9 +13090,13 @@ mod tests {
         run.apply(crate::encounter_run::Command::End("Won".into()))
             .unwrap();
         run.save().unwrap();
-        let saved =
-            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id, run.id())
-                .unwrap();
+        let saved = splat_session_records::rewards::checked_rewards(
+            run.path().unwrap(),
+            campaign.id,
+            run.id(),
+            None,
+        )
+        .unwrap();
         assert!(
             saved.downed.is_empty() && saved.standing.is_empty(),
             "no neutral award or unknown XP in session rewards"

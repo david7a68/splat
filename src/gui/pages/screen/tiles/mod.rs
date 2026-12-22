@@ -79,27 +79,19 @@ pub(super) fn footer<'f>(
     kind: &Kind,
     frame: &'f crate::design::outcome::PaneFrame,
     lines: &mut super::tile::TileMessages<'f>,
-    cx: &mut Context<SplatRoot>,
 ) {
     if waits_for_play(root, kind) {
         return;
     }
     match kind {
         Kind::Party => party::footer(root, key, frame, lines),
-        Kind::QuickActions(quick) if !quick.is_empty() => {
-            let owns = quick::owns_newest(root, quick, key, cx);
-            trackers_footer(root, key, frame, lines, owns);
-        }
-        Kind::Due => {
-            let owns = due::owns_newest(root, key, cx);
-            trackers_footer(root, key, frame, lines, owns);
-        }
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::footer(root, &key.tile().0, frame, lines);
         }
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::QuickActions(_)
+        | Kind::Due
         | Kind::Encounters
         | Kind::Run
         | Kind::Rolls
@@ -111,8 +103,7 @@ pub(super) fn footer<'f>(
     }
 }
 
-/// The view of tile `key` as the trackers name it: a press in the tile is asked in it, and only
-/// the tile shows why that act recorded nothing (`trackers::view::reason`).
+/// The view of tile `key` as the trackers name it: a press in the tile is asked in it.
 pub(super) fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
     crate::trackers::view::AskedIn::Tile {
         grid: key.grid().0.clone(),
@@ -120,56 +111,12 @@ pub(super) fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
     }
 }
 
-/// The trackers' lines in tile `key`, which offers some of their acts: why the act pressed in
-/// this tile recorded nothing, and their one kept result while its act is one this tile offers
-/// (`owns`, from the kind's kept work). Each line is the trackers' own
-/// (`trackers::view::reason`, `kept`), so the page shows one result, and its press
-/// comes back to the trackers by its ticket.
-fn trackers_footer<'f>(
-    root: &SplatRoot,
-    key: &TabKey,
-    frame: &'f crate::design::outcome::PaneFrame,
-    lines: &mut super::tile::TileMessages<'f>,
-    owns: bool,
-) {
-    use crate::trackers::view;
-    let trackers = &root.app.trackers;
-    if let Some(fault) = view::reason(trackers, &asked_in(key)) {
-        lines.answer(crate::design::outcome::FaultMessage::new(&fault));
-    }
-    // The screen already places a tile's own result after the tile answers.
-    // A second tile offering that action must not move it above a refusal.
-    if owns
-        && !matches!(trackers.result_origin(), Some(view::AskedIn::Tile { .. }))
-        && let Some(line) = view::kept(frame, trackers)
-    {
-        lines.kept(line.map(super::tile::TileAct::Tracker));
-    }
-}
-
 const TRACKERS_REPAIR: &str = "Open Trackers (Ctrl+T) to mend it.";
-
-/// Why the trackers show nothing: `Trackers.md` or a house rule note cannot be read, in the
-/// trackers' words.
-fn trackers_fault(trackers: &crate::trackers::Trackers) -> Option<gpui::SharedString> {
-    use crate::trackers::TrackerFault;
-    let fault = match (&trackers.unreadable, &trackers.rules.unreadable) {
-        (Some(error), _) => TrackerFault::LedgerUnreadable(error.clone()),
-        (None, Some(error)) => TrackerFault::NotesUnreadable(error.clone()),
-        (None, None) => return None,
-    };
-    Some(
-        crate::design::outcome::fault_words(&fault)
-            .to_string()
-            .into(),
-    )
-}
 
 /// A press of a footer line the kind's owner issued: back to that owner, with the ticket of the
 /// line it was made on (a press with none does nothing).
 pub(super) fn press(
     root: &mut SplatRoot,
-    key: &crate::screen::TabKey,
     kind: &Kind,
     press: crate::design::outcome::Press<super::tile::TileAct>,
     cx: &mut Context<SplatRoot>,
@@ -178,19 +125,15 @@ pub(super) fn press(
         return;
     }
     match kind {
-        Kind::QuickActions(_) | Kind::Due => {
-            if let (super::tile::TileAct::Tracker(action), Some(ticket)) = (press.id, &press.ticket)
-            {
-                crate::gui::pages::trackers::press_footer(root, asked_in(key), action, ticket);
-            }
-        }
         Kind::Party => party::press(root, press, cx),
         #[cfg(test)]
         Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
             test_rows::footer_press(root, press);
         }
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
-        Kind::Encounters
+        Kind::QuickActions(_)
+        | Kind::Due
+        | Kind::Encounters
         | Kind::Run
         | Kind::Rolls
         | Kind::CurrentScene

@@ -1,12 +1,3 @@
-//! The results of acts in a pane's footer (`design::Acts`) and a draft's save bar
-//! (`design::Save`).
-//!
-//! ```ignore
-//! let shown = root.app.timeline.acts.newest_first();
-//! kit::Pane::form("timeline", &scope).messages(kit::acts(
-//!     "timeline-acts", &scope, shown, cx, |root| &mut root.app.timeline, |book| &mut book.acts,
-//! ))
-//! ```
 use super::{Button, IconButton, Message, OnClick, QuietSection, Status, Undo, UndoScope};
 use crate::design::acts::{Act, Acts, undo};
 use crate::design::{NO_CHANGES, Save, Tone};
@@ -18,7 +9,8 @@ use gpui::{
     div,
 };
 
-/// The newest result, then the older ones under one closed section.
+/// The refusal of the last act if it did nothing, the newest result, then the older ones under
+/// one closed section.
 pub fn acts<'a, W: 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -27,10 +19,25 @@ pub fn acts<'a, W: 'static>(
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
 ) -> Vec<AnyElement> {
+    guarded(id, scope, acts, cx, world, store, |_| true)
+}
+
+/// `acts` whose Undo runs only while `allow` says so, for an Undo that can leave the campaign.
+pub fn guarded<'a, W: 'static>(
+    id: &'static str,
+    scope: &UndoScope,
+    acts: impl IntoIterator<Item = &'a Act<W>>,
+    cx: &Context<SplatRoot>,
+    world: fn(&mut SplatRoot) -> &mut W,
+    store: fn(&mut W) -> &mut Acts<W>,
+    allow: fn(&mut SplatRoot) -> bool,
+) -> Vec<AnyElement> {
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
         let named = |part: &str| SharedString::from(format!("{id}-{part}-{order:?}"));
+        let refusal = Acts::is_refusal(act);
         let (tone, words) = match &act.refused {
+            _ if refusal => (Tone::Warning, act.words.clone()),
             Some(why) => (Tone::Warning, format!("{why} {}", act.words)),
             None if act.undo.is_some() => (Tone::Success, act.words.clone()),
             None => (Tone::Info, act.words.clone()),
@@ -41,19 +48,38 @@ pub fn acts<'a, W: 'static>(
                 .name(label.clone())
                 .hint(label.clone())
                 .density(Density::Read);
-            let press = super::on_act(cx, move |root| undo(world(root), store, order));
+            let press = super::on_act(cx, move |root| {
+                if allow(root) {
+                    undo(world(root), store, order);
+                }
+            });
             message = message.action(Undo::new(scope, Some(order), button, press));
         }
-        message
+        for (label, run) in act.offers.clone() {
+            message = message.action(
+                Button::quiet(named(&label), label)
+                    .density(Density::Read)
+                    .on_click(super::clicked(cx, move |root| run(world(root)))),
+            );
+        }
+        let line = message
             .dismiss(
                 IconButton::new(named("dismiss"), icons::CLOSE, "Dismiss this message").on_click(
                     super::clicked(cx, move |root| store(world(root)).dismiss(order)),
                 ),
             )
-            .into_any_element()
+            .into_any_element();
+        (refusal, line)
     });
-    let mut shown: Vec<_> = lines.next().into_iter().collect();
-    let older: Vec<_> = lines.collect();
+    let mut shown = Vec::new();
+    // A refusal does not hide the result under it.
+    for (refusal, line) in lines.by_ref() {
+        shown.push(line);
+        if !refusal {
+            break;
+        }
+    }
+    let older: Vec<_> = lines.map(|(_, line)| line).collect();
     if !older.is_empty() {
         let title = match older.len() {
             1 => "1 older result".to_owned(),
@@ -68,8 +94,6 @@ pub fn acts<'a, W: 'static>(
     shown
 }
 
-/// A draft's state word and Discard at the left, its Save at the right, and why Save waits
-/// under them while the draft has changes. The parts' ids are `{id}-save` and `{id}-discard`.
 #[derive(IntoElement)]
 #[must_use = "place it with the fields it saves"]
 pub struct SaveBar {
@@ -81,6 +105,7 @@ pub struct SaveBar {
     key: bool,
     on_save: Option<OnClick>,
     on_discard: Option<OnClick>,
+    on_cancel: Option<OnClick>,
 }
 
 impl SaveBar {
@@ -99,30 +124,14 @@ impl SaveBar {
             key: true,
             on_save: None,
             on_discard: None,
+            on_cancel: None,
         }
     }
 
-    /// Whether Ctrl+S is this form's: one form on screen at a time.
-    pub fn key(mut self, owns: bool) -> Self {
-        self.key = owns;
-        self
-    }
-
-    pub fn on_save(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_save = Some(std::rc::Rc::new(handler));
-        self
-    }
-
-    pub fn on_discard(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_discard = Some(std::rc::Rc::new(handler));
-        self
-    }
+    properties! { key(bool), }
+    event_handler!(on_save(&gpui::ClickEvent));
+    event_handler!(on_discard(&gpui::ClickEvent));
+    event_handler!(on_cancel(&gpui::ClickEvent));
 }
 
 impl RenderOnce for SaveBar {
@@ -142,6 +151,10 @@ impl RenderOnce for SaveBar {
                 Button::quiet(part("discard"), label)
                     .on_click(move |event, window, cx| on_discard(event, window, cx))
             });
+        let cancel = self.on_cancel.filter(|_| discard.is_none()).map(|click| {
+            Button::quiet(part("cancel"), "Cancel")
+                .on_click(move |event, window, cx| click(event, window, cx))
+        });
         super::v_flex()
             .child(
                 super::h_flex()
@@ -150,6 +163,7 @@ impl RenderOnce for SaveBar {
                     .py(XS)
                     .child(super::status(&self.word))
                     .children(discard)
+                    .children(cancel)
                     .child(div().flex_1())
                     .child(save),
             )

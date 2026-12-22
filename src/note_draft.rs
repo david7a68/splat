@@ -753,7 +753,7 @@ mod tests {
     #[test]
     fn a_draft_is_due_after_a_pause_and_within_ten_seconds() {
         let start = Instant::now();
-        let at = |tenths| start + Duration::from_millis(tenths * 100);
+        let at = |tenths: u64| start + Duration::from_millis(tenths * 100);
         let mut draft = Draft::of_text(Path::new("Road.md"), Plain, None, "Road.".into()).unwrap();
         assert!(!draft.due_at(at(999)));
         draft.edited_at(start);

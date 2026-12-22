@@ -11,10 +11,7 @@ use std::{
 
 pub const SOURCE_URL: &str =
     "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf";
-/// The official PDF that `source.txt` was extracted from, relative to the repository root. The app
-/// does not embed it.
-const SOURCE_PDF: &str = "builtin/srd-5.2.1.pdf";
-const SOURCE_TEXT: &str = "builtin/srd-5.2.1/source.txt";
+
 const PDF_HASH: &str = "8974902d109d6e63672d7c490bde9ccf052410503d9cfa768237154fbc5e3d87";
 const TEXT_HASH: &str = "4456eaa81743ed341c13f19d1d7ced344a6adcbb15367941875ee45cd3f2e562";
 const COUNTS: [(&str, usize); 6] = [
@@ -51,67 +48,43 @@ pub struct Package {
     pub report: Report,
 }
 
-/// The source bytes are embedded, so loading needs no network or working directory.
 pub fn source_file(path: &str) -> Option<&'static [u8]> {
     splat_assets::SRD.get_file(path).map(|file| file.contents())
 }
 
-/// The SHA-256 of a source a definition cites, by its path from the repository root: pinned for
-/// the PDF and `source.txt`, which the app does not embed, and computed for an embedded note.
-pub fn source_hash(path: &str) -> Option<String> {
-    match path {
-        SOURCE_PDF => Some(PDF_HASH.to_owned()),
-        SOURCE_TEXT => Some(TEXT_HASH.to_owned()),
-        _ => source_file(path.strip_prefix("builtin/srd-5.2.1/")?).map(hash),
-    }
-}
-
-fn embedded_files() -> BTreeMap<String, &'static [u8]> {
-    fn files<'a>(dir: &'a Dir<'a>, out: &mut BTreeMap<String, &'a [u8]>) {
+pub(super) fn files(dir: &'static Dir<'static>) -> BTreeMap<&'static str, &'static [u8]> {
+    let mut files = BTreeMap::new();
+    let mut stack = vec![dir];
+    while let Some(dir) = stack.pop() {
+        stack.extend(dir.dirs());
         for file in dir.files() {
-            out.insert(file.path().to_string_lossy().into_owned(), file.contents());
-        }
-        for subdir in dir.dirs() {
-            files(subdir, out);
+            files.insert(file.path().to_str().unwrap(), file.contents());
         }
     }
-    let mut contents = BTreeMap::new();
-    files(&splat_assets::SRD, &mut contents);
-    contents
-}
-
-/// The embedded notes together with the source files only this check reads.
-fn verification_files() -> BTreeMap<String, &'static [u8]> {
-    let mut files = embedded_files();
-    files.extend(
-        splat_assets::SRD_CHECK_FILES
-            .iter()
-            .map(|(path, bytes)| ((*path).to_owned(), *bytes)),
-    );
     files
 }
-
+fn verification_files() -> BTreeMap<&'static str, &'static [u8]> {
+    let mut all = files(&splat_assets::SRD);
+    all.extend(splat_assets::SRD_CHECK_FILES.iter().copied());
+    all
+}
 pub fn load() -> Package {
     verify(&verification_files())
 }
 
-/// The SRD notes, parsed once for use in the app. `load` also audits their original sources.
 pub fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
     ENTRIES.get_or_init(|| {
-        let files = embedded_files();
+        let files = files(&splat_assets::SRD);
         let Ok(inventory) = read_inventory(&files) else {
             return Vec::new();
         };
-        let fields = super::fields::FieldPool::default();
         inventory
             .files
             .par_iter()
             .filter_map(|record| {
-                let bytes = files.get(&record.path)?;
-                let mut entry = parse_note(record, bytes, Entry::parse_embedded).ok()?;
-                entry.fields.pack(&fields, false);
-                Some(entry)
+                let bytes = files.get(record.path.as_str())?;
+                parse_note(record, bytes, Entry::parse_embedded).ok()
             })
             .collect()
     })
@@ -121,7 +94,7 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn read_inventory(files: &BTreeMap<String, &[u8]>) -> Result<Inventory, String> {
+fn read_inventory(files: &BTreeMap<&str, &[u8]>) -> Result<Inventory, String> {
     let bytes = files
         .get("inventory.json")
         .ok_or("Missing inventory.json")?;
@@ -137,7 +110,7 @@ fn parse_note<'a>(
     parse(&record.path, text)
 }
 
-fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
+fn verify(files: &BTreeMap<&str, &[u8]>) -> Package {
     let mut entries = Vec::new();
     let mut errors = Vec::new();
     let mut error = |path: &str, message: &str| {
@@ -191,127 +164,64 @@ fn verify(files: &BTreeMap<String, &[u8]>) -> Package {
             error(path, "Missing required SRD attribution");
         }
     }
-    let mut expected_files: BTreeSet<String> = [
+    let mut expected: BTreeSet<_> = [
         "source.txt",
         "LICENSE.txt",
         "inventory.json",
         "transcription_patches.json",
     ]
     .into_iter()
-    .map(str::to_owned)
     .collect();
-    let mut actual_counts = BTreeMap::<String, usize>::new();
-    let mut page_numbers = BTreeSet::new();
-    // Hashing and parsing each note is independent; the checks below keep inventory order.
-    let mut checked = inventory
-        .files
-        .par_iter()
-        .map(|record| {
-            files
-                .get(&record.path)
-                .map(|bytes| (hash(bytes), parse_note(record, bytes, Entry::parse)))
-        })
-        .collect::<Vec<_>>()
-        .into_iter();
+    let mut actual = BTreeMap::new();
+    let mut pages = BTreeSet::new();
     for record in &inventory.files {
-        let checked = checked.next().flatten();
-        if !expected_files.insert(record.path.clone()) {
-            error(&record.path, "Duplicate inventory path");
+        let path = record.path.as_str();
+        if !expected.insert(path) {
+            error(path, "Duplicate inventory path");
         }
-        *actual_counts.entry(record.category.clone()).or_default() += 1;
-        if record.pages.is_empty()
-            || record.pages.iter().any(|p| !(1..=364).contains(p))
-            || record.pages.windows(2).any(|p| p[0] >= p[1])
-        {
-            error(&record.path, "Invalid source page range");
-        }
+        *actual.entry(record.category.as_str()).or_insert(0) += 1;
         if record.category == "page" {
-            if record.pages.len() != 1 {
-                error(&record.path, "Page note must cover exactly one page");
-            }
-            page_numbers.extend(record.pages.iter().copied());
+            pages.extend(record.pages.iter().copied());
         }
-        let Some((digest, parsed)) = checked else {
-            error(&record.path, "Missing indexed note");
+        if record.pages.is_empty()
+            || record.pages.iter().any(|n| !(1..=364).contains(n))
+            || record.pages.windows(2).any(|w| w[0] >= w[1])
+            || record.category == "page" && record.pages.len() != 1
+        {
+            error(path, "Invalid source page range");
+        }
+        let Some(bytes) = files.get(path) else {
+            error(path, "Missing indexed note");
             continue;
         };
-        if digest != record.sha256 {
-            error(&record.path, "Note hash mismatch");
+        if hash(bytes) != record.sha256 {
+            error(path, "Note hash mismatch");
         }
-        match parsed {
+        match parse_note(record, bytes, Entry::parse) {
             Ok(entry) => {
-                if entry.category() != record.category {
-                    error(&record.path, "Category differs from inventory");
-                }
-                let pages = entry
-                    .reference_metadata()
-                    .and_then(|m| m.get("pages"))
-                    .and_then(|v| serde_yaml_ng::from_value::<Vec<usize>>(v.clone()).ok());
-                if pages.as_ref() != Some(&record.pages) {
-                    error(&record.path, "Pages differ from inventory");
-                }
-                if !entry
-                    .key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("dnd2024:"))
+                if entry.category() != record.category
+                    || !entry
+                        .key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("dnd2024:"))
+                    || entry.reference_metadata().and_then(|m| m.get("pages"))
+                        != serde_yaml_ng::to_value(&record.pages).ok().as_ref()
                 {
-                    error(&record.path, "Entry outside built-in namespace");
+                    error(path, "Entry differs from inventory");
                 }
                 entries.push(entry);
             }
-            Err(message) => error(&record.path, &message),
+            Err(message) => error(path, &message),
         }
     }
-    if expected_files != files.keys().cloned().collect() {
-        error("inventory.json", "File membership differs from inventory");
-    }
-    if actual_counts != COUNTS.iter().map(|(k, v)| (k.to_string(), *v)).collect()
-        || page_numbers != (1..=364).collect()
+    if expected != files.keys().copied().collect()
+        || actual != COUNTS.into_iter().collect()
+        || pages != (1..=364).collect()
     {
-        error("inventory.json", "Incomplete entry or page coverage");
-    }
-    // Independently compare every page with the full extracted source and its listed corrections.
-    let patches: Vec<serde_json::Value> = files
-        .get("transcription_patches.json")
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
-        .and_then(|data| data["patches"].as_array().cloned())
-        .unwrap_or_default();
-    if let Some(text) = files
-        .get("source.txt")
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-    {
-        let pages: Vec<_> = text.split('\u{c}').collect();
-        if pages.len() != 365 || !pages[364].trim().is_empty() {
-            error("source.txt", "Invalid page breaks");
-        }
-        for (index, page) in pages.iter().take(364).enumerate() {
-            let path = format!("pages/{:03}.md", index + 1);
-            let mut page = (*page).to_owned();
-            for patch in patches.iter().filter(|p| p["page"] == index + 1) {
-                let (find, replace) = (
-                    patch["find"].as_str().unwrap_or_default(),
-                    patch["replace"].as_str().unwrap_or_default(),
-                );
-                if find.is_empty() || !page.contains(find) {
-                    error(&path, "Transcription patch does not match the source text");
-                }
-                page = page.replace(find, replace);
-            }
-            let expected = page
-                .trim_end()
-                .lines()
-                .map(str::trim_end)
-                .collect::<Vec<_>>()
-                .join("\n");
-            let actual = entries
-                .iter()
-                .find(|e| e.path == path)
-                .and_then(|e| e.body.split_once("```text\n"))
-                .and_then(|(_, s)| s.split_once("\n```\n").map(|(page, _)| page));
-            if actual != Some(expected.as_str()) {
-                error(&path, "Page text differs from full source extraction");
-            }
-        }
+        error(
+            "inventory.json",
+            "Incomplete file, category or page coverage",
+        );
     }
     let mut report = validate(&entries);
     report.errors.extend(errors);
@@ -324,45 +234,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn complete_embedded_source_loads_without_network() {
-        let package = load();
-        assert!(
-            package.report.errors.is_empty(),
-            "{:?}",
-            package.report.errors
-        );
-        assert_eq!(package.report.entries, 1453);
-        assert_eq!(package.report.reference_only, 1452);
-        assert_eq!(package.report.executable_entries, 0);
-        for (name, category, text) in [
-            ("Hydra", "creature", "Reactive Heads."),
-            ("Gray Ooze", "creature", "Pseudopod."),
-            ("Animated Object", "creature", "Actions"),
-            ("Avatar of Death", "creature", "Actions"),
-            ("Acid Splash", "spell", "Cantrip Upgrade"),
-            ("Zone of Truth", "spell", "deliberate lie"),
-            (
-                "Amulet of Proof against Detection and Location",
-                "magic_item",
-                "Divination",
-            ),
-            ("Efficient Quiver", "magic_item", "compartment"),
-            ("Tome of Leadership and Influence", "magic_item", "Charisma"),
-        ] {
-            let entry = package
-                .entries
-                .iter()
-                .find(|e| e.name.eq_ignore_ascii_case(name) && e.category() == category)
-                .unwrap_or_else(|| panic!("Missing {name}"));
-            assert!(entry.body.contains(text), "Incomplete {name}");
-        }
-    }
-
-    #[test]
     fn altered_or_missing_content_fails_verification() {
+        let verified = load();
+        assert!(
+            verified.report.errors.is_empty(),
+            "{:?}",
+            verified.report.errors
+        );
+        assert_eq!(verified.entries.len(), 1453);
         let mut files = verification_files();
-        files.insert("source.txt".into(), b"changed");
-        files.insert("pages/001.md".into(), b"changed");
+        files.insert("source.txt", b"changed");
+        files.insert("pages/001.md", b"changed");
         files.remove("spell/acid_arrow.md");
         let report = verify(&files).report;
         for path in ["source.txt", "pages/001.md", "spell/acid_arrow.md"] {

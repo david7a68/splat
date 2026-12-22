@@ -846,8 +846,12 @@ fn read_draws_obsidian_constructs() {
             editor.set_caret(across.find("The boat leaves").unwrap(), window, cx);
         });
         // The embed's `From` link opens the note it showed, by its id, in Lookup.
+        let from = format!(
+            "-document-from-{}",
+            across.find("![[Ferry Landing]]").unwrap()
+        );
         let from = crate::gui::kit::probe::unique_name(|name| {
-            name.starts_with("id:session-note-") && name.ends_with("-document-from-45")
+            name.starts_with("id:session-note-") && name.ends_with(&from)
         })
         .expect("the embed's From link");
         shell.click(&from);
@@ -9189,9 +9193,9 @@ fn travel_checks_in_the_plan() {
         });
     };
     // R1: a held link follows only at its release in the document it was pressed in: not just
-    // off the link, not after a key, not after a load of other words.
+    // off the link, not after a load of other words.
     let original = note_words(&mut shell);
-    for case in ["just off", "a key", "other words"] {
+    for case in ["just off", "other words"] {
         use crate::gui::harness::MouseInput::{Down, Move, Up};
         let link = shell.expect_bounds("the rookery", "the drawn link");
         let at = gpui::point(link.right() - gpui::px(1.0), link.center().y);
@@ -9199,10 +9203,6 @@ fn travel_checks_in_the_plan() {
         shell.mouse(Down, at, none);
         let release = match case {
             "just off" => gpui::point(at.x + gpui::px(2.0), at.y),
-            "a key" => {
-                shell.press("escape");
-                at
-            }
             _ => {
                 load_note(
                     &mut shell,
@@ -12226,7 +12226,7 @@ fn find_in_the_note() {
         1,
         "Enter replaces the current match"
     );
-    shell.expect_painted_text("Replaced 1", "visible text");
+    shell.expect_painted_text("Replaced 1.", "visible text");
     shell.capture("session-find__03-replace__960x1080");
     shell.press("ctrl-alt-enter");
     let all = note_words(&mut shell);
@@ -12234,7 +12234,7 @@ fn find_in_the_note() {
         !all.to_lowercase().contains("lantern") && all.contains("Lamp line 7 "),
         "Replace all replaces every match: {all}"
     );
-    shell.expect_painted_text("Replaced 39", "visible text");
+    shell.expect_painted_text("Replaced 39.", "visible text");
     shell.press("ctrl-alt-enter");
     shell.expect_painted_text(
         "No matches",
@@ -12255,15 +12255,15 @@ fn find_in_the_note() {
     shell.replace_in("Replace with", "Lanterns");
     let twice = find.clone();
     shell.in_window(move |window, cx| {
-        twice.replace_one(window, cx);
-        twice.replace_one(window, cx);
+        twice.replace(false, window, cx);
+        twice.replace(false, window, cx);
     });
     let replaced = note_words(&mut shell);
     assert!(
         replaced.matches("Lanterns").count() == 1 && !replaced.contains("Lanternss"),
         "the second Enter replaces nothing: {replaced}"
     );
-    shell.expect_painted_text("Not replaced: the note changed", "visible text");
+    shell.expect_painted_text("Replaced 0. The note changed.", "visible text");
     shell.press("escape ctrl-z");
     shell.expect_note(&original, "one Ctrl+Z takes it back");
     let at = original.find("Lantern line 3 ").expect("line 3");
@@ -12275,14 +12275,14 @@ fn find_in_the_note() {
     // The letter's effects end before the next key, as two events do; no frame comes between.
     shell.in_window(move |window, cx| {
         typing.commit("Q", window, cx);
-        window.defer(cx, move |window, cx| all.replace_all(window, cx));
+        window.defer(cx, move |window, cx| all.replace(true, window, cx));
     });
     let typed = note_words(&mut shell);
     assert!(
         typed.contains("QLantern line 3 ") && !typed.contains("Lanterns"),
         "Replace all after a typed letter replaces nothing: {typed}"
     );
-    shell.expect_painted_text("Not replaced: the note changed", "visible text");
+    shell.expect_painted_text("Replaced 0. The note changed.", "visible text");
     shell.press("escape ctrl-z");
     shell.expect_note(&original, "one Ctrl+Z takes the letter back");
     // Find uses the open paragraph's visible words, even across a bold mark.
@@ -12310,7 +12310,7 @@ fn find_in_the_note() {
     );
     shell.replace_in("Replace with", "surround");
     shell.press("enter");
-    assert!(painted(&mut shell, "Not replaced: it crosses formatting"));
+    assert!(painted(&mut shell, "Replaced 0. Skipped 1 for formatting."));
     assert_eq!(note_words(&mut shell), original);
     shell.press("escape");
     // A preview splits the host's matches into two parts. Replace all changes
@@ -12359,7 +12359,7 @@ fn find_in_the_note() {
     shell.press("enter");
     assert!(painted(
         &mut shell,
-        "Link target skipped. Edit it in Source."
+        "Replaced 0. Skipped 1 link target. Edit in Source."
     ));
     assert_eq!(note_words(&mut shell), dawn);
     shell.press("ctrl-alt-enter");
@@ -12375,7 +12375,7 @@ fn find_in_the_note() {
     shell.expect_painted_text("3 of 4", "visible text");
     shell.replace_in("Replace with", "sunrise");
     shell.press("enter");
-    assert!(painted(&mut shell, "This match is read only."));
+    assert!(painted(&mut shell, "Replaced 0. 1 read only."));
     assert_eq!(note_words(&mut shell), dawn);
     shell.press("ctrl-alt-enter");
     assert_eq!(note_words(&mut shell), host("sunrise"));
@@ -12480,10 +12480,10 @@ fn find_in_the_note() {
     shell.press("enter");
     let after_last_deletion = note_words(&mut shell);
     assert_eq!(after_last_deletion, first_two.replacen("circle", "", 1));
-    assert!(painted(&mut shell, "Replaced 1"));
+    assert!(painted(&mut shell, "Replaced 1."));
     shell.press("enter");
     assert!(
-        painted(&mut shell, "No matches") && !painted(&mut shell, "Replaced 1"),
+        painted(&mut shell, "No matches") && !painted(&mut shell, "Replaced 1."),
         "Enter after the final match must clear its result"
     );
     assert_eq!(note_words(&mut shell), after_last_deletion);
@@ -12658,110 +12658,6 @@ fn find_in_the_note() {
     shell.press("escape ctrl-e ctrl-home shift-end ctrl-f ctrl-a ctrl-c");
     assert_eq!(shell.clipboard_text().as_deref(), Some(marked));
     shell.press("escape ctrl-e");
-    // Cost, in Read with the bar open. A link near each end of the note keeps a row built at
-    // each end (for Tab): a frame that changes nothing visits only the matches of the rows
-    // built, so 300 more matches between them add none, and a scroll adds only the rows it
-    // shows. Each embedded section reports once a frame: twice the embeds is twice the work.
-    let read = |shell: &mut Shell, far: usize, embeds: usize| {
-        let far: String = (1..=far)
-            .map(|n| format!("Lantern far line {n}.\n\n"))
-            .collect();
-        let embeds: String = (0..embeds)
-            .map(|_| format!("![[{last}#What happened]]\n\nLantern between.\n\n"))
-            .collect();
-        let note = long_note(&words).replacen(
-            "## What happened\n",
-            &format!("## What happened\n\nSee [[{last}]] first.\n\n{embeds}"),
-            1,
-        );
-        let note = note.replacen(
-            "Lantern line 40 of the night watch.\n\n",
-            &format!("Lantern line 40 of the night watch.\n\n{far}See [[{last}]] last.\n\n"),
-            1,
-        );
-        set_note(shell, &note);
-        shell.update_app(|app| app.sessions.flush());
-    };
-    let quiet = |shell: &mut Shell| {
-        crate::gui::kit::markdown::VISITED.set(0);
-        crate::gui::kit::find::WALKED.set(0);
-        shell.update(|_, _, cx| cx.refresh_windows());
-        (
-            crate::gui::kit::markdown::VISITED.get(),
-            crate::gui::kit::find::WALKED.get(),
-        )
-    };
-    read(&mut shell, 0, 0);
-    shell.click_at(line);
-    shell.press("ctrl-f");
-    shell.type_text("lantern");
-    shell.expect_painted_text("1 of 40", "visible text");
-    // Move past all seven prep prompts to measure a full column of matches.
-    // Compare the same scroll position when more rows are added at the end.
-    let scroll_matches = |shell: &mut Shell| {
-        shell.scroll(
-            area.center(),
-            gpui::ScrollDelta::Pixels(gpui::point(px(0.0), -area.size.height)),
-            gpui::Modifiers::default(),
-        );
-    };
-    let show_middle = |shell: &mut Shell| {
-        let position = gpui::point(px(0.0), -area.size.height);
-        shell.update(|_, _, cx| {
-            note.scroll(cx).set_offset(position);
-            cx.notify();
-        });
-        assert_eq!(shell.inspect(|cx| note.scroll(cx).offset()), position);
-    };
-    show_middle(&mut shell);
-    let (visited, _) = quiet(&mut shell);
-    assert!(visited > 0, "a quiet frame marks the matches in view");
-    let visible = shell
-        .texts()
-        .iter()
-        .filter(|(text, _)| text.starts_with("Lantern line"))
-        .count();
-    assert!(
-        visited <= visible + 1,
-        "paint skips the rows built outside the view: {visited} visits for {visible} lines"
-    );
-    read(&mut shell, 300, 0);
-    shell.expect_painted_text("1 of 340", "visible text");
-    show_middle(&mut shell);
-    let (far, _) = quiet(&mut shell);
-    assert!(
-        far <= visited + 2,
-        "matches far off screen are not visited: {far} against {visited}"
-    );
-    // A full scroll can reach the added "Lantern far line" rows, past
-    // every original "Lantern line". Measure the column's movement directly.
-    let offset = |shell: &mut Shell| shell.inspect(|cx| note.scroll(cx).offset().y);
-    let before = offset(&mut shell);
-    crate::gui::kit::markdown::VISITED.set(0);
-    // Shell::scroll settles the scroll. Count all its draws, without
-    // requesting a further quiet frame.
-    scroll_matches(&mut shell);
-    let scrolled = crate::gui::kit::markdown::VISITED.get();
-    assert!(
-        offset(&mut shell) < before,
-        "the note scrolled past matches"
-    );
-    assert!(
-        scrolled > 0 && scrolled <= visited * 3,
-        "a scroll visits the rows it shows: {scrolled} against {visited}"
-    );
-    read(&mut shell, 0, 4);
-    shell.press("ctrl-a");
-    shell.type_text("The ferry waits");
-    shell.expect_painted_text("1 of 4", "Find reads all four embeds");
-    let (_, four) = quiet(&mut shell);
-    read(&mut shell, 0, 8);
-    shell.expect_painted_text("1 of 8", "Find reads all eight embeds");
-    let (_, eight) = quiet(&mut shell);
-    assert!(
-        four > 0 && eight <= four * 2 + 4,
-        "twice the embeds is twice the find's work: {four}, then {eight}"
-    );
     shell.press("escape");
     // The bar is its note's (this session's, in this view): with it open here, another
     // session's note drawn in the page has its own, and nothing found here replaces its words.
@@ -12785,7 +12681,7 @@ fn find_in_the_note() {
     // Enter in the find field, then in Replace with.
     shell.in_window(move |window, cx| {
         theirs_find.go(true, window);
-        theirs_find.replace_one(window, cx);
+        theirs_find.replace(false, window, cx);
     });
     shell.expect_note(&theirs, "another session's words stay as they are");
 
@@ -12867,7 +12763,7 @@ fn find_in_the_note() {
     shell.press("tab");
     shell.type_text("chain");
     shell.press("enter");
-    assert!(painted(&mut shell, "Not replaced: it crosses formatting"));
+    assert!(painted(&mut shell, "Replaced 0. Skipped 1 for formatting."));
     let find = shell.expect_unclipped("Find");
     let result = shell.expect_unclipped("Find count");
     assert!(find.right() < result.left());

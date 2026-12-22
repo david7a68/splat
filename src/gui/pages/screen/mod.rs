@@ -514,9 +514,6 @@ pub(crate) fn tiles_hidden(root: &mut SplatRoot, left: &Left) {
             .any(|key| key.grid().0 == grid && key.local_name() == tab),
     };
     root.app.trackers.tiles_hidden(&gone);
-    if matches!(left, Left::Removed { .. }) {
-        root.app.trackers.forget_tiles(&gone);
-    }
     // A rest asked in a party tab that left asks no more (its owner, `Rests::end_asks`).
     root.app.rests.end_asks(|asked_in| match asked_in {
         crate::rests::AskedIn::Tile { grid, tile } => gone(grid, tile),
@@ -973,23 +970,11 @@ pub(crate) fn render(
             (area, Some(band), tiles)
         }
     };
-    // A result a tile asked for is in that tile's scope: Lookup's copy of it (Trackers beside the
-    // grid shows the same result) gives way, so Ctrl+Z in the tile reaches it.
-    let mut asked = tiles;
-    if let Some(from @ crate::trackers::view::AskedIn::Tile { .. }) =
-        root.app.trackers.result_origin().cloned()
-    {
-        asked.extend(tracker_result(root, from, window, cx));
-    }
-    let mut lines: Vec<_> = std::mem::take(&mut root.pages.screen.embedded_results)
-        .into_iter()
-        .filter(|line| {
-            line.order
-                .is_none_or(|order| asked.iter().all(|tile| tile.order != Some(order)))
-        })
-        .collect();
+    let trackers = tracker_results(root, cx);
+    embed(root, trackers);
+    let mut lines = std::mem::take(&mut root.pages.screen.embedded_results);
     lines.extend(encounter_result(root, window, cx));
-    lines.extend(asked);
+    lines.extend(tiles);
     let results = footer(root, lines, window, cx);
     let dialog =
         settings::dialog(root, window, cx).or_else(|| arrange::rename_dialog(root, window, cx));
@@ -1339,6 +1324,16 @@ pub(crate) fn begin_results(root: &mut SplatRoot) {
     root.pages.screen.undo_widths.frame();
 }
 
+/// Put drawn results in the shared footer of this frame.
+pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
+    let lines = results.into_iter().map(|element| tile::PageLine {
+        order: None,
+        said: None,
+        element,
+    });
+    root.pages.screen.embedded_results.extend(lines);
+}
+
 /// Send lines from Lookup or Trackers to the shared footer while the DM screen is open. They are
 /// in Lookup's scope where Lookup is drawn (`lookup::State::undo_scope`): its tile's, or its
 /// panel's.
@@ -1401,52 +1396,22 @@ fn encounter_result(
     )
 }
 
-/// Keep the result reachable when its originating tab leaves the grid.
-fn tracker_result(
-    root: &mut SplatRoot,
-    from: crate::trackers::view::AskedIn,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<tile::PageLine> {
-    use crate::design::outcome::{Messages, PaneFrame};
-    use crate::trackers::view;
-
-    // The action belongs to one tab. Only its visible tile owns the shortcut.
-    // With the tab hidden the Undo button remains available in the footer.
-    let scope = root
-        .pages
-        .screen
-        .loaded
-        .iter()
-        .flat_map(|loaded| loaded.tiles.values())
-        .filter_map(|tile| tile.presented.as_ref())
-        .find(|shown| shown.is_current(root) && tiles::asked_in(shown.key()) == from)
-        .map(|shown| tile::scope(shown.key()))
-        .unwrap_or_else(|| kit::UndoScope::new("screen-hidden-tracker"));
-
-    let frame = PaneFrame::new();
-    let Some(line) = view::kept(&frame, &root.app.trackers) else {
-        return Vec::new();
+/// The trackers' results. Ctrl+Z reaches them in the tile, or the Lookup, that acted last; with
+/// that tile hidden their Undo stays in the footer.
+fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+    let from = &root.app.trackers.pressed_in;
+    let tiles = root.pages.screen.loaded.iter();
+    let scope = if *from == crate::trackers::view::AskedIn::Trackers {
+        root.pages.lookup.undo_scope()
+    } else {
+        tiles
+            .flat_map(|loaded| loaded.tiles.values())
+            .filter_map(|tile| tile.presented.as_ref())
+            .find(|shown| shown.is_current(root) && tiles::asked_in(shown.key()) == *from)
+            .map(|shown| tile::scope(shown.key()))
+            .unwrap_or_else(|| kit::UndoScope::new("screen-hidden-tracker"))
     };
-    let mut messages = Messages::new();
-    messages.kept(line);
-    let lines = messages.into_plain();
-    result_elements(
-        root,
-        window,
-        cx,
-        "screen-tracker-result",
-        &scope,
-        lines,
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            if root.app.page == crate::Page::Screen
-                && let Some(ticket) = press.ticket
-            {
-                super::trackers::press_footer(root, from.clone(), press.id, &ticket);
-                cx.notify();
-            }
-        }),
-    )
+    super::trackers::results(root, &scope, cx)
 }
 
 /// Show the layout result where the DM pinned the reference. The layout
