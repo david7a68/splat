@@ -1,12 +1,10 @@
-//! One note's words over time, as its draft (`NoteBody`) keeps them and its views follow them:
-//! revisions, the changes between them, the DM's edits and the steps of Undo.
-use super::{Selection, common, floor_boundary, folds::FoldOwner};
+//! One note's words over time: revisions, the changes between them, the DM's edits and the steps of Undo.
+use super::{Selection, common, folds::FoldOwner};
 use crate::note_draft::headings::{self, SharedHeadings};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-/// One state of one note's words: no two states share a revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BodyRevision(u64);
 
@@ -16,7 +14,6 @@ impl BodyRevision {
     }
 }
 
-/// Bytes `at..at + old` became `new` bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change {
     pub at: usize,
@@ -46,7 +43,6 @@ impl Change {
     }
 }
 
-/// The changes from `old` to `new`, line by line, each in the words the ones before it leave.
 pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
     let lines = |words| str::split_inclusive(words, '\n').collect::<Vec<_>>();
     let (a, b) = (lines(old), lines(new));
@@ -72,41 +68,34 @@ pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
     changes
 }
 
-/// A selection a write leaves, and whether it is in a table cell's own text area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub selection: Selection,
     pub cell: bool,
 }
 
-/// One write: the changes it made from revision `from`, and the selection it states.
 #[derive(Clone, Debug)]
 pub(crate) struct Logged {
     pub from: BodyRevision,
     pub to: BodyRevision,
     pub changes: Vec<Change>,
     pub selection: Option<Placement>,
-    /// A step of Undo: its selection is for the view that asked.
     pub step: bool,
     /// Words from the file: a view takes them whole, but an edit under way is carried.
     pub load: bool,
 }
 
-/// The note as a view follows it.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub words: Arc<str>,
     pub revision: BodyRevision,
-    /// The revision of the last words read from the file.
     pub load: BodyRevision,
-    /// The draft's folds. Each editor puts its own view's owner here in its copy.
     pub folds: FoldOwner,
     pub(crate) log: Arc<[Logged]>,
     pub(crate) headings: Arc<OnceLock<SharedHeadings>>,
 }
 
 impl Snapshot {
-    /// Read once for this revision.
     pub fn headings(&self) -> SharedHeadings {
         self.headings
             .get_or_init(|| headings::shared(&self.words))
@@ -114,9 +103,8 @@ impl Snapshot {
     }
 }
 
-/// The changes from revision `at` to the snapshot, each with the selection it states. `None`
-/// when the log does not reach back: the view takes the words whole. `asked` is the step of Undo
-/// or Redo this view asked for; it keeps its own place through any other step.
+/// The changes from revision `at`, each with the selection it states. `None` when the log does
+/// not reach back. A view takes the selection of a step of Undo only when it `asked` for it.
 pub fn path(
     snapshot: &Snapshot,
     at: BodyRevision,
@@ -143,18 +131,12 @@ pub fn path(
     Some(path)
 }
 
-/// How the DM's edit meets the step before it in the typing history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Joining {
-    /// It may join the last step.
     Continues,
-    /// The caret moved since: a step of its own, which the next edit may join.
     AfterMove,
-    /// A task box pressed: a step of its own, and the selection stays.
     Task,
-    /// The first letters on a fresh line, which the next letters join.
     NewThought,
-    /// A step of its own that nothing joins.
     Alone,
     /// The file behind a link was removed: no step may bring the link back.
     UndoFile,
@@ -162,7 +144,6 @@ pub enum Joining {
     Cancel,
 }
 
-/// What a write of a link means for the typing history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkEdit {
     Insert,
@@ -170,7 +151,6 @@ pub enum LinkEdit {
     Cancel(Selection),
 }
 
-/// The DM's edit from a view, in bytes of the whole note: `range` becomes `text`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edit {
     pub range: Range<usize>,
@@ -178,14 +158,12 @@ pub struct Edit {
     pub before: Selection,
     pub after: Selection,
     pub joining: Joining,
-    /// The view edited one table cell.
     pub cell: bool,
     /// It holds only on the words its view drew: from older words it changes nothing.
     pub exact: bool,
 }
 
 impl Edit {
-    /// A step of its own.
     pub fn alone(range: Range<usize>, text: String, before: Selection, after: Selection) -> Self {
         Self {
             range,
@@ -198,7 +176,6 @@ impl Edit {
         }
     }
 
-    /// A step of its own that no newer words can carry.
     pub(super) fn exact(
         range: Range<usize>,
         text: String,
@@ -211,7 +188,6 @@ impl Edit {
         }
     }
 
-    /// The task box whose `[` is at `at`, set to `done`.
     pub fn task(at: usize, done: bool) -> Self {
         let caret = Selection::caret(at);
         let mark = if done { "x" } else { " " };
@@ -221,10 +197,8 @@ impl Edit {
         }
     }
 
-    /// The words typed, when the edit put words in and took none out.
     pub fn typed(&self) -> Option<&str> {
         let text = match self.joining {
-            // A slash on a new line still opens the command picker.
             Joining::NewThought => self.text.trim_matches('\n'),
             _ => &self.text,
         };
@@ -232,19 +206,15 @@ impl Edit {
     }
 }
 
-/// What the draft did with an edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Applied {
     pub revision: BodyRevision,
     /// The revision it was made on. After a carried edit the view follows the draft from here.
     pub from: BodyRevision,
-    /// The draft changed the edit before it made it: the view's words were older.
     pub carried: bool,
-    /// The edit changed the words.
     pub made: bool,
 }
 
-/// One step of the typing history: `old` at byte `at` became `new`.
 #[derive(Clone, Debug)]
 pub(crate) struct Step {
     pub at: usize,
@@ -255,7 +225,6 @@ pub(crate) struct Step {
     pub open: Open,
 }
 
-/// Which edit may still join a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Open {
     Typing(Instant),
@@ -265,32 +234,25 @@ pub(crate) enum Open {
 
 impl Open {
     pub fn of(joining: Joining, old: &str, new: &str) -> Self {
-        match joining {
-            Joining::NewThought => Self::Typing(Instant::now()),
-            Joining::Continues | Joining::AfterMove if !new.contains('\n') => {
-                if new.len() > TYPED_BYTES {
-                    Self::Closed
-                } else if !new.is_empty() {
-                    Self::Typing(Instant::now())
-                } else if !old.contains('\n') {
-                    Self::Deleting
-                } else {
-                    Self::Closed
-                }
-            }
-            _ => Self::Closed,
+        let typed = matches!(joining, Joining::Continues | Joining::AfterMove)
+            && !new.contains('\n')
+            && new.len() <= TYPED_BYTES;
+        if joining == Joining::NewThought || (typed && !new.is_empty()) {
+            Self::Typing(Instant::now())
+        } else if typed && !old.contains('\n') {
+            Self::Deleting
+        } else {
+            Self::Closed
         }
     }
 }
 
 const TYPING_PAUSE: Duration = Duration::from_millis(1_500);
-/// A long run of typing breaks at the next word, so one Undo never takes a whole paragraph.
 const WORD_BREAK_BYTES: usize = 80;
 /// A longer insert is a paste: a step of its own.
 const TYPED_BYTES: usize = 32;
 
 impl Step {
-    /// Join `next`: typing on at the caret, or a delete right beside this one.
     pub fn join(&mut self, next: &Self) -> bool {
         if self.after != next.before {
             return false;
@@ -320,15 +282,12 @@ impl Step {
     }
 }
 
-/// A range of the note kept for a later event, read back only while the words are unchanged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub(crate) range: Range<usize>,
     pub(crate) revision: BodyRevision,
 }
 
-/// The selection `range`, clipped into `words`.
 pub fn selection_in(words: &str, range: Range<usize>, reversed: bool) -> Selection {
-    let clip = |at: usize| floor_boundary(words, at);
-    Selection::of(clip(range.start)..clip(range.end), reversed)
+    Selection::of(range, reversed).clipped(words)
 }

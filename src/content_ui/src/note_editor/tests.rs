@@ -1,7 +1,7 @@
 use super::history::{BodyRevision, path};
 use super::markdown_keys::{
     MarkdownKey,
-    samples::{boundary, note},
+    tests::samples::{boundary, note},
 };
 use super::*;
 use crate::note_draft::NoteBody;
@@ -32,6 +32,7 @@ impl Doc {
 
     /// Replace bytes of the displayed text, as a key or a paste does.
     pub fn put(&mut self, range: Range<usize>, words: &str) {
+        let (old, seat) = (self.words.to_string(), self.model.seat().unwrap().range());
         let mut text = self.model.display().unwrap().text.to_owned();
         text.replace_range(range.clone(), words);
         let caret = Selection::caret(range.start + words.len());
@@ -39,6 +40,8 @@ impl Doc {
             self.hand(edit);
         }
         self.model.settle();
+        let new = self.words.as_str();
+        assert!(new.starts_with(&old[..seat.start]) && new.ends_with(&old[seat.end..]));
     }
 
     pub fn type_words(&mut self, words: &str) {
@@ -562,6 +565,12 @@ fn a_hold_keeps_the_seat_until_it_ends() {
     assert_eq!(model.drawn_selection(), [1..three, three + 11..five + 1]);
     model.end_hold(None);
     assert_eq!(model.selection(), Some(select(1..five + 1, true)));
+    // In the open block a hold keeps its exact bytes.
+    let label = at("the ford") + 2;
+    model.set_selection(Selection::caret(five));
+    model.hold(NoteByte(label), NoteByte(five));
+    model.end_hold(None);
+    assert_eq!(model.selection(), Some(select(five..label, true)));
     // At rest a hold has no seat. It takes a link whole, but in Source its exact bytes.
     for (literal, range) in [
         (false, at("[the")..at(" now")),

@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// A write that was made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wrote(Arc<FileAct<Option<String>, String>>);
 
@@ -32,7 +31,6 @@ impl Wrote {
     }
 }
 
-/// A write that replaced a file, so there are bytes to put back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriteUndo(Arc<FileAct<String, String>>);
 
@@ -67,11 +65,11 @@ impl WriteUndo {
     }
 
     pub fn restore_session(&self) -> Result<(), String> {
-        restore(self, None, self.path()).map_err(|error| error.session_words(self.path()))
+        restore(self, None, self.path())
+            .map_err(|error| error.explain(self.path(), Action::RestoreSession))
     }
 }
 
-/// Why a write was not made.
 #[derive(Debug)]
 pub enum Refusal {
     Disk(file_batch::Refusal),
@@ -79,7 +77,6 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// `None` when the file changed: the editor asks the DM to choose.
     pub fn save_words(self) -> Option<String> {
         match self {
             Self::Reason(words) => Some(words),
@@ -87,7 +84,7 @@ impl Refusal {
         }
     }
 
-    fn explain(self, path: &Path, action: Action<'_>) -> String {
+    pub(crate) fn explain(self, path: &Path, action: Action<'_>) -> String {
         match self {
             Self::Reason(words) => words,
             Self::Disk(error) => error.explain(path, action),
@@ -95,19 +92,7 @@ impl Refusal {
     }
 
     pub fn note_words(self, relative: &str) -> String {
-        self.file_words(Path::new(relative))
-    }
-
-    pub(crate) fn file_words(self, path: &Path) -> String {
-        self.explain(path, Action::Entry)
-    }
-
-    pub(crate) fn session_words(self, path: &Path) -> String {
-        self.explain(path, Action::RestoreSession)
-    }
-
-    pub(crate) fn link_words(self, relative: &str) -> String {
-        self.explain(Path::new(relative), Action::UpdateLinks)
+        self.explain(Path::new(relative), Action::Entry)
     }
 }
 
@@ -141,11 +126,8 @@ pub fn write_guarded(
     after: &str,
 ) -> Result<Wrote, Refusal> {
     writable(root, path)?;
-    let act = completed(
-        path,
-        FileAct::save(path, expected.map(str::to_owned), after),
-    )?;
-    Ok(Wrote(Arc::new(act)))
+    let act = FileAct::save(path, expected.map(str::to_owned), after);
+    Ok(Wrote(Arc::new(completed(path, act)?)))
 }
 
 pub(crate) fn replace(
@@ -159,7 +141,6 @@ pub(crate) fn replace(
     Ok(WriteUndo(Arc::new(act)))
 }
 
-/// Put back the bytes that `undo` replaced, in the file at `path` now.
 pub fn restore(undo: &WriteUndo, root: Option<&Path>, path: &Path) -> Result<(), Refusal> {
     writable(root, path)?;
     let back = undo.0.restore_at(path).expect("one replacement");
@@ -171,7 +152,6 @@ pub fn restore_entry(undo: &WriteUndo, root: &Path, relative: &str) -> Result<()
         .map_err(|error| error.note_words(relative))
 }
 
-/// Undo an act on `relative` and the other files it wrote.
 pub fn restore_files(act: &FileAct, root: &Path, relative: &str) -> Result<(), String> {
     writable(Some(root), &note_path(root, relative)?)
         .map_err(|error| error.note_words(relative))?;
@@ -230,7 +210,6 @@ impl FileUndoLock {
     }
 }
 
-/// The new note made of a copy that had another note's id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeparationOwner<S> {
     scope: S,
@@ -272,12 +251,10 @@ impl<S: Clone + Eq, T: Separated> Separation<S, T> {
         locks: impl IntoIterator<Item = &'a FileUndoLock>,
     ) -> Option<&'static Sentence> {
         let path = &self.act().files()[0].path;
-        locks
-            .into_iter()
-            .any(|lock| {
-                lock.any_note || lock.notes.contains(&self.owner.note) || lock.paths.contains(path)
-            })
-            .then_some(&UNDO_WAITS_FOR_DRAFT)
+        let holds = |lock: &FileUndoLock| {
+            lock.any_note || lock.notes.contains(&self.owner.note) || lock.paths.contains(path)
+        };
+        (locks.into_iter().any(holds)).then_some(&UNDO_WAITS_FOR_DRAFT)
     }
 
     pub fn undo_step<'a, A>(
@@ -303,7 +280,6 @@ where
     }
 }
 
-/// The separations of `scope`, each with the name of its file and its Undo.
 pub fn named_separations<'a, S: 'a, T: Separated + 'a>(
     frame: &PaneFrame,
     store: &'a Results<SeparationOwner<S>, Separation<S, T>>,

@@ -11,7 +11,6 @@ use crate::note_editor::{Selection, floor_boundary, normalise_line_endings};
 use std::ops::Range;
 use std::sync::OnceLock;
 
-/// How many writes the log keeps: a view further behind takes the words whole.
 const LOG: usize = 64;
 
 #[derive(Debug)]
@@ -26,7 +25,6 @@ pub struct NoteBody {
     read: Read,
 }
 
-/// What this revision's words were read for.
 #[derive(Clone, Debug, Default)]
 struct Read {
     snapshot: OnceLock<Snapshot>,
@@ -79,19 +77,16 @@ impl NoteBody {
         *self.read.counted.get_or_init(|| word_count(&self.text))
     }
 
-    /// The Timeline event ids the words link to.
     pub fn mentions(&self) -> &[String] {
         self.read
             .mentions
             .get_or_init(|| splat_campaign::timeline::referenced_ids(&self.text))
     }
 
-    /// How many steps Undo and Redo can take.
     pub fn steps(&self) -> (usize, usize) {
         (self.done.len(), self.undone.len())
     }
 
-    /// `range` of the words at revision `at`, kept for a later event.
     pub fn place(&self, at: BodyRevision, range: Range<usize>) -> Option<Place> {
         (at == self.revision && self.text.get(range.clone()).is_some()).then_some(Place {
             range,
@@ -123,8 +118,6 @@ impl NoteBody {
         self.read = Read::default();
     }
 
-    /// The DM's edit from a view whose words are revision `base`. An edit from older words is
-    /// carried to its place now.
     pub fn edit(&mut self, base: BodyRevision, edit: Edit) -> Applied {
         self.edit_as(base, edit, false)
     }
@@ -228,7 +221,6 @@ impl NoteBody {
         }
     }
 
-    /// The app's own write: one step of the typing history.
     pub fn own<R>(&mut self, write: impl FnOnce(&mut TextDraft) -> R) -> R {
         let mut words = TextDraft::new(self.text.as_str());
         let result = write(&mut words);
@@ -236,8 +228,6 @@ impl NoteBody {
         result
     }
 
-    /// The app's own write of the whole words, `after` the selection it leaves. False when the
-    /// words are the same.
     pub fn own_words(
         &mut self,
         words: impl Into<String>,
@@ -268,7 +258,6 @@ impl NoteBody {
         true
     }
 
-    /// An act's write, or its Undo's: the typing history ends.
     pub fn act(&mut self, words: &str) {
         let new = normalise_line_endings(words);
         let changes = changes_between(&self.text, &new);
@@ -278,7 +267,6 @@ impl NoteBody {
         self.wrote(changes, None, false);
     }
 
-    /// Words from the file: the typing history ends, and each view takes the words whole.
     pub fn loaded(&mut self, words: &str) {
         self.act(words);
         self.load = self.revision;
@@ -287,7 +275,6 @@ impl NoteBody {
         }
     }
 
-    /// Undo (`back`) or Redo one step. False when there is none.
     pub fn step(&mut self, back: bool) -> bool {
         let (from, to) = if back {
             (&mut self.done, &mut self.undone)
@@ -349,7 +336,6 @@ impl std::ops::Deref for NoteBody {
     }
 }
 
-/// How many words `body` shows: marks are no words, and a link counts its label.
 pub fn word_count(body: &str) -> usize {
     use pulldown_cmark::{Event, Tag, TagEnd};
     let mut shown = String::new();

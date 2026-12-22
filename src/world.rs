@@ -7641,25 +7641,7 @@ mod tests {
         let rook = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
         let text = fs::read_to_string(dir.path().join("NPCs/Rook.md")).unwrap();
         let date = crate::note_template::Date::parse(&crate::hermetic::today()).unwrap();
-        let met = format!(
-            "Met {} {} {} (Rook). {{{{mood}}}}",
-            date.day,
-            [
-                "January",
-                "February",
-                "March",
-                "April",
-                "May",
-                "June",
-                "July",
-                "August",
-                "September",
-                "October",
-                "November",
-                "December"
-            ][date.month as usize - 1],
-            date.year
-        );
+        let met = format!("Met {} (Rook). {{{{mood}}}}", date.0.strftime("%-d %B %Y"));
         assert!(
             text.starts_with("---\ntags: [npc]\nsplat_schema: 2\n")
                 && text.ends_with(&format!("---\n# Rook\n\n{met}\n\n## Wants\n")),

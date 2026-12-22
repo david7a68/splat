@@ -3959,7 +3959,7 @@ mod tests {
             );
             assert_eq!(group.member_summary(), "Will add: none");
             assert_eq!(group.unavailable_members, vec![(0, 2, name.to_owned())]);
-            assert_eq!(group.creature_count(), 2);
+            assert_eq!(group.joinable_count(), 2);
         }
         let (dir, campaign) = temp_campaign(campaign);
         let id = Uuid::new_v4();

@@ -12,7 +12,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// The names of the entries in a saved draft file.
 pub mod key {
     pub const CANVAS: &str = "canvas";
     pub const ENCOUNTERS: &str = "encounters";
@@ -21,7 +20,6 @@ pub mod key {
     pub const ENTRY_NAMES: &str = "entry-names";
     pub const LIBRARY_COPY: &str = "library-copy";
     pub const LIBRARY_FORMS: &str = "library-forms";
-    /// The start of each Library source's key.
     pub const LIBRARY_SOURCE: &str = "library-source/";
     pub const LOOKUP_NPC: &str = "lookup-npc";
     pub const LOOKUP_READER: &str = "lookup-reader";
@@ -53,7 +51,6 @@ pub mod key {
         format!("{LIBRARY_SOURCE}{slot}")
     }
 
-    /// `field`: `note`, `effect`, `arrival` or `outcome`.
     pub fn run(owner: &str, field: &str) -> String {
         format!("{owner}/{field}")
     }
@@ -63,7 +60,6 @@ pub mod key {
     }
 }
 
-/// The pages' name for `key`.
 pub use key as Kind;
 
 type Key = Cow<'static, str>;
@@ -72,7 +68,6 @@ type Key = Cow<'static, str>;
 #[derive(Default)]
 pub struct Editor(Arc<()>);
 
-/// Every draft of one campaign, or of the app.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Drafts {
     campaign: Option<Uuid>,
@@ -89,11 +84,9 @@ struct Entry {
     value: Arc<Words>,
     /// The editor that shows this work. A dead one leaves it waiting.
     owner: Weak<()>,
-    /// The editor claimed it since the last `finish`.
     seen: bool,
     /// No editor could read it. It stays in the file as it is.
     invalid: bool,
-    /// Another write or another editor gives a new number.
     revision: u64,
 }
 
@@ -131,7 +124,6 @@ fn encode(work: impl Serialize) -> Value {
     serde_json::to_value(work).unwrap_or_default()
 }
 
-/// The right to write one version of one entry.
 pub struct Claim {
     key: Key,
     editor: Weak<()>,
@@ -171,7 +163,6 @@ impl Claim {
         }
     }
 
-    /// `update` for a large draft: the writer encodes it.
     pub fn defer<T: Serialize>(
         self,
         drafts: &mut Drafts,
@@ -190,7 +181,6 @@ impl Claim {
         }
     }
 
-    /// The work is saved, or the DM discarded it.
     pub fn resolved(self, drafts: &mut Drafts) {
         if self.can_write(drafts) {
             drafts.changed |= drafts.entries.remove(self.key.as_ref()).is_some();
@@ -208,7 +198,6 @@ impl<K> Default for Checkpoint<K> {
 }
 
 impl<K: PartialEq> Checkpoint<K> {
-    /// `inputs`: what `work` is made from. `None`: there is no work to keep.
     pub fn capture<T: Serialize>(
         &mut self,
         claim: Claim,
@@ -252,7 +241,6 @@ impl Drafts {
         self.changed = true;
     }
 
-    /// Whether the entry's list or map has more than one row.
     pub fn multiple_owners(&self, key: &str) -> bool {
         let rows = |entry: &Entry| match &**entry.value {
             Value::Array(rows) => rows.len(),
@@ -267,7 +255,6 @@ impl Drafts {
         keys.cloned().collect()
     }
 
-    /// A run saved as a new run takes its drafts with it.
     pub fn move_run(&mut self, previous: Uuid, next: Uuid) {
         let from = format!("run/{previous}/");
         for key in self.keys(&from) {
@@ -282,7 +269,6 @@ impl Drafts {
         open.map(|(key, _)| key.as_str())
     }
 
-    /// The entry waits for an editor.
     pub fn is_pending(&self, key: &str) -> bool {
         let waits = |entry: &Entry| !entry.open() && !entry.invalid;
         self.entries.get(key).is_some_and(waits)
@@ -297,14 +283,12 @@ impl Drafts {
         self.entries.keys().filter_map(slot).collect()
     }
 
-    /// Read a waiting Library source without a claim.
     pub fn pending_source<'a, T: Deserialize<'a>>(&'a self, slot: usize) -> Option<T> {
         let key = key::source(slot);
         let entry = self.entries.get(&key).filter(|_| self.is_pending(&key))?;
         T::deserialize(&**entry.value).ok()
     }
 
-    /// Undo of a discard: the source waits again, in a free slot.
     pub fn restore_source(&mut self, source: impl Serialize) {
         let (slot, value) = (self.free_source(), encode(source));
         self.insert(
@@ -318,7 +302,6 @@ impl Drafts {
         (0..).find(|slot| !taken(slot)).unwrap()
     }
 
-    /// The claim of an entry that `editor` has open.
     pub fn open(&self, editor: &Editor, key: impl Into<Key>) -> Option<Claim> {
         let (key, editor) = (key.into(), Arc::downgrade(&editor.0));
         let entry = self.entries.get(key.as_ref())?;
@@ -371,7 +354,6 @@ impl Drafts {
         }
     }
 
-    /// Encode the file as it is now, on any thread.
     pub fn writer(&self) -> impl FnOnce() -> serde_json::Result<Vec<u8>> + Send + use<> {
         let file = self.clone();
         move || serde_json::to_vec(&file)

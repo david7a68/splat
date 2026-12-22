@@ -1,6 +1,8 @@
-use super::samples::{cases, layouts, listy, note, spot, starry};
 use super::*;
 use proptest::prelude::*;
+use samples::{cases, layouts, listy, note, spot, starry};
+
+pub(crate) mod samples;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases()))]

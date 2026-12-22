@@ -6819,6 +6819,7 @@ dependencies = [
  "imbl",
  "indexmap",
  "inotify",
+ "jiff 1.0.2",
  "libc",
  "memchr",
  "petgraph",

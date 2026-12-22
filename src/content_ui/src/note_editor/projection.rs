@@ -1,12 +1,9 @@
-//! The words in the active text area are a view of a slice of the note.
-//! A gap collapses Markdown to one caret stop. A pair records which marks must
-//! stay together if an edit crosses just one end. All offsets are byte offsets
-//! in the slice or the displayed text, independent of the slice's place in the note.
-use super::{comments, floor_boundary, parse};
+//! The words that the open text area shows are the Markdown without its marks. A gap collapses marks
+//! to one caret stop, and a pair keeps two marks together when an edit crosses one of them.
+use super::{comments, floor_boundary, parse, replaced_text};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use std::ops::Range;
 
-/// Copy the selected bytes except for hidden ranges in source order.
 pub(super) fn copy_except(
     source: &str,
     range: Range<usize>,
@@ -16,9 +13,7 @@ pub(super) fn copy_except(
     let mut at = range.start;
     for piece in omit {
         if piece.start < range.end && piece.end > at {
-            if at < piece.start {
-                copied.push_str(&source[at..piece.start]);
-            }
+            copied.push_str(&source[at..piece.start.max(at)]);
             at = piece.end.min(range.end);
         }
     }
@@ -26,7 +21,7 @@ pub(super) fn copy_except(
     copied
 }
 
-pub(super) fn implicit_target(link: LinkType) -> bool {
+fn implicit_target(link: LinkType) -> bool {
     matches!(
         link,
         LinkType::WikiLink { has_pothole: false } | LinkType::Collapsed | LinkType::Shortcut
@@ -34,8 +29,6 @@ pub(super) fn implicit_target(link: LinkType) -> bool {
 }
 
 impl super::NoteModel {
-    /// A note's rich clipboard carries the complete link, even when its label
-    /// is unchanged. Typing or pasting plain words still edits only the label.
     pub(super) fn paste_copied_link(&mut self, markdown: &str) -> Option<super::history::Edit> {
         let selected = self.view()?.selection.range();
         if selected.is_empty() || markdown.contains(['\n', '\r']) {
@@ -58,7 +51,6 @@ impl super::NoteModel {
         } else {
             markdown.into()
         };
-        // Resolve reference definitions and table escapes in the destination note.
         let mut candidate = self.source().to_owned();
         candidate.replace_range(range.clone(), &markdown);
         let inserted = range.start..range.start + markdown.len();
@@ -72,9 +64,6 @@ impl super::NoteModel {
         self.pick(range, &markdown, super::history::LinkEdit::Insert)
     }
 
-    /// The link and its label where the selection touches it. Ctrl+K changes
-    /// the whole link. Edit label selects only the words. Both read the pairs
-    /// in the block or individual cell that will open for editing.
     pub fn link_around(&self, range: Range<usize>) -> Option<(Range<usize>, Range<usize>)> {
         let at = range.start;
         let seat = match self.link_context(at)? {
@@ -105,22 +94,21 @@ impl super::NoteModel {
 }
 
 #[derive(Clone, Debug)]
-struct Gap {
+pub(super) struct Gap {
     bytes: Range<usize>,
     shown: usize,
     caret: usize,
 }
 
 #[derive(Clone, Debug)]
-struct Pair {
-    outer: Range<usize>,
-    inner: Range<usize>,
-    link: Option<LinkType>,
+pub(super) struct Pair {
+    pub outer: Range<usize>,
+    pub inner: Range<usize>,
+    pub link: Option<LinkType>,
 }
 
 impl Pair {
-    /// A complete label takes both its marks. Children close before their
-    /// parents, so the next enclosing pair sees the expanded range.
+    /// Children close before their parents, so the next pair sees the range that this one grew.
     fn include_marks(&self, range: &mut Range<usize>) -> bool {
         if range.start <= self.inner.start && self.inner.end <= range.end {
             range.start = range.start.min(self.outer.start);
@@ -155,22 +143,19 @@ impl Pair {
 #[derive(Clone, Debug, Default)]
 pub struct Projection {
     text: String,
-    gaps: Vec<Gap>,
+    pub(super) gaps: Vec<Gap>,
     pairs: Vec<Pair>,
     prefixes: Vec<Range<usize>>,
-    comments: Vec<Range<usize>>,
+    pub(super) comments: Vec<Range<usize>>,
     escapes: Vec<usize>,
 }
 
 impl Projection {
-    /// The part of `context` from `start` on. The earlier lines let the parser
-    /// tell a nested item from an indented code block.
+    #[cfg(test)]
     pub fn new(context: &str, start: usize) -> Self {
         Self::in_note(context, start..context.len())
     }
 
-    /// A reference link may take its definition from either side of the
-    /// active range. Keep only the marks in that range from the whole parse.
     pub fn in_note(context: &str, seat: Range<usize>) -> Self {
         let end = floor_boundary(context, seat.end);
         let start = floor_boundary(context, seat.start).min(end);
@@ -221,8 +206,6 @@ impl Projection {
             .filter(|r| !overlaps(r))
             .collect();
         prefixes.sort_unstable_by_key(|r| r.start);
-        // Each mark supplies the default caret on its side of the gap. At
-        // adjacent pairs (`**A**[B](url)`), typing belongs between the two.
         let mut marks: Vec<_> = prefixes
             .iter()
             .chain(&comments)
@@ -252,8 +235,7 @@ impl Projection {
                 && bytes.start <= from
             {
                 last.bytes.end = bytes.end;
-                // Nested opening marks have one outside edge, before the
-                // first opener. A closing mark moves it past that mark.
+                // Nested opening marks have one outside edge, before the first.
                 if caret != bytes.start {
                     last.caret = caret;
                 }
@@ -282,14 +264,6 @@ impl Projection {
         &self.text
     }
 
-    pub fn is_identity(&self) -> bool {
-        self.gaps.is_empty()
-    }
-
-    pub fn has_comments(&self) -> bool {
-        !self.comments.is_empty()
-    }
-
     pub(super) fn touches_comment(&self, range: Range<usize>) -> bool {
         !range.is_empty()
             && self
@@ -298,7 +272,6 @@ impl Projection {
                 .any(|c| c.start < range.end && range.start < c.end)
     }
 
-    /// A source position anywhere in a mark lands on its one displayed stop.
     pub fn shown(&self, source: usize) -> usize {
         let i = self.gaps.partition_point(|g| g.bytes.start <= source);
         let at = self.gaps[..i].last().map_or(source, |gap| {
@@ -307,11 +280,10 @@ impl Projection {
         floor_boundary(&self.text, at)
     }
 
-    /// The earlier or later source byte represented by a displayed stop.
     pub fn source(&self, shown: usize, left: bool) -> usize {
         let shown = floor_boundary(&self.text, shown);
-        let i = self.gaps.partition_point(|g| g.shown <= shown);
-        match self.gaps[..i].last() {
+        let after = self.gaps.partition_point(|g| g.shown <= shown);
+        match self.gaps[..after].last() {
             Some(gap) if left && gap.shown == shown => gap.bytes.start,
             Some(gap) => gap.bytes.end + (shown - gap.shown),
             None => shown,
@@ -325,8 +297,6 @@ impl Projection {
         }
     }
 
-    /// Carry complete spans verbatim. A partial span contributes its selected
-    /// words without an unmatched opener or closer. Never copy a hidden comment.
     pub(super) fn copied(
         &self,
         source: &str,
@@ -334,8 +304,6 @@ impl Projection {
         mut omit: Vec<Range<usize>>,
     ) -> String {
         omit.extend_from_slice(&self.comments);
-        // The parser closes children before parents, so selecting the whole
-        // label in [**Gate**](path) takes both surrounds.
         for pair in &self.pairs {
             if !pair.include_marks(&mut range)
                 && pair.outer.start < range.end
@@ -349,9 +317,6 @@ impl Projection {
         copy_except(source, range, omit)
     }
 
-    /// Translate the text area's replacement into one edit of the note. The
-    /// selection is in the original Markdown and can distinguish the two sides
-    /// of a mark even when both are drawn at the same position.
     pub fn edit(
         &self,
         source: &str,
@@ -364,8 +329,7 @@ impl Projection {
             if selected.is_empty()
                 && selected.start <= source.len()
                 && self.shown(selected.start) == replaced.start
-                // Ctrl+Home and Tab put the caret at the first source byte.
-                // Typing there belongs after the heading or quote prefix.
+                // At a line's first byte, typing belongs after its heading or quote mark.
                 && !(selected.start < at
                     && (selected.start == 0 || source.as_bytes()[selected.start - 1] == b'\n'))
                 && (selected.start == self.source(replaced.start, false)
@@ -373,7 +337,6 @@ impl Projection {
             {
                 at = selected.start;
                 // Whitespace against an emphasis mark makes it literal.
-                // Cross only those marks, keeping any enclosing link intact.
                 for pair in &self.pairs {
                     if pair.emphasis(source) {
                         if at == pair.inner.end && added.ends_with(char::is_whitespace) {
@@ -388,21 +351,18 @@ impl Projection {
         } else {
             self.source(replaced.start, false)..self.source(replaced.end, true)
         };
-        // A backslash belongs to the bracket it quotes. A caret stays
-        // before both and a replacement removes both together.
+        // A backslash belongs to the bracket it quotes.
         if range.start > 0 && self.escapes.binary_search(&(range.start - 1)).is_ok() {
             range.start -= 1;
             if replaced.is_empty() {
                 range.end = range.start;
             }
         }
-        // Pasting the same words is still an edit, but cannot discard marks
-        // inside the selection or create a redundant alias.
+        // The same words again keep the marks inside them.
         if self.text.get(replaced.clone()) == Some(added) {
             return (range.clone(), source[range.clone()].to_owned(), range.end);
         }
-        // A joined line loses its quote and heading prefixes. A comment or
-        // opening mark in the same gap still belongs to the following words.
+        // A joined line loses its quote and heading marks.
         let left = if added.is_empty() {
             &source[..range.start]
         } else {
@@ -431,8 +391,7 @@ impl Projection {
                 && (added.is_empty() || range != *inner)
                 && pair.include_marks(&mut range)
             {
-                // Delete a whole span with its marks. Replacing only its
-                // label keeps the style or link around the new words.
+                // A whole span goes with its marks. New words for its label keep them.
                 continue;
             }
             let emphasis = pair.emphasis(source);
@@ -441,11 +400,9 @@ impl Projection {
                 && (range.start < inner.start
                     || (emphasis && range.start == inner.start && added.is_empty()))
             {
-                // Keep the opener with the surviving right-hand words.
                 let mut open = source[pair.outer.start..inner.start].to_owned();
                 if emphasis {
-                    // Deleting the first word can leave a space against the
-                    // stars. Keep the space on the outside of the pair.
+                    // A space must stay outside the stars.
                     let rest = &source[range.end..inner.end];
                     let blanks = rest.len() - rest.trim_start().len();
                     if blanks == 0 && range.start == inner.start {
@@ -466,7 +423,6 @@ impl Projection {
                 && (inner.end < range.end
                     || (emphasis && inner.end == range.end && added.is_empty()))
             {
-                // Keep the closer with the surviving left-hand words.
                 let mut close = pair.closing(source);
                 if emphasis {
                     let rest = &source[inner.start..range.start];
@@ -480,8 +436,6 @@ impl Projection {
                 }
                 before.push((inner.end, close));
             }
-            // Editing a link whose label supplies its destination creates
-            // an explicit label. The original target stays byte-for-byte.
             if pair.bare_wiki() && range.start >= inner.start {
                 alias = Some(inner.clone());
             }
@@ -529,36 +483,14 @@ impl Projection {
     }
 }
 
-/// Check all exact matches against one reading of the note, including references
-/// defined in another block. A replacement must not redirect an implicit link
-/// or break the marks around a label. Deleting all the words works like Cut.
-/// Return how many matches were skipped to protect link destinations.
-pub(super) fn adjust_matches(
-    source: &str,
-    ranges: &mut Vec<Range<usize>>,
-    with: &str,
-    literal: Option<Range<usize>>,
-) -> usize {
+pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with: &str) -> usize {
     let marks = Marks::read(source, None);
-    let breaks_label = with.contains(['[', ']', '\\', '\n']);
-    // Whole tables and multi-block selections can show syntax in Formatted.
-    // Only an explicit Source view may change a destination. Filter the
-    // original matches before expanding deletions to include a label's marks.
-    let literal = |span: &Range<usize>| {
-        literal
-            .as_ref()
-            .is_some_and(|r| r.start <= span.start && span.end <= r.end)
-    };
     let mut protected = marks.unlabelled;
-    protected.retain(|span| !literal(span));
     for pair in &marks.pairs {
         let Some(kind) = pair.link else { continue };
-        // An implicit link uses the visible words as its destination.
-        if implicit_target(kind)
-            || (!literal(&pair.outer) && matches!(kind, LinkType::Autolink | LinkType::Email))
-        {
+        if implicit_target(kind) || matches!(kind, LinkType::Autolink | LinkType::Email) {
             protected.push(pair.outer.clone());
-        } else if !literal(&pair.outer) {
+        } else {
             protected.push(pair.outer.start..pair.inner.start);
             protected.push(pair.inner.end..pair.outer.end);
         }
@@ -567,67 +499,29 @@ pub(super) fn adjust_matches(
     keep_outside(ranges, protected);
     let kept_links = before - ranges.len();
     let mut protected = Vec::new();
-    // Adjacent deletions can empty one span together. Grow only the ends of
-    // the run so each original hit still counts. In Source another match can
-    // be in the destination itself. Keep those literal edits disjoint.
-    let mut first = 0;
-    let mut runs = Vec::new();
-    for group in ranges.chunk_by(|a, b| a.end == b.start) {
-        let last = first + group.len() - 1;
-        runs.push((ranges[first].start..ranges[last].end, first, last));
-        first = last + 1;
-    }
-    let breaks_style = with.contains(['*', '_', '~', '\\', '\n']);
-    let breaks_code = with.contains(['`', '\n']);
     for pair in marks.pairs {
         let style = pair.emphasis(source);
-        let unsafe_text = match pair.link {
-            Some(_) => breaks_label,
-            None if style => breaks_style,
-            None => breaks_code,
+        let marks: &[char] = match pair.link {
+            Some(_) => &['[', ']', '\\', '\n'],
+            None if style => &['*', '_', '~', '\\', '\n'],
+            None => &['`', '\n'],
         };
-        if unsafe_text {
+        if with.contains(marks) {
             protected.push(pair.outer);
             continue;
         }
-        // Deleting an embed's label must not remove the embed.
-        if pair.link.is_some()
-            && source[pair.outer.clone()].starts_with('!')
-            && !literal(&pair.outer)
-        {
+        let first = ranges.partition_point(|range| range.start < pair.inner.start);
+        let last = ranges.partition_point(|range| range.end <= pair.inner.end);
+        let Some(held @ [_, ..]) = ranges.get_mut(first..last) else {
             continue;
-        }
-        let at = runs.partition_point(|(r, _, _)| r.start < pair.inner.start);
-        // Removing the first or last word must not leave an opening or
-        // closing star next to a space. Check both ends of the surviving text.
-        if style {
-            if let Some((r, _, _)) = runs.get(at)
-                && r.start == pair.inner.start
-                && (with.starts_with(char::is_whitespace)
-                    || (with.is_empty() && source[r.end..].starts_with(char::is_whitespace)))
-            {
-                protected.push(r.clone());
-            }
-            let last = runs.partition_point(|(r, _, _)| r.end < pair.inner.end);
-            if let Some((r, _, _)) = runs.get(last)
-                && r.end == pair.inner.end
-                && (with.ends_with(char::is_whitespace)
-                    || (with.is_empty() && source[..r.start].ends_with(char::is_whitespace)))
-            {
-                protected.push(r.clone());
-            }
-        }
-        if with.is_empty()
-            && (at == 0 || runs[at - 1].0.end <= pair.outer.start)
-            && runs
-                .get(at + 1)
-                .is_none_or(|next| next.0.start >= pair.outer.end)
-            && let Some((range, first, last)) = runs.get_mut(at)
-            && *range == pair.inner
-        {
-            pair.include_marks(range);
-            ranges[*first].start = range.start;
-            ranges[*last].end = range.end;
+        };
+        let words = replaced_text(source, pair.inner.clone(), held, with);
+        let embed = pair.link.is_some() && source[pair.outer.start..].starts_with('!');
+        if words.is_empty() && !embed {
+            held[0].start = pair.outer.start;
+            held[last - first - 1].end = pair.outer.end;
+        } else if style && words.trim() != words {
+            protected.push(pair.outer);
         }
     }
     keep_outside(ranges, protected);
@@ -644,28 +538,21 @@ fn keep_outside(ranges: &mut Vec<Range<usize>>, mut protected: Vec<Range<usize>>
 }
 
 #[derive(Default)]
-struct Marks {
-    pairs: Vec<Pair>,
-    /// Reference definitions and links without label text have no pair.
-    unlabelled: Vec<Range<usize>>,
+pub(super) struct Marks {
+    pub pairs: Vec<Pair>,
+    pub unlabelled: Vec<Range<usize>>,
     prefixes: Vec<Range<usize>>,
     comments: Vec<Range<usize>>,
     escapes: Vec<usize>,
 }
 
 impl Marks {
-    fn read(words: &str, seat: Option<&Range<usize>>) -> Self {
+    pub fn read(words: &str, seat: Option<&Range<usize>>) -> Self {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
-        struct Open {
-            outer: Range<usize>,
-            inner: Option<Range<usize>>,
-            link: Option<LinkType>,
-        }
-        let mut inlines: Vec<Open> = Vec::new();
+        let mut inlines: Vec<Pair> = Vec::new();
         let mut quoted_to = 0;
         let mut table = false;
-        let mut label = false;
         let events = parse(words);
         if seat.is_none() {
             marks.unlabelled.extend(
@@ -680,8 +567,7 @@ impl Marks {
                 c.read(&event, &range);
             }
             match event {
-                // A whole table stays literal. An individual cell still needs
-                // its inline marks. Replace (no seat) needs every cell's marks.
+                // A table's seat is literal, a cell's is not. Replace (no seat) reads every cell.
                 Event::Start(Tag::Table(_)) => {
                     table = seat
                         .is_some_and(|s| *s == range || s.start < range.start || s.end > range.end)
@@ -692,8 +578,7 @@ impl Marks {
             if table {
                 continue;
             }
-            // pulldown-cmark consumes the trailing [] of a collapsed reference
-            // but reports the extent of its first bracketed label only.
+            // pulldown-cmark leaves the `[]` of a collapsed reference out of its range.
             if matches!(
                 event,
                 Event::Start(Tag::Link {
@@ -705,8 +590,8 @@ impl Marks {
             {
                 range.end += 2;
             }
-            // The parser gives a quoted bracket's literal bytes, starting
-            // after its escape. Include the escape in the label's extent.
+            // The parser starts a quoted bracket's text after its escape.
+            let label = inlines.iter().any(|pair| pair.link.is_some());
             if label && matches!(event, Event::Text(_)) {
                 let text = &words[range.clone()];
                 if text.starts_with(['[', ']', '\\']) && words[..range.start].ends_with('\\') {
@@ -717,20 +602,14 @@ impl Marks {
                         .strip_prefix('\\')
                         .is_some_and(|s| s.starts_with(['[', ']', '\\']))
                 {
-                    // At the start of a wiki alias the parser puts the first
-                    // text event immediately after the bar, escape included.
+                    // At a wiki alias's start the parser keeps the escape in the text.
                     marks.escapes.push(range.start);
                 }
             }
-            // A parent only needs the bounds of its immediate children. A
-            // nested span's start event already covers both its marks.
-            if let Some(Open { inner, .. }) = inlines.last_mut()
+            if let Some(Pair { inner, .. }) = inlines.last_mut()
                 && !matches!(event, Event::End(_))
             {
-                match inner {
-                    Some(held) => held.end = range.end,
-                    None => *inner = Some(range.clone()),
-                }
+                *inner = inner.start.min(range.start)..range.end;
             }
             let raw = &words[range.clone()];
             match event {
@@ -765,21 +644,15 @@ impl Marks {
                     | Tag::Image { .. },
                 ) => {
                     let link = match event {
-                        Event::Start(Tag::Link { link_type, .. }) => {
-                            label = true;
+                        Event::Start(Tag::Link { link_type, .. }) => Some(link_type),
+                        Event::Start(Tag::Image { link_type, .. }) if seat.is_none() => {
                             Some(link_type)
                         }
-                        // Replace sees the labels of embeds while Lookup loads,
-                        // and of inline embeds even after it loads. Protect
-                        // their targets without changing the image editor.
-                        Event::Start(Tag::Image {
-                            link_type: kind, ..
-                        }) if seat.is_none() => Some(kind),
                         _ => None,
                     };
-                    inlines.push(Open {
+                    inlines.push(Pair {
+                        inner: range.end..range.start,
                         outer: range,
-                        inner: None,
                         link,
                     });
                 }
@@ -790,21 +663,18 @@ impl Marks {
                     | TagEnd::Link
                     | TagEnd::Image,
                 ) => {
-                    if matches!(event, Event::End(TagEnd::Link)) {
-                        label = false;
-                    }
-                    let Some(Open { outer, inner, link }) = inlines.pop() else {
+                    let Some(pair) = inlines.pop() else {
                         continue;
                     };
-                    if let Some(inner) = inner
-                        && outer.start < inner.start
+                    let Pair { outer, inner, link } = &pair;
+                    if outer.start < inner.start
                         && inner.start < inner.end
                         && inner.end < outer.end
                         && (link.is_some() || !matches!(event, Event::End(TagEnd::Image)))
                     {
-                        marks.pairs.push(Pair { outer, inner, link });
+                        marks.pairs.push(pair);
                     } else if seat.is_none() && link.is_some() {
-                        marks.unlabelled.push(outer);
+                        marks.unlabelled.push(pair.outer);
                     }
                 }
                 Event::Code(code) => {
@@ -846,7 +716,7 @@ impl Marks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note_editor::markdown_keys::samples;
+    use crate::note_editor::markdown_keys::tests::samples;
     use proptest::prelude::*;
 
     #[test]
@@ -972,14 +842,18 @@ mod tests {
             title.edit("## Title", 0..0, "X", 0..0),
             (3..3, "X".into(), 4)
         );
-        assert!(Projection::new("****", 0).is_identity());
+        assert!(Projection::new("****", 0).gaps.is_empty());
         assert_eq!(
             Projection::new("> *one*\n> ~~two~~ and `three`", 0).text(),
             "one\ntwo and three"
         );
         assert_eq!(Projection::new("- one\n    - *two*", 12).text(), "two");
-        assert!(Projection::new("```\n**literal**\n```", 0).is_identity());
-        assert!(Projection::new("| A |\n|---|\n| **raw** |", 0).is_identity());
+        assert!(Projection::new("```\n**literal**\n```", 0).gaps.is_empty());
+        assert!(
+            Projection::new("| A |\n|---|\n| **raw** |", 0)
+                .gaps
+                .is_empty()
+        );
     }
 
     proptest! {

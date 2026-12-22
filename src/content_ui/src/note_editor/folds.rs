@@ -7,12 +7,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// One folded section, in bytes of the words the folds are of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fold {
-    /// The heading's line or lines, without the last line ending.
     pub line: Range<usize>,
-    /// The words under the heading, to the end of its section.
     pub body: Range<usize>,
 }
 
@@ -26,7 +23,6 @@ impl Fold {
         }
     }
 
-    /// Move with a change outside the section. A change that touches it opens it.
     fn follow(&mut self, change: Change) -> bool {
         if change.at + change.old < self.line.start {
             for range in [&mut self.line, &mut self.body] {
@@ -37,7 +33,6 @@ impl Fold {
         change.at > self.body.end
     }
 
-    /// Whether a selection of `range` reaches into the hidden words. `len`: the note's length.
     pub fn holds(&self, range: Range<usize>, len: usize) -> bool {
         let hides = |at| self.body.contains(&at) || (at == self.body.end && at == len);
         (range.start < self.body.end && self.body.start < range.end)
@@ -50,22 +45,18 @@ impl Fold {
     }
 }
 
-/// The folded sections of one note, in the words' order.
 #[derive(Clone, Debug, Default)]
 pub struct NoteFolds {
     folds: Vec<Fold>,
-    /// The words the folds are of.
     of: Option<(BodyRevision, Arc<str>)>,
     revision: u64,
 }
 
 impl NoteFolds {
-    /// Moves with each change of the folds.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// The words' revision the folds are of.
     pub fn at(&self) -> Option<BodyRevision> {
         Some(self.of.as_ref()?.0)
     }
@@ -86,7 +77,6 @@ impl NoteFolds {
         opened
     }
 
-    /// Follow the note to `now`. No heading is read while no fold exists.
     pub fn follow(&mut self, now: &Snapshot) {
         if self.at() == Some(now.revision) {
             return;
@@ -119,8 +109,6 @@ impl NoteFolds {
         self.folds.sort_by_key(|fold| fold.line.start);
     }
 
-    /// Fold the section whose heading starts at byte `line` of `now`. False when the folds are
-    /// of other words, or when the section has no words.
     pub fn fold(&mut self, now: &Snapshot, line: usize) -> bool {
         let headings = now.headings();
         let Some(at) = headings.starting_at(line) else {
@@ -139,7 +127,6 @@ impl NoteFolds {
         true
     }
 
-    /// Open the section whose heading starts at byte `line`.
     pub fn open(&mut self, line: usize) -> bool {
         self.retain(|fold| fold.line.start != line)
     }
@@ -160,12 +147,10 @@ impl NoteFolds {
         self.folds.iter().filter(hides).collect()
     }
 
-    /// Open each fold drawn in `window` that a selection of `range` reaches.
     pub fn open_at(&mut self, range: Range<usize>, len: usize, window: &Range<usize>) -> bool {
         self.retain(|fold| !(fold.drawn_in(window) && fold.holds(range.clone(), len)))
     }
 
-    /// Open each fold drawn in `window` that holds one of `points`.
     pub fn open_points(
         &mut self,
         mut points: Vec<usize>,
@@ -181,7 +166,6 @@ impl NoteFolds {
     }
 }
 
-/// The folds of one view of a note. Clones are the same owner.
 #[derive(Clone, Debug)]
 pub struct FoldOwner {
     scope: Revision,
@@ -198,7 +182,6 @@ impl Default for FoldOwner {
 }
 
 impl FoldOwner {
-    /// The same through edits and reloads of one note.
     pub fn scope(&self) -> Revision {
         self.scope
     }

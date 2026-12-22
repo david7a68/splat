@@ -25,10 +25,8 @@ impl DraftKey {
     }
 }
 
-/// The last answer of [`TextDraft::same_as`], for the two revisions it compared.
 pub type KeptCompare = std::cell::Cell<Option<(Revision, Revision, bool)>>;
 
-/// The words change only through these methods, each a new revision. A clone is another document.
 #[derive(Debug)]
 pub struct TextDraft {
     key: DraftKey,
@@ -49,10 +47,6 @@ impl TextDraft {
         }
     }
 
-    pub fn copy_as_new(&self) -> Self {
-        self.clone()
-    }
-
     pub fn key(&self) -> DraftKey {
         self.key
     }
@@ -65,7 +59,6 @@ impl TextDraft {
         self.text == other
     }
 
-    /// Whether the words are `words`, the value of revision `other`: compared once per pair.
     pub fn same_as(&self, other: Revision, words: &str, kept: &KeptCompare) -> bool {
         match kept.get() {
             Some((draft, saved, same)) if (draft, saved) == (self.revision(), other) => same,
@@ -87,7 +80,6 @@ impl TextDraft {
             .clone()
     }
 
-    /// Gives back the words it replaced.
     pub fn replace(&mut self, text: impl Into<String>) -> String {
         let text = text.into();
         self.edit(|words| std::mem::replace(words, text))

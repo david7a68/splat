@@ -1,16 +1,14 @@
 //! The text area holds displayed text. All else holds bytes of the note's Markdown.
 use super::history::{Edit, Joining};
-use super::markdown_keys::MarkdownKey;
 use super::projection::{Projection, copy_except};
 use super::{
-    BlockKind, ModeMove, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View,
-    ViewSelection, common, floor_boundary, normalise_line_endings,
+    BlockKind, NoteByte, NoteModel, Seat, SeatByte, Selection, Since, Taken, View, ViewSelection,
+    common, floor_boundary, normalise_line_endings,
 };
 use std::{ops::Range, sync::Arc};
 
 const NOTE_CLIPBOARD: &str = "splat:markdown\n";
 
-/// A copy from a note: its Markdown travels as metadata beside the displayed text.
 pub struct CopiedNote<'a> {
     text: Option<&'a str>,
     markdown: &'a str,
@@ -27,8 +25,6 @@ impl<'a> CopiedNote<'a> {
         Some(Self { text, markdown })
     }
 
-    /// A whole link replaces the link that is selected. The words that are selected already go
-    /// in as text, which keeps the marks inside them.
     pub fn paste(self, model: &mut NoteModel) -> NotePaste<'a> {
         if let Some(edit) = model.paste_copied_link(self.markdown) {
             return NotePaste::Link(edit);
@@ -61,7 +57,6 @@ impl NoteModel {
         }
     }
 
-    /// The seat's words without their marks, unless they show as they are.
     pub fn projection(&self) -> Option<&Arc<Projection>> {
         if self.source_view {
             return None;
@@ -81,18 +76,14 @@ impl NoteModel {
             let (context, start) = self.style_source();
             let map = if literal {
                 return None;
-            } else if self.references && context.contains('[') {
+            } else if self.split.references && context.contains('[') {
                 Projection::in_note(&self.source, seat.range())
             } else {
                 Projection::in_note(context, start..context.len())
             };
-            (!map.is_identity()).then(|| Arc::new(map))
+            (!map.gaps.is_empty()).then(|| Arc::new(map))
         };
         self.projection.get_or_init(make).as_ref()
-    }
-
-    pub(super) fn toggle_stars(&mut self, key: MarkdownKey) {
-        self.pending_stars ^= if key == MarkdownKey::Strong { 2 } else { 1 };
     }
 
     pub fn pending_style(&self) -> Option<&'static str> {
@@ -111,7 +102,6 @@ impl NoteModel {
         NoteByte(self.projection().map_or(at, |map| map.caret(at)))
     }
 
-    /// An act that writes Markdown must not remove a comment that the DM does not see.
     pub(super) fn touches_hidden_comment(&self, range: &Range<usize>) -> bool {
         self.seat()
             .zip(self.projection())
@@ -129,7 +119,6 @@ impl NoteModel {
         }))
     }
 
-    /// What Copy writes: the words, and the Markdown as metadata, without the `hidden` sections.
     pub fn copy_with_metadata(
         &self,
         hidden: impl Iterator<Item = Range<usize>>,
@@ -138,13 +127,11 @@ impl NoteModel {
         Some((text, format!("{NOTE_CLIPBOARD}{markdown}")))
     }
 
-    /// Cut keeps all that it removes, also through a clipboard that holds only text.
     pub fn cut_markdown(&self) -> Option<String> {
         let (_, markdown) = self.copied(std::iter::empty())?;
         Some(markdown)
     }
 
-    /// `None` leaves ordinary text to the text area.
     fn copied(&self, hidden: impl Iterator<Item = Range<usize>>) -> Option<(String, String)> {
         let view = self.view()?;
         let range = view.selection.range();
@@ -164,8 +151,6 @@ impl NoteModel {
         (folded || (!text.is_empty() && markdown != text)).then_some((text, markdown))
     }
 
-    /// Take what the text area holds: its text, its selection, and the bytes of the text it held
-    /// before that its input replaced.
     pub fn take_display(
         &mut self,
         text: &str,
@@ -193,7 +178,7 @@ impl NoteModel {
             let view = Selection::of(range, selection.reversed());
             let now = seat.selection(view).map(|at| self.byte(at).0);
             self.since = Since::Move;
-            self.go(ModeMove::Track(now, seat));
+            self.set_open(now, seat);
             return Taken::Moved;
         }
         let (mut range, added) = replacement(shown.text, &text, replaced, shown.selection.range());
@@ -203,7 +188,7 @@ impl NoteModel {
             let caret;
             if selected == (0..view.text.len())
                 && !selected.is_empty()
-                && !map.has_comments()
+                && map.comments.is_empty()
                 && range == (0..shown.text.len())
             {
                 if added == shown.text {
@@ -217,7 +202,6 @@ impl NoteModel {
         }
         let old = view.text.len();
         let (mut lead, mut trail) = ("", "");
-        // An empty line, or a section with no line: the first words make it.
         let gap = self.gap().filter(|line| seat.range() == (line.at..line.at));
         if let Some(line) = gap {
             if added.is_empty() {
@@ -260,10 +244,10 @@ impl NoteModel {
         let text = format!("{lead}{added}{trail}");
         self.replace_bytes(range.clone(), &text);
         let after = edited.selection(selection).map(|at| self.in_words(at));
-        self.go(match gap {
-            Some(_) => ModeMove::Open(after),
-            None => ModeMove::Track(after, edited),
-        });
+        match gap {
+            Some(_) => self.go(after),
+            None => self.set_open(after, edited),
+        }
         Taken::Edited(Edit {
             joining,
             cell: seat.cell.is_some(),
@@ -271,7 +255,6 @@ impl NoteModel {
         })
     }
 
-    /// Put the pending marks around the words typed at `at`, with the blanks outside them.
     fn add_stars(&self, added: &mut String, at: usize, selection: &mut Selection) -> bool {
         let words = added.trim();
         if self.pending_stars == 0 || words.is_empty() || words.contains('\n') {
@@ -290,7 +273,6 @@ impl NoteModel {
     }
 }
 
-/// Byte `at` of `text` after `normalise_line_endings`.
 fn normalised_at(text: &str, at: usize) -> usize {
     let (before, after) = text.split_at(floor_boundary(text, at));
     let split = before.ends_with('\r') && after.starts_with('\n');
@@ -298,8 +280,7 @@ fn normalised_at(text: &str, at: usize) -> usize {
 }
 
 /// The edit that made `new` from `old`: the reported one, else the selected words replaced,
-/// else what is between the ends that stayed. An input method can report all of the text when it
-/// does not know the place.
+/// else what differs. An input method can report all of the text.
 fn replacement<'a>(
     old: &str,
     new: &'a str,
