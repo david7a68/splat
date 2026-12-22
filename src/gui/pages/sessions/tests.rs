@@ -9775,7 +9775,7 @@ fn plan_fight_picker_search() {
     assert!(
         shell.read_run(|run| {
             run.state().participants.len() == before
-                && run.group_totals.get(&id).is_some_and(|words| words == "13")
+                && run.typed(&id.to_string(), crate::encounter_run::Field::Total) == Some("13")
         }),
         "the chosen group takes the keyboard without joining"
     );

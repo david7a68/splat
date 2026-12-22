@@ -3405,7 +3405,7 @@ fn find_a_guest_by_their_fight_condition() {
         let id = app.party.by_hand.members()[0].id;
         app.encounters.run_reads(Default::default());
         let run = app.encounters.run_mut().unwrap();
-        run.member_totals.insert(id, "12".into());
+        run.type_in(&id.to_string(), crate::encounter_run::Field::Total, "12");
         run.member_joins(id, None);
         let at = run
             .state()

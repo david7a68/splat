@@ -2458,7 +2458,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.press("tab tab enter");
         assert_eq!(shell.page(), Page::Run, "Start fight opens the Run page");
         assert_eq!(
-            shell.read_app(|app| app.encounters.run().map(|run| run.strip().name)),
+            shell.read_app(|app| app.encounters.run().map(|run| run.name.clone())),
             Some(SHRINE.to_owned()),
             "with that fight"
         );
@@ -12050,7 +12050,7 @@ fn beyond_rolls_during_play() {
             );
             shell.expect_unclipped("Recent rolls");
             shell.capture(&format!("screen-beyond-rolls__new__{size}"));
-            let who = shell.read_run(|run| run.strip().current.unwrap());
+            let who = shell.read_run(|run| run.current_name().unwrap());
             assert!(
                 shell.texts().iter().any(|(words, bounds)| {
                     bounds.center().y < turn.bottom() && words.starts_with(&who)

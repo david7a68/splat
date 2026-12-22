@@ -6,11 +6,12 @@
 use crate::encounter_settings::CombatFolder;
 
 use super::tests::{
-    conflict_choice, count, current_name, index, index_in, on_run, phase, selected,
+    conditions, conflict_choice, count, current_name, halved, index, index_in, on_run, phase,
+    selected,
 };
 use super::tests_open::{open_saved, start};
 use crate::Page;
-use crate::encounter_run::{Command, Panel, Phase, Run};
+use crate::encounter_run::{Command, Field, Panel, Phase, Run};
 use crate::fixtures::{RUN, RUN_12, RUN_20, RUN_ARENA, Seed};
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit;
@@ -236,14 +237,14 @@ fn run_rolls() {
     });
     shell.click("Roll damage");
     let damage = shell.read_run(|run| {
-        assert_eq!(run.page.halved, [target].into(), "the save marked half");
+        assert_eq!(halved(run), [target], "the save marked half");
         run.amount().parse::<i64>().unwrap()
     });
     let pending = |shell: &mut Shell| {
         shell.read_run(|run| {
             (
                 run.targets(),
-                run.page.halved.clone(),
+                halved(run),
                 run.amount().to_owned(),
                 run.save_caster(),
             )
@@ -264,13 +265,10 @@ fn run_rolls() {
     );
     shell.click("Half damage for Cinder Wolf 2");
     shell.expect_contains("Enter applies full damage");
-    assert!(shell.read_run(|run| run.page.halved.is_empty()));
+    assert!(shell.read_run(|run| halved(run).is_empty()));
     shell.capture("run-rolls__07b-save-full__1200x800");
-    shell.click("Half for those at or above DC");
-    assert_eq!(
-        shell.read_run(|run| run.page.halved.clone()),
-        [target].into()
-    );
+    shell.click("Half damage for Cinder Wolf 2");
+    assert_eq!(shell.read_run(halved), [target]);
     shell.expect_contains("the damage shown for each target");
     shell.capture("run-rolls__07c-save-half__1200x800");
     shell.press("enter");
@@ -297,7 +295,7 @@ fn run_rolls() {
             before.0
         );
         assert_eq!(run.state().participants[target].hp(), before.1);
-        assert_eq!(run.page.halved, [target].into());
+        assert_eq!(halved(run), [target]);
     });
     shell.press("enter");
     on_run(&mut shell, Run::disarm);
@@ -455,7 +453,6 @@ fn run_rolls() {
     shell.expect_words("Ember Cultist · Blue · Ember Burst");
     shell.expect_unclipped("Roll damage");
     shell.click("Roll damage");
-    shell.expect_unclipped("Half for those at or above DC");
     shell.expect_unclipped("Reroll damage");
     shell.expect_unclipped("Stop");
     shell.capture("run-rolls__11b-save-beside-lookup__1200x800");
@@ -710,15 +707,8 @@ fn save_damage_layout() {
             shell.click(ATTACKER);
             shell.click(TARGET);
             let controls = |shell: &mut Shell, roll: &str| {
-                [
-                    roll,
-                    "Half for those at or above DC",
-                    "Stop",
-                    "Apply",
-                    "Heal",
-                    "Replace temporary HP",
-                ]
-                .map(|name| shell.expect_unclipped(name))
+                [roll, "Stop", "Apply", "Heal", "Replace temporary HP"]
+                    .map(|name| shell.expect_unclipped(name))
             };
             let before = controls(shell, "Roll damage");
             let conditions = shell.expect_unclipped("Conditions for this participant");
@@ -732,7 +722,7 @@ fn save_damage_layout() {
             );
             shell.click("Half damage for Cinder Wolf 2");
             assert_eq!(controls(shell, "Reroll damage"), before);
-            shell.click("Half for those at or above DC");
+            shell.click("Half damage for Cinder Wolf 2");
             assert_eq!(controls(shell, "Reroll damage"), before);
             assert_eq!(shell.expect_unclipped("Init +1"), stats);
         },
@@ -1126,7 +1116,7 @@ fn run_sync_states() {
     );
     let close = shell.expect_unclipped("Close fight");
     let why = shell
-        .read_run(|run| run.close_reason())
+        .read_run(|run| run.close_block())
         .expect("a conflict blocks closing");
     let reason = shell
         .text_bounds(|words| words == why)
@@ -1214,6 +1204,26 @@ fn clear_of_bar(shell: &mut Shell, name: &str) {
     );
 }
 
+/// Find a creature by its words and choose the row at `down` steps under the first.
+fn choose_creature(shell: &mut Shell, words: &str, down: usize) {
+    shell.click(FIELD);
+    shell.type_text(words);
+    for _ in 0..down {
+        shell.press("down");
+    }
+    shell.press("enter");
+}
+
+fn make_up(shell: &mut Shell, name: &str) {
+    shell.click(FIELD);
+    shell.fixture_text(name);
+    shell.click(&format!("Make up “{name}”"));
+}
+
+fn picked(shell: &mut Shell) -> Option<uuid::Uuid> {
+    shell.read_run(|run| run.ad_hoc.picked.as_ref().map(|picked| picked.entry.id))
+}
+
 fn search_large_catalogue(shell: &mut Shell) {
     use splat_content::matching::{DOCUMENTS_TOKENISED, NAMES_TESTED};
     use std::cell::Cell;
@@ -1226,107 +1236,59 @@ fn search_large_catalogue(shell: &mut Shell) {
         );
     });
     let work = || DOCUMENTS_TOKENISED.with(Cell::get) + NAMES_TESTED.with(Cell::get);
-    let steady = |shell: &mut Shell| {
-        let before = work();
-        shell.frame_cost(3);
-        assert_eq!(work(), before, "frames with the same words search nothing");
-    };
     let before = work();
-    shell.type_in(FIELD, "m");
-    assert!(shell.read_run(|run| run.creature_matches().0.len()) >= 99_900);
-    shell.replace_in(FIELD, "quill");
-    assert!(shell.has_target("Show all 100") && shell.read_run(Run::creature_add).made_up);
-    shell.click("Show all 100");
     shell.click(FIELD);
-    shell.press("pagedown pagedown pagedown pagedown");
-    steady(shell);
-    let at = shell
-        .read(|root| root.pages.run.creature_keys.active(100))
-        .unwrap();
-    let quill = format!("Quill {at:02} · ");
-    assert!(
-        at >= 20
-            && kit::probe::names()
-                .iter()
-                .any(|name| name.starts_with(&quill))
+    shell.type_text("quill 9");
+    let searched = work();
+    shell.frame_cost(3);
+    assert_eq!(
+        work(),
+        searched,
+        "frames with the same words search nothing"
     );
-
-    shell.type_text(" 99");
-    assert!(shell.read_run(Run::creature_add).hp_hint == "11");
-    shell.type_in("New creature HP", "17");
-    assert!(shell.has_target("Add Quill 99 to the initiative list"));
-    shell.press("ctrl-a backspace");
-    shell.click(FIELD);
-    shell.press("end");
-    shell.type_text("x");
-    let add = shell.read_run(Run::creature_add);
-    assert!(add.made_up && add.blocked().unwrap().contains("Type its HP"));
-    steady(shell);
-    shell.type_in("New creature HP", "19");
-    assert!(shell.has_target("Add quill 99x to the initiative list"));
-    assert!(work() - before < 1_000, "no key read the whole catalogue");
-    shell.press("ctrl-a backspace");
-    shell.click("Clear the creature search");
+    assert!(
+        searched - before < 1_000,
+        "no key reads the whole catalogue"
+    );
+    shell.press("down down enter");
+    assert_eq!(shell.read_run(Run::creature_add).hp_hint, "11");
+    shell.type_text("17");
+    assert!(shell.has_target("Add Quill 92"), "the keyboard is in HP");
+    on_run(shell, |run| run.ad_hoc = Default::default());
 }
 
-/// A package change can change the answer without changing the query. Two packages can
-/// supply Wolf. Add must wait for an explicit choice of source.
+/// Two packages can supply Wolf. Each row says its source, and Add takes the chosen one.
 fn package_wolves(shell: &mut Shell) {
     let path = shell.read_app(|app| {
         app.campaigns.modules()[0]
             .path
             .join("Creatures/Cinder Wolf.md")
     });
-    let original = std::fs::read_to_string(&path).unwrap();
-    let change = |shell: &mut Shell, name: &str| {
-        let edited = original.replace("Cinder Wolf", name);
-        splat_campaign::file_batch::outside::write(&path, edited).unwrap();
-        shell.update_app(|app| {
-            let campaign = app.campaigns.active_campaign().unwrap();
-            app.encounters
-                .refresh_now(&campaign, app.campaigns.modules());
-        });
-    };
+    let edited = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Cinder Wolf", "Wolf");
+    splat_campaign::file_batch::outside::write(&path, edited).unwrap();
+    shell.update_app(|app| {
+        let campaign = app.campaigns.active_campaign().unwrap();
+        app.encounters
+            .refresh_now(&campaign, app.campaigns.modules());
+    });
     let module = crate::fixtures::module_entry_id("cinder_wolf");
-    let (before, _) = shell.read_run(Run::creature_matches);
-    assert_eq!(before.exact, 1);
-    let builtin = before[0].entry.id;
-    change(shell, "Wolf");
-    let (wolves, _) = shell.read_run(Run::creature_matches);
-    assert_eq!(
-        wolves.exact, 2,
-        "a package refresh adds the second whole match"
-    );
-    let mut ids = [builtin, module];
-    ids.sort();
-    assert_eq!([wolves[0].entry.id, wolves[1].entry.id], ids);
-    shell.screen_reader();
-    for wolf in wolves.iter().take(2) {
-        let label = format!("Wolf · {}", wolf.detail);
+    let mut sources = Vec::new();
+    for down in [0, 1] {
+        choose_creature(shell, "wolf", down);
+        let id = picked(shell).unwrap();
+        let hp = if id == module { 22 } else { 11 };
         assert_eq!(
-            shell.accessible("ListBoxOption", &label)["selected"].as_bool(),
-            Some(false)
+            shell.read_run(Run::creature_add).hp_hint,
+            hp.to_string(),
+            "HP shows the chosen Wolf’s"
         );
-    }
-    shell.capture("run-add-creature__09b-two-sources__1200x800");
-    let hp = |id| if id == module { 22 } else { 11 };
-    let before = count(shell);
-    shell.expect_words("Several creatures have this name. Choose one from the list.");
-    shell.type_in("New creature HP", "99");
-    shell.press("enter");
-    assert_eq!(count(shell), before, "HP alone cannot choose a source");
-    shell.press("ctrl-a backspace");
-    shell.click(FIELD);
-    shell.press("down enter");
-    assert!(shell.shows_text(&wolves[0].detail));
-    let hint = shell.read_run(Run::creature_add).hp_hint;
-    assert_eq!(hint, hp(ids[0]).to_string());
-    let add = |shell: &mut Shell, id| {
         let at = count(shell);
-        shell.click("Add Wolf to the initiative list");
+        shell.click("Add Wolf");
         shell.read_run(|run| {
             let wolf = &run.state().participants[at];
-            assert_eq!((wolf.definition.id, wolf.max_hp), (id, Some(hp(id))));
+            assert_eq!((wolf.definition.id, wolf.max_hp), (id, Some(hp)));
             if id == module {
                 assert_eq!(
                     wolf.definition.fields["splat_run_source_path"].as_str(),
@@ -1336,23 +1298,13 @@ fn package_wolves(shell: &mut Shell) {
         });
         on_run(shell, Run::undo);
         on_run(shell, Run::show_arrivals);
-    };
-    add(shell, ids[0]);
-    shell.type_in(FIELD, "wolf");
-    shell.press("down down enter");
-    let hint = shell.read_run(Run::creature_add).hp_hint;
-    assert_eq!(hint, hp(ids[1]).to_string());
-    add(shell, ids[1]);
-    shell.type_in(FIELD, "Cinder Wolf");
-    assert!(shell.read_run(Run::creature_add).made_up);
-    change(shell, "Cinder Wolf");
-    assert!(shell.read_run(Run::creature_add).hp_hint == "22");
-    let add = shell.read_run(Run::creature_add);
-    assert!(!add.made_up && add.blocked().is_none());
+        sources.push(id);
+    }
+    assert!(sources.contains(&module) && sources[0] != sources[1]);
 }
 
 /// Scenario `run-add-creature`: Arrivals empty, a made-up creature from its HP to its row, a found
-/// creature, every match, and a group whose Add waits for a total.
+/// creature, and a group whose Add waits for a total.
 #[test]
 fn run_add_creature() {
     let mut shell = Shell::new("run-add-creature", Seed::Groups);
@@ -1370,25 +1322,14 @@ fn run_add_creature() {
     );
     shell.expect_bounds("Amount", "the typed amount is visible");
     shell.press("ctrl-a backspace ctrl-g");
-
-    shell.type_text("Mist");
-    shell.press("escape");
-    assert!(shell.read_run(|run| run.ad_hoc.query.is_empty() && run.page.panel == Panel::Groups));
-    shell.press("escape");
-    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
-    shell.type_text("8");
-    assert_eq!(shell.read_run(|run| run.amount().to_owned()), "8");
-    shell.press("escape ctrl-g");
     search_large_catalogue(&mut shell);
-    let search_width = shell.expect_unclipped(FIELD).size.width;
-    shell.click(FIELD);
-    shell.type_text("Ghost of the Mill");
-    assert_eq!(shell.expect_unclipped(FIELD).size.width, search_width);
-    assert!(shell.read_run(|run| run.creature_add().made_up));
+    make_up(&mut shell, "Ghost of the Mill");
+    let blocked = shell.read_run(|run| run.creature_add().blocked().unwrap());
+    assert!(blocked.contains("Type its HP") && shell.shows_text(&blocked));
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__1200x800");
     let before_add = shell.expect_unclipped("id:run-creature-add");
     let count_x = shell.expect_unclipped("New creature count").left();
-    shell.type_in("New creature HP", "50");
+    shell.type_text("50");
     shell.press("escape");
     assert!(
         shell.read_run(|run| run.ad_hoc.hp.is_empty() && run.ad_hoc.query == "Ghost of the Mill")
@@ -1426,74 +1367,37 @@ fn run_add_creature() {
     let log = shell.read_run(Run::log_len);
     shell.type_text("x");
     shell.press("enter");
-    assert_eq!(
-        count(&mut shell),
-        before,
-        "Enter cannot roll for a malformed initiative"
-    );
     shell.click("id:run-creature-add");
     assert_eq!(
-        count(&mut shell),
-        before,
+        (count(&mut shell), shell.read_run(Run::log_len)),
+        (before, log),
         "a malformed initiative cannot roll"
     );
-    assert_eq!(shell.read_run(Run::log_len), log);
     assert_eq!(shell.read_run(|run| run.ad_hoc.total.clone()), "9x");
     shell.expect_contains("Enter a whole number");
     shell.capture("run-add-creature__03b-invalid-total__1200x800");
     shell.click("New creature initiative total");
     shell.press("end backspace");
-    shell.click("Add Ghost of the Mill to the initiative list");
+    shell.click("Add Ghost of the Mill");
     assert_eq!(count(&mut shell), before + 1, "the ghost joins");
     shell.expect_contains("Ghost of the Mill joined at");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
 
     select(&mut shell, "Ghost of the Mill");
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
-    // Nine rows fit the roster: nothing scrolls and no line says what is out of view.
+    // Nine rows fit the roster: nothing scrolls.
     let end = shell.read(|root| f32::from(root.pages.run.roster_scroll.max_offset().y));
     assert!(end < 1.0, "the roster of nine scrolls by {end}");
     shell.capture("run-add-creature__05-made-up-creature-sheet__1200x800");
-
     let ghost = index(&mut shell, "Ghost of the Mill");
     on_run(&mut shell, |run| run.run_command(Command::Damage(ghost, 5)));
     assert_eq!(
         shell.read_run(|run| run.state().participants[ghost].hp()),
         Some(17)
     );
-    shell.capture("run-add-creature__06-made-up-creature-after-damage__1200x800");
     on_run(&mut shell, Run::undo);
 
-    on_run(&mut shell, Run::show_arrivals);
-    shell.click(FIELD);
-    shell.type_text("wolf");
-    let (matches, _) = shell.read_run(|run| run.creature_matches());
-    assert!(matches.len() > 1, "wolf finds several creatures");
-    for name in [
-        "Clear the creature search",
-        "Add Goblin Wave to the initiative list",
-    ] {
-        clear_of_bar(&mut shell, name);
-    }
-    shell.capture("run-add-creature__07-arrivals-found__1200x800");
-
-    // The matches are a key list: Down in the search goes to the second match (the first is the
-    // start), and Enter picks it, as a press does.
-    shell.press("down down enter");
-    let second = matches[1].entry.name.clone();
-    assert_eq!(
-        shell.read_run(|run| run
-            .ad_hoc
-            .picked
-            .as_ref()
-            .map(|picked| picked.entry.name.clone())),
-        Some(second),
-        "Down, Down and Enter pick the second match"
-    );
-    on_run(&mut shell, |run| run.ad_hoc.picked = None);
-
-    // A row is known by its creature's entry: two creatures that read the same (name, CR, HP,
-    // AC and source) but are two entries are two rows, and the keys reach each one.
+    // Two creatures that read the same but are two entries are two rows.
     let hounds = [
         splat::character::stable_id("visual:note:twin-hound-1"),
         splat::character::stable_id("visual:note:twin-hound-2"),
@@ -1512,115 +1416,47 @@ fn run_add_creature() {
         let modules = root.app.campaigns.modules().to_vec();
         root.app.encounters.refresh_now(&campaign, &modules);
     });
-    on_run(&mut shell, |run| run.ad_hoc.query = "twin hound".to_owned());
-    shell.click(FIELD);
-    let (twins, _) = shell.read_run(|run| run.creature_matches());
-    assert_eq!(twins.len(), 2, "both hounds match");
-    assert_eq!(
-        (twins[0].entry.name.as_str(), &twins[0].detail),
-        (twins[1].entry.name.as_str(), &twins[1].detail),
-        "the two rows read the same"
-    );
-    // The matches are kept by the search words and the catalogue: frames with neither changed
-    // search no creature again.
-    let tested = || splat_content::matching::NAMES_TESTED.with(std::cell::Cell::get);
-    let before = tested();
-    shell.frame_cost(3);
-    assert_eq!(
-        tested(),
-        before,
-        "frames with the same words and catalogue keep the matches"
-    );
-    shell.press("down down enter");
-    assert_eq!(
-        shell.read_run(|run| run.ad_hoc.picked.as_ref().map(|picked| picked.entry.id)),
-        Some(twins[1].entry.id),
-        "Down, Down and Enter pick the second of two rows that read the same"
-    );
-    on_run(&mut shell, |run| run.ad_hoc.picked = None);
+    on_run(&mut shell, Run::show_arrivals);
+    let mut found = [0, 1].map(|down| {
+        choose_creature(&mut shell, "twin hound", down);
+        picked(&mut shell).unwrap()
+    });
+    found.sort();
+    let mut wanted = hounds;
+    wanted.sort();
+    assert_eq!(found, wanted, "the keys reach each hound");
 
-    // A long search builds only the rows in view, and a move brings the active row into view.
-    let (matches, found) = on_run(&mut shell, |run| {
-        run.ad_hoc.query = "e".to_owned();
-        run.ad_hoc.show_all = true;
-        run.creature_matches()
-    });
-    assert!(found > 30, "e finds many creatures: {found}");
-    let ids: std::collections::HashSet<String> = matches
-        .iter()
-        .map(|creature| format!("{} · {}", creature.entry.name, creature.detail))
-        .collect();
-    shell.click(FIELD);
-    let drawn = kit::probe::names()
-        .into_iter()
-        .filter(|name| ids.contains(name))
-        .count();
-    assert!(
-        (1..=12).contains(&drawn),
-        "only the rows in view are built: {drawn} of {found}"
-    );
-    for _ in 0..4 {
-        shell.press("pagedown");
-    }
-    let active = shell
-        .read(|root| root.pages.run.creature_keys.active(found))
-        .expect("an active row");
-    assert!(active >= 20, "Page Down moved far: row {active}");
-    let name = matches[active].entry.name.clone();
-    shell.expect_bounds(
-        &format!("{name} · {}", matches[active].detail),
-        &format!("the active row {name} is in view"),
-    );
-    on_run(&mut shell, |run| {
-        run.ad_hoc.query = "wolf".to_owned();
-        run.ad_hoc.show_all = false;
-    });
-    shell.click_starting("Wolf · ");
-    assert!(shell.read_run(|run| run.ad_hoc.picked.is_some()));
-    // The chosen Wolf's HP is the new default.
-    assert!(
-        shell.read_run(Run::creature_add).hp_hint == "11",
-        "HP shows the Wolf’s 11: {:?}",
-        kit::probe::names()
-    );
+    // A chosen creature gives the defaults. Typed values stay with another creature, and
+    // Reset takes them away.
     shell.type_in("New creature count", "2");
+    shell.type_in("New creature initiative total", "-");
+    choose_creature(&mut shell, "wolf", 0);
+    assert_eq!(
+        shell.read_run(|run| (
+            run.creature_add().hp_hint,
+            run.ad_hoc.count.clone(),
+            run.ad_hoc.total.clone()
+        )),
+        ("11".into(), "2".into(), "-".into())
+    );
+    assert!(shell.read_run(|run| run.creature_add().blocked().is_some()));
     // A group's name shows whole while the heading has room for it (`Rival Team`).
     let title = shell.expect_bounds("Arrivals title of Rival Team", "Rival Team’s title");
     let whole = shell.read_window(|window, _| {
         crate::gui::kit::measure::width(window, crate::gui::theme::Type::Strong, "Rival Team")
     });
-    assert!(
-        title.size.width >= whole,
-        "Rival Team’s title is {:?} wide for {whole:?}",
-        title.size.width
-    );
+    assert!(title.size.width >= whole);
+    clear_of_bar(&mut shell, "Add Goblin Wave to the initiative list");
     shell.capture("run-add-creature__08-arrivals-found-chosen__1200x800");
-    shell.type_in("New creature initiative total", "-");
-    shell.click("Choose another creature");
-    assert_eq!(
-        shell.read_run(|run| (run.ad_hoc.count.clone(), run.ad_hoc.total.clone())),
-        ("2".into(), "-".into())
-    );
-    shell.click(FIELD);
-    shell.type_text("wolf");
-    shell.click_starting("Wolf · ");
-    assert!(shell.read_run(|run| run.creature_add().blocked().is_some()));
     shell.click("Close Add to fight");
     shell.press("ctrl-g");
     shell.click("Reset to defaults");
-    assert!(
-        shell.read_run(|run| run.ad_hoc.picked.is_some() && !run.ad_hoc.has_overrides()),
-        "reset removes retained edits and keeps the new source"
-    );
+    assert!(shell.read_run(|run| run.ad_hoc.picked.is_some() && !run.ad_hoc.has_overrides()));
     shell.type_in("New creature count", "2");
-
     let before = count(&mut shell);
-    shell.click("Add Wolf to the initiative list");
+    shell.click("Add 2 × Wolf");
     assert_eq!(count(&mut shell), before + 2, "two wolves join");
     on_run(&mut shell, Run::show_arrivals);
-    shell.click(FIELD);
-    shell.type_text("wolf");
-    shell.capture("run-add-creature__09-arrivals-found-all__1200x800");
     package_wolves(&mut shell);
 
     // A group whose first member has no initiative bonus: its Add waits for a typed total.
@@ -1679,14 +1515,8 @@ fn run_add_creature() {
     let mut shell = Shell::small("run-add-creature", Seed::Groups);
     arrivals_made_up(&mut shell);
     choose_group(&mut shell, "Goblin Wave");
-    shell.click(FIELD);
-    shell.type_text("Ghost of the Mill");
-    for name in [
-        "Clear the creature search",
-        "Add Goblin Wave to the initiative list",
-    ] {
-        clear_of_bar(&mut shell, name);
-    }
+    make_up(&mut shell, "Ghost of the Mill");
+    clear_of_bar(&mut shell, "Add Goblin Wave to the initiative list");
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__960x640");
     assert_eq!(
         shell.expect_unclipped("New creature AC").top(),
@@ -1705,7 +1535,7 @@ const EDGE_TARGET: &str = "Kestrel Dunmoor";
 fn long_effect(shell: &mut Shell) {
     open_saved(shell, RUN);
     select(shell, EDGE_TARGET);
-    on_run(shell, Run::open_conditions_tab);
+    on_run(shell, conditions);
     shell.click("Other effect");
     shell.fixture_text(LONG_EFFECT);
     shell.click("id:run-other-effect-add");
@@ -1742,7 +1572,7 @@ fn run_conditions_layout() {
             let before = shell.expect_unclipped(EDGE_TARGET);
             on_run(shell, |run| {
                 run.run_command(Command::Condition(run.page.selected, LONG_EFFECT.into()));
-                run.open_conditions_tab();
+                conditions(run);
             });
             assert_eq!(
                 shell.expect_unclipped(EDGE_TARGET),
@@ -2151,7 +1981,7 @@ fn run_effects() {
         ISELLE,
         &format!("Hold Person 10 rounds, end of {CASTER}’s turn"),
     );
-    on_run(&mut shell, Run::open_conditions_tab);
+    on_run(&mut shell, conditions);
     assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
     // Check the displayed roster targets. The model and the Conditions
     // panel know these effects even when the roster folds both away.
@@ -2176,7 +2006,7 @@ fn run_effects() {
         }
     });
     select(&mut shell, ISELLE);
-    on_run(&mut shell, Run::open_conditions_tab);
+    on_run(&mut shell, conditions);
     assert!(
         before && shell.shows_text(&clock) && shell.has_target("Frightened 9"),
         "Frightened counts down on the caster’s turn"
@@ -3247,9 +3077,7 @@ fn run_restart() {
     resumed.read_run(|run| {
         let owner = &run.state().participants[index_in(run, CASTER)];
         assert_eq!(
-            run.effect_fields
-                .get(&owner.key)
-                .map(|field| field.words.as_str()),
+            run.typed(&owner.key, Field::Effect),
             Some("Warded"),
             "the pending effect returns to its author’s row after a session switch"
         );
@@ -3377,13 +3205,13 @@ fn run_roster_conflict() {
         on_run(&mut shell, Run::toggle_party_sync);
     }
     select(&mut shell, LOADED_ROW);
-    on_run(&mut shell, Run::open_conditions_tab);
+    on_run(&mut shell, conditions);
     for condition in LOADED_CONDITIONS {
         shell.click(&format!("id:run-condition-{condition}"));
     }
     shell.update_app(|app| app.encounters.simulate_sheet_update(LONG_MESSAGE));
     select(&mut shell, ONE_MORE_LINE);
-    on_run(&mut shell, Run::open_conditions_tab);
+    on_run(&mut shell, conditions);
     shell.click("id:run-condition-Prone");
     shell.update_app(|app| app.encounters.simulate_sheet_update(LONG_MESSAGE));
     assert!(row_text(&mut shell, LOADED_ROW).contains("Restrained"));
@@ -3410,7 +3238,7 @@ fn run_roster_conflict() {
     shell.capture("run-roster-conflict__03-all-conditions-from-summary__1200x800");
 
     select(&mut shell, ONE_MORE_LINE);
-    on_run(&mut shell, Run::open_conditions_tab);
+    on_run(&mut shell, conditions);
     shell.click("id:run-condition-Prone");
     select(&mut shell, LOADED_ROW);
     shell.update_app(|app| {

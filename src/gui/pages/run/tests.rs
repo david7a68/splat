@@ -3,7 +3,7 @@
 //! captures.
 use super::tests_open::{open_saved, start};
 use crate::Page;
-use crate::encounter_run::{Command, Panel, Phase, Run};
+use crate::encounter_run::{Command, Field, Panel, Phase, Run};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::probe::names;
@@ -33,6 +33,22 @@ pub(super) fn count(shell: &mut Shell) -> usize {
 
 pub(super) fn selected(shell: &mut Shell) -> String {
     shell.read_run(|run| run.state().participants[run.page.selected].name.clone())
+}
+
+pub(super) fn halved(run: &Run) -> Vec<usize> {
+    let rows = 0..run.state().participants.len();
+    rows.filter(|row| run.takes_half(*row)).collect()
+}
+
+pub(super) fn conditions(run: &mut Run) {
+    run.conditions_for(run.page.selected);
+}
+
+/// The words that wait in one field, with the row of each.
+pub(super) fn typed(run: &Run, field: Field) -> Vec<(String, String)> {
+    let rows = run.state().participants.iter();
+    rows.filter_map(|p| Some((p.key.clone(), run.typed(&p.key, field)?.to_owned())))
+        .collect()
 }
 
 pub(super) fn index_in(run: &Run, name: &str) -> usize {
@@ -209,13 +225,7 @@ fn encounter_run_live() {
     });
     toggle_target(&mut shell, &other);
     let targets = |shell: &mut Shell| {
-        shell.read_run(|run| {
-            (
-                run.page.also.clone(),
-                run.page.halved.clone(),
-                run.page.selected,
-            )
-        })
+        shell.read_run(|run| (run.page.also.clone(), halved(run), run.page.selected))
     };
     let (also, _, selected) = targets(&mut shell);
     assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
@@ -650,7 +660,7 @@ fn encounter_run_live() {
         let current = run.current().unwrap();
         run.run_command(Command::Tag(current, "Green".into()));
         cx.notify();
-        (line, run.strip().current)
+        (line, run.current_name())
     });
     assert!(
         line.starts_with("Ember Cultist · Blue: "),
@@ -724,9 +734,9 @@ fn encounter_run_small() {
     shell.expect_words("Enter sets current HP.");
     assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
     assert!(shell.read_run(|run| {
-        run.effect_fields
-            .values()
-            .any(|field| field.words == "Marked")
+        typed(run, Field::Effect)
+            .iter()
+            .any(|(_, words)| words == "Marked")
     }));
     shell.press("escape");
     shell.click("Ember Cultist");
@@ -749,9 +759,9 @@ fn encounter_run_small() {
     shell.type_text("Marked");
     assert!(shell.has_target("Effect"));
     assert!(shell.read_run(|run| {
-        run.effect_fields
-            .values()
-            .any(|field| field.words == "Marked")
+        typed(run, Field::Effect)
+            .iter()
+            .any(|(_, words)| words == "Marked")
     }));
     shell.press("escape i");
     assert_eq!(
@@ -976,9 +986,9 @@ fn encounter_run_setup() {
     assert_eq!(
         (
             participant(&mut shell, &a).hp(),
-            shell.read_run(|run| run.heal_fields.clone())
+            shell.read_run(|run| typed(run, Field::Heal))
         ),
-        (Some(max - 3), [(b_key, "3".to_owned())].into()),
+        (Some(max - 3), vec![(b_key, "3".to_owned())]),
         "Heal heals {a} by 5, and {b}'s words stay"
     );
     let undo = |shell: &mut Shell| shell.read_run(|run| run.undo_label());
@@ -1057,8 +1067,8 @@ fn encounter_run_setup() {
     );
     let first_key = participant(&mut shell, &first).key;
     assert_eq!(
-        shell.read_run(|run| run.note_fields.clone()),
-        [(first_key, "Watch the door".to_owned())].into(),
+        shell.read_run(|run| typed(run, Field::Note)),
+        [(first_key, "Watch the door".to_owned())],
         "{first}'s unsent note stays {first}'s, and {a}'s note field is empty"
     );
     assert!(
@@ -1369,7 +1379,9 @@ fn encounter_run_setup() {
     shell.click(&format!("Undo: initiative by score for {npc}"));
     shell.update_app(|app| {
         let run = app.encounters.run_mut().unwrap();
-        run.heal_fields.clear();
+        for (key, _) in typed(run, Field::Heal) {
+            run.take_typed(&key, Field::Heal);
+        }
         run.page.show(Panel::Record);
     });
     // Every row has an initiative: each says its place in the order.
@@ -1595,8 +1607,8 @@ fn run_end_undo_and_close() {
     blocked.block_campaign_drafts();
     blocked.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
-        run.note_fields
-            .insert(run.state().participants[0].key.clone(), "Hold here".into());
+        let key = run.state().participants[0].key.clone();
+        run.type_in(&key, Field::Note, "Hold here");
     });
     blocked.click_through(&["Pause fight"]);
     assert!(closing(&mut blocked));
@@ -1606,7 +1618,11 @@ fn run_end_undo_and_close() {
     blocked.capture("run-pause-draft__01-draft-not-saved__1200x800");
     blocked.click("Back to fight");
     assert!(blocked.read_run(|run| run.page.panel == Panel::Record && run.page.selected == 0));
-    assert!(blocked.read_run(|run| run.note_fields.values().any(|words| words == "Hold here")));
+    assert!(blocked.read_run(|run| {
+        typed(run, Field::Note)
+            .iter()
+            .any(|(_, words)| words == "Hold here")
+    }));
     blocked.press("end");
     blocked.type_text(" please");
     blocked.press("enter");
@@ -1615,17 +1631,14 @@ fn run_end_undo_and_close() {
         blocked.read_run(|run| {
             let p = &run.state().participants[0];
             p.notes.ends_with("Hold here please")
-                && run
-                    .note_fields
-                    .get(&p.key)
-                    .is_some_and(|words| words == "Next line")
+                && run.typed(&p.key, Field::Note) == Some("Next line")
         }),
         "Back to fight restores the DM note and Enter starts another"
     );
     blocked.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
-        run.note_fields
-            .insert(run.state().participants[1].key.clone(), "Other".into());
+        let key = run.state().participants[1].key.clone();
+        run.type_in(&key, Field::Note, "Other");
     });
     let second = blocked.read_run(|run| run.state().participants[1].shown_name());
     blocked.show_page(crate::Page::Timeline);
@@ -1639,8 +1652,8 @@ fn run_end_undo_and_close() {
     assert!(
         blocked.read_run(|run| {
             let people = &run.state().participants;
-            run.note_fields[&people[0].key] == "Next line"
-                && run.note_fields[&people[1].key] == "Other note"
+            run.typed(&people[0].key, Field::Note) == Some("Next line")
+                && run.typed(&people[1].key, Field::Note) == Some("Other note")
         }),
         "quit returns to the chosen participant’s field"
     );
@@ -1766,7 +1779,7 @@ fn strip_and_creation_layout() {
                 )
             };
             let before = landmarks(shell);
-            let next = shell.read_run(|run| run.strip().next.unwrap());
+            let next = shell.read_run(|run| run.next_name().unwrap());
             assert!(
                 shell.has_text(|s| s.starts_with("Next: ")
                     && s.contains(next.split_whitespace().next().unwrap())),
@@ -2556,12 +2569,15 @@ fn run_sync_conflict() {
             "Iselle Marrowind"
         );
     });
+    let ended = "Ember Burst ended. No damage from it was applied.";
+    shell.expect_contains(ended);
     shell.click(&use_iselle);
-    shell.click_through(&["Resume Ember Burst", "Cinder Wolf 2"]);
+    shell.click("Ember Cultist");
+    shell.click_starting("Ember Burst");
+    shell.click_through(&["Cinder Wolf 1", "Roll damage", "Cinder Wolf 2"]);
     for (name, half) in [("Cinder Wolf 1", true), ("Cinder Wolf 2", false)] {
         if shell.read_run(|run| {
-            run.page
-                .halved
+            halved(run)
                 .iter()
                 .any(|&i| run.state().participants[i].name == name)
         }) != half
@@ -2596,25 +2612,16 @@ fn run_sync_conflict() {
     shell.click("id:run-strip-conflict");
     shell.press("enter");
     shell.capture("run-sync-conflict__06b-interrupted__1200x800");
-    shell.click("Resume Ember Burst");
+    shell.expect_contains(ended);
+    let after = pending(&mut shell);
     assert_eq!(
-        pending(&mut shell),
-        before,
-        "resume restores both rulings without rolling or dealing damage"
+        (after.1, after.4),
+        (None, before.4),
+        "the review ends the cast and deals no damage"
     );
     shell.click("Review conflict for Brannoch Vale");
     let choice = conflict_choice(&mut shell, "Brannoch Vale", true);
     shell.click(&choice);
-
-    // The reviewed cast requires all its participants, even its second target.
-    shell.right_click("Cinder Wolf 2");
-    shell.click(Query::menu("Mark absent"));
-    assert!(
-        !shell.has_target("Resume Ember Burst"),
-        "an absent participant cannot receive the interrupted cast"
-    );
-    shell.click("id:run-undo");
-    shell.expect_unclipped("Resume Ember Burst");
 
     // 07: with a connection, Start combat sync turns sync on for the whole party, and every party row
     // says its state.
@@ -2842,7 +2849,7 @@ fn run_sync_conflict() {
             1
         );
         assert!(
-            run.unsent_only_here_names().is_empty(),
+            run.syncs().values().all(|sync| !sync.unsent_only_here()),
             "{:?}",
             run.sync_loss()
         );
@@ -3340,7 +3347,11 @@ fn run_arrivals_add_tie_and_drag() {
     assert_eq!(
         shell.read_run(|run| {
             let picked = run.arrival_offer.picks.iter().copied().collect::<Vec<_>>();
-            (picked, run.group_totals.get(&second).cloned())
+            (
+                picked,
+                run.typed(&second.to_string(), Field::Total)
+                    .map(str::to_owned),
+            )
         }),
         (vec![second], Some("7".to_owned())),
         "the second Goblin Wave is chosen by its id, and its total has the keyboard"
@@ -3357,7 +3368,11 @@ fn run_arrivals_add_tie_and_drag() {
             let shown = sections
                 .flat_map(|(_, groups)| groups)
                 .filter(|group| group.id == second);
-            (shown.count(), run.group_totals.get(&second).cloned())
+            (
+                shown.count(),
+                run.typed(&second.to_string(), Field::Total)
+                    .map(str::to_owned),
+            )
         }),
         (1, Some("71".to_owned())),
         "a shown group found again takes the keyboard in its one row"
@@ -3512,13 +3527,7 @@ fn run_effects_on_rows() {
     toggle_target(&mut shell, "Sable Harrowgate");
     shell.type_in("Half damage for Brannoch Vale", "9");
     let pending = |shell: &mut Shell| {
-        shell.read_run(|run| {
-            (
-                run.targets(),
-                run.page.halved.clone(),
-                run.amount().to_owned(),
-            )
-        })
+        shell.read_run(|run| (run.targets(), halved(run), run.amount().to_owned()))
     };
     let before = pending(&mut shell);
     let health = |shell: &mut Shell| {
@@ -3629,11 +3638,7 @@ fn run_effects_on_rows() {
             .clone()
     });
     let waiting = |shell: &mut Shell| {
-        shell.read_run(|run| {
-            run.effect_fields
-                .get(&cultist)
-                .map(|field| field.words.clone())
-        })
+        shell.read_run(|run| run.typed(&cultist, Field::Effect).map(str::to_owned))
     };
     shell.type_in(
         "Effect: words for this row",
@@ -3746,7 +3751,9 @@ fn run_effects_on_rows() {
     shell.click_through(&["id:run-edit", "Amount"]);
     assert_eq!(
         shell
-            .read_run(|run| run.total_draft(at).map(str::to_owned))
+            .read_run(|run| run
+                .typed(&run.state().participants[at].key, Field::Total)
+                .map(str::to_owned))
             .as_deref(),
         Some("1 8")
     );

@@ -5,6 +5,7 @@
 )]
 use super::harness::{Exit, Shell};
 use super::pages::{library::tests::loaded, run::tests_open::open_saved};
+use crate::encounter_run::Field;
 use crate::fixtures::{RUN, Seed};
 use std::time::Duration;
 

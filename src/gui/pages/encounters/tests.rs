@@ -1340,9 +1340,9 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     // A turn between the removal and its Undo stays.
     shell.show_page(Page::Run);
-    let turn = shell.read_run(|run| run.strip().current);
+    let turn = shell.read_run(|run| run.current_name());
     shell.click("Next turn");
-    let next = shell.read_run(|run| run.strip().current);
+    let next = shell.read_run(|run| run.current_name());
     assert_ne!(next, turn, "Next turn moves the turn");
     ready(&mut shell);
     shell.click_through(&["1 older result", "Undo delete encounter Ashfall Crossing"]);
@@ -1362,7 +1362,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     shell.click("Undo delete encounter Shrine of Cinders");
     assert_eq!(shell.read_app(|app| app.encounters.saved_names()), saved);
     assert_eq!(
-        shell.read_run(|run| run.strip().current),
+        shell.read_run(|run| run.current_name()),
         next,
         "Undo delete encounter leaves the turn taken between"
     );
@@ -6293,12 +6293,7 @@ fn list_formats_roster() {
         fs::write(&path, &text).unwrap();
         crate::gui::pages::run::tests_open::start(shell, file);
         fs::write(&path, &bad).unwrap();
-        shell.update_app(|app| {
-            app.encounters
-                .run_mut()
-                .unwrap()
-                .guard_campaign(&campaign.path)
-        });
+        shell.update_and_notify(|_| {});
         shell.settle();
         shell.expect_contains("HP lots");
         assert!(shell.read_run(|run| {

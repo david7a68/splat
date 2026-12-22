@@ -4919,7 +4919,6 @@ impl Encounters {
                 npc_stat: None,
                 source: None,
                 detail: wolf.detail.clone(),
-                hp_missing: false,
             })
         }));
         snapshot.run_creatures = OnceLock::from(Arc::new(RunCreatures::new(rows)));
