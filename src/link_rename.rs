@@ -1,6 +1,5 @@
 //! The one rename of `[[links]]` across a campaign's notes. Each file is its own guarded write;
 //! a file that changed or cannot be written is kept and named.
-use crate::design::results::FileEvent;
 use crate::file_act::{self, WriteUndo};
 use std::path::{Path, PathBuf};
 
@@ -91,7 +90,6 @@ impl PlannedEdits {
         let mut edits = LinkEdits {
             written: Vec::new(),
             report: LinkReport { kept: self.kept },
-            left: Vec::new(),
         };
         for (Linking { root, path, text }, after) in self.changes {
             match write(&root, &path, &text, &after) {
@@ -200,8 +198,6 @@ fn moved_links(words: &str, new_stem: &str, leads: impl Fn(&str) -> bool) -> (St
 
 const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat could not change them so that they still read. Change them in Obsidian.";
 
-const LEFT_UNDO: &str = "It changed on disk after the rename, so Undo leaves it as it is.";
-
 #[allow(
     clippy::disallowed_methods,
     reason = "update links at a checked path against the text read for the rename"
@@ -226,7 +222,6 @@ struct Written {
 pub struct LinkEdits {
     written: Vec<Written>,
     pub report: LinkReport,
-    left: Vec<Kept>,
 }
 
 impl LinkEdits {
@@ -288,31 +283,8 @@ impl LinkEdits {
         self.written.iter().map(|file| file.path.as_str())
     }
 
-    pub fn wrote(&self, root: &Path, path: &str) -> Option<&str> {
-        self.written
-            .iter()
-            .find(|file| file.root == root && file.path == path)
-            .map(|file| file.undo.written())
-    }
-
-    /// A file written again, or that holds other bytes on reload, leaves the Undo for good.
-    /// True while the Undo still owns a file.
-    pub fn check(&mut self, event: &FileEvent<'_>) -> bool {
-        self.written.retain(|file| {
-            let moved = matches!(event, FileEvent::Reload)
-                && crate::library::note_path_changed(&file.root, &file.path);
-            let holds = !moved && !event.ends(file.undo.act());
-            if !holds {
-                let (path, reason) = (file.path.clone(), LEFT_UNDO.to_owned());
-                self.left.push(Kept { path, reason });
-            }
-            holds
-        });
-        !self.written.is_empty()
-    }
-
     pub fn undo(&self) -> Result<(Vec<PathBuf>, LinkReport), LinkReport> {
-        let mut kept = self.left.clone();
+        let mut kept = Vec::new();
         let mut restored = Vec::new();
         for file in &self.written {
             match file_act::restore_entry(&file.undo, &file.root, &file.path) {
@@ -374,7 +346,7 @@ mod tests {
         put("D.md", "D names no link.\n");
         let files = read(&["A.md", "B.md", "C.md", "D.md"]);
         put("C.md", "C meets [[Old]] again.\n");
-        let mut edits = rename(files, "Old", "New");
+        let edits = rename(files, "Old", "New");
         assert_eq!(
             on_disk("A.md"),
             "---\nrelated: '[[New]]'\n---\nSee [[New|the inn]], [[New#Door]], ![[New]] and `[[Old]]`.\n"
@@ -385,18 +357,14 @@ mod tests {
             (edits.files(), kept(&edits.report)),
             (2, vec!["C.md".into()])
         );
-        // A file that a reload sees with other bytes leaves the Undo for good.
+        // Undo leaves a file that changed since.
         put("B.md", "B meets [[New#^gate]] by boat.\n");
-        assert!(edits.check(&FileEvent::Reload));
-        put("B.md", "B meets [[New#^gate]].\n");
-        assert!(edits.check(&FileEvent::Reload));
         let left = edits.undo().unwrap().1;
         assert_eq!(
             (on_disk("A.md"), kept(&left)),
             (a.into(), vec!["B.md".into()])
         );
-        assert_eq!(on_disk("B.md"), "B meets [[New#^gate]].\n");
-        assert!(!edits.check(&FileEvent::Reload), "it owns no file now");
+        assert_eq!(on_disk("B.md"), "B meets [[New#^gate]] by boat.\n");
         // A later rename in one of the files: the Undo of the first leaves that file.
         put("X.md", "X: [[Old]] by [[Cave]].\n");
         put("Y.md", "Y: [[Old]].\n");

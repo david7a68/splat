@@ -192,8 +192,8 @@ impl Encounters {
         } else {
             self.go_to_run = Some(RunEntry::Return);
         }
-        if let Some(run) = self.run.as_mut().filter(|run| run.ended()) {
-            run.page.wants_unend = true;
+        if self.run.as_ref().is_some_and(Run::ended) {
+            self.asks.push(Ask::ContinueRun);
         }
     }
 
@@ -517,7 +517,7 @@ impl Encounters {
         )?;
         let options = &snapshot.options;
         run.set_sides(Sides::from_encounter(&draft.more.sides));
-        run.set_inspiration(options.rules.inspiration());
+        run.inspiration = options.rules.inspiration();
         let folder = snapshot.runs_directory(campaign)?;
         run.configure_storage(campaign.id, &folder, options.rules.initiative.clone())?;
         if draft.more.combat_sync && campaign.dndbeyond_campaign_id.is_some() {

@@ -1,5 +1,5 @@
 //! Add to fight: a creature to find or make up, the party that is not here, and the groups.
-use super::{on_run, on_run_plain, on_value, run_field};
+use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::design::memo::Revision;
 use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus};
 use crate::encounter_run::{Field, FocusTarget, Run, RunGroup};
@@ -12,8 +12,20 @@ use gpui::{
 use theme::{Density, Type, TypeFace, colors};
 use uuid::Uuid;
 
-pub(super) const CREATURE: &str = "run-creature-search";
+const CREATURE: &str = "run-creature-search";
 const TOTAL: Pixels = px(72.0);
+
+/// Open Add to fight, with the keyboard in the search unless a creature is under way.
+pub(super) fn open(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    let run = root.app.encounters.run_mut();
+    if let Some(run) = run.filter(|run| run.takes_arrivals()) {
+        run.show_arrivals();
+        if !run.ad_hoc.has_input() {
+            kit::picker::open(CREATURE, window, cx);
+        }
+        cx.notify();
+    }
+}
 
 struct Creatures;
 
@@ -90,7 +102,9 @@ pub(super) fn render(
         let new = kit::Button::quiet("run-new-group", "New group")
             .opens_form()
             .density(Density::Read)
-            .on_click(on_run(cx, |run| new_group(run, String::new())));
+            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                root.app.new_run_group("")
+            }));
         let words = kit::secondary_text("No groups yet. Make one on Encounters with");
         let line = kit::wrapping_row().gap(theme::XS).child(words).child(new);
         return vec![column.child(line).into_any_element()];
@@ -114,15 +128,13 @@ pub(super) fn render(
     .placeholder("Find a group…")
     .width(block)
     .on_pick(|root, pick, _, cx| {
-        if let Some(run) = root.app.encounters.run_mut() {
-            match pick {
-                kit::picker::Pick::Row(id) => {
-                    run.page.group_search.clear();
-                    run.pick_group(id);
-                }
-                kit::picker::Pick::Create(name) => new_group(run, name),
-                kit::picker::Pick::Clear => {}
+        match (pick, root.app.encounters.run_mut()) {
+            (kit::picker::Pick::Row(id), Some(run)) => {
+                run.page.group_search.clear();
+                run.pick_group(id);
             }
+            (kit::picker::Pick::Create(name), Some(_)) => root.app.new_run_group(&name),
+            _ => {}
         }
         cx.notify();
         kit::Answer::Took
@@ -140,11 +152,6 @@ pub(super) fn render(
         }
     }
     vec![column.into_any_element()]
-}
-
-fn new_group(run: &mut Run, name: String) {
-    run.page.group_search = name;
-    run.page.wants_new_group = true;
 }
 
 fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
@@ -166,21 +173,21 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         let absent = join.absent.is_some();
         let missing = join
             .absent
-            .is_none_or(|index| run.state().participants[index].initiative.is_none());
+            .is_none_or(|index| run.rows()[index].initiative.is_none());
         let (status, action) = if absent {
-            let id = ElementId::Name(format!("run-member-present-{id}").into());
+            let id = named(format!("run-member-present-{id}"));
             let button = kit::Button::quiet(id, "Mark present")
                 .name(format!("Mark {name} present"))
                 .density(Density::Read);
             ("Absent in this fight", button)
         } else {
-            let id = ElementId::Name(format!("run-member-add-{id}").into());
+            let id = named(format!("run-member-add-{id}"));
             let name = format!("Add {name} to the initiative list");
             ("Not in this fight", kit::Button::row_add(id).name(name))
         };
         let total = missing.then(|| {
             let key = id.to_string();
-            let field = ElementId::Name(format!("run-member-total-{id}").into());
+            let field = named(format!("run-member-total-{id}"));
             let field = total_field(run, field, key, cx)
                 .placeholder(if absent { "Last" } else { "Roll" })
                 .name(format!("Initiative total for {name}"))
@@ -231,7 +238,7 @@ fn group_row(
 ) -> impl IntoElement {
     let c = colors();
     let id = group.id;
-    let part = |part: &str| ElementId::Name(format!("run-arrival-{part}-{id}").into());
+    let part = |part: &str| named(format!("run-arrival-{part}-{id}"));
     let name = run.arrival_offer.label(group);
     let blocked = run.group_waits(group);
     let blank = run.group_blank_initiative(group);

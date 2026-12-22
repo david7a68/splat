@@ -4,7 +4,6 @@ use crate::processing::{AudioPlan, Replace};
 use crate::sessions::{RecordingShown, Suggestion};
 use splat_content_ui::requests::Ask;
 
-const SAVED_WORD_FOR: Duration = Duration::from_secs(8);
 const MISSING_INPUT_ERROR: &str = "no such device";
 const STOPPED: &str = "Stopped by itself:";
 const CANCELLED: &str = "Processing cancelled";
@@ -63,27 +62,56 @@ impl Live {
     }
 }
 
+/// How the last recording or job ended.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum AlertKind {
+pub enum Ended {
+    Saved,
     Stopped,
     Unverified,
+    Processed,
+    Warned,
     Failed,
     Cancelled,
 }
 
-impl AlertKind {
+impl Ended {
     fn of_recorder(self) -> bool {
-        matches!(self, Self::Stopped | Self::Unverified)
+        matches!(self, Self::Saved | Self::Stopped | Self::Unverified)
+    }
+
+    pub fn needs_dm(self) -> bool {
+        !matches!(self, Self::Saved | Self::Processed | Self::Warned)
+    }
+
+    /// The status with a short word for the list, and the whole words.
+    pub(super) fn status(self) -> (RecordingStatus, String) {
+        let c = colors();
+        let (icon, word, words, color) = match self {
+            Self::Saved => (
+                icons::OK,
+                SaveWord::Saved.words(),
+                "Recording saved",
+                c.document.saved,
+            ),
+            Self::Processed => (icons::OK, "Processed", "Processed", c.result.success),
+            Self::Warned => {
+                let words = "Processed, with a warning";
+                (icons::WARN, "Processed", words, c.result.warning)
+            }
+            Self::Cancelled => (icons::WARN, "Cancelled", CANCELLED, c.result.warning),
+            Self::Failed => (icons::ERROR, "Failed", "Processing failed", c.result.error),
+            Self::Stopped => (icons::ERROR, "Stopped", "Recording stopped", c.result.error),
+            Self::Unverified => (icons::ERROR, "Stopped", "Check recording", c.result.error),
+        };
+        (status(icon, word, color), words.to_owned())
     }
 }
 
-pub struct Alert {
-    pub kind: AlertKind,
+pub struct Notice {
+    pub kind: Ended,
     pub words: String,
     pub session: Uuid,
-    pub recording: Option<Recording>,
-    pub said: Option<String>,
-    pub problem: Option<String>,
+    pub recording: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -127,20 +155,14 @@ pub struct Reading {
     pub parts: Vec<(String, String)>,
     pub part: usize,
     pub body: Arc<str>,
-    pub marker: Option<ReadMarker>,
+    /// Words to show in `body`, after a jump.
+    pub passage: Option<std::ops::Range<usize>>,
     pub fresh: bool,
-    marker_ranges: Vec<std::ops::Range<usize>>,
-}
-
-#[derive(Clone)]
-pub struct ReadMarker {
-    pub suggestion: Arc<Suggestion>,
-    pub words: Arc<str>,
-    pub after: Arc<str>,
+    places: [Option<usize>; 5],
 }
 
 impl Reading {
-    fn show(&mut self, part: usize, marker: Option<(Arc<Suggestion>, usize)>) {
+    fn show(&mut self, part: usize) {
         let (time, text) = &self.parts[part];
         let mut body = text.replace(DRAFT_WARNING, "");
         if self.parts.len() > 1
@@ -149,19 +171,20 @@ impl Reading {
         {
             body = rest.trim_start().to_owned();
         }
-        self.marker = marker.and_then(|(suggestion, offset)| {
-            let start = place_in_body(text, &body, offset);
-            let words = suggestion.source.marker.reading_words();
-            let after = body.get(start..)?.strip_prefix(&words)?.into();
-            let words = words.strip_prefix("**")?.strip_suffix("**")?.into();
-            body.truncate(start);
-            Some(ReadMarker {
-                suggestion,
-                words,
-                after,
-            })
-        });
-        (self.part, self.body, self.fresh) = (part, body.into(), true);
+        (self.part, self.body) = (part, body.into());
+        (self.passage, self.fresh) = (None, true);
+    }
+
+    fn show_byte(&mut self, byte: usize) {
+        let Some((part, offset)) = self.part_at(byte) else {
+            return;
+        };
+        self.show(part);
+        let rest = &self.parts[part].1[offset..];
+        let hidden = rest.matches(DRAFT_WARNING).count() * DRAFT_WARNING.len();
+        let at = self.body.len().saturating_sub(rest.len() - hidden);
+        let first = self.body.get(at..).and_then(|rest| rest.chars().next());
+        self.passage = first.map(|first| at..at + first.len_utf8());
     }
 
     fn part_at(&self, mut byte: usize) -> Option<(usize, usize)> {
@@ -173,12 +196,6 @@ impl Reading {
         }
         None
     }
-}
-
-fn place_in_body(text: &str, body: &str, offset: usize) -> usize {
-    let rest = &text[offset..];
-    let hidden = rest.matches(DRAFT_WARNING).count() * DRAFT_WARNING.len();
-    body.len().saturating_sub(rest.len() - hidden)
 }
 
 fn part_seconds(time: &str) -> Option<u32> {
@@ -212,9 +229,9 @@ fn plain_recorder_words(said: &str) -> Option<&'static str> {
     .find_map(|(known, plain)| said.contains(known).then_some(plain))
 }
 
-fn recorder_said(said: &str) -> String {
+fn stop_reason(said: &str) -> &str {
     let said = said.trim().trim_end_matches(['.', '!', '?']);
-    format!("The recorder said: {said}.")
+    plain_recorder_words(said).unwrap_or(said)
 }
 
 pub(super) fn recording_context(label: &str, body: &str, events: &[String]) -> String {
@@ -223,6 +240,10 @@ pub(super) fn recording_context(label: &str, body: &str, events: &[String]) -> S
         crate::sessions::shareable_words(body),
         events.join("\n")
     )
+}
+
+fn processed_key(session: Uuid) -> String {
+    format!("processed:{session}")
 }
 
 pub fn processing_llm(settings: &ProcessingSettings) -> String {
@@ -234,15 +255,10 @@ pub fn processing_llm(settings: &ProcessingSettings) -> String {
     }
 }
 
-pub fn recording_destination(
-    settings: &ProcessingSettings,
-    plan: AudioPlan,
-    draft: bool,
-) -> String {
+pub fn recording_destination(settings: &ProcessingSettings, plan: AudioPlan) -> String {
     let review = format!(
-        "{} receives the raw transcript, any saved first pass (unchecked) and {RECORDED_CONTEXT} (notes from the {}).",
+        "{} receives the raw transcript, any saved first pass (unchecked) and {RECORDED_CONTEXT} (notes from the current draft).",
         processing_llm(settings),
-        if draft { "current draft" } else { "saved file" }
     );
     let audio = match plan {
         AudioPlan::TranscriptOnly => return format!("{review} The audio is not sent again."),
@@ -294,7 +310,15 @@ impl Recording {
     }
 
     pub fn begun(&self) -> bool {
-        self.transcript || self.stored("Failed") || self.stored(CANCELLED)
+        self.transcript || self.job_ended()
+    }
+
+    pub fn can_continue(&self) -> bool {
+        !self.summary || self.job_ended()
+    }
+
+    fn job_ended(&self) -> bool {
+        self.stored("Failed") || self.stored(CANCELLED)
     }
 
     fn stored(&self, start: &str) -> bool {
@@ -333,7 +357,7 @@ impl Recording {
         }
     }
 
-    pub fn reason(&self) -> Option<(String, Option<String>)> {
+    pub fn reason(&self) -> Option<String> {
         let words = self.status.as_ref()?;
         if let Some(cancelled) = words.strip_prefix("Processing cancelled: ") {
             let step = cancelled.split(". Cancelled.").next().unwrap_or(cancelled);
@@ -344,15 +368,10 @@ impl Recording {
                 }
                 None => format!("Cancelled during {step}. {}", processing::CONTINUE_ADVICE),
             };
-            return Some((words, None));
+            return Some(words);
         }
         if let Some(said) = words.strip_prefix(STOPPED) {
-            let plain = plain_recorder_words(said);
-            let reason = plain.unwrap_or(said.trim().trim_end_matches('.'));
-            return Some((
-                format!("Reason: {reason}."),
-                plain.map(|_| recorder_said(said)),
-            ));
+            return Some(format!("Reason: {}.", stop_reason(said)));
         }
         let detail = words.strip_prefix("Failed: ").unwrap_or(words);
         let words = match detail.split_once(", ").and_then(|(step, rest)| {
@@ -365,7 +384,7 @@ impl Recording {
             ),
             None => detail.to_owned(),
         };
-        Some((words, None))
+        Some(words)
     }
 }
 
@@ -387,20 +406,17 @@ impl Sessions {
                 None => ctx.request_repaint_after(Duration::from_millis(250)),
             }
         }
-        if let Some((_, _, at)) = self.saved_at {
-            if crate::frame_clock::passed(at, SAVED_WORD_FOR) {
-                self.saved_at = None;
-            } else {
-                ctx.request_repaint_after(Duration::from_secs(1));
-            }
-        }
     }
 
     pub(super) fn follow_recordings(&mut self) {
-        for alert in &mut self.alerts {
-            if let Some(recording) = &mut alert.recording {
-                *recording = Recording::read(&recording.path, alert.session);
-            }
+        let seen = |notice: &Notice| {
+            let row = notice.recording.as_ref();
+            row.is_some_and(|row| self.row_here(notice.session, row))
+        };
+        let mut notices = self.notices.iter();
+        let saved = notices.position(|notice| notice.kind == Ended::Saved && seen(notice));
+        if let Some(at) = saved {
+            self.notices.remove(at);
         }
         let live = self.live.as_ref().map(|live| live.session);
         if self
@@ -444,38 +460,40 @@ impl Sessions {
         })
     }
 
-    pub fn alerts_elsewhere(&self) -> impl Iterator<Item = (usize, &Alert)> {
-        self.alerts.iter().enumerate().filter(|(_, alert)| {
-            let recording = alert.recording.as_ref();
-            !recording.is_some_and(|recording| self.row_here(alert.session, &recording.path))
+    pub fn notices_elsewhere(&self) -> impl Iterator<Item = &Notice> {
+        self.notices.iter().filter(|notice| {
+            let row = notice.recording.as_ref();
+            notice.kind.needs_dm() && !row.is_some_and(|row| self.row_here(notice.session, row))
         })
     }
 
-    pub fn dismiss_alert(&mut self, index: usize) {
-        if index < self.alerts.len() {
-            self.alerts.remove(index);
-        }
+    pub fn dismiss_notice(&mut self, words: &str) {
+        self.notices.retain(|notice| notice.words != words);
     }
 
-    fn raise(&mut self, kind: AlertKind, session: Uuid, words: String, path: Option<&Path>) {
-        self.alerts
+    fn raise(&mut self, kind: Ended, session: Uuid, words: String, path: Option<&Path>) {
+        self.notices
             .retain(|old| old.kind.of_recorder() != kind.of_recorder());
-        self.alerts.push(Alert {
+        self.notices.push(Notice {
             kind,
             words,
             session,
-            recording: path.map(|path| Recording::read(path, session)),
-            said: None,
-            problem: None,
+            recording: path.map(Path::to_owned),
         });
+    }
+
+    /// The notice for the rail: first what needs the DM.
+    fn notice(&self) -> Option<&Notice> {
+        let mut last = self.notices.iter().rev();
+        last.find(|notice| notice.kind.needs_dm())
+            .or(self.notices.last())
     }
 
     pub fn recovers(&self, path: &Path) -> bool {
         match &self.live {
             Some(live) => live.recorder.stalled() && live.recorder.path() == path,
-            None => self.alerts.iter().any(|alert| {
-                let recording = alert.recording.as_ref();
-                alert.kind == AlertKind::Stopped && recording.is_some_and(|row| row.path == path)
+            None => self.notices.iter().any(|notice| {
+                notice.kind == Ended::Stopped && notice.recording.as_deref() == Some(path)
             }),
         }
     }
@@ -502,7 +520,9 @@ impl Sessions {
     }
 
     pub fn job_warned(&self) -> bool {
-        self.processed.as_ref().is_some_and(|done| done.warned)
+        self.notices
+            .iter()
+            .any(|notice| notice.kind == Ended::Warned)
     }
 
     pub fn recording_status(&self) -> Option<RecordingStatus> {
@@ -543,27 +563,11 @@ impl Sessions {
             let words = format!("Processing · {}", job.progress.words());
             return Some(line(state, words));
         }
-        let state = match (self.alerts.last().map(|alert| alert.kind), &self.processed) {
-            (Some(AlertKind::Cancelled), _) => status(icons::WARN, CANCELLED, c.result.warning),
-            (Some(kind), _) => {
-                let word = match kind {
-                    AlertKind::Stopped => "Recording stopped",
-                    AlertKind::Unverified => "Check recording",
-                    _ => "Processing failed",
-                };
-                status(icons::ERROR, word, c.result.error)
-            }
-            (None, Some(done)) if done.warned => {
-                let state = status(icons::WARN, "Processed", c.result.warning);
-                return Some(line(state, "Processed, with a warning".to_owned()));
-            }
-            (None, Some(_)) => status(icons::OK, "Processed", c.result.success),
-            (None, None) => {
-                self.saved_at.as_ref()?;
-                status(icons::OK, "Recording saved", c.document.saved)
-            }
-        };
-        Some(line(state, state.word.to_owned()))
+        let kind = self.notice()?.kind;
+        let (state, words) = kind.status();
+        let short = kind == Ended::Warned;
+        let shown = if short { state.word } else { &words };
+        Some((state, shown.to_owned(), words))
     }
 
     pub fn recording_silence(&self) -> bool {
@@ -606,15 +610,11 @@ impl Sessions {
             Some(row(live.session, live.recorder.path()))
         } else if let Some((job, session)) = &self.job {
             Some(row(*session, &job.recording))
-        } else if let Some(alert) = self.alerts.last() {
-            let recording = alert.recording.as_ref();
-            Some((alert.session, recording.map(|row| row.path.clone())))
-        } else if let Some(done) = &self.processed {
-            Some(row(done.session, &done.recording))
         } else {
-            let saved = self.saved_at.as_ref();
-            saved.map(|(session, path, _)| row(*session, path))
+            let notice = self.notice();
+            notice.map(|notice| (notice.session, notice.recording.clone()))
         };
+        self.notices.retain(|notice| notice.kind.needs_dm());
         if let Some((session, path)) = target {
             self.open_recording(session, path);
         }
@@ -638,10 +638,6 @@ impl Sessions {
         } else {
             settings.ready_recorder().err().map(str::to_owned)
         }
-    }
-
-    pub fn ask_to_record(&mut self) {
-        self.asks_to_record = true;
     }
 
     pub fn record_request(&self, settings: &ProcessingSettings) -> Option<RecordRequest> {
@@ -716,40 +712,25 @@ impl Sessions {
         }
     }
 
-    pub fn record_again(
-        &mut self,
-        settings: &ProcessingSettings,
-        session: Uuid,
-        ctx: &StateContext,
-    ) {
-        let result = match &self.live {
-            Some(live) if live.session != session || !live.recorder.stalled() => {
-                Err("Stop recording first.".to_owned())
-            }
-            Some(_) if self.recording_file_gone() => {
-                Err("Stop recording and check the session folder.".to_owned())
-            }
-            Some(_) => settings
-                .ready_recorder()
-                .map_err(str::to_owned)
-                .and_then(|_| {
-                    self.stop_recording(ctx);
-                    self.start_recording(settings, session)
-                }),
-            None => {
-                self.asks.push(Ask::SessionsPage);
-                self.open(session);
-                if self.selected == Some(session) {
-                    self.ask_to_record();
-                    Ok(())
-                } else {
-                    Err("Finish editing the open note first.".to_owned())
-                }
-            }
+    pub fn record_again(&mut self, settings: &ProcessingSettings, ctx: &StateContext) {
+        let Some(live) = &self.live else {
+            self.asks_to_record = true;
+            return;
         };
-        if let Err(error) = result {
-            let words = format!("The recording did not start again. {error}");
-            self.raise(AlertKind::Stopped, session, words, None);
+        let session = live.session;
+        let result = if !live.recorder.stalled() {
+            Err("Stop recording first.".to_owned())
+        } else if self.recording_file_gone() {
+            Err("Stop recording and check the session folder.".to_owned())
+        } else {
+            let ready = settings.ready_recorder().map_err(str::to_owned);
+            ready.and_then(|_| {
+                self.stop_recording(ctx);
+                self.start_recording(settings, session)
+            })
+        };
+        if let Err(why) = result {
+            self.acts.refuse(why);
         }
     }
 
@@ -779,36 +760,27 @@ impl Sessions {
             layout.map(|layout| layout.data_length > 0)
         };
         match (audio, live.recorder.health()) {
-            (None, _) => self.raise(AlertKind::Unverified, session, format!("Splat could not verify the recording of “{label}”. Please check the Recordings folder for moved or hidden WAV files."), None),
+            (None, _) => self.raise(Ended::Unverified, session, format!("Splat could not verify the recording of “{label}”. Please check the Recordings folder for moved or hidden WAV files."), None),
             (Some(audio), Health::Stopped(said)) => {
-                let reason = said.trim_end_matches(['.', '!', '?']);
                 let state = Owned::RecordingState { recording: &path };
-                owned::write(state, format!("{STOPPED} {reason}.").as_bytes()).ok();
+                let status = said.trim_end_matches(['.', '!', '?']);
+                owned::write(state, format!("{STOPPED} {status}.").as_bytes()).ok();
                 let kept = if audio { "What it captured is kept." } else { "Nothing was captured." };
-                let plain = plain_recorder_words(said);
-                let words = match plain {
-                    Some(plain) => format!("The recording of “{label}” stopped by itself: {plain}. {kept}"),
-                    None => format!("The recording of “{label}” stopped by itself. {kept} {}", recorder_said(said)),
+                let next = if self.folder_missing() {
+                    "Check the session folder before recording again."
+                } else if said.to_lowercase().contains(MISSING_INPUT_ERROR) {
+                    "Choose an input, then record again."
+                } else {
+                    "Check the microphone, then record again."
                 };
-                let said = plain.map(|_| recorder_said(said));
-                self.raise(AlertKind::Stopped, session, words, Some(&path));
-                if let Some(alert) = self.alerts.last_mut() {
-                    alert.said = said;
-                }
+                let reason = stop_reason(said);
+                let words = format!("The recording of “{label}” stopped by itself: {reason}. {kept} {next}");
+                self.raise(Ended::Stopped, session, words, Some(&path));
             }
             (Some(true), _) => {
-                self.saved_at = Some((session, path.clone(), crate::frame_clock::now()));
                 let words = format!("Recording saved: {}.", recording_title(&path));
-                self.acts.say(session, words);
-                if !self.recordings_here(session) {
-                    let saved = self.acts.newest_first().next().map(|act| act.id);
-                    self.acts.offer("Show recordings", move |sessions: &mut Self| {
-                        if let Some(saved) = saved {
-                            sessions.acts.dismiss(saved);
-                        }
-                        sessions.open_recording(session, Some(path.clone()));
-                    });
-                }
+                self.acts.say(session, words.clone());
+                self.raise(Ended::Saved, session, words, Some(&path));
             }
             (Some(false), _) => {
                 self.acts.say(session, format!("Nothing was recorded for “{label}”."));
@@ -820,7 +792,7 @@ impl Sessions {
                 self.begin_recording(session, restart.tool, restart.input.as_deref())
         {
             let words = format!("The recording did not start again. {error}");
-            self.raise(AlertKind::Stopped, session, words, None);
+            self.raise(Ended::Stopped, session, words, None);
         }
     }
 
@@ -856,9 +828,9 @@ impl Sessions {
         let label = self.recording_session_label(session);
         let recorder = Recorder::start(tool, input, path)?;
         self.play_for_activity(session, label.clone());
-        self.processed = None;
-        self.alerts
-            .retain(|alert| !(alert.kind.of_recorder() && alert.session == session));
+        self.notices.retain(|notice| {
+            notice.kind.needs_dm() && !(notice.kind.of_recorder() && notice.session == session)
+        });
         self.acts.changed(session);
         self.live = Some(Live {
             session,
@@ -917,66 +889,18 @@ impl Sessions {
         })
     }
 
-    pub fn processing_context(&mut self, session: Uuid, book: &Book) -> Option<(String, String)> {
-        let input = self.read_processing_context(session, book);
-        let problem = input.as_ref().err().cloned();
-        if let Some(problem) = &problem
-            && self.recordings_here(session)
-        {
-            self.acts.refuse(problem.clone());
-        }
-        for alert in &mut self.alerts {
-            if alert.session == session && !alert.kind.of_recorder() {
-                alert.problem.clone_from(&problem);
-            }
-        }
-        input.ok()
-    }
-
-    fn read_processing_context(
-        &self,
-        session: Uuid,
-        book: &Book,
-    ) -> Result<(String, String), String> {
-        let note = self.notes.iter().find(|note| note.id == session);
-        let unavailable = || {
-            let path = note.map(|note| note.path.as_path());
-            let name = path
-                .or_else(|| self.folder_read.last_path(session))
-                .map_or_else(|| "the session note".to_owned(), crate::sessions::path_name);
-            format!("Splat cannot open {name}. Check the session folder and try again.")
+    pub fn processing_context(&mut self, book: &Book) -> Option<(String, String)> {
+        let session = self.selected?;
+        let Some(draft) = &self.draft else {
+            let why = "Splat cannot open the session note. Check the session folder and try again.";
+            self.acts.refuse(why);
+            return None;
         };
+        let file = || crate::sessions::path_name(&draft.path);
+        let label = self.label_of(session).unwrap_or_else(file);
         let events = recorded_events(book, session);
-        if self.selected == Some(session) {
-            let draft = self.draft.as_ref();
-            let draft = draft
-                .filter(|draft| draft.owner() == Some(session))
-                .ok_or_else(unavailable)?;
-            let file = || crate::sessions::path_name(&draft.path);
-            let label = note.map_or_else(file, Note::label);
-            let context = recording_context(&label, draft.body.as_str(), &events);
-            return Ok((label, context));
-        }
-        let note = note.ok_or_else(unavailable)?;
-        let saved = fs::read_to_string(&note.path)
-            .map_err(splat_content::file_fault::on_read(&note.path))?;
-        if crate::sessions::note_identity(&note.path, &saved) != Some(session) {
-            return Err(format!(
-                "{} no longer belongs to this session. Restore the note and try again.",
-                crate::sessions::path_name(&note.path)
-            ));
-        }
-        let context = recording_context(&note.label(), body_of(&saved), &events);
-        Ok((note.label(), context))
-    }
-
-    pub fn ask_to_replace(&mut self, session: Uuid, path: &Path) {
-        if self.selected != Some(session) || !self.recordings_here(session) {
-            self.open_recording(session, Some(path.to_owned()));
-        }
-        if self.selected == Some(session) {
-            self.confirm_again = Some(Replace::of(path));
-        }
+        let context = recording_context(&label, draft.body.as_str(), &events);
+        Some((label, context))
     }
 
     pub fn replace_question(&self, path: &Path, settings: &ProcessingSettings) -> Option<String> {
@@ -996,11 +920,13 @@ impl Sessions {
     pub fn process_recording(
         &mut self,
         ctx: &StateContext,
-        session: Uuid,
         shown: &Recording,
         settings: &ProcessingSettings,
         book: &Book,
     ) {
+        let Some(session) = self.selected else {
+            return;
+        };
         let recording = Recording::read(&shown.path, session);
         if let Some(block) = self.processing_blocked(&recording, settings) {
             self.acts.refuse(block.words);
@@ -1008,20 +934,20 @@ impl Sessions {
         }
         let asked = self.confirm_again.take();
         let replace = asked.filter(|replace| replace.recording() == recording.path);
-        if recording.summary && replace.is_none() {
-            self.ask_to_replace(session, &recording.path);
+        if !recording.can_continue() && replace.is_none() {
+            self.confirm_again = Some(Replace::of(&recording.path));
             return;
         }
         if recording.audio != shown.audio {
             self.refresh_recordings();
             return;
         }
-        let Some((note, context)) = self.processing_context(session, book) else {
+        let Some((note, context)) = self.processing_context(book) else {
             return;
         };
         let path = &recording.path;
         owned::remove(Owned::RecordingState { recording: path }).ok();
-        self.forget_job_of(path);
+        self.forget_notices_of(path);
         let campaign = self.campaign_name();
         let job = processing::start(
             ctx,
@@ -1040,7 +966,6 @@ impl Sessions {
             recording.audio,
             settings.key_loader(recording.audio),
         );
-        self.processed = None;
         self.job = Some((job, session));
     }
 
@@ -1050,10 +975,13 @@ impl Sessions {
         }
     }
 
-    fn forget_job_of(&mut self, path: &Path) {
-        self.alerts.retain(|alert| {
-            alert.kind.of_recorder() || alert.recording.as_ref().is_none_or(|row| row.path != path)
-        });
+    /// What the recording said before this act is over.
+    fn forget_notices_of(&mut self, path: &Path) {
+        if let Some(session) = self.selected {
+            self.acts.changed(processed_key(session));
+        }
+        self.notices
+            .retain(|notice| notice.recording.as_deref() != Some(path));
     }
 
     pub(super) fn finish_job(&mut self, result: Result<Option<String>, String>) {
@@ -1068,29 +996,34 @@ impl Sessions {
         match result {
             Ok(warning) => {
                 owned::remove(state).ok();
-                let warned = warning.is_some();
-                if !warned {
-                    self.acts.say(session, format!("“{label}” is processed. Read the result, and add the events you want to the Timeline."));
-                }
-                self.processed = Some(Processed {
-                    session,
-                    recording,
-                    warned,
-                });
+                let words = format!(
+                    "“{label}” is processed. Read the result, and add the events you want to the Timeline."
+                );
+                let kind = match warning {
+                    Some(_) => Ended::Warned,
+                    None => {
+                        self.acts.say(processed_key(session), words.clone());
+                        Ended::Processed
+                    }
+                };
+                self.raise(kind, session, words, Some(&recording));
             }
             Err(error) => {
                 let (kind, status, words) = if error == processing::CANCELLED {
                     let words = format!("{CANCELLED}. {}", processing::CONTINUE_ADVICE);
-                    (AlertKind::Cancelled, CANCELLED, words)
+                    (Ended::Cancelled, CANCELLED, words)
                 } else {
                     let words =
                         format!("Processing “{label}” failed. What is done is kept. {error}");
-                    (AlertKind::Failed, "Failed", words)
+                    (Ended::Failed, "Failed", words)
                 };
                 let progress = job.progress.words();
                 owned::write(state, format!("{status}: {progress}. {error}").as_bytes()).ok();
                 self.raise(kind, session, words, Some(&recording));
             }
+        }
+        if let Some(reading) = &mut self.reading {
+            reading.places = Default::default();
         }
         if self.selected == Some(session) {
             self.refresh_recordings();
@@ -1118,55 +1051,50 @@ impl Sessions {
             .refuse("The recording changed. Read its events again.");
     }
 
-    pub fn read_marked(&mut self, path: &Path, suggestion: &Arc<Suggestion>) {
-        match suggestion.text(path) {
-            Some(text) => self.open_reading(path, suggestion.made, Ok(text), Some(suggestion)),
-            None => self.recording_changed(),
+    pub fn read_marked(&mut self, path: &Path, suggestion: &Suggestion) {
+        let Some(text) = suggestion.text(path) else {
+            return self.recording_changed();
+        };
+        let (mut reading, markers) = Self::reading_of(path, suggestion.made, Ok(text));
+        if let Some(marker) = markers.get(suggestion.nth) {
+            reading.show_byte(marker.start);
         }
+        self.reading = Some(reading);
     }
 
     pub fn read_made(&mut self, path: &Path, made: Made) {
         let left = self.reading.take().filter(|left| left.recording == path);
-        let time = left
-            .as_ref()
-            .and_then(|left| part_seconds(&left.parts[left.part].0));
-        match left {
-            Some(left) => {
-                self.other_readings.retain(|other| other.made != left.made);
-                self.other_readings.push(left);
-            }
-            None => self.other_readings.clear(),
-        }
         let file = made.path(path);
         let text = fs::read_to_string(&file).map_err(splat_content::file_fault::on_read(&file));
-        self.open_reading(path, made, text, None);
-        let Some(reading) = &mut self.reading else {
-            return;
-        };
-        let kept = |other: &Reading| other.made == made && other.full_text == reading.full_text;
-        if let Some(at) = self.other_readings.iter().position(kept) {
-            *reading = self.other_readings.remove(at);
-        } else if let Some(time) = time {
-            let parts = reading.parts.iter().enumerate();
-            let near = parts
-                .filter_map(|(part, (at, _))| Some((part_seconds(at)?.abs_diff(time), part)))
-                .min();
-            reading.show(near.map_or(0, |(_, part)| part), None);
+        let (mut reading, _) = Self::reading_of(path, made, text);
+        if let Some(left) = left {
+            reading.places = left.places;
+            reading.places[left.made as usize] = Some(left.part);
+            if let Some(kept) = reading.places[made as usize].filter(|at| *at < reading.parts.len())
+            {
+                reading.show(kept);
+                reading.fresh = false;
+            } else if let Some(time) = part_seconds(&left.parts[left.part].0) {
+                let parts = reading.parts.iter().enumerate();
+                let near = parts
+                    .filter_map(|(part, (at, _))| Some((part_seconds(at)?.abs_diff(time), part)))
+                    .min();
+                reading.show(near.map_or(0, |(_, part)| part));
+            }
         }
+        self.reading = Some(reading);
     }
 
-    fn open_reading(
-        &mut self,
+    fn reading_of(
         path: &Path,
         made: Made,
         text: Result<String, String>,
-        at: Option<&Arc<Suggestion>>,
-    ) {
+    ) -> (Reading, Vec<std::ops::Range<usize>>) {
         let (text, mut error) = match text {
             Ok(text) => (text, None),
             Err(error) => (String::new(), Some(error)),
         };
-        let (body, marker_ranges) = timeline::markers_for_reading_with_ranges(body_of(&text));
+        let (body, markers) = timeline::markers_for_reading_with_ranges(body_of(&text));
         if error.is_none() && body.trim().is_empty() {
             error = Some(format!("{} has no text.", made.path(path).display()));
         }
@@ -1184,49 +1112,26 @@ impl Sessions {
             full_text: body.into(),
             part: 0,
             body: "".into(),
-            marker: None,
+            passage: None,
             fresh: true,
-            marker_ranges,
+            places: Default::default(),
         };
-        let marker = at.and_then(|suggestion| {
-            let range = reading.marker_ranges.get(suggestion.nth)?;
-            let (part, offset) = reading.part_at(range.start)?;
-            Some((part, (suggestion.clone(), offset)))
-        });
-        match marker {
-            Some((part, marker)) => reading.show(part, Some(marker)),
-            None => reading.show(0, None),
-        }
-        self.reading = Some(reading);
+        reading.show(0);
+        (reading, markers)
     }
 
     pub fn read_part(&mut self, part: usize) {
         if let Some(reading) = &mut self.reading
             && part < reading.parts.len()
         {
-            reading.show(part, None);
+            reading.show(part);
         }
     }
 
-    pub fn read_match(&mut self, byte: usize) -> Option<(PathBuf, std::ops::Range<usize>)> {
-        let reading = self.reading.as_mut()?;
-        let (part, offset) = reading.part_at(byte)?;
-        let nth = |range: &std::ops::Range<usize>| range.contains(&byte);
-        let marker = reading.marker_ranges.iter().position(nth).and_then(|nth| {
-            let mut rows = self.recordings.iter();
-            let row = rows.find(|row| row.path == reading.recording)?;
-            let mut markers = row.markers.iter();
-            let found = markers.find(|found| found.made == reading.made && found.nth == nth)?;
-            let start = offset.checked_sub(byte - reading.marker_ranges[nth].start)?;
-            Some((found.clone(), start))
-        });
-        reading.show(part, marker);
-        if reading.marker.is_some() {
-            return None;
+    pub fn read_match(&mut self, byte: usize) {
+        if let Some(reading) = &mut self.reading {
+            reading.show_byte(byte);
         }
-        let at = place_in_body(&reading.parts[part].1, &reading.body, offset);
-        let end = at + reading.body.get(at..)?.chars().next()?.len_utf8();
-        Some((reading.made.path(&reading.recording), at..end))
     }
 
     pub fn summary_to_notes(&mut self) {
@@ -1254,9 +1159,7 @@ impl Sessions {
         self.reading = None;
         let deleted = crate::sessions::delete_recording(&shown);
         if !shown.path.exists() {
-            self.forget_job_of(&shown.path);
-            self.processed.take_if(|done| done.recording == shown.path);
-            self.saved_at.take_if(|(_, path, _)| *path == shown.path);
+            self.forget_notices_of(&shown.path);
         }
         match (deleted, self.selected) {
             (Err(why), _) => self.acts.refuse(why),

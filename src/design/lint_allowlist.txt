@@ -8,10 +8,7 @@ crates/campaign/src/file_batch/trash.rs ban-allow 1
 crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 2
 crates/content/src/markdown_events.rs ban-allow 1
-src/campaign_content.rs ban-allow 1
-src/content_ui/src/file_act.rs ban-allow 3
-src/content_ui/src/roster.rs ban-allow 1
-src/content_ui/src/session_notes.rs ban-allow 1
+src/content_ui/src/file_act.rs ban-allow 2
 src/content_workspace.rs ban-allow 2
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
@@ -23,7 +20,6 @@ src/link_rename.rs ban-allow 1
 src/note_draft.rs ban-allow 2
 src/party_support/members.rs ban-allow 1
 src/sessions.rs ban-allow 3
-src/timeline/page.rs ban-allow 1
 src/ui_state.rs ban-allow 2
 src/world.rs ban-allow 1
 src/world/texts.rs ban-allow 1
@@ -49,15 +45,13 @@ src/content_ui/src/roster.rs xp-words 2
 src/session_records/src/rewards.rs xp-words 2
 
 # The mark of an unsaved row, and an event's line, which saves by itself and has no Save.
-src/gui/kit/list.rs save-words 1
-src/gui/pages/party/list.rs save-words 1
 src/timeline/page.rs save-words 2
 
 # A sentence that names the participant.
 src/encounter_run/view.rs fact-by-hand 1
 
 # The accessible names of a row's controls and a key; the DM reads the name with its tag.
-src/gui/pages/run/correct.rs plain-name 6
+src/gui/pages/run/correct.rs plain-name 3
 src/gui/pages/run/panel.rs plain-name 1
 src/gui/pages/run/roster.rs plain-name 8
 src/gui/pages/run/setup.rs plain-name 5
@@ -84,6 +78,7 @@ src/gui/pages/world/mod.rs key-by-hand 1
 
 # Fixed sets built with a method, and data that stays small: house rules and session templates,
 # the sides of a fight, containers, campaigns and packages, a recording's parts, audio inputs.
+src/gui/pages/campaigns/link.rs dropdown-from-data 1
 src/gui/pages/campaigns/run_settings.rs dropdown-from-data 1
 src/gui/pages/encounters/row.rs dropdown-from-data 2
 src/gui/pages/library/copy.rs dropdown-from-data 1
@@ -94,7 +89,6 @@ src/gui/pages/run/arrivals.rs dropdown-from-data 1
 src/gui/pages/run/ended.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
 src/gui/pages/sessions/recordings.rs dropdown-from-data 2
-src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 2
 src/gui/pages/timeline/detail.rs dropdown-from-data 1
 src/gui/pages/world/reader/values.rs dropdown-from-data 1
@@ -106,6 +100,7 @@ src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 1
 src/gui/pages/screen/tiles/entries.rs list-row-by-hand 1
 src/gui/pages/world/checks.rs list-row-by-hand 1
+src/gui/pages/run/panel.rs list-row-by-hand 1
 
 # Sizes that no token has.
 src/gui/theme.rs theme-size 8
@@ -119,7 +114,6 @@ src/gui/kit/markdown/mod.rs window-state 1
 src/gui/recovery.rs frame-clock 2
 src/recording.rs frame-clock 3
 src/sessions/page.rs frame-clock 1
-src/sessions/recordings.rs frame-clock 2
 src/timeline.rs frame-clock 2
 
 # The links hold the event list, so its address is its own while they live.

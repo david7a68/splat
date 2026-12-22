@@ -1,5 +1,5 @@
 //! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
-use super::{measure, on_run, on_run_plain, on_value};
+use super::{in_row, in_run, measure, named, on_row, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::{Move, Time};
 use crate::encounter_run::rolling::RowChoice;
@@ -10,10 +10,11 @@ use crate::encounter_run::{
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Styled, Window, div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
+use splat_party::party_bar::known as number;
 use theme::{Density, RunScale, Type, TypeExt, colors};
 
 const TURN_BAR: Pixels = px(6.0);
@@ -26,27 +27,6 @@ pub(super) fn sync_status(state: SyncState) -> kit::Status {
     kit::Status::of(&view::sync_status(state))
 }
 
-fn named(words: String) -> ElementId {
-    ElementId::Name(words.into())
-}
-
-fn number(value: Option<i64>) -> String {
-    value.map_or_else(|| "—".to_owned(), |n| n.to_string())
-}
-
-fn on_row(
-    cx: &Context<SplatRoot>,
-    p: &Participant,
-    act: impl Fn(&mut Run, usize) + 'static,
-) -> super::OnClick {
-    let key = p.key.clone();
-    on_run(cx, move |run| {
-        if let Some(index) = run.row_of(&key) {
-            act(run, index);
-        }
-    })
-}
-
 fn alone(act: super::OnClick) -> super::OnClick {
     Box::new(move |event, window, cx| {
         cx.stop_propagation();
@@ -54,13 +34,12 @@ fn alone(act: super::OnClick) -> super::OnClick {
     })
 }
 
-fn side_mark(side: &str, size: f32) -> AnyElement {
+fn side_mark(side: &str, size: f32) -> gpui::Div {
     let c = colors().side;
-    let size = px(size);
+    let mark = div().size(px(size)).flex_none();
     match side {
-        "party" => div().size(size).flex_none().bg(c.party).into_any_element(),
-        "enemies" => {
-            let color = c.enemies;
+        "party" => mark.bg(c.party),
+        "enemies" => mark.child(
             gpui::canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
@@ -73,20 +52,13 @@ fn side_mark(side: &str, size: f32) -> AnyElement {
                     path.line_to(gpui::point(center.x - reach, center.y));
                     path.close();
                     if let Ok(path) = path.build() {
-                        window.paint_path(path, color);
+                        window.paint_path(path, c.enemies);
                     }
                 },
             )
-            .size(size)
-            .flex_none()
-            .into_any_element()
-        }
-        _ => div()
-            .size(size)
-            .flex_none()
-            .rounded_full()
-            .bg(c.other)
-            .into_any_element(),
+            .size_full(),
+        ),
+        _ => mark.rounded_full().bg(c.other),
     }
 }
 
@@ -127,7 +99,7 @@ impl Plan {
             610.0.. => 130.0,
             _ => 108.0,
         };
-        let people = &run.state().participants;
+        let people = run.rows();
         let aiming = order.iter().any(|&index| run.row_chance(index).is_some());
         let known = order
             .iter()
@@ -249,7 +221,6 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
     } else {
         Type::Numeral
     };
-    let words = |value: Option<i64>| value.map_or_else(|| "?".to_owned(), |n| n.to_string());
     let bar = kit::hp::bar(p.hp(), p.max_hp, p.temporary_hp, px(scale.hp * 3.1));
     kit::v_flex()
         .flex_none()
@@ -262,7 +233,7 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
                         .text_size(px(scale.hp))
                         .line_height(px(scale.hp))
                         .text_color(kit::hp::current_color(state))
-                        .child(words(p.hp())),
+                        .child(number(p.hp())),
                 )
                 .child(
                     div()
@@ -270,7 +241,7 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
                         .text_size(px(scale.hp_max))
                         .line_height(px(scale.hp))
                         .text_color(c.muted)
-                        .child(crate::design::fraction("", words(p.max_hp))),
+                        .child(crate::design::fraction("", number(p.max_hp))),
                 )
                 .when(p.temporary_hp > 0, |line| {
                     line.child(kit::hp::temp(p.temporary_hp, Type::Small).ml(theme::XS))
@@ -318,11 +289,7 @@ impl Part {
     }
 
     fn act(self, name: String, act: impl Fn(&mut Run, usize) + 'static) -> Self {
-        self.press(name, move |root, index, _, _| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                act(run, index);
-            }
-        })
+        self.press(name, in_row(act))
     }
 
     fn menu(self, name: String, p: &Participant) -> Self {
@@ -349,7 +316,7 @@ pub(super) struct States {
 impl States {
     pub(super) fn new(run: &Run, index: usize) -> Self {
         let c = colors();
-        let p = &run.state().participants[index];
+        let p = &run.rows()[index];
         let who = p.shown_name();
         let sync = run.row_sync_word(index);
         let conflict = sync == Some(SyncState::Conflict);
@@ -364,9 +331,7 @@ impl States {
             first.extend(hp.map(|(icon, word, color)| part(word, theme::color(color)).icon(icon)));
             if p.initiative.is_none() {
                 let name = format!("No initiative for {who}");
-                first.push(part("No initiative", c.accent).act(name, |run, index| {
-                    run.open_initiative(index);
-                }));
+                first.push(part("No initiative", c.accent).act(name, Run::open_initiative));
             }
         }
         if !["party", "enemies"].contains(&p.side.as_str()) {
@@ -464,11 +429,6 @@ impl States {
         };
         let sum = |parts: &[Part]| parts.iter().fold(px(0.0), |sum, part| sum + width(part));
         let mut parts = self.first;
-        if room < NARROW && !self.conditions.is_empty() {
-            let plain = parts.iter_mut().filter(|part| part.press.is_none());
-            plain.for_each(|part| part.words.clear());
-        }
-        let mut free = room + dot - sum(&parts);
         let (plus, more) = if room < NARROW {
             ("+", "")
         } else {
@@ -476,13 +436,23 @@ impl States {
         };
         let fold = |hidden: usize| format!("{plus}{hidden}{more}");
         let more = measure(&fold(9)).max(theme::MIN_TARGET) + dot;
-        let mut hidden = 0;
         let count = self.conditions.len();
+        let keep = |at: usize| if at + 1 < count { more } else { px(0.0) };
+        // The first condition always shows, cut if needed. The words beside an icon go first.
+        let least = |group: &Vec<Part>| sum(group).min(px(64.0)) + keep(0);
+        let least = self.conditions.first().map_or(px(0.0), least);
+        for pressed in [false, true] {
+            if sum(&parts) + least > room + dot {
+                let icons = parts.iter_mut().filter(|part| !part.icon.is_empty());
+                let icons = icons.filter(|part| part.press.is_some() == pressed);
+                icons.for_each(|part| part.words.clear());
+            }
+        }
+        let mut free = room + dot - sum(&parts);
+        let mut hidden = 0;
         for (at, group) in self.conditions.into_iter().enumerate() {
             let whole = sum(&group);
-            let need = if at == 0 { whole.min(px(64.0)) } else { whole };
-            let keep = if at + 1 < count { more } else { px(0.0) };
-            if hidden == 0 && need + keep <= free {
+            if at == 0 || (hidden == 0 && whole + keep(at) <= free) {
                 free -= whole;
                 parts.extend(group);
             } else {
@@ -544,12 +514,7 @@ fn condition_parts(p: &Participant, condition: &Condition) -> Vec<Part> {
     };
     let shown = condition.clone();
     let command = move |command: fn(usize, usize) -> Command| {
-        move |run: &mut Run, index: usize| {
-            let conditions = &run.state().participants[index].conditions;
-            if let Some(at) = conditions.iter().position(|condition| *condition == shown) {
-                run.run_command(command(index, at));
-            }
-        }
+        move |run: &mut Run, index: usize| run.on_condition(index, &shown, command)
     };
     let recharge = |row, at| Command::Counter(row, at, Move::Recharge);
     let count = match condition.time() {
@@ -609,23 +574,12 @@ fn draw_states(
             line = line.child(kit::target(element, words));
             continue;
         };
-        let key = p.key.clone();
-        let press = move |root: &mut SplatRoot,
-                          _: &ClickEvent,
-                          window: &mut Window,
-                          cx: &mut Context<SplatRoot>| {
-            cx.stop_propagation();
-            cx.notify();
-            if let Some(index) = root.app.encounters.run().and_then(|run| run.row_of(&key)) {
-                press(root, index, window, cx);
-            }
-        };
         let element = kit::row_control(element.underline())
             .min_h(theme::MIN_TARGET)
             .min_w(theme::MIN_TARGET)
             .line_height(theme::MIN_TARGET)
             .cursor_pointer()
-            .on_click(cx.listener(press))
+            .on_click(alone(on_row(cx, p, press)))
             .with_tooltip(name.clone());
         line = line.child(kit::named_target(element, gpui::Role::Button, name));
     }
@@ -641,14 +595,13 @@ fn read_rule(
 ) {
     if let Some(run) = root.app.encounters.run_mut() {
         if let Some(rule) = condition_rule(run, name) {
-            run.page.wants_lookup = Some(rule);
+            let _ = root.app.open_entry_file(&rule);
             if let Some(handle) = &root.pages.lookup.panel_focus {
                 window.focus(handle, cx);
             }
         } else {
             run.conditions_for(index);
         }
-        cx.notify();
     }
 }
 
@@ -658,7 +611,7 @@ fn condition_rule(run: &Run, name: &str) -> Option<crate::lookup::EntryFile> {
 }
 
 fn row_name(run: &Run, index: usize, states: &[String]) -> String {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let hp = crate::design::fraction(number(p.hp()), number(p.max_hp));
     let mut parts = vec![
         p.shown_name(),
@@ -681,7 +634,7 @@ fn row_name(run: &Run, index: usize, states: &[String]) -> String {
 }
 
 fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconButton {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let half = run.takes_half(index);
     let (icon, action) = if half {
         ("½", "Half damage, rounded down. Press for full damage")
@@ -693,7 +646,7 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
     kit::IconButton::new(id, icon, format!("Half damage for {}", p.name))
         .toggled(half)
         .hint(format!("{action}{key}."))
-        .on_click(alone(on_row(cx, p, Run::toggle_half)))
+        .on_click(alone(on_row(cx, p, in_row(Run::toggle_half))))
 }
 
 fn initiative(
@@ -704,10 +657,10 @@ fn initiative(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let current = live && run.current() == Some(index);
     let place = div().relative().w(INITIATIVE_FIELD).h(LINE).flex_none();
-    if live && run.page.live_initiative == Some(index) {
+    if live && run.page.inline_total(index) {
         let field = kit::TextField::new(
             named(format!("run-live-initiative-{}", p.key)),
             run.total_text(index),
@@ -758,9 +711,7 @@ fn initiative(
     }
     let column = kit::row_control(column)
         .cursor_pointer()
-        .on_click(alone(on_row(cx, p, |run, index| {
-            run.open_initiative(index);
-        })))
+        .on_click(alone(on_row(cx, p, in_row(Run::open_initiative))))
         .with_tooltip("Change initiative");
     let name = format!("Change initiative for {}", p.name);
     kit::named_target(column, gpui::Role::Button, name).into_any_element()
@@ -775,7 +726,7 @@ fn identity(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let slot = kit::h_flex().w(px(plan.slot())).h(LINE).flex_none();
     let selected = live && run.is_target(index);
     if selected && run.can_toggle_half(index) {
@@ -785,7 +736,7 @@ fn identity(
             .into_any_element();
     }
     let armed = run.armed().filter(|armed| live && armed.actor == index);
-    if (selected || armed.is_some()) && run.page.live_initiative != Some(index) {
+    if (selected || armed.is_some()) && !run.page.inline_total(index) {
         let opener = row_menu_id(&p.key);
         let id = named(format!("run-row-more-{}", p.key));
         let shown = p.shown_name();
@@ -831,7 +782,7 @@ fn identity(
 }
 
 fn row_result(run: &Run, index: usize) -> Option<String> {
-    if run.page.live_initiative == Some(index) && Run::invalid_total(&run.total_text(index)) {
+    if run.page.inline_total(index) && Run::invalid_total(&run.total_text(index)) {
         return Some("Enter a whole number.".into());
     }
     if run.row_chance(index).is_some() {
@@ -841,7 +792,7 @@ fn row_result(run: &Run, index: usize) -> Option<String> {
 }
 
 fn badge(run: &Run, index: usize, words: String) -> impl IntoElement {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let line = kit::text::one_line(Type::Small, colors().accent, words.clone());
     let (name, hover) = match run.row_badge_detail(index) {
         Some(detail) => (detail.clone(), format!("{words}\n{detail}")),
@@ -861,7 +812,7 @@ fn row(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let scale = plan.scale;
     let current = live && run.current() == Some(index);
     let selected = live && run.is_target(index);
@@ -1009,35 +960,25 @@ fn row(
     if !live {
         return row.into_any_element();
     }
-    let key = p.key.clone();
     let menu_id = row_menu_id(&p.key);
     let opener = menu_id.clone();
     let row = row
         .cursor_pointer()
         .aria_selected(selected)
-        .on_click(
-            cx.listener(move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
-                let Some(run) = root.app.encounters.run_mut() else {
-                    return;
-                };
-                let Some(index) = run.row_of(&key) else {
-                    return;
-                };
-                let modifiers = event.modifiers();
-                let click = if modifiers.secondary(cx) {
-                    Some(crate::rolls::Mode::Disadvantage)
-                } else if modifiers.shift {
-                    Some(crate::rolls::Mode::Advantage)
-                } else {
-                    None
-                };
+        .on_click(on_row(cx, p, |root, index, window, cx| {
+            let keys = window.modifiers();
+            let click = match (keys.secondary(cx), keys.shift) {
+                (true, _) => Some(crate::rolls::Mode::Disadvantage),
+                (_, true) => Some(crate::rolls::Mode::Advantage),
+                _ => None,
+            };
+            in_run(|run| {
                 run.row_click(index, click);
                 if run.page.panel == Panel::Conditions {
                     run.page.focus = Some(FocusTarget::Roster);
                 }
-                cx.notify();
-            }),
-        )
+            })(root);
+        }))
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             kit::menu::open_popup(opener.clone(), window, cx);
         });
@@ -1067,7 +1008,7 @@ fn row_menu(
     if !kit::menu::is_open(id, window, cx) {
         return None;
     }
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let key = p.key.as_str();
     let name = p.shown_name();
     let mut menu =
@@ -1085,58 +1026,53 @@ fn row_menu(
                 item = item.heading_before(heading.clone());
             }
             let press = move |run: &mut Run, row| run.row_choice(row, choice.clone());
-            menu = menu.item(item.on_click(on_row(cx, p, press)));
+            menu = menu.item(item.on_click(on_row(cx, p, in_row(press))));
         }
     }
     if asked {
         return Some(menu.on_row().into_any_element());
     }
     let (presence, hint) = view::presence_action(p.present);
-    let (present, on) = (p.present, p.concentrates());
-    let mark = if on {
+    let mark = if p.concentrates() {
         "Clear concentration"
     } else {
         "Mark concentration"
     };
-    let inspect = |field| on_row(cx, p, move |run, index| run.inspect_record(index, field));
+    let on_row = |act: fn(&mut Run, usize)| on_row(cx, p, in_row(act));
     menu = menu
         .item(
             kit::MenuItem::new("Conditions")
                 .heading_before(name)
                 .key("C")
-                .on_click(on_row(cx, p, Run::conditions_for)),
+                .on_click(on_row(Run::conditions_for)),
         )
-        .item(kit::MenuItem::new("Correct").on_click(inspect(RowFocus::CorrectTotal)))
-        .item(kit::MenuItem::new("Tag").on_click(inspect(RowFocus::Tag)))
+        .item(kit::MenuItem::new("Correct").on_click(on_row(|run, index| {
+            run.inspect_record(index, RowFocus::CorrectTotal);
+        })))
+        .item(kit::MenuItem::new("Tag").on_click(on_row(|run, index| {
+            run.inspect_record(index, RowFocus::Tag);
+        })))
         .item(
             kit::MenuItem::new(mark)
                 .key("Shift+C")
-                .on_click(on_row(cx, p, move |run, index| {
-                    run.run_command(Command::Concentration(index, !on))
-                })),
+                .on_click(on_row(Run::toggle_concentration)),
         )
         .item(
             kit::MenuItem::new(presence)
                 .key("Shift+A")
                 .detail(hint)
-                .on_click(on_row(cx, p, move |run, index| {
-                    run.run_command(Command::Presence(index, !present))
-                })),
+                .on_click(on_row(Run::toggle_presence)),
         );
     for condition in &p.conditions {
         let name = condition.name().to_owned();
         if condition_rule(run, &name).is_none() {
             continue;
         }
-        let key = p.key.clone();
         let item = kit::MenuItem::new(format!("Read {name}"));
-        menu = menu.item(
-            item.on_click(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
-                if let Some(index) = root.app.encounters.run().and_then(|run| run.row_of(&key)) {
-                    read_rule(root, index, &name, window, cx);
-                }
-            })),
-        );
+        let read = super::on_row(cx, p, move |root, index, window, cx| {
+            read_rule(root, index, &name, window, cx);
+        });
+        menu = menu.item(item.on_click(read));
     }
     Some(menu.on_row().into_any_element())
 }

@@ -110,6 +110,7 @@ fn account_states() {
     shell.expect_unclipped("Try again");
     shell.update_app(|app| app.settings.simulate(Account::KeyringRefused));
     shell.expect_contains("This computer did not save your sign-in.");
+    assert!(!shell.has_text(|words| words == "Connected"));
     assert!(!shell.has_target("Paste sign-in cookie"));
     shell.click("Try again");
     assert!(shell.poll_until(200, |shell| {

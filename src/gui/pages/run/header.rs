@@ -121,7 +121,9 @@ pub(super) fn sync_alert(
     let connect = (stopped || signed_out).then(|| {
         kit::Button::quiet("run-connect-to-sync", "Connect D&D Beyond")
             .density(Density::Read)
-            .on_click(on_run(cx, |run| run.page.wants_sign_in = true))
+            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
+                root.app.open_sign_in()
+            }))
     });
     Some(
         kit::h_flex()
@@ -176,7 +178,9 @@ pub(super) fn actions(
         .hint("Add an encounter group or a creature (Ctrl+G)")
         .density(Density::Read)
         .selected(run.page.panel == Panel::Groups && !run.page.hide_panel)
-        .on_click(on_run(cx, Run::show_arrivals));
+        .on_click(cx.listener(|root: &mut SplatRoot, _, window, cx| {
+            super::arrivals::open(root, window, cx);
+        }));
     kit::button::toolbar(super::footer::close_button(run, cx))
         .flex_wrap()
         .gap(theme::XS)
@@ -208,10 +212,7 @@ pub(super) fn live(
         - next.width(window)
         - measure::width_at(window, Type::Round, size, &round)
         - theme::L * 2.0;
-    let turn = match run
-        .current()
-        .and_then(|at| run.state().participants.get(at))
-    {
+    let turn = match run.current().and_then(|at| run.rows().get(at)) {
         Some(p) => {
             let name = p.shown_name();
             let whole = format!("{name}\u{2019}s turn");

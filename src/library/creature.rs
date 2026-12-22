@@ -65,32 +65,51 @@ pub fn section_prose<'a>(
 
 /// The rules in a creature's printed text, without the lines that the stat block shows.
 pub fn rules_prose(entry: &Entry, source: &str) -> String {
-    let kind = size(entry).zip(field(entry, "type"));
-    let identity = kind.map(|(size, kind)| format!("{size} {kind}").to_lowercase());
-    let shown = |line: &str| {
-        let detail = |(key, label): (&str, &str)| {
-            let label = if key == "cr_text" { "CR" } else { label };
-            line.strip_prefix(label)
-                .is_some_and(|rest| rest.starts_with(' '))
-                && detail(entry, key).is_some()
-        };
-        let stat = |(label, key)| line.starts_with(label) && stat(entry, key).is_some();
-        let stats = [
-            ("AC ", "armor_class"),
-            ("HP ", "max_hp"),
-            ("MOD SAVE", "strength"),
-            ("Str ", "strength"),
-            ("Int ", "intelligence"),
-        ];
-        let named = identity.as_ref();
-        named.is_some_and(|named| line.to_lowercase().starts_with(named))
-            || stats.into_iter().any(stat)
-            || DETAILS.into_iter().any(detail)
+    presentation::without_shown(source, &shown_facts(entry))
+}
+
+/// The stat block in the words and the order of a printed one.
+fn shown_facts(entry: &Entry) -> Vec<String> {
+    let vitals = vital_rows(entry);
+    let vital = |label: &str| {
+        let row = vitals.iter().find(|(key, _)| *key == label);
+        row.map_or("", |(_, words)| words.as_str())
     };
-    let top = source.find("\n#").unwrap_or(source.len());
-    let lines = source[..top].lines();
-    let kept: Vec<_> = lines.filter(|line| !shown(line.trim())).collect();
-    presentation::overview_markdown(&format!("{}{}", kept.join("\n"), &source[top..]))
+    let initiative = stat(entry, "initiative").map(|bonus| {
+        let score = bonus + 10;
+        format!("Initiative {} ({score})", design::signed(bonus))
+    });
+    let word = |key| field(entry, key).unwrap_or_default();
+    let swarm = size(entry).map(|size| format!("{size} {}s {}", word("type"), word("alignment")));
+    let mut facts = vec![
+        stat_identity(entry),
+        swarm.unwrap_or_default(),
+        format!(
+            "AC {} {}",
+            vital("ARMOR CLASS"),
+            initiative.unwrap_or_default()
+        ),
+        format!("HP {}", vital("HIT POINTS")),
+    ];
+    for half in ABILITIES.chunks(3) {
+        let row = half.iter().map(|ability| {
+            let score = stat(entry, ability)?;
+            let bonus = (score - 10).div_euclid(2);
+            let save = stat(entry, &format!("save_{ability}")).unwrap_or(bonus);
+            let [bonus, save] = [bonus, save].map(design::signed);
+            Some(format!("{} {score} {bonus} {save}", &ability[..3]))
+        });
+        let row: Option<Vec<_>> = row.collect();
+        facts.extend(row.map(|row| row.join(" ")));
+    }
+    if facts.len() == 6 {
+        facts.push("MOD SAVE ".repeat(3));
+    }
+    facts.extend(DETAILS.iter().filter_map(|(key, label)| {
+        let label = if *key == "cr_text" { "CR" } else { label };
+        Some(format!("{label} {}", detail(entry, key)?))
+    }));
+    facts
 }
 
 pub fn authored_prose(body: &str) -> String {
@@ -305,7 +324,11 @@ mod tests {
         assert!(prose.contains("Bite."));
         entry.fields.get_mut("splat_creature").unwrap()["cr_text"] = "2 (XP 450)".into();
         assert_eq!(detail(&entry, "cr_text").as_deref(), Some("2 (XP 450)"));
-        assert!(!rules_prose(&entry, source).contains("CR 1"));
+        let prose = rules_prose(&entry, source);
+        assert!(
+            prose.contains("CR 1") && !prose.contains("Speed"),
+            "{prose}"
+        );
     }
 
     #[test]
@@ -362,6 +385,21 @@ mod tests {
             .unwrap()
             .body
             .to_owned();
+        for (field, key, line) in [
+            ("splat_stats", "initiative", "AC 15  Initiative +5 (15)"),
+            (
+                "splat_stats",
+                "wisdom",
+                "Int 10 +0 +0 Wis 10 +0 +2 Cha 14 +2 +2",
+            ),
+            ("splat_creature", "hit_points_text", "HP 65 (10d8 + 20)"),
+        ] {
+            let mut entry = entry.clone();
+            assert_eq!(rules_prose(&entry, line), "");
+            let fields = entry.fields.get_mut(field).unwrap();
+            fields.as_mapping_mut().unwrap().remove(key);
+            assert_eq!(rules_prose(&entry, line), line, "without {key}");
+        }
         entry
             .fields
             .get_mut("splat_creature")

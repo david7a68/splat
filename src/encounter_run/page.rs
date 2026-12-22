@@ -1,6 +1,6 @@
 //! What the run page shows, and what it asks the app for.
 use super::{FocusTarget, Panel, Phase, RowFocus};
-use crate::lookup::EntryFile;
+use splat_content_ui::requests::Ask;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -22,13 +22,8 @@ pub struct RunPage {
     pub notes_open: bool,
     pub sheet_page: usize,
     pub group_search: String,
-    pub wants_unend: bool,
-    pub wants_lookup: Option<EntryFile>,
+    pub asks: Vec<Ask>,
     pub wants_side_closed: bool,
-    pub wants_sign_in: bool,
-    pub wants_packages: bool,
-    pub wants_new_group: bool,
-    pub wants_group_editor: Option<String>,
 }
 
 impl RunPage {
@@ -93,6 +88,15 @@ impl RunPage {
         self.select_row(index);
         self.panel = Panel::Record;
         self.wants_side_closed = true;
+    }
+
+    pub fn corrects(&self, row: usize) -> bool {
+        let shown = self.record.unwrap_or(self.selected);
+        self.panel == Panel::Record && !self.hide_panel && shown == row
+    }
+
+    pub fn inline_total(&self, row: usize) -> bool {
+        self.live_initiative == Some(row) && !self.corrects(row)
     }
 
     pub fn make_room(&mut self) {
@@ -202,8 +206,16 @@ mod tests {
                 );
             }
         }
+        run.page.correct(1);
+        run.open_initiative(1);
+        assert!(run.page.wants_row(&keys[1], RowFocus::CorrectTotal) && !run.page.inline_total(1));
+        run.page.show(Panel::Reference);
         // An open editor stays while its row does.
         run.open_initiative(1);
+        assert!(run.page.inline_total(1));
+        run.page.inspect_record(1);
+        assert!(!run.page.inline_total(1), "Correct takes the open total");
+        run.page.show(Panel::Reference);
         for (rows, open) in [(2, Some(1)), (1, None)] {
             run.fixture_state().participants.truncate(rows);
             run.forget_removed_participants();

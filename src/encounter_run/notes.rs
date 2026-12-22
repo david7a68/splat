@@ -1,10 +1,11 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Arrival, Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run,
-    RunGroup, roll_block_first, view::STAT_BLOCK_UNREAD,
+    Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run, RunGroup, hp_words,
+    view::STAT_BLOCK_UNREAD,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
+use splat_content_ui::requests::Ask;
 
 pub struct Note {
     pub tone: Tone,
@@ -15,13 +16,13 @@ pub struct Note {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fix {
     SaveAsNew,
+    SaveAgain,
     Replace,
     Dismiss,
     Log,
     Packages,
     EditGroup(uuid::Uuid),
     UseSheets,
-    Move(usize, usize),
     Read(crate::lookup::EntryFile),
 }
 
@@ -52,28 +53,28 @@ impl Run {
             notes.push(Note::new(Tone::Error, words));
         }
         let problem = self.save_problem();
-        let refused = [self.unend_refused(), self.undo_refused()];
-        let mut refused: Vec<&str> = refused.into_iter().flatten().collect();
+        // A refused act ends with the reason: one note says both.
+        let says = |error: &&String| problem.as_ref().is_some_and(|it| error.ends_with(it));
+        let refused = self.error.as_ref().filter(says);
         if let Some(problem) = &problem {
-            let act = refused.iter().position(|words| words.ends_with(problem));
-            let words = act.map_or(problem.as_str(), |at| refused.remove(at));
+            let words = refused.unwrap_or(problem);
             let note = Note::new(Tone::Error, words);
+            let (label, fix) = self.save_fix();
             notes.push(if disk {
-                note.choice("Save as a new file", Fix::SaveAsNew)
+                note.choice(label, fix)
                     .choice("Replace the file with this fight", Fix::Replace)
+            } else if fix == Fix::SaveAgain {
+                note.choice(label, fix)
             } else {
                 note.dismiss()
             });
         }
-        if let Some(error) = self.error.as_ref().filter(|_| !disk) {
+        if let Some(error) = self.error.as_ref().filter(|_| refused.is_none()) {
             let mut note = Note::new(Tone::Error, error);
             if error.contains(STAT_BLOCK_UNREAD) {
                 note = note.choice("Open Campaign packages", Fix::Packages);
             }
             notes.push(note.dismiss());
-        }
-        for words in refused {
-            notes.push(Note::new(Tone::Warning, words).dismiss());
         }
         if let Some(words) = self
             .notice
@@ -97,47 +98,21 @@ impl Run {
             );
             notes.push(Note::new(Tone::Warning, words));
         }
-        if !self.back_to_sheets().is_empty() {
+        let back = self.back_to_sheets();
+        if !back.is_empty() {
+            let values = hp_words(&back);
             let (words, choice) = if carried.saved {
-                (REST_LOG.to_owned(), "Use the saved HP")
+                (format!("{REST_LOG} Saved: {values}."), "Use the saved HP")
             } else {
                 let from = &carried.from;
                 (
-                    format!("Party HP carries over from {from}."),
+                    format!("Party HP carries over from {from}. On the sheets: {values}."),
                     "Use the sheets’ HP",
                 )
             };
             notes.push(Note::new(Tone::Info, words).choice(choice, Fix::UseSheets));
         }
         notes
-    }
-
-    pub fn arrival_note(&self) -> Option<Note> {
-        let step = self.steps.last()?;
-        let moved = step.arrival? == Arrival::Moved;
-        let note = Note::new(Tone::Success, self.state.log.last()?);
-        let tie = self.arrival_tie(step.state.participants.len());
-        let Some((first, before)) = tie.filter(|_| !moved) else {
-            return Some(note);
-        };
-        let rows = self.rows();
-        let (arrived, name) = (rows[first].shown_name(), rows[before].shown_name());
-        let words = format!("Move {arrived} before {name}");
-        Some(note.choice(words, Fix::Move(first, before)))
-    }
-
-    fn arrival_tie(&self, start: usize) -> Option<(usize, usize)> {
-        let rows = self.rows();
-        rows.iter()
-            .enumerate()
-            .skip(start)
-            .find_map(|(first, arrival)| {
-                let total = Some(arrival.initiative?);
-                let mut order = self.state.order.iter().copied().rev();
-                let tied =
-                    |i: &usize| *i < start && rows[*i].present && rows[*i].initiative == total;
-                Some((first, roll_block_first(&self.state, order.find(tied)?)))
-            })
     }
 
     pub fn group_faults(&self, group: &RunGroup) -> Vec<Note> {
@@ -190,42 +165,36 @@ impl Run {
             Fix::SaveAsNew => {
                 let _ = self.save_as_new_run();
             }
-            Fix::Replace => {
+            Fix::Replace | Fix::SaveAgain => {
                 let _ = self.keep_this_run();
             }
             Fix::Dismiss => {
                 self.fault
                     .take_if(|fault| matches!(fault, Fault::Failed(_)));
-                (self.error, self.unend_asked, self.undo_refused) = (None, false, None);
-                self.notice = None;
+                (self.error, self.notice) = (None, None);
                 self.page.return_to_side();
             }
             Fix::Log => {
                 self.page.show(super::Panel::Log);
                 self.page.wants_side_closed = true;
             }
-            Fix::Packages => self.page.wants_packages = true,
+            Fix::Packages => self.page.asks.push(Ask::Packages),
             Fix::EditGroup(id) => {
                 let mut groups = self.groups.iter().flat_map(|groups| groups.iter());
-                self.page.wants_group_editor = groups
-                    .find(|group| group.id == id)
-                    .map(|group| group.path.clone());
+                let group = groups.find(|group| group.id == id);
+                let ask = group.map(|group| Ask::RunGroup(group.path.clone()));
+                self.page.asks.extend(ask);
             }
             Fix::UseSheets => {
                 let (label, line) = if self.carried.saved {
-                    ("use saved HP", "Party HP set to the saved values.")
+                    ("use saved HP", "Party HP set to the saved values")
                 } else {
-                    ("HP from the sheets", "Party HP set from the sheets.")
+                    ("HP from the sheets", "Party HP set from the sheets")
                 };
-                self.party_hp(label, line, self.back_to_sheets());
+                let rows = self.back_to_sheets();
+                self.party_hp(label, format!("{line}: {}.", hp_words(&rows)), rows);
             }
-            Fix::Move(first, before) => {
-                let note = self.arrival_note();
-                if note.is_some_and(|note| note.choices.iter().any(|(_, now)| *now == fix)) {
-                    self.run_command(Command::MoveArrivalBefore(first, before));
-                }
-            }
-            Fix::Read(file) => self.page.wants_lookup = Some(file),
+            Fix::Read(file) => self.page.asks.push(Ask::File(file)),
         }
     }
 

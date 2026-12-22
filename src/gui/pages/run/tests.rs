@@ -601,6 +601,7 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     // The late player arrives with a total, and Undo keeps the turn.
     let now = turn(&mut shell);
     shell.click("Add to fight");
+    shell.press("escape");
     enter(&mut shell, &format!("Initiative total for {late}"), "23");
     let there = |shell: &mut Shell| {
         let p = row(shell, late);
@@ -642,6 +643,12 @@ fn an_ending_can_be_left_taken_back_and_closed() {
     shell.click("Copy rewards");
     assert_eq!(shell.clipboard_text(), Some(xp));
     shell.click("Undo: end fight");
+    assert_eq!(phase(&mut shell), Phase::Running);
+    shell.click_through(&["End fight…", "id:run-end-confirm", "View encounters"]);
+    shell.click_starting("History ");
+    let row = unique_name(|name| name.starts_with("id:history-open:"));
+    shell.click(&row.expect("the ended fight"));
+    shell.click("Continue fight");
     assert_eq!(phase(&mut shell), Phase::Running);
     shell.click("Pause fight");
     assert!(!shell.read_app(|app| app.encounters.has_run()));
@@ -795,7 +802,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     let left = hp(&mut shell, WOLF);
     shell.show_page(Page::Library);
     shell.click("id:run-strip-conflict");
-    shell.expect_contains("Ember Burst ended. No damage from it was applied.");
+    shell.expect_contains("Ember Burst ended.");
     assert!(shell.read_run(|run| run.armed().is_none() && run.amount().is_empty()));
     assert_eq!(
         (hp(&mut shell, WOLF), selected(&mut shell)),
@@ -819,7 +826,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.click(&choice);
     assert_ne!(sync_of(&mut shell, HERO), Some(SyncState::Conflict));
 
-    // A changed sheet says what changed and where Undo stops; the next turn ends the notice.
+    // A changed sheet says what changed and what Undo lost; the next turn ends the notice.
     shell.update_app(|app| app.encounters.simulate_connection());
     shell.click("Start combat sync");
     let before = hp(&mut shell, HERO);
@@ -827,7 +834,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     shell.update_app(|app| app.encounters.simulate_read(HERO, 3));
     let notice = format!("{HERO}’s sheet changed: HP {before} → {}.", before - 3);
     shell.expect_contains(&notice);
-    shell.expect_contains("Undo stops here");
+    shell.expect_contains("Undo no longer takes back");
     assert_eq!(shell.bounds(HERO), place, "a notice moves no row");
     shell.click("Next turn");
     assert!(!shell.has_text(|text| text.contains(&notice)));
@@ -972,6 +979,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     let mut shell = Shell::new("run-arrivals", Seed::Groups);
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
+    shell.press("escape");
     let (first, second) = ("Goblin Wave", "Rival Team");
     for name in [first, second] {
         shell.type_in("Find a group", name);
@@ -1032,6 +1040,7 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     );
     open_saved(&mut shell, RUN);
     shell.click("Add to fight");
+    shell.press("escape");
     for _ in 0..2 {
         shell.type_in("Find a group", "goblin wave");
         shell.press("down enter");
@@ -1054,6 +1063,25 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
         shell.expect_unclipped(&format!("Initiative total for {first} · {folder}"));
     }
     shell.capture("run-arrivals__03-find-a-group__1200x800");
+
+    // A group that cannot join leads to its repairs, and a new name to its editor.
+    shell.type_in("Find a group", "Lost Patrol");
+    shell.press("enter");
+    shell.click("id:run-arrival-fault-0-0");
+    assert_eq!(shell.page(), Page::Campaign);
+    shell.show_page(Page::Run);
+    shell.click("id:run-arrival-fault-0-1");
+    assert_eq!(open_group(&mut shell).as_deref(), Some("Lost Patrol"));
+    shell.show_page(Page::Run);
+    shell.type_in("Find a group", "Ash Pack");
+    shell.press("enter");
+    assert_eq!(open_group(&mut shell).as_deref(), Some("Ash Pack"));
+}
+
+/// The name in the group editor on screen.
+fn open_group(shell: &mut Shell) -> Option<String> {
+    shell.expect_target("id:group-save", "the group editor");
+    shell.read_app(|app| Some(app.encounters.all_groups().next()?.name.clone()))
 }
 
 /// Write a note of the campaign with these fields, as the DM's editor would.
@@ -1106,9 +1134,9 @@ fn a_creature_is_found_or_made_up_and_joins() {
         );
         note(&mut shell, &format!("Notes/Twin Hound {at}.md"), &fields);
     }
-    shell.click("Add to fight");
-    let mut found = ["enter", "down enter"].map(|keys| {
-        shell.click(FIELD);
+    // A click opens the search as Ctrl+G does.
+    let mut found = [("Add to fight", "enter"), (FIELD, "down enter")].map(|(opens, keys)| {
+        shell.click(opens);
         shell.type_text("twin hound");
         shell.press(keys);
         shell.read_run(|run| run.ad_hoc.picked.as_ref().unwrap().entry.id)

@@ -44,6 +44,8 @@ pub struct Snapshot {
     /// The notes of the campaign that Splat cannot read, and why.
     unreadable: Vec<(String, String)>,
     affected: Vec<(Uuid, String)>,
+    /// Which notes need what is gone, for each choice in the file whose package is gone.
+    needs: HashMap<usize, String>,
     subtitles: HashMap<Uuid, String>,
     names: HashMap<Option<Uuid>, KeyedNames<Uuid>>,
     listed: Option<Listed>,
@@ -183,6 +185,7 @@ impl Snapshot {
             moved: HashMap::new(),
             unreadable: unreadable.collect(),
             affected: affected.collect(),
+            needs: HashMap::new(),
             subtitles: crate::library::catalogue_subtitles(&catalogue),
             names: names.collect(),
             listed: None,
@@ -224,6 +227,13 @@ impl Snapshot {
             (module.id, counts)
         });
         self.counts = counts.collect();
+        let choices = self.file.selections.iter().enumerate();
+        let gone = choices.filter(|(_, choice)| self.package(&choice.package).is_none());
+        let needs = gone.filter_map(|(index, choice)| {
+            let words = closure.needs_missing(&self.catalogue, &choice.selection)?;
+            Some((index, words))
+        });
+        self.needs = needs.collect();
         self.closure = closure;
         (self.listed, self.issues, self.failed, self.stored) = (None, None, None, false);
     }
@@ -342,17 +352,15 @@ impl Snapshot {
             let words = format!("{path} cannot be read. {why}");
             row(words, false, vec![(label, LibraryRepair::file(file))]);
         }
-        for (id, problem) in &catalogue.manifest_problems {
+        for (id, repair) in &catalogue.manifest_problems {
             let Some(module) = modules.iter().find(|module| module.id == *id) else {
                 continue;
             };
             let label = catalogue.package_label(*id);
-            let file = module.path.join(&catalogue.entries[id].entry.path);
-            let repair = (
-                format!("Open {label} in Library"),
-                LibraryRepair::file(file),
-            );
-            row(format!("{label}: {problem}"), false, vec![repair]);
+            let words = format!("{label}: {}", repair.problem);
+            let file = LibraryRepair::file(module.path.join(&repair.path));
+            let open = (format!("Open {label} in Library"), file);
+            row(words, false, vec![open]);
         }
         let missing = &self.closure.missing_dependencies;
         let missing_words: BTreeSet<_> = missing.iter().map(|issue| &issue.message).collect();
@@ -364,8 +372,9 @@ impl Snapshot {
                     error.contains(words.as_deref().unwrap_or(&flag.message))
                 })
                 || (self.unreadable.iter()).any(|(path, _)| error.starts_with(&format!("{path}: ")))
-                || catalogue.manifest_problems.iter().any(|(id, problem)| {
-                    error.contains(problem) || error.contains(&catalogue.entries[id].entry.path)
+                || catalogue.manifest_problems.iter().any(|(id, repair)| {
+                    error.contains(&repair.problem)
+                        || error.contains(&catalogue.entries[id].entry.path)
                 })
         };
         let errors = catalogue.errors.iter().chain(&self.closure.errors);
@@ -419,6 +428,8 @@ pub struct Review {
     /// The changes that can be made come first.
     pub rows: Vec<Proposal>,
     pub failure: Option<String>,
+    /// The names that more than one change has.
+    repeated: BTreeSet<String>,
     declined: BTreeSet<String>,
     stored: BTreeSet<String>,
 }
@@ -465,7 +476,8 @@ impl Review {
         }
     }
 
-    pub fn words(&self, change: &Proposal) -> String {
+    /// What the change does, and its file when another change has the same name.
+    pub fn words<'a>(&self, change: &'a Proposal) -> (String, Option<&'a str>) {
         let act = match &change.change {
             Move::ToPackage(package) => format!("move to {package}"),
             Move::ToCampaign => {
@@ -476,15 +488,10 @@ impl Review {
             Move::UpdateSheet => "update links to the chosen definitions".to_owned(),
         };
         let kind = splat::content::dm_words::kind_word(&change.kind).to_lowercase();
-        let mut words = format!("{} ({kind}): {act}", change.name);
-        let named = |other: &&Proposal| other.name == change.name;
-        if self.rows.iter().filter(named).count() > 1 {
-            let file = change.review_file.as_ref().map(|(_, path)| path.as_str());
-            if let Some(path) = change.removal_path().or(file) {
-                words += &format!(" · {path}");
-            }
-        }
-        words
+        let words = format!("{} ({kind}): {act}", change.name);
+        let file = change.review_file.as_ref().map(|(_, path)| path.as_str());
+        let file = change.removal_path().or(file);
+        (words, file.filter(|_| self.repeated.contains(&change.name)))
     }
 }
 
@@ -960,7 +967,7 @@ impl CampaignContent {
             let known = registered.or_else(|| campaigns.unregistered_module(id));
             let from = known.map(|known| folder_words(&known.path));
             let gone = known.is_some() && registered.is_none();
-            let (words, suggested) = match (snapshot.moved.get(&id), from) {
+            let (mut words, suggested) = match (snapshot.moved.get(&id), from) {
                 (Some(moved), Some(from)) => (
                     format!(
                         "{name} moved from {from}/ to {}/.",
@@ -978,6 +985,9 @@ impl CampaignContent {
                 ),
                 (_, None) => (format!("Splat cannot find {name}."), None),
             };
+            if let Some(needs) = snapshot.needs.get(&index) {
+                words += &format!(" {needs}");
+            }
             Missing {
                 index,
                 words,
@@ -1150,8 +1160,11 @@ impl CampaignContent {
         (review.pending, review.checked_at) = (None, Some(Instant::now()));
         (review.rows, review.failure) = match rows {
             Ok(rows) => {
-                let listed = |key: &String| rows.iter().any(|change| change.key == *key);
-                review.declined.retain(listed);
+                let keys: BTreeSet<_> = rows.iter().map(|change| &change.key).collect();
+                review.declined.retain(|key| keys.contains(key));
+                let mut names = BTreeSet::new();
+                let again = rows.iter().filter(|change| !names.insert(&change.name));
+                review.repeated = again.map(|change| change.name.clone()).collect();
                 (rows, None)
             }
             Err(why) => (Vec::new(), Some(why)),

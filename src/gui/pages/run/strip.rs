@@ -42,10 +42,7 @@ pub(crate) fn render_strip(
     let review = super::header::review_link(run, "run-strip-conflict", link, window, cx);
     let tight = review.is_some() || unsaved.is_some();
     let share = room / if tight { 10.0 } else { 4.0 };
-    let refusal = run
-        .undo_refused()
-        .filter(|_| running)
-        .map(|why| format!("Not undone: {why}"));
+    let refusal = run.error.clone().filter(|_| running);
     let line = |ty, color, words: String| kit::text::one_line(ty, color, words);
     let scope = kit::UndoScope::new("run-strip");
     let name = line(Type::Heading, c.text, run.name.clone());

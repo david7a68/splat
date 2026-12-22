@@ -269,6 +269,26 @@ fn timeline_at(path: &Path, sessions_folder: &Path) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case(timeline::FILE))
 }
 
+/// The path, the name and the role of a plain note in the index. `None`: the index has no such
+/// file.
+pub(crate) fn plain_name(
+    root: &Path,
+    sessions_folder: &Path,
+    path: &Path,
+    front: Option<&str>,
+) -> Option<(String, String, Role)> {
+    if timeline_at(path, sessions_folder) {
+        return None;
+    }
+    let relative = indexed_path(root, path);
+    if path.starts_with(sessions_folder.join(sessions::RECORDINGS)) {
+        return Some((relative, transcript_name(path)?, Role::Transcript));
+    }
+    let role = role_of(&relative, front, path.strip_prefix(sessions_folder).ok())?;
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    Some((relative, name.into_owned(), role))
+}
+
 pub(crate) fn plain_note(
     root: &Path,
     sessions_folder: &Path,
@@ -276,30 +296,15 @@ pub(crate) fn plain_note(
     before: Option<&ContentIndex>,
     read: impl FnOnce() -> Option<String>,
 ) -> Option<PlainNote> {
-    let recordings = sessions_folder.join(sessions::RECORDINGS);
-    if !splat::content::is_note_file(path) || timeline_at(path, sessions_folder) {
+    if !splat::content::is_note_file(path) {
         return None;
     }
-    let transcript = if path.starts_with(&recordings) {
-        Some(transcript_name(path)?)
-    } else {
-        None
-    };
     let text = read()?;
     let source_text = crate::lookup::text_hash(&text);
     let text = splat_content::normalise_line_endings(text.trim_start_matches('\u{feff}'));
     let (front, body) =
         sessions::split_note(&text).map_or((None, text.as_ref()), |(f, b)| (Some(f), b));
-    let relative = indexed_path(root, path);
-    let (name, role) = match transcript {
-        Some(name) => (name, Role::Transcript),
-        None => {
-            let role = role_of(&relative, front, path.strip_prefix(sessions_folder).ok())?;
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            (stem.into_owned(), role)
-        }
-    };
-    let path = relative;
+    let (path, name, role) = plain_name(root, sessions_folder, path, front)?;
     let properties = front.filter(|_| role == Role::World).map(|front| {
         let previous = before.and_then(|index| index.plain_properties(&path));
         properties::Cached::read(front, previous)

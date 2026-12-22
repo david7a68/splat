@@ -3,7 +3,7 @@
 use crate::content_workspace::{Catalogue, EntryRef, note_id};
 use crate::design::memo::{Changed, Memo, Revised, Revision};
 use crate::design::{self, Acts, Tone, colors, icons};
-use crate::encounter_run::{FaultKind, RunDeletions, RunGroup};
+use crate::encounter_run::{FaultKind, RunGroup};
 use crate::library::note_path;
 use crate::persistence::{Campaign, Module};
 use crate::state_context::StateContext;
@@ -123,7 +123,7 @@ pub struct Encounters {
     /// Results of files and drafts.
     pub acts: Acts<Encounters>,
     /// The results of the other campaigns: an Undo can hold the only copy of the DM's words.
-    parked: HashMap<Uuid, (Acts<Encounters>, RunDeletions, settings::Settings)>,
+    parked: HashMap<Uuid, (Acts<Encounters>, settings::Settings)>,
     save_failed: Option<String>,
     pub expanded: Option<String>,
     pub row_focus: Option<String>,
@@ -149,7 +149,6 @@ pub struct Encounters {
     runs_known: Option<Uuid>,
     run_facts: Revised<RunFacts>,
     pub carry: Option<crate::encounter_run::Carry>,
-    pub deleted_run: RunDeletions,
     /// An ended fight to show in History.
     pub reveal_run: Option<PathBuf>,
     history_shown: Option<Uuid>,
@@ -216,7 +215,6 @@ impl Encounters {
             runs_known: None,
             run_facts: Default::default(),
             carry: None,
-            deleted_run: RunDeletions::default(),
             reveal_run: None,
             history_shown: None,
             history_blocked: None,
@@ -262,10 +260,9 @@ impl Encounters {
         self.show(None, None);
         if !same {
             self.recent.clear();
-            let (acts, runs, settings) = self.parked.remove(&campaign.id).unwrap_or_default();
+            let (acts, settings) = self.parked.remove(&campaign.id).unwrap_or_default();
             let kept = (
                 std::mem::replace(&mut self.acts, acts),
-                std::mem::replace(&mut self.deleted_run, runs),
                 std::mem::replace(&mut self.settings, settings),
             );
             if let Some(old) = &self.active {
@@ -351,10 +348,6 @@ impl Encounters {
             return;
         };
         let folder = new.runs_directory(campaign);
-        let moved = |old: &Snapshot| old.runs_directory(campaign) != folder;
-        if self.snapshot.as_ref().is_some_and(moved) {
-            self.deleted_run = RunDeletions::default();
-        }
         match &mut self.snapshot {
             Some(old) if old.runs_directory(campaign) == folder => {
                 std::mem::swap(&mut old.runs, &mut new.runs);

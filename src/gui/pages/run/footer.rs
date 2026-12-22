@@ -1,5 +1,5 @@
 //! The messages under each body, and the dialogs that close, end or stop the sync of a fight.
-use super::{on_run, on_run_plain, on_value};
+use super::{in_run, named, on_run, on_run_plain, on_value};
 use crate::encounter_run::notes::{Fix, Note};
 use crate::encounter_run::{Command, FocusTarget, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -83,7 +83,7 @@ pub(super) fn notes(
         .map(|(at, note)| {
             let mut message = kit::Message::new(note.tone, note.words);
             for (n, (words, fix)) in note.choices.into_iter().enumerate() {
-                let id = gpui::ElementId::Name(format!("{id}-{at}-{n}").into());
+                let id = named(format!("{id}-{at}-{n}"));
                 if fix == Fix::Dismiss {
                     let close = kit::IconButton::new(id, icons::CLOSE, words);
                     message = message.dismiss(close.on_click(press(fix)));
@@ -116,11 +116,7 @@ pub(super) fn dialog(
     Some(crate::gui::pages::party::sync_editor::stop_dialog(
         run.stopping()?,
         "Stop sync for this fight?",
-        |root, stop| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.answer_stop(stop);
-            }
-        },
+        |root, stop| in_run(|run| run.answer_stop(stop))(root),
         window,
         cx,
     ))
@@ -203,23 +199,20 @@ fn close_dialog(
     }
     words.extend(loss.clone());
     words.extend(block.map(str::to_owned));
-    let mut recovery = Vec::new();
-    if signed_out {
-        let connect = kit::Button::secondary("run-close-connect", "Connect D&D Beyond");
-        recovery.push(connect.on_click(on_run(cx, |run| {
-            run.dismiss_dialog();
-            run.page.wants_sign_in = true;
-        })));
-    }
-    if conflict {
-        let review = kit::Button::secondary("run-close-review", "Review conflict");
-        recovery.push(review.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.dismiss_dialog();
-            }
-            super::review_conflict(root, None);
-        })));
-    }
+    let away = |id, words, act: fn(&mut SplatRoot)| {
+        kit::Button::secondary(id, words).on_click(kit::clicked(cx, move |root| {
+            in_run(Run::dismiss_dialog)(root);
+            act(root);
+        }))
+    };
+    let connect = away("run-close-connect", "Connect D&D Beyond", |root| {
+        root.app.open_sign_in();
+    });
+    let review = away("run-close-review", "Review conflict", |root| {
+        super::review_conflict(root, None);
+    });
+    let recovery = [signed_out.then_some(connect), conflict.then_some(review)];
+    let recovery: Vec<_> = recovery.into_iter().flatten().collect();
     let mut dialog = kit::Dialog::new("run-close-dialog", title)
         .on_escape(on_run_plain(cx, Run::dismiss_dialog))
         .children(words.into_iter().map(kit::body_text));
@@ -243,9 +236,10 @@ fn close_dialog(
         }
     }));
     let last = if not_saved {
-        let save = kit::Button::primary("run-close-save-new", "Save as a new file");
-        Some(save.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.with_run_file(|run| run.save_as_new_run().is_ok());
+        let (label, fix) = run.save_fix();
+        let save = kit::Button::primary("run-close-save-new", label);
+        Some(save.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+            root.app.with_run_file(|run| run.fix(fix.clone()));
         })))
     } else {
         let button = kit::Button::secondary("run-close-now", format!("{verb} now"));

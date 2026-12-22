@@ -3,7 +3,6 @@
 use super::*;
 use crate::sessions::{NoteUndo, NoteView};
 use splat_content_ui::note_editor::{FreshLine, history::Change};
-use splat_content_ui::requests::Ask;
 
 pub type NotePreviews = design::memo::Revised<Arc<[NotePreview]>>;
 
@@ -192,16 +191,8 @@ impl Sessions {
         Some(line)
     }
 
-    pub fn gv_caret_moved(&mut self) {
-        self.break_before_words = None;
-    }
-
     pub fn gv_wants_focus(&self) -> bool {
         self.focus_notes.is_some() || self.refocus_note
-    }
-
-    pub fn gv_note_has_focus(&mut self, focused: bool) {
-        self.note_had_focus = focused;
     }
 
     pub fn gv_conflict_texts(&self, template: bool) -> Option<(u64, Arc<str>, Arc<str>)> {
@@ -387,10 +378,6 @@ impl Sessions {
         events: usize,
     ) -> Option<NotePreviews> {
         self.note_previews(index, plan, beside, events)
-    }
-
-    pub fn gv_open_entry(&mut self, id: Uuid) {
-        self.asks.push(Ask::Entry(id));
     }
 
     pub fn gv_open_link(

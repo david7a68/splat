@@ -118,7 +118,7 @@ pub(super) struct Dock {
     pub shares: BTreeMap<usize, Share>,
     pub badges: BTreeMap<usize, Badge>,
     pub amount: String,
-    typed: bool,
+    pub typed: bool,
     pub refused: Option<(String, String)>,
     /// The row's key and the damage that a doubtful attack deals if it hits.
     pub offer: Option<(String, i64)>,
@@ -132,6 +132,7 @@ impl Dock {
 
     fn aim(&mut self) {
         self.clear_amount();
+        self.shares.clear();
         (self.offer, self.refused) = (None, None);
     }
 
@@ -336,9 +337,7 @@ pub(super) fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
 pub(super) fn damage_shares(command: &Command) -> Vec<(usize, i64)> {
     match command {
         Command::Damage(row, amount) => vec![(*row, *amount)],
-        Command::Several(commands) | Command::PartyHp(_, _, commands) => {
-            commands.iter().flat_map(damage_shares).collect()
-        }
+        Command::Several(commands) => commands.iter().flat_map(damage_shares).collect(),
         _ => Vec::new(),
     }
 }
@@ -546,9 +545,11 @@ impl Run {
         if self.page.selected != actor {
             self.select(actor);
         }
+        let (mut amount, mut typed) = Default::default();
         if self.armed().is_some() || matches!(link, RollLink::SaveDc { .. }) {
             self.clear_targets();
-            self.dock.aim();
+        } else {
+            (amount, typed) = (std::mem::take(&mut self.dock.amount), self.dock.typed);
         }
         let concentrates = occurrence.is_some_and(|occurrence| {
             if let Some(record) = self.actor_sheet(actor) {
@@ -557,20 +558,22 @@ impl Run {
             let mut chips = self.chips(actor).into_iter();
             chips.any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
         });
-        self.dock.saves.clear();
-        self.dock.badges.clear();
-        (self.dock.asking, self.dock.reroll) = (None, None);
-        self.dock.armed = Some(Armed {
-            actor,
-            link,
-            mode,
-            inspired,
-            damage: None,
-            kinds: Vec::new(),
-            occurrence,
-            concentrates,
-            cast: false,
-        });
+        self.dock = Dock {
+            armed: Some(Armed {
+                actor,
+                link,
+                mode,
+                inspired,
+                damage: None,
+                kinds: Vec::new(),
+                occurrence,
+                concentrates,
+                cast: false,
+            }),
+            amount,
+            typed,
+            ..Dock::default()
+        };
     }
 
     pub fn disarm(&mut self) {
@@ -833,10 +836,7 @@ impl Run {
                 return self.follow_with_keyboard();
             }
             RowChoice::Counter(press, shown) => {
-                let conditions = &self.rows()[row].conditions;
-                if let Some(at) = conditions.iter().position(|c| *c == shown) {
-                    self.run_command(Command::Counter(row, at, press));
-                }
+                self.on_condition(row, &shown, |row, at| Command::Counter(row, at, press));
                 return self.follow_with_keyboard();
             }
             RowChoice::Damage(index) => match self.dock.asking.take() {
@@ -1462,9 +1462,9 @@ impl Run {
                     Some(false) => "Failed · ",
                     None => "",
                 };
-                let why = match self.dock.shares.get(&row) {
-                    Some(Share::Defended(_)) => " (defence)",
-                    Some(Share::Half) => " (half)",
+                let why = match self.share(row) {
+                    Share::Defended(_) => " (defence)",
+                    Share::Half => " (half)",
                     _ => "",
                 };
                 (row, format!("{made}{share} damage{why}"))
@@ -1662,7 +1662,7 @@ impl Run {
     pub(super) fn end_action(&mut self) {
         if let Some(armed) = std::mem::take(&mut self.dock).armed {
             let action = rolls::link_label(&armed.link);
-            self.tell(format!("{action} ended. No damage from it was applied."));
+            self.tell(format!("{action} ended."));
         }
         self.clear_targets();
     }
@@ -2050,6 +2050,15 @@ mod tests {
                 "Saved · 7 damage (half)".into()
             )
         );
+        // What the DM types for the only target is what it loses.
+        run.target(1, None);
+        assert_eq!(run.badge_of(2), "Saved · 15 damage");
+        assert!(!run.takes_half(2) && !run.can_toggle_half(2));
+        run.enter();
+        assert_eq!(run.logged("15 damage to Guard 3"), 1);
+        run.undo();
+        run.row_choice(1, RowChoice::Save(false));
+        assert_eq!(run.badge_of(2), "Saved · 7 damage (half)");
         // A refused step and a note apply no amount.
         assert!(run.apply(Command::Damage(99, 1)).is_err());
         run.play(Command::Note(ACTOR, "Out of breath.".into()));
@@ -2273,6 +2282,23 @@ mod tests {
                 offer.is_some()
             );
         }
+        // A half mark belongs to the action it was made in.
+        run.toggle_target(2);
+        run.edit_amount("8".into());
+        run.toggle_half(1);
+        assert!(run.takes_half(1));
+        run.use_link(spear());
+        assert!(!run.takes_half(1));
+        run.toggle_target(1);
+        run.edit_amount("8".into());
+        run.toggle_half(1);
+        assert!(run.takes_half(1));
+        run.fixture_row(1).armor_class = Some(16);
+        run.fixture_row(1).temporary_hp = 0;
+        run.faces([16, 3, 3]);
+        run.target(1, None);
+        run.enter();
+        assert_eq!(run.row(1).hp(), Some(9), "8 of 17, not half of it");
         let ends: [fn(&mut Run); 4] = [
             Run::disarm,
             |run| {
@@ -2392,7 +2418,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conflict_review_ends_the_action_and_says_that_no_damage_was_applied() {
+    fn a_conflict_review_ends_the_action_and_says_so() {
         let mut run = started();
         run.saves(breath(), &[(1, 15), (2, 9)], &[1, 2, 3, 4]);
         linked(&mut run, ACTOR, "11");
@@ -2402,7 +2428,7 @@ mod tests {
         assert_eq!(run.review_conflict(None), Some(ACTOR));
         assert!(run.armed().is_none() && run.amount().is_empty());
         let notes: Vec<_> = run.notes().into_iter().map(|note| note.words).collect();
-        let ended = "Fire Breath ended. No damage from it was applied.";
+        let ended = "Fire Breath ended.";
         assert!(notes.iter().any(|words| words == ended), "{notes:?}");
         run.enter();
         assert_eq!(run.hps(), before);

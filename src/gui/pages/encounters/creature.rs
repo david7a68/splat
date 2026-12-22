@@ -209,8 +209,8 @@ pub(super) fn disk(
         choose(root, *choice == DraftChoice::Keep);
     });
     let risk = match &disk.disk {
-        None => kit::outcome::DraftRisk::Missing,
-        Some(_) => kit::outcome::DraftRisk::Write,
+        None => kit::message::DraftRisk::Missing,
+        Some(_) => kit::message::DraftRisk::Write,
     };
     let warn = |words: &String| kit::Message::new(kit::Tone::Warning, words.clone());
     let (last, facts) = disk.facts.split_last().expect("a fact");

@@ -872,7 +872,7 @@ impl Texts {
     ) -> Result<Written, String> {
         let before = super::file_fault::read_note(&campaign.path, relative)?;
         if before != baseline {
-            return Err(crate::library::NOTE_CHANGED.as_str().into());
+            return Err(crate::library::NOTE_CHANGED.into());
         }
         self.commit(campaign, relative, before, draft.to_owned())
     }

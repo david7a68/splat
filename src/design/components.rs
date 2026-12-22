@@ -24,43 +24,8 @@ pub fn no_matches(things: &str) -> String {
     format!(no_matches!("{}"), things)
 }
 
-/// The words that fit `width`, and `…` for the rest. The cut comes after no joining word.
-pub fn words_that_fit_by(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
-    let mut words: Vec<_> = text.split_whitespace().collect();
-    let full = words.join(" ");
-    if measure(&full) <= width || words.is_empty() {
-        return full;
-    }
-    while let Some(word) = words.last() {
-        let joining = ["to", "of", "on", "from", "and", "the", "de", "von", "·"]
-            .iter()
-            .any(|joining| word.eq_ignore_ascii_case(joining));
-        if !joining {
-            let fitted = format!("{}…", words.join(" "));
-            if words.len() == 1 || measure(&fitted) <= width {
-                return fitted;
-            }
-        }
-        words.pop();
-    }
-    "…".to_owned()
-}
-
 pub fn temp_hp_text(temp: i64) -> String {
     format!("{} +{temp}", icons::TEMP_HP)
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct AddField {
-    pub words: String,
-    /// The field takes focus on the next frame.
-    pub focus: bool,
-}
-
-impl AddField {
-    pub fn clear(&mut self) {
-        self.words.clear();
-    }
 }
 
 /// A state as an icon, a word and a colour. Colour is never the only signal.
@@ -193,15 +158,6 @@ impl Tone {
     }
 }
 
-/// A footer’s messages in their order.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(super) enum FooterRank {
-    Answer,
-    Undo,
-    Reason,
-    Notice,
-}
-
 /// When an action was done: a later one is larger. The default is older than all.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ResultOrder(u64);
@@ -210,11 +166,6 @@ impl ResultOrder {
     pub(crate) fn issue() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn numbered(n: u64) -> Self {
-        Self(n)
     }
 }
 

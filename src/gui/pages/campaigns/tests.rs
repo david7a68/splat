@@ -252,6 +252,21 @@ fn run_settings_read(shell: &mut Shell) {
         shell.read_app(|app| app.encounters.run_form().is_some())
     }));
 }
+/// The rows that one frame draws for a review of `count` changes, one of ten on hold.
+fn many_changes(shell: &mut Shell, count: usize) -> usize {
+    use splat::character::campaign_package::{Move, Proposal};
+    shell.update_and_notify(move |root| {
+        let change = |at| {
+            let held = (at >= count - count / 10).then_some("It has local edits.");
+            let name = format!("Many {at}");
+            Proposal::for_tests(&name, &name, "item", Move::Forget, held)
+        };
+        root.app.campaign_content.review.rows = (0..count).map(change).collect();
+    });
+    crate::gui::kit::key_list::take_visits();
+    shell.update_and_notify(|_| {});
+    crate::gui::kit::key_list::take_visits()
+}
 #[test]
 fn campaign_tab_layouts() {
     let entries = crate::gui::harness::layout(
@@ -272,9 +287,17 @@ fn campaign_tab_layouts() {
             } else {
                 shell.expect_no_target(&source, "compact rows keep the detail");
             }
-            list.size
+            let drawn = [500, 5_000].map(|count| many_changes(shell, count));
+            assert!(drawn[0] > 0 && drawn[0] == drawn[1], "{drawn:?}");
+            shell.capture_layout("campaign-package-changes");
+            shell.expect_unclipped("Apply 4,500 changes");
+            (list.size, shell.expect_unclipped("Changes to review").size)
         },
     );
+    let changes = entries.map(|(_, changes)| changes.height);
+    assert!(changes.minimum < changes.compact && changes.compact < changes.desktop);
+    assert!(changes.desktop < changes.tall);
+    let entries = entries.map(|(entries, _)| *entries);
     assert!(entries.minimum.height < entries.narrow.height);
     assert!(entries.compact.height < entries.desktop.height);
     assert!(entries.desktop.height < entries.tall.height);
@@ -681,7 +704,7 @@ fn packages_review_and_apply() {
                 generated_note(
                     &path,
                     uuid::Uuid::from_u128(0x5000 + at),
-                    &format!("Spare Rod {at:02}"),
+                    &format!("Spare Rod {:02}", if at == 1 { 0 } else { at }),
                     personal,
                 ),
             )
@@ -693,7 +716,7 @@ fn packages_review_and_apply() {
     shell.click_through(&["Select all", "Clear all"]);
     shell.expect_target("Apply changes", "nothing is ticked");
     shell.click_through(&[
-        "Spare Rod 00 (item): remove; no current entry uses it",
+        "Spare Rod 00 (item): remove; no current entry uses it · Campaign Package/Items/Spare Rod 00.md",
         "Apply 1 change",
     ]);
     checked(&mut shell);
@@ -873,6 +896,7 @@ fn list_formats_campaign() {
     shell.click("Reload from disk");
     shell.expect_campaign_content();
     shell.expect_unclipped("Remove from this campaign");
+    shell.expect_contains("Lost Patrol needs entries that Splat cannot find.");
     for stage in ["missing", "removed"] {
         shell.click("Repair Lost Patrol in Library · line 13");
         assert!(shell.has_text(|s| s.starts_with("Line 13:") && s.contains("Replace the link")));
@@ -892,6 +916,17 @@ fn list_formats_campaign() {
     );
     fs::write(&path, &after).unwrap();
     shell.click("Reload from disk");
+    shell.expect_campaign_content();
+    fs::write(&path, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
+    shell.click("Reload from disk");
+    shell.expect_campaign_content();
+    shell.capture("campaign-content__21-broken-manifest__1200x800");
+    shell.click("Repair Campaign.md in Library");
+    crate::gui::pages::library::tests::loaded(shell);
+    shell.expect_contains("Line 3 opens a list with [ that never closes.");
+    fs::write(&path, &after).unwrap();
+    shell.click("Campaign");
+    shell.click("Try again");
     shell.expect_campaign_content();
     let broken = shell.campaign().path.join("Broken.md");
     fs::write(&broken, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();

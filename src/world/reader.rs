@@ -961,7 +961,7 @@ impl Reader {
             let (before, after) = set_value(&index, now, key, &value, stored, stamp.as_deref())?;
             if let Some(plan) = plan {
                 if !list && before.as_ref() != reader_field(entry, key) {
-                    return Err(crate::library::NOTE_CHANGED.as_str().into());
+                    return Err(crate::library::NOTE_CHANGED.into());
                 }
                 if after.is_none() {
                     let path = &entry.path;
