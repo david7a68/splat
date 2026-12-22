@@ -125,7 +125,7 @@ impl Edit {
                     return None;
                 }
                 let line = format!("- [ ] {words}");
-                let (_, _, range) = carry::add_below(&mut after, heading, &line);
+                let range = crate::sessions::add_below(&mut after, heading, &line);
                 if !open(&after)
                     .1
                     .iter()

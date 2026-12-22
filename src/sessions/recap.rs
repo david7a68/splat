@@ -11,7 +11,7 @@ pub(super) struct LastTime {
     label: String,
     what_happened: Option<String>,
     pub(super) source: Option<Result<carry::Source, String>>,
-    pub(super) offer: Option<(u64, Option<carry::Offer>)>,
+    pub(super) offer: Option<(u64, Option<String>)>,
 }
 
 pub struct LastTimeView {
@@ -20,8 +20,8 @@ pub struct LastTimeView {
     /// The first line of what happened.
     pub preview: String,
     pub full: String,
-    /// The label and the hover of the carry-over button, or why there is none.
-    pub carry: Option<Result<(String, String), String>>,
+    /// What the carry-over button adds, or why there is none.
+    pub carry: Option<Result<String, String>>,
 }
 
 /// The words of a session beside the open one, for one print of its file.
@@ -290,7 +290,7 @@ impl Sessions {
         }
         let source = self.carry_source(note, plan, book);
         let processed = || match &source {
-            Some(Ok(source)) if source.id == note.id => source.processed().map(str::to_owned),
+            Some(Ok(source)) if source.id == note.id => source.processed.clone(),
             _ => carry::processed_recap(self.folder.as_deref()?, note.id),
         };
         let own = without_own_heading(body, note, self.campaign_name());
@@ -301,7 +301,7 @@ impl Sessions {
             label,
             what_happened: recap_preview(own, processed),
             source,
-            offer: None,
+            offer: Default::default(),
         }
     }
 

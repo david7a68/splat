@@ -481,34 +481,9 @@ impl TemplateText {
         let body = body_of(&source);
         let found = headings(body);
         let start = after_title(&found, |text| text.contains("{{title}}"));
-        let prompt = first_prompt(&found, start);
-        let mut sections = found.iter().filter(|h| h.lines.start >= start);
-        let mut names = sections
-            .by_ref()
-            .take(3)
-            .map(|h| h.words.as_str())
-            .collect::<Vec<_>>();
-        if sections.next().is_some() {
-            names.push("…");
-        }
-        let mut preview = if names.len() == 1 && prompt.is_some() {
-            String::new()
-        } else {
-            names.join(" · ")
-        };
-        if !preview.is_empty() {
-            preview.push('\n');
-        }
-        if let Some(heading) = prompt.and_then(|range| found.starting_at(range.start)) {
-            preview.push_str(&format!(
-                "Start under “{}”",
-                found.as_slice()[heading].words
-            ));
-        } else if body[start..].trim().is_empty() {
-            preview.push_str("Start at the end of the note");
-        } else {
-            preview.push_str("Start at the first line of text");
-        }
+        let sections = found.iter().filter(|heading| heading.lines.start >= start);
+        let names: Vec<_> = sections.map(|heading| heading.words.as_str()).collect();
+        let preview = names.join(" · ");
         Self { source, preview }
     }
 }
@@ -587,10 +562,6 @@ fn restore_template(act: &file_batch::FileAct) -> Result<(), String> {
         fs::metadata(folder).map_err(|error| not_created(&error))?;
     }
     act.undo()
-}
-
-pub(crate) fn not_put_back(path: &Path, refusal: &file_batch::Refusal) -> String {
-    refusal.words(path)
 }
 
 pub fn file_stem(path: &Path) -> String {
@@ -751,10 +722,6 @@ fn recording_entries(
 fn new_recording_path(folder: &Path, session: Uuid) -> PathBuf {
     let directory = recordings_folder(folder, session);
     directory.join(format!("{}.wav", crate::hermetic::local_stamp()))
-}
-
-pub(crate) fn not_deleted_by(path: &Path, refusal: &file_batch::Refusal) -> String {
-    refusal.words(path)
 }
 
 fn not_done(path: &Path, error: &std::io::Error, act: file_batch::Act) -> String {
@@ -935,19 +902,59 @@ fn line_end(body: &str, next: usize) -> usize {
     next - usize::from(next < body.len())
 }
 
-pub fn insert_in_note(body: &mut String, words: &str) -> usize {
-    let end = line_end(body, what_happened_end(body));
-    let kept = body[..end].trim_end().len();
-    let rest = body[end..].to_owned();
-    body.truncate(kept);
-    if !body.is_empty() {
-        body.push_str("\n\n");
+/// A line without its list mark, and its task box.
+pub fn bare(line: &str) -> &str {
+    let line = line.trim();
+    let item = || ["- ", "* ", "+ "].iter().find_map(|mark| line.strip_prefix(mark));
+    task_parts(line).map_or_else(|| item().unwrap_or(line).trim(), |(_, words)| words)
+}
+
+/// Put `block` at the end of a section, or in a new section at the end of the note. The items of
+/// one list stand together; other words get a blank line before them.
+pub fn add_below(body: &mut String, heading: &str, block: &str) -> Range<usize> {
+    if let Some(section) = section(body, heading) {
+        return put_below(body, section.words, block);
     }
-    body.push_str(words.trim());
-    let at = body.len();
-    body.push('\n');
-    body.push_str(&rest);
-    at
+    let gap = match body.as_str() {
+        "" => "",
+        body if body.ends_with("\n\n") => "",
+        body if body.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    body.push_str(&format!("{gap}## {heading}\n\n{block}\n"));
+    let end = body.len() - 1;
+    end - block.len()..end
+}
+
+fn put_below(body: &mut String, within: Range<usize>, block: &str) -> Range<usize> {
+    let found = headings(body);
+    let blocks = found.blocks(within.clone());
+    let last = blocks
+        .filter(|block| !matches!(block.kind, Kind::Words(line) if line.trim().is_empty()))
+        .last();
+    let item = |line: &str| bare(line) != line.trim();
+    let (at, blank, tail) = match &last {
+        Some(last) => {
+            let list = matches!(last.kind, Kind::Words(line) if item(line))
+                && block.lines().next().is_some_and(item);
+            (last.lines.end, !list, "")
+        }
+        None => {
+            let tail = if within.end < body.len() { "\n" } else { "" };
+            (within.end, within.is_empty() && within.end > 0, tail)
+        }
+    };
+    let ending = if body[..at].is_empty() || body[..at].ends_with('\n') { "" } else { "\n" };
+    let before = format!("{ending}{}", if blank { "\n" } else { "" });
+    body.insert_str(at, &format!("{before}{block}\n{tail}"));
+    let start = at + before.len();
+    start..start + block.len()
+}
+
+/// Add words under What happened, or at the end of a note without it. Returns their end.
+pub fn insert_in_note(body: &mut String, words: &str) -> usize {
+    let within = section(body, WHAT_HAPPENED).map_or(0..body.len(), |section| section.words);
+    put_below(body, within, words.trim()).end
 }
 
 fn fresh_line_in_note(body: &str) -> FreshLine {
@@ -1167,52 +1174,11 @@ pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
 }
 
 pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
-    let (out, at) = put_in_plan(body, words.trim());
+    let mut out = body.clone();
+    let at = add_below(&mut out, PLAN, words.trim());
     inserted_in(&out, PLAN, at)?;
     *body = out;
     Ok(())
-}
-
-fn put_in_plan(body: &str, line: &str) -> (String, Range<usize>) {
-    match section(body, PLAN) {
-        Some(plan) => {
-            let mut out = body.to_owned();
-            let at = insert_in_section(&mut out, &plan, line);
-            (out, at)
-        }
-        None => {
-            let kept = body.trim_end();
-            let head = format!(
-                "{kept}{}## Plan for tonight\n\n",
-                if kept.is_empty() { "" } else { "\n\n" }
-            );
-            let at = head.len()..head.len() + line.len();
-            (format!("{head}{line}\n"), at)
-        }
-    }
-}
-
-fn insert_in_section(body: &mut String, section: &Section, words: &str) -> Range<usize> {
-    let kept = section.words.start + body[section.words.clone()].trim_end().len();
-    let rest = body[section.words.end..].to_owned();
-    body.truncate(kept);
-    if kept == section.words.start {
-        if !body.ends_with('\n') {
-            body.push('\n');
-        }
-        body.push('\n');
-    } else {
-        body.push('\n');
-    }
-    let start = body.len();
-    body.push_str(words.trim());
-    let at = start..body.len();
-    body.push('\n');
-    if !rest.is_empty() {
-        body.push('\n');
-    }
-    body.push_str(&rest);
-    at
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1496,63 +1462,17 @@ pub fn linked_names_in(headings: &Headings<'_>) -> Vec<String> {
 }
 
 pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
-    let line = format!(
-        "- [ ] {}",
-        words.split_whitespace().collect::<Vec<_>>().join(" ")
-    );
-    let (out, at) = put_in_plan(body, &line);
-    inserted_in(&out, PLAN, at).map(|()| out)
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = body.to_owned();
+    insert_in_plan(&mut out, &format!("- [ ] {words}"))?;
+    Ok(out)
 }
 
 pub fn rename_links(body: &mut String, old: &str, new: &str) -> bool {
-    let mut excluded = Vec::new();
-    let mut block = None;
-    for (event, range) in
-        splat_content::markdown_events::offset_events(body, pulldown_cmark::Options::empty())
-    {
-        match event {
-            pulldown_cmark::Event::Start(pulldown_cmark::Tag::CodeBlock(_)) => {
-                block = Some(range.start)
-            }
-            pulldown_cmark::Event::End(pulldown_cmark::TagEnd::CodeBlock) => {
-                if let Some(start) = block.take() {
-                    excluded.push(start..range.end);
-                }
-            }
-            pulldown_cmark::Event::Code(_) => excluded.push(range),
-            _ => {}
-        }
-    }
-    let mut renamed = String::with_capacity(body.len());
-    let mut rest = body.as_str();
-    let mut changed = false;
-    while let Some(start) = rest.find("[[") {
-        let offset = body.len() - rest.len() + start;
-        let (before, after) = rest.split_at(start + 2);
-        renamed.push_str(before);
-        rest = after;
-        let Some(end) = after.find(['|', ']']) else {
-            break;
-        };
-        let (name, tail) = after.split_at(end);
-        let (target, anchor) = name
-            .split_once('#')
-            .map_or((name, ""), |(target, _)| (target, &name[target.len()..]));
-        let event = splat::content::links::LinkText::of(name).event().is_some();
-        if !excluded.iter().any(|range| range.contains(&offset))
-            && !event
-            && links::same_name(target.trim(), old)
-            && (tail.starts_with('|') || tail.starts_with("]]"))
-        {
-            renamed.push_str(new);
-            renamed.push_str(anchor);
-            rest = tail;
-            changed = true;
-        }
-    }
-    renamed.push_str(rest);
+    let named = |name: &str| links::same_name(name.trim(), old).then(|| new.to_owned());
+    let (renamed, count) = crate::world::rename_links_with(body, named);
     *body = renamed;
-    changed
+    count > 0
 }
 
 pub fn rename_links_in_file(path: &Path, old: &str, new: &str) -> Result<bool, String> {
@@ -1634,11 +1554,6 @@ impl std::ops::DerefMut for Draft {
 pub enum Dropped {
     Reloaded(ReloadUndo),
     Discarded(ReloadUndo),
-}
-
-enum EditHistory {
-    Reset,
-    Step,
 }
 
 impl Draft {
@@ -1859,7 +1774,7 @@ impl Draft {
         write: Apply,
         patch: impl FnOnce(&str) -> Option<String>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, write, EditHistory::Reset, |prefix, body| {
+        self.apply_parts(note, write, false, |prefix, body| {
             patch(body).map(|body| (prefix.to_owned(), body))
         })
     }
@@ -1869,7 +1784,7 @@ impl Draft {
         note: Uuid,
         patch: impl FnOnce(&str) -> Option<String>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, Apply::Now, EditHistory::Step, |prefix, body| {
+        self.apply_parts(note, Apply::Now, true, |prefix, body| {
             patch(body).map(|body| (prefix.to_owned(), body))
         })
     }
@@ -1897,7 +1812,7 @@ impl Draft {
         note: Uuid,
         patch: impl FnOnce(&str) -> Option<String>,
     ) -> Result<NoteUndo, ActFault> {
-        self.apply_parts(note, Apply::Now, EditHistory::Reset, |prefix, body| {
+        self.apply_parts(note, Apply::Now, false, |prefix, body| {
             let text = patch(&SessionNote.join(prefix, body))?;
             let (prefix, body) = split_note(&text).unwrap_or(("", &text));
             Some((prefix.to_owned(), body.to_owned()))
@@ -1915,12 +1830,11 @@ impl Draft {
         &mut self,
         note: Uuid,
         write: Apply,
-        history: EditHistory,
+        typed: bool,
         patch: impl FnOnce(&str, &str) -> Option<(String, String)>,
     ) -> Result<NoteUndo, ActFault> {
         self.check_for_act(note, write)?;
         let (prefix, after) = patch(self.header(), &self.body).ok_or(ActFault::LineChanged)?;
-        let typed = matches!(history, EditHistory::Step);
         let act = self.core.act(Some(prefix), &after, typed);
         self.dropped = None;
         let undo = NoteUndo {
@@ -2135,11 +2049,6 @@ impl NoteUndo {
 pub const REWARDS: &str = "Loot and rewards";
 pub const REWARDS_HEADING: &str = "## Loot and rewards";
 
-struct Outline<'a> {
-    blocks: Vec<Block<'a>>,
-    code: Vec<std::ops::Range<usize>>,
-}
-
 struct Block<'a> {
     id: &'a str,
     range: std::ops::Range<usize>,
@@ -2153,7 +2062,7 @@ fn reference(words: &str) -> Option<(&str, bool)> {
     Some((link.split('|').next()?.trim(), tail.trim().is_empty()))
 }
 
-fn outline(text: &str) -> Outline<'_> {
+fn outline(text: &str) -> Vec<Block<'_>> {
     use pulldown_cmark::{Event, Options, Tag, TagEnd};
     struct Open<'a> {
         range: std::ops::Range<usize>,
@@ -2162,10 +2071,7 @@ fn outline(text: &str) -> Outline<'_> {
         loot: Vec<&'a str>,
     }
     let line_at = |at: usize| text[at..].lines().next().unwrap_or("").trim();
-    let mut out = Outline {
-        blocks: Vec::new(),
-        code: Vec::new(),
-    };
+    let mut out = Vec::new();
     let mut items: Vec<Open> = Vec::new();
     let rewards = section(text, REWARDS);
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
@@ -2177,8 +2083,7 @@ fn outline(text: &str) -> Outline<'_> {
                 xp: None,
                 loot: Vec::new(),
             }),
-            Event::Start(Tag::Paragraph) => {}
-            Event::Start(Tag::CodeBlock(_)) => out.code.push(range),
+            Event::Start(Tag::Paragraph | Tag::CodeBlock(_)) => {}
             Event::End(TagEnd::Item) => {
                 let Some(item) = items.pop() else {
                     continue;
@@ -2199,7 +2104,7 @@ fn outline(text: &str) -> Outline<'_> {
                 {
                     let end = item.range.start + text[item.range.clone()].trim_end().len();
                     let end = text[end..].find('\n').map_or(text.len(), |n| end + n + 1);
-                    out.blocks.push(Block {
+                    out.push(Block {
                         id,
                         range: item.range.start..end,
                         xp: item.xp,
@@ -2215,7 +2120,7 @@ fn outline(text: &str) -> Outline<'_> {
             }
         }
     }
-    out.blocks.sort_by_key(|block| block.range.start);
+    out.sort_by_key(|block| block.range.start);
     out
 }
 
@@ -2229,7 +2134,7 @@ pub struct RecordedRewards {
 type ListedLoot = std::collections::BTreeMap<String, std::sync::Arc<RecordedRewards>>;
 
 fn listed_loot(text: &str) -> ListedLoot {
-    listed_blocks(outline(text).blocks)
+    listed_blocks(outline(text))
 }
 
 fn listed_blocks(blocks: Vec<Block<'_>>) -> ListedLoot {
@@ -2250,21 +2155,12 @@ fn listed_blocks(blocks: Vec<Block<'_>>) -> ListedLoot {
     listed
 }
 
-pub fn listed_references(text: &str) -> std::collections::BTreeSet<String> {
-    outline(text)
-        .blocks
-        .iter()
-        .map(|block| block.id.to_owned())
-        .collect()
-}
-
 pub fn rewards_with_xp<'a>(
     notes: impl IntoIterator<Item = Option<&'a str>>,
     fight: &dyn Fn(&str) -> bool,
 ) -> Option<bool> {
     for note in notes {
         if let Some(block) = outline(note?)
-            .blocks
             .iter()
             .rfind(|block| !block.review && fight(block.id))
         {
@@ -2274,31 +2170,8 @@ pub fn rewards_with_xp<'a>(
     None
 }
 
-pub fn earlier_notes(folder: &Path, session: Uuid) -> Vec<Option<String>> {
-    earlier_from(folder, session, &list_notes(folder))
-}
-
-fn earlier_from(folder: &Path, session: Uuid, notes: &[Note]) -> Vec<Option<String>> {
-    let Some(at) = notes.iter().position(|note| note.id == session) else {
-        return vec![None];
-    };
-    let unplaced = note_paths(folder)
-        .iter()
-        .any(|path| unread(path))
-        .then_some(None);
-    unplaced
-        .into_iter()
-        .chain(notes[at + 1..].iter().map(|note| {
-            fs::read_to_string(&note.path)
-                .ok()
-                .map(|text| body_of(&text).to_owned())
-        }))
-        .collect()
-}
-
 pub fn xp_in_note(text: &str, fight: &dyn Fn(&str) -> bool) -> (u64, usize) {
     outline(text)
-        .blocks
         .iter()
         .filter(|block| fight(block.id))
         .filter_map(|block| first_number(block.xp?))
@@ -2313,37 +2186,10 @@ pub const REWARDS_NOT_READ: &str =
     "The note would not show these rewards as a list, so nothing was written.";
 
 fn add_rewards(text: &str, id: &str, block: &str) -> Result<(String, usize), &'static str> {
-    let (at, lead) = match section(text, REWARDS) {
-        Some(found) => {
-            let start = found.words.start;
-            let words = text[found.words].trim_end().len();
-            let under_heading = words == 0;
-            let at = start + words;
-            let at = if under_heading {
-                at
-            } else {
-                text[at..].find('\n').map_or(text.len(), |n| at + n + 1)
-            };
-            let end = if text[..at].ends_with('\n') { "" } else { "\n" };
-            let blank = if under_heading { "\n" } else { "" };
-            (at, format!("{end}{blank}"))
-        }
-        None => {
-            let gap = if text.is_empty() || text.ends_with("\n\n") {
-                ""
-            } else if text.ends_with('\n') {
-                "\n"
-            } else {
-                "\n\n"
-            };
-            (text.len(), format!("{gap}{REWARDS_HEADING}\n\n"))
-        }
-    };
-    let after = format!("{}{lead}{block}{}", &text[..at], &text[at..]);
-    let block_at = at + lead.len();
+    let mut after = text.to_owned();
+    let block_at = add_below(&mut after, REWARDS, block.trim_end()).start;
     let read = outline(&after);
     let mut matching = read
-        .blocks
         .iter()
         .filter(|found| !found.review && found.id == id);
     let ours = matching
@@ -2375,7 +2221,6 @@ pub fn rewards_file(base: &str, live: &[RewardsBlock]) -> Result<(String, usize)
 pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
     let found = outline(text);
     let mut matching = found
-        .blocks
         .iter()
         .filter(|block| !block.review && block.id == written.id);
     let Some(block) = matching.next() else {

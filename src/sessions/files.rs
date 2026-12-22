@@ -376,7 +376,7 @@ impl Sessions {
             match result {
                 Ok(slot) => trashed.extend(slot),
                 Err(refusal) => {
-                    fault = Some(crate::sessions::not_deleted_by(path, &refusal));
+                    fault = Some(refusal.words(path));
                     break;
                 }
             }
@@ -401,9 +401,8 @@ impl Sessions {
                 let undo = format!("Undo delete {}", ask.label);
                 self.acts.done(id, words, undo, move |sessions| {
                     let back = trashed.iter().try_for_each(|trashed| {
-                        let refused =
-                            |refusal| crate::sessions::not_put_back(trashed.path(), &refusal);
-                        file_batch::take_back(trashed).map_err(refused)
+                        let back = file_batch::take_back(trashed);
+                        back.map_err(|refusal| refusal.words(trashed.path()))
                     });
                     sessions.refresh();
                     back?;

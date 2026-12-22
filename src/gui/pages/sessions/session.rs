@@ -147,7 +147,7 @@ pub(super) fn render(
     };
     let carry = matches!(
         last.as_ref().and_then(|last| last.carry.as_ref()),
-        Some(Ok((summary, _))) if !summary.is_empty()
+        Some(Ok(_))
     );
     let mut last = last.map(|last| {
         div()
@@ -741,9 +741,10 @@ fn last_time(
     let mut carry = last.carry.map(|carry| {
         let button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
         let button = match carry {
-            Ok((parts, hover)) => {
+            Ok(parts) => {
+                let hint = format!("Add the last session’s {parts} to this note.");
                 summary = parts;
-                button.hint(hover)
+                button.hint(hint)
             }
             Err(reason) => button.blocked(Some(reason)),
         };

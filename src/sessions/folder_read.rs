@@ -1,8 +1,7 @@
 //! The session folder as Splat last read it: the one owner of that read (`SessionFolder`).
-//!
 
 use crate::design::memo::{Changed, Revised};
-use splat_campaign::file_batch::owned::Owned;
+use splat_campaign::file_batch::{Print, owned::Owned};
 use splat_content_ui::session_notes::{
     NOTE_PATHS, Note, note_paths, order_notes, parse_note, unreadable_note,
 };
@@ -23,32 +22,6 @@ fn changed(any: bool) -> Changed {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    static FILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static INDEX_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn index_work() -> usize {
-    INDEX_WORK.with(std::cell::Cell::get)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn file_reads() -> usize {
-    FILE_READS.get()
-}
-
-fn read(path: &Path) -> std::io::Result<Vec<u8>> {
-    #[cfg(any(test, feature = "test-support"))]
-    FILE_READS.with(|reads| reads.set(reads.get() + 1));
-    fs::read(path)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
     static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -57,25 +30,26 @@ pub fn files_parsed() -> usize {
     PARSED.with(std::cell::Cell::get)
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum Found {
-    Note {
-        note: Note,
-        mentions: Vec<String>,
-        labels: Vec<(String, String)>,
-        listed: super::ListedLoot,
-        awards: Vec<(String, bool)>,
-        plans: Arc<[PlanForm]>,
-    },
-    Unread {
-        named: bool,
-        mentions: Option<Vec<String>>,
-        last: Option<Note>,
-    },
-    Unopened {
-        last: Option<Note>,
-    },
-    Other,
+/// What a file says. Its last note stays in the list while the file cannot be read.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Found {
+    note: Option<Note>,
+    /// The file says that it holds a session, and its properties cannot be read.
+    broken: bool,
+    /// The file holds text that Splat could read.
+    text: bool,
+    mentions: Vec<String>,
+    labels: Vec<(String, String)>,
+    listed: super::ListedLoot,
+    awards: Vec<(String, bool)>,
+    plans: Option<Arc<[PlanForm]>>,
+}
+
+impl Found {
+    /// The note, when the file holds it now.
+    fn whole(&self) -> Option<&Note> {
+        self.note.as_ref().filter(|_| self.text && !self.broken)
+    }
 }
 
 struct Kept {
@@ -83,7 +57,7 @@ struct Kept {
     settled: bool,
     found: Found,
     body: Option<String>,
-    print: Option<splat_campaign::file_batch::Print>,
+    print: Option<Print>,
     seen: u64,
 }
 
@@ -94,7 +68,19 @@ struct Known {
     paths: BTreeMap<Uuid, PathBuf>,
 }
 
-type PriorAwards = (crate::design::memo::Revision, HashMap<Uuid, bool>);
+impl Known {
+    fn new(stamp: Option<Stamp>, now: SystemTime, paths: BTreeMap<Uuid, PathBuf>) -> Self {
+        Self {
+            stamp,
+            settled: stamp.is_some_and(|stamp| stamp.settled(now)),
+            paths,
+        }
+    }
+}
+
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    Some(Stamp::of(&fs::metadata(path).ok()?))
+}
 
 #[derive(Default)]
 pub struct SessionFolder {
@@ -107,77 +93,38 @@ pub struct SessionFolder {
     now: Option<SystemTime>,
     notes: Vec<Note>,
     rows: HashMap<Uuid, usize>,
-    prior: std::cell::RefCell<Option<PriorAwards>>,
     unreadable: Vec<String>,
     planned: Revised<PlannedIn>,
     remember_due: bool,
     words: Words,
 }
 
+/// The search index of the notes. A file keeps its place in it.
 #[derive(Default)]
 struct Words {
     places: HashMap<PathBuf, usize>,
-    paths: Vec<Option<PathBuf>>,
-    free: Vec<usize>,
-    held: Vec<Box<str>>,
+    paths: Vec<PathBuf>,
     index: splat_content::matching::LiteralIndex,
-    pending: HashSet<usize>,
     revision: u64,
 }
 
 impl Words {
     fn set(&mut self, path: &Path, text: &str) {
+        let place = *self.places.entry(path.to_owned()).or_insert_with(|| {
+            self.paths.push(path.to_owned());
+            self.paths.len() - 1
+        });
         let lower = text.to_lowercase();
-        let mut words: Vec<&str> = splat_content::matching::words(&lower).collect();
-        words.sort_unstable();
-        words.dedup();
-        let held: Box<str> = words.join(" ").into();
-        let place = match self.places.get(path) {
-            Some(&place) => place,
-            None => {
-                let place = self.free.pop().unwrap_or(self.held.len());
-                if place == self.held.len() {
-                    self.held.push(Box::default());
-                    self.paths.push(None);
-                }
-                self.places.insert(path.to_owned(), place);
-                self.paths[place] = Some(path.to_owned());
-                place
-            }
-        };
-        if self.held[place] == held {
-            return;
-        }
-        self.held[place] = held;
-        self.pending.insert(place);
+        let words: std::collections::BTreeSet<_> = splat_content::matching::words(&lower).collect();
+        self.index.replace(place, |add| words.into_iter().for_each(add));
         self.revision += 1;
     }
 
-    fn remove(&mut self, path: &Path) {
-        let Some(place) = self.places.remove(path) else {
-            return;
-        };
-        self.held[place] = Box::default();
-        self.pending.insert(place);
-        self.paths[place] = None;
-        self.free.push(place);
-        self.revision += 1;
-    }
-
-    fn settle(&mut self) {
-        #[cfg(any(test, feature = "test-support"))]
-        INDEX_WORK.with(|work| work.set(work.get() + self.pending.len()));
-        for place in self.pending.drain() {
-            let new = &self.held[place];
-            self.index.replace(place, |add| add(new));
-        }
-    }
-
-    fn holding(&self, search: &str) -> Option<Vec<usize>> {
+    fn holding(&self, search: &str) -> Option<Vec<&PathBuf>> {
         let lower = search.to_lowercase();
-        self.index
-            .containing(splat_content::matching::words(&lower), usize::MAX)
-            .map(|docs| docs.into_iter().map(|doc| doc as usize).collect())
+        let words = splat_content::matching::words(&lower);
+        let found = self.index.containing(words, usize::MAX)?;
+        Some(found.iter().map(|at| &self.paths[*at as usize]).collect())
     }
 }
 
@@ -234,13 +181,10 @@ impl SessionFolder {
         self.scans += 1;
         let scan = self.scans;
         let mut changed = fresh;
-        let mut listed = 0;
         for path in note_paths(folder) {
-            let Ok(meta) = fs::metadata(&path) else {
+            let Some(stamp) = stamp_of(&path) else {
                 continue;
             };
-            let stamp = Stamp::of(&meta);
-            listed += 1;
             if let Some(kept) = self.files.get_mut(&path) {
                 kept.seen = scan;
                 if kept.stamp == stamp && kept.settled {
@@ -249,19 +193,15 @@ impl SessionFolder {
             }
             changed |= self.take(path, stamp, now);
         }
-        if listed != self.files.len() {
-            let words = &mut self.words;
-            self.files.retain(|path, kept| {
-                let stays = kept.seen == scan;
-                if !stays {
-                    words.remove(path);
-                }
-                stays
-            });
-            changed = true;
-        }
+        let words = &mut self.words;
+        self.files.retain(|path, kept| {
+            if kept.seen != scan {
+                words.set(path, "");
+                changed = true;
+            }
+            kept.seen == scan
+        });
         changed |= self.follow_known(folder, now);
-        self.words.settle();
         if changed {
             self.list(folder);
         }
@@ -269,13 +209,11 @@ impl SessionFolder {
     }
 
     fn take(&mut self, path: PathBuf, stamp: Stamp, now: SystemTime) -> bool {
-        let bytes = read(&path);
-        let print = bytes
-            .as_ref()
-            .ok()
-            .map(|bytes| splat_campaign::file_batch::Print::of(bytes));
+        let bytes = fs::read(&path).ok();
+        let opened = bytes.is_some();
+        let print = bytes.as_deref().map(Print::of);
         if let Some(kept) = self.files.get_mut(&path)
-            && print.is_some()
+            && opened
             && kept.print == print
         {
             kept.stamp = stamp;
@@ -284,56 +222,30 @@ impl SessionFolder {
             return false;
         }
         let before = self.files.remove(&path).map(|kept| kept.found);
-        let last = match &before {
-            Some(Found::Note { note, .. }) if self.row_path(note.id) == Some(&path) => Some(Note {
-                also: Vec::new(),
-                ..note.clone()
-            }),
-            Some(Found::Unread { last, .. } | Found::Unopened { last }) => last.clone(),
-            _ => None,
-        };
-        let (found, text) = found_in(&path, bytes, last);
-        for state in [before.as_ref(), Some(&found)] {
-            if let Some(Found::Note { note, .. }) = state {
-                self.lookup_edits.insert(note.id);
-            }
+        let last = before.as_ref().and_then(|before| before.note.clone());
+        let last = last.filter(|note| self.row_path(note.id) == Some(&path));
+        let (found, body) = found_in(&path, bytes, last);
+        for note in [before.as_ref(), Some(&found)].into_iter().flatten() {
+            self.lookup_edits.extend(note.whole().map(|note| note.id));
         }
-        match (&found, &text) {
-            (Found::Note { note, .. }, Some(body)) => {
-                if before.is_some() {
-                    self.changed_notes.insert(path.clone());
-                }
-                self.words
-                    .set(&path, &format!("{}\n{}\n{body}", note.label(), note.date));
-            }
-            (
-                Found::Note { note, .. }
-                | Found::Unread {
-                    last: Some(note), ..
-                }
-                | Found::Unopened { last: Some(note) },
-                _,
-            ) => self
-                .words
-                .set(&path, &format!("{}\n{}", note.label(), note.date)),
-            _ => self.words.remove(&path),
+        if before.is_some() && found.whole().is_some() {
+            self.changed_notes.insert(path.clone());
         }
-        if text.is_some() {
-            self.words.revision += 1;
-        }
+        let words = found.note.as_ref().map(|note| {
+            let body = body.as_deref().unwrap_or_default();
+            format!("{}\n{}\n{body}", note.label(), note.date)
+        });
+        self.words.set(&path, &words.unwrap_or_default());
         let changed = before.as_ref() != Some(&found);
-        let settled = stamp.settled(now) && !matches!(found, Found::Unopened { .. });
-        self.files.insert(
-            path,
-            Kept {
-                stamp,
-                settled,
-                found,
-                body: text,
-                print,
-                seen: self.scans,
-            },
-        );
+        let kept = Kept {
+            stamp,
+            settled: stamp.settled(now) && opened,
+            found,
+            body,
+            print,
+            seen: self.scans,
+        };
+        self.files.insert(path, kept);
         changed
     }
 
@@ -349,11 +261,9 @@ impl SessionFolder {
         std::mem::take(&mut self.changed_notes)
     }
 
-    pub fn note_print(&self, path: &Path) -> Option<splat_campaign::file_batch::Print> {
-        self.files
-            .get(path)
-            .filter(|kept| matches!(kept.found, Found::Note { .. }))
-            .and_then(|kept| kept.print)
+    pub fn note_print(&self, path: &Path) -> Option<Print> {
+        let kept = self.files.get(path)?;
+        kept.found.whole().and(kept.print)
     }
 
     pub fn read_again<'a>(
@@ -361,83 +271,53 @@ impl SessionFolder {
         paths: impl IntoIterator<Item = &'a Path>,
         now: SystemTime,
     ) -> bool {
-        let Some(folder) = self.folder.clone() else {
-            return false;
-        };
         let mut changed = false;
         for path in paths {
-            let Ok(meta) = fs::metadata(path) else {
+            let (Some(stamp), Some(kept)) = (stamp_of(path), self.files.get(path)) else {
                 continue;
             };
-            let stamp = Stamp::of(&meta);
-            if self
-                .files
-                .get(path)
-                .is_none_or(|kept| kept.stamp == stamp && kept.settled)
-            {
-                continue;
+            if kept.stamp != stamp || !kept.settled {
+                changed |= self.take(path.to_owned(), stamp, now);
             }
-            changed |= self.take(path.to_owned(), stamp, now);
         }
-        self.words.settle();
-        if changed {
+        if changed && let Some(folder) = self.folder.clone() {
             self.list(&folder);
         }
         changed
     }
 
     fn follow_known(&mut self, folder: &Path, now: SystemTime) -> bool {
-        let stamp = fs::metadata(folder.join(NOTE_PATHS))
-            .ok()
-            .map(|meta| Stamp::of(&meta));
+        let file = folder.join(NOTE_PATHS);
+        let stamp = stamp_of(&file);
         if stamp == self.known.stamp && (stamp.is_none() || self.known.settled) {
             return false;
         }
-        let paths: BTreeMap<Uuid, PathBuf> = stamp
-            .and_then(|_| read(&folder.join(NOTE_PATHS)).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        let changed = paths != self.known.paths;
-        self.known = Known {
-            stamp,
-            settled: stamp.is_some_and(|stamp| stamp.settled(now)),
-            paths,
-        };
+        let read = stamp.and_then(|_| fs::read(&file).ok());
+        let paths = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let known = Known::new(stamp, now, paths.unwrap_or_default());
+        let changed = known.paths != self.known.paths;
+        self.known = known;
         changed
     }
 
     fn list(&mut self, folder: &Path) {
-        let mut notes: Vec<Note> = Vec::with_capacity(self.files.len());
-        let mut kept = Vec::new();
-        let mut unreadable = Vec::new();
+        let (mut notes, mut kept) = (Vec::with_capacity(self.files.len()), Vec::new());
+        self.unreadable.clear();
         for (path, file) in &self.files {
-            match &file.found {
-                Found::Note { note, .. } => notes.push(note.clone()),
-                Found::Unopened { last } => kept.extend(last.clone()),
-                Found::Unread { named, last, .. } => {
-                    kept.extend(last.clone());
-                    if *named && path.parent() == Some(folder) {
-                        unreadable.extend(
-                            path.file_name()
-                                .map(|name| name.to_string_lossy().into_owned()),
-                        );
-                    }
-                }
-                Found::Other => {}
+            match file.found.whole() {
+                Some(note) => notes.push(note.clone()),
+                None => kept.extend(file.found.note.clone()),
+            }
+            if file.found.broken && path.parent() == Some(folder) {
+                self.unreadable.push(super::path_name(path));
             }
         }
-        let ids: HashSet<Uuid> = notes.iter().map(|note| note.id).collect();
+        self.unreadable.sort();
+        let ids: HashSet<Uuid> = notes.iter().map(|note: &Note| note.id).collect();
         notes.extend(kept.into_iter().filter(|note| !ids.contains(&note.id)));
         self.notes = order_notes(folder, notes, &self.known.paths);
-        self.rows = self
-            .notes
-            .iter()
-            .enumerate()
-            .map(|(at, note)| (note.id, at))
-            .collect();
-        *self.prior.get_mut() = None;
-        unreadable.sort();
-        self.unreadable = unreadable;
+        let rows = self.notes.iter().enumerate();
+        self.rows = rows.map(|(at, note)| (note.id, at)).collect();
         self.remember_due = true;
         self.follow_plans(folder);
     }
@@ -450,47 +330,29 @@ impl SessionFolder {
         Some(&self.notes[*self.rows.get(&id)?].path)
     }
 
-    pub(super) fn unique(&self, id: Uuid) -> Option<&Note> {
-        let note = self.notes.get(*self.rows.get(&id)?)?;
-        (note.also.is_empty() && matches!(self.files.get(&note.path)?.found, Found::Note { .. }))
-            .then_some(note)
+    fn found(&self, id: Uuid) -> Option<&Found> {
+        Some(&self.files.get(self.row_path(id)?)?.found)
     }
 
+    pub(super) fn unique(&self, id: Uuid) -> Option<&Note> {
+        let note = self.notes.get(*self.rows.get(&id)?)?;
+        self.found(id)?.whole()?;
+        note.also.is_empty().then_some(note)
+    }
+
+    /// Whether the last session before `id` with a fight's rewards wrote their XP. A file that
+    /// cannot be read may be that session: then there is no answer.
     pub(super) fn prior_xp(&self, id: Uuid, book: &crate::timeline::Book) -> Option<bool> {
-        let mut prior = self.prior.borrow_mut();
-        if prior
-            .as_ref()
-            .is_none_or(|(rev, _)| *rev != book.revision())
-        {
-            let mut values = HashMap::new();
-            if !self.files.values().any(|file| {
-                matches!(
-                    file.found,
-                    Found::Unopened { .. }
-                        | Found::Unread { named: true, .. }
-                        | Found::Unread { mentions: None, .. }
-                )
-            }) {
-                let mut latest = None;
-                for note in self.notes.iter().rev() {
-                    if let Some(include) = latest {
-                        values.insert(note.id, include);
-                    }
-                    let Found::Note { awards, .. } = &self.files[&note.path].found else {
-                        latest = None;
-                        continue;
-                    };
-                    if let Some((_, xp)) = awards.iter().rev().find(|(event, _)| {
-                        book.position(event)
-                            .is_some_and(|at| book.events()[at].run.is_some())
-                    }) {
-                        latest = Some(*xp);
-                    }
-                }
-            }
-            *prior = Some((book.revision(), values));
+        if (self.files.values()).any(|file| !file.found.text || file.found.broken) {
+            return None;
         }
-        prior.as_ref()?.1.get(&id).copied()
+        let fight = |event: &str| {
+            book.position(event)
+                .is_some_and(|at| book.events()[at].run.is_some())
+        };
+        let earlier = self.notes[*self.rows.get(&id)? + 1..].iter();
+        let mut awards = earlier.map(|note| &self.files[&note.path].found.awards);
+        awards.find_map(|awards| Some(awards.iter().rfind(|(event, _)| fight(event))?.1))
     }
 
     pub(super) fn last_path(&self, id: Uuid) -> Option<&Path> {
@@ -498,38 +360,22 @@ impl SessionFolder {
     }
 
     pub fn search(&self, search: &str) -> Option<HashSet<Uuid>> {
-        let places = self.words.holding(search)?;
-        Some(
-            places
-                .into_iter()
-                .filter_map(|place| self.words.paths.get(place)?.as_ref())
-                .filter_map(|path| match &self.files.get(path)?.found {
-                    Found::Note { note, .. }
-                    | Found::Unread {
-                        last: Some(note), ..
-                    }
-                    | Found::Unopened { last: Some(note) } => Some(note.id),
-                    _ => None,
-                })
-                .filter(|id| self.rows.contains_key(id))
-                .collect(),
-        )
+        let paths = self.words.holding(search)?.into_iter();
+        let ids = paths.filter_map(|path| Some(self.files.get(path)?.found.note.as_ref()?.id));
+        Some(ids.filter(|id| self.rows.contains_key(id)).collect())
     }
 
     pub(super) fn excerpt(&self, note: &Note, query: &str) -> Option<String> {
         let needle = body_term(note, query)?;
-        for path in std::iter::once(&note.path).chain(&note.also) {
-            let Some(body) = self.lookup_body(path) else {
-                continue;
-            };
-            if let Some((_, line)) = matching_line(body, needle) {
-                if path == &note.path {
-                    return Some(line);
-                }
-                return Some(format!("{} · {line}", path.file_name()?.to_string_lossy()));
-            }
-        }
-        None
+        std::iter::once(&note.path)
+            .chain(&note.also)
+            .find_map(|path| {
+                let (_, line) = matching_line(self.lookup_body(path)?, needle)?;
+                Some(match path == &note.path {
+                    true => line,
+                    false => format!("{} · {line}", super::path_name(path)),
+                })
+            })
     }
 
     pub fn words_revision(&self) -> u64 {
@@ -550,51 +396,32 @@ impl SessionFolder {
 
     fn follow_plans(&mut self, folder: &Path) {
         let (notes, rows, files) = (&self.notes, &self.rows, &self.files);
+        let plans = |note: &Note| files.get(&note.path)?.found.plans.clone();
         self.planned.revise(|planned| {
             let mut any = false;
             for note in notes {
-                let found = files.get(&note.path);
-                if let Some(Kept {
-                    found: Found::Note { plans, .. },
-                    ..
-                }) = found
-                {
+                if let Some(plans) = plans(note) {
                     let file = note.path.strip_prefix(folder).unwrap_or(&note.path);
-                    any |= planned.put(note.id, note.number, file, plans.clone());
+                    any |= planned.put(note.id, note.number, file, plans);
                 }
             }
-            any |= planned.keep_only(|id| {
-                rows.get(id)
-                    .and_then(|at| files.get(&notes[*at].path))
-                    .is_some_and(|kept| matches!(kept.found, Found::Note { .. }))
-            });
+            any |= planned
+                .keep_only(|id| rows.get(id).is_some_and(|at| plans(&notes[*at]).is_some()));
             changed(any)
         });
     }
 
     pub fn mentions_of(&self, id: Uuid) -> &[String] {
-        let found = self
-            .row_path(id)
-            .and_then(|path| self.files.get(path))
-            .map(|kept| &kept.found);
-        match found {
-            Some(
-                Found::Note { mentions, .. }
-                | Found::Unread {
-                    mentions: Some(mentions),
-                    ..
-                },
-            ) => mentions,
-            _ => &[],
-        }
+        self.found(id).map_or(&[], |found| &found.mentions)
+    }
+
+    pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
+        self.found(id).map_or(&[], |found| &found.labels)
     }
 
     pub fn lists_event(&self, id: Uuid, event: &str) -> Option<bool> {
-        Some(
-            self.event_loot(id)?
-                .get(event)
-                .is_some_and(|record| !record.review),
-        )
+        let record = self.event_loot(id)?.get(event);
+        Some(record.is_some_and(|record| !record.review))
     }
 
     pub(super) fn body_of(&self, note: Uuid) -> Option<&str> {
@@ -602,66 +429,34 @@ impl SessionFolder {
     }
 
     pub(super) fn event_loot(&self, id: Uuid) -> Option<&super::ListedLoot> {
-        let Found::Note { listed, .. } = &self.files.get(self.row_path(id)?)?.found else {
-            return None;
-        };
-        Some(listed)
-    }
-
-    pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
-        match self.row_path(id).and_then(|path| self.files.get(path)) {
-            Some(Kept {
-                found: Found::Note { labels, .. },
-                ..
-            }) => labels,
-            _ => &[],
-        }
+        let found = self.found(id)?;
+        found.whole().map(|_| &found.listed)
     }
 
     pub fn remember(&mut self) -> Result<(), String> {
-        let Some(folder) = self.folder.clone() else {
+        let (Some(folder), Some(now)) = (self.folder.clone(), self.now) else {
             return Ok(());
         };
-        if !self.remember_due {
+        if !std::mem::take(&mut self.remember_due) {
             return Ok(());
         }
         let mut paths = self.known.paths.clone();
         for note in &self.notes {
-            let relative = note
-                .path
-                .strip_prefix(&folder)
-                .map_err(|error| error.to_string())?;
+            let relative = note.path.strip_prefix(&folder).unwrap_or(&note.path);
             paths.insert(note.id, relative.into());
         }
         if paths == self.known.paths {
-            self.remember_due = false;
             return Ok(());
         }
         let text = serde_json::to_string_pretty(&paths).map_err(|error| error.to_string())?;
-        super::replace_owned_io(Owned::NotePaths { sessions: &folder }, &text)
-            .map_err(|error| super::not_saved(&error))?;
-        let stamp = fs::metadata(folder.join(NOTE_PATHS))
-            .ok()
-            .map(|meta| Stamp::of(&meta));
-        self.known = Known {
-            stamp,
-            settled: stamp
-                .zip(self.now)
-                .is_some_and(|(stamp, now)| stamp.settled(now)),
-            paths,
-        };
-        self.remember_due = false;
+        let written = super::replace_owned_io(Owned::NotePaths { sessions: &folder }, &text);
+        if let Err(error) = written {
+            self.remember_due = true;
+            return Err(super::not_saved(&error));
+        }
+        self.known = Known::new(stamp_of(&folder.join(NOTE_PATHS)), now, paths);
         Ok(())
     }
-}
-
-fn plan_forms(text: &str) -> Arc<[PlanForm]> {
-    let body = crate::sessions::body_of(text);
-    crate::sessions::plan_entries_in(&crate::sessions::headings(body))
-        .iter()
-        .map(crate::sessions::PlanEntry::form)
-        .filter(PlanForm::may_plan)
-        .collect()
 }
 
 pub fn timeline_labels(body: &str) -> Vec<(String, String)> {
@@ -674,51 +469,49 @@ pub fn timeline_labels(body: &str) -> Vec<(String, String)> {
     labels
 }
 
-fn found_in(
-    path: &Path,
-    bytes: std::io::Result<Vec<u8>>,
-    last: Option<Note>,
-) -> (Found, Option<String>) {
-    let Ok(bytes) = bytes else {
-        return (Found::Unopened { last }, None);
+fn found_in(path: &Path, bytes: Option<Vec<u8>>, last: Option<Note>) -> (Found, Option<String>) {
+    let kept = Found {
+        note: last,
+        ..Found::default()
     };
-    let Ok(text) = String::from_utf8(bytes) else {
-        let found = Found::Unread {
-            named: false,
-            mentions: None,
-            last,
-        };
-        return (found, None);
+    let Some(Ok(text)) = bytes.map(String::from_utf8) else {
+        return (kept, None);
     };
     #[cfg(any(test, feature = "test-support"))]
     PARSED.with(|parsed| parsed.set(parsed.get() + 1));
-    if let Some(note) = parse_note(path, &text) {
-        let mentions = crate::timeline::referenced_ids(&text);
-        let body = super::body_of(&text).to_owned();
-        let blocks = super::outline(&body).blocks;
-        return (
-            Found::Note {
-                note,
-                mentions,
-                labels: timeline_labels(&body),
-                awards: blocks
-                    .iter()
-                    .filter(|block| !block.review)
-                    .map(|block| (block.id.to_owned(), block.xp.is_some()))
-                    .collect(),
-                listed: super::listed_blocks(blocks),
-                plans: plan_forms(&text),
+    let Some(note) = parse_note(path, &text) else {
+        let broken = unreadable_note(path, &text);
+        let found = match broken {
+            true => Found {
+                broken,
+                text: true,
+                mentions: crate::timeline::referenced_ids(&text),
+                ..kept
             },
-            Some(body),
-        );
-    }
-    if unreadable_note(path, &text) {
-        let found = Found::Unread {
-            named: true,
-            mentions: Some(crate::timeline::referenced_ids(&text)),
-            last,
+            false => Found {
+                text: true,
+                ..Found::default()
+            },
         };
         return (found, None);
-    }
-    (Found::Other, None)
+    };
+    let body = super::body_of(&text).to_owned();
+    let blocks = super::outline(&body);
+    let awards = blocks.iter().filter(|block| !block.review);
+    let plans = super::plan_entries_in(&super::headings(&body));
+    let plans = plans.iter().map(super::PlanEntry::form);
+    let found = Found {
+        note: Some(note),
+        broken: false,
+        text: true,
+        mentions: crate::timeline::referenced_ids(&text),
+        labels: timeline_labels(&body),
+        awards: awards
+            .map(|block| (block.id.to_owned(), block.xp.is_some()))
+            .collect(),
+        listed: super::listed_blocks(blocks),
+        plans: Some(plans.filter(PlanForm::may_plan).collect()),
+    };
+    (found, Some(body))
 }
+

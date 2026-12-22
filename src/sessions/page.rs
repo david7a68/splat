@@ -271,7 +271,7 @@ pub struct Sessions {
     pub party_hidden: bool,
 
     last_time: Option<(Uuid, Option<recap::LastTime>)>,
-    carries: carry::Carries,
+    previews: carry::Previews,
     threads: threads::State,
     links_of: Option<design::memo::Revision>,
     timeline_links: Option<links::TimelineLinks>,
@@ -543,7 +543,7 @@ impl Sessions {
             self.take_folder_read();
         }
         self.last_time = None;
-        self.carries.scanned();
+        self.previews = Default::default();
         if let Err(error) = self.folder_read.remember() {
             self.folder_error = Some(FolderFault::NotSaved(error));
         }
