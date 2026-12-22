@@ -98,16 +98,15 @@ pub fn placed_rows(
     view: f32,
     mut row: impl FnMut(usize) -> AnyElement,
 ) -> AnyElement {
-    let shown = f32::from(handle.bounds().size.height);
-    let shown = if shown > 1.0 { shown } else { view };
-    let top = -f32::from(handle.offset().y);
-    let range = in_view(spans, top - shown, top + 2.0 * shown);
-    let above = range.clone().next().map_or(0.0, |first| spans[first].0);
+    let shown = f32::from(handle.bounds().size.height).max(view);
     let end = spans.last().map_or(0.0, |last| last.1);
-    let below = range
-        .clone()
-        .last()
-        .map_or(end - above, |last| end - spans[last].1);
+    // Fewer rows can leave the handle below their end until the next layout.
+    let top = f32::from(-handle.offset().y).min(end - shown).max(0.0);
+    let range = in_view(spans, top, top + shown);
+    // The row on each side is there for the Tab key.
+    let range = range.start.saturating_sub(1)..spans.len().min(range.end + 1);
+    let above = spans.get(range.start).map_or(0.0, |first| first.0);
+    let below = end - range.end.checked_sub(1).map_or(0.0, |last| spans[last].1);
     v_flex()
         .w_full()
         .child(div().flex_none().h(px(above)))
