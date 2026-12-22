@@ -679,6 +679,7 @@ impl Sessions {
         design::Save {
             changed,
             waits: waits.map(Into::into),
+            failed: matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
             ..Default::default()
         }
     }

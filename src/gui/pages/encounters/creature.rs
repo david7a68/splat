@@ -67,6 +67,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
     let close =
         |cx: &mut Context<SplatRoot>| press(cx, |root| root.app.encounters.close_creature());
     let bar = kit::SaveBar::new("creature", "Save creature", &save)
+        .local_draft()
         .key(save_target(root) == Some(SaveTarget::Creature))
         .on_save(kit::clicked(cx, |root| {
             super::save(root, SaveTarget::Creature)
