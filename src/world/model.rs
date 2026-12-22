@@ -521,7 +521,7 @@ impl Reader {
                         Some("Finish or discard the open Log line before adding this roll.".into());
                     return None;
                 }
-                self.open_log(campaign.id, item.entry.id, &item.entry.name, roll.words());
+                self.open_log(campaign.id, item.entry.id, &item.entry.name, &roll);
                 None
             }
             crate::roll_table::TableAct::Mark(table) => {
