@@ -63,7 +63,7 @@ struct Hold {
 impl Hold {
     /// The spare room that is left after the DM scrolled.
     fn spare(&self) -> Pixels {
-        let place = self.scroll.offset().y + self.spare.get().max(px(0.0));
+        let place = self.scroll.offset().y.min(px(0.0)) + self.spare.get().max(px(0.0));
         let spare = place.max(self.spare.get().min(px(0.0)));
         self.scroll.set_offset(point(px(0.0), place.min(px(0.0))));
         self.spare.set(spare);

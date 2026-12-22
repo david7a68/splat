@@ -614,6 +614,7 @@ fn tracker_panel_layout() {
             let up = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(6000.0)));
             let view = shell.read(|root| root.pages.trackers.hold.scroll.bounds());
             shell.scroll(view.center(), up, gpui::Modifiers::default());
+            shell.expect_unclipped("Done: Full");
             shell.capture_step("tracker-panel__notice");
             press_in_place(shell, "Eat", 0);
             shell.capture_step("tracker-panel__held");
