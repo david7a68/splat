@@ -4187,7 +4187,9 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     let refused = shell.creature_form().and_then(|form| form.1);
     let names = shell.roster_names().unwrap_or_default();
     let said = shell.said();
-    let form = shell.creature_form();
+    let form = shell
+        .creature_form()
+        .map(|form| (form.0.name.clone(), form.0.hp.clone(), form.1));
     assert_eq!(
         names.len(),
         before + 1,
