@@ -26,7 +26,6 @@ enum PopupMode {
 pub(super) struct OpenPopup {
     open: Option<ElementId>,
     undo: Option<super::UndoScope>,
-    inner_escape: Option<InnerEscape>,
     opener: Option<FocusHandle>,
     focus_in: bool,
     mode: PopupMode,
@@ -49,8 +48,6 @@ fn state_ref<'a>(window: &Window, cx: &'a App) -> Option<&'a OpenPopup> {
     super::layer::get(window, cx).map(|layers| &layers.popup)
 }
 
-type InnerEscape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
-
 type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn begin_frame(window: &mut Window, cx: &mut App) {
@@ -65,7 +62,6 @@ pub fn begin_frame(window: &mut Window, cx: &mut App) {
     let first = std::mem::take(&mut popup.first_stop)
         .then(|| popup.frame_focus.clone())
         .flatten();
-    popup.inner_escape = None;
     popup.outside.clear();
     popup.triggers.clear();
     let open = popup.open.is_some();
@@ -122,29 +118,6 @@ pub fn press_outside(
     }
     window.refresh();
     !switch
-}
-
-pub fn on_inner_escape(
-    id: &ElementId,
-    escape: impl Fn(&mut Window, &mut App) -> bool + 'static,
-    window: &Window,
-    cx: &mut App,
-) {
-    let popup = state(window, cx);
-    if popup.open.as_ref() == Some(id) {
-        popup.inner_escape = Some(Rc::new(escape));
-    }
-}
-
-pub fn escape_open_popup(window: &mut Window, cx: &mut App) -> bool {
-    let inner = state_ref(window, cx).and_then(|p| p.inner_escape.clone());
-    if let Some(escape) = inner
-        && escape(window, cx)
-    {
-        window.refresh();
-        return true;
-    }
-    close_open_popup(window, cx)
 }
 
 pub(super) fn mark_drawn(id: &ElementId, window: &Window, cx: &mut App) {
@@ -477,7 +450,7 @@ fn frame(
             .into_any_element(),
         None => frame.into_any_element(),
     };
-    super::surface::raised(frame).into_any_element()
+    frame
 }
 
 pub(super) fn open_from(

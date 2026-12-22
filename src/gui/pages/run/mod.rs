@@ -153,7 +153,14 @@ pub(crate) fn page_keys(
 ) -> gpui::Stateful<gpui::Div> {
     let running = root.app.encounters.run().is_some_and(is_running);
     page_scope()
-        .surface_claimed(area, "RunPage", running)
+        .surface_in(
+            area,
+            if running {
+                "RunPage UndoClaimed"
+            } else {
+                "RunPage"
+            },
+        )
         .on_key_down(key_listener(cx, KeySource::Page))
 }
 

@@ -12,14 +12,13 @@ thread_local! {
 
 #[derive(Default)]
 pub(super) struct Layers {
-    pub(super) filters: HashMap<ElementId, super::creature_filter::Open>,
     pub(super) cards: super::link_card::Owner,
     pub(super) tab_out: Option<gpui::FocusHandle>,
     pub(super) tabs: Vec<super::tabs::Row>,
     pub(super) panes: super::pane_step::Drawn,
     pub(super) focus: super::focus::Seen,
+    pub(super) find: super::find::Drawn,
     pub(super) undo: super::undo_key::Drawn,
-    pub(super) splitter: Option<ElementId>,
     pub(super) grid_columns: Option<(Bounds<Pixels>, Vec<gpui::ScrollHandle>)>,
     pub(super) primary: super::button::Primary,
     pub(super) spelling: super::spelling::State,
@@ -380,10 +379,4 @@ pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
     if cx.has_global::<Windows>() {
         cx.global_mut::<Windows>().0.remove(&id);
     }
-}
-
-#[cfg(test)]
-pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
-    cx.try_global::<Windows>()
-        .is_some_and(|map| map.0.contains_key(&id))
 }

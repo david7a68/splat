@@ -479,7 +479,6 @@ pub(super) fn render(
         .is_some_and(|drag| drag.key == *key);
     let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
-        .child(kit::pane_step::takes_keyboard(scope.name(), &focus))
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
         .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))

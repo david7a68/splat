@@ -16,23 +16,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 type OnChange = Rc<dyn Fn(&str, &mut Window, &mut App)>;
-type OnReplace = Rc<dyn Fn(&str, &str, &mut App) -> bool>;
-
-#[derive(Clone)]
-enum Change {
-    Words(OnChange),
-    Replace(OnReplace),
-}
 
 struct FieldState<M: InputModeKind> {
     input: Entity<InputBaseState<M>>,
     last: SharedString,
-    on_change: Option<Change>,
+    on_change: Option<OnChange>,
     on_blur: Option<super::OnAct>,
-    markdown: Option<Entity<TextareaState>>,
-    rules: Rc<Vec<usize>>,
-    press: Entity<LinkPress>,
-    shown: bool,
     _changes: Subscription,
 }
 
@@ -46,30 +35,20 @@ impl<M: InputModeKind> FieldState<M> {
             &input,
             window,
             |this: &mut Self, input, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Blur) {
-                    this.press.update(cx, LinkPress::drop);
-                    if let Some(on_blur) = this.on_blur.clone() {
-                        on_blur(window, cx);
-                    }
-                    return;
-                }
-                if !matches!(event, InputEvent::Change) {
-                    return;
-                }
                 let now = input.read(cx).value();
-                if now == this.last {
-                    return;
-                }
-                let before = std::mem::replace(&mut this.last, now.clone());
-                this.press.update(cx, LinkPress::drop);
-                this.restyle(&now, cx);
-                match &this.on_change {
-                    Some(Change::Words(change)) => change(&now, window, cx),
-                    Some(Change::Replace(replace)) if !replace(&before, &now, cx) => {
-                        this.last = before.clone();
-                        input.update(cx, |input, cx| input.set_value(before, window, cx));
+                match event {
+                    InputEvent::Blur => {
+                        if let Some(on_blur) = this.on_blur.clone() {
+                            on_blur(window, cx);
+                        }
                     }
-                    Some(Change::Replace(_)) | None => {}
+                    InputEvent::Change if now != this.last => {
+                        this.last = now.clone();
+                        if let Some(change) = &this.on_change {
+                            change(&now, window, cx);
+                        }
+                    }
+                    _ => {}
                 }
             },
         );
@@ -78,45 +57,27 @@ impl<M: InputModeKind> FieldState<M> {
             last: SharedString::default(),
             on_change: None,
             on_blur: None,
-            markdown: None,
-            rules: Rc::default(),
-            press: cx.new(|_| LinkPress::default()),
-            shown: false,
             _changes: changes,
         }
     }
 
-    fn restyle(&mut self, words: &str, cx: &mut Context<Self>) {
-        if let Some(input) = &self.markdown {
-            let style = super::markdown_source::style(words);
-            input.update(cx, |input, cx| input.set_decorations(style.decorations, cx));
-            self.rules = Rc::new(style.rules);
-        }
-    }
-
-    fn follow(
+    /// `own` words are an edit of the field, which its Undo steps through.
+    fn show(
         &mut self,
-        value: &SharedString,
-        on_change: Option<Change>,
+        words: &SharedString,
         own: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.on_change = on_change;
-        if *value != self.last {
-            let keep = own && self.shown;
-            self.last = value.clone();
-            self.press.update(cx, LinkPress::drop);
-            self.input.update(cx, |input, cx| {
-                if keep {
-                    input.replace_all(value.clone(), window, cx);
-                } else {
-                    input.set_value(value.clone(), window, cx);
-                }
-            });
-            self.restyle(value, cx);
+        if *words == self.last {
+            return;
         }
-        self.shown = true;
+        let own = own && !self.last.is_empty();
+        self.last = words.clone();
+        self.input.update(cx, |input, cx| match own {
+            true => input.replace_all(words.clone(), window, cx),
+            false => input.set_value(words.clone(), window, cx),
+        });
     }
 }
 
@@ -124,7 +85,6 @@ impl<M: InputModeKind> FieldState<M> {
 pub struct TextField {
     id: ElementId,
     prepared: Option<Entity<FieldState<InputMode>>>,
-    search_tool: Option<AnyElement>,
     value: SharedString,
     placeholder: SharedString,
     name: Option<SharedString>,
@@ -132,8 +92,7 @@ pub struct TextField {
     masked: bool,
     disabled: bool,
     width: Option<gpui::Pixels>,
-    on_change: Option<Change>,
-    suggestions: Option<(SharedString, Vec<String>, Option<AnyElement>)>,
+    on_change: Option<OnChange>,
     on_enter: Option<super::OnAct>,
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
@@ -143,18 +102,10 @@ pub struct TextField {
     search: bool,
     tight: bool,
     compact: bool,
-    trailing: Option<Trailing>,
+    clear: Option<(ElementId, &'static str)>,
+    on_clear: Option<super::OnAct>,
+    trailing: Option<AnyElement>,
     list_keys: Option<ListKeys>,
-}
-
-enum Trailing {
-    Control(AnyElement),
-    Clear {
-        id: ElementId,
-        name: &'static str,
-        when_empty: bool,
-        custom: Option<super::OnAct>,
-    },
 }
 
 type ListKeys = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
@@ -224,7 +175,6 @@ impl TextField {
         Self {
             id: id.into(),
             prepared: None,
-            search_tool: None,
             value: value.into(),
             placeholder: SharedString::default(),
             name: None,
@@ -233,7 +183,6 @@ impl TextField {
             disabled: false,
             width: None,
             on_change: None,
-            suggestions: None,
             on_enter: None,
             on_escape: None,
             on_blur: None,
@@ -243,6 +192,8 @@ impl TextField {
             search: false,
             tight: false,
             compact: false,
+            clear: None,
+            on_clear: None,
             trailing: None,
             list_keys: None,
         }
@@ -270,11 +221,6 @@ impl TextField {
         }
     }
 
-    pub(crate) fn search_tool(mut self, tool: impl IntoElement) -> Self {
-        self.search_tool = Some(tool.into_any_element());
-        self
-    }
-
     event_handler!(list_keys(&gpui::KeyDownEvent));
 
     properties! {
@@ -282,18 +228,8 @@ impl TextField {
         tight,
     }
 
-    pub fn suggestion_field(
-        mut self,
-        caption: impl Into<SharedString>,
-        names: Vec<String>,
-        exact: Option<AnyElement>,
-    ) -> Self {
-        self.suggestions = Some((caption.into(), names, exact));
-        self
-    }
-
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
-        self.trailing = Some(Trailing::Control(trailing.into_any_element()));
+        self.trailing = Some(trailing.into_any_element());
         self
     }
 
@@ -309,33 +245,12 @@ impl TextField {
     }
 
     pub fn clearable(mut self, id: impl Into<ElementId>, name: &'static str) -> Self {
-        self.trailing = Some(Trailing::Clear {
-            id: id.into(),
-            name,
-            when_empty: false,
-            custom: None,
-        });
+        self.clear = Some((id.into(), name));
         self
     }
 
-    pub fn clear_with(
-        mut self,
-        id: impl Into<ElementId>,
-        has_entry: bool,
-        clear: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.trailing = Some(Trailing::Clear {
-            id: id.into(),
-            name: if has_entry && self.value.is_empty() {
-                "Clear entry"
-            } else {
-                "Clear"
-            },
-            when_empty: has_entry,
-            custom: Some(Rc::new(clear)),
-        });
-        self
-    }
+    // An act of the page's own in place of an empty field, which Clear then always offers.
+    event_handler!(on_clear());
 
     properties! { placeholder(impl Into<SharedString>), }
 
@@ -353,24 +268,7 @@ impl TextField {
     }
 
     pub fn on_change(mut self, change: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
-        self.on_change = Some(Change::Words(Rc::new(change)));
-        self
-    }
-
-    pub fn on_replace<V: 'static>(
-        mut self,
-        cx: &Context<V>,
-        replace: impl Fn(&mut V, &str, &str) -> bool + 'static,
-    ) -> Self {
-        let view = cx.weak_entity();
-        self.on_change = Some(Change::Replace(Rc::new(move |before, after, cx| {
-            view.update(cx, |view, cx| {
-                let accepted = replace(view, before, after);
-                cx.notify();
-                accepted
-            })
-            .unwrap_or(false)
-        })));
+        self.on_change = Some(Rc::new(change));
         self
     }
 
@@ -421,7 +319,8 @@ impl RenderOnce for TextField {
         let value = self.value;
         state.update(cx, |state, cx| {
             state.on_blur = self.on_blur;
-            state.follow(&value, self.on_change, false, window, cx)
+            state.on_change = self.on_change;
+            state.show(&value, false, window, cx);
         });
         let input = state.read(cx).input.clone();
         input.update(cx, |input, cx| {
@@ -478,63 +377,49 @@ impl RenderOnce for TextField {
                 )
             });
         let mut escape = self.on_escape;
-        let trailing = self.trailing.or_else(|| {
-            self.search.then(|| Trailing::Clear {
-                id: (self.id.clone(), "clear").into(),
-                name: "Clear search",
-                when_empty: false,
-                custom: None,
-            })
+        let clear = self.clear.or_else(|| {
+            let id = (self.id.clone(), "clear").into();
+            self.search.then_some((id, "Clear search"))
         });
-        let trailing = match trailing {
-            Some(Trailing::Clear {
-                id,
-                name,
-                when_empty,
-                custom,
-            }) => {
-                let mut slot = div()
-                    .flex_none()
-                    .w(crate::gui::theme::Density::Read.control());
-                if !self.disabled && (when_empty || !value.is_empty()) {
-                    let field = input.clone();
-                    let local = custom.is_none();
-                    let clear: super::OnAct = Rc::new(move |window, cx| {
-                        if field.read(cx).is_composing() || !field.read(cx).is_editable() {
-                            return;
-                        }
-                        if let Some(clear) = &custom {
-                            clear(window, cx);
-                        } else {
-                            field.update(cx, |input, cx| {
-                                input.replace_all(SharedString::default(), window, cx)
-                            });
-                        }
-                        field.update(cx, |input, cx| input.focus(window, cx));
-                    });
-                    if local {
-                        if self.search {
-                            frame = frame.key_context("SplatTextField FilledSearch");
-                        }
-                        escape = Some(clear.clone());
-                    }
-                    slot = slot.child(
-                        super::IconButton::new(id, crate::gui::icons::CLOSE, name)
-                            .on_click(move |_, window, cx| clear(window, cx)),
-                    );
-                }
-                Some(slot.into_any_element())
+        let clear = clear.map(|(id, name)| {
+            let slot = div()
+                .flex_none()
+                .w(crate::gui::theme::Density::Read.control());
+            if self.disabled || value.is_empty() && self.on_clear.is_none() {
+                return slot;
             }
-            Some(Trailing::Control(control)) => Some(control),
-            None => None,
-        };
+            let field = input.clone();
+            let own = self.on_clear.clone();
+            let clear: super::OnAct = Rc::new(move |window, cx| {
+                field.update(cx, |input, cx| {
+                    if own.is_none() && !input.is_composing() && input.is_editable() {
+                        input.replace_all(SharedString::default(), window, cx);
+                    }
+                    input.focus(window, cx);
+                });
+                if let Some(own) = &own {
+                    own(window, cx);
+                }
+            });
+            if self.on_clear.is_none() {
+                escape = Some(clear.clone());
+            }
+            slot.child(
+                super::IconButton::new(id, crate::gui::icons::CLOSE, name)
+                    .on_click(move |_, window, cx| clear(window, cx)),
+            )
+        });
+        if self.search && self.on_clear.is_none() && !self.disabled && !value.is_empty() {
+            frame = frame.key_context("SplatTextField FilledSearch");
+        }
         let words = div().flex_1().min_w_0().child(element);
         #[cfg(test)]
         let words = target(words, format!("{name} words"));
-        frame = frame.child(words).children(trailing);
         frame = frame
-            .children(self.search_tool)
-            .child(caret_mark(area_caret(input.clone())));
+            .child(words)
+            .children(clear)
+            .children(self.trailing)
+            .child(caret_mark(input.clone()));
         if self.search {
             frame = frame.child(super::find::register(super::find::Target::Search(
                 input.clone(),
@@ -571,55 +456,7 @@ impl RenderOnce for TextField {
         } else {
             frame
         };
-        let frame = target(target(frame, name), element_name(&self.id));
-        let Some((caption, suggestions, exact)) = self.suggestions else {
-            return frame.into_any_element();
-        };
-        let density = crate::gui::theme::Density::Read;
-        let mut heading = super::h_flex()
-            .gap(S)
-            .min_h(density.control())
-            .child(super::secondary_text(caption).flex_none())
-            .children(exact);
-        if !self.disabled && !suggestions.is_empty() {
-            let id = self.id;
-            let edit = SearchEdit {
-                input,
-                words: value,
-            };
-            let choose = |words: SharedString| {
-                let edit = edit.clone();
-                move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    edit.replace(words.clone(), window, cx);
-                }
-            };
-            let mut names = suggestions.into_iter();
-            if let Some(first) = names.next() {
-                heading = heading.child(
-                    super::Button::secondary((id.clone(), "first"), format!("Use {first}"))
-                        .density(density)
-                        .fit()
-                        .on_click(choose(first.into())),
-                );
-            }
-            if names.len() > 0 {
-                let mut more = super::MenuButton::icon(
-                    (id.clone(), "suggestions"),
-                    super::IconButton::overflow((id, "more"), "More suggestions"),
-                );
-                for name in names {
-                    more =
-                        more.item(super::MenuItem::new(name.clone()).on_click(choose(name.into())));
-                }
-                heading = heading.child(more);
-            }
-        }
-        v_flex()
-            .gap(XS)
-            .pb(L)
-            .child(heading)
-            .child(frame)
-            .into_any_element()
+        target(target(frame, name), element_name(&self.id))
     }
 }
 
@@ -637,9 +474,7 @@ pub struct TextEditor {
     focus: bool,
     handle: Option<EditorHandle>,
     text_type: Option<Type>,
-    markdown_source: bool,
     read_only: bool,
-    own_write: bool,
     links: Option<Links>,
     indent: bool,
 }
@@ -649,21 +484,6 @@ pub(super) struct Links {
     pub(super) from: Option<crate::lookup::NoteFile>,
     pub(super) on_note: Option<OnChange>,
     pub(super) on_table: Option<super::markdown::OnTable>,
-}
-
-#[derive(Default)]
-pub(super) struct LinkPress(
-    Option<(
-        gpui::Point<gpui::Pixels>,
-        usize,
-        super::markdown::LinkTarget,
-    )>,
-);
-
-impl LinkPress {
-    pub(super) fn drop(&mut self, _: &mut Context<Self>) {
-        self.0 = None;
-    }
 }
 
 #[derive(Clone)]
@@ -757,23 +577,9 @@ impl EditorHandle {
     }
 
     pub fn show_words(&self, words: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
-        self.show(words.into(), true, window, cx);
-    }
-
-    pub fn show_other_words(
-        &self,
-        words: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.show(words.into(), false, window, cx);
-    }
-
-    fn show(&self, words: SharedString, own: bool, window: &mut Window, cx: &mut App) {
-        self.0.update(cx, |state, cx| {
-            let on_change = state.on_change.clone();
-            state.follow(&words, on_change, own, window, cx);
-        });
+        let words = words.into();
+        self.0
+            .update(cx, |state, cx| state.show(&words, true, window, cx));
     }
 }
 
@@ -792,9 +598,7 @@ impl TextEditor {
             focus: false,
             handle: None,
             text_type: None,
-            markdown_source: false,
             read_only: false,
-            own_write: false,
             links: None,
             indent: false,
         }
@@ -818,9 +622,7 @@ impl TextEditor {
         self
     }
 
-    properties! { read_only(bool), own_write(bool), }
-
-    properties! { markdown_source, }
+    properties! { read_only(bool), }
 
     pub fn handle(mut self, handle: &EditorHandle) -> Self {
         self.handle = Some(handle.clone());
@@ -860,19 +662,8 @@ impl RenderOnce for TextEditor {
             }),
         };
         state.update(cx, |state, cx| {
-            if self.markdown_source && state.markdown.is_none() {
-                state.markdown = Some(state.input.clone());
-                if self.value == state.last {
-                    state.restyle(&self.value, cx);
-                }
-            }
-            state.follow(
-                &self.value,
-                self.on_change.map(Change::Words),
-                self.own_write,
-                window,
-                cx,
-            );
+            state.on_change = self.on_change;
+            state.show(&self.value, false, window, cx);
         });
         let input = state.read(cx).input.clone();
         if self.focus {
@@ -880,13 +671,8 @@ impl RenderOnce for TextEditor {
         }
         let keyboard = input.read(cx).focus_handle(cx);
         let focused = keyboard.is_focused(window);
-        let ty = self.text_type.unwrap_or(if self.mono {
-            Type::Mono
-        } else if self.markdown_source {
-            Type::Prose
-        } else {
-            Type::Body
-        });
+        let plain = if self.mono { Type::Mono } else { Type::Body };
+        let ty = self.text_type.unwrap_or(plain);
         let name = self.name.unwrap_or_else(|| self.placeholder.clone());
         let mut frame = frame(focused, ty.line_px() * self.rows as f32, self.fill)
             .ty(ty)
@@ -910,7 +696,7 @@ impl RenderOnce for TextEditor {
                     .text_size(ty.size_px())
                     .line_height(ty.line_px())
             });
-        frame = frame.child(caret_mark(area_caret(input.clone())));
+        frame = frame.child(caret_mark(input.clone()));
         if self.fill {
             frame = frame.h_full().min_h_0();
         }
@@ -932,17 +718,9 @@ impl RenderOnce for TextEditor {
         }
         if let Some(links) = self.links.clone() {
             let whole = field_link_at(&input, links.from.clone());
-            frame = follow_links_in(frame, &input, &state.read(cx).press, links, whole, None);
+            frame = follow_links_in(frame, &input, links, whole, None);
         }
-        frame = tab_keys(frame, &input, self.indent, self.markdown_source);
-        if self.markdown_source {
-            frame = super::markdown_source::keys(frame, &input);
-            frame = frame.relative().child(section_rules(
-                input,
-                state.read(cx).rules.clone(),
-                gpui::px(0.0),
-            ));
-        }
+        frame = tab_keys(frame, self.indent);
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
         let frame = target(frame, name);
         target(frame, element_name(&self.id))
@@ -955,18 +733,11 @@ pub(super) fn past_slop(at: gpui::Point<gpui::Pixels>, now: gpui::Point<gpui::Pi
     (now.x - at.x).abs().max((now.y - at.y).abs()) > CLICK_SLOP
 }
 
-fn tab_keys(frame: Div, input: &Entity<TextareaState>, indent: bool, nests: bool) -> Div {
-    let input = input.clone();
+fn tab_keys(frame: Div, indent: bool) -> Div {
     let moves = move |back: bool, window: &mut Window, cx: &mut App| {
         let out = super::layer::of(window, cx).tab_out.take();
-        if !out.is_some_and(|focus| focus.is_focused(window)) {
-            if indent {
-                return;
-            }
-            if nests && super::markdown_source::tab(&input, back, window, cx) {
-                cx.stop_propagation();
-                return;
-            }
+        if indent && !out.is_some_and(|focus| focus.is_focused(window)) {
+            return;
         }
         if back {
             window.focus_prev(cx);
@@ -989,34 +760,21 @@ fn tab_keys(frame: Div, input: &Entity<TextareaState>, indent: bool, nests: bool
 pub(super) fn follow_links_in(
     frame: Div,
     input: &Entity<TextareaState>,
-    press: &Entity<LinkPress>,
     links: Links,
     whole: LinkAt,
     repair: Option<RepairLink>,
 ) -> Div {
-    let (down, up) = (press.clone(), press.clone());
-    let down_input = input.clone();
+    let input = input.clone();
     frame
         .relative()
-        .child(press_watch(press.clone()))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-            let link = link_press(&down_input, &whole, event, window, cx);
-            down.update(cx, |press, _| {
-                press.0 = link.map(|(byte, target)| (event.position, byte, target));
-            });
-        })
-        .on_mouse_up(gpui::MouseButton::Left, move |event, window, cx| {
-            let Some((at, byte, target)) = up.update(cx, |press, _| press.0.take()) else {
+            let Some((byte, target)) = link_press(&input, &whole, event, window, cx) else {
                 return;
             };
-            if event.modifiers.secondary(cx) && !past_slop(at, event.position) {
-                if missing_link(&target, &links, cx) {
-                    if let Some(repair) = &repair {
-                        repair(byte, window, cx);
-                    }
-                } else {
-                    follow_link(target, &links, window, cx);
-                }
+            if !missing_link(&target, &links, cx) {
+                follow_link(target, &links, window, cx);
+            } else if let Some(repair) = &repair {
+                repair(byte, window, cx);
             }
         })
 }
@@ -1032,27 +790,6 @@ pub(super) fn link_press(
     (keys.secondary(cx) && !keys.shift && !keys.alt)
         .then(|| link_at_point(input, whole, event.position, window, cx))
         .flatten()
-}
-
-fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
-    super::on_paint(move |bounds, window, _| {
-        let moves = state.clone();
-        window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
-            let gone = phase.capture()
-                && moves.read(cx).0.as_ref().is_some_and(|(at, ..)| {
-                    !bounds.contains(&event.position) || past_slop(*at, event.position)
-                });
-            if gone {
-                moves.update(cx, LinkPress::drop);
-            }
-        });
-        let exits = state;
-        window.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, _, cx| {
-            if phase.capture() && exits.read(cx).0.is_some() {
-                exits.update(cx, LinkPress::drop);
-            }
-        });
-    })
 }
 
 pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
@@ -1236,31 +973,18 @@ pub(super) fn section_rules(
     })
 }
 
-type CaretAt =
-    Rc<dyn Fn(&Window, &App) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)>>;
-
-pub(super) fn area_caret<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> CaretAt {
-    Rc::new(move |window, cx| {
-        let input = input.read(cx);
-        if !input.focus_handle(cx).is_focused(window) || input.presentation().is_disabled() {
-            return None;
-        }
-        let at = input.prepaint_caret_geometry()?;
-        Some((at.cursor_bounds(), at.input_bounds()))
-    })
-}
-
 pub const CARET_WIDTH: gpui::Pixels = gpui::px(2.0);
 
-pub(super) fn caret_mark(caret: CaretAt) -> impl IntoElement {
+pub(super) fn caret_mark<M: InputModeKind>(input: Entity<InputBaseState<M>>) -> impl IntoElement {
     super::on_paint(move |_, window, cx| {
-        if !window.is_window_active() {
-            return;
-        }
-        let Some((at, room)) = caret(window, cx) else {
+        let field = input.read(cx);
+        let writing = field.focus_handle(cx).is_focused(window)
+            && window.is_window_active()
+            && !field.presentation().is_disabled();
+        let Some(at) = field.prepaint_caret_geometry().filter(|_| writing) else {
             return;
         };
-        paint_caret(at, room, window);
+        paint_caret(at.cursor_bounds(), at.input_bounds(), window);
     })
 }
 
@@ -1414,7 +1138,6 @@ mod tests {
                 .on_change(move |now, _, _| *typed.borrow_mut() = now.to_owned())
                 .handle(&shown)
                 .name("Source editor")
-                .markdown_source()
                 .rows(8)
                 .follow_links(None)
                 .into_any_element()
@@ -1440,11 +1163,6 @@ mod tests {
         let home = point(home.left() + px(1.), home.center().y);
         let key = shell.update(|_, _, cx| Modifiers::secondary_key(cx));
         shell.click_at(home);
-        assert!(!shell.read_app(|app| app.lookup.open));
-        use crate::gui::harness::MouseInput::{Down, Exit, Up};
-        shell.mouse(Down, home, key);
-        shell.mouse(Exit, home, key);
-        shell.mouse(Up, home, key);
         assert!(!shell.read_app(|app| app.lookup.open));
         shell.click_at_with(home, key);
         assert!(shell.read_app(|app| app.lookup.open));

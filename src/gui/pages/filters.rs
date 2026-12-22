@@ -163,7 +163,7 @@ fn controls(
             });
             adding.into_iter().chain(removing).collect()
         });
-        field = field.search_tool(button);
+        field = field.trailing(button);
     }
     let field = match keys {
         Some(keys) => keys.field(field, cx),

@@ -14,15 +14,7 @@ pub struct ColumnWidths(pub BTreeMap<String, f32>);
 
 impl Global for ColumnWidths {}
 
-pub fn restore_column_widths(mut widths: BTreeMap<String, f32>, cx: &mut App) {
-    // The session draft now fills the space between its neighbours.
-    widths.remove("session_note_frame");
-    if let Some(width) = widths.remove("session_comparison") {
-        widths.entry(SESSIONS.key().to_owned()).or_insert(width);
-    }
-    if let Some(width) = widths.remove("session_notes") {
-        widths.entry(LOOKUP.key().to_owned()).or_insert(width);
-    }
+pub fn restore_column_widths(widths: BTreeMap<String, f32>, cx: &mut App) {
     cx.set_global(ColumnWidths(widths));
 }
 
@@ -56,7 +48,7 @@ pub struct ColumnId {
 }
 
 impl ColumnId {
-    const fn new(key: &'static str, words: &'static str) -> Self {
+    pub(crate) const fn new(key: &'static str, words: &'static str) -> Self {
         Self { key, words }
     }
 
@@ -69,6 +61,7 @@ pub const NAVIGATION: ColumnId = ColumnId::new("navigation", "navigation");
 pub const CATEGORIES: ColumnId = ColumnId::new("library_sections", "Library categories");
 pub const ENTRIES: ColumnId = ColumnId::new("library_entries", "Library entries");
 pub const WORLD: ColumnId = ColumnId::new("world_list_panel", "World notes");
+pub const CONNECTIONS: ColumnId = ColumnId::new("world_connections", "connections");
 pub const SESSIONS: ColumnId = ColumnId::new("session_list_panel", "sessions");
 pub const CANVAS: ColumnId = ColumnId::new("session_canvas", "canvas");
 pub const TEMPLATES: ColumnId = ColumnId::new("template_list_panel", "templates");
@@ -101,7 +94,6 @@ pub struct EdgeColumn {
     range: RangeInclusive<Pixels>,
     page_keeps: Pixels,
     name: SharedString,
-    local: Option<gpui::Entity<Option<f32>>>,
 }
 
 impl EdgeColumn {
@@ -118,7 +110,6 @@ impl EdgeColumn {
             range,
             page_keeps: PAGE_KEEPS,
             name: SharedString::new_static(column.words),
-            local: None,
         }
     }
 
@@ -132,31 +123,8 @@ impl EdgeColumn {
         (min, max)
     }
 
-    pub(super) fn panel(
-        name: String,
-        key: Option<ColumnId>,
-        side: Side,
-        natural: Pixels,
-        range: std::ops::Range<Pixels>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        let natural = natural.clamp(range.start, range.end);
-        let id = key.unwrap_or(ColumnId::new("temporary-panel", "side panel"));
-        let mut panel = Self::new(id, side, natural, range.start..=range.end);
-        if key.is_none() {
-            panel.local =
-                Some(window.use_keyed_state(ElementId::Name(name.into()), cx, |_, _| None));
-        }
-        panel
-    }
-
     pub fn width(&self, room: Pixels, cx: &App) -> Pixels {
-        let saved = match &self.local {
-            Some(width) => *width.read(cx),
-            None => column_width(self.key, cx),
-        };
-        self.fit(saved.map_or(self.natural, px), room)
+        self.fit(column_width(self.key, cx).map_or(self.natural, px), room)
     }
 
     fn fit(&self, wanted: Pixels, room: Pixels) -> Pixels {
@@ -173,11 +141,7 @@ impl EdgeColumn {
     }
 
     fn store(&self, width: Option<f32>, window: &mut Window, cx: &mut App) {
-        if let Some(local) = &self.local {
-            local.update(cx, |saved, _| *saved = width);
-        } else {
-            set_column_width(self.key, width, cx);
-        }
+        set_column_width(self.key, width, cx);
         window.refresh();
     }
 
@@ -189,10 +153,7 @@ impl EdgeColumn {
         cx: &mut App,
     ) -> AnyElement {
         let width = self.width(room, cx);
-        let id = self.local.as_ref().map_or_else(
-            || ElementId::Name(format!("column-{}", self.key).into()),
-            |width| ElementId::from(("panel", width.entity_id())),
-        );
+        let id = ElementId::Name(format!("column-{}", self.key).into());
         let focus = super::focus::own_stop(&id, window, cx);
         let handle = splitter(&self, id.clone(), &focus, room, window).into_any_element();
         let (before, after) = match self.side {
@@ -242,9 +203,8 @@ fn splitter(
     let focused = focus.is_focused(window);
     let key = id.clone();
     let keys = column.clone();
-    let press = column.clone();
-    let outside = id.clone();
-    let band = div()
+    let reset = column.clone();
+    let band = super::pane_step::between(div())
         .id((id.clone(), "splitter"))
         .absolute()
         .top_0()
@@ -260,24 +220,13 @@ fn splitter(
         .justify_center()
         .cursor(CursorStyle::ResizeLeftRight)
         .track_focus(focus)
-        .child(super::pane_step::not_first(focus))
-        .on_mouse_down_out(move |_, window, cx| {
-            let last = &mut super::layer::of(window, cx).splitter;
-            if last.as_ref() == Some(&outside) {
-                *last = None;
-            }
-        })
         .capture_any_mouse_down({
             let focus = focus.clone();
             move |event, window, cx| {
                 window.focus(&focus, cx);
                 window.prevent_default();
-                let last = &mut super::layer::of(window, cx).splitter;
-                let now = (event.button == gpui::MouseButton::Left).then(|| id.clone());
-                let reset_width = event.click_count == 2 && now.is_some() && *last == now;
-                *last = now;
-                if reset_width {
-                    let reset = press.clone();
+                if event.button == gpui::MouseButton::Left && event.click_count == 2 {
+                    let reset = reset.clone();
                     window.defer(cx, move |window, cx| reset.store(None, window, cx));
                 }
             }

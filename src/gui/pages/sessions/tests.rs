@@ -9384,7 +9384,10 @@ fn find_in_the_note() {
     );
     shell.replace_in("Replace with", "surround");
     shell.press("enter");
-    assert!(painted(&mut shell, "Replaced 0. Skipped 1 for formatting."));
+    assert!(painted(
+        &mut shell,
+        "Replaced 0. Skipped 1. Edit in Source."
+    ));
     assert_eq!(note_words(&mut shell), original);
     shell.press("escape");
     // A preview splits the host's matches into two parts. Replace all changes
@@ -9433,14 +9436,14 @@ fn find_in_the_note() {
     shell.press("enter");
     assert!(painted(
         &mut shell,
-        "Replaced 0. Skipped 1 link target. Edit in Source."
+        "Replaced 0. Skipped 1. Edit in Source."
     ));
     assert_eq!(note_words(&mut shell), dawn);
     shell.press("ctrl-alt-enter");
     assert_eq!(note_words(&mut shell), dawn);
     assert!(painted(
         &mut shell,
-        "Replaced 0. Skipped 2 link targets. Edit in Source."
+        "Replaced 0. Skipped 2. Edit in Source."
     ));
     shell.press("ctrl-h ctrl-a");
     shell.type_text("dawn");
@@ -9493,7 +9496,7 @@ fn find_in_the_note() {
     );
     assert!(painted(
         &mut shell,
-        "Replaced 2. Skipped 1 to keep the table intact. 1 read only."
+        "Replaced 2. Skipped 1. Edit in Source. 1 read only."
     ));
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
@@ -9510,7 +9513,7 @@ fn find_in_the_note() {
     assert_eq!(note_words(&mut shell), table);
     assert!(painted(
         &mut shell,
-        "Replaced 0. Skipped 1 link target. Edit in Source. Skipped 1 to keep the table intact."
+        "Replaced 0. Skipped 2. Edit in Source."
     ));
     shell.press("escape");
     let repeated = original.replacen("**circle**", "**circle** circle and circle", 1);
@@ -9819,7 +9822,10 @@ fn find_in_the_note() {
     shell.press("tab");
     shell.type_text("chain");
     shell.press("enter");
-    assert!(painted(&mut shell, "Replaced 0. Skipped 1 for formatting."));
+    assert!(painted(
+        &mut shell,
+        "Replaced 0. Skipped 1. Edit in Source."
+    ));
     let find = shell.expect_unclipped("Find");
     let result = shell.expect_unclipped("Find count");
     assert!(find.right() < result.left());

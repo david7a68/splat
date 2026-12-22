@@ -115,7 +115,7 @@ pub(super) fn layer(
                 tallest = limit.min(frame + row * ((limit - frame) / row).floor().max(1.));
             }
             let layer = layer.w(width.min(widest)).max_h(tallest);
-            kit::surface::raised(kit::target(layer, "Link picker")).into_any_element()
+            kit::target(layer, "Link picker").into_any_element()
         },
     ))
 }

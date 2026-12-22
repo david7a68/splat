@@ -92,7 +92,6 @@ pub mod pane_step;
 pub mod panes;
 pub mod picker;
 pub mod portrait;
-pub mod quiet_section;
 pub mod reveal;
 pub(crate) mod rich_paste;
 pub mod roll_link;
@@ -145,11 +144,10 @@ pub use outcome::{Message, Tone};
 pub use panes::{FormLayout, ListDetail, ListSize, Pane};
 pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
-pub use quiet_section::QuietSection;
 pub use roll_link::RollNumber;
 pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
-pub use section::Section;
+pub use section::{QuietSection, Section};
 pub use status::{Status, manual_save_row, searching, status, status_link};
 pub use stepper::Stepper;
 pub use tabs::Segmented;
@@ -299,19 +297,6 @@ pub(crate) fn covered<E: ParentElement>(element: E) -> E {
 
 pub fn window_closed(id: gpui::WindowId, cx: &mut gpui::App) {
     layer::forget(id, cx);
-    find::forget(id, cx);
-}
-
-#[cfg(test)]
-pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> {
-    let mut kept = Vec::new();
-    if layer::keeps(id, cx) {
-        kept.extend(["layer", "tabs", "pane_step", "undo_key", "focus"]);
-    }
-    if find::keeps(id, cx) {
-        kept.push("find");
-    }
-    kept
 }
 
 #[cfg(test)]

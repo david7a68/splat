@@ -236,7 +236,7 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry) {
         });
     out.push(
         kit::QuietSection::new(out.child("secondary"), "Saves, skills and details")
-            .default_open(true)
+            .open(true)
             .child(details),
     );
 }

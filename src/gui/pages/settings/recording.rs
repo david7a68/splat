@@ -325,7 +325,7 @@ pub(super) fn save(root: &mut SplatRoot) {
     }
 }
 
-fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Section {
     let open = root.pages.settings.recording.services_open;
     let mut section = kit::QuietSection::new("saved-services", "Saved keys")
         .open(open)
@@ -572,7 +572,7 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
     column.into_any_element()
 }
 
-fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
+fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::Section {
     let open = root.pages.settings.recording.prompts_open;
     let mut prompts =
         kit::QuietSection::new("recording-prompts", "Transcript and summary instructions")

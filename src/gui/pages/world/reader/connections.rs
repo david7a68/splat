@@ -96,7 +96,7 @@ pub(super) fn note_questions(
     at: usize,
     focus: &mut Option<Uuid>,
     cx: &mut Context<SplatRoot>,
-) -> Option<kit::QuietSection> {
+) -> Option<kit::Section> {
     let questions = page.checks()?.questions.on(at);
     if questions.is_empty() {
         return None;
@@ -127,7 +127,7 @@ pub(super) fn note_questions(
     }
     let mut answers = questions.iter().map(|row| page.answer_for(index, row));
     let writing = answers.any(|answer| answer.is_some());
-    Some(section.default_open(writing))
+    Some(section.open(writing))
 }
 
 fn has_threads(root: &mut SplatRoot, item: &Item, index: &ContentIndex) -> bool {
@@ -337,7 +337,7 @@ fn from_group(
     rows: &Rows,
     group: &FromGroup,
     cx: &mut Context<SplatRoot>,
-) -> kit::QuietSection {
+) -> kit::Section {
     let &Rows { host, id, index } = rows;
     let mentions = group.mentions;
     let kind = if mentions { "Mentions" } else { "Backlinks" };

@@ -914,7 +914,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
                     .child(super::menu::dismiss_outside(move |window, cx| {
                         dismiss(&kept, window, cx)
                     }));
-                super::surface::raised(layer).into_any_element()
+                layer.into_any_element()
             },
         )
     }

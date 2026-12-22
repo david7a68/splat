@@ -26,8 +26,6 @@ pub(super) trait Host: 'static {
     fn page_focus(&self) -> &gpui::FocusHandle;
 }
 
-pub(crate) struct Sample(());
-
 #[cfg(test)]
 impl Host for super::SplatRoot {
     fn page_focus(&self) -> &gpui::FocusHandle {

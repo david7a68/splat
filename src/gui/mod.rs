@@ -263,7 +263,6 @@ impl SplatRoot {
             }
         });
         let activation = cx.observe_window_activation(window, |root, window, cx| {
-            kit::undo_key::activation(window, cx);
             if window.is_window_active() {
                 root.ctx.set(requests::WINDOW_ACTIVATED, true);
                 root.ctx.request_repaint();
@@ -319,18 +318,9 @@ impl SplatRoot {
         false
     }
 
-    /// The view that a Ctrl+Z belongs to: a key for another view presses no Undo of this one.
-    fn undo_view(&self, window: &Window, cx: &App) -> u64 {
-        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-        let app = &self.app;
-        let tabs = (app.page, app.settings_tab, app.campaign_tab());
-        let view = (tabs, app.campaigns.active_id(), self.modal_open(window, cx));
-        BuildHasherDefault::<DefaultHasher>::default().hash_one(view)
-    }
-
     fn undo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if keys::is(keys::AppKey::Undo, event, cx) {
-            press_undo(event, &self.focus, self.undo_view(window, cx), window, cx);
+            press_undo(event, &self.focus, window, cx);
         }
     }
 
@@ -647,7 +637,7 @@ impl SplatRoot {
         if kit::field::clears_on_escape(window) {
             return false;
         }
-        if kit::menu::escape_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
+        if kit::menu::close_open_popup(window, cx) || kit::dialog::escape_open_dialog(window, cx) {
             cx.notify();
             return true;
         }
@@ -937,14 +927,8 @@ fn tabbed<const N: usize>(
         .into_any_element()
 }
 
-fn press_undo(
-    event: &KeyDownEvent,
-    focus: &FocusHandle,
-    view: u64,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(press) = kit::undo_key::key_down(event, focus, view, window, cx) {
+fn press_undo(event: &KeyDownEvent, focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    if let Some(press) = kit::undo_key::key_down(event, focus, window, cx) {
         cx.stop_propagation();
         if let Some(press) = press {
             window.defer(cx, move |window, cx| press(window, cx));
@@ -989,7 +973,7 @@ impl Render for SplatRoot {
         harness::drew_frame(self.app.lookup.index().map(|index| index.generation()));
         self.app.begin_draw();
         kit::find::begin_frame(window, cx);
-        kit::undo_key::begin_frame(self.undo_view(window, cx), window, cx);
+        kit::undo_key::begin_frame(window, cx);
         pages::screen::begin_results(self);
         let c = colors();
         let inert = self.app.window_dialog_open();
@@ -1140,7 +1124,6 @@ impl SplatRoot {
             }))
             .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             .on_key_down(cx.listener(Self::undo_key))
-            .capture_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
     }
 }
 

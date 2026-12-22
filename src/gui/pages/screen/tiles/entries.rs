@@ -361,7 +361,7 @@ fn results(root: &mut SplatRoot, key: &TileKey, cx: &mut Context<SplatRoot>) -> 
         layer = layer.child(row);
     }
     let layer = layer.children(search.more().then(|| kit::help(MORE_MATCH)));
-    Some(kit::surface::raised(layer).into_any_element())
+    Some(layer.into_any_element())
 }
 
 enum Row {

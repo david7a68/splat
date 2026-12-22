@@ -33,14 +33,11 @@ impl Browser {
         let lost = cx.on_focus_lost(window, |root, window, cx| {
             window.focus(&root.focus, cx);
         });
-        let activation = cx.observe_window_activation(window, |_, window, cx| {
-            kit::undo_key::activation(window, cx)
-        });
         let escape = cx.intercept_keystrokes(|event, window, cx| {
             if event.keystroke.key == "escape"
                 && !event.keystroke.modifiers.modified()
                 && !kit::field::clears_on_escape(window)
-                && (kit::menu::escape_open_popup(window, cx)
+                && (kit::menu::close_open_popup(window, cx)
                     || kit::dialog::escape_open_dialog(window, cx))
             {
                 cx.stop_propagation();
@@ -50,12 +47,8 @@ impl Browser {
             samples: Gallery::default(),
             focus,
             cards: kit::link_card::Owner::default(),
-            _keys: vec![lost, activation, escape, kit::menu::watch_keys(cx)],
+            _keys: vec![lost, escape, kit::menu::watch_keys(cx)],
         }
-    }
-
-    fn view(&self) -> u64 {
-        self.samples.page as u64 * 2 + u64::from(self.samples.dialog)
     }
 }
 
@@ -64,7 +57,7 @@ impl Render for Browser {
         gui::begin_kit_frame(&self.cards, window, cx);
         kit::focus::note_focus(window, cx);
         kit::find::begin_frame(window, cx);
-        kit::undo_key::begin_frame(self.view(), window, cx);
+        kit::undo_key::begin_frame(window, cx);
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
@@ -97,10 +90,9 @@ impl Render for Browser {
             .on_action(|_: &keys::PreviousTab, window, cx| keys::step_tab(false, window, cx))
             .on_key_down(cx.listener(|root, event, window, cx| {
                 if keys::is(keys::AppKey::Undo, event, cx) {
-                    gui::press_undo(event, &root.focus, root.view(), window, cx);
+                    gui::press_undo(event, &root.focus, window, cx);
                 }
             }))
-            .capture_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
             .child(super::render(self, window, cx).track_focus(&self.focus))
             .child(kit::undo_key::end_frame(self.focus.clone()))
     }

@@ -223,7 +223,7 @@ impl Dialog {
                     .flex_col()
                     .items_center()
                     .pt(DIALOG_INSET)
-                    .child(super::surface::raised(frame)),
+                    .child(frame),
             ),
         )
         .with_priority(2)

@@ -2,7 +2,9 @@ use super::button::element_name;
 use super::target;
 use crate::gui::icons;
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{ICON_SLOT, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors};
+use crate::gui::theme::{
+    Density, ICON_SLOT, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, XS, colors,
+};
 use gpui::{
     AnyElement, App, Div, ElementId, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
     Stateful, Styled, Window, div, prelude::*,
@@ -11,26 +13,6 @@ use std::rc::Rc;
 
 pub fn caret(open: bool) -> &'static str {
     if open { icons::DOWN } else { icons::NEXT }
-}
-
-pub(super) fn header(
-    id: ElementId,
-    name: SharedString,
-    open: bool,
-    content: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
-) -> Stateful<Div> {
-    row(id, name, open, ICON_SLOT, content)
-}
-
-pub fn compact_header(
-    id: ElementId,
-    name: SharedString,
-    open: bool,
-    label: impl IntoElement,
-) -> Stateful<Div> {
-    row(id, name, open, Type::Small.size_px() + XS, |row| {
-        row.child(label)
-    })
 }
 
 fn row(
@@ -84,6 +66,9 @@ pub struct FoldHeading {
     id: ElementId,
     name: SharedString,
     open: bool,
+    small: bool,
+    blocked: Option<SharedString>,
+    focus: Option<gpui::FocusHandle>,
     on_toggle: Option<OnToggle>,
     body: Vec<AnyElement>,
 }
@@ -94,9 +79,19 @@ impl FoldHeading {
             id: id.into(),
             name: name.into(),
             open,
+            small: false,
+            blocked: None,
+            focus: None,
             on_toggle: None,
             body: Vec::new(),
         }
+    }
+
+    properties! { small, blocked(reason), }
+
+    pub fn focus_handle(mut self, focus: Option<gpui::FocusHandle>) -> Self {
+        self.focus = focus;
+        self
     }
 
     pub(super) fn open(&self) -> bool {
@@ -132,31 +127,49 @@ impl ParentElement for FoldHeading {
 
 impl RenderOnce for FoldHeading {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = colors();
         let open = self.open;
-        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
-        let (press, key) = (self.on_toggle.clone(), self.on_toggle);
-        let heading = header(self.id, self.name, open, |row| row.children(self.body))
-            .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .on_click(move |_, window, cx| {
-                if let Some(toggle) = &press {
-                    toggle(&!open, window, cx);
-                }
-            })
-            .on_key_down(move |event, window, cx| {
-                let to = match event.keystroke.key.as_str() {
-                    "left" if !event.keystroke.modifiers.modified() => false,
-                    "right" if !event.keystroke.modifiers.modified() => true,
-                    _ => return,
+        let own = || super::focus::own_handle(&self.id, window, cx);
+        let keyboard = self.focus.unwrap_or_else(own);
+        let slot = if self.small {
+            Type::Small.size_px() + XS
+        } else {
+            ICON_SLOT
+        };
+        let toggle = self.on_toggle;
+        let heading = row(self.id, self.name, open, slot, |row| {
+            row.children(self.body)
+        })
+        .min_h(Density::Read.control())
+        .pr(XS);
+        let ring = super::focus::Ring::Border;
+        super::button::action(
+            heading,
+            keyboard,
+            ring,
+            self.blocked,
+            window,
+            cx,
+            |heading| {
+                let Some(toggle) = toggle else {
+                    return heading;
                 };
-                cx.stop_propagation();
-                if to != open
-                    && let Some(toggle) = &key
-                {
-                    toggle(&to, window, cx);
-                }
-            });
-        super::focus::tab_stop(heading, &keyboard, super::focus::Ring::Border, window, cx)
+                let press = toggle.clone();
+                heading
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors().hover))
+                    .on_click(move |_, window, cx| press(&!open, window, cx))
+                    .on_key_down(move |event, window, cx| {
+                        let to = match event.keystroke.key.as_str() {
+                            "left" if !event.keystroke.modifiers.modified() => false,
+                            "right" if !event.keystroke.modifiers.modified() => true,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        if to != open {
+                            toggle(&to, window, cx);
+                        }
+                    })
+            },
+        )
     }
 }

@@ -750,24 +750,23 @@ fn reading(
         .child(content)
         .child(kit::markdown::select::end());
     let text = kit::scroll::scroll_column_with("reading-body", scroll, text);
-    let column = kit::tabs::scope(kit::v_flex(), "reading-views")
-        .size_full()
-        .relative()
-        .on_action(find.on_find())
-        .child(find.region())
-        .gap(XS)
-        .child(head)
-        .child(tabs)
-        .children(short)
-        .children(problem)
-        .children(parts)
-        .children(jump.map(|button| kit::button::flush_line([button])))
-        .child(kit::target(div().flex_1().min_h_0(), "Recording text").child(text))
-        .children(find.is_open().then(|| {
-            kit::FindBar::new("recording-find", &find)
-                .stacked(true)
-                .placeholder("Find in recording")
-        }));
+    let column =
+        kit::tabs::scope(kit::v_flex(), "reading-views")
+            .size_full()
+            .relative()
+            .on_action(find.on_find())
+            .child(find.region())
+            .gap(XS)
+            .child(head)
+            .child(tabs)
+            .children(short)
+            .children(problem)
+            .children(parts)
+            .children(jump.map(|button| kit::button::flush_line([button])))
+            .child(kit::target(div().flex_1().min_h_0(), "Recording text").child(text))
+            .children(find.is_open().then(|| {
+                kit::FindBar::new("recording-find", &find).placeholder("Find in recording")
+            }));
     Some(column.into_any_element())
 }
 

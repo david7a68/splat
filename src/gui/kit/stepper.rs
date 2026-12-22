@@ -28,18 +28,8 @@ pub fn resting(well: Pixels, adjustable: bool, value: impl IntoElement) -> gpui:
         .child(value)
 }
 
-type OnValue = Rc<dyn Fn(&i64, &mut Window, &mut App)>;
-type OnReview = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
+type Report = Rc<dyn Fn(&Result<i64, String>, &mut Window, &mut App)>;
 
-#[derive(Clone)]
-enum Commit {
-    Immediate(OnValue),
-    OnLeave(OnValue),
-    Review {
-        rejected: Option<String>,
-        report: OnReview,
-    },
-}
 #[derive(Default)]
 struct Entry {
     value: i64,
@@ -74,7 +64,11 @@ enum Feedback {
 #[derive(IntoElement)]
 pub struct Bound {
     field: Stepper,
-    commit: Commit,
+    report: Report,
+    /// The page hears each key, not only Enter, a step or the end of the entry.
+    live: bool,
+    /// The page keeps the words that are no number: these, or none.
+    kept: Option<Option<String>>,
 }
 
 pub struct Stepper {
@@ -131,14 +125,24 @@ impl Stepper {
 
     event_handler!(on_escape());
 
+    fn bound(self, live: bool, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Bound {
+        Bound {
+            field: self,
+            report: Rc::new(move |value, window, cx| {
+                if let Ok(value) = value {
+                    change(value, window, cx);
+                }
+            }),
+            live,
+            kept: None,
+        }
+    }
+
     pub fn on_enter_or_leave(
         self,
         change: impl Fn(&i64, &mut Window, &mut App) + 'static,
     ) -> Bound {
-        Bound {
-            field: self,
-            commit: Commit::OnLeave(Rc::new(change)),
-        }
+        self.bound(false, change)
     }
 
     pub fn review(
@@ -148,10 +152,9 @@ impl Stepper {
     ) -> Bound {
         Bound {
             field: self,
-            commit: Commit::Review {
-                rejected: rejected.map(str::to_owned),
-                report: Rc::new(report),
-            },
+            report: Rc::new(report),
+            live: true,
+            kept: Some(rejected.map(str::to_owned)),
         }
     }
 
@@ -161,10 +164,7 @@ impl Stepper {
     }
 
     pub fn on_change(self, change: impl Fn(&i64, &mut Window, &mut App) + 'static) -> Bound {
-        Bound {
-            field: self,
-            commit: Commit::Immediate(Rc::new(change)),
-        }
+        self.bound(true, change)
     }
 }
 
@@ -231,7 +231,12 @@ impl Shown {
 
 impl RenderOnce for Bound {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { field, commit } = self;
+        let Self {
+            field,
+            report,
+            live,
+            kept,
+        } = self;
         let child = |name: &'static str| {
             ElementId::NamedChild(std::sync::Arc::new(field.id.clone()), name.into())
         };
@@ -241,13 +246,10 @@ impl RenderOnce for Bound {
         let (low, high) = (*range.start(), *range.end());
         let locked = field.blocked.is_some();
         let (words, current) = entry.update(cx, |e, _| {
-            if let Commit::Review { rejected, .. } = &commit
-                && rejected.is_some()
+            if let Some(kept) = &kept
+                && (kept.is_some() || e.current(shown, &range).is_none())
             {
-                e.typed.clone_from(rejected);
-            } else if matches!(commit, Commit::Review { .. }) && e.current(shown, &range).is_none()
-            {
-                e.typed = None;
+                e.typed.clone_from(kept);
             }
             e.value = field.value;
             (
@@ -271,61 +273,38 @@ impl RenderOnce for Bound {
             if locked {
                 return;
             }
-            let result = entry.update(cx, |e, _| {
-                let old = e.value;
-                let next = match action {
-                    Edit::Type(words) => {
+            let now = entry.read(cx);
+            let (value, current) = (now.value, now.current(shown, &range));
+            let typing = now.typed.is_some();
+            let result = match action {
+                Edit::Type(words) => {
+                    let next = entry.update(cx, |e, _| {
                         e.typed = Some(words.to_owned());
-                        if matches!(commit, Commit::OnLeave(_)) {
-                            return None;
-                        }
-                        let Some(n) = e.current(shown, &range) else {
-                            return Some(Err(words.to_owned()));
-                        };
-                        n
-                    }
-                    Edit::Accept => {
-                        e.typed.as_ref()?;
-                        let n = e.current(shown, &range)?;
-                        e.typed = None;
-                        n
-                    }
-                    Edit::Step(by) => {
-                        let n = e.current(shown, &range)?;
-                        e.typed = None;
-                        shown
-                            .step(n, by * field.step)
-                            .clamp(low.min(n), high.max(n))
-                    }
-                    Edit::Cancel => {
-                        e.typed = None;
-                        return None;
-                    }
-                };
-                e.value = next;
-                (old != next
-                    || matches!(action, Edit::Type(_)) && matches!(commit, Commit::Review { .. }))
-                .then_some(Ok(next))
-            });
-            if matches!(action, Edit::Cancel) {
-                if let Some(cancel) = &field.on_escape {
-                    cancel(window, cx);
-                } else if let Commit::Review {
-                    rejected: Some(_),
-                    report,
-                } = &commit
-                {
-                    report(&Ok(entry.read(cx).value), window, cx);
+                        e.current(shown, &range)
+                    });
+                    live.then(|| next.ok_or_else(|| words.to_owned()))
                 }
-            } else if let Some(result) = result {
-                match &commit {
-                    Commit::Review { report, .. } => report(&result, window, cx),
-                    Commit::Immediate(f) | Commit::OnLeave(f) => {
-                        if let Ok(n) = result {
-                            f(&n, window, cx);
-                        }
-                    }
+                Edit::Accept => current.filter(|_| typing).map(Ok),
+                Edit::Step(by) => current.map(|n| {
+                    let next = shown.step(n, by * field.step);
+                    Ok(next.clamp(low.min(n), high.max(n)))
+                }),
+                Edit::Cancel => matches!(kept, Some(Some(_))).then_some(Ok(value)),
+            };
+            if !matches!(action, Edit::Type(_))
+                && (current.is_some() || matches!(action, Edit::Cancel))
+            {
+                entry.update(cx, |e, _| e.typed = None);
+            }
+            if let Some(Ok(next)) = &result {
+                entry.update(cx, |e, _| e.value = *next);
+            }
+            match (action, &field.on_escape, result) {
+                (Edit::Cancel, Some(cancel), _) => cancel(window, cx),
+                (_, _, Some(result)) if kept.is_some() || result != Ok(value) => {
+                    report(&result, window, cx);
                 }
+                _ => {}
             }
             window.refresh();
         };

@@ -911,12 +911,12 @@ fn floating(
             false => picker,
         };
         let picker = kit::target(picker, "Canvas note picker");
-        return Some(kit::surface::raised(picker).into_any_element());
+        return Some(picker.into_any_element());
     }
     let (form, from, to) = super::controls::arrow_form(root, cx)?;
     let rect = layout.label(view, super::board(root)?, &from, &to);
     let form = kit::scroll_column("canvas-arrow-form", form).fit();
     let label = raised(rect).max_h(rect.size.height).flex().flex_col();
     let label = label.child(form);
-    Some(kit::surface::raised(label).into_any_element())
+    Some(label.into_any_element())
 }

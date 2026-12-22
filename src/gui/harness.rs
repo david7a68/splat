@@ -110,8 +110,6 @@ impl From<PlatformInput> for Batched {
 pub(crate) enum MouseInput {
     Down,
     Move,
-    /// The pointer leaves the window with the button held.
-    Exit,
     Up,
 }
 
@@ -184,11 +182,6 @@ impl MouseInput {
         match self {
             Self::Down => pointer::down(at, button, modifiers, 1),
             Self::Move => pointer::moved(at, Some(button), modifiers),
-            Self::Exit => PlatformInput::MouseExited(gpui::MouseExitEvent {
-                position: at,
-                pressed_button: Some(button),
-                modifiers,
-            }),
             Self::Up => pointer::up(at, button, modifiers, 1),
         }
     }
@@ -1440,8 +1433,8 @@ impl Shell {
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
-    /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
-    /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
+    /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`),
+    /// or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
         self.send_and_settle(part.event(at, modifiers, MouseButton::Left));
     }

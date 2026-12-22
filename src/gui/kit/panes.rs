@@ -32,7 +32,7 @@ pub struct Pane {
     id: ElementId,
     header: Option<AnyElement>,
     body: Vec<AnyElement>,
-    review: Option<super::QuietSection>,
+    review: Option<super::Section>,
     footer: Vec<AnyElement>,
     scroll: BodyScroll,
     fit: bool,
@@ -108,7 +108,7 @@ impl Pane {
         self
     }
 
-    properties! { review(super::QuietSection), }
+    properties! { review(super::Section), }
 
     pub fn messages(mut self, messages: Vec<AnyElement>) -> Self {
         self.footer.extend(messages);
@@ -201,12 +201,7 @@ impl RenderOnce for Pane {
             }
             Some((find, Some(words))) => {
                 let id = (self.id.clone(), "find");
-                let narrow = handle.as_ref().is_some_and(|scroll| {
-                    scroll.bounds().size.width < crate::gui::theme::PANEL_MIN_WIDTH
-                });
-                let bar = super::FindBar::new(id, &find)
-                    .placeholder(words)
-                    .stacked(narrow);
+                let bar = super::FindBar::new(id, &find).placeholder(words);
                 (Some(find), Some(bar), None)
             }
         };
@@ -253,7 +248,7 @@ impl RenderOnce for Pane {
 
 #[derive(Clone)]
 pub struct ListSize {
-    key: Option<super::edge::ColumnId>,
+    key: super::edge::ColumnId,
     natural: Pixels,
     range: Range<Pixels>,
 }
@@ -261,20 +256,21 @@ pub struct ListSize {
 impl ListSize {
     pub fn new(key: super::edge::ColumnId, natural: Pixels, range: Range<Pixels>) -> Self {
         Self {
-            key: Some(key),
+            key,
             natural,
             range,
         }
     }
 
     pub fn width(&self, cx: &App) -> Pixels {
-        self.key
-            .and_then(|key| super::edge::column_width(key.key, cx))
+        super::edge::column_width(self.key.key, cx)
             .map_or(self.natural, px)
             .clamp(self.range.start, self.range.end)
     }
 }
 
+/// Columns beside the page's own: lists on its left, an aside on its right.
+#[derive(IntoElement)]
 pub struct ListDetail {
     id: ElementId,
     columns: Vec<Column>,
@@ -292,35 +288,12 @@ impl ListDetail {
         .list(size, list)
     }
 
-    pub fn list(mut self, size: ListSize, content: impl IntoElement) -> Self {
+    pub fn list(self, size: ListSize, content: impl IntoElement) -> Self {
         let list = div()
-            .size_full()
             .pr(Self::LIST_GUTTER)
             .when(!self.columns.is_empty(), |list| list.pl(Self::LIST_GUTTER))
             .child(super::KeyList::menu_room(content));
-        self.columns.push(Column {
-            size: Some(size),
-            content: list.into_any_element(),
-        });
-        self
-    }
-
-    pub fn preview(
-        _sample: crate::gui::gallery::Sample,
-        id: impl Into<ElementId>,
-        natural: Pixels,
-        range: Range<Pixels>,
-        list: impl IntoElement,
-    ) -> Self {
-        Self::new(
-            id,
-            ListSize {
-                key: None,
-                natural,
-                range,
-            },
-            list,
-        )
+        self.column(Some(size), list)
     }
 
     pub fn detail_width(&self, room: Pixels, cx: &App) -> Pixels {
@@ -332,58 +305,35 @@ impl ListDetail {
             })
     }
 
-    pub fn detail(self, content: impl IntoElement) -> impl IntoElement {
-        self.finish(Self::DETAIL_GUTTER, content)
+    pub fn detail(self, content: impl IntoElement) -> Self {
+        let detail = div().pl(Self::DETAIL_GUTTER).child(content);
+        self.column(None, detail)
     }
 
-    pub fn inset_detail(self, content: impl IntoElement) -> impl IntoElement {
-        self.finish(Self::DETAIL_GUTTER - S, content)
-    }
-
-    fn finish(mut self, gutter: Pixels, content: impl IntoElement) -> Columns {
-        let detail = div().size_full().pl(gutter).child(content);
-        self.columns.push(Column {
-            size: None,
-            content: detail.into_any_element(),
-        });
-        Columns {
-            id: self.id,
-            columns: self.columns,
-        }
+    pub fn inset_detail(self, content: impl IntoElement) -> Self {
+        let detail = div().pl(Self::DETAIL_GUTTER - S).child(content);
+        self.column(None, detail)
     }
 
     pub fn with_aside(
         id: impl Into<ElementId>,
         detail: impl IntoElement,
-        natural: Pixels,
-        range: Range<Pixels>,
+        size: ListSize,
         aside: impl IntoElement,
-    ) -> impl IntoElement {
-        Columns {
+    ) -> Self {
+        let detail = div().pr(Self::LIST_GUTTER).child(detail);
+        let aside = div().pl(Self::DETAIL_GUTTER).child(aside);
+        let columns = Self {
             id: id.into(),
-            columns: vec![
-                Column {
-                    size: None,
-                    content: div()
-                        .size_full()
-                        .pr(Self::LIST_GUTTER)
-                        .child(detail)
-                        .into_any_element(),
-                },
-                Column {
-                    size: Some(ListSize {
-                        key: None,
-                        natural,
-                        range,
-                    }),
-                    content: div()
-                        .size_full()
-                        .pl(Self::DETAIL_GUTTER)
-                        .child(aside)
-                        .into_any_element(),
-                },
-            ],
-        }
+            columns: Vec::new(),
+        };
+        columns.column(None, detail).column(Some(size), aside)
+    }
+
+    fn column(mut self, size: Option<ListSize>, content: gpui::Div) -> Self {
+        let content = content.size_full().into_any_element();
+        self.columns.push(Column { size, content });
+        self
     }
 }
 
@@ -392,13 +342,7 @@ struct Column {
     content: AnyElement,
 }
 
-#[derive(IntoElement)]
-struct Columns {
-    id: ElementId,
-    columns: Vec<Column>,
-}
-
-impl RenderOnce for Columns {
+impl RenderOnce for ListDetail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use super::edge::{EdgeColumn, Side};
         // Fields must take focus during layout, before the accessibility tree is drawn.
@@ -429,16 +373,13 @@ impl RenderOnce for Columns {
                 let room = (spare + size.range.start).max(Pixels::ZERO);
                 let content = column.content;
                 #[cfg(test)]
-                let content = match size.key {
-                    Some(key) => super::target(
-                        div().size_full().child(content),
-                        format!("column {}", key.key),
-                    )
-                    .into_any_element(),
-                    None => content,
-                };
-                let panel =
-                    EdgeColumn::panel(name, size.key, side, size.natural, size.range, window, cx);
+                let content = super::target(
+                    div().size_full().child(content),
+                    format!("column {}", size.key.key),
+                );
+                let natural = size.natural.clamp(size.range.start, size.range.end);
+                let range = size.range.start..=size.range.end;
+                let panel = EdgeColumn::new(size.key, side, natural, range);
                 spare = room - panel.width(room, cx);
                 group = group.child(panel.render(room, content, window, cx));
             } else {

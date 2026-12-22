@@ -76,10 +76,12 @@ pub(crate) fn render(
             window.focus(&focus, cx);
         }
         let open = sections.contains(&owner);
-        let toggle = kit::clicked(cx, move |root| {
+        let toggle = kit::on_edit(cx, move |root, open| {
             let sections = &mut root.pages.trackers.history.open;
-            if !sections.remove(&owner) {
+            if *open {
                 sections.insert(owner.clone());
+            } else {
+                sections.remove(&owner);
             }
         });
         let title = format!("{name} history");

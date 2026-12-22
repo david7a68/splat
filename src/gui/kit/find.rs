@@ -22,20 +22,9 @@ use std::sync::Arc;
 pub use crate::matching::Needle;
 pub use gpui_component::input::{Replace as FindReplace, Search as Find};
 
-gpui::actions!(
-    find_bar,
-    [
-        NextMatch,
-        PreviousMatch,
-        EditMatch,
-        CloseFind,
-        ReplaceMatch,
-        ReplaceAll
-    ]
-);
-
 pub const BAR: &str = "FindBar";
 const REPLACE: &str = "FindReplaceField";
+const FIELD_WIDTH: Pixels = px(160.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarKey {
@@ -43,62 +32,48 @@ pub enum BarKey {
     Previous,
     Edit,
     Close,
+    Replace,
     ReplaceAll,
 }
 
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = find_bar, no_json)]
+struct Press(BarKey);
+
 pub const KEYS: &[KeyRow<BarKey>] = &[
-    KeyRow {
-        action: BarKey::Next,
-        chords: &[Chord::Plain("enter")],
-        words: "The next match",
-    },
-    KeyRow {
-        action: BarKey::Previous,
-        chords: &[Chord::Shift("enter")],
-        words: "The match before",
-    },
-    KeyRow {
-        action: BarKey::Edit,
-        chords: &[Chord::Ctrl("enter")],
-        words: "Edit the current match in the note",
-    },
-    KeyRow {
-        action: BarKey::Close,
-        chords: &[Chord::Plain("escape")],
-        words: "Close the bar; the keyboard goes back to the words",
-    },
-    KeyRow {
-        action: BarKey::ReplaceAll,
-        chords: &[Chord::CtrlAlt("enter")],
-        words: "Replace every editable match",
-    },
+    KeyRow::new(BarKey::Next, &[Chord::Plain("enter")], "The next match"),
+    KeyRow::new(
+        BarKey::Previous,
+        &[Chord::Shift("enter")],
+        "The match before",
+    ),
+    KeyRow::new(
+        BarKey::Edit,
+        &[Chord::Ctrl("enter")],
+        "Edit the current match in the note",
+    ),
+    KeyRow::new(
+        BarKey::Close,
+        &[Chord::Plain("escape")],
+        "Close the bar; the keyboard goes back to the words",
+    ),
+    KeyRow::new(
+        BarKey::ReplaceAll,
+        &[Chord::CtrlAlt("enter")],
+        "Replace every editable match",
+    ),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReplaceKey {
-    Replace,
-}
-
-pub const REPLACE_KEYS: &[KeyRow<ReplaceKey>] = &[KeyRow {
-    action: ReplaceKey::Replace,
-    chords: &[Chord::Plain("enter")],
-    words: "Replace this match and go to the next",
-}];
+pub const REPLACE_KEYS: &[KeyRow<BarKey>] = &[KeyRow::new(
+    BarKey::Replace,
+    &[Chord::Plain("enter")],
+    "Replace this match and go to the next",
+)];
 
 pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
-    let bar = |key| {
-        let action: Box<dyn Action> = match key {
-            BarKey::Next => Box::new(NextMatch),
-            BarKey::Previous => Box::new(PreviousMatch),
-            BarKey::Edit => Box::new(EditMatch),
-            BarKey::Close => Box::new(CloseFind),
-            BarKey::ReplaceAll => Box::new(ReplaceAll),
-        };
-        vec![(action, Some(BAR))]
-    };
-    let replace = |_| vec![(Box::new(ReplaceMatch) as Box<dyn Action>, Some(REPLACE))];
-    let mut all = super::key_table::bindings(KEYS, bar, cx);
-    all.extend(super::key_table::bindings(REPLACE_KEYS, replace, cx));
+    let bind = |context| move |key| vec![(Box::new(Press(key)) as Box<dyn Action>, Some(context))];
+    let mut all = super::key_table::bindings(KEYS, bind(BAR), cx);
+    all.extend(super::key_table::bindings(REPLACE_KEYS, bind(REPLACE), cx));
     all
 }
 
@@ -131,8 +106,6 @@ pub struct Replacer {
 pub enum Replaced {
     Done {
         count: usize,
-        kept_cells: usize,
-        kept_links: usize,
         after: Option<usize>,
     },
     /// The words changed since the matches were drawn.
@@ -142,53 +115,23 @@ pub enum Replaced {
 #[derive(Clone, Copy, Default)]
 struct Told {
     done: usize,
-    cells: usize,
-    links: usize,
     asked: usize,
     read_only: usize,
     changed: bool,
 }
 
 impl Told {
-    fn record(&mut self, result: Replaced) -> Option<usize> {
-        let Replaced::Done {
-            count,
-            kept_cells,
-            kept_links,
-            after,
-        } = result
-        else {
-            self.changed = true;
-            return None;
-        };
-        self.done += count;
-        self.cells += kept_cells;
-        self.links += kept_links;
-        after
-    }
-
     fn words(&self) -> String {
-        let Self {
-            done, cells, links, ..
-        } = *self;
-        if self.changed {
-            return format!("Replaced {done}. The note changed.");
+        let done = format!("Replaced {}.", self.done);
+        let skipped = match self.asked - self.done {
+            _ if self.changed => return done + " The note changed.",
+            0 => String::new(),
+            count => format!(" Skipped {count}. Edit in Source."),
+        };
+        match self.read_only {
+            0 => done + &skipped,
+            count => format!("{done}{skipped} {count} read only."),
         }
-        let targets = if links == 1 { "target" } else { "targets" };
-        let formatted = self.asked - done - cells - links;
-        let skipped = [
-            (
-                links,
-                format!("Skipped {links} link {targets}. Edit in Source."),
-            ),
-            (cells, format!("Skipped {cells} to keep the table intact.")),
-            (formatted, format!("Skipped {formatted} for formatting.")),
-            (self.read_only, format!("{} read only.", self.read_only)),
-        ];
-        let skipped = skipped.into_iter().filter(|(count, _)| *count > 0);
-        skipped.fold(format!("Replaced {done}."), |all, (_, one)| {
-            all + " " + &one
-        })
     }
 }
 
@@ -502,7 +445,13 @@ impl FindHandle {
         let mut caret = None;
         for (replace, ranges) in notes {
             if !ranges.is_empty() {
-                caret = told.record((replace.apply)(&query, &ranges, &with, window, cx));
+                match (replace.apply)(&query, &ranges, &with, window, cx) {
+                    Replaced::Done { count, after } => {
+                        told.done += count;
+                        caret = after;
+                    }
+                    Replaced::Changed => told.changed = true,
+                }
             }
         }
         let mut state = self.state();
@@ -742,7 +691,6 @@ pub struct FindBar {
     id: ElementId,
     handle: FindHandle,
     placeholder: SharedString,
-    stacked: bool,
     editable: bool,
     gap_below: Pixels,
 }
@@ -753,7 +701,6 @@ impl FindBar {
             id: id.into(),
             handle: handle.clone(),
             placeholder: "Find".into(),
-            stacked: false,
             editable: false,
             gap_below: S,
         }
@@ -764,7 +711,7 @@ impl FindBar {
         self
     }
 
-    properties!(placeholder(impl Into<SharedString>), stacked(bool),);
+    properties! { placeholder(impl Into<SharedString>), }
 
     pub fn in_header(mut self) -> Self {
         self.gap_below = px(0.0);
@@ -830,7 +777,6 @@ impl RenderOnce for FindBar {
         let mut state = handle.state();
         let take = std::mem::take(&mut state.take_keyboard);
         let (words, with) = (state.words.clone(), state.with.clone());
-        let told = state.told.is_some();
         let editable = self.editable
             || state.from_editor
             || state.shown.iter().any(|part| part.replace.is_some());
@@ -851,15 +797,9 @@ impl RenderOnce for FindBar {
                     window.refresh();
                 }
             });
-        let count = handle.count_words().map(|count| {
-            let words = super::secondary_text(count);
-            let words = match (self.stacked, told) {
-                (true, _) => words.max_w_full(),
-                (false, true) => words.max_w(relative(0.5)),
-                (false, false) => words.whitespace_nowrap(),
-            };
-            target(words, "Find count")
-        });
+        let count = handle
+            .count_words()
+            .map(|count| target(super::secondary_text(count).max_w_full(), "Find count"));
         let expand = (editable && with.is_none()).then(|| {
             Button::quiet(self.child("show-replace"), "Replace")
                 .hint("Show Replace (Ctrl+H)")
@@ -900,65 +840,38 @@ impl RenderOnce for FindBar {
             button("close", icons::CLOSE, "Close find", "Escape")
                 .on_click(on(handle, FindHandle::close)),
         ];
-        let bar = super::v_flex()
+        let pressed = handle.clone();
+        let bar = super::wrapping_row()
             .key_context(BAR)
             .on_action(handle.on_find())
             .on_action(handle.on_replace())
-            .on_action(on::<NextMatch>(handle, |f, window, _| f.go(true, window)))
-            .on_action(on::<PreviousMatch>(handle, |f, window, _| {
-                f.go(false, window)
-            }))
-            .on_action(on::<EditMatch>(handle, FindHandle::edit_match))
-            .on_action(on::<CloseFind>(handle, FindHandle::close))
-            .on_action(on::<ReplaceMatch>(handle, |f, window, cx| {
-                f.replace(false, window, cx)
-            }))
-            .on_action(on::<ReplaceAll>(handle, |f, window, cx| {
-                f.replace(true, window, cx)
-            }))
+            .on_action(move |Press(key), window, cx| match key {
+                BarKey::Next | BarKey::Previous => pressed.go(*key == BarKey::Next, window),
+                BarKey::Edit => pressed.edit_match(window, cx),
+                BarKey::Close => pressed.close(window, cx),
+                BarKey::Replace | BarKey::ReplaceAll => {
+                    pressed.replace(*key == BarKey::ReplaceAll, window, cx);
+                }
+            })
             .w_full()
             .when(self.editable, |bar| bar.max_w(LIST_MEASURE));
-        if self.stacked {
-            let replace = replace.map(|(field, buttons)| {
-                let buttons = super::button::line(buttons);
-                super::v_flex().gap(XS).child(field.w_full()).child(buttons)
-            });
-            let controls = super::h_flex().gap(XS).ml_auto();
-            let controls = controls.child(options).children(navigation);
-            let row = super::wrapping_row().gap(XS).justify_between();
-            let row = row.children(expand).children(count).child(controls);
-            let bar = bar.gap(XS).pb(S).child(field).children(replace);
-            return bar.child(row).into_any_element();
-        }
-        let row = super::h_flex()
+        let (with, buttons) = replace.unzip();
+        let fields = super::v_flex().gap(XS).flex_1().min_w(FIELD_WIDTH);
+        let controls = super::wrapping_row()
             .gap(XS)
-            .w_full()
-            .child(div().flex_1().min_w_0().self_start().child(field))
+            .ml_auto()
             .children(expand)
-            .children(count);
-        let Some((with, buttons)) = replace else {
-            let row = row.pb(self.gap_below).child(options).children(navigation);
-            return bar.child(row).into_any_element();
-        };
-        // The editor's bar grows upward, so its navigation stays at the bottom. Tab goes from one
-        // field to the next, so the controls come last.
-        let bottom = self.editable;
-        let room = (IconButton::SIZE + XS) * navigation.len() as f32;
-        let aside = if bottom { px(0.0) } else { room };
-        let replace = super::h_flex().gap(XS).w_full().pb(S);
-        let replace = replace.child(with.flex_1().min_w_0()).children(buttons);
-        let corner = || super::h_flex().gap(XS).h(CONTROL_HEIGHT).absolute();
-        let steps = corner().right_0().children(navigation);
-        let steps = if bottom {
-            steps.bottom(S)
-        } else {
-            steps.top_0()
-        };
-        bar.relative()
-            .child(row.pb(S).pr(room.max(aside + IconButton::SIZE + XS)))
-            .child(replace.when(bottom, |row| row.pr(room)))
-            .child(corner().top_0().right(aside).child(options))
-            .child(steps)
+            .children(buttons.into_iter().flatten())
+            .children(count)
+            .child(options)
+            .children(navigation);
+        bar.gap(XS)
+            .pb(self.gap_below)
+            // The editor's bar grows upward, so its navigation stays at the bottom.
+            .when(!self.editable, |bar| bar.items_start())
+            .when(self.editable, |bar| bar.items_end())
+            .child(fields.child(field).children(with))
+            .child(controls)
             .into_any_element()
     }
 }
@@ -970,34 +883,14 @@ pub(super) enum Target {
 }
 
 #[derive(Default)]
-struct Drawn {
+pub(super) struct Drawn {
     targets: Vec<(Target, Bounds<Pixels>)>,
     page: Option<Bounds<Pixels>>,
     layer: Option<usize>,
 }
 
-#[derive(Default)]
-struct Targets(HashMap<AnyWindowHandle, Drawn>);
-
-impl gpui::Global for Targets {}
-
-pub(super) fn forget(id: gpui::WindowId, cx: &mut App) {
-    let targets = &mut cx.default_global::<Targets>().0;
-    targets.retain(|handle, _| handle.window_id() != id);
-}
-
-#[cfg(test)]
-pub(super) fn keeps(id: gpui::WindowId, cx: &App) -> bool {
-    let mut windows = cx
-        .try_global::<Targets>()
-        .into_iter()
-        .flat_map(|t| t.0.keys());
-    windows.any(|handle| handle.window_id() == id)
-}
-
 fn drawn<'a>(window: &Window, cx: &'a mut App) -> &'a mut Drawn {
-    let targets = &mut cx.default_global::<Targets>().0;
-    targets.entry(window.window_handle()).or_default()
+    &mut super::layer::of(window, cx).find
 }
 
 pub fn begin_frame(window: &Window, cx: &mut App) {

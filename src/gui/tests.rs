@@ -1180,9 +1180,8 @@ fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
     let show = |shell: &mut Shell, now: &'static str, own: bool| {
         shell.update(|_, window, cx| {
             *words.borrow_mut() = now.to_owned();
-            match own {
-                true => editor.show_words(now, window, cx),
-                false => editor.show_other_words(now, window, cx),
+            if own {
+                editor.show_words(now, window, cx);
             }
         });
         shell.press("ctrl-z");
@@ -1292,7 +1291,7 @@ fn dialogs() {
 
 fn kit_escape(window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
     kit::menu::any_open(window, cx)
-        || kit::menu::escape_open_popup(window, cx)
+        || kit::menu::close_open_popup(window, cx)
         || kit::dialog::any_open(window, cx)
         || kit::dialog::escape_open_dialog(window, cx)
 }

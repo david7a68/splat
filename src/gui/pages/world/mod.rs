@@ -256,12 +256,11 @@ pub(crate) fn render(
         && let Pane::Note(at) = root.app.world_page.pane(&index)
     {
         let connections = reader::connections(root, &index.items[at], &index, cx);
-        let side = (width * 0.27).clamp(connections_range.start, connections_range.end);
+        let size = kit::ListSize::new(kit::edge::CONNECTIONS, width * 0.27, connections_range);
         kit::ListDetail::with_aside(
             "world-reading",
             pane,
-            side,
-            connections_range,
+            size,
             kit::Pane::form(("world-context", at), &detail_scope()).child(connections),
         )
         .into_any_element()
@@ -278,9 +277,9 @@ pub(crate) fn render(
         list,
     );
     let body = if note {
-        columns.detail(pane).into_any_element()
+        columns.detail(pane)
     } else {
-        columns.inset_detail(pane).into_any_element()
+        columns.inset_detail(pane)
     };
     page.child(div().flex_1().min_h_0().child(body))
         .children(dialog)

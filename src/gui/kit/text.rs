@@ -164,7 +164,3 @@ pub fn path_line(ty: Type, color: Hsla, path: impl Into<SharedString>) -> Div {
         .whitespace_nowrap()
         .text_ellipsis_start()
 }
-
-pub fn any(element: impl IntoElement) -> gpui::AnyElement {
-    element.into_any_element()
-}

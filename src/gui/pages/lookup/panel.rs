@@ -308,6 +308,12 @@ fn search_line(
         Host::Panel => filters::Host::Lookup,
         Host::Tile { .. } => filters::Host::Tile,
     };
+    let empty = lookup.query().is_empty();
+    let name = if reads && empty {
+        "Clear entry"
+    } else {
+        "Clear"
+    };
     let field = TextField::search_for(
         host.id("search"),
         lookup.query().to_owned(),
@@ -317,11 +323,10 @@ fn search_line(
         |root, words| root.app.lookup.set_query(words),
     )
     .focus_selected(focus == SearchFocus::Selected)
-    .clear_with(
-        "lookup-search-clear",
-        reads,
-        kit::on_act(cx, |root| root.app.lookup.clear_search()),
-    )
+    .clearable("lookup-search-clear", name)
+    .when(reads || !empty, |field| {
+        field.on_clear(kit::on_act(cx, |root| root.app.lookup.clear_search()))
+    })
     .on_enter(kit::on_window_act(cx, |root, window, cx| {
         if root.app.lookup.accept_search() {
             super::focus_reader(root, window, cx);

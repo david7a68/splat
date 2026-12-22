@@ -45,9 +45,10 @@ pub(crate) fn event_field(
     let owner = id.to_owned();
     kit::TextField::new(part(id, name), words)
         .name(name)
-        .on_replace(cx, move |root, before, after| {
-            root.app.timeline.replace_text(&owner, field, before, after)
-        })
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            let edit = |event: &mut Event| words.clone_into(field(event));
+            root.app.timeline.edit_event(&owner, edit);
+        }))
 }
 
 pub(super) fn render(
@@ -452,7 +453,20 @@ fn place_field(
         }
     };
     let field = event_field(id, "Where", |event| &mut event.place, words.to_owned(), cx);
-    div().child(field.suggestion_field("Where", names, link))
+    if names.is_empty() {
+        return kit::field("Where", None, None, field).children(link);
+    }
+    let more = kit::IconButton::overflow(part(id, "place-more"), "Similar places");
+    let menu = kit::MenuButton::icon(part(id, "place-names"), more).in_field(field);
+    let menu = names.into_iter().fold(menu, |menu, name| {
+        let owner = id.to_owned();
+        let item = kit::MenuItem::new(name.clone());
+        menu.item(item.on_click(kit::clicked(cx, move |root| {
+            let edit = |event: &mut Event| event.place.clone_from(&name);
+            root.app.timeline.edit_event(&owner, edit);
+        })))
+    });
+    kit::field("Where", None, None, menu)
 }
 
 fn after_field(root: &SplatRoot, id: &str, index: usize, cx: &mut Context<SplatRoot>) -> gpui::Div {

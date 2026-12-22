@@ -1,7 +1,7 @@
 //! The note editor. The Reader draws every block of the note except the open one, which is a text
 //! area in its place. Each edit goes to the caller's draft, which owns the words and their Undo.
 use super::button::element_name;
-use super::field::{self, LinkPress, Links};
+use super::field::{self, Links};
 use super::markdown::{Landing, Markdown, Previews, View, Visual};
 use super::{Chord, KeyRow, find, target};
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt as _};
@@ -110,8 +110,8 @@ pub struct NoteEditor {
     rolls: Option<uuid::Uuid>,
     entry: Option<SharedString>,
     marked_by_caller: bool,
-    /// The editor's own search bar, and whether it stacks in a narrow note.
-    search_bar: Option<bool>,
+    /// The editor draws its own search bar.
+    search_bar: bool,
     separate_results: bool,
     typed_here: bool,
     in_tile: bool,
@@ -135,7 +135,7 @@ impl NoteEditor {
             rolls: None,
             entry: None,
             marked_by_caller: false,
-            search_bar: Some(true),
+            search_bar: true,
             separate_results: false,
             typed_here: false,
             in_tile: false,
@@ -259,13 +259,12 @@ impl NoteEditor {
 
     pub fn find(mut self, find: &find::FindHandle) -> Self {
         self.find = Some(find.clone());
-        self.search_bar = None;
+        self.search_bar = false;
         self
     }
 
-    pub(crate) fn search_in(mut self, find: &find::FindHandle, stack_if_narrow: bool) -> Self {
+    pub(crate) fn search_in(mut self, find: &find::FindHandle) -> Self {
         self.find = Some(find.clone());
-        self.search_bar = Some(stack_if_narrow);
         self
     }
 
@@ -295,7 +294,6 @@ impl NoteEditor {
         let side = gpui_component::Size::XSmall.input_px();
         let gap = super::markdown::SECTION_RULE_GAP + HAIRLINE_WIDTH;
         let rules = rules.then(|| field::section_rules(input.clone(), editor.rules.clone(), gap));
-        let press = editor.press.clone();
         let textarea = Textarea::new(&input)
             .appearance(false)
             .aria_label(self.name.clone().unwrap_or_default())
@@ -325,7 +323,7 @@ impl NoteEditor {
                 marks.update(cx, |state, cx| state.paint_spelling(window, cx));
             }))
             .children(rules)
-            .child(field::caret_mark(field::area_caret(input.clone())))
+            .child(field::caret_mark(input.clone()))
             .capture_any_mouse_down(move |down, window, cx| {
                 let (left, follow) = (down.button == MouseButton::Left, down.modifiers);
                 if !left || follow.secondary(cx) {
@@ -342,7 +340,6 @@ impl NoteEditor {
         let area = field::follow_links_in(
             area,
             &input,
-            &press,
             self.host.links.clone(),
             whole,
             Some(Rc::new(move |byte, window, cx| {
@@ -481,7 +478,7 @@ impl NoteEditor {
         }
     }
 
-    fn with_search(&self, frame: Div, find: &find::FindHandle, narrow: bool) -> Div {
+    fn with_search(&self, frame: Div, find: &find::FindHandle) -> Div {
         let (fill, scrolls) = (self.height == Height::Fill, self.height != Height::Content);
         let frame = frame.when(fill, |frame| frame.flex_1().min_h_0());
         let column = super::v_flex()
@@ -494,8 +491,7 @@ impl NoteEditor {
 
         let bar = super::FindBar::new(self.part("find"), find)
             .editable()
-            .placeholder("Find in note")
-            .stacked(narrow);
+            .placeholder("Find in note");
         let (start, end) = (
             super::layer::scroll_room_start(frame_inset()),
             super::layer::room_end(),
@@ -759,9 +755,8 @@ impl RenderOnce for NoteEditor {
         let short = matches!(self.height, Height::Rows(_));
         let mut frame = keys::keys(frame, &state)
             .children(link_layer::layer(&state, &self.id, short, window, cx));
-        if let Some(stacks) = self.search_bar {
-            let narrow = scroll.bounds().size.width < PANEL_MIN_WIDTH;
-            frame = self.with_search(frame, &find, stacks && narrow);
+        if self.search_bar {
+            frame = self.with_search(frame, &find);
         }
         let frame = target(frame, self.name.clone().unwrap_or_default());
         let frame = target(frame, element_name(&self.id)).into_any_element();
