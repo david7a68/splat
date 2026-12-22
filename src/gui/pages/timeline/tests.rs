@@ -626,6 +626,7 @@ fn a_journeys_checks() {
     shell.click_through(&["Session of this event", "No session"]);
     shell.type_in("Assign session", "Crossing");
     shell.press("enter");
+    dismiss(&mut shell);
     shell.click("Plan “Bridge Ambush”");
     dismiss(&mut shell);
     shell.scroll_into_view("Clear the check for Day 2");
