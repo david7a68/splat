@@ -1,6 +1,6 @@
 //! What a page does to a note editor from outside, in bytes of the whole note.
 use super::link_source::NamePlace;
-use super::state::{Ed, NoteState, Reveal, edit, host, target};
+use super::state::{Ed, NoteState, Reveal, edit, event, host, target};
 use super::{NoteHandle, NoteRead};
 use gpui::{App, AppContext as _, Bounds, Pixels, SharedString, Window, px};
 use gpui_component::input::TextareaState;
@@ -74,13 +74,15 @@ impl NoteHandle {
         cx: &mut App,
     ) -> bool {
         self.focus(window, cx);
-        edit(&self.0, window, cx, |ed| {
+        event(&self.0, window, cx, |ed| {
             ed.resume_name(words, NamePlace::Storyline(task))
         })
     }
 
     pub(crate) fn change_link(&self, at: usize, window: &mut Window, cx: &mut App) -> bool {
-        edit(&self.0, window, cx, |ed| ed.change_link(at))
+        event(&self.0, window, cx, |ed| {
+            !ed.composing() && ed.change_link(at)
+        })
     }
 
     pub(crate) fn insert_link(
@@ -94,7 +96,7 @@ impl NoteHandle {
 
     pub fn pick_link(&self, window: &mut Window, cx: &mut App) -> bool {
         self.focus(window, cx);
-        edit(&self.0, window, cx, |ed| {
+        event(&self.0, window, cx, |ed| {
             !ed.composing() && ed.links_selection(true)
         })
     }
@@ -254,7 +256,7 @@ impl NoteHandle {
         let note = self.clone();
         window.defer(cx, move |window, cx| {
             use gpui::InputHandler as _;
-            if edit(&note.0, window, cx, |ed| ed.dm(|model| target(model))) != kept {
+            if edit(&note.0, window, cx, |ed| target(&ed.model)) != kept {
                 return;
             }
             note.focus(window, cx);
