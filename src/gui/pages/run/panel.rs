@@ -38,7 +38,6 @@ pub(super) fn render(
     root: &SplatRoot,
     run: &Run,
     panel: Panel,
-    creatures: Option<arrivals::CreatureList>,
     width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -144,7 +143,7 @@ pub(super) fn render(
         Panel::Encounter => body.child(prep(run, &scroll, cx)),
         Panel::Groups => {
             let room = inner - theme::SCROLL_BAR_WIDTH;
-            body.children(arrivals::render(run, creatures, room, window, cx))
+            body.children(arrivals::render(run, room, window, cx))
         }
     };
     let footer = match panel {

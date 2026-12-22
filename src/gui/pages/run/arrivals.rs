@@ -1,87 +1,68 @@
 //! Add to fight: a creature to find or make up, the party that is not here, and the groups.
 use super::{on_run, on_run_plain, on_value, run_field};
-use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus, RunCreature};
-use crate::encounter_run::{Field, FocusTarget, Panel, Run, RunGroup};
+use crate::design::memo::Revision;
+use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus};
+use crate::encounter_run::{Field, FocusTarget, Run, RunGroup};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, Styled, Window, div, prelude::*, px,
+    Styled, Window, div, prelude::*, px,
 };
-use std::rc::Rc;
 use theme::{Density, Type, TypeFace, colors};
 use uuid::Uuid;
 
-const CREATURE_ROWS: usize = 8;
+pub(super) const CREATURE: &str = "run-creature-search";
 const TOTAL: Pixels = px(72.0);
 
-pub(super) struct CreatureList {
-    keys: kit::Keys<SplatRoot>,
-    list: Option<AnyElement>,
-    matches: usize,
-    shown: usize,
-}
+struct Creatures;
 
-fn creature_key(creature: &RunCreature) -> String {
-    let entry = &creature.entry;
-    format!("{:?}|{}|{}", creature.source, entry.path, entry.id)
-}
+impl kit::PickerSource<SplatRoot> for Creatures {
+    type Key = usize;
+    type Matches = Vec<usize>;
+    type Revision = Option<Revision>;
 
-pub(super) fn creature_list(
-    root: &mut SplatRoot,
-    cx: &mut Context<SplatRoot>,
-) -> Option<CreatureList> {
-    let shows = |run: &&Run| {
-        run.page.panel == Panel::Groups && !run.page.hide_panel && run.ad_hoc.picked.is_none()
-    };
-    let run = root.app.encounters.run().filter(shows)?;
-    let (matches, shown) = run.creature_matches();
-    let count = matches.len();
-    let pages = &mut root.pages.run;
-    let (index, new) = pages.creature_index.made((matches.revision(), shown), || {
-        let rows = matches.iter().take(shown);
-        rows.map(|creature| Some(SharedString::from(creature_key(creature))))
-            .collect()
-    });
-    if new {
-        pages.creature_keys.reset();
+    fn revision(&self, root: &SplatRoot) -> Self::Revision {
+        Some(root.app.encounters.run()?.creatures.rows().revision())
     }
-    let picked = std::sync::Arc::clone(&matches);
-    let keys = kit::Keys::new(
-        shown,
-        CREATURE_ROWS,
-        |root: &mut SplatRoot| &mut root.pages.run.creature_keys,
-        move |root: &mut SplatRoot, row, _, cx| {
-            if let (Some(run), Some(creature)) = (root.app.encounters.run_mut(), picked.get(row)) {
-                run.ad_hoc.picked = Some(creature.clone());
-            }
-            cx.notify();
-        },
-    )
-    .indexed(move |_| Rc::clone(&index));
-    let row = move |_: &mut SplatRoot, at: usize, _: &mut Window, _: &mut Context<SplatRoot>| {
-        let creature = matches.get(at)?;
-        Some(kit::two_line_row(
-            ElementId::Name(format!("run-creature-{}", creature_key(creature)).into()),
-            creature.entry.name.clone(),
-            creature.detail.clone(),
-            at == 0 && matches.exact == 1,
-        ))
-    };
-    let height = Density::Glance.row();
-    let list =
-        (shown > 0).then(|| keys.list("run-creature-keys", "Creatures", root, height, row, cx));
-    Some(CreatureList {
-        keys,
-        list,
-        matches: count,
-        shown,
-    })
+
+    fn find(&self, root: &SplatRoot, words: &str) -> Vec<usize> {
+        let run = root.app.encounters.run();
+        run.map_or_else(Vec::new, |run| run.creatures.find(words))
+    }
+
+    fn count(&self, found: &Vec<usize>) -> usize {
+        found.len()
+    }
+
+    fn rows(
+        &self,
+        root: &SplatRoot,
+        found: &Vec<usize>,
+        range: std::ops::Range<usize>,
+    ) -> Vec<kit::PickerRow<usize>> {
+        let Some(run) = root.app.encounters.run() else {
+            return Vec::new();
+        };
+        let rows = found.get(range).unwrap_or_default().iter();
+        rows.filter_map(|&key| {
+            let creature = run.creatures.rows().get(key)?;
+            Some(kit::PickerRow {
+                key,
+                words: creature.entry.name.clone().into(),
+                detail: Some(kit::picker::Detail::Words(creature.detail.clone().into())),
+            })
+        })
+        .collect()
+    }
+
+    fn position(&self, _: &SplatRoot, _: &Vec<usize>, _: &usize) -> Option<usize> {
+        None
+    }
 }
 
 pub(super) fn render(
     run: &Run,
-    creatures: Option<CreatureList>,
     room: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -96,7 +77,7 @@ pub(super) fn render(
         .w(block)
         .gap(theme::XS)
         .pb(theme::XS)
-        .child(creature_form(run, creatures, focus, window, cx))
+        .child(creature_form(run, block, focus, window, cx))
         .child(kit::rule())
         .children(party_to_join(run, cx))
         .child(kit::text::group_label("Encounter groups", offer.len()));
@@ -376,70 +357,44 @@ fn escape(
 
 fn creature_form(
     run: &Run,
-    creatures: Option<CreatureList>,
+    room: Pixels,
     focus: Option<ArrivalFocus>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let form = &run.ad_hoc;
-    let mut column = kit::v_flex().gap(theme::XS);
-    if let Some(picked) = &form.picked {
-        let name = kit::text::one_line(Type::Strong, colors().text, picked.entry.name.clone());
-        let change = kit::Button::quiet("run-creature-change", "Change")
-            .name("Choose another creature")
-            .density(Density::Read)
-            .on_click(on_run(cx, Run::change_creature));
-        column = column
-            .child(kit::h_flex().child(name.flex_1().min_w_0()).child(change))
-            .child(kit::secondary_text(picked.detail.clone()));
-    } else {
-        let clear = (!form.query.is_empty()).then(|| {
-            let words = "Clear the creature search";
-            kit::IconButton::new("run-creature-clear", icons::CLOSE, words)
-                .on_click(on_run(cx, Run::change_creature))
-        });
-        let field = kit::TextField::new("run-creature-search", form.query.clone())
-            .search()
-            .placeholder("Find or name a creature…")
-            .name("Find or name a creature")
-            .trailing(div().w(kit::IconButton::SIZE).children(clear))
-            .focus(focus == Some(ArrivalFocus::Search))
-            .on_escape(escape(cx, |run| {
-                let typed = run.ad_hoc.query.clone();
-                if !typed.is_empty() {
-                    run.change_creature();
+    let mut find = kit::Picker::new(CREATURE, "Find or name a creature", Creatures, cx)
+        .create("Make up")
+        .placeholder("Find or name a creature…")
+        .width(room)
+        .on_pick(|root, pick, _, cx| {
+            if let Some(run) = root.app.encounters.run_mut() {
+                match pick {
+                    kit::picker::Pick::Row(at) => run.pick_creature(at),
+                    kit::picker::Pick::Create(name) => run.made_up(&name),
+                    kit::picker::Pick::Clear => {}
                 }
-                typed
-            }))
-            .on_change(on_value(cx, |run, words: &str| {
-                run.ad_hoc.query = words.to_owned();
-                run.ad_hoc.show_all = false;
-            }));
-        let field = match &creatures {
-            Some(creatures) => creatures.keys.field(field, cx),
-            None => div().child(field),
-        };
-        column = column.child(run_field(field));
-        if let Some(creatures) = creatures {
-            column = column.children(creatures.list);
-            if creatures.shown < creatures.matches {
-                let words = format!("Show all {}", creatures.matches);
-                let all = kit::Button::quiet("run-creature-show-all", words)
-                    .density(Density::Read)
-                    .hint("List every creature that matches, without more typing")
-                    .on_click(on_run(cx, |run| run.ad_hoc.show_all = true));
-                column = column.child(all);
             }
+            cx.notify();
+            kit::Answer::Took
+        });
+    let detail = match &form.picked {
+        Some(picked) => {
+            find = find.chosen(picked.entry.name.clone(), None);
+            picked.detail.clone()
         }
-        if form.query.trim().is_empty() && !form.has_overrides() {
-            return column;
+        None if !form.query.is_empty() => {
+            find = find.chosen(form.query.clone(), None);
+            "Made up here. It stays in this fight.".to_owned()
         }
-    }
+        None if !form.has_overrides() => return kit::v_flex().child(find),
+        None => String::new(),
+    };
+    let column = kit::v_flex()
+        .gap(theme::XS)
+        .child(find)
+        .child(kit::secondary_text(detail));
     let add = run.creature_add();
-    if add.made_up && !form.query.trim().is_empty() {
-        let words = "Made up here. It stays in this fight.";
-        column = column.child(kit::secondary_text(words));
-    }
     let label_width = super::measure::width(window, Type::Small, "Initiative").ceil();
     let mut field = |id: &'static str,
                      (label, name): (&'static str, &'static str),
@@ -507,7 +462,6 @@ fn creature_form(
     let button = kit::Button::secondary("run-creature-add", add.label.clone())
         .icon(icons::ADD)
         .fit()
-        .name(format!("Add {} to the initiative list", add.name))
         .density(Density::Read)
         .blocked(blocked.clone())
         .on_click(on_run(cx, Run::add_creature_from_form));

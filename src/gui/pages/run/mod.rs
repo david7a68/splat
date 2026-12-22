@@ -69,8 +69,6 @@ pub struct State {
     side_open: bool,
     begin_focus: Option<gpui::FocusHandle>,
     conditions_focus: Vec<gpui::FocusHandle>,
-    creature_keys: kit::KeyList,
-    creature_index: kit::KeptIndex,
 }
 
 impl State {
@@ -270,7 +268,6 @@ fn with_panel(
     {
         run.refresh_arrivals();
     }
-    let creatures = arrivals::creature_list(root, cx);
     let Some(run) = root.app.encounters.run().filter(|run| !run.page.hide_panel) else {
         return page.into_any_element();
     };
@@ -280,7 +277,7 @@ fn with_panel(
         panel => panel,
     };
     let width = side.width(room, whole, cx);
-    let panel = panel::render(root, run, shown, creatures, width, window, cx);
+    let panel = panel::render(root, run, shown, width, window, cx);
     page.child(div().w(theme::M).flex_none())
         .child(side.column(room, whole).render(room, panel, window, cx))
         .when_some(reading, |page, width| {

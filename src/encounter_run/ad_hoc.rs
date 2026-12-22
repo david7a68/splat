@@ -15,7 +15,6 @@ use std::sync::Arc;
 
 const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
 const DEFAULT_SIDE: &str = "enemies";
-const MATCHES_SHOWN: usize = 5;
 const MAX_HP: i64 = 1_000_000;
 const MAX_AC: i64 = 1000;
 
@@ -26,7 +25,6 @@ pub struct RunCreature {
     pub source: Option<crate::content_workspace::RunSource>,
     pub lower: String,
     pub detail: String,
-    pub hp_missing: bool,
 }
 
 impl RunCreature {
@@ -50,7 +48,6 @@ impl RunCreature {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArrivalFocus {
     Group(uuid::Uuid),
-    Search,
     Hp,
 }
 
@@ -64,12 +61,10 @@ pub struct AdHoc {
     pub ac: String,
     pub total: String,
     pub side: Option<String>,
-    #[serde(skip)]
-    pub show_all: bool,
 }
 
 #[derive(Default)]
-pub(crate) struct RunCreatures {
+pub struct RunCreatures {
     rows: Revised<Vec<Arc<RunCreature>>>,
     names: LiteralIndex,
 }
@@ -84,71 +79,22 @@ impl RunCreatures {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn rows(&self) -> &[Arc<RunCreature>] {
+    pub fn rows(&self) -> &Revised<Vec<Arc<RunCreature>>> {
         &self.rows
     }
-}
 
-#[derive(Default)]
-pub(super) struct CreatureSearch {
-    catalogue: Arc<RunCreatures>,
-    kept: std::cell::RefCell<Option<Arc<CreatureMatches>>>,
-}
-
-impl CreatureSearch {
-    fn matches(&self, query: &str) -> Arc<CreatureMatches> {
-        let typed = query.trim().to_lowercase();
-        let mut kept = self.kept.borrow_mut();
-        if let Some(matches) = kept.as_ref()
-            && matches.typed == typed
-        {
-            return Arc::clone(matches);
+    /// Places in the rows: the exact name first, then names that start with the words.
+    pub fn find(&self, words: &str) -> Vec<usize> {
+        if words.is_empty() {
+            return (0..self.rows.len()).collect();
         }
-        let matches = Arc::new(CreatureMatches::find(&self.catalogue, typed));
-        *kept = Some(Arc::clone(&matches));
-        matches
+        let mut found = self.names.holding_phrase(words);
+        found.sort_by_key(|&at| creature_tier(&self.rows[at].lower, words).unwrap_or(u8::MAX));
+        found
     }
 }
 
-pub struct CreatureMatches {
-    typed: String,
-    rows: Revised<Vec<Arc<RunCreature>>>,
-    pub exact: usize,
-}
-
-impl std::ops::Deref for CreatureMatches {
-    type Target = Revised<Vec<Arc<RunCreature>>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.rows
-    }
-}
-
-impl CreatureMatches {
-    fn find(catalogue: &RunCreatures, typed: String) -> Self {
-        let mut found = match typed.as_str() {
-            "" => Vec::new(),
-            typed => catalogue.names.holding_phrase(typed),
-        };
-        let name = |&at: &usize| catalogue.rows[at].lower.as_str();
-        let start = found.partition_point(|at| name(at) < typed.as_str());
-        let tier = |at: &usize| creature_tier(name(at), &typed);
-        let prefix = found[start..].partition_point(|at| matches!(tier(at), Some(0 | 1)));
-        let exact = found[start..start + prefix].partition_point(|at| tier(at) == Some(0));
-        found[..start + prefix].rotate_left(start);
-        let rows = found.into_iter().map(|at| catalogue.rows[at].clone());
-        Self {
-            rows: Revised::new(rows.collect()),
-            typed,
-            exact,
-        }
-    }
-}
-
-pub struct Checked {
-    creature: Option<Arc<RunCreature>>,
-    name: String,
+struct Checked {
     count: u64,
     hp: Option<i64>,
     ac: Option<i64>,
@@ -229,7 +175,7 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
 }
 
 impl AdHoc {
-    pub(super) fn has_input(&self) -> bool {
+    pub fn has_input(&self) -> bool {
         self.picked.is_some() || !self.query.is_empty() || self.has_overrides()
     }
 
@@ -279,49 +225,24 @@ impl AdHoc {
                 .any(|s| !s.is_empty())
     }
 
-    #[cfg(test)]
-    pub(crate) fn check(&self, known: &[Arc<RunCreature>]) -> Result<Checked, String> {
-        let search = CreatureSearch {
-            catalogue: Arc::new(RunCreatures::new(known.to_vec())),
-            kept: Default::default(),
-        };
-        self.read(&search).1
+    fn name(&self) -> &str {
+        let picked = self.picked.as_ref();
+        picked.map_or(self.query.trim(), |creature| &creature.entry.name)
     }
 
-    fn read(&self, search: &CreatureSearch) -> (Option<Base>, Result<Checked, String>, bool) {
-        let mut creature = self.picked.clone();
-        if creature.is_none() {
-            let matches = search.matches(&self.query);
-            if matches.exact > 1 {
-                let why = "Several creatures have this name. Choose one from the list.";
-                return (None, Err(why.to_owned()), false);
-            }
-            creature = matches.first().filter(|_| matches.exact == 1).cloned();
-        }
-        let base = creature.as_ref().map(|c| c.base(self.side()));
-        let made_up = creature.is_none();
-        let checked = self.checked(creature, base.as_ref());
-        (base, checked, made_up)
-    }
-
-    fn checked(
-        &self,
-        creature: Option<Arc<RunCreature>>,
-        base: Option<&Base>,
-    ) -> Result<Checked, String> {
+    fn checked(&self, base: Option<&Base>) -> Result<Checked, String> {
         let count = number_in(&self.count, "Count", 1..=MAX_COUNT as i64)?.unwrap_or(1) as u64;
         let (hp, ac) = (hit_points(&self.hp)?, armor_class(&self.ac)?);
-        let own = creature.as_ref().map(|c| c.entry.name.as_str());
-        let name = own.unwrap_or(self.query.trim()).to_owned();
+        let name = self.name();
         let mut overrides = Overrides::default();
-        if let (Some(creature), Some(base)) = (&creature, base) {
+        if let (Some(creature), Some(base)) = (&self.picked, base) {
             if hp.or(base.max_hp).is_none() {
                 return Err(format!("{name} has no maximum HP. Type its HP here."));
             }
             let change = |typed: Option<i64>, was: Option<i64>| {
                 typed.filter(|_| typed != was).map(Change::Set)
             };
-            overrides.name = creature.npc_stat.as_ref().map(|_| name.clone());
+            overrides.name = creature.npc_stat.as_ref().map(|_| name.to_owned());
             overrides.max_hp = change(hp, base.max_hp);
             overrides.armor_class = change(ac, base.armor_class);
         } else if name.is_empty() {
@@ -332,8 +253,6 @@ impl AdHoc {
             return Err("Type its HP. A creature made up here has no stat block.".into());
         }
         Ok(Checked {
-            creature,
-            name,
             count,
             hp,
             ac,
@@ -341,17 +260,15 @@ impl AdHoc {
         })
     }
 
-    pub fn group(&self, checked: Checked) -> Arc<RunGroup> {
-        let entry = match &checked.creature {
+    fn group(&self, checked: Checked) -> Arc<RunGroup> {
+        let name = self.name().to_owned();
+        let entry = match &self.picked {
             Some(creature) => creature.definition(),
-            None => {
-                let hp = checked.hp.unwrap_or(1);
-                Arc::new(made_up_entry(&checked.name, hp, checked.ac))
-            }
+            None => Arc::new(made_up_entry(&name, checked.hp.unwrap_or(1), checked.ac)),
         };
         let id = self.arrival.unwrap_or_else(crate::hermetic::new_uuid);
         let member = (entry, checked.count, checked.overrides);
-        one_group(id, self.side(), checked.name, member)
+        one_group(id, self.side(), name, member)
     }
 }
 
@@ -361,24 +278,15 @@ impl Run {
     }
 
     pub fn show_arrivals(&mut self) {
-        self.open_arrivals(if self.ad_hoc.picked.is_some() {
-            ArrivalFocus::Hp
-        } else {
-            ArrivalFocus::Search
-        });
-    }
-
-    fn open_arrivals(&mut self, focus: ArrivalFocus) {
         self.page.show(super::Panel::Groups);
         self.page.wants_side_closed = true;
-        self.page.focus = Some(FocusTarget::Arrival(focus));
+        self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Hp));
     }
 
-    pub fn change_creature(&mut self) {
-        self.ad_hoc.picked = None;
+    pub fn pick_creature(&mut self, at: usize) {
+        self.ad_hoc.picked = self.creatures.rows().get(at).cloned();
         self.ad_hoc.query.clear();
-        self.ad_hoc.show_all = false;
-        self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Search));
+        self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Hp));
     }
 
     pub fn close_arrivals(&mut self) {
@@ -387,11 +295,9 @@ impl Run {
     }
 
     pub fn made_up(&mut self, name: &str) {
-        self.ad_hoc = AdHoc {
-            query: name.to_owned(),
-            ..AdHoc::default()
-        };
-        self.open_arrivals(ArrivalFocus::Hp);
+        self.ad_hoc.picked = None;
+        self.ad_hoc.query = name.to_owned();
+        self.show_arrivals();
     }
 
     pub fn add_to_fight_reason(&self, stat_block: &Entry) -> Option<String> {
@@ -453,12 +359,10 @@ impl Run {
 
 pub struct CreatureAdd {
     pub label: String,
-    pub name: String,
     pub blank: BlankInitiative,
     ready: Result<(Checked, Option<i64>), String>,
     pub hp_hint: String,
     pub ac_hint: String,
-    pub made_up: bool,
 }
 
 impl CreatureAdd {
@@ -469,48 +373,37 @@ impl CreatureAdd {
 
 impl Run {
     pub fn creature_add(&self) -> CreatureAdd {
-        let (base, checked, made_up) = self.ad_hoc.read(&self.creatures);
-        let shown = |value: Option<Option<i64>>, none: &str| {
-            value
-                .flatten()
-                .map_or_else(|| none.to_owned(), |value| value.to_string())
+        let form = &self.ad_hoc;
+        let base = form.picked.as_ref().map(|picked| picked.base(form.side()));
+        let shown = |value: Option<i64>, none: &str| {
+            value.map_or_else(|| none.to_owned(), |value| value.to_string())
         };
-        let hp_hint = shown(base.as_ref().map(|base| base.max_hp), "Needed");
-        let ac_hint = shown(base.as_ref().map(|base| base.armor_class), "None");
-        let blank = self.blank_initiative(
-            self.ad_hoc.side(),
-            base.as_ref().map_or(Some(0), |b| b.initiative_bonus),
-        );
-        let total = blank.total(&self.ad_hoc.total);
-        let name = checked
-            .as_ref()
-            .map_or_else(|_| "this creature".to_owned(), |it| it.name.clone());
-        let mut short = name.clone();
-        if let Some(it) = checked.as_ref().ok().filter(|it| it.count > 1) {
-            short.insert_str(0, &format!("{} × ", grouped_number(it.count)));
+        let bonus = base.as_ref().map_or(Some(0), |base| base.initiative_bonus);
+        let blank = self.blank_initiative(form.side(), bonus);
+        let ready = if self.takes_arrivals() {
+            form.checked(base.as_ref())
+                .and_then(|checked| Ok((checked, blank.total(&form.total)?)))
+        } else {
+            Err(ENDED.into())
+        };
+        let mut label = "Add ".to_owned();
+        if let Ok((checked, _)) = &ready
+            && checked.count > 1
+        {
+            label.push_str(&format!("{} × ", grouped_number(checked.count)));
         }
-        let label = match total {
-            Ok(Some(total)) => format!("Add {short} at {total}"),
-            Ok(None) if blank == BlankInitiative::Roll => format!("Add {short} and roll"),
-            _ => format!("Add {short}"),
-        };
-        let ready = match (checked, total) {
-            _ if !self.takes_arrivals() => Err(ENDED.into()),
-            (Err(why), _) => Err(why),
-            (_, Err(why)) => Err(why.into()),
-            (_, Ok(None)) if blank == BlankInitiative::Required => {
-                Err("It has no initiative bonus. Type a total.".into())
-            }
-            (Ok(checked), Ok(total)) => Ok((checked, total)),
-        };
+        label.push_str(form.name());
+        match &ready {
+            Ok((_, Some(total))) => label.push_str(&format!(" at {total}")),
+            Ok((_, None)) if blank == BlankInitiative::Roll => label.push_str(" and roll"),
+            _ => {}
+        }
         CreatureAdd {
             label,
-            name,
             blank,
             ready,
-            hp_hint,
-            ac_hint,
-            made_up,
+            hp_hint: shown(base.as_ref().and_then(|base| base.max_hp), "Needed"),
+            ac_hint: shown(base.as_ref().and_then(|base| base.armor_class), "None"),
         }
     }
 
@@ -522,27 +415,6 @@ impl Run {
         if self.try_command(Command::Join(group, total, Joins::Creature)) {
             self.ad_hoc = AdHoc::default();
         }
-    }
-
-    pub(crate) fn set_creatures(&mut self, catalogue: &Arc<RunCreatures>) {
-        if self.creatures.catalogue.rows.revision() != catalogue.rows.revision() {
-            self.creatures = CreatureSearch {
-                catalogue: Arc::clone(catalogue),
-                kept: Default::default(),
-            };
-        }
-    }
-
-    pub fn creature_matches(&self) -> (Arc<CreatureMatches>, usize) {
-        let matches = self.creatures.matches(&self.ad_hoc.query);
-        let count = matches.len();
-        let most = if self.ad_hoc.show_all {
-            count
-        } else {
-            MATCHES_SHOWN
-        };
-        let shown = count.min(most);
-        (matches, shown)
     }
 }
 

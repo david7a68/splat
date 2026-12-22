@@ -309,7 +309,7 @@ pub struct Run {
     pub copy_failure: Option<String>,
     pub groups: Option<Arc<Vec<Arc<RunGroup>>>>,
     pub scale: Option<Arc<crate::difficulty::Scale>>,
-    creatures: ad_hoc::CreatureSearch,
+    pub creatures: Arc<ad_hoc::RunCreatures>,
     pub planned: PlannedGroups,
     pub ad_hoc: ad_hoc::AdHoc,
     pub party: Option<Arc<Vec<Arc<RunCreature>>>>,

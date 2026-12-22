@@ -2266,7 +2266,6 @@ impl Creature {
                 &self.detail,
                 self.source.as_deref(),
             ),
-            hp_missing: self.hp_missing,
         })
     }
 
@@ -6915,7 +6914,7 @@ impl Encounters {
             && !run.reads_from(snapshot.revision)
         {
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
-            run.set_creatures(snapshot.run_creatures());
+            run.creatures = Arc::clone(snapshot.run_creatures());
             run.party = Some(Arc::clone(snapshot.run_party()));
             let template = snapshot.templates.first_with_id(run.source);
             let source = template.zip(self.active.as_ref());
