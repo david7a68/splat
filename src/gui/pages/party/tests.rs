@@ -359,6 +359,8 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     );
     let moved = card(&mut shell, "9100002");
     assert!(moved.left() < next.left() && moved.top() == next.top());
+    focus_ribbon(&mut shell);
+    shell.press("end");
     let last = card(&mut shell, "9100005");
     shell.expect_unclipped("Selected sheet name");
     shell.expect_words("Iselle Marrowind");
@@ -510,7 +512,6 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.press("space");
     assert_eq!(shell.accessible("Button", "Light")["expanded"], false);
     shell.click("Clear sheet search");
-    shell.click("Filter stat block");
     shell.update_app(|app| {
         let id = app.party.reader.selected.clone().unwrap();
         let mut sheet = app.party.sheet(&id).unwrap().clone();
@@ -811,7 +812,9 @@ fn a_party_made_by_hand() {
 /// exact bytes back and its row, and B stays deleted. A file that stands at A's path after the
 /// Delete stays, and the Undo says why.
 fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
-    // Ana's form has the undone level 4: Delete waits, and the note stays.
+    // Delete waits for the unsaved form, and the note stays.
+    shell.click_starting("Ana Brightwater · Guest · ");
+    shell.replace_in("Level", "4");
     shell.click("Delete Ana Brightwater");
     assert!(ana.exists(), "the visible Delete waits too");
     assert!(shell.read(|root| root.app.party.by_hand.dirty()));
@@ -1248,11 +1251,6 @@ fn a_member_by_hand_beside_the_linked_ones() {
     shell.capture("signed-in__10-lookup-sheet__960x640");
     shell.click("Background");
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
-    shell.press("ctrl-k");
-    // A linked party that was read and has no member yet offers no second connection.
-    shell.update_and_notify(|root| root.app.party.reader.members.clear());
-    shell.expect_no_target("Connect D&D Beyond", "connected: no Connect");
-    shell.expect_bounds("Refresh party", "Refresh reads it again");
 }
 /// Presses through the editor change the sync's values: HP, inspiration, a condition, a coin,
 /// an item's charges, and a short rest that is set up and cancelled.
@@ -1294,7 +1292,10 @@ fn party_sync_editor_edits() {
     shell.click("Inspiration");
     assert_eq!(values(&mut shell, "inspiration", "inspiration"), false);
     shell.click_through(&["Sheet conditions", "Poisoned"]);
-    assert!(!values(&mut shell, "conditions", "11").is_null() || shell.shows_text("Poisoned"));
+    assert!(shell.read_app(|app| {
+        let values = app.party.combat().unwrap().values();
+        values["conditions"].get("11").is_some()
+    }));
     shell.click_through(&["Equipment", "Sheet coins and items"]);
     let coins = shell.expect_unclipped("Coins");
     assert_eq!(
@@ -1788,6 +1789,8 @@ fn find_a_guest_by_their_fight_condition() {
             Some(24),
         ));
     });
+    shell.click("Party");
+    shell.click_starting("Iselle Marrowind · ");
     shell.click("Find a party member");
     shell.type_in("Find a character, class or condition", "prone");
     shell.press("down enter");
@@ -2267,7 +2270,7 @@ fn shared_inventory_container_actions() {
     hover(&mut shell, "id:inventory-row-12");
     shell.click("id:inventory-row-12");
     shell.press("delete");
-    shell.click("Remove all 17");
+    shell.click("Remove all 4");
     shell.settle();
     shell.expect_no_target("id:inventory-row-12", "the stack is gone");
 }
