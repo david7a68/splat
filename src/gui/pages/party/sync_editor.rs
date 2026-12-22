@@ -127,11 +127,7 @@ pub(crate) fn panel(
     let c = colors();
     let unstarted = CombatSync::default();
     let sync = sync.unwrap_or(&unstarted);
-    let mut column = kit::v_flex().gap(XS).children(
-        sync.action_blocker()
-            .filter(|_| party.is_some_and(|state| state.choose_dice.is_some()))
-            .map(|reason| kit::help(format!("Cannot open the short rest. {reason}"))),
-    );
+    let mut column = kit::v_flex().gap(XS);
     if !sync.enabled {
         return column.child(kit::help(match host {
             Host::Party(_) => "Turn on Combat sync for the party to edit linked sheets. Each fight has its own sync setting.",
@@ -366,29 +362,10 @@ fn form(
     let edit =
         |act: fn(&mut SheetAction)| host.press(cx, move |sync| sync.form.iter_mut().for_each(act));
     let (title, take, note) = match form {
-        SheetAction::RestoreLife { full } => {
+        SheetAction::RestoreLife { .. } => {
             question = format!("Restore {target} to life on D&D Beyond? You cannot undo it.");
-            let amounts = kit::Segmented::new(
-                host.id("restore-amount"),
-                ["1 HP", "Full HP"],
-                usize::from(*full),
-            );
-            fields = fields.child(amounts.on_select(kit::on_edit(
-                cx,
-                move |root, choice: &usize| {
-                    host.with(root, |sync| {
-                        if let Some(SheetAction::RestoreLife { full }) = &mut sync.form {
-                            *full = *choice == 1;
-                        }
-                    });
-                },
-            )));
-            let take = if *full {
-                "Restore full HP"
-            } else {
-                "Restore 1 HP"
-            };
-            ("Restore to life?", take, "Choose how many HP to restore.")
+            let note = "Choose how many HP to restore.";
+            ("Restore to life?", "Restore full HP", note)
         }
         SheetAction::ShortRest {
             hit_dice,
@@ -459,6 +436,15 @@ fn form(
         }
     };
     let close = kit::on_act(cx, move |root| host.with(root, CombatSync::cancel_rest));
+    let send = |part, label, all| {
+        let button = Button::destructive(host.id(part), label).blocked(blocker);
+        button.on_click(host.press(cx, move |sync| {
+            if let Some(SheetAction::RestoreLife { full }) = &mut sync.form {
+                *full = all;
+            }
+            let _ = sync.take_rest();
+        }))
+    };
     let dialog = kit::Dialog::new(host.id("recovery"), title)
         .on_escape(close)
         .child(fields)
@@ -467,14 +453,14 @@ fn form(
         .action(
             Button::secondary(host.id("cancel-rest"), "Cancel")
                 .on_click(host.press(cx, CombatSync::cancel_rest)),
-        )
-        .action(
-            Button::destructive(host.id("take-rest"), take)
-                .blocked(blocker)
-                .on_click(host.press(cx, |sync| {
-                    let _ = sync.take_rest();
-                })),
         );
+    let dialog = match form {
+        SheetAction::RestoreLife { .. } => {
+            dialog.action(send("restore-one", "Restore 1 HP", false))
+        }
+        _ => dialog,
+    };
+    let dialog = dialog.action(send("take-rest", take, true));
     Some(dialog.present(window, cx))
 }
 

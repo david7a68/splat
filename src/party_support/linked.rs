@@ -134,20 +134,10 @@ impl Party {
         self.campaign.is_some_and(|id| !self.sync_off.contains(&id))
     }
 
-    fn label(&self, owner: &SheetOwner, sheet: &Linked) -> String {
-        let same = |other: &&Linked| other.name == sheet.name;
-        if self.linked.values().filter(same).count() < 2 {
-            return sheet.name.clone();
-        }
-        let (campaign, character) = (owner.campaign, owner.character);
-        let name = &sheet.name;
-        format!("{name} · D&D Beyond campaign {campaign} · Character {character}")
-    }
-
     pub fn request_combat_sync(&mut self, enabled: bool) {
         if !enabled {
-            let sheets = self.linked.iter();
-            let sheets = sheets.map(|(owner, sheet)| (self.label(owner, sheet), &sheet.sync));
+            let sheets = self.linked.values();
+            let sheets = sheets.map(|sheet| (sheet.name.clone(), &sheet.sync));
             self.stopping = unfinished(sheets);
         }
         if self.stopping.is_none() {
@@ -272,12 +262,8 @@ impl Party {
             let sync = &sheet.sync;
             let advice = if campaign != Some(owner.campaign) {
                 "Link the original D&D Beyond campaign to compare these values."
-            } else if !self.connected {
-                "Connect in Settings to compare these values with the sheet."
-            } else if !owner.available(&self.reader) {
-                "This sheet is unavailable. Refresh the party to read it again."
             } else if !sync.enabled {
-                "Turn on Combat sync for the party to compare the values."
+                "Connect, refresh the party and turn on Combat sync to compare these values."
             } else if sync.read_only() {
                 "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
             } else if sync.state() == SyncState::Conflict {
@@ -288,7 +274,7 @@ impl Party {
             Some(PendingSheet {
                 owner,
                 values: sync.sheet_edits()?.descriptions(),
-                name: self.label(&owner, sheet),
+                name: sheet.name.clone(),
                 advice,
             })
         })

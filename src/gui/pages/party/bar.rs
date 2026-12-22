@@ -94,7 +94,7 @@ pub(super) fn render(
         .w(room - beside)
         .overflow_hidden()
         .children(shown)
-        .children((!hidden.is_empty()).then(|| more_members(root, hidden, window, cx)));
+        .children((!hidden.is_empty()).then(|| more_members(hidden, window, cx)));
     let source = words.map(|words| {
         let color = theme::color(source.color);
         let status = kit::status(&kit::Status::new(source.icon, words.to_owned(), color));
@@ -121,12 +121,7 @@ pub(super) fn render(
         .into_any_element()
 }
 
-fn more_members(
-    root: &SplatRoot,
-    hidden: &[Glance],
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn more_members(hidden: &[Glance], window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lines = hidden
         .iter()
         .map(|glance| format!("{} · {}", glance.name, glance.facts()[0]));
@@ -136,15 +131,9 @@ fn more_members(
     let opener = menu_id.clone();
     let more = cell("party-bar-more".into()).child(kit::secondary_text(count.clone()));
     let words = lines.join("\n");
-    let more = preview(
-        root,
-        more,
-        "party-bar-more",
-        (words, "party-bar-more-list"),
-        window,
-        cx,
-    )
-    .on_click(move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx));
+    let tip = (words, "party-bar-more-list");
+    let more = preview(more, "party-bar-more", tip, window, cx)
+        .on_click(move |_, window, cx| kit::menu::open_popup(opener.clone(), window, cx));
     let label = format!("{count}: {}", lines.join("; "));
     let more = kit::named_target(more, gpui::Role::Button, label);
     let stack = kit::v_flex().flex_none().child(kit::target(more, count));
@@ -196,41 +185,27 @@ fn item(
     let row = row.children(line(parts));
     let details = format!("party-bar-details-{}", glance.id);
     let member = glance.id.clone();
-    let row = preview(root, row, &id, (hover, &details), window, cx)
+    let row = preview(row, &id, (hover, &details), window, cx)
         .on_click(cx.listener(move |root, _, _, cx| super::open_member(root, member.clone(), cx)));
     kit::named_target(row, gpui::Role::Button, label).into_any_element()
 }
 
 fn preview(
-    root: &SplatRoot,
     row: gpui::Stateful<gpui::Div>,
     id: &str,
     (words, target): (String, &str),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<gpui::Div> {
-    let id = ElementId::Name(id.to_owned().into());
-    let focus = kit::focus::own_stop(&id, window, cx);
-    let here = if window.last_input_was_keyboard() {
-        focus.is_focused(window)
-    } else {
-        root.pages.party.hovered_bar.as_ref() == Some(&id)
-    };
-    let show = here && !kit::menu::any_open(window, cx);
-    let key = id.clone();
-    let hover = kit::on_edit(cx, move |root: &mut SplatRoot, over: &bool| {
-        let hovered = &mut root.pages.party.hovered_bar;
-        if *over || hovered.as_ref() == Some(&key) {
-            *hovered = over.then(|| key.clone());
-        }
-    });
-    let target = SharedString::from(target.to_owned());
+    let focus = kit::focus::own_stop(&ElementId::Name(id.to_owned().into()), window, cx);
+    let keyboard = focus.is_focused(window) && window.last_input_was_keyboard();
+    let words = SharedString::from(words);
+    let tip = (keyboard && !kit::menu::any_open(window, cx))
+        .then(|| kit::tooltip::focus_tip(words.clone(), target.to_owned()));
     kit::focus::tab_stop(row, &focus, kit::focus::Ring::Edge, window, cx)
-        .on_hover(hover)
-        .when(show, |row| {
-            row.relative()
-                .child(kit::tooltip::anchored_named(id, words, target))
-        })
+        .with_tooltip(words)
+        .relative()
+        .children(tip)
 }
 
 pub(crate) struct Parts {

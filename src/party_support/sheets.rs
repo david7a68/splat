@@ -300,7 +300,7 @@ impl Party {
         let hand = |g: &Glance| g.by_hand && g.hp_from == HpFrom::Sheet;
         let kinds: BTreeSet<_> = glances.iter().map(|g| (&g.hp_from, hand(g))).collect();
         let kinds: Vec<_> = kinds.into_iter().collect();
-        let (icon, mut word, mut short) = match kinds.as_slice() {
+        let (icon, word, short) = match kinds.as_slice() {
             [] | [(HpFrom::Sheet, false)] => {
                 let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
                 let oldest = sheets.min_by_key(|record| record.source.fetched_at);
@@ -310,13 +310,13 @@ impl Party {
                         icon: fresh.icon,
                         word: format!("Oldest sheet read {}", record_age(oldest)),
                         short: "Sheets",
-                        sheet_age: Some(compact_age(age(oldest))),
+                        sheet_age: Some(record_age(oldest)),
                         color: fresh.color,
                     };
                 }
                 (icons::WARN, "No sheets yet".to_owned(), "No sheets")
             }
-            [(from, _)] | [(from, _), (HpFrom::Sheet, false)] => match from {
+            [(from, _)] => match from {
                 HpFrom::Fight => (icons::RUN, "From the open fight".into(), "This fight"),
                 HpFrom::LongRest => (icons::LONG_REST, "After the long rest".into(), "Long rest"),
                 HpFrom::Tonight(name) => (icons::ENCOUNTERS, format!("After {name}"), "Last fight"),
@@ -327,10 +327,6 @@ impl Party {
                 (icons::PARTY, words.into(), "Mixed HP")
             }
         };
-        if let [_, (HpFrom::Sheet, false)] = kinds.as_slice() {
-            word += ", else as each sheet says";
-            short = "Fights and sheets";
-        }
         Source {
             icon,
             word,
@@ -460,15 +456,6 @@ pub fn fetch_age(seconds: u64) -> String {
         3600..86400 => format!("{} h ago", seconds / 3600),
         86400..172800 => "1 day ago".into(),
         _ => format!("{} days ago", seconds / 86400),
-    }
-}
-
-fn compact_age(seconds: u64) -> String {
-    match seconds {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m", seconds / 60),
-        3600..86400 => format!("{}h", seconds / 3600),
-        _ => format!("{}d", seconds / 86400),
     }
 }
 

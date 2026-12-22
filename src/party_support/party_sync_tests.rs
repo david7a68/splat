@@ -382,10 +382,10 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     reader.members = vec![member("12"), member("13"), member("14")];
     reader.selected = Some("12".into());
     reader.note_change("13");
-    assert!(reader.due.is_some());
+    assert_eq!(reader.due.len(), 2);
     let taken = |reader: &mut Reader| reader.take_changed().into_iter().collect::<Vec<_>>();
     assert_eq!(taken(&mut reader), ["13"]);
-    reader.followup = None;
+    reader.due.clear();
     assert_eq!(taken(&mut reader), ["13"]);
     assert!(taken(&mut reader).is_empty());
     let ctx = StateContext::new();
@@ -407,7 +407,7 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     );
     assert_eq!(taken(&mut reader), ["12", "13", "14"]);
     // Someone new: the roster is read, and no sheet is owed yet.
-    reader.followup = None;
+    reader.due.clear();
     taken(&mut reader);
     reader.note_change("99");
     assert!(taken(&mut reader).is_empty());
@@ -497,9 +497,12 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
         Session::for_test_epoch(2, INTERVAL, SAFETY_READ),
         &StateContext::new(),
     );
-    assert!(reader.due.is_some(), "another sign-in cannot take the read");
+    assert!(
+        !reader.due.is_empty(),
+        "another sign-in cannot take the read"
+    );
     reader.refresh_by_hand(session, &StateContext::new());
-    assert!(reader.due.is_none(), "a new press starts the read");
+    assert!(reader.due.is_empty(), "a new press starts the read");
     reader.connection = live_rolls::Connection::Interrupted;
     // The stream is down. Away from the page, a sheet waits for the safety read.
     reader.last_check = Some(now);

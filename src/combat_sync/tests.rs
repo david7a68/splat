@@ -52,7 +52,7 @@ impl Transport for Fake {
                 source.raw_fetched_at,
                 source.fetched_at,
             )?;
-            self.remote.attach(record);
+            self.remote.record = Some(record.into());
         }
         Ok(self.remote.clone())
     }

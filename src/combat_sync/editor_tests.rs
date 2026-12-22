@@ -90,7 +90,7 @@ fn editable_slots_follow_the_sheet_pools() {
         );
     }
     let remote = sync.remote.as_mut().unwrap();
-    remote.attach(record);
+    remote.record = Some(record.into());
     let pact = json!({"level1":0, "level2":0, "level3":0, "level4":0, "level5":0});
     remote.groups.insert("pact".into(), pact.clone());
     sync.desired.insert("pact".into(), pact);

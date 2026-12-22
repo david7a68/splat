@@ -53,8 +53,11 @@ fn answer(root: &mut SplatRoot, choose_dice: bool, cx: &mut Context<SplatRoot>) 
     if let Some(id) = root.app.answer_rest(choose_dice, &ctx) {
         super::open_member(root, id.clone(), cx);
         if root.app.party.selected_sheet() == Some(id.as_str()) {
-            root.pages.party.choose_dice = root.app.party.selected_owner();
             super::show_sync(root);
+            let owner = root.app.party.selected_owner();
+            if let Some(sync) = owner.and_then(|owner| root.app.party.editor_mut(owner)) {
+                sync.open_rest(false);
+            }
         }
     }
     cx.notify();

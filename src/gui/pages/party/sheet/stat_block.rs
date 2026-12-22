@@ -48,20 +48,18 @@ type Levels<'a> = BTreeMap<Option<u64>, Level<'a>>;
 struct Sheet<'a> {
     root: &'a SplatRoot,
     record: &'a EntitySnapshot,
-    place: &'a str,
     search: String,
     filter: Option<SpellFilter>,
     run: bool,
 }
 
 impl<'a> Sheet<'a> {
-    fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &'a str, run: bool) -> Self {
+    fn new(root: &'a SplatRoot, record: &'a EntitySnapshot, place: &str, run: bool) -> Self {
         let (words, filter) = query(searched(root, place).unwrap_or_default());
         let search = words.to_lowercase();
         Self {
             root,
             record,
-            place,
             search,
             filter,
             run,
@@ -185,32 +183,19 @@ impl<'a> Sheet<'a> {
         entries.map(key).collect()
     }
 
-    fn actions(
-        &self,
-        attacks: Vec<Attack>,
-        spells: usize,
-        cx: &Context<SplatRoot>,
-    ) -> Option<gpui::Div> {
-        let count = spells + attacks.iter().filter(|a| a.chip.can_preview()).count();
+    fn actions(&self, attacks: Vec<Attack>, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         let entries = self.entries(1);
         let filtered = self.filtered();
-        if filtered && count == 0 && attacks.is_empty() && entries.is_empty() {
+        if filtered && attacks.is_empty() && entries.is_empty() {
             return None;
         }
         let key = self.key("actions");
         let open = self.open(&key);
-        let under = format!("{spells} under Spellcasting");
-        let mut header = title("Actions")
-            .child(count_label("Attacks", count))
-            .children((spells > 0).then(|| kit::secondary_text(under)));
+        let count = kit::text::group_label("Attacks", attacks.len());
+        let mut header = title("Actions").child(count);
         if !filtered && !entries.is_empty() {
             let words = format!("Action descriptions {}", entries.len());
-            let shown =
-                crate::design::count(entries.len(), "character action", "character actions");
-            let fold = FoldHeading::new(id(key.clone()), words, open)
-                .on_toggle(toggle(key, cx))
-                .child(kit::text(Type::Small, colors().accent, shown));
-            header = header.child(fold);
+            header = header.child(self.fold_link(key, &words, cx));
         }
         let tiles = attacks.into_iter().map(|attack| {
             kit::flex_row()
@@ -280,9 +265,7 @@ impl<'a> Sheet<'a> {
             let fold = FoldHeading::new(id(key.clone()), "Casting details", open)
                 .on_toggle(toggle(key, cx))
                 .child(kit::text(Type::Small, colors().accent, words));
-            let closed = !self.run && searched(self.root, self.place).is_none();
-            let filters = closed.then(|| spell_filters(self.root, self.place, cx));
-            header = header.child(fold).children(filters);
+            header = header.child(fold);
         }
         let mut list = kit::v_flex().gap(L);
         let mut reader = None;
@@ -374,10 +357,6 @@ impl<'a> Sheet<'a> {
         let name = &spell.entry.name;
         let owner = self.record.definition.splat_id;
         let part = |part: &str| id(format!("{}-{part}", spell.key));
-        let level = match spell.entry.level {
-            Some(0) => "Cantrip".to_owned(),
-            level => level_name(level),
-        };
         let lookup = self.root.app.lookup.index().and_then(|index| {
             let to = index.bold_name(name);
             let at = to.object().and_then(|id| index.position(id))?;
@@ -405,7 +384,7 @@ impl<'a> Sheet<'a> {
             .child(text.max_w(READER_MEASURE))
             .child(kit::markdown::select::end());
         let reveal = self.run && self.root.pages.party.reveals(&spell.key);
-        let title = action_tile::spell_heading(name.clone(), level)
+        let title = action_tile::spell_heading(name.clone(), level_name(spell.entry.level))
             .relative()
             .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
             .children(lookup)
@@ -493,14 +472,6 @@ fn title(name: &'static str) -> gpui::Div {
     row.child(kit::text::stat_heading(name))
 }
 
-fn count_label(title: &'static str, count: usize) -> gpui::Div {
-    if count == 0 {
-        kit::text::group_label(format!("{title} 0"), 0)
-    } else {
-        kit::text::group_label(title, count)
-    }
-}
-
 fn level_name(level: Option<u64>) -> String {
     match level {
         Some(0) => "Cantrips".to_owned(),
@@ -532,9 +503,7 @@ pub(super) fn body(
     let sheet = Sheet::new(root, record, &place, false);
     let spells = entries(root, record, SPELLS_PAGE);
     let (attacks, levels) = sheet.groups(&spells);
-    let rolls = levels.values().flat_map(|level| &level.spells);
-    let rolls = rolls.filter(|spell| spell.attack.as_ref().is_some_and(|a| a.chip.can_preview()));
-    let actions = sheet.actions(attacks, rolls.count(), cx);
+    let actions = sheet.actions(attacks, cx);
     let (casting, reader) = sheet.casting(levels, cx).unzip();
     let traits = sheet.traits(cx);
     let equipped = sheet.equipped();

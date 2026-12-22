@@ -209,10 +209,6 @@ impl Remote {
         }
     }
 
-    pub fn attach(&mut self, record: EntitySnapshot) {
-        self.record = Some(Arc::new(record));
-    }
-
     pub fn check_rest_dice(&self, hit_dice: &BTreeMap<u64, i64>) -> Result<(), String> {
         for (class, spend) in hit_dice {
             let dice = self.hit_dice.iter().find(|dice| dice.class == *class);
@@ -427,7 +423,7 @@ impl Transport for Live {
             record.stat("max_hp").ok_or("Missing maximum HP.")?,
             &record.source.raw,
         )?;
-        remote.attach(record);
+        remote.record = Some(Arc::new(record));
         Ok(remote)
     }
 

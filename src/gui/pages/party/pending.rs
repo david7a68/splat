@@ -3,18 +3,11 @@ use super::{SplatRoot, kit};
 use crate::gui::theme::{L, READER_MEASURE, S, Type, XS, colors};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled};
 
-pub(super) fn pane(
-    root: &SplatRoot,
-    connected: bool,
-    linked: bool,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let party = &root.app.party;
     let mut changes = kit::v_flex().gap(L).pt(S).max_w(READER_MEASURE);
-    let mut link = false;
     for sheet in party.pending_sheets() {
         let owner = sheet.owner;
-        link |= party.reader.remote_campaign() != Some(&*owner.campaign.to_string());
         let id = |part| {
             let id = format!("party-review-{part}-{}-{}", owner.campaign, owner.character);
             ElementId::Name(id.into())
@@ -49,18 +42,10 @@ pub(super) fn pane(
         .name("Back to the party")
         .icon(super::icons::HISTORY_BACK)
         .on_click(kit::clicked(cx, |root| root.pages.party.reviewing = false));
-    let connect = (!connected).then(|| super::connect("party-review-connect", cx));
-    let refresh = (connected && linked).then(|| super::refresh_party(root, cx));
     let title = splat_party::combat_sync::UNSENT_SHEET_CHANGES;
     kit::v_flex()
         .size_full()
-        .child(
-            kit::button::inset_toolbar(back)
-                .flex_wrap()
-                .children(refresh)
-                .children(link.then(|| super::link_campaign(cx)))
-                .children(connect),
-        )
+        .child(kit::button::flush_line([back]))
         .child(kit::text(Type::Section, colors().text, title))
         .child(kit::scroll_column("party-review-scroll", changes))
         .into_any_element()

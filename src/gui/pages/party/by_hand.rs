@@ -1,6 +1,6 @@
 //! The form of a party member made by hand.
 use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
 use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
 
@@ -99,12 +99,7 @@ fn heading(root: &SplatRoot, draft: &Draft, cx: &Context<SplatRoot>) -> gpui::Di
     } else {
         super::NEW_CHARACTER
     };
-    let picture = if draft.of.is_some() {
-        kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size)
-    } else {
-        let icon = kit::icon(icons::PARTY, Type::Title, c.muted);
-        kit::h_flex().size(size).justify_center().child(icon)
-    };
+    let picture = kit::portrait(member.and_then(|m| m.portrait.as_deref()), title, size);
     let conditions = draft.id().map(|id| super::conditions(root, id, None));
     let words = kit::v_flex()
         .flex_1()

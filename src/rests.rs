@@ -267,25 +267,19 @@ impl crate::Splat {
 
     fn rest_targets(&self, who: &Who) -> Vec<Target> {
         let members = self.party.reader.members.iter();
-        let members: Vec<_> = members
-            .filter(|member| !matches!(who, Who::One(id) if member.id != *id))
-            .collect();
-        let target = |member: &&splat_party::party_sync::Member| {
-            let (id, name) = (&member.id, &member.name);
-            let twins = members.iter().filter(|other| other.name == *name).count();
-            Target {
-                id: id.clone(),
-                name: match twins {
-                    1 => name.clone(),
-                    _ => format!("{name} ({id})"),
-                },
-                to: match self.sheet_holds(id) {
-                    Some(why) => Err(why),
-                    None => Ok(self.party.reader.sheets[id].source.campaign_id.clone()),
-                },
-            }
+        let members = members.filter(|m| !matches!(who, Who::One(id) if m.id != *id));
+        let target = |member: &splat_party::party_sync::Member| Target {
+            id: member.id.clone(),
+            name: member.name.clone(),
+            to: match self.sheet_holds(&member.id) {
+                Some(why) => Err(why),
+                None => Ok(self.party.reader.sheets[&member.id]
+                    .source
+                    .campaign_id
+                    .clone()),
+            },
         };
-        members.iter().map(target).collect()
+        members.map(target).collect()
     }
 
     pub(crate) fn rest_on_sheets(&self, who: &Who) -> bool {

@@ -273,7 +273,7 @@ impl<'a> Member<'a> {
         format!("{} {part}", self.glance.name)
     }
 
-    fn subtitle(&self, condition: Option<&String>) -> gpui::Div {
+    fn subtitle(&self) -> gpui::Div {
         let c = colors();
         let line = kit::h_flex()
             .h(Type::Small.line_px())
@@ -281,24 +281,23 @@ impl<'a> Member<'a> {
             .whitespace_nowrap();
         let small =
             |color, words: &SharedString| kit::text::one_line(Type::Small, color, words.clone());
-        if let Some(status) = &self.attention {
-            return line.child(small(status.color, &status.word));
-        }
+        let attention = self.attention.as_ref();
         let line = line
+            .children(attention.map(|status| small(status.color, &status.word).flex_none()))
             .children(self.guest.then(|| kit::secondary_text("Guest").flex_none()))
             .children(
                 self.manual
                     .then(|| kit::icon(icons::EDIT, Type::Small, c.muted)),
             );
-        if let Some(condition) = condition {
-            let words = small(c.participant.condition, &condition.clone().into()).min_w_0();
-            return line.child(kit::target(words, self.part("first condition")));
+        if !self.conditions.is_empty() {
+            let words = small(c.participant.condition, &self.conditions.join(" · ").into());
+            return line.child(kit::target(words.min_w_0(), self.part("conditions")));
         }
         let summary = self.source.as_ref().unwrap_or(&self.summary);
         line.child(small(c.muted, &summary.clone().into()).min_w_0())
     }
 
-    fn health(&self, conditions: &[String], room: Pixels) -> gpui::Div {
+    fn health(&self, room: Pixels) -> gpui::Div {
         let c = colors();
         let g = self.glance;
         let small = |color, words: String| kit::text(Type::Small, color, words).flex_none();
@@ -307,19 +306,13 @@ impl<'a> Member<'a> {
             .flex_none()
             .child(kit::hp::readout(g.hp, g.max_hp, Type::Small))
             .children((g.temp > 0).then(|| small(c.hp.temp, format!("+{}", g.temp))));
-        let short = g.temp == 0 && conditions.is_empty() && room >= px(140.);
-        let named = short || room >= px(190.) || g.hp == Some(0);
+        let named = (g.temp == 0 && room >= px(140.)) || room >= px(190.) || g.hp == Some(0);
         let state = kit::hp::word(g.hp, g.max_hp).map(|(icon, word, color)| {
             if named {
                 small(color, word.to_owned())
             } else {
                 kit::icon(icon, Type::Small, color)
             }
-        });
-        let words = (!conditions.is_empty()).then(|| {
-            let words = conditions.join(" · ");
-            let words = kit::text::one_line(Type::Small, c.participant.condition, words);
-            kit::target(words.min_w_0(), self.part("conditions"))
         });
         let ac = small(c.muted, format!("AC {}", known(g.ac)));
         kit::h_flex()
@@ -328,7 +321,6 @@ impl<'a> Member<'a> {
             .justify_between()
             .child(kit::target(hp, self.part("HP")))
             .children(state)
-            .children(words)
             .child(kit::target(ac, self.part("AC")))
     }
 
@@ -360,16 +352,12 @@ impl<'a> Member<'a> {
             let words = kit::text::one_line(Type::Small, c.text, words);
             kit::target(words.min_w_0(), self.part(word))
         });
-        let (condition, rest) = match self.conditions.split_first() {
-            Some((first, rest)) if self.attention.is_none() => (Some(first), rest),
-            _ => (None, self.conditions.as_slice()),
-        };
         let column = kit::v_flex()
             .w_full()
             .whitespace_nowrap()
             .child(name)
-            .child(self.subtitle(condition))
-            .child(self.health(rest, room))
+            .child(self.subtitle())
+            .child(self.health(room))
             .child(kit::hp::bar(g.hp, g.max_hp, g.temp, room))
             .child(kit::h_flex().w_full().justify_between().children(stats));
         let id = format!("party-member-{}", g.id);

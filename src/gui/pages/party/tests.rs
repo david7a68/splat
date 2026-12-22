@@ -117,8 +117,7 @@ fn list_and_sheet() {
         }
         shell.capture(&format!("party__{step}__1200x800"));
         if tab == "Stat block" {
-            shell.expect_unclipped("Attacks 2");
-            shell.expect_words("1 under Spellcasting");
+            shell.expect_unclipped("Attacks 1");
             tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
             shell.expect_target("Sheet roll", "attacks answer under the sheet name");
@@ -127,7 +126,7 @@ fn list_and_sheet() {
         }
     }
     shell.click("Stat block");
-    // Two descriptions, nine usable attacks and an imported attack with no roll.
+    // Two descriptions, eight attacks and an imported attack with no roll.
     shell.update_app(|app| {
         let id = app.party.reader.selected.clone().unwrap();
         let mut sheet = app.party.sheet(&id).unwrap().clone();
@@ -146,17 +145,15 @@ fn list_and_sheet() {
             .push(serde_json::json!({"name": "No roll"}));
         app.party.take_read(sheet);
     });
-    shell.click("Filter stat block");
-    shell.expect_bounds("Attacks 9", "only rollable tiles count");
+    shell.expect_bounds("Attacks 8", "an attack with no roll has no tile");
     shell.expect_bounds("Action descriptions 2", "descriptions count separately");
     shell.type_in("Filter this page", "fire bolt");
-    shell.expect_unclipped("Attacks 1");
+    shell.expect_unclipped("Fire Bolt");
     shell.expect_no_target("Dagger", "the filter hides the first tile");
     shell.capture("party__04c-filtered-attack__1200x800");
     shell.replace_in("Filter this page", "2d10");
     shell.expect_unclipped("Fire Bolt");
     shell.replace_in("Filter this page", "disengage");
-    shell.expect_words("Attacks 0");
     shell.target_starting("Disengage");
     shell.replace_in("Filter this page", "illusion");
     shell.expect_unclipped("Ash Veil · 30 ft · Action · Concentration · School: Illusion");
@@ -167,7 +164,7 @@ fn list_and_sheet() {
     shell.expect_unclipped("Clear sheet search");
     shell.click("Filter this page");
     shell.press("ctrl-a backspace");
-    shell.expect_bounds("Attacks 9", "clearing restores the available tiles");
+    shell.expect_bounds("Attacks 8", "clearing restores the available tiles");
     shell.click("Stat block");
     // Offline, the connection link replaces Refresh.
     shell.expect_unclipped("Connect D&D Beyond");
@@ -356,23 +353,12 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.press("down enter");
     assert_eq!(chosen(&mut shell), "9100003");
     card(&mut shell, "9100003");
-    // A filter keeps the page's place, also beside Lookup.
     shell.press("ctrl-k");
     shell.expect_unclipped("Sheet comparisons");
-    shell.click("Filter stat block");
-    let point = shell.expect_unclipped("party-sheet-body").center();
-    shell.scroll(
-        point,
-        gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120.))),
-        Default::default(),
-    );
-    let before = shell.expect_bounds("party-stats", "the unfiltered overview");
     shell.type_in("Filter this page", "absent");
     shell.expect_words(&crate::design::no_matches("actions, spells or traits"));
     shell.capture("party-ribbon__lookup-empty__960x640");
     shell.click("Clear sheet search");
-    assert_eq!(shell.expect_bounds("party-stats", "the overview"), before);
-    shell.click("Filter stat block");
     shell.press("ctrl-k escape");
     focus_ribbon(&mut shell);
     shell.press("home right enter");
@@ -464,7 +450,6 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     let mut shell = party("party-disclosures");
     shell.screen_reader();
     shell.click_starting("Iselle Marrowind · ");
-    shell.click("Filter stat block");
     shell.type_in("Filter this page", "light");
     tab_to_entry(&mut shell, "Light");
     shell.press("enter");
@@ -943,7 +928,6 @@ fn party_sync_editor() {
         |shell: &mut Shell| shell.read_app(|app| app.party.combat().unwrap().awaiting_action());
     shell.click("Restore to life…");
     assert!(shell.has_text(|s| s.contains(&target) && s.contains("D&D Beyond")));
-    shell.click("Full HP");
     shell.expect_unclipped("Restore full HP");
     shell.capture("signed-in__05b-restore-life__960x640");
     shell.press("escape");
@@ -1061,12 +1045,6 @@ fn a_member_by_hand_beside_the_linked_ones() {
         item.contains("Made by hand") && !item.contains("from the sheet"),
         "manual HP has no linked source: {item}"
     );
-    let at = shell.bounds(&item).expect("its item").center();
-    // Hover updates the party bar. Dispatch with the root free for its listener.
-    shell.pointer_batch(vec![pointer::hover(at)]);
-    let tip = shell.expect_unclipped(&format!("party-bar-details-{id}"));
-    assert!(tip.bottom() <= shell.expect_unclipped("party-bar-items").top());
-    shell.capture("signed-in__11-hand-hp-hover__960x640");
     shell.click("Party");
     shell = shell.reopen("signed-in-hand");
     shell.wait_until("the linked members on restart", sheet_ready);
@@ -1162,7 +1140,7 @@ fn party_sync_editor_edits() {
     );
     // Off is the whole party's choice. It keeps the edits, and a read does not turn it on.
     shell.click("Combat sync");
-    shell.expect_contains("keeps the edits");
+    shell.expect_contains("Splat keeps the changes");
     shell.press("escape");
     assert!(shell.read_app(|app| app.party.combat_sync()));
     shell.click_through(&["Combat sync", "Stop sync", "Refresh party"]);
@@ -1237,7 +1215,9 @@ fn party_sheet_review() {
     assert!(shell.read_app(|app| app.party.combat().unwrap().values().is_empty()));
     read_sheet(&mut shell);
     shell.click_through(&["Increase Temporary HP", "Combat sync"]);
-    assert!(shell.has_text(|text| text.contains(&first) && text.contains(&second)));
+    for name in [&first, &second] {
+        shell.expect_words(&crate::combat_sync::unsent(name));
+    }
     shell.click_through(&["Stop sync", "DM screen"]);
     for (id, held) in [(&a, true), (&b, true), (&c, false)] {
         let why = shell.update_app(|app| app.rest_blocker(&Who::One(id.clone())));
@@ -1744,8 +1724,9 @@ fn shared_inventory_keeps_its_place() {
         "the next key acts on the same stack after returning from a sheet"
     );
     shell.press("escape home");
-    shell.right_click("id:inventory-row-201");
-    shell.click("Add item to Backpack #201…");
+    let bag = shell.expect_unclipped("id:inventory-row-201").center();
+    shell.pointer_batch(vec![pointer::hover(bag)]);
+    shell.click("Add item to Backpack #201");
     shell.type_in("Search D&D Beyond items", "scroll 7");
     shell.press("down down");
     shell.click_starting("Iselle Marrowind · ");
@@ -1882,24 +1863,19 @@ fn shared_inventory_container_actions() {
     shell.click("Add item to Backpack #201");
     shell.expect_words("Adding to Backpack #201");
     shell.type_in("Search D&D Beyond items", "backpack");
-    shell.click("Search D&D Beyond items");
     shell.expect_words("Loose items only");
     shell.press("down enter");
     shell.expect_words("Containers and packs go in Loose items.");
     shell.press("escape");
-    shell.click("Search D&D Beyond items");
-    shell.press("ctrl-a backspace");
-    shell.type_in("Search D&D Beyond items", "rope");
+    shell.replace_in("Search D&D Beyond items", "rope");
     shell.press("down enter");
     assert_eq!(destination(&mut shell), Some(201));
-    shell.press("escape");
-    shell.click("id:inventory-row-definition-2-2");
     shell.click("Add 1");
     shell.settle();
     shell.expect_words("Added 1 × Hempen rope to Backpack #201.");
     shell.click("Back to inventory");
     hover(&mut shell, "id:inventory-row-16");
-    shell.expect_words("This item is in use");
+    shell.expect_words("This item is in use. Release it on D&D Beyond first.");
     shell.expect_no_target(
         "Increase Tinderbox count in Backpack #202",
         "the item is in use",
@@ -1916,18 +1892,11 @@ fn shared_inventory_container_actions() {
     shell.expect_words("Enter a whole number.");
     assert!(shell.read_app(|app| !app.party.reader.inventory.writing()));
     shell.click("Add item");
-    shell.type_in("Search D&D Beyond items", "rope");
-    shell.press("down enter");
-    assert_eq!(
-        destination(&mut shell),
-        None,
-        "the general Add starts in Loose items"
-    );
+    shell.click("id:inventory-row-definition-2-2");
+    assert_eq!(destination(&mut shell), None, "the general Add is loose");
     shell.click("Put in");
     shell.capture("party-inventory__destination__960x640");
-    shell.click("Backpack #201");
-    shell.expect_unclipped("Add 1");
-    shell.click("Add 1");
+    shell.click_through(&["Backpack #201", "Add 1"]);
     shell.settle();
     shell.expect_words("Added 1 × Hempen rope to Backpack #201.");
     shell.click("Back to inventory");
@@ -1945,11 +1914,6 @@ fn shared_inventory_container_actions() {
     shell.click("Remove item");
     shell.settle();
     shell.expect_no_target("id:inventory-row-203", "the empty pouch was removed");
-    shell.right_click("id:inventory-row-201");
-    shell.capture("party-inventory__container-menu__960x640");
-    shell.press("escape shift-f10 down enter");
-    shell.expect_words("Adding to Backpack #201");
-    shell.click("Back to inventory");
     shell.type_in("Filter party inventory", "absent");
     shell.expect_words("No items match. Try fewer words.");
 }

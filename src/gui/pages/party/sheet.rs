@@ -2,12 +2,12 @@
 //! own actions (`page_body`).
 mod stat_block;
 mod stats;
+use crate::gui::SplatRoot;
 use crate::gui::kit::{self, FoldHeading, Link, Segmented, TextField};
 use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S,
     SCROLL_BAR_WIDTH, Type, XS, colors,
 };
-use crate::gui::{SplatRoot, icons};
 use crate::rolls::RollSource;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
@@ -86,17 +86,10 @@ fn spell_filters(root: &SplatRoot, place: &str, cx: &Context<SplatRoot>) -> kit:
         let words = choice.map_or("All spells", SpellFilter::words);
         let search = choice.map_or_else(|| rest.to_owned(), |_| format!("{words}: {rest}"));
         let search = Some((place.to_owned(), search));
-        let item = kit::MenuItem::new(words)
-            .checked(selected == choice)
-            .on_click(kit::clicked(cx, move |root| {
-                root.pages.party.search.clone_from(&search);
-            }));
-        menu.item(match choice {
-            Some(SpellFilter::Prepared) => {
-                item.detail("Includes always prepared spells. Cantrips need no preparation.")
-            }
-            _ => item,
-        })
+        let item = kit::MenuItem::new(words).checked(selected == choice);
+        menu.item(item.on_click(kit::clicked(cx, move |root| {
+            root.pages.party.search.clone_from(&search);
+        })))
     })
 }
 
@@ -107,7 +100,6 @@ fn search_field(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let words = searched(root, &place).unwrap_or_default().to_owned();
-    let focus = root.pages.party.focus_search.take();
     let field = TextField::search_for(
         id(place.clone()),
         words,
@@ -117,28 +109,15 @@ fn search_field(
         move |root, words| root.pages.party.search = Some((place.clone(), words.to_owned())),
     );
     let field = field.clearable("sheet-clear-text", "Clear sheet search");
-    let field = div().flex_1().min_w_0().child(field.focus(focus));
+    let field = div().flex_1().min_w_0().child(field);
     let row = kit::h_flex().gap(S).max_w(READER_MEASURE).pt(XS);
     row.child(field)
-}
-
-/// The short rest that the DM asked for elsewhere opens when the sheet can take one.
-fn follow_rest_request(root: &mut SplatRoot) {
-    let editing = root.pages.party.page == SYNC_PAGE;
-    let asked = root.pages.party.choose_dice.filter(|_| editing);
-    root.pages.party.choose_dice = asked.filter(|owner| {
-        let sync = root.app.party.editor_mut(*owner);
-        sync.is_some_and(|sync| {
-            sync.open_rest(false);
-            sync.form.is_none()
-        })
-    });
 }
 
 pub(super) fn view(
     root: &mut SplatRoot,
     connected: bool,
-    widths: super::Widths,
+    whole: Pixels,
     inventory: Option<AnyElement>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -148,25 +127,25 @@ pub(super) fn view(
         let words = "Select a character to read their sheet.";
         return kit::text(Type::Body, c.muted, words).into_any_element();
     };
-    follow_rest_request(root);
     let page = root.pages.party.page;
     let editing = page == SYNC_PAGE;
     let root: &SplatRoot = root;
     let state = &root.pages.party;
     let record = root.app.party.sheet(&selected);
-    let separate = !widths.narrow() && (record.is_some() || inventory.is_some());
-    let beside = widths.stats() + M + HAIRLINE_WIDTH;
-    let room = widths.room - if separate { beside } else { Pixels::ZERO };
+    let separate = !super::narrow(whole) && (record.is_some() || inventory.is_some());
+    let beside = super::stats_width(whole);
+    let room = match separate {
+        true => whole - beside - M - HAIRLINE_WIDTH,
+        false => whole,
+    };
     let inner = room - SCROLL_BAR_WIDTH - S;
     let place = record
         .map(|record| place("party", record, page))
         .unwrap_or_default();
-    let search = searched(root, &place);
-    let no_search = search.is_none_or(|words| words.trim().is_empty());
+    let no_search = searched(root, &place).is_none_or(|words| words.trim().is_empty());
     let mut side = inventory;
     let mut column = kit::v_flex().flex_1().min_w_0().h_full();
     let mut body = kit::v_flex().pt(XS).pr(S).pb(S);
-    let mut stat_search = None;
     let mut spell_reader = None;
     if let Some(record) = record {
         let now = root.app.party.sheet_hp(&state.fight, record);
@@ -184,7 +163,7 @@ pub(super) fn view(
                 room,
                 compact: window.viewport_size().height <= px(700.),
             };
-            stats.panel(root, cx)
+            stats.panel()
         };
         let summary = identity(root, record, &selected, separate);
         if !separate {
@@ -199,50 +178,36 @@ pub(super) fn view(
         } else if side.is_some() {
             body = body.child(summary);
         } else {
-            let panel = panel(widths.stats() - SCROLL_BAR_WIDTH - XS);
+            let panel = panel(beside - SCROLL_BAR_WIDTH - XS);
             let pane = kit::Pane::new(id(format!("party-stats-{selected}")))
                 .flush()
                 .header(summary)
                 .child(div().pr(XS).child(panel));
             side = Some(pane.into_any_element());
         }
-        stat_search = (page == 0).then(|| {
-            let next = search.is_none().then(|| (place.clone(), String::new()));
-            kit::IconButton::new("party-stat-search", icons::SEARCH, "Filter stat block")
-                .toggled(search.is_some())
-                .on_click(kit::clicked(cx, move |root| {
-                    let state = &mut root.pages.party;
-                    state.focus_search.set(next.is_some());
-                    state.search.clone_from(&next);
-                }))
-        });
     }
-    let search_width = stat_search
-        .as_ref()
-        .map_or(Pixels::ZERO, |_| kit::IconButton::SIZE);
     let chosen = PARTY_PAGES.iter().position(|(at, _)| *at == page);
     let pages = PARTY_PAGES.map(|(_, words)| words);
     let tabs = Segmented::new("party-sheet-pages", pages, chosen.unwrap_or(0));
     let tabs = tabs.on_select(kit::on_edit(cx, |root, index: &usize| {
         choose_page(root, PARTY_PAGES[*index].0);
     }));
-    let tight = tabs.width(window) > room - search_width;
+    let tight = tabs.width(window) > room;
     let tabs = if tight { tabs.small() } else { tabs };
-    let tabs = kit::h_flex()
-        .justify_between()
-        .flex_none()
-        .child(div().flex_1().min_w_0().child(tabs))
-        .children(stat_search);
+    let tabs = kit::h_flex().flex_none().child(tabs);
     column = column.child(tabs).child(kit::rule());
     if editing {
         body = body.child(sync_body(root, connected, window, cx));
     } else if let Some(record) = record {
+        let hint = match page {
+            0 => "Find actions, spells or traits…".to_owned(),
+            _ => format!("Find {}…", SHEET_PAGES[page].1.to_lowercase()),
+        };
+        if page != BACKGROUND_PAGE {
+            let filters = (page == 0).then(|| spell_filters(root, &place, cx));
+            column = column.child(search_field(root, place, hint, cx).children(filters));
+        }
         if page == 0 {
-            if search.is_some() {
-                let hint = "Find actions, spells or traits…".to_owned();
-                let field = search_field(root, place.clone(), hint, cx);
-                column = column.child(field.child(spell_filters(root, &place, cx)));
-            }
             let (block, reader) = stat_block::body(root, record, inner, cx);
             body = body.child(block);
             spell_reader = reader;
@@ -252,10 +217,6 @@ pub(super) fn view(
                     .child(technical(root, record, &selected, cx));
             }
         } else {
-            if page != BACKGROUND_PAGE {
-                let hint = format!("Find {}…", SHEET_PAGES[page].1.to_lowercase());
-                column = column.child(search_field(root, place, hint, cx));
-            }
             body = body.child(page_body(root, record, page, None, cx));
         }
     } else if !root.app.party.reader.loading() {
@@ -267,25 +228,17 @@ pub(super) fn view(
         let host = super::sync_editor::Host::Party(owner);
         super::sync_editor::result(host, root.app.party.combat(), cx)
     });
-    let mut pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope)
+    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope)
         .child(body)
         .messages(results);
-    if !separate && page == 0 && no_search {
-        pane = pane.scroll(&state.overview_scroll);
-    }
-    let frame = if spell_reader.is_some() && !no_search {
-        pane = pane.fit();
-        kit::v_flex().min_h_0()
-    } else {
-        div().flex_1().min_h_0()
-    };
+    let pane = div().flex_1().min_h_0().child(pane);
     let column = column
-        .child(kit::target(frame.child(pane), "party-sheet-body"))
+        .child(kit::target(pane, "party-sheet-body"))
         .children(spell_reader);
     kit::tabs::scope(kit::flex_row(), "party-sheet-pages")
         .size_full()
         .when_some(side, |row, side| {
-            row.child(div().w(widths.stats()).h_full().flex_none().child(side))
+            row.child(div().w(beside).h_full().flex_none().child(side))
                 .child(div().h_full().w(HAIRLINE_WIDTH).mr(M).bg(c.hairline))
         })
         .child(column)
@@ -405,7 +358,7 @@ pub(crate) fn page_body(
         });
         let compared = comparisons(record, live.hp, live.max_hp, live.temporary_hp);
         let page = kit::v_flex().relative().gap(S).child(measure);
-        let page = page.child(compared).child(stats.panel(root, cx));
+        let page = page.child(compared).child(stats.panel());
         return page.into_any_element();
     }
     let host = run.as_ref().map_or("party", |_| "run");
@@ -683,14 +636,7 @@ fn technical(
         let copy = reader.campaign_path();
         let copy = copy.map(|root| record.campaign_path(root));
         let copy = copy.map(|path| format!("Campaign copy: {}", path.display()));
-        let cache = reader.local_scope().and_then(|scope| {
-            let cache = crate::hermetic::character_cache().ok()?;
-            cache
-                .path(scope, &source.campaign_id, &source.character_id)
-                .ok()
-        });
-        let cache = cache.map(|path| format!("Local copy: {}", path.display()));
-        let lines = checked.iter().cloned().chain(copy).chain(cache);
+        let lines = checked.iter().cloned().chain(copy);
         lines
             .map(|line| kit::help(line).into_any_element())
             .collect()

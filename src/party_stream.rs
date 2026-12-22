@@ -232,18 +232,7 @@ fn detail(roll: &Value, private: bool) -> String {
             .join(", ")
     };
     let kind = words(&roll["rollKind"]);
-    let shorthand = match kind {
-        Some("advantage") => "2d20kh1",
-        Some("disadvantage") => "2d20kl1",
-        _ => "",
-    };
-    let formula = words(&roll["diceNotationStr"]).map(|formula| {
-        let tail = formula
-            .strip_prefix(shorthand)
-            .filter(|_| !shorthand.is_empty());
-        let tail = tail.filter(|tail| tail.is_empty() || tail.starts_with(['+', '-']));
-        tail.map_or_else(|| formula.to_owned(), |tail| format!("2d20{tail}"))
-    });
+    let formula = words(&roll["diceNotationStr"]).map(str::to_owned);
     let notation = &roll["diceNotation"];
     let sets = notation["set"].as_array().into_iter().flatten();
     let sets = sets.filter_map(|set| {

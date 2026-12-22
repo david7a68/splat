@@ -80,23 +80,18 @@ pub fn technical(record: &EntitySnapshot) -> Vec<String> {
         lines.extend(check(record, &entry));
         lines.extend(import(&entry));
     }
-    let modified = source.raw["dateModified"].as_str();
     lines.extend([
         format!(
             "Last read {} UTC. Source details {} UTC.",
             calendar_time(source.fetched_at),
             calendar_time(source.raw_fetched_at),
         ),
-        modified.map_or_else(String::new, |at| {
-            format!("Beyond source modification: {at}")
-        }),
         format!("Local creature UUID: {}", record.definition.splat_id),
         format!(
             "Source character: {} · Campaign: {}",
             source.character_id, source.campaign_id
         ),
     ]);
-    lines.retain(|line| !line.is_empty());
     lines
 }
 

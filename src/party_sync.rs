@@ -367,7 +367,6 @@ pub struct Reader {
     /// started. What that read says about them is older.
     newer: BTreeSet<String>,
     pub selected: Option<String>,
-    preferred: Option<String>,
     pub revision: crate::design::memo::Revised<u64>,
     pub loaded: bool,
     pub online_ids: BTreeSet<String>,
@@ -375,15 +374,13 @@ pub struct Reader {
     pub connection: live_rolls::Connection,
     pub rolls: live_rolls::History,
     reconnect_at: Option<Instant>,
-    stream_failures: u32,
-    /// A read that something asked for.
-    due: Option<Instant>,
+    /// The reads that something asked for.
+    due: Vec<Instant>,
     by_hand: bool,
     pub on_page: bool,
     /// The members that changed on D&D Beyond. Its computed sheet can come later than the news,
-    /// so they stay for the follow-up read.
+    /// so they stay until the last read that is due.
     changed: BTreeSet<String>,
-    followup: Option<Instant>,
     last_check: Option<Instant>,
     cooldown: Option<Instant>,
     last_roster: Option<Instant>,
@@ -398,7 +395,7 @@ impl Reader {
         ctx: &StateContext,
         login: Option<&Login>,
         campaign: Option<(Uuid, String, PathBuf)>,
-        preferred: Option<&str>,
+        opened: Option<&str>,
         visible: bool,
     ) {
         let scope = campaign.map(|(local, remote, path)| Scope {
@@ -410,7 +407,7 @@ impl Reader {
         if scope != self.scope {
             *self = Self {
                 scope,
-                preferred: preferred.map(str::to_owned),
+                selected: opened.map(str::to_owned),
                 ..Self::default()
             };
             self.load_cache(ctx);
@@ -532,9 +529,6 @@ impl Reader {
             }
             self.tick_inventory(session, ctx);
         }
-        if self.followup.is_some_and(|t| t <= Instant::now()) {
-            self.due = self.followup.take();
-        }
         if let Some(session) = session
             && self.wants_refresh(Instant::now())
         {
@@ -551,19 +545,21 @@ impl Reader {
         let owed: Vec<_> = changed.map(|m| m.id.clone()).collect();
         if owed.is_empty() && id != "*" {
             self.last_roster = None;
-            self.due = Some(Instant::now());
+            self.due = vec![Instant::now()];
         } else {
-            self.due = Some(Instant::now() + Duration::from_millis(750));
-            self.followup = Some(Instant::now() + Duration::from_secs(5));
+            let after = |wait| Instant::now() + Duration::from_millis(wait);
+            self.due = vec![after(750), after(5000)];
         }
         self.changed.extend(owed);
     }
 
     fn take_changed(&mut self) -> BTreeSet<String> {
-        if self.followup.is_some() {
-            return self.changed.clone();
+        let now = Instant::now();
+        self.due.retain(|due| *due > now);
+        if self.due.is_empty() {
+            return std::mem::take(&mut self.changed);
         }
-        std::mem::take(&mut self.changed)
+        self.changed.clone()
     }
 
     fn wants_refresh(&self, now: Instant) -> bool {
@@ -571,7 +567,7 @@ impl Reader {
         let every = if watched { INTERVAL } else { SAFETY_READ };
         self.pending.is_none()
             && self.cooldown.is_none_or(|t| t <= now)
-            && (self.due.is_some_and(|t| t <= now)
+            && (self.due.iter().any(|t| *t <= now)
                 || self
                     .last_check
                     .is_none_or(|t| now.duration_since(t) >= every))
@@ -596,7 +592,7 @@ impl Reader {
         if self.refresh_wait().is_some() {
             return;
         }
-        self.due = None;
+        let changed = self.take_changed();
         self.last_check = Some(Instant::now());
         if cfg!(any(test, feature = "test-support")) {
             for id in self.replacing().cloned().collect::<Vec<_>>() {
@@ -608,7 +604,7 @@ impl Reader {
         }
         self.newer.clear();
         let mut ids: BTreeSet<_> = self.replacing().cloned().collect();
-        ids.extend(self.take_changed());
+        ids.extend(changed);
         ids.extend(self.selected.clone());
         let full = full || self.selected.is_none();
         self.by_hand = by_hand;
@@ -658,9 +654,7 @@ impl Reader {
     fn install_members(&mut self, members: Vec<Member>) {
         self.members = members;
         let contains = |id: &String| self.members.iter().any(|m| m.id == *id);
-        if self.preferred.as_ref().is_some_and(contains) {
-            self.selected = self.preferred.take();
-        } else if !self.selected.as_ref().is_some_and(contains) {
+        if !self.selected.as_ref().is_some_and(contains) {
             self.selected = self.members.first().map(|m| m.id.clone());
         }
     }
@@ -689,7 +683,7 @@ impl Reader {
         match event {
             Event::Cache(result) => {
                 self.glances_changed();
-                self.due = Some(Instant::now());
+                self.due.push(Instant::now());
                 match result {
                     Ok(records) => {
                         for sheet in &records {
@@ -726,7 +720,6 @@ impl Reader {
                     _ => true,
                 });
                 self.install_members(members);
-                self.preferred = None;
                 self.loaded = true;
                 self.last_roster = Some(Instant::now());
             }
@@ -856,7 +849,7 @@ impl Reader {
         let conflict = self.conflicts.get_mut(id);
         if let Some(conflict) = conflict.filter(|conflict| conflict.path == shown) {
             conflict.replacing = true;
-            self.due = Some(Instant::now());
+            self.due.push(Instant::now());
         }
     }
 
@@ -871,10 +864,9 @@ impl Reader {
     }
 
     pub fn select(&mut self, id: String) {
-        self.preferred = None;
         if self.selected.as_ref() != Some(&id) {
             self.selected = Some(id);
-            self.due = Some(Instant::now());
+            self.due.push(Instant::now());
         }
     }
 }
