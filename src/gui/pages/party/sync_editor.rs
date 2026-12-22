@@ -308,10 +308,11 @@ fn life(
     for step in steps {
         grid = grid.child(step_row(host, sync, step, columns, window, cx));
     }
+    let blocked = sync.edit_blocker("inspiration");
     grid.children(editor.inspiration.map(|on| {
         kit::h_flex().child(
             host.check("inspiration", "Inspiration", on)
-                .blocked(sync.edit_blocker("inspiration"))
+                .blocked(blocked)
                 .on_click(host.press(cx, move |sync| sync.set_inspiration(!on))),
         )
     }))
@@ -503,10 +504,11 @@ fn sections(
     };
     let mut column = kit::v_flex().gap(XS).pt(S);
     if let Some(present) = &editor.conditions {
+        let blocked = sync.edit_blocker("conditions");
         let boxes = present.iter().map(|(id, name, on)| {
             let (id, on) = (*id, *on);
             host.check(format!("condition-{id}"), name, on)
-                .blocked(sync.edit_blocker("conditions"))
+                .blocked(blocked)
                 .on_click(host.press(cx, move |sync| sync.set_condition(id, !on)))
         });
         let boxes = kit::flex_row()
