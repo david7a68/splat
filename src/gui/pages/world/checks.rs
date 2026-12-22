@@ -182,7 +182,11 @@ pub(super) fn render(
                 Some(Row::Found(lines)) => {
                     found_lines(root, &index, lines, (questions, preview), cx)
                 }
-                Some(Row::Request(wanted)) => request(campaign.id, &index, at, wanted, cx),
+                Some(Row::Request(wanted)) => {
+                    let all = &root.pages.world.all_links;
+                    let all = all.contains(&(campaign.id, wanted.1.clone()));
+                    request(campaign.id, &index, at, (wanted, all), cx)
+                }
                 Some(Row::Notes(words, on)) => {
                     let words = words.clone();
                     let text = theme::colors().text;
@@ -351,7 +355,7 @@ fn request(
     campaign: Uuid,
     index: &ContentIndex,
     row: usize,
-    wanted: &Requested,
+    (wanted, all): (&Requested, bool),
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let checks = &index.world_checks;
@@ -376,7 +380,8 @@ fn request(
         )));
     let example = checks.example(first, name);
     let example = example.and_then(|at| index.items[first].lines.get(at));
-    let repairs = sources.iter().take(LINKS).enumerate().map(|(at, &page)| {
+    let shown = if all { sources.len() } else { LINKS };
+    let repairs = sources.iter().take(shown).enumerate().map(|(at, &page)| {
         let source = crate::lookup::NoteFile::of(&index.items[page].entry);
         let path = source.path().to_owned();
         let name = name.to_owned();
@@ -396,10 +401,21 @@ fn request(
         }))
     });
     let repairs: Vec<_> = repairs.collect();
+    let hidden = sources.len().saturating_sub(shown);
+    let more = (hidden > 0).then(|| {
+        let link = (campaign, name.to_owned());
+        let more = kit::Button::quiet(("world-fix-more", row), format!("Show {hidden} more"))
+            .name(format!("Show {hidden} more notes with a link to {name}"))
+            .on_click(kit::clicked(cx, move |root| {
+                root.pages.world.all_links.insert(link.clone());
+            }));
+        kit::button::line([more])
+    });
     kit::v_flex()
         .child(head)
         .children(example.map(|line| kit::secondary_text(line.words())))
         .children(repairs)
+        .children(more)
 }
 
 /// Opens the note with the broken link, and asks its editor to change that link.

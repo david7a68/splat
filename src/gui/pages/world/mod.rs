@@ -40,6 +40,8 @@ pub struct State {
     /// The answer that takes the keyboard when it is drawn.
     focus_answer: Option<uuid::Uuid>,
     checks: Option<checks::List>,
+    /// The missing links, by campaign, that show every note with them.
+    all_links: std::collections::HashSet<(uuid::Uuid, String)>,
     preview_questions: bool,
     focus_rename: bool,
     form_origin: kit::pane_step::Detour<(uuid::Uuid, Option<uuid::Uuid>)>,
