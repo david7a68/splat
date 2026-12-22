@@ -105,12 +105,12 @@ struct Results {
 }
 
 impl RenderOnce for Results {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let lines = kit::v_flex()
             .gap(S)
             .py(S)
             .px(FOCUS_WIDTH + HAIRLINE_WIDTH)
             .children(self.lines);
-        kit::scroll::results(self.id, lines, window, cx)
+        kit::scroll_column(self.id, lines).fit().results()
     }
 }

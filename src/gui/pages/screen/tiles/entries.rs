@@ -519,7 +519,6 @@ fn reader(room: &mut Room, index: &Arc<ContentIndex>, at: usize) -> AnyElement {
         .relative()
         .size_full()
         .min_h_0()
-        .child(kit::scroll::scroll_column_with(id, &scroll, words))
-        .child(kit::scroll::foot_rule(&scroll))
+        .child(kit::scroll_column(id, words).tracked(&scroll).ruled(true))
         .into_any_element()
 }

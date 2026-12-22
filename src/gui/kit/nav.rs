@@ -1,8 +1,4 @@
-use super::{
-    OnClick,
-    button::{element_name, with_hint},
-    target,
-};
+use super::{OnClick, button::Press, target};
 use crate::gui::kit::h_flex;
 use crate::gui::theme::{Density, MARK_WIDTH, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
@@ -134,7 +130,7 @@ impl<const PANEL: bool> RenderOnce for Rail<PANEL> {
                 .rounded(px(1.))
                 .bg(if waiting { c.muted } else { c.accent })
         };
-        let mut item = h_flex()
+        let item = h_flex()
             .id(self.id.clone())
             .relative()
             .w_full()
@@ -144,9 +140,6 @@ impl<const PANEL: bool> RenderOnce for Rail<PANEL> {
             .text_color(color)
             .when(open, |item| item.bg(c.selected))
             .when(!open, |item| item.hover(|s| s.bg(c.hover)))
-            .cursor_pointer()
-            .role(gpui::Role::Button)
-            .aria_label(name.clone())
             .when(self.count.is_some(), |item| item.gap(XS))
             .children(self.count.is_none().then(|| {
                 div()
@@ -177,22 +170,18 @@ impl<const PANEL: bool> RenderOnce for Rail<PANEL> {
             .when((open || waiting) && self.count.is_none(), |item| {
                 item.child(mark(px(0.)))
             });
-        let keyboard = super::focus::own_stop(&self.id, window, cx);
-        item = super::focus::tab_stop(item, &keyboard, super::focus::Ring::Border, window, cx);
-        if let Some(hint) = self.hint {
-            item = with_hint(
-                item,
-                hint,
-                keyboard.is_focused(window) && window.last_input_was_keyboard(),
-            );
-        }
-        if let Some(on_click) = self.on_click {
-            item = item.on_click(move |event, window, cx| on_click(event, window, cx));
-        }
         let item = item.when(PANEL, |item| super::expanded(item, &self.label, open));
-        let item = if waiting { target(item, name) } else { item };
-        let item = target(item, self.label.clone());
-        let item = target(item, element_name(&self.id));
+        let item = if waiting {
+            target(item, self.label)
+        } else {
+            item
+        };
+        let press = Press {
+            hint: self.hint,
+            on_click: self.on_click,
+            ..Press::new(self.id, name, gpui::Role::Button)
+        };
+        let item = press.on(item, window, cx);
         if let Some(count) = self.count {
             let wide = label_type == Type::Small;
             super::h_flex()

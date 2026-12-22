@@ -6,44 +6,89 @@ use gpui::{
 };
 use gpui_component::scroll::{ScrollableElement, ScrollableMask};
 
+/// A column that scrolls. It fills its box unless it is `fit`, and keeps its own place unless
+/// `tracked`.
+#[derive(IntoElement)]
+pub struct ScrollColumn {
+    id: ElementId,
+    content: AnyElement,
+    fit: bool,
+    ruled: bool,
+    area: Option<Area>,
+    handle: Option<ScrollHandle>,
+}
+
 pub fn scroll_column(id: impl Into<ElementId>, content: impl IntoElement) -> ScrollColumn {
     ScrollColumn {
-        fill: true,
-        reading: false,
         id: id.into(),
         content: content.into_any_element(),
+        fit: false,
+        ruled: false,
+        area: None,
+        handle: None,
     }
 }
 
-#[derive(IntoElement)]
-pub struct ScrollColumn {
-    fill: bool,
-    reading: bool,
-    id: ElementId,
-    content: AnyElement,
-}
-
 impl ScrollColumn {
-    properties! { reading, }
+    properties! {
+        fit,
+        /// A line at the foot shows that more is below.
+        ruled(bool),
+        handle(ScrollHandle),
+    }
 
-    pub fn fit(mut self) -> Self {
-        self.fill = false;
+    pub fn tracked(self, handle: &ScrollHandle) -> Self {
+        self.handle(handle.clone())
+    }
+
+    /// The keyboard can stop on the column and scroll it.
+    pub fn reading(mut self) -> Self {
+        self.area = Some(Area::Reading);
+        self
+    }
+
+    pub(super) fn results(mut self) -> Self {
+        self.area = Some(Area::Results);
         self
     }
 }
 
 impl RenderOnce for ScrollColumn {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let handle = offset(&self.id, window, cx);
-        pane(
-            self.id,
-            &handle,
-            self.content,
-            self.fill,
-            self.reading,
-            window,
-            cx,
-        )
+        let handle = self.handle;
+        let handle = handle.unwrap_or_else(|| offset(&self.id, window, cx));
+        let (before, after) = takes_asks(&handle, gpui::Axis::Vertical);
+        let content = div().w_full().pr(SCROLL_BAR_WIDTH).child(self.content);
+        let column = div()
+            .id(self.id.clone())
+            .w_full()
+            .overflow_y_scroll()
+            .track_scroll(&handle)
+            .child(content);
+        let frame = div()
+            .id((self.id.clone(), "frame"))
+            .relative()
+            .w_full()
+            .min_h_0()
+            .child(before);
+        let frame = if self.fit {
+            let frame = frame.flex().flex_col().flex_shrink(1.);
+            frame.child(column.min_h_0().flex_shrink(1.))
+        } else {
+            // A short dialog lets its menus extend into the surrounding window.
+            frame
+                .h_full()
+                .child(super::layer::scroll_room_start(px(0.)))
+                .child(column.h_full())
+                .child(super::layer::room_end())
+        };
+        frame
+            .child(after)
+            .when(self.ruled, |frame| frame.child(foot_rule(&handle)))
+            .when_some(self.area, |frame, area| {
+                keys(frame, &self.id, &handle, area, window, cx)
+            })
+            .vertical_scrollbar(&handle)
     }
 }
 
@@ -55,85 +100,7 @@ pub(super) fn offset(id: &ElementId, window: &mut Window, cx: &mut App) -> Scrol
         .clone()
 }
 
-pub fn scroll_column_with(
-    id: impl Into<ElementId>,
-    handle: &ScrollHandle,
-    content: impl IntoElement,
-) -> impl IntoElement {
-    column(id.into(), handle, content, true).vertical_scrollbar(handle)
-}
-
-pub fn fitting_column_with(
-    id: impl Into<ElementId>,
-    handle: &ScrollHandle,
-    content: impl IntoElement,
-) -> impl IntoElement {
-    column(id.into(), handle, content, false).vertical_scrollbar(handle)
-}
-
-fn column(
-    id: ElementId,
-    handle: &ScrollHandle,
-    content: impl IntoElement,
-    fill: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let (before, after) = takes_asks(handle, gpui::Axis::Vertical);
-    div()
-        .id((id.clone(), "frame"))
-        .relative()
-        .w_full()
-        .when(fill, |frame| frame.h_full())
-        .when(!fill, |frame| frame.flex().flex_col().flex_shrink(1.))
-        .min_h_0()
-        .child(before)
-        // A short dialog lets its menus extend into the surrounding window.
-        .when(fill, |frame| {
-            frame.child(super::layer::scroll_room_start(px(0.)))
-        })
-        .child(
-            div()
-                .id(id)
-                .w_full()
-                .when(fill, |scroll| scroll.h_full())
-                .when(!fill, |scroll| scroll.min_h_0().flex_shrink(1.))
-                .overflow_y_scroll()
-                .track_scroll(handle)
-                .child(lane(content)),
-        )
-        .when(fill, |frame| frame.child(super::layer::room_end()))
-        .child(after)
-}
-
-pub(super) fn pane(
-    id: ElementId,
-    handle: &ScrollHandle,
-    content: impl IntoElement,
-    fill: bool,
-    reading: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let frame = column(id.clone(), handle, content, fill);
-    frame
-        .when(reading, |frame| {
-            keys(frame, &id, handle, Area::Reading, window, cx)
-        })
-        .vertical_scrollbar(handle)
-        .into_any_element()
-}
-
-pub(super) fn results(
-    id: ElementId,
-    content: impl IntoElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    let handle = offset(&id, window, cx);
-    let frame = column(id.clone(), &handle, content, false);
-    keys(frame, &id, &handle, Area::Results, window, cx).vertical_scrollbar(&handle)
-}
-
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Area {
     Table,
     Reading,
@@ -161,16 +128,14 @@ fn keys(
         }
     }));
     if !needed {
-        return frame.when(area == Area::Results, |frame| {
-            frame.role(gpui::Role::Group).aria_label("Results")
-        });
+        return frame;
     }
     let focus = super::focus::own_stop(id, window, cx);
     let handle = handle.clone();
     let (frame, focus, name) = match area {
         Area::Table => (frame, focus, "Table columns"),
         Area::Reading => (frame, focus, "Reading area"),
-        Area::Results => (frame.tab_group(), focus.tab_index(1), "Results"),
+        Area::Results => (frame.tab_group(), focus.tab_index(1), "Pane results"),
     };
     let frame = super::focus::tab_stop(frame, &focus, super::focus::Ring::Border, window, cx)
         .role(gpui::Role::Group)
@@ -195,15 +160,7 @@ fn keys(
             }
             cx.stop_propagation();
         });
-    // Lookup and Encounters have a separate list called Results.
-    super::target(
-        frame,
-        if area == Area::Results {
-            "Pane results"
-        } else {
-            name
-        },
-    )
+    super::target(frame, name)
 }
 
 pub(crate) fn plane(
@@ -484,20 +441,7 @@ pub(crate) fn key_step(handle: &ScrollHandle, key: &str, window: &mut Window) ->
     true
 }
 
-pub fn ruled_column(
-    id: impl Into<ElementId>,
-    handle: &ScrollHandle,
-    content: impl IntoElement,
-) -> impl IntoElement {
-    div()
-        .relative()
-        .size_full()
-        .min_h_0()
-        .child(scroll_column_with(id, handle, content))
-        .child(foot_rule(handle))
-}
-
-pub fn foot_rule(handle: &ScrollHandle) -> gpui::AnyElement {
+fn foot_rule(handle: &ScrollHandle) -> gpui::AnyElement {
     let handle = handle.clone();
     super::on_paint(move |bounds, window, _| {
         if handle.max_offset().y + handle.offset().y > px(0.5) {
@@ -518,8 +462,10 @@ pub(crate) fn row_rule() -> gpui::Div {
         .bg(colors().hairline)
 }
 
-fn lane(content: impl IntoElement) -> impl IntoElement {
-    div().w_full().pr(SCROLL_BAR_WIDTH).child(content)
+#[derive(IntoElement)]
+pub struct Sideways {
+    id: ElementId,
+    content: AnyElement,
 }
 
 pub fn sideways(id: impl Into<ElementId>, content: impl IntoElement) -> Sideways {
@@ -527,12 +473,6 @@ pub fn sideways(id: impl Into<ElementId>, content: impl IntoElement) -> Sideways
         id: id.into(),
         content: content.into_any_element(),
     }
-}
-
-#[derive(IntoElement)]
-pub struct Sideways {
-    id: ElementId,
-    content: AnyElement,
 }
 
 impl RenderOnce for Sideways {

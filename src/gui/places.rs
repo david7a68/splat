@@ -220,7 +220,6 @@ fn arrow(
     for (label, visit) in &visits {
         let (title, page) = label;
         let mut item = kit::MenuItem::keyed(format!("{}:{title}", visit.0), title.clone())
-            .one_line()
             .on_click(go(Some((visit.0, visit.1.clone()))));
         if let Some(page) = *page {
             item = item.accessible_name(format!("{title} · {page}"));

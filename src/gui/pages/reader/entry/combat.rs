@@ -561,7 +561,7 @@ fn spell_opener(
             label.child(kit::icon(icons::CONCENTRATING, Type::Small, color))
         })
         .on_click(move |_, window, cx| {
-            kit::link_card::followed(window, cx);
+            kit::link_card::escape(window, cx);
             if !expanded && window.last_input_was_keyboard() {
                 window.focus(&close, cx);
             }

@@ -170,8 +170,7 @@ fn statuses(
     if let Some(reason) = app.campaigns.switch_error() {
         let status = Status::new(icons::ERROR, "Switch failed", c.result.error);
         let line = status_link("rail-switch-error", status)
-            .hint(format!("{reason} Open Settings to review the campaigns."))
-            .show_hint_on_focus();
+            .hint(format!("{reason} Open Settings to review the campaigns."));
         faults = faults.child(line.on_click(go(cx, |root| {
             root.app.settings_tab = SettingsTab::Account;
             root.pages.settings.reveal = Some(Reveal::CampaignResults);
@@ -198,9 +197,7 @@ fn statuses(
         };
         let shown = Status::new(status.icon, words, theme::color(status.word_color))
             .icon_color(theme::color(status.icon_color));
-        let line = status_link("rail-recording", shown)
-            .hint(hint)
-            .show_hint_on_focus();
+        let line = status_link("rail-recording", shown).hint(hint);
         let line = line.on_click(cx.listener(|root, _, _, cx| {
             root.app.sessions.open_live_recording();
             root.show_page(Page::Sessions, cx);
@@ -219,9 +216,7 @@ fn statuses(
     if let Some(status) = app.recovery.status().map(|state| Status::of(&state)) {
         if !failed.is_empty() {
             let hint = format!("{} {}", app.recovery.advice(), failed.join(" "));
-            let link = status_link("rail-draft-error", status)
-                .hint(hint)
-                .show_hint_on_focus();
+            let link = status_link("rail-draft-error", status).hint(hint);
             let mut details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
             if !app.recovery.at_risk.is_empty() || root.has_discarded_drafts() {
                 menu = Some(Status::new(icons::DRAFT, "Local drafts", c.muted));

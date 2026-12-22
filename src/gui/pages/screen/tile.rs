@@ -442,10 +442,9 @@ pub(super) fn render(
         (Some(scroll), None) => pane.scroll_ruled(&scroll).child(content),
         (scroll, overlay) => {
             let content = match scroll {
-                Some(scroll) => {
-                    kit::scroll::scroll_column_with(part("body-scroll"), &scroll, content)
-                        .into_any_element()
-                }
+                Some(scroll) => kit::scroll_column(part("body-scroll"), content)
+                    .tracked(&scroll)
+                    .into_any_element(),
                 None => content,
             };
             let body = div()
@@ -816,11 +815,10 @@ impl Room<'_, '_> {
             self.row(&controls, given, &handles[at], height)
         });
         let id = ElementId::Name(format!("screen-rows-{element}").into());
-        let column = kit::scroll::scroll_column_with(id, &scroll, drawn);
+        let column = kit::scroll_column(id, drawn).tracked(&scroll).ruled(true);
         // The rows' own inset is outside the tile's text edge.
         let column = div().absolute().inset_0().left(-XS).child(column);
         let rows = div().relative().flex_1().min_h_0().child(column);
-        let rows = rows.child(kit::scroll::foot_rule(&scroll));
         let foot = foot.map(|foot| {
             let TileKey { grid, tile } = &self.key.tile;
             let id = ElementId::Name(format!("screen-tile-{grid}-{tile}-foot").into());

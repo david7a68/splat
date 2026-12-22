@@ -150,7 +150,7 @@ pub(crate) fn press(
     control: Option<gpui::FocusHandle>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
-        super::link_card::followed(window, cx);
+        super::link_card::escape(window, cx);
         let mut ask = click.clone();
         let keys = window.modifiers();
         ask.hold(keys.shift, keys.control || keys.platform);

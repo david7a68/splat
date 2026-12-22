@@ -1,6 +1,6 @@
 use super::focus::Ring;
 use super::outcome::{Choices, MessageAction};
-use super::{OnClick, target, tooltip::tip};
+use super::{OnClick, target, target_as, tooltip::tip};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,
@@ -46,11 +46,6 @@ impl Primary {
     }
 }
 
-enum ButtonHelp {
-    Tooltip(SharedString),
-    Inline(SharedString),
-}
-
 #[derive(IntoElement)]
 pub struct ActionButton<const ICON: bool> {
     listed: bool,
@@ -62,7 +57,7 @@ pub struct ActionButton<const ICON: bool> {
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
     blocked: Option<SharedString>,
-    help: Option<ButtonHelp>,
+    hint: Option<SharedString>,
     height: Pixels,
     key: Option<(SharedString, bool)>,
     key_before: Option<(SharedString, bool)>,
@@ -93,7 +88,7 @@ impl<const ICON: bool> ActionButton<ICON> {
             icon: None,
             icon_after: None,
             blocked: None,
-            help: None,
+            hint: None,
             height: CONTROL_HEIGHT,
             key: None,
             key_before: None,
@@ -179,16 +174,7 @@ impl<const ICON: bool> ActionButton<ICON> {
         name(text),
         reserve_label(text),
         blocked(reason),
-    }
-
-    pub fn hint(mut self, words: impl Into<SharedString>) -> Self {
-        self.help = Some(ButtonHelp::Tooltip(words.into()));
-        self
-    }
-
-    pub fn inline_help(mut self, words: impl Into<SharedString>) -> Self {
-        self.help = Some(ButtonHelp::Inline(words.into()));
-        self
+        hint(text),
     }
 
     pub fn density(mut self, density: Density) -> Self {
@@ -358,22 +344,68 @@ pub(super) fn with_hint(control: Control, hint: SharedString, focused: bool) -> 
         })
 }
 
-pub(super) fn action(
-    element: Control,
-    focus: gpui::FocusHandle,
-    ring: Ring,
-    blocked: Option<SharedString>,
-    window: &Window,
-    cx: &App,
-    enabled: impl FnOnce(Control) -> Control,
-) -> Control {
-    let focus = focus.tab_stop(true);
-    let element = super::focus::tab_stop(element, &focus, ring, window, cx);
-    let Some(reason) = blocked else {
-        return enabled(element);
-    };
-    let show = focus.is_focused(window) && window.last_input_was_keyboard();
-    with_hint(element, reason, show).when(!show, |el| el.opacity(DISABLED_OPACITY))
+/// What every control has: a stop for the keyboard with its ring, a hint or the reason why it is
+/// blocked, a press, and the names that find it.
+pub(super) struct Press {
+    pub id: ElementId,
+    pub name: SharedString,
+    pub role: gpui::Role,
+    pub keyboard: Option<gpui::FocusHandle>,
+    pub ring: Ring,
+    /// The page moves the keyboard here, so the ring also shows after a mouse press.
+    pub ring_always: bool,
+    pub hint: Option<SharedString>,
+    pub blocked: Option<SharedString>,
+    pub on_click: Option<OnClick>,
+}
+
+impl Press {
+    pub fn new(id: ElementId, name: impl Into<SharedString>, role: gpui::Role) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            role,
+            keyboard: None,
+            ring: Ring::Border,
+            ring_always: false,
+            hint: None,
+            blocked: None,
+            on_click: None,
+        }
+    }
+
+    pub fn on(mut self, element: Control, window: &mut Window, cx: &mut App) -> Control {
+        let keyboard = self.keyboard.take();
+        let keyboard = keyboard.unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx));
+        let keyboard = keyboard.tab_stop(true);
+        let shown = super::link_card::keyboard_on(&keyboard, window);
+        let marked = self.ring_always && !shown && keyboard.is_focused(window);
+        let element = super::focus::tab_stop(element, &keyboard, self.ring, window, cx);
+        let element = element.when(marked, |element| element.child(self.ring.stroke()));
+        self.without_stop(element, shown)
+    }
+
+    /// A control in a list: the list has the keyboard.
+    fn without_stop(self, element: Control, focused: bool) -> Control {
+        let blocked = self.blocked.is_some();
+        let press = self.on_click.filter(|_| !blocked);
+        let element = element
+            .role(self.role)
+            .aria_label(self.name.clone())
+            .when_some(self.blocked.or(self.hint), |element, words| {
+                with_hint(element, words, focused)
+            })
+            .when(blocked && !focused, |element| {
+                element.opacity(DISABLED_OPACITY)
+            })
+            .when_some(press, |element, press| {
+                element
+                    .cursor_pointer()
+                    .on_click(move |event, window, cx| press(event, window, cx))
+            });
+        let element = target_as(element, self.name, Some(self.role));
+        target(element, element_name(&self.id))
+    }
 }
 
 impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
@@ -398,126 +430,75 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             Kind::Destructive => (clear, Some(c.destructive), c.destructive),
         };
         let primary = self.kind == Kind::Primary && enabled && !selected;
-        let ring = if primary { c.on_accent } else { c.focus };
+        let quiet = self.is_quiet();
         let padding = if !self.outside_border() && edge.is_some() {
             self.padding() - HAIRLINE_WIDTH
         } else {
             self.padding()
         };
-        let name = self.name.clone().unwrap_or_else(|| self.label.clone());
-        let hang = self.hang();
-        let keyboard = self
-            .focus
-            .clone()
-            .unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx));
-        let focused = keyboard.is_focused(window) && window.last_input_was_keyboard();
-        let quiet = self.is_quiet();
-        let required = if self.fit && focused {
-            self.width(window)
-        } else {
-            px(0.)
+        let keyboard = match self.focus.take() {
+            Some(keyboard) => keyboard,
+            None => super::focus::own_handle(&self.id, window, cx),
         };
+        let focused = super::link_card::keyboard_on(&keyboard, window);
+        let width = self.width(window);
+        let small = |ink, words| div().ty(Type::Small).text_color(ink).child(words);
+        let glyph = |icon: &'static str| div().icon_font(Type::Body).flex_none().child(icon);
         let mut button = super::h_flex()
             .id(self.id.clone())
             .flex_none()
             .when(self.fit, |button| button.flex_shrink(1.0))
             .h(self.height)
             .min_w(self.height)
-            .pr(if ICON { px(0.) } else { padding })
-            .pl(if ICON || self.start == Start::Flush {
-                px(0.0)
-            } else {
-                padding
-            })
-            .ml(-hang)
+            .ml(-self.hang())
             .rounded(RADIUS_CONTROL)
             .bg(fill)
             .ty(self.font())
-            .when(ICON, |s| {
-                s.w(IconButton::SIZE)
-                    .justify_center()
-                    .icon_font(Type::Heading)
-            })
             .text_color(if quiet && focused { c.text } else { words })
             .whitespace_nowrap()
-            .when(!ICON, |s| s.overflow_hidden())
-            .when(
-                self.ring_always
-                    && keyboard.is_focused(window)
-                    && !window.last_input_was_keyboard(),
-                |button| button.child(super::focus::stroke(ring)),
-            )
-            .role(gpui::Role::Button)
+            .when_some(edge, |button, edge| {
+                button.border(HAIRLINE_WIDTH).border_color(edge)
+            })
             .when_some(self.selected, |button, on| button.aria_toggled(on.into()))
-            .when_some(self.expanded, super::menu::trigger)
-            .aria_label(name.clone());
+            .when_some(self.expanded, super::menu::trigger);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
         } else if self.reserve_label.is_some() {
-            button = button.w(self.width(window)).justify_center();
+            button = button.w(width).justify_center();
         }
-        if let Some(edge) = edge {
-            button = button.border(HAIRLINE_WIDTH).border_color(edge);
-        }
-        if let Some(icon) = self.icon {
-            button = button.child(
-                div()
-                    .icon_font(Type::Body)
-                    .w(ICON_SLOT)
-                    .flex_none()
-                    .child(icon),
+        button = button
+            .children(self.icon.map(|icon| glyph(icon).w(ICON_SLOT)))
+            .children(
+                self.key_before
+                    .take()
+                    .map(|(key, shown)| small(if shown { c.muted } else { c.faint }, key).pr(S)),
             );
-        }
-        if let Some((key, shown)) = self.key_before.clone() {
-            let ink = if shown { c.muted } else { c.faint };
-            button = button.child(div().pr(S).ty(Type::Small).text_color(ink).child(key));
-        }
         button = if ICON {
-            button.child(self.label.clone())
+            let button = button.w(IconButton::SIZE).justify_center();
+            button.icon_font(Type::Heading).child(self.label.clone())
         } else {
+            let start = if self.start == Start::Flush {
+                px(0.)
+            } else {
+                padding
+            };
             let label = super::markdown::select::label(self.label.clone());
+            let button = button.pl(start).pr(padding).overflow_hidden();
             button.child(div().min_w_0().truncate().child(label))
         };
-        if let Some(icon) = self.icon_after {
-            button = button.child(div().icon_font(Type::Body).pl(XS).flex_none().child(icon));
-        }
-        if let Some((key, visible)) = self.key.clone() {
-            let key_color = if primary {
+        button = button.children(self.icon_after.map(|icon| glyph(icon).pl(XS)));
+        if let Some((key, visible)) = self.key.take() {
+            let ink = if primary {
                 words.opacity(KEY_ON_ACCENT_OPACITY)
             } else {
                 c.faint
             };
-            let shown = div()
-                .pl(S)
-                .ty(Type::Small)
-                .text_color(key_color)
-                .when(!visible, |hint| hint.invisible());
+            let shown = small(ink, key.clone()).pl(S);
             #[cfg(test)]
             let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
-            button = button.child(shown.child(key));
+            button = button.child(shown.when(!visible, |hint| hint.invisible()));
         }
-
-        let enable = |mut button: Control| {
-            button = match self.help {
-                Some(ButtonHelp::Tooltip(words)) => with_hint(button, words, focused),
-                Some(ButtonHelp::Inline(words)) => button.aria_description(words),
-                None if ICON => with_hint(button, name, focused),
-                None if self.fit => {
-                    let button = button.tooltip(tip(self.label.clone()));
-                    let label = self.label.clone();
-                    button.when(focused, |button| {
-                        button
-                            .relative()
-                            .child(super::on_prepaint(move |rect, window, cx| {
-                                if rect.size.width + px(0.5) < required {
-                                    let tip = super::tooltip::anchored("button-hint", label);
-                                    super::tooltip::show_at(rect, tip, window, cx);
-                                }
-                            }))
-                    })
-                }
-                None => button,
-            };
+        if enabled {
             let (hover, pressed) = if primary {
                 (c.accent_hover, c.accent_hover)
             } else if selected {
@@ -525,30 +506,30 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             } else {
                 (c.hover, c.selected)
             };
+            let listed = self.listed;
             button = button
                 .cursor_pointer()
                 .hover(move |s| {
-                    let s = if self.listed { s } else { s.bg(hover) };
+                    let s = if listed { s } else { s.bg(hover) };
                     if quiet { s.text_color(c.text) } else { s }
                 })
                 .active(move |s| s.bg(pressed));
-            if let Some(on_click) = self.on_click {
-                button = button.on_click(move |event, window, cx| on_click(event, window, cx));
-            }
-            button
-        };
-        let stroke = if primary {
-            Ring::OnAccent
-        } else {
-            Ring::Border
-        };
-        let mut button = if self.listed && enabled {
-            enable(button)
-        } else {
-            action(button, keyboard, stroke, self.blocked, window, cx, enable)
-        };
-        if let Some(mark) = self.mark {
-            button = button.relative().child(mark);
+        }
+        let name = self.name.unwrap_or_else(|| self.label.clone());
+        let hint = self.hint.or_else(|| ICON.then(|| name.clone()));
+        if self.fit && enabled && hint.is_none() {
+            // The whole label of a button that is cut.
+            let label = self.label.clone();
+            button = button.tooltip(tip(label.clone())).when(focused, |button| {
+                button
+                    .relative()
+                    .child(super::on_prepaint(move |rect, window, cx| {
+                        if rect.size.width + px(0.5) < width {
+                            let tip = super::tooltip::anchored("button-hint", label);
+                            super::tooltip::show_at(rect, tip, window, cx);
+                        }
+                    }))
+            });
         }
         #[cfg(test)]
         let button = if primary {
@@ -556,14 +537,33 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
         } else {
             button
         };
-        let button = button.when(!ICON, |b| {
-            super::target_as(b, self.label.clone(), Some(gpui::Role::Button))
-        });
-        let button = match self.name.clone().filter(|name| *name != self.label) {
-            Some(name) => super::target_as(button, name, Some(gpui::Role::Button)),
-            None => button,
+        let button = if ICON || name == self.label {
+            button
+        } else {
+            target_as(button, self.label, Some(gpui::Role::Button))
         };
-        target(button, element_name(&self.id))
+        let press = Press {
+            keyboard: Some(keyboard),
+            ring: if primary {
+                Ring::OnAccent
+            } else {
+                Ring::Border
+            },
+            ring_always: self.ring_always,
+            hint,
+            blocked: self.blocked,
+            on_click: self.on_click,
+            ..Press::new(self.id, name, gpui::Role::Button)
+        };
+        let button = if self.listed {
+            press.without_stop(button, false)
+        } else {
+            press.on(button, window, cx)
+        };
+        match self.mark {
+            Some(mark) => button.relative().child(mark),
+            None => button,
+        }
     }
 }
 

@@ -152,7 +152,6 @@ pub struct SplatRoot {
     pub ctx: StateContext,
     pub pages: pages::States,
     pub focus: FocusHandle,
-    pub(crate) cards: kit::link_card::Owner,
     /// The files that a partial Save and close saved, until the prompt ends.
     close_saved: Vec<String>,
     draft_review: draft_review::State,
@@ -179,15 +178,14 @@ pub struct SplatRoot {
 impl SplatRoot {
     pub fn new(mut app: Splat, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = app.restore();
-        let (ctx, cards) = (StateContext::new(), kit::link_card::Owner::default());
+        let ctx = StateContext::new();
         let mut root = Self {
             app,
             _poll: Self::poll_between_frames(ctx.waker(), window, cx),
-            _keys: Self::watch_keys(&ctx, &cards, window, cx),
+            _keys: Self::watch_keys(&ctx, window, cx),
             ctx,
             pages: Default::default(),
             focus: cx.focus_handle(),
-            cards,
             close_saved: Vec::new(),
             draft_review: Default::default(),
             copied_draft: None,
@@ -223,14 +221,13 @@ impl SplatRoot {
     /// focused element leaves the window.
     fn watch_keys(
         ctx: &StateContext,
-        cards: &kit::link_card::Owner,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::Subscription> {
         let lost = cx.on_focus_lost(window, |root, window, cx| window.focus(&root.focus, cx));
         let root = cx.entity().downgrade();
         let this_window = window.window_handle();
-        let (ctx, cards) = (ctx.clone(), cards.clone());
+        let ctx = ctx.clone();
         let escape = cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle() != this_window {
                 return;
@@ -244,10 +241,10 @@ impl SplatRoot {
             }
             let escape = key.key == "escape" && !key.modifiers.modified();
             // A drag ends first, then a link's card. A find bar and a link picker take their own.
-            let took = kit::link_card::page_key(&cards, key, window)
+            let took = kit::link_card::page_key(key, window, cx)
                 || escape
                     && (kit::drag::escape(window, cx)
-                        || kit::link_card::escape(&cards, window, cx)
+                        || kit::link_card::escape(window, cx)
                         || !kit::field::clears_on_escape(window)
                             && !kit::find::bar_has_keyboard(window)
                             && !kit::note_editor::link_picker_has_keyboard(window)
@@ -936,12 +933,12 @@ fn press_undo(event: &KeyDownEvent, focus: &FocusHandle, window: &mut Window, cx
     }
 }
 
-fn begin_kit_frame(cards: &kit::link_card::Owner, window: &mut Window, cx: &mut App) {
+fn begin_kit_frame(window: &mut Window, cx: &mut App) {
     kit::layer::begin_frame(window, cx);
     kit::markdown::select::begin_frame(window, cx);
     kit::tabs::begin_frame(window, cx);
     kit::menu::begin_frame(window, cx);
-    kit::link_card::begin_frame(cards, window, cx);
+    kit::link_card::begin_frame(window, cx);
 }
 
 fn window_surface() -> gpui::Div {
@@ -960,7 +957,7 @@ impl Render for SplatRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
-        begin_kit_frame(&self.cards, window, cx);
+        begin_kit_frame(window, cx);
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         if let Some(notice) = self.app.trackers.wants_notice.take() {
@@ -1035,13 +1032,13 @@ type Surface = gpui::Stateful<gpui::Div>;
 
 impl SplatRoot {
     fn listeners(&self, surface: Surface, window: &Window, cx: &mut Context<Self>) -> Surface {
-        let (cards, ctx, on_release) = (self.cards.clone(), self.ctx.clone(), self.ctx.clone());
+        let (ctx, on_release) = (self.ctx.clone(), self.ctx.clone());
         let alt = window.modifiers().alt;
         let surface = surface
             .key_context("SplatRoot")
             .capture_any_mouse_down(move |event, window, cx| {
                 kit::roll_link::dismiss(&ctx, window);
-                kit::link_card::pressed(&cards, window, cx);
+                kit::link_card::pressed(window, cx);
                 if kit::menu::press_outside(event.position, event.button, window, cx) {
                     cx.stop_propagation();
                 }

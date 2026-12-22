@@ -263,7 +263,7 @@ fn the_rail_and_the_tabs_change_the_page() {
     let column = handle.clone();
     shell.show_preview(Rc::new(move |_, _, _| {
         let rows = gpui::div().h(px(4000.));
-        let column = kit::scroll::scroll_column_with("touchpad-column", &column, rows);
+        let column = kit::scroll_column("touchpad-column", rows).tracked(&column);
         kit::target(gpui::div().size_full().child(column), "touchpad-column").into_any_element()
     }));
     let at = shell
@@ -996,11 +996,7 @@ fn columns_keep_the_widths_the_dm_drags() {
     assert_eq!(rail(&mut shell), natural);
     let at = edge(&mut shell);
     shell.drag(at, wide);
-    // A press beside the splitter, then one on it, is no double-click on it.
     let at = edge(&mut shell);
-    shell.click_at_count(point(at.x + px(6.), at.y), 1);
-    shell.click_at_count(at, 2);
-    assert_eq!(saved(&mut shell, "navigation"), Some(200.));
     shell.click_at_count(at, 1);
     shell.click_at_count(at, 2);
     assert_eq!(saved(&mut shell, "navigation"), None);

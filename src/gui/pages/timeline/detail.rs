@@ -80,7 +80,7 @@ pub(super) fn render(
     let form = form(root, id, index, field_width, notes, cx);
     let inside = div().pr(M).pt(M).child(form);
     let scroll = &root.pages.timeline.form;
-    let scroller = kit::scroll::scroll_column_with(part(id, "form"), scroll, inside);
+    let scroller = kit::scroll_column(part(id, "form"), inside).tracked(scroll);
     let aside_width = width - FORM_WIDTH - SCROLL_BAR_WIDTH - L - M;
     let aside = aside.map(|notes| div().w(aside_width).flex_none().pt(M).child(notes));
     let body = kit::flex_row()

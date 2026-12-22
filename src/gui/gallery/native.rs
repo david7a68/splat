@@ -8,7 +8,6 @@ use gpui::{
 pub(super) struct Browser {
     samples: Gallery,
     focus: FocusHandle,
-    cards: kit::link_card::Owner,
     _keys: Vec<gpui::Subscription>,
 }
 
@@ -46,7 +45,6 @@ impl Browser {
         Self {
             samples: Gallery::default(),
             focus,
-            cards: kit::link_card::Owner::default(),
             _keys: vec![lost, escape, kit::menu::watch_keys(cx)],
         }
     }
@@ -54,7 +52,7 @@ impl Browser {
 
 impl Render for Browser {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        gui::begin_kit_frame(&self.cards, window, cx);
+        gui::begin_kit_frame(window, cx);
         kit::focus::note_focus(window, cx);
         kit::find::begin_frame(window, cx);
         kit::undo_key::begin_frame(window, cx);

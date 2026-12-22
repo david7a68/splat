@@ -146,10 +146,6 @@ impl Dialog {
         let viewport = window.viewport_size();
         let width = (viewport.width - DIALOG_INSET * 2.0).min(self.width);
         let body_id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "body".into());
-        let scroll = window
-            .use_keyed_state(body_id.clone(), cx, |_, _| gpui::ScrollHandle::new())
-            .read(cx)
-            .clone();
         super::layer::of(window, cx).dialog = Some(
             self.on_escape
                 .clone()
@@ -160,23 +156,16 @@ impl Dialog {
             .flex_none()
             .pt(S)
             .when(self.review_height.is_none(), |line| line.justify_end());
-        let body = super::scroll::pane(
-            body_id,
-            &scroll,
-            super::v_flex().gap(XS).children(self.body),
-            self.review_height.is_some(),
-            true,
-            window,
-            cx,
-        );
+        let body = super::v_flex().gap(XS).children(self.body);
+        let body = super::scroll_column(body_id, body).reading();
         let body = match self.review_height {
-            Some(height) => div()
-                .h(height)
+            Some(height) => div().h(height).min_h_0().flex_shrink(1.).child(body),
+            None => div()
+                .flex()
+                .flex_col()
                 .min_h_0()
                 .flex_shrink(1.)
-                .child(body)
-                .into_any_element(),
-            None => body,
+                .child(body.fit()),
         };
         let frame = super::menu::raised()
             .id(self.id.clone())

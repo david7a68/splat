@@ -126,7 +126,7 @@ impl Tile {
         click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> Self {
         self.element = self.element.on_click(move |event, window, cx| {
-            kit::link_card::followed(window, cx);
+            kit::link_card::escape(window, cx);
             click(event, window, cx);
         });
         self
@@ -180,10 +180,8 @@ impl gpui::RenderOnce for Tile {
         };
         if let Some(to) = card {
             let keyboard = kit::link_card::keyboard_on(&focus, window);
-            let drawn = kit::link_card::prepare(&id, &to, keyboard, window, cx);
-            element = kit::link_card::hook(element, id.clone(), id, to, &drawn)
-                .relative()
-                .children(kit::link_card::layer(&drawn, None, false));
+            let element = element.relative();
+            return kit::link_card::with_card(element, &id, to, keyboard, window, cx);
         }
         element
     }

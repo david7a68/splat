@@ -1,4 +1,4 @@
-use super::{OnClick, button::element_name, target};
+use super::{OnClick, button::Press, target};
 use crate::gui::icons::phosphor;
 use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
@@ -63,18 +63,7 @@ impl<const SWITCH: bool> Toggle<SWITCH> {
 
 impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self {
-            id,
-            label: value,
-            count,
-            focus,
-            name,
-            hint,
-            checked,
-            mixed,
-            blocked,
-            on_click,
-        } = self;
+        let (value, checked, mixed) = (self.label, self.checked, self.mixed);
         let c = colors();
         let role = if SWITCH {
             gpui::Role::Switch
@@ -113,22 +102,20 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
                 .bg(c.well)
                 .icon_font(Type::Small)
                 .text_color(c.text)
-                .when(mixed || checked, |mark| {
-                    mark.child(if mixed {
-                        phosphor::MINUS
-                    } else {
-                        phosphor::CHECK
-                    })
+                .children(match (mixed, checked) {
+                    (true, _) => Some(phosphor::MINUS),
+                    (_, true) => Some(phosphor::CHECK),
+                    _ => None,
                 })
         };
-        let always = focus.is_some();
-        let keyboard = focus.unwrap_or_else(|| super::focus::own_handle(&id, window, cx));
         let words = div().ty(Type::Body).text_color(c.text);
-        let (label, words, hint) = if let Some((count, width)) = count {
+        let (label, words, hint) = if let Some((count, width)) = self.count {
             let label: SharedString = format!("{value} ({count})").into();
             let needed =
                 Checkbox::MARK_SIZE + S + super::measure::width(window, Type::Body, &label) + XS;
-            let hint = hint.or_else(|| (needed > width).then(|| label.clone()));
+            let hint = self
+                .hint
+                .or_else(|| (needed > width).then(|| label.clone()));
             let suffix = div()
                 .flex_none()
                 .child(SharedString::from(format!(" ({count})")));
@@ -141,46 +128,31 @@ impl<const SWITCH: bool> RenderOnce for Toggle<SWITCH> {
                 .child(suffix);
             (label, words, hint)
         } else {
-            (value.clone(), words.child(value), hint)
+            (value.clone(), words.child(value), self.hint)
         };
         let line = super::h_flex()
-            .id(id.clone())
+            .id(self.id.clone())
             .gap(S)
             .min_h(MIN_TARGET)
             .pr(XS)
             .rounded(RADIUS_CONTROL)
-            .when(
-                always && keyboard.is_focused(window) && !window.last_input_was_keyboard(),
-                |line| line.child(super::focus::stroke(c.focus)),
-            )
-            .role(role)
-            .aria_label(name.clone().unwrap_or_else(|| label.clone()))
             .aria_toggled(toggled)
             .child(mark)
             .child(words);
-        let show = keyboard.is_focused(window) && window.last_input_was_keyboard();
-        let line = super::button::action(
-            line,
-            keyboard,
-            super::focus::Ring::Border,
-            blocked,
-            window,
-            cx,
-            |line| {
-                let line = line.when_some(hint, |line, hint| {
-                    super::button::with_hint(line, hint, show)
-                });
-                line.when_some(on_click, |line, on_click| {
-                    line.cursor_pointer()
-                        .on_click(move |event, window, cx| on_click(event, window, cx))
-                })
-            },
-        );
-        let line = target(line, label.clone());
-        let line = match name.filter(|name| *name != label) {
-            Some(name) => target(line, name),
-            None => line,
+        let name = self.name.unwrap_or_else(|| label.clone());
+        let line = if name == label {
+            line
+        } else {
+            target(line, label)
         };
-        target(line, element_name(&id))
+        let press = Press {
+            ring_always: self.focus.is_some(),
+            keyboard: self.focus,
+            hint,
+            blocked: self.blocked,
+            on_click: self.on_click,
+            ..Press::new(self.id, name, role)
+        };
+        press.on(line, window, cx)
     }
 }

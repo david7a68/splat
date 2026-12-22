@@ -181,11 +181,6 @@ impl RenderOnce for Row {
         } else {
             colors().hover
         };
-        let card = self.object.map(|(to, keyboard)| {
-            let to = super::link_card::Subject::Link(to);
-            let drawn = super::link_card::prepare(&self.id, &to, keyboard, window, cx);
-            (to, drawn)
-        });
         let mut row = super::h_flex()
             .id(self.id.clone())
             .w_full()
@@ -242,9 +237,9 @@ impl RenderOnce for Row {
                 .on_click(move |event, window, cx| on_click(event, window, cx));
         }
         let mut row = super::drag::source(row, self.drag);
-        if let Some((to, drawn)) = card {
-            row = super::link_card::hook(row, self.id.clone(), self.id.clone(), to, &drawn)
-                .children(super::link_card::layer(&drawn, None, false));
+        if let Some((to, keyboard)) = self.object {
+            let to = super::link_card::Subject::Link(to);
+            row = super::link_card::with_card(row, &self.id, to, keyboard, window, cx);
         }
         let row = target(row, self.name.clone());
         let row = target(row, element_name(&self.id));

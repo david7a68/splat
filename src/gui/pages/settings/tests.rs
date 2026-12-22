@@ -207,9 +207,7 @@ fn remove_campaign_and_undo() {
     );
     assert!(renamed.contains("Renamed By Hand"));
     std::fs::write(&manifest, &renamed).unwrap();
-    shell.key_down("ctrl-z");
-    shell.key_down("ctrl-z");
-    shell.key_up("ctrl-z");
+    shell.press("ctrl-z");
     assert!(shell.read_app(|app| !app.campaigns.all().iter().any(|c| c.id == second.id)));
     assert_eq!(order(&mut shell), before);
     assert_eq!(active(&mut shell), Some(first.id));

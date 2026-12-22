@@ -57,7 +57,7 @@ pub(super) fn render(
         .child(rows)
         .child(kit::gap(theme::L))
         .child(loot_section(&root.pages.run, run, rewards, cx));
-    let state = kit::scroll::scroll_column_with("run-final-state", &handle, state);
+    let state = kit::scroll_column("run-final-state", state).tracked(&handle);
     let left = kit::v_flex().w(width).flex_none().h_full().pr(theme::S);
     let mut body = kit::flex_row().flex_1().min_h_0().child(left.child(state));
     if show_panel {
@@ -73,7 +73,7 @@ pub(super) fn render(
             Panel::Encounter => column.child(panel::prep(run, &scroll, cx)),
             _ => column,
         };
-        let column = kit::scroll::scroll_column_with("run-ended-panel", &scroll, column);
+        let column = kit::scroll_column("run-ended-panel", column).tracked(&scroll);
         let panel = panel::frame("run-panel-fight-tabs", panel_width).child(column);
         let panel = kit::target(panel, "run-ended-panel-body").into_any_element();
         body = body.child(div().w(theme::M).flex_none()).child(

@@ -273,11 +273,8 @@ fn render_body(
     };
     let scroll = root.pages.trackers.scroll.clone();
     let content = div().px(sides).pb(S).child(body);
-    let column = if footer.is_empty() {
-        kit::scroll::ruled_column("trackers-scroll", &scroll, content).into_any_element()
-    } else {
-        kit::scroll::scroll_column_with("trackers-scroll", &scroll, content).into_any_element()
-    };
+    let column = kit::scroll_column("trackers-scroll", content).tracked(&scroll);
+    let column = column.ruled(footer.is_empty());
     let footer = kit::panes::message_footer("trackers-scroll", footer);
     kit::v_flex()
         .size_full()

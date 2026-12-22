@@ -328,7 +328,7 @@ fn row(
                 recording_destination(&root.app.processing, recording.audio, true)
             ));
             let focus = kit::focus::own_handle(&id(format!("recording-{words}-{key}")), window, cx);
-            process = process.inline_help(help.clone()).track(&focus);
+            process = process.hint(help.clone()).track(&focus);
             disclosure = Some((help, kit::focus::due(&focus, window, cx)));
         }
         let blocked = block.as_ref().map(|block| block.words.clone());
@@ -749,7 +749,7 @@ fn reading(
         .child(kit::markdown::select::entry(owner, None))
         .child(content)
         .child(kit::markdown::select::end());
-    let text = kit::scroll::scroll_column_with("reading-body", scroll, text);
+    let text = kit::scroll_column("reading-body", text).tracked(scroll);
     let column =
         kit::tabs::scope(kit::v_flex(), "reading-views")
             .size_full()

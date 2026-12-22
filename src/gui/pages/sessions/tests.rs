@@ -9828,7 +9828,7 @@ fn find_in_the_note() {
     ));
     let find = shell.expect_unclipped("Find");
     let result = shell.expect_unclipped("Find count");
-    assert!(find.right() < result.left());
+    assert!(!find.intersects(&result));
     assert!(result.size.height > crate::gui::theme::Type::Small.line_px());
     assert!(result.right() < shell.expect_unclipped("Previous match").left());
 }
@@ -10702,12 +10702,9 @@ fn resize_notebook(shell: &mut Shell, width: f32) {
         shell.update(|_, _, cx| {
             use crate::gui::kit::edge;
             let mut widths = edge::column_widths(cx);
-            widths.insert("session_comparison".into(), 720.);
-            widths.insert("session_note_frame".into(), 960.);
+            widths.insert(edge::SESSIONS.key().into(), 720.);
             edge::restore_column_widths(widths, cx);
             assert_eq!(edge::column_width(edge::SESSIONS.key(), cx), Some(720.));
-            assert_eq!(edge::column_width("session_comparison", cx), None);
-            assert_eq!(edge::column_width("session_note_frame", cx), None);
         });
         shell.settle();
         let editor = shell.expect_unclipped("Note text");

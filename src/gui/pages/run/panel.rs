@@ -164,7 +164,7 @@ pub(super) fn render(
     } else {
         "run-panel-tabs"
     };
-    let body = kit::scroll::scroll_column_with(ElementId::Name(id.clone().into()), &scroll, body);
+    let body = kit::scroll_column(ElementId::Name(id.clone().into()), body).tracked(&scroll);
     frame(row, width)
         .child(top)
         .child(div().flex_1().min_h_0().pt(theme::S).child(body))

@@ -1,4 +1,4 @@
-use super::{OnClick, button::element_name, target, tooltip::tip};
+use super::{OnClick, button::Press, tooltip::tip};
 use crate::gui::kit::flex_row;
 use crate::gui::theme::{MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, TypeFace, XS, colors};
 use gpui::{
@@ -112,7 +112,6 @@ pub struct StatusLink {
     id: ElementId,
     status: Status,
     hint: Option<SharedString>,
-    show_hint_on_focus: bool,
     opens: Option<(bool, &'static str)>,
     on_click: Option<OnClick>,
 }
@@ -122,7 +121,6 @@ pub fn status_link(id: impl Into<ElementId>, state: Status) -> StatusLink {
         id: id.into(),
         status: state,
         hint: None,
-        show_hint_on_focus: false,
         opens: None,
         on_click: None,
     }
@@ -140,7 +138,7 @@ impl StatusLink {
         self
     }
 
-    properties! { hint(text), show_hint_on_focus, }
+    properties! { hint(text), }
 
     event_handler!(on_click(&gpui::ClickEvent));
 }
@@ -148,8 +146,7 @@ impl StatusLink {
 impl RenderOnce for StatusLink {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let keyboard = super::focus::own_stop(&self.id, window, cx);
-        let mut link = div()
+        let link = div()
             .id(self.id.clone())
             .flex()
             .items_center()
@@ -158,29 +155,25 @@ impl RenderOnce for StatusLink {
             .px(XS)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
-            .hover(|s| s.bg(c.hover))
-            .aria_label(self.status.word.clone());
-        link = match self.opens {
-            None => link
-                .role(gpui::Role::Link)
-                .child(status_line(&self.status, true)),
-            Some((open, glyph)) => super::menu::trigger(link, open)
-                .role(gpui::Role::Button)
-                .gap(XS)
-                .child(status(&self.status))
-                .child(super::icon(glyph, Type::Small, self.status.color)),
+            .hover(|s| s.bg(c.hover));
+        let (role, link) = match self.opens {
+            None => (
+                gpui::Role::Link,
+                link.child(status_line(&self.status, true)),
+            ),
+            Some((open, glyph)) => (
+                gpui::Role::Button,
+                super::menu::trigger(link, open)
+                    .gap(XS)
+                    .child(status(&self.status))
+                    .child(super::icon(glyph, Type::Small, self.status.color)),
+            ),
         };
-        link = super::focus::tab_stop(link, &keyboard, super::focus::Ring::Border, window, cx);
-        if let Some(hint) = self.hint {
-            let show = self.show_hint_on_focus
-                && keyboard.is_focused(window)
-                && window.last_input_was_keyboard();
-            link = super::button::with_hint(link, hint, show);
-        }
-        if let Some(on_click) = self.on_click {
-            link = link.on_click(move |event, window, cx| on_click(event, window, cx));
-        }
-        let link = target(link, self.status.word.clone());
-        target(link, element_name(&self.id))
+        let press = Press {
+            hint: self.hint,
+            on_click: self.on_click,
+            ..Press::new(self.id, self.status.word, role)
+        };
+        press.on(link, window, cx)
     }
 }

@@ -808,8 +808,7 @@ fn a_place_in_world_completes_where_and_outside_words_stay() {
         place
     };
     shell.replace_in("Where", "North");
-    shell.expect_unclipped("Use North ford bridge");
-    shell.press("shift-tab enter");
+    shell.click_through(&["Similar places", "North ford bridge"]);
     assert_eq!(place(&mut shell), "North ford bridge");
     shell.press("ctrl-z");
     assert_eq!(place(&mut shell), "North");

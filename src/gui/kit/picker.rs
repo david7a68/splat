@@ -444,7 +444,6 @@ struct Found<M, R> {
 struct PickerState<K, M, R> {
     words: String,
     found: Option<Found<M, R>>,
-    version: u64,
     layout: Layout,
     list: KeyList,
     active: Option<Active<K>>,
@@ -456,7 +455,6 @@ impl<K, M, R> Default for PickerState<K, M, R> {
         Self {
             words: String::new(),
             found: None,
-            version: 0,
             layout: Layout::default(),
             list: KeyList::default(),
             active: None,
@@ -530,7 +528,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
             prefilled,
             matches,
         });
-        self.version += 1;
         if suggest || !same_words || row.is_none() {
             self.active = row.and_then(|row| self.identity(row, source, view));
         }
@@ -551,13 +548,6 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
             }
         })
     }
-
-    fn close(&mut self) {
-        *self = Self {
-            version: self.version,
-            ..Self::default()
-        };
-    }
 }
 
 impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
@@ -575,13 +565,13 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
         });
         if !open || held.is_some() {
             if state.read(cx).found.is_some() {
-                state.update(cx, |state, _| state.close());
+                state.update(cx, |state, _| *state = PickerState::default());
             }
             let Some(reason) = held else {
                 return column;
             };
             let reason = super::menu::blocked_reason(reason);
-            return open_from(column, &id, true, reason, window, cx);
+            return open_from(column, &id, true, None, reason, window, cx);
         }
         let width = self.choices_width.map_or(MIN_WIDTH, |width| {
             choices.stack();
@@ -609,7 +599,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             .child(div().py(XS).child(field))
             .children(empty)
             .children(list);
-        open_from(column, &id, true, content, window, cx)
+        open_from(column, &id, true, None, content, window, cx)
     }
 }
 
@@ -690,7 +680,9 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         });
         match answer {
             Answer::Deferred => {}
-            Answer::Took => self.state.update(cx, |state, _| state.close()),
+            Answer::Took => self
+                .state
+                .update(cx, |state, _| *state = PickerState::default()),
             Answer::Refused(why) => {
                 self.state.update(cx, |state, _| state.refused = Some(why));
                 if choices.popup {
@@ -736,7 +728,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         range
             .filter_map(|row| {
                 let (drawn, icon) = made(row)?;
-                Some(self.row(drawn, icon, active == Some(row), state.version))
+                Some(self.row(drawn, icon, active == Some(row)))
             })
             .collect()
     }
@@ -746,7 +738,6 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
         row: PickerRow<Active<S::Key>>,
         icon: Option<&'static str>,
         active: bool,
-        version: u64,
     ) -> AnyElement {
         let c = colors();
         let (choice, words) = (row.key, row.words);
@@ -785,13 +776,7 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             .height(self.choices.row_height)
             .selected(active)
             .on_click(move |_, window, cx| {
-                // The words under the pointer can be another row's by now.
-                press.count(cx);
-                if version == press.state.read(cx).version {
-                    press.choose(choice.clone(), window, cx);
-                } else {
-                    window.refresh();
-                }
+                press.choose(choice.clone(), window, cx);
             })
             .child(div().w(ICON_SLOT - S).flex_none().children(mark))
             .child(

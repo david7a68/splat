@@ -848,18 +848,10 @@ fn list_tools(mut shell: Shell, size: &str) {
     assert!(menu_open(&mut shell), "Tab and Enter open the filter menu");
     shell.press("enter down space");
     assert_eq!(types(&mut shell), 1, "Enter, Down and Space choose a type");
+    shell.press("space");
+    assert_eq!(types(&mut shell), 0);
     shell.press("escape");
-    assert!(menu_open(&mut shell), "Escape closes the open fact first");
-    shell.press("enter down space");
-    assert_eq!(
-        types(&mut shell),
-        0,
-        "after Escape the keyboard is on Type: Enter opens it again"
-    );
-    shell.press("escape");
-    assert!(menu_open(&mut shell), "Escape closes the open fact first");
-    shell.press("escape");
-    assert!(!menu_open(&mut shell), "then the menu");
+    assert!(!menu_open(&mut shell), "Escape closes the menu");
     shell.press("enter");
     assert!(
         menu_open(&mut shell),

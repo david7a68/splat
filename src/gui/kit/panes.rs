@@ -169,10 +169,6 @@ impl RenderOnce for Pane {
         };
         let fit = !lines.is_empty() && handle.is_some();
         let compact = fit || self.fit;
-        let rule = handle
-            .as_ref()
-            .filter(|_| fit || matches!(self.scroll, BodyScroll::Ruled(_)))
-            .map(super::scroll::foot_rule);
         let room = handle
             .as_ref()
             .filter(|_| fit)
@@ -183,15 +179,16 @@ impl RenderOnce for Pane {
             .unwrap_or_default();
         let body = match &handle {
             None => body.size_full().into_any_element(),
-            Some(handle) => super::scroll::pane(
-                body_id,
-                handle,
-                body,
-                !compact,
-                !matches!(self.scroll, BodyScroll::Column),
-                window,
-                cx,
-            ),
+            Some(handle) => {
+                let column = super::scroll_column(body_id, body).tracked(handle);
+                let column = column.ruled(fit || matches!(self.scroll, BodyScroll::Ruled(_)));
+                let column = if compact { column.fit() } else { column };
+                match self.scroll {
+                    BodyScroll::Column => column,
+                    _ => column.reading(),
+                }
+                .into_any_element()
+            }
         };
         let (find, bar, reader) = match self.find {
             None => (None, None, None),
@@ -238,7 +235,6 @@ impl RenderOnce for Pane {
                     .min_h_0()
                     .child(super::layer::body_room_start(lane, below))
                     .child(body)
-                    .children(rule)
                     .child(super::layer::room_end()),
             )
             .children(results::footer(self.id, lines, share, room.as_ref()))

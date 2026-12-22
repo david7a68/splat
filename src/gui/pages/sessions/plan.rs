@@ -194,7 +194,9 @@ pub(super) fn render(
         .children(rows)
         .children(empty)
         .children(scene);
-    let column = kit::scroll::fitting_column_with("session-plan", &scroll, content);
+    let column = kit::scroll_column("session-plan", content)
+        .fit()
+        .tracked(&scroll);
     let footer =
         (!footer.is_empty()).then(|| kit::v_flex().flex_none().gap(S).pt(S).children(footer));
     let section = plan_scope()
