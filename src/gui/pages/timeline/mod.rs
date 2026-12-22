@@ -489,7 +489,7 @@ fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     .draft_choices(
         ("timeline-overwrite", "Overwrite with my draft"),
         ("timeline-reload", crate::design::RELOAD_DRAFT),
-        kit::outcome::DraftRisk::Write,
+        kit::message::DraftRisk::Write,
         kit::on_edit(cx, move |root, choice| match choice {
             DraftChoice::Keep => root.app.timeline.overwrite(&draft, &disk),
             DraftChoice::Discard => root.app.timeline.use_disk(),

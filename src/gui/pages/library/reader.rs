@@ -863,9 +863,9 @@ fn disk_body(library: &Library, file: &FileId, cx: &mut Context<SplatRoot>) -> A
         cx.notify();
     });
     let (tone, risk) = match disk {
-        DiskChange::Unreadable(_) => (kit::Tone::Error, kit::outcome::DraftRisk::Undo),
-        DiskChange::Missing => (kit::Tone::Warning, kit::outcome::DraftRisk::Missing),
-        _ => (kit::Tone::Warning, kit::outcome::DraftRisk::Write),
+        DiskChange::Unreadable(_) => (kit::Tone::Error, kit::message::DraftRisk::Undo),
+        DiskChange::Missing => (kit::Tone::Warning, kit::message::DraftRisk::Missing),
+        _ => (kit::Tone::Warning, kit::message::DraftRisk::Write),
     };
     let (keep, lose) = disk.choices();
     let message = kit::Message::new(tone, words)

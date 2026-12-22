@@ -264,7 +264,7 @@ impl Undo {
     }
 }
 
-impl super::outcome::Placement for Undo {
+impl super::message::MessageAction for Undo {
     fn at_text_edge(mut self) -> Self {
         self.button = self.button.at_text_edge();
         self
@@ -319,11 +319,14 @@ pub fn key_down(
 mod tests {
     use super::*;
 
-    fn line(order: Option<u64>, scope: &str) -> Line {
+    fn line(kept: bool, scope: &str) -> Line {
+        let mut acts = crate::design::Acts::<()>::default();
+        acts.say("", "");
+        let order = acts.newest_first().next().map(|act| act.id);
         Line {
             id: ElementId::Name(format!("{scope}-{order:?}").into()),
             scope: UndoScope(scope.to_owned().into()),
-            order: order.map(ResultOrder::numbered),
+            order: order.filter(|_| kept),
             press: None,
         }
     }
@@ -335,22 +338,18 @@ mod tests {
     fn the_key_presses_the_newest_undo_of_the_keyboards_scope() {
         let drawn = Drawn {
             lines: vec![
-                line(Some(1), "list"),
-                line(Some(2), "detail"),
-                line(Some(3), "list"),
-                line(None, "detail"),
-                line(Some(4), "tile"),
+                line(true, "list"),
+                line(true, "detail"),
+                line(true, "list"),
+                line(false, "detail"),
+                line(true, "tile"),
             ],
             ..Drawn::default()
         };
-        let pressed =
-            |keyboard: Keyboard| target(&drawn, &keyboard).map(|at| drawn.lines[at].order);
+        let pressed = |keyboard: Keyboard| target(&drawn, &keyboard);
         let scope = |name: &str| Keyboard::Scope(UndoScope(name.to_owned().into()));
-        assert_eq!(pressed(scope("list")), Some(Some(ResultOrder::numbered(3))));
-        assert_eq!(
-            pressed(scope("detail")),
-            Some(Some(ResultOrder::numbered(2)))
-        );
+        assert_eq!(pressed(scope("list")), Some(2));
+        assert_eq!(pressed(scope("detail")), Some(1));
         assert_eq!(pressed(scope("other")), None);
         for keyboard in [
             Keyboard::Field,

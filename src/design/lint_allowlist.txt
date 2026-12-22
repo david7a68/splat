@@ -9,9 +9,7 @@ crates/campaign/src/file_batch/wav.rs ban-allow 1
 crates/character/src/character/cache.rs ban-allow 2
 crates/content/src/markdown_events.rs ban-allow 1
 src/campaign_content.rs ban-allow 1
-src/content_ui/src/file_act.rs ban-allow 3
-src/content_ui/src/roster.rs ban-allow 1
-src/content_ui/src/session_notes.rs ban-allow 1
+src/content_ui/src/file_act.rs ban-allow 2
 src/content_workspace.rs ban-allow 2
 src/encounters/creature.rs ban-allow 1
 src/encounters/list.rs ban-allow 1
@@ -23,7 +21,6 @@ src/link_rename.rs ban-allow 1
 src/note_draft.rs ban-allow 2
 src/party_support/members.rs ban-allow 1
 src/sessions.rs ban-allow 3
-src/timeline/page.rs ban-allow 1
 src/ui_state.rs ban-allow 2
 src/world.rs ban-allow 1
 src/world/texts.rs ban-allow 1

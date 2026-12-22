@@ -1,6 +1,11 @@
 use super::focus::Ring;
-use super::outcome::{Choices, MessageAction};
+<<<<<<< HEAD
+use super::message::{Choices, MessageAction};
 use super::{OnClick, target, target_as, tooltip::tip};
+=======
+use super::message::{Choices, MessageAction};
+use super::{OnClick, target, tooltip::tip};
+>>>>>>> t3/halve-design
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
     CONTROL_HEIGHT, Density, HAIRLINE_WIDTH, ICON_SLOT, M, RADIUS_CONTROL, S, Type, TypeExt, XS,
@@ -180,7 +185,7 @@ impl Button {
         self.kind == Kind::Destructive
     }
 
-    pub(super) fn font(&self) -> Type {
+    fn font(&self) -> Type {
         match self.kind {
             Kind::Primary => Type::Heading,
             Kind::Destructive => Type::Strong,
@@ -201,7 +206,7 @@ impl Button {
         self.reserve_label(alternate)
     }
 
-    pub(super) fn padding(&self) -> Pixels {
+    fn padding(&self) -> Pixels {
         if self.compact {
             XS
         } else if self.kind == Kind::Quiet {
@@ -213,7 +218,7 @@ impl Button {
 
     pub fn width(&self, window: &gpui::Window) -> Pixels {
         let key = self.key.as_ref().map_or(px(0.), |(key, _)| {
-            Self::key_room(super::measure::width(window, Type::Small, key))
+            S + super::measure::width(window, Type::Small, key)
         });
         let after = self.icon_after.map_or(px(0.), |icon| {
             XS + super::measure::icon_width(window, Type::Body, icon)
@@ -224,11 +229,6 @@ impl Button {
             words = words.max(width(reserve));
         }
         self.measured_width(words + key + after)
-    }
-
-    pub(super) fn width_of(&self, words: Pixels) -> Pixels {
-        debug_assert!(self.key.is_none());
-        self.measured_width(words)
     }
 
     fn measured_width(&self, words: Pixels) -> Pixels {
@@ -244,10 +244,6 @@ impl Button {
 
     fn outside_border(&self) -> bool {
         matches!(self.kind, Kind::Secondary | Kind::Destructive)
-    }
-
-    pub(super) fn key_room(words: Pixels) -> Pixels {
-        S + words
     }
 
     pub(super) fn hang(&self) -> Pixels {

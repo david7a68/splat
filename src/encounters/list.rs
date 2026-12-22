@@ -360,7 +360,19 @@ impl Encounters {
         let folder = self.run_directory(active);
         let rows = rows.unwrap_or(SavedRuns::none());
         let info = target.verify(rows, folder.as_deref(), active.id)?;
-        self.deleted_run.record(DeletedRun::delete(info)?);
+        let deleted = DeletedRun::delete(info)?;
+        let undo = format!("Undo delete run “{}”", deleted.encounter);
+        let campaign = active.clone();
+        self.acts.done(
+            format!("run:{}", target.path.display()),
+            deleted.message(),
+            undo,
+            move |world| {
+                deleted.restore()?;
+                world.read_runs_again(&campaign);
+                Ok(())
+            },
+        );
         self.read_runs_again(active);
         Ok(())
     }

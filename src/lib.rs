@@ -44,7 +44,7 @@ use splat_content_ui::{
 };
 #[cfg(test)]
 use splat_content_ui::{sheet_writer, test_support};
-pub use splat_design::{choice, design, lead, sentence, state_context};
+pub use splat_design::{design, state_context};
 #[cfg(test)]
 use splat_encounters_ui::encounter_settings;
 use splat_encounters_ui::encounter_settings::CombatFolder;

@@ -26,7 +26,7 @@
 //! Each case has a twin that compiles and differs only in the marked line.
 //!
 //! ```
-//! use splat_design::ownership::{Changed, Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight, SaveWord};
+//! use splat_design::design::save_row::{Changed, Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight, SaveWord};
 //! let draft = DraftState::new(DraftOrigin::New, Changed::Yes, Primary::Draft) // <-
 //!     .check(Diagnosis::incomplete("Add a creature first.")); // <-
 //! assert_eq!((draft.word(), draft.save_weight()), (SaveWord::New, SaveWeight::Secondary));
@@ -35,7 +35,7 @@
 //! The word comes from the state; a caller cannot set it, or build a state by hand:
 //!
 //! ```compile_fail
-//! # use splat_design::ownership::{Changed, DraftOrigin, DraftState, Primary, SaveWord};
+//! # use splat_design::design::save_row::{Changed, DraftOrigin, DraftState, Primary, SaveWord};
 //! let draft = DraftState {
 //!     word: SaveWord::Unsaved, // <-
 //!     ..DraftState::new(DraftOrigin::New, Changed::Yes, Primary::Draft)
@@ -45,7 +45,7 @@
 //! Every draft states its origin; none is assumed:
 //!
 //! ```compile_fail
-//! # use splat_design::ownership::{Changed, DraftState, Primary};
+//! # use splat_design::design::save_row::{Changed, DraftState, Primary};
 //! let draft = DraftState::new(Changed::Yes, Primary::Draft); // <- no origin
 //! ```
 //!
@@ -53,7 +53,7 @@
 //! place:
 //!
 //! ```compile_fail
-//! # use splat_design::ownership::{DraftOrigin, DraftState, Primary};
+//! # use splat_design::design::save_row::{DraftOrigin, DraftState, Primary};
 //! let draft = DraftState::new(DraftOrigin::New, true, Primary::Draft); // <- a bare bool
 //! ```
 //!
@@ -61,13 +61,13 @@
 //! its named constructors:
 //!
 //! ```compile_fail
-//! # use splat_design::ownership::{Changed, DraftOrigin, DraftState, Primary};
+//! # use splat_design::design::save_row::{Changed, DraftOrigin, DraftState, Primary};
 //! let draft = DraftState::new(DraftOrigin::New, Changed::Yes, Primary::Draft)
 //!     .check("Add a creature first."); // <- text
 //! ```
 //!
 //! ```compile_fail
-//! # use splat_design::ownership::Diagnosis;
+//! # use splat_design::design::save_row::Diagnosis;
 //! let found = Diagnosis { refused: None, missing: None, incomplete: None, unreadable: true }; // <- by hand
 //! ```
 use super::{Status, Tone, colors, icons};

@@ -1,4 +1,4 @@
-//! The design system's plain parts (tokens, messages, kept results, the save row), the frame
+//! The design system's plain parts (tokens, words, results, drafts), the frame
 //! clock and the state context, shared by every crate of the app.
 #[path = "../mod.rs"]
 pub mod design;
@@ -8,16 +8,6 @@ pub mod frame_clock;
 pub mod state_context;
 
 pub use design::{fact, layout, outcome, text_draft};
-
-#[doc(hidden)]
-pub mod ownership {
-    pub use crate::design::components::ResultOrder;
-    pub use crate::design::memo::{Changed, Memo, Revised, Revision};
-    pub use crate::design::results::*;
-    pub use crate::design::save_row::{
-        Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight, SaveWord,
-    };
-}
 
 #[cfg(test)]
 fn workspace() -> &'static std::path::Path {

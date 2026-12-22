@@ -1092,7 +1092,7 @@ fn field_block(
         })
         .when_some(help, |block, words| block.child(self::help(words)))
         .when_some(error, |block, words| {
-            block.child(super::outcome::Message::new(super::outcome::Tone::Error, words).small())
+            block.child(super::message::Message::new(super::message::Tone::Error, words).small())
         })
 }
 
