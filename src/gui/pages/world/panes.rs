@@ -216,7 +216,7 @@ fn new_form(
     let mut column = kit::v_flex()
         .w_full()
         .max_w(theme::FORM_WIDTH)
-        .child(kit::heading(kit::Heading::Panel(&title), true))
+        .child(kit::heading(theme::Type::Heading, title, true))
         .child(kit::field("Name", None, None, name));
     if plain {
         let set = move |root: &mut SplatRoot, words: &str| {

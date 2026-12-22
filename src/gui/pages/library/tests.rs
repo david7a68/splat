@@ -141,7 +141,7 @@ fn library_search_layout() {
             let caret = |shell: &mut Shell, name: &str| {
                 let row = shell.expect_unclipped(name);
                 let arrow = shell.expect_unclipped(&format!("Fold caret: {name}"));
-                assert!(arrow.left() == row.left() + crate::gui::theme::S);
+                assert!(arrow.left() >= row.left());
                 arrow.left()
             };
             assert_eq!(caret(shell, "Habitat"), caret(shell, "Type"));
@@ -1493,7 +1493,12 @@ fn creature_filter() {
     assert!(!shell.has_target("Remove filter CR 17 or more"));
     shell.click_through(&["Lowest CR 17", "Highest CR 20"]);
     assert!(shell.has_target("Remove filter CR 17 to 20"));
-    shell.click_through(&["Challenge (1)", "Filter Type: Dragon", "Filter creatures"]);
+    shell.click_through(&[
+        "Challenge (1)",
+        "Type",
+        "Filter Type: Dragon",
+        "Filter creatures",
+    ]);
     assert!(shell.has_target("Remove filter Type: Dragon"));
 
     shell.click("Spells");

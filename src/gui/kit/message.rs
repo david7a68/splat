@@ -1,8 +1,6 @@
 //! One message: a bar and an icon in the tone's colour, the words, and the actions. The tone
 //! comes from what happened, never from taste.
-use super::{
-    Button, Copied, IconButton, Link, MenuButton, MenuItem, flex_row, v_flex, wrapping_row,
-};
+use super::{Button, Copied, Link, MenuButton, MenuItem, flex_row, v_flex, wrapping_row};
 use crate::design::DraftChoice;
 use crate::gui::theme::{
     Density, L, LIST_MEASURE, MARK_WIDTH, S, Type, TypeExt, TypeFace, XS, colors,
@@ -55,7 +53,6 @@ impl MessageAction for MenuButton {
     }
 }
 
-impl MessageAction for IconButton {}
 impl MessageAction for Link {}
 impl MessageAction for CopyDraft {}
 

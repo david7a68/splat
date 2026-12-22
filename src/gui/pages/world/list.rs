@@ -309,6 +309,7 @@ fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key, place: &kit::Pla
         Some(_) if cache.key.as_ref().map(|old| old.generation) == Some(key.generation) => {}
         _ => cache.state.splice(0..made.len(), made.len()),
     }
+    cache.keys.forget_copy();
     cache.rows = Rc::new(Rows {
         ids,
         all: made,
@@ -325,11 +326,6 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    root.pages.world.list.keys.retain_copy(|id, link| {
-        let id = Uuid::parse_str(id.strip_prefix("title:").unwrap_or(id)).ok();
-        let at = id.and_then(|id| index.position(id));
-        at.is_some_and(|at| index.link_to(at) == link)
-    });
     let reveal = root.app.world_page.take_reveal(index);
     let page = &root.app.world_page;
     let (layout, search, filter) = (
@@ -639,10 +635,12 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             cx.notify();
         },
     )
-    .row_menus(
+    .rows(
         |root: &mut SplatRoot| root.pages.world.list.rows.clone(),
-        |id| id.parse::<Uuid>().ok(),
         |root: &mut SplatRoot, id| {
+            let Ok(id) = id.parse::<Uuid>() else {
+                return Vec::new();
+            };
             if super::world(root).is_none_or(|(_, index)| index.position(id).is_none()) {
                 return Vec::new();
             }
@@ -661,6 +659,7 @@ fn keys(count: usize) -> kit::Keys<SplatRoot> {
             rows
         },
     )
+    .menus_on(|id| id.parse::<Uuid>().is_ok())
 }
 
 fn draw(
@@ -719,18 +718,22 @@ fn draw(
             };
             let words = page.list_row(&index, at_note);
             let tree = if page.in_place_tree(&index, at_note) {
-                TreeRow::Fold(branch(root, &index, *id).map(|open| {
-                    let (id, entity) = (*id, entity.clone());
-                    let action = if open { "Collapse" } else { "Expand" };
-                    let name = format!("{action} {}", words.name);
-                    kit::FoldHeading::new(("world-branch", id.as_u128() as u64), name, open)
-                        .on_toggle(move |open, _, cx| {
-                            let _ = entity.update(cx, |root, cx| {
-                                root.app.world_page.set_place_open(id, *open);
-                                cx.notify();
-                            });
+                TreeRow::Fold(
+                    branch(root, &index, *id)
+                        .map(|open| {
+                            let (id, entity) = (*id, entity.clone());
+                            let action = if open { "Collapse" } else { "Expand" };
+                            let name = format!("{action} {}", words.name);
+                            kit::FoldHeading::new(("world-branch", id.as_u128() as u64), name, open)
+                                .on_toggle(move |open, _, cx| {
+                                    let _ = entity.update(cx, |root, cx| {
+                                        root.app.world_page.set_place_open(id, *open);
+                                        cx.notify();
+                                    });
+                                })
                         })
-                }))
+                        .map(Box::new),
+                )
             } else {
                 TreeRow::Plain
             };

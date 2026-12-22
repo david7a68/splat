@@ -1146,7 +1146,7 @@ fn log_field(
                 .track_focus(&focus)
                 .child(field),
         )
-        .child(kit::button::inline_form_actions(cancel, add))
+        .child(kit::button::inline_form_actions(cancel, add).flex_none())
         .children(next)
         .relative()
         .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
@@ -1246,7 +1246,8 @@ fn type_menu(
         true => "Give this note a type",
         false => "Change type",
     };
-    let make = move |root: &mut SplatRoot, kind, _: &mut Window, _: &mut Context<SplatRoot>| {
+    let action = kit::world_type::Action::Choose(label);
+    let menu = kit::world_type::menu_for(menu, action, window, cx, move |root, kind, _, _| {
         super::footer::protect(root);
         if host.reader(root).showing() == Some(id)
             && let Some((_, index)) = super::world(root)
@@ -1254,7 +1255,7 @@ fn type_menu(
             host.reader(root).make_type(&kind);
             host.settle(root, &index);
         }
-    };
-    let menu = kit::world_type::choose(menu, label, window, cx, make);
+        kit::Answer::Took
+    });
     div().pt(theme::M).child(menu)
 }

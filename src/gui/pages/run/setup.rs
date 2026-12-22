@@ -285,13 +285,7 @@ fn row(
             place_name,
         ))
         .child(slot(HERE).child(here))
-        .child(
-            div()
-                .relative()
-                .child(kit::layer::body_height_start(theme::M))
-                .child(menu(run, index, cx))
-                .child(kit::layer::room_end()),
-        );
+        .child(menu(run, index, cx));
     let mut context = gpui::KeyContext::default();
     context.set(ROW_KEY, p.key.clone());
     let opener = row_menu_id(&p.key);

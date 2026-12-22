@@ -548,7 +548,7 @@ fn duplicates(
     root: &mut SplatRoot,
     file: &FileId,
     cx: &mut Context<SplatRoot>,
-) -> Option<kit::QuietSection> {
+) -> Option<kit::Section> {
     let repairs = root.app.library.repairs();
     if repairs.is_empty() {
         return None;
@@ -559,7 +559,7 @@ fn duplicates(
         named(format!("library-duplicate-{file:?}")),
         "Repair duplicate entry",
     )
-    .default_open(true)
+    .open(true)
     .child(kit::Message::new(kit::Tone::Warning, words));
     for (at, repair) in repairs.iter().enumerate() {
         let all = Arc::clone(&repairs);

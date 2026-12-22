@@ -244,7 +244,7 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
                         .child(crate::design::fraction("", number(p.max_hp))),
                 )
                 .when(p.temporary_hp > 0, |line| {
-                    line.child(kit::hp::temp(p.temporary_hp, Type::Small).ml(theme::XS))
+                    line.child(kit::hp::temp(p.temporary_hp).ml(theme::XS))
                 }),
         )
         .child(bar)
@@ -644,7 +644,7 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::IconB
     let key = if run.page.lookup_open { "" } else { " (H)" };
     let id = named(format!("run-row-{}-half", p.key));
     kit::IconButton::new(id, icon, format!("Half damage for {}", p.name))
-        .toggled(half)
+        .selected(half)
         .hint(format!("{action}{key}."))
         .on_click(alone(on_row(cx, p, in_row(Run::toggle_half))))
 }
@@ -987,10 +987,8 @@ fn row(
         .w_full()
         .flex_none()
         .relative()
-        .child(kit::layer::body_height_start(theme::M))
         .child(kit::target(row, p.name.clone()))
         .children(menu)
-        .child(kit::layer::room_end())
         .into_any_element()
 }
 
@@ -1011,8 +1009,7 @@ fn row_menu(
     let p = &run.rows()[index];
     let key = p.key.as_str();
     let name = p.shown_name();
-    let mut menu =
-        kit::LayerMenu::new(id.clone()).height_limit(window.viewport_size().height * 0.75);
+    let mut menu = kit::LayerMenu::new(id.clone());
     let asked = run.asking().is_some_and(|asking| asking.row == index);
     for (heading, items) in run.row_menu(index) {
         for (at, (words, choice)) in items.into_iter().enumerate() {

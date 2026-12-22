@@ -52,12 +52,16 @@ pub(super) fn preview(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let choose = kit::world_type::choose(
+    let action = kit::world_type::Action::Choose("Choose linked type");
+    let choose = kit::world_type::menu_for(
         type_menu(host),
-        "Choose linked type",
+        action,
         window,
         cx,
-        move |root, kind, _, _| change(root, host, key, |creation| creation.kind = kind),
+        move |root, kind, _, _| {
+            change(root, host, key, |creation| creation.kind = kind);
+            kit::Answer::Took
+        },
     );
     let path = world::new_entry_path(Some(index), &creation.name, &creation.kind);
     let destination = world::entry_path_problem(index, &path).map_or(Ok(path), Err);
