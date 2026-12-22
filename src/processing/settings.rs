@@ -1508,6 +1508,7 @@ mod tests {
         assert_eq!(form.setting(SpeechModel), "not saved");
         assert_eq!(form.in_use().speech_model, "after delete");
         assert_eq!(form.key_view(Speech).typing, "pasted");
+        assert_eq!(form.sent(Speech).as_deref(), Some("fixture"));
     }
 
     #[test]
@@ -1571,5 +1572,21 @@ mod tests {
             form.file_choice(Press::UseFile);
             assert!(form.key_view(slot).typing.is_empty());
         }
+    }
+
+    #[test]
+    fn a_recording_never_moves_to_another_input() {
+        let (_folder, _, mut form) = fixture();
+        form.set_input(Some("table.mic".into()));
+        form.save_settings();
+        // The system can list microphones that the installed recorder cannot select.
+        let mut probe = recording::probe().recv().unwrap();
+        probe.tool = Some(recording::Tool::Arecord);
+        form.probe = Some(probe);
+        assert!(form.ready_recorder().is_err() && form.sound_lock().is_some());
+        form.set_input(None);
+        assert!(form.ready_recorder().is_err() && form.sound_lock().is_none());
+        form.save_settings();
+        assert_eq!(form.ready_recorder(), Ok(recording::Tool::Arecord));
     }
 }
