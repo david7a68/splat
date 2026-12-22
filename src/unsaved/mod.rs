@@ -300,7 +300,7 @@ fn register(editor: Editor) -> Registration {
                     forms.at(Forms::Library).push((
                         CloseWork::new("Library", Draft(key::LIBRARY_FORMS), |root| {
                             root.app.page = Page::Library;
-                            if !root.app.library.forms().0 {
+                            if root.app.library.form != crate::library::Form::Packages {
                                 root.app.library.toggle_package_form();
                             }
                         }),

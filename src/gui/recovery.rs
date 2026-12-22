@@ -89,7 +89,7 @@ impl SplatRoot {
             self.app.library.release_forms();
         }
         let ready = (
-            self.app.library.loaded() && !self.app.library.loading(),
+            self.app.library.loaded.is_some() && !self.app.library.loading(),
             self.app.encounters.loaded(),
         );
         let loaded = self.app.recovery.ready != ready;

@@ -8,7 +8,7 @@ type OfferFn<W> = Rc<dyn Fn(&mut W)>;
 const REFUSED: &str = "\0refused";
 
 /// The last act on one object.
-pub struct Act<W> {
+pub struct Act<W: ?Sized> {
     /// Later acts have larger ids, across all stores: Ctrl+Z takes the largest.
     pub id: ResultOrder,
     pub object: String,
@@ -23,15 +23,15 @@ pub struct Act<W> {
 }
 
 /// The results of acts on the objects of `W`. A new act on an object replaces its result.
-pub struct Acts<W>(Vec<Act<W>>);
+pub struct Acts<W: ?Sized>(Vec<Act<W>>);
 
-impl<W> Default for Acts<W> {
+impl<W: ?Sized> Default for Acts<W> {
     fn default() -> Self {
         Self(Vec::new())
     }
 }
 
-impl<W> Acts<W> {
+impl<W: ?Sized> Acts<W> {
     /// A result with no Undo.
     pub fn say(&mut self, object: impl ToString, words: impl Into<String>) {
         self.push(object.to_string(), words.into(), None, None);
@@ -135,7 +135,7 @@ impl<W> Acts<W> {
 }
 
 /// Press the Undo of act `id`. A refused Undo keeps the result and says why.
-pub fn undo<W>(world: &mut W, acts: impl Fn(&mut W) -> &mut Acts<W>, id: ResultOrder) {
+pub fn undo<W: ?Sized>(world: &mut W, acts: impl Fn(&mut W) -> &mut Acts<W>, id: ResultOrder) {
     let run = acts(world)
         .0
         .iter()
