@@ -472,7 +472,7 @@ impl Rows {
             }
         }
         list.sort_by_key(|row| row.at.unwrap_or(usize::MAX));
-        tell_apart(&mut list);
+        tell_apart(&mut list, &lines);
         super::plan_order::identify(&mut list, &lines);
 
         let last = timeline::last_play(events);
@@ -530,8 +530,8 @@ impl Row {
     }
 }
 
-/// Each row's own key, and a number for scenes of the same words.
-fn tell_apart(list: &mut [Row]) {
+/// Each row's own key. Scenes of the same words take their first nested line, or a number.
+fn tell_apart(list: &mut [Row], lines: &[&str]) {
     let mut names = HashMap::<String, usize>::new();
     for row in list.iter().filter(|row| row.is_scene()) {
         *names.entry(row.name.clone()).or_default() += 1;
@@ -544,7 +544,12 @@ fn tell_apart(list: &mut [Row]) {
                 let (total, nth) = (names[&row.name], seen.entry(row.name.clone()).or_default());
                 *nth += 1;
                 if total > 1 {
-                    let place = format!("{nth} of {total}");
+                    let under = lines[scene.task.at + 1..][..scene.nested].first();
+                    let under = under.map(|line| line.trim().trim_start_matches(['-', '*', ' ']));
+                    let place = match under.filter(|under| !under.is_empty()) {
+                        Some(under) => plain_links(under),
+                        None => format!("{nth} of {total}"),
+                    };
                     row.name = format!("{} · {place}", row.name);
                     let not_found = scene.not_found.then(|| "Not found".to_owned());
                     let detail = scene.detail.take().or(not_found);

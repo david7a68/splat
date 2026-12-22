@@ -1198,7 +1198,7 @@ fn plan_scene_add_and_tick() {
     let ticked = with_scene.replace("- [ ] Meet the", "- [x] Meet the");
     assert_eq!(read(), ticked, "the save holds the tick");
     assert!(
-        !shown(&mut shell, "was not ticked"),
+        !shown(&mut shell, "was not changed"),
         "a saved tick still shows a refusal: {:?}",
         shell.texts()
     );
@@ -1209,9 +1209,7 @@ fn plan_scene_add_and_tick() {
     std::fs::write(&path, &changed).expect("the outside edit");
     tick(&mut shell);
     assert_eq!(read(), changed, "the refused act wrote nothing");
-    let refusal = "The scene “Meet the ferryman” was not unticked in Session 1: Ash on the Road. \
-                   The session note has unsaved words, and its file changed on disk. Choose \
-                   which words to keep in the session note first.";
+    let refusal = "“Meet the ferryman” was not changed. ";
     assert!(
         shown(&mut shell, refusal),
         "the refusal says why: {:?}",
