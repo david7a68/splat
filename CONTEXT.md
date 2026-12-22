@@ -310,12 +310,11 @@ together are one Due row.
 The open notices: what a mark raised and the DM has not yet finished with `Done` or `Dismiss`.
 
 **Ledger**:
-`Trackers.md` in the campaign's root: one ordered list of tracker acts. It is the trackers' history and their
-Undo, also after a restart.
+`Trackers.md` in the campaign's root: one ordered list of tracker acts. It is the trackers' history.
 
 **Tracker history**:
-One tracker's entries of the ledger, with its start value, in its house rule note's reader. **Remove** there takes
-an entry of another session out of the ledger, with one Undo.
+One tracker's entries of the ledger, with its start value, in its house rule note's reader. **Delete** there takes
+an entry out of the ledger, with one Undo.
 
 **Trackers**:
 The view of the Lookup panel that holds the trackers and the Due list. Ctrl+T shows it and goes back.
@@ -338,8 +337,8 @@ The one count of standard hours, computed from the timeline, whatever world the 
 One meeting of the table, with its notes in a Markdown file in the campaign's folder.
 
 **Session being played**:
-The session started by Play, Begin combat, resuming a live fight or starting a recording.
-A date suggests a session. Setup, History and preparation leave play alone. Quick notes,
+The session started by **Play session**, a live fight or a recording. History and preparation
+leave play alone. Quick notes,
 automatic World Log entries, party rests, recording and combat share this session.
 It stays active until End play or a deliberate switch. After restart, Resume restores it.
 
@@ -688,8 +687,3 @@ source of truth.
 **Class link**:
 A reviewed, source-pinned match between a D&D Beyond class and an SRD class. A class
 with no link is not compared, because a name alone does not prove the edition.
-
-**Execution profile**:
-A bounded, executable view of a definition, with explicit limits on the rules
-and situations it supports. It does not prove support for the full definition.
-

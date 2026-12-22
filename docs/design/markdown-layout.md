@@ -261,13 +261,13 @@ reference and section columns interpret links.
 
 The SRD catalogue stores conversion status, provenance hashes, adjudications
 and engine gaps in `coverage.json`. Contract registry format 2 stores interfaces,
-capabilities, closed structural schemas and specification fingerprints. It no
-longer repeats the full specification: the note body holds that data.
+capabilities, closed structural schemas and specification fingerprints. The note
+body holds the full specification.
 
 Catalogue loading attaches these reports in memory and validates the resolved
 fields. A standalone note can be read without a report; its rule implementation
-still identifies an unavailable adapter and cannot pass as an executable profile.
-Directory validation is structural; use `verify-content --definitions` for the
+still identifies an unavailable adapter.
+Directory validation is structural; use `verify-content` with no arguments for the
 embedded catalogue's strict report, provenance and fingerprint checks.
 
 The source excerpt appears once in the body under Source text. The excerpt and

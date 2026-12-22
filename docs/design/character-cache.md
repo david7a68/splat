@@ -2,7 +2,6 @@
 
 Status: implemented for the party viewer, campaign content, and encounter roster.
 Campaign copies use the [shared character content schema](character-content.md).
-Simulation execution remains separate work.
 
 ## Shared creature definition and fetched state
 
@@ -31,10 +30,8 @@ instance IDs. Renaming does not change identity.
 `EntitySnapshot::entry()` emits the normal Markdown/YAML `Entry` shape and runs
 it through the existing creature reader. `splat_initial` carries starting state;
 `splat_external` identifies the provider and read-only source. The content reader
-recognizes this provenance field. The execution compiler continues to reject
-unsupported imported state and provenance rather than treating the record as an
-executable character. The manual encounter roster already copies starting state into a run; simulation
-requires separate mechanics coverage.
+recognizes this provenance field. The encounter roster copies the starting state
+into a run.
 
 ## Data parity
 
@@ -114,15 +111,6 @@ the party on every page. A character update event triggers a read, then a
 second read to catch delayed computed values. A read about once a minute
 covers missed events. When the stream is down and Party is open, Splat
 polls every 15 seconds. Provider errors can delay these reads.
-
-The Rust tests use synthetic data for cache round trips and event routing.
-The `live-party` example uses the desktop keyring to read the active campaign's
-party from D&D Beyond. It checks the supplied totals, writes and reads a
-temporary character cache, and opens the campaign event stream. It sends no edits.
-
-```sh
-devenv shell -- cargo run --locked -p splat-party --example live-party
-```
 
 [Party transport](../../src/party_sync.rs) · [Combat sync transport](../../src/combat_sync.rs)
 

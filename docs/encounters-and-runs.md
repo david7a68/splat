@@ -5,7 +5,7 @@
 Select a row in **Encounters** to see its roster, notes and loot. **Resume fight**
 opens a saved fight at its current turn. **Edit encounter** opens the prepared encounter.
 
-1. Select **New encounter…** and enter a name.
+1. Select **New encounter** and enter a name.
 2. Under **Add participants**, use **Party** to add one or all party members.
    **Creatures** lets you search and filter creatures and NPCs with a stat block.
    Select a name to see its stat block in Lookup. **Recent** puts the last
@@ -15,8 +15,8 @@ opens a saved fight at its current turn. **Edit encounter** opens the prepared e
    **For later** copies the complete group into this encounter as reinforcements.
    You can edit the copy without changing the original or the starting XP.
 3. Add participants and choose their sides. **Party** and **Enemies** are
-   hostile to each other. Choose **Other…** to name your own side. New sides
-   start with **Hostile to the party** selected. Clear it for a neutral side,
+   hostile to each other. Choose **Other…** to name your own side. A new side
+   is hostile to the party. Clear its choice for a neutral side,
    such as bystanders. This changes the whole side. Neutral creatures still
    take turns. They add no difficulty or reward XP.
    A group supplies the choice for a new side. If the encounter or fight
@@ -35,8 +35,10 @@ opens a saved fight at its current turn. **Edit encounter** opens the prepared e
 Use **Ctrl+B** for bold, **Ctrl+I** for italics and `[[` to link a note.
 Each field has its own Undo history. Save the encounter or group to write the changes to its file.
 
-Use Alt+Up or Alt+Down to move a roster row or group member. The **⋯** menu also lets you move, duplicate or remove a roster row. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
-**Copy goes here** marks the row that will receive the copy when you save it.
+Use Alt+Up or Alt+Down to move a roster row or group member. The row's menu also lets you
+move, duplicate or remove a roster row. **Make it yours** copies a package creature into the
+campaign so you can change it; for a creature the campaign already owns, the menu says **Edit
+creature**. **Copy goes here** marks the row that will receive the copy when you save it.
 If you remove the row, undo the removal or choose **Use a new row** before you save.
 Open **Edit** to set a display name, stats, starting HP, temporary HP,
 conditions or a note for that participant. These changes stay with the roster
@@ -50,10 +52,10 @@ remove the entry before starting.
 
 Under **Loot**, type a reward and press Enter, or choose one of these actions.
 
-- **Add item** searches the campaign and its packages. Enter adds the selected match or the first item. Use **Add as text** to keep the words you typed. Filter by rarity,
-  set the quantity and use **Add** to add a link. Select the item name to open
-  its source in Lookup.
-- **Roll on a table** lets you choose a campaign roll table. Set the number of rolls.
+- **Add item…** searches the campaign and its packages. Filter by rarity, set the quantity and
+  use **Add** to add a link, or **Add as text** to keep the words you typed. Select the item
+  name to open its source in Lookup.
+- **Roll on a table…** lets you choose a campaign roll table. Set the number of rolls.
   Use **Roll now** to preview the results and reroll any you want to change.
   Select **Add to loot** to keep the results. To roll during the fight instead,
   select **Save rolls for play**. You can leave a preview and return to it in the same encounter.
@@ -68,16 +70,13 @@ in the builder to find a shared group. **Add** uses all members who can join
 now. **For later** copies a group for this fight only. If a member cannot
 join, repair the group before copying it.
 
-- Select **New group…** in Encounters, or select **Group** in the Session plan
-  and then **New group**. Add creatures and set their counts and changes.
+- Select **New group** in Encounters, or in the Session plan under **Group**. Add creatures and set their counts and changes.
 - Use **Belongs to** to assign the group to one encounter or make it available
   to any encounter. A group added to the plan stays linked there.
-- If some members are missing or invalid, check **Cannot join** for the
-  reason and repair link. Arrivals can still add the usable members.
-- Use **Edit** to change a saved group. In the encounter editor,
-  **Move to another encounter…** (a search of the encounters) or **Make
-  available to any encounter** changes its owner on
-  the next save. [Encounter group format](design/campaign-schema.md#encounter-groups)
+- If some members are missing or invalid, the group names each of them with the reason and a
+  repair link. In a fight you can still add the others.
+- Use **Edit** to change a saved group. In the encounter editor, **Move to another
+  encounter…** or **Make available to any encounter** changes its owner on the next save. [Encounter group format](design/campaign-schema.md#encounter-groups)
 
 ## Running an encounter as DM
 
@@ -91,11 +90,11 @@ join, repair the group before copying it.
    apply to the whole fight. Clear **Here** for an absent participant. Enter or
    roll initiative for everyone present. Use the arrows to order tied participants
    when the campaign allows it. A **Shared roll** needs no tie ruling.
-3. Use **Correct…** in the row menu to fill in missing HP. An absent
+3. Use **Correct** in the row menu to fill in missing HP. An absent
    participant needs neither HP nor initiative to begin. Before they arrive,
    set their current and maximum HP in **Correct**; Splat refuses to mark them
    present without it. A missing initiative puts them last until you set it.
-   To heal before the fight, for example after a short rest, use **Heal…** in
+   To heal before the fight, for example after a short rest, use **Heal** in
    the row menu, type the amount and press Enter. Healing stops at the
    maximum, and Undo takes it back.
    For a creature, the row menu also chooses how every row of that creature
@@ -108,8 +107,8 @@ join, repair the group before copying it.
    zero HP stay in the order until you mark them absent. Absent participants
    keep their initiative and state when they return.
 
-To match a miniature, give a row a short tag: **Tag…** in the setup row
-menu, or the **Tag** field in **Correct** during combat. The roster shows the
+To match a miniature, give a row a short tag: **Tag** in the row
+menu, or the **Tag** field in **Correct**. The roster shows the
 tag after the name, the Log records it, and Undo takes it away.
 
 To change initiative during combat, select the total, type the new value and
@@ -239,7 +238,8 @@ and choose **Add**. They join with the HP they had after the session's last figh
 For a member marked absent, choose **Mark present** to use their previous total.
 If they have no total, enter one first or leave the field blank to put them last.
 
-A tied arrival offers **Move before**. The current turn stays active.
+A tied arrival offers a move before the other row, such as **Move Wolf before Guard 1**. The
+current turn stays active.
 Undo removes a group as one step.
 
 ### Leave, pause or end a fight
@@ -259,9 +259,9 @@ Undo removes a group as one step.
 - To record the award from the results, History or the Session plan, check the destination and
   **Include XP**, then select **Add rewards**. If the fight spans game nights,
   use **Choose session** first. Later rolls leave the note unchanged.
-  With **Undo add rewards** focused, press Space or Ctrl+Z to remove just that award.
-- To keep a played encounter in **Ready to run**, open its **⋯** menu
-  in **History** and choose **Keep in Ready…**, then **Save encounter**.
+  **Undo** on the result removes just that award.
+- To keep a played encounter in **Ready to run**, open its
+  menu in **History** and choose **Keep in Ready**.
   Each ended run stays in History.
 - Use **Undo: end fight** while the ending is the latest step. Use
   **Continue fight** on the ended view or in History to return to the last
@@ -299,14 +299,13 @@ Close the run before changing the run folder. If the old folder contains runs, c
 to keep them available. **Save without moving** leaves the files in the old
 folder and takes those runs out of the list. If the folder or a rule changes in
 `Campaign.md` after you edit it, Save waits: choose **Keep my changes**, or
-**Discard** to take the file's value. **Choose folder** on Encounters opens the
-run folder.
+**Discard** to take the file's value. **Edit run folder** on Encounters goes to this field
+when Splat cannot use the folder.
 
 Runs save as JSON. If the run file has changed on disk, choose **Replace the
 file with this fight** or **Save as a new file**. The new copy keeps your changes
-without replacing the disk version. Undo and Redo put back the run file as it
-was, with any fields another tool added, unless you changed the run since in a
-way that is not a step. Undo keeps up to 100 steps, with Redo, while the run
+without replacing the disk version. If the file is gone, choose **Save it again**, or close the
+fight without it. Undo keeps up to 100 steps, with Redo, while the run
 is open. They end when you close the run or Splat; the fight itself stays
 saved.
 
@@ -319,7 +318,7 @@ beside it to change the rule for one roll.
 
 ### Choose what goes to character sheets
 
-**Sync party with D&D Beyond** is on by default for encounters in a linked
+**Combat sync** under **Fight options** is on by default for encounters in a linked
 campaign. With sync on, players start from their sheets. Changes to current
 and temporary HP, death saves, official conditions, spent spell slots,
 Heroic Inspiration and supported limited uses can go back to those sheets.
@@ -327,7 +326,7 @@ Concentration, custom effects, initiative, inventory charges and notes stay
 in Splat.
 
 For a test or flashback, turn the encounter option off. The run then starts
-from local copies and starting overrides. In a run, select **Sync party**
+from local copies and starting overrides. In a run, select **Start combat sync**
 to start sync for all linked players or **Stop sync** to stop it for everyone.
 **Sync on · Not connected** means the fight will sync when you connect.
 Use **Correct** to check a player's values. This leaves the fight's sync setting
@@ -343,7 +342,7 @@ work. If you continue the fight, sync resumes if it was on.
   the sheet differs, open the conflict and choose which value to keep.
 - A sheet change to HP or conditions can remove Undo steps for that character.
   The log names removed steps when an earlier action can no longer be undone.
-- If the connection ends, **Not sent** marks pending changes. Wait for sync
+- If the connection ends, **Unsent sheet changes** marks pending changes. Wait for sync
   before closing, or turn it off to cancel queued work. Requests already
   sent can still finish. Check the affected sheet before you repeat a rest or
   restore a character to life. Splat never repeats those requests automatically.

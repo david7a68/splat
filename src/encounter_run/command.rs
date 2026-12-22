@@ -57,6 +57,7 @@ pub enum Joins {
 
 type Did = (String, String);
 
+pub(super) const ENDED: &str = "This encounter has ended. Continue the fight to change it.";
 const RECHARGE_STEP: &str = "recharge roll for ";
 
 fn said(label: String, detail: &str) -> Did {
@@ -83,7 +84,7 @@ impl Run {
             }
         }
         if self.ended() && !matches!(command, C::Loot(_) | C::Continue) {
-            return Err("This encounter has ended. Continue the fight to change it.".into());
+            return Err(ENDED.into());
         }
         // Each key in a setup total is one more command: together they are one step.
         let typed = match &command {

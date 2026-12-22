@@ -84,7 +84,7 @@ snapshot representation contract without inventing an unknown base calculation.
 Import metadata version 2 separates:
 
 - `gaps`: missing or unmatched rule conversion.
-- `engine_gaps`: required engine adapter names. `content::adapters` says which are implemented.
+- `engine_gaps`: required engine adapter names. `content::adapters` lists the ones that the character check reads.
 - `required_inputs`: unset source selections or encounter-specific facts.
 - `rule_fingerprint`: a fingerprint of the typed rule/action/trait/effect fields,
   parameters, contracts, character bindings, stats, resources, spell/item rules,
@@ -93,8 +93,7 @@ Import metadata version 2 separates:
 
 Only version 2 is valid. Every generated report must have a fingerprint,
 including reports with conversion gaps. Native source-specific parameters
-do not register scripts or engine implementations. The proof executor
-rejects imported records.
+do not register scripts or engine implementations.
 
 ## Optional character systems
 
@@ -147,7 +146,7 @@ are established. A placeholder spell name never becomes a free or verified cast.
 D&D Beyond stays the source of truth for an imported character. The check compares a
 sheet with what the SRD rules give for its classes, levels and choices. It reports
 differences and changes nothing. It reads the provider cache and the published sheet,
-so it adds no saved fields. It appears in Party under **Source & parity**, and this
+so it adds no saved fields. It appears in Party under **Technical details**, and this
 command runs it on a cache folder without writing. It fails on a difference or a choice the
 rules do not allow. An unset choice is reported, but it is an incomplete sheet, not a failure:
 

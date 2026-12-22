@@ -10,8 +10,8 @@ Splat keeps no version history for a note. To find an earlier version, check
 ## Plain notes
 
 A plain note is a Markdown file without a Splat entry type. You can edit its
-text in World or Lookup. Splat keeps its properties when it saves the text. The reader shows them in a closed **Properties** section. Its `aliases`
-(or `alias`), as one name or a list, are names that links and the search
+text in World or Lookup. Splat keeps its properties when it saves the text. The reader shows them
+in a closed **Properties** section. Its `aliases` (or `alias`), as one name or a list, are names that links and the search
 find. Its `tags` (or `tag`) are words the search finds. If the properties do
 not parse, the note still opens, and the reader names the line.
 
@@ -196,7 +196,7 @@ and prose when it saves.
 - Use `Side rivals` for a group member's side. In roster Changes, use
   `Start HP 12` for starting HP. Speed accepts `40`, `40 ft` or `40 ft.` and
   saves as `Speed 40 ft.`.
-- If a group has an unread row, **Groups**, **Arrivals** and the plan show how
+- If a group has an unread row, Encounters, the fight and the plan show how
   many members can join. **Edit** opens the regular change form and keeps
   the name and note.
 
@@ -209,4 +209,4 @@ the generated text still matches its checksum. If the text changed, choose
 **Replace with D&D Beyond sheet** to archive the previous file before replacing it.
 
 If you copy a file, the repair names the file that will become a separate
-entry. Use **Undo separate entry** beside the result to reverse the repair.
+entry. The result has an Undo.

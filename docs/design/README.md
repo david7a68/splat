@@ -1,22 +1,13 @@
 # Splat data design
 
-> Character storage update: the [implemented character cache](character-cache.md)
-> supersedes earlier memory-only restrictions for D&D Beyond character records.
-> Saved manual DM runs supersede the earlier in-memory-only run boundary.
-> Automatic combat resolution remains future work.
+These notes hold the schema of Splat's content notes and the proposals that build on it. Splat reads and writes the
+notes, and a DM runs a fight by hand. A simulator that executes the mechanics is a proposal, and no code runs them.
 
-The candidate schema for the agreed scope is complete and ready for review.
-The design is committed. A [read-only verifier and SRD source import](../srd-import.md)
-now exercise part of the format. A [bounded execution proof](../execution-proof.md) now runs converted SRD mechanics.
-The [whole-SRD catalogue](../srd-definitions.md) now contains typed rule specifications with explicit engine gaps.
-The [character check](character-rule-conversion.md#character-check) compares D&D Beyond characters with the SRD class rules.
-The content editor, campaign content loader, and basic encounter roster editor are implemented.
-The encounter editor saves local templates with direct creature references, starting HP and overrides, and a DM can prepare encounter groups to add during a run;
-manual DM runs now save independent state, initiative, HP, conditions, and a combat log
-in the configurable campaign run folder. Campaign-selected NPC initiative is implemented.
-Bidirectional combat sync runs in the background from the D&D Beyond connection, in Party and for
-linked run participants. An encounter can turn it off with `combat_sync: false`.
-Shared party bindings, automatic combat resolution, and the full simulator remain later work.
+Built: the content reader and editor, the [SRD import](../srd-import.md) and its
+[catalogue](../srd-definitions.md), the [character cache](character-cache.md) with its
+[campaign copies](character-content.md), the [character check](character-rule-conversion.md#character-check),
+encounters, groups and runs, [rolling](rolling.md), [world notes](world-data.md) and
+[trackers](world-and-house-rules.md).
 
 Read these current contracts in order:
 
@@ -79,25 +70,17 @@ of readied spells; and a complete encoded catalogue of every published option.
 The schema retains unsupported-rule diagnostics rather than silently omitting
 mechanics. The Hydra capacity ruling and manual readied-spell tracking remain.
 
-Next work after review is implementation and source-content validation. This
-document does not authorize that work. D&D Beyond character access still needs
-a verified live adapter and remains subject to the already agreed live-only
-data boundary.
-
-The [conversion status contract](conversion-status.md) and
-[whole-SRD catalogue report](../srd-definitions.md) record the later authorized
-conversion work. They distinguish incomplete conversion from unavailable engine
-support; neither is treated as an executable rule.
-
 [Markdown layout](markdown-layout.md) defines editable tables and local YAML blocks,
 with identity in frontmatter and generated verification records in package reports.
 
-[World and house rules](world-and-house-rules.md) is a proposed design for campaign settings
-and custom rules, with NPCs, locations, custom timeline event types and a campaign clock.
-World notes, roll tables, NPCs, locations and the clock are implemented. The rest is proposed. [World and rules: later](world-and-rules-later.md) holds the parts it defers.
+[World and house rules](world-and-house-rules.md) describes roll tables, trackers and the campaign clock.
+[World data](world-data.md) describes how world notes keep one home for each fact.
+[World and rules: later](world-and-rules-later.md) holds the parts that they defer.
 
-[Rolling](rolling.md) is a proposed design for rolling checks, saves, attacks and damage from a
-stat block or a character sheet, with results in the run's Log and no automatic rulings.
+[Rolling](rolling.md) describes rolls of checks, saves, attacks and damage from a stat block or a character sheet.
 
-[World data](world-data.md) is a proposed design for how world notes are organised: one home for
-each fact, with lines, relations, events and a log that Splat shows on every page they concern.
+[Canvases](canvas.md) and [their use beside a session](canvas-ux.md) describe the canvas, and
+[Edit a table in a note](note-table-editing.md) describes the table editor.
+
+The [conversion status contract](conversion-status.md) separates an incomplete conversion from a rule that no code
+runs.

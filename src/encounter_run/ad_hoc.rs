@@ -1,6 +1,6 @@
 //! A creature or a party member that joins the fight by hand.
 use super::arrivals::BlankInitiative;
-use super::command::Joins;
+use super::command::{ENDED, Joins};
 use super::{Command, Field, FocusTarget, GroupMember, Phase, Run, RunGroup, grouped_number};
 use crate::design::memo::Revised;
 use crate::matching::{LiteralIndex, creature_tier};
@@ -13,7 +13,6 @@ use splat::content::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
 const DEFAULT_SIDE: &str = "enemies";
 const MAX_HP: i64 = 1_000_000;
 const MAX_AC: i64 = 1000;

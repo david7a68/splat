@@ -756,7 +756,7 @@ impl Run {
         lines: impl Fn(&T) -> Vec<String>,
     ) -> Result<T, String> {
         if self.ended() {
-            return Err("This encounter has ended. Undo the ending to continue.".into());
+            return Err(super::command::ENDED.into());
         }
         let mut random = self.state.random.clone();
         let made = roll(&mut random)?;
