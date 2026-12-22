@@ -170,7 +170,6 @@ struct Splat {
     campaigns: campaigns::Campaigns,
     dndbeyond: dndbeyond::DndBeyond,
     party: party::Party,
-    sheet_names: places::SheetNames,
     roll_session: sessions::page::Played,
     party_page: splat_party_page::PartyPage,
     /// The party's rests taken in play: their ask, what is on its way to D&D Beyond, and the
@@ -237,7 +236,6 @@ impl Default for Splat {
             campaigns: Default::default(),
             dndbeyond: Default::default(),
             party: Default::default(),
-            sheet_names: Default::default(),
             roll_session: sessions::page::Played::No,
             party_page: Default::default(),
             rests: Default::default(),

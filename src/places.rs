@@ -1,28 +1,14 @@
-//! Back and Forward for the whole window: the places the DM visited in it, a page and what was
-//! open there. The window's root owns one `Places` (`SplatRoot::places`), kept for the session
-//! of the app only.
-//!
-//! No way to move records a place itself. After each draw the root reads the place the window
-//! showed (`Splat::place`), and `Places::observe` leaves the last one on the trail when it
-//! changed, so a new way to move (a link, a search result, `Open in …`, Start fight) cannot skip
-//! the history. Only a settled page is a place: a page that is loading gives none.
-//!
-//! The arrows and their menus use `Places::visits`. It skips missing items,
-//! other campaigns and consecutive visits to the same place. A jump opens only the chosen
-//! visit. Each page keeps its own rules for unsaved work.
-use crate::design::memo::{Memo, Revision};
+//! Back and Forward for the whole window. After each draw the root reads the place that the window
+//! shows, and `Places::observe` leaves the last one on the trail when it changed, so no way to move
+//! can skip the history. A page that is loading is no place.
+use crate::design::memo::Revision;
 use crate::history::{Step, Trail};
 use crate::{EncounterSection, Page, PageTab, Splat};
 use uuid::Uuid;
 
-/// How many places the trail keeps; the oldest leave first.
+/// How many places the trail keeps.
 pub(crate) const KEPT: usize = 200;
 
-/// Arrow hints and destination checks share the roster's names until either roster changes.
-pub(crate) type SheetNames = Memo<(Revision, Revision), std::collections::HashMap<String, String>>;
-
-/// A place in the window: a campaign, a page and what was open on it, by its identity (not a
-/// list row).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Place {
     campaign: Option<Uuid>,
@@ -48,11 +34,9 @@ pub(crate) enum CanvasTarget {
 /// What was open on the page.
 #[derive(Clone, Debug, PartialEq)]
 enum Item {
-    /// The page itself: no item of its own, or none open.
     Page(Page),
     /// A World note or a list of checks, with its search and filters.
     World(Box<crate::world::page::Place>),
-    /// A session's note.
     Session(Uuid),
     /// The open event, independent of the list cursor.
     Event(String),
@@ -62,16 +46,13 @@ enum Item {
     Tab(PageTab),
     Ledger(EncounterSection),
     Group(Uuid),
-    /// A saved encounter in the editor.
     Encounter(Uuid),
-    /// The open fight.
     Run(Uuid),
     /// A Library entry, with the list as it was shown with it.
     Library(Box<crate::library::Place>),
 }
 
 impl Item {
-    /// A visit cannot open a different page from the one that owns its object.
     fn page(&self) -> Page {
         match self {
             Self::Page(page) => *page,
@@ -101,7 +82,6 @@ impl Item {
         }
     }
 
-    /// An item can already show its page. An empty page never shows an item.
     fn holds(&self, target: &Self) -> bool {
         (!matches!(self, Self::Page(_)) || matches!(target, Self::Page(_))) && self.same(target)
     }
@@ -117,30 +97,31 @@ impl Place {
     }
 }
 
-/// The window's history: the places Back and Forward go to, and the place shown now.
+fn leave(trail: &mut Trail<Place>, place: Place) {
+    trail.leave(Some(place));
+    trail.keep_last(KEPT);
+}
+
 #[derive(Default)]
 pub(crate) struct Places {
     trail: Trail<Place>,
-    /// The place the window showed at the last look (`observe`).
     here: Option<Place>,
 }
 
 impl Places {
-    /// A link leaves its actual source on Back. Ordinary selection updates
-    /// the current card in place, without adding a history entry.
+    /// A link leaves its source on Back.
     pub(crate) fn visit_card(&mut self, from: Option<CardVisit>, to: CardVisit) {
         if let Some(here) = &mut self.here {
             if let Some(from) = from {
                 let mut left = here.clone();
                 left.card = Some(Box::new(from));
-                self.trail.leave(Some(left));
-                self.trail.keep_last(KEPT);
+                leave(&mut self.trail, left);
             }
             here.card = Some(Box::new(to));
         }
     }
 
-    /// Update descriptions in place. Removing a placement never creates a new stop.
+    /// Keep the placements that `update` keeps.
     pub(crate) fn refresh_cards(
         &mut self,
         campaign: Uuid,
@@ -151,6 +132,7 @@ impl Places {
         });
     }
 
+    /// An ordinary selection moves the current card without a new visit.
     pub(crate) fn follow_selection(&mut self, current: Option<CardVisit>) {
         if let Some(here) = &mut self.here
             && here.card.is_some()
@@ -164,14 +146,11 @@ impl Places {
     }
 
     pub(crate) fn on_sheet(&self) -> bool {
-        self.here
-            .as_ref()
-            .is_some_and(|here| matches!(here.item, Item::Sheet(_)))
+        let here = self.here.as_ref();
+        here.is_some_and(|here| matches!(here.item, Item::Sheet(_)))
     }
 
-    /// After a draw: what the window shows. When it is another place than the last one, the
-    /// last one goes on the trail, and nothing is ahead. A frame that shows what the last one
-    /// showed copies nothing.
+    /// After a draw: what the window shows. A frame with no change copies nothing.
     pub(crate) fn observe(&mut self, app: &Splat) {
         if self.here.as_ref().is_some_and(|here| app.shows(here)) {
             return;
@@ -179,34 +158,28 @@ impl Places {
         let Some(now) = app.place() else {
             return;
         };
-        match &mut self.here {
-            // A search may preview several first matches before the DM chooses one.
-            // Replace those previews in place, leaving the last deliberate visit on Back.
-            Some(here)
-                if here.is(&now)
-                    || (here.campaign == now.campaign
+        if let Some(here) = self.here.replace(now) {
+            let now = self.here.as_ref();
+            // A search previews its first match while the DM types: that is no visit.
+            let replaced = |now: &Place| {
+                here.is(now)
+                    || here.campaign == now.campaign
                         && now.item.page() == Page::Library
-                        && matches!(&here.item, Item::Library(place) if place.preview())) =>
-            {
-                *here = now;
-            }
-            _ => {
-                if let Some(left) = self.here.replace(now) {
-                    self.trail.leave(Some(left));
-                    self.trail.keep_last(KEPT);
-                }
+                        && matches!(&here.item, Item::Library(place) if place.preview())
+            };
+            if !now.is_some_and(replaced) {
+                leave(&mut self.trail, here);
             }
         }
     }
 
-    /// Where a step goes now: the nearest place that is still there and is not the place
-    /// shown. The window's Back and Forward buttons use the same rule.
+    /// The place that a step goes to now.
     pub(crate) fn destination(&self, step: Step, app: &mut Splat) -> Option<&Place> {
         self.visits(step, app).next().map(|(_, place)| place)
     }
 
-    /// Count before filtering. A file disappearing while the menu is open must not
-    /// give another visit its position. Repeated visits separated by a stop stay distinct.
+    /// The visits that can open, nearest first, each with its place on the trail. It skips items
+    /// that are gone, other campaigns and a second visit in a row to one place.
     pub(crate) fn visits<'a>(
         &'a self,
         step: Step,
@@ -217,129 +190,116 @@ impl Places {
             .ahead(step)
             .enumerate()
             .filter(move |(_, place)| {
-                if !place.exists(app) || previous.is_some_and(|last| last.holds(place)) {
-                    return false;
+                let stop =
+                    place.title(app).is_some() && previous.is_none_or(|last| !last.holds(place));
+                if stop {
+                    previous = Some(place);
                 }
-                previous = Some(place);
-                true
+                stop
             })
     }
 
-    /// Follow a single step or a menu choice. Only open the destination, leaving
-    /// the skipped visits available in the other direction.
+    /// Go one step, or to one visit of the menu. The skipped visits stay on the other side.
     pub(crate) fn go(
         &mut self,
         step: Step,
         choice: Option<&(usize, Place)>,
         app: &mut Splat,
     ) -> bool {
-        let Some((mut offset, target)) = self
-            .visits(step, app)
-            .find(|(i, place)| choice.is_none_or(|(at, expected)| i == at && *place == expected))
-        else {
+        let chosen = |(at, place): &(usize, &Place)| {
+            choice.is_none_or(|(i, chosen)| i == at && *place == chosen)
+        };
+        let Some((mut offset, target)) = self.visits(step, app).find(chosen) else {
             return false;
         };
         let page = app.page;
         if !app.open_place(target) {
-            // A draft can hold its page on a different item. If we crossed pages,
-            // stop at the draft we actually revealed, preserving the way back.
-            if page == app.page {
-                return true;
+            // A draft holds its page on another item. Stop at the visit that shows now.
+            let mut passed = self.trail.ahead(step).take(offset);
+            match passed.position(|place| page != app.page && app.shows(place)) {
+                Some(shown) => offset = shown,
+                None => return true,
             }
-            let Some(actual) = self
-                .trail
-                .ahead(step)
-                .take(offset)
-                .position(|place| app.shows(place))
-            else {
-                return true;
-            };
-            offset = actual;
         }
         for _ in 0..=offset {
-            self.here = self
-                .trail
-                .go(step, self.here.take(), |_| Some(()))
-                .map(|(place, ())| place);
+            let here = self.here.take();
+            self.here = self.trail.go(step, here, |_| Some(())).map(|(at, ())| at);
         }
-        self.trail.retain(|place| place.exists(app));
+        self.trail.retain(|place| place.title(app).is_some());
         true
     }
 }
 
 impl Place {
-    /// Look up each item in its page's index, including on a frame with no change.
-    fn exists(&self, app: &mut Splat) -> bool {
-        self.campaign == app.campaigns.active_id()
-            && match &self.item {
-                Item::Page(page) => *page != Page::Run || app.encounters.has_run(),
-                Item::Tab(_) | Item::Ledger(_) => true,
-                Item::Inventory => {
-                    app.settings.login().is_some()
-                        && app
-                            .campaigns
-                            .active_campaign()
-                            .is_some_and(|active| active.dndbeyond_campaign_id.is_some())
-                }
-                Item::Group(id) => {
-                    !app.encounters.is_read() || app.encounters.group_name(*id).is_some()
-                }
-                Item::World(_) if self.card.is_some() => true,
-                Item::World(at) => at.note.is_none_or(|id| {
-                    app.lookup
-                        .index()
-                        .is_none_or(|index| index.position(id).is_some())
-                }),
-                Item::Session(id) => app.sessions.gv_note_of(*id).is_some(),
-                Item::Event(id) => app.timeline.position(id).is_some(),
-                Item::Sheet(id) => app.sheet_title(id).is_some(),
-                Item::Encounter(id) => app.encounters.has_encounter(*id),
-                Item::Run(id) => app.encounters.run().is_some_and(|run| run.id() == *id),
-                Item::Library(at) => app.library.has_place(at),
+    /// Its current name, or none when it is gone. A page without an open item has an empty name.
+    /// Each item is found by an index: this runs on every frame.
+    fn title(&self, app: &mut Splat) -> Option<String> {
+        if self.campaign != app.campaigns.active_id() {
+            return None;
+        }
+        let name = |name: &str| Some(name.to_owned());
+        match &self.item {
+            Item::Page(Page::Run) if !app.encounters.has_run() => None,
+            Item::Page(_) => name(""),
+            Item::Tab(tab) => name(tab.label()),
+            Item::Ledger(tab) => name(tab.label()),
+            Item::Inventory => {
+                app.settings.login()?;
+                app.campaigns.active_campaign()?.dndbeyond_campaign_id?;
+                name("Party inventory")
             }
+            Item::Group(_) | Item::Encounter(_) if !app.encounters.is_read() => name(""),
+            Item::Group(id) => name(app.encounters.group_name(*id)?),
+            Item::Encounter(id) => name(app.encounters.encounter_name(*id)?),
+            Item::World(_) if self.card.is_some() => name(""),
+            Item::World(at) => {
+                let Some(index) = app.lookup.index() else {
+                    return name("");
+                };
+                if let Some(id) = at.note {
+                    index.position(id)?;
+                }
+                Some(at.title(&index).unwrap_or_default())
+            }
+            Item::Session(id) => {
+                let note = app.sessions.gv_note_of(*id)?;
+                Some(format!("{} · {}", note.number, note.title))
+            }
+            Item::Event(id) => {
+                let (timeline, at) = (&app.timeline, app.timeline.position(id)?);
+                Some(timeline.events()[at].label(timeline.shape().days()[at]))
+            }
+            Item::Sheet(id) => name(app.sheet_title(id)?),
+            Item::Run(id) => {
+                let run = app.encounters.run().filter(|run| run.id() == *id);
+                name(&run?.name)
+            }
+            Item::Library(at) if app.library.has_place(at) => {
+                name(app.library.place_name(at).unwrap_or_default())
+            }
+            Item::Library(_) => None,
+        }
     }
 
-    /// Arrow hints and the open menu use the same current name, by index.
+    /// Its name and its page, or the page alone.
     pub(crate) fn label(&self, app: &mut Splat) -> (String, Option<&'static str>) {
         let page = self.item.page().name();
-        if let Some(card) = &self.card {
-            return (format!("{} · {}", card.title, card.board), Some(page));
-        }
-        let title = match &self.item {
-            Item::Page(_) => None,
-            Item::Inventory => Some("Party inventory".to_owned()),
-            Item::Group(id) => app.encounters.group_name(*id).map(str::to_owned),
-            Item::Tab(tab) => Some(tab.label().to_owned()),
-            Item::Ledger(tab) => Some(tab.label().to_owned()),
-            Item::World(at) => app.lookup.index().and_then(|index| at.title(&index)),
-            Item::Session(id) => app
-                .sessions
-                .gv_note_of(*id)
-                .map(|note| format!("{} · {}", note.number, note.title)),
-            Item::Event(id) => app
-                .timeline
-                .position(id)
-                .map(|at| app.timeline.events()[at].label(app.timeline.shape().days()[at])),
-            Item::Sheet(id) => app.sheet_title(id).map(str::to_owned),
-            Item::Encounter(id) => app.encounters.encounter_name(*id).map(str::to_owned),
-            Item::Run(_) => app.encounters.run().map(|run| run.name.clone()),
-            Item::Library(at) => app.library.place_name(at).map(str::to_owned),
+        let title = match &self.card {
+            Some(card) => format!("{} · {}", card.title, card.board),
+            None => self.title(app).unwrap_or_default(),
         };
-        match title {
-            Some(title) if !title.is_empty() && title != page => (title, Some(page)),
-            _ => (page.to_owned(), None),
+        if title.is_empty() || title == page {
+            return (page.to_owned(), None);
         }
+        (title, Some(page))
     }
 
-    /// The detail under matching titles in the history menu.
+    /// What tells it from a visit with the same name in the menu.
     pub(crate) fn source(&self, app: &Splat) -> Option<String> {
         match &self.item {
             Item::World(at) => at.passage_detail(app.lookup.index()?.as_ref()),
             Item::Encounter(id) => app.encounters.encounter_source(*id).map(str::to_owned),
-            Item::Event(id) => app
-                .timeline
-                .position(id)
-                .map(|at| format!("Event {}", at + 1)),
+            Item::Event(id) => Some(format!("Event {}", app.timeline.position(id)? + 1)),
             Item::Library(at) => app.library.place_source(at),
             _ => None,
         }
@@ -347,27 +307,14 @@ impl Place {
 }
 
 impl Splat {
-    fn sheet_title(&mut self, id: &str) -> Option<&str> {
-        let party = &self.party;
-        let revisions = (party.reader.revision.revision(), party.by_hand.revision());
-        self.sheet_names
-            .get_or(revisions, || {
-                party
-                    .reader
-                    .members
-                    .iter()
-                    .map(|member| (member.id.clone(), member.name.clone()))
-                    .chain(
-                        party
-                            .by_hand
-                            .members()
-                            .iter()
-                            .map(|member| (member.id.to_string(), member.facts.name.clone())),
-                    )
-                    .collect()
-            })
-            .get(id)
-            .map(String::as_str)
+    fn sheet_title(&self, id: &str) -> Option<&str> {
+        let mut linked = self.party.reader.members.iter();
+        if let Some(member) = linked.find(|member| member.id == id) {
+            return Some(&member.name);
+        }
+        let id = id.parse::<Uuid>().ok()?;
+        let mut by_hand = self.party.by_hand.members().iter();
+        Some(&by_hand.find(|member| member.id == id)?.facts.name)
     }
 
     fn opened_sheet(&self) -> Option<&str> {
@@ -432,8 +379,7 @@ impl Splat {
         item.unwrap_or(Item::Page(self.page))
     }
 
-    /// Whether the page shown is settled: what it reads has been read. A page in between (a
-    /// load, a reload) is no place.
+    /// Whether what the page reads has been read.
     fn settled(&self) -> bool {
         match self.content_page() {
             Some(Page::World) => self.lookup.index().is_some(),
@@ -443,7 +389,6 @@ impl Splat {
         }
     }
 
-    /// The place the window shows now, when its page is settled.
     pub(crate) fn place(&self) -> Option<Place> {
         self.settled().then(|| Place {
             campaign: self.campaigns.active_id(),
@@ -452,7 +397,7 @@ impl Splat {
         })
     }
 
-    /// Whether the window shows `place` now, item and list alike, compared without a copy.
+    /// Whether the window shows `place` now, item and list alike.
     fn shows(&self, place: &Place) -> bool {
         place.item.page() == self.page
             && place.campaign == self.campaigns.active_id()
