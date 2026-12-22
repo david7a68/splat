@@ -1908,7 +1908,7 @@ pub struct WholePackages {
 }
 
 pub enum EntryUse {
-    Active(Uuid, Option<ChoiceWrite>),
+    Active(Uuid, Option<Box<ChoiceWrite>>),
     Elsewhere,
     ChoiceFailed(Uuid, String),
 }
@@ -1956,7 +1956,7 @@ impl WholePackages {
                 let entry = write()?;
                 let used =
                     match campaigns.choose_in_campaign(campaign.id, package, Some(entry.0.id)) {
-                        Ok(choice) => EntryUse::Active(campaign.id, Some(choice)),
+                        Ok(choice) => EntryUse::Active(campaign.id, Some(Box::new(choice))),
                         Err(error) => EntryUse::ChoiceFailed(campaign.id, error),
                     };
                 return Ok((entry, used));

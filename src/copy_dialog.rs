@@ -476,7 +476,7 @@ impl CopyDialog {
             EntryUse::Active(id, choice) => {
                 copied.active = Some(id);
                 if let Some(choice) = choice {
-                    made = made.with_choice(choice);
+                    made = made.with_choice(*choice);
                 }
             }
             EntryUse::ChoiceFailed(_, why) => copied.message.push_str(&format!(

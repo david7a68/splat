@@ -323,7 +323,7 @@ impl Library {
         let mut words = format!("Created “{}”.", entry.name);
         let active = matches!(usage, EntryUse::Active(..));
         match usage {
-            EntryUse::Active(_, Some(choice)) => made = made.with_choice(choice),
+            EntryUse::Active(_, Some(choice)) => made = made.with_choice(*choice),
             EntryUse::ChoiceFailed(_, why) => {
                 words = format!("{words} Splat could not use it in this campaign. {why}");
             }
