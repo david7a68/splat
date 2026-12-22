@@ -583,7 +583,6 @@ struct Prepared {
 type Stretch = (Found, Option<(usize, usize)>);
 
 struct KeptFound {
-    blocks: Rc<Vec<Block>>,
     query: Revision,
     within: Range<usize>,
     hole: Option<Range<usize>>,
@@ -700,6 +699,7 @@ impl Markdown {
             kept.source = Rc::new(prepared.source);
             kept.rows = Rc::new(prepared.rows);
             kept.tables.clear();
+            kept.found = None;
             if let Some(old) = &kept.key
                 && old.words != key.words
             {
@@ -732,10 +732,7 @@ impl Markdown {
             .cloned();
         let (blocks, found, stretches) = kept.update(cx, |kept, _| {
             let same = kept.found.as_ref().is_some_and(|found| {
-                Rc::ptr_eq(&found.blocks, &kept.blocks)
-                    && found.query == query.revision()
-                    && found.within == within
-                    && found.hole == hole
+                found.query == query.revision() && found.within == within && found.hole == hole
             });
             if !same {
                 let shown = found::Shown {
@@ -765,7 +762,6 @@ impl Markdown {
                 }
                 parts.push((Rc::new(Revised::new(rest.to_vec())), None));
                 kept.found = Some(KeptFound {
-                    blocks: kept.blocks.clone(),
                     query: query.revision(),
                     within,
                     hole,
