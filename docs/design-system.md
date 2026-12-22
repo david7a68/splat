@@ -4672,20 +4672,22 @@ write names its target and changes the newest valid layout; a target that is gon
   ends with Add tab, Tile actions, the settings gear and `Remove tile`; a small tile puts them in Tile actions.
   Guidance stands above the grid, and a free cell shows a faint dot. When Lookup or Trackers needs the grid's
   Lookup tile, offer `Done and open Lookup` or `Done and open Trackers`. An open form of Arrange keeps its
-  changes in a local draft. - **Move.** Drag the tile's body. An outline at whole cells follows the pointer with
-  the tile's title: accent where the tile can go, warning with `Taken by “Party”.` where it cannot. When each of
-  two tiles fits the other's place, the outline says `Swap with “Party”` and the release swaps them. A drag near
-  the edge pans the grid. Escape, an outside change of the tile and a change of the grid's measures drop the
-  drag without a write. - **Resize.** A 24 px handle at the bottom right corner changes the spans. It stops at
-  the kind's least span, at column 12 and at another tile. - **Keys.** On a focused tile the arrows move it,
-  Shift with an arrow changes its span, and Delete removes it. Name the obstacle or the least span when a key
-  cannot act. F2 renames the grid. - **Add.** `Add tile` lists the kinds, each with one muted line that says
-  what it shows (`Spec::about`), then **Entry** and an empty tile. Section asks for a heading and Quick actions
-  for its actions first; Cancel leaves the grid as it was. A new tile takes the first free place for its default
-  span and gets the keyboard. - **Grids.** `Add grid` makes `Grid N`, shows it and opens Rename (`Keep Grid N`,
-  `Rename`). `⋯` holds `Rename…` and `Remove grid`. The last grid cannot be removed
-  (`A DM screen has at least one grid.`). `Row height` has a stepper, a typed value that goes to the nearest
-  step, and `Automatic`.
+  changes in a local draft.
+  - **Move.** Drag the tile's body. An outline at whole cells follows the pointer with the tile's title: accent
+    where the tile can go, warning with `Taken by “Party”.` where it cannot. When each of two tiles fits the
+    other's place, the outline says `Swap with “Party”` and the release swaps them. A drag near the edge pans
+    the grid. Escape, an outside change of the tile and a change of the grid's measures drop the drag without a
+    write.
+  - **Resize.** A 24 px handle at the bottom right corner changes the spans. It stops at the kind's least span,
+    at column 12 and at another tile.
+  - **Keys.** On a focused tile the arrows move it, Shift with an arrow changes its span, and Delete removes it.
+    Name the obstacle or the least span when a key cannot act. F2 renames the grid.
+  - **Add.** `Add tile` lists the kinds, each with one muted line that says what it shows (`Spec::about`), then
+    **Entry** and an empty tile. Section asks for a heading and Quick actions for its actions first; Cancel
+    leaves the grid as it was. A new tile takes the first free place for its default span and gets the keyboard.
+  - **Grids.** `Add grid` makes `Grid N`, shows it and opens Rename (`Keep Grid N`, `Rename`). `⋯` holds
+    `Rename…` and `Remove grid`. The last grid cannot be removed (`A DM screen has at least one grid.`). `Row
+    height` has a stepper, a typed value that goes to the nearest step, and `Automatic`.
 - **Undo.** Each layout change says what was done, in the page's footer, with its own Undo (`DmScreen.acts`). A
   change ends the results of the objects it changes; a swap or split belongs to both tiles. When two results
   have the same words, add the grid, column and row. Undo puts back only its own objects and keeps the later
@@ -4738,12 +4740,14 @@ write names its target and changes the newest valid layout; a target that is gon
   only the rows in view.
 - **Rows.** A list in a tile comes from `Room::rows`. The kind gives each item a key and a height, and each
   drawn row its content, name and act. Equal keys get a number, so each row has its own identity, and the
-  keyboard stays with its item when the list changes. When the item is gone, the tile takes the keyboard. - Up
-  and Down move between rows. Enter or a press opens or reads the item. A row can have a button inside its ring,
-  up to two acts beside it, and a menu by right-click, Shift+F10 or the Menu key. A blocked act stays in place
-  with its reason. - In a tile narrower than 320 px the controls go below the words. An act without room becomes
-  an icon with its words as its name, or goes in the row's menu. - A kind may give one line of controls for the
-  whole list at the tile's foot. Hide it when no row would fit above it, and offer its acts in a menu too.
+  keyboard stays with its item when the list changes. When the item is gone, the tile takes the keyboard.
+  - Up and Down move between rows. Enter or a press opens or reads the item. A row can have a button inside its
+    ring, up to two acts beside it, and a menu by right-click, Shift+F10 or the Menu key. A blocked act stays in
+    place with its reason.
+  - In a tile narrower than 320 px the controls go below the words. An act without room becomes an icon with its
+    words as its name, or goes in the row's menu.
+  - A kind may give one line of controls for the whole list at the tile's foot. Hide it when no row would fit
+    above it, and offer its acts in a menu too.
 - **State.** A result, an Undo, a refusal or a draft belongs to the owner of its data, never to a tile. A tile
   keeps only view state: scroll, caret, keyboard, caches, and a choice that ends when its data changes.
 - **Settings.** The active tab's menu in Play and the gear in Arrange use `Change section…` and
