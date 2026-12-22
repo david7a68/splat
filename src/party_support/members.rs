@@ -729,11 +729,15 @@ impl ByHand {
     /// The note changed under the form: put the DM's edits on what the note holds now.
     pub fn keep_edits(&mut self) {
         self.reload();
-        let id = self.form.as_ref().and_then(Draft::id);
-        let Some(id) = id.filter(|id| self.member(*id).is_some()) else {
+        let Some(mut old) = self.form.take() else {
             return;
         };
-        let Some(old) = self.form.take() else { return };
+        let Some(id) = old.id().filter(|id| self.member(*id).is_some()) else {
+            // The note is gone: Save makes it again.
+            old.of = None;
+            self.form = Some(old);
+            return;
+        };
         self.select(id);
         if let Some(draft) = &mut self.form {
             for field in Field::ALL {

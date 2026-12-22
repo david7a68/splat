@@ -5,7 +5,7 @@
 use super::tile::{Body, Room, View};
 use crate::gui::SplatRoot;
 use crate::screen::{Kind, TabKey};
-use gpui::{Context, IntoElement, Window};
+use gpui::{AnyElement, Context, IntoElement, Window};
 
 mod due;
 mod encounters;
@@ -58,7 +58,7 @@ pub(super) fn settings_form(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Option<gpui::AnyElement> {
+) -> Option<AnyElement> {
     match super::settings::draft(root)? {
         super::settings::DraftRef::QuickActions(draft) => {
             Some(quick::form(root, draft, window, cx))
@@ -70,36 +70,30 @@ pub(super) fn settings_form(
     }
 }
 
-/// The lines the tab sends to the page footer that its kind's data owner issued (`TileMessages`: a kept result
-/// of the owner's store, or its typed answer). A section tile has none: its stops are its body,
-/// and its note's draft answers in the note.
-pub(super) fn footer<'f>(
-    root: &mut SplatRoot,
-    key: &crate::screen::TabKey,
+#[cfg(test)]
+pub(super) fn test_footer<'f>(
+    root: &SplatRoot,
+    key: &TabKey,
     kind: &Kind,
     frame: &'f crate::design::outcome::PaneFrame,
-    lines: &mut super::tile::TileMessages<'f>,
+    lines: &mut crate::design::outcome::Messages<'f, super::tile::TileAct>,
 ) {
-    if waits_for_play(root, kind) {
-        return;
+    if matches!(kind, Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD)) {
+        test_rows::footer(root, &key.tile().0, frame, lines);
     }
-    match kind {
-        Kind::Party => party::footer(root, key, frame, lines),
-        #[cfg(test)]
-        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
-            test_rows::footer(root, &key.tile().0, frame, lines);
-        }
-        // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
-        Kind::QuickActions(_)
-        | Kind::Due
-        | Kind::Encounters
-        | Kind::Run
-        | Kind::Rolls
-        | Kind::CurrentScene
-        | Kind::Section(_)
-        | Kind::Lookup
-        | Kind::Entry(_)
-        | Kind::Unknown(_) => {}
+}
+
+/// The party tile's rests, each line with its words.
+pub(super) fn rest_lines(
+    root: &SplatRoot,
+    key: &TabKey,
+    kind: &Kind,
+    cx: &Context<SplatRoot>,
+) -> Vec<(String, AnyElement)> {
+    if matches!(kind, Kind::Party) && !waits_for_play(root, kind) {
+        party::rest_lines(root, key, cx)
+    } else {
+        Vec::new()
     }
 }
 
@@ -112,37 +106,6 @@ pub(super) fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
 }
 
 const TRACKERS_REPAIR: &str = "Open Trackers (Ctrl+T) to mend it.";
-
-/// A press of a footer line the kind's owner issued: back to that owner, with the ticket of the
-/// line it was made on (a press with none does nothing).
-pub(super) fn press(
-    root: &mut SplatRoot,
-    kind: &Kind,
-    press: crate::design::outcome::Press<super::tile::TileAct>,
-    cx: &mut Context<SplatRoot>,
-) {
-    if waits_for_play(root, kind) {
-        return;
-    }
-    match kind {
-        Kind::Party => party::press(root, press, cx),
-        #[cfg(test)]
-        Kind::Unknown(unknown) if unknown.word() == Some(test_rows::WORD) => {
-            test_rows::footer_press(root, press);
-        }
-        // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
-        Kind::QuickActions(_)
-        | Kind::Due
-        | Kind::Encounters
-        | Kind::Run
-        | Kind::Rolls
-        | Kind::CurrentScene
-        | Kind::Section(_)
-        | Kind::Lookup
-        | Kind::Entry(_)
-        | Kind::Unknown(_) => {}
-    }
-}
 
 /// Before play only the campaign readers and Lookup take input.
 fn waits_for_play(root: &SplatRoot, kind: &Kind) -> bool {

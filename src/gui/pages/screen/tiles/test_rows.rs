@@ -144,7 +144,7 @@ pub(super) fn footer<'f>(
     root: &SplatRoot,
     tile: &str,
     frame: &'f crate::design::outcome::PaneFrame,
-    lines: &mut tile::TileMessages<'f>,
+    lines: &mut crate::design::outcome::Messages<'f, tile::TileAct>,
 ) {
     use crate::design::outcome::{Done, KeptOutcome, Verb};
     if let Some(shown) = root.pages.screen.test_rows.0.get(&Owner(tile.to_owned())) {

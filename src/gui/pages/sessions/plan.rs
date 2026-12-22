@@ -200,42 +200,6 @@ pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
     });
 }
 
-/// The rests' lines in the plan's footer: the ask pressed in the plan, and the party's rest's
-/// result, while the plan shows the session being played (`Rests::lines`). Their presses carry
-/// `SessionAct::Outside` back to the rests.
-fn rest_lines(
-    root: &mut SplatRoot,
-    footer: &mut Vec<crate::sessions::page::gpui_facade::FooterLine>,
-) -> Vec<crate::sessions::page::gpui_facade::FooterLine> {
-    let Some(session) = root.app.plan_in_play() else {
-        return Vec::new();
-    };
-    let frame = crate::design::outcome::PaneFrame::new();
-    let mut messages = crate::design::outcome::Messages::new();
-    let campaign = root.app.campaigns.active_campaign().map(|c| c.path);
-    let rests = root.app.rests.lines(
-        &frame,
-        campaign.as_deref(),
-        &AskedIn::Plan(session),
-        |press| crate::sessions::page::SessionAct::Outside(press.code()),
-        |ticket| {
-            // Only this rest's own Add line moves to the result. Keep its
-            // warning about fights with saved HP and leave other events alone.
-            let at = footer.iter().position(|line| {
-                line.press_undo().and_then(|press| press.ticket).as_ref() == Some(ticket)
-            })?;
-            Some(footer.remove(at).words)
-        },
-    );
-    for line in rests.kept {
-        messages.kept(line);
-    }
-    if let Some(fault) = rests.fault {
-        messages.outcome(fault);
-    }
-    messages.into_plain()
-}
-
 /// A click handler that does `plan_act`.
 fn on(
     cx: &mut Context<SplatRoot>,
@@ -308,29 +272,25 @@ pub(super) fn render(
         probes.now.folded = view.folded;
     }
     let history = kit::messages::Footer::new("plan-footer", window, cx);
-    let mut lines = with_plan(root, |sessions, _, book, plan| {
+    let lines = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan_footer(&history.frame, book, plan)
     })
     .unwrap_or_default();
-    let on_press: footer::OnPress = Rc::new(|root, press, _, cx| {
-        if let crate::sessions::page::SessionAct::Outside(code) = press.id {
-            if let Some(pressed) = crate::rests::RestPress::from_code(code) {
-                crate::gui::pages::party::press_rest(root, pressed, press.ticket, cx);
-            }
-            return;
-        }
+    let on_press: footer::OnPress = Rc::new(|root, press, _, _| {
         with_plan(root, |sessions, _, book, plan| {
             sessions.gv_plan_press(press, book, plan);
         });
     });
     let rest_blocked = root.app.plan_rest_blocker();
-    let rests = footer::lines(
-        "plan-rest",
-        &plan_scope(),
-        rest_lines(root, &mut lines),
-        on_press.clone(),
-        cx,
-    );
+    let played = root.app.plan_in_play();
+    let rests = played.map(|id| {
+        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
+    });
+    let rests = rests
+        .into_iter()
+        .flatten()
+        .map(|(_, line)| line)
+        .collect::<Vec<_>>();
     let footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
     let scroll = root.pages.sessions.plan.scroll.clone();
     // A new session is for prep: the keyboard starts at the Add strip's Fight.

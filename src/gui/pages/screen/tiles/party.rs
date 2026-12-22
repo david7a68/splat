@@ -303,43 +303,13 @@ fn rest_key(rest: Rest) -> &'static str {
     }
 }
 
-/// The rest lines of this tile's footer: the ask pressed here, and the rests' result
-/// (`Rests::lines`), each press mapped to the tile's.
-pub(super) fn footer<'f>(
+/// The rest lines of this tile's footer.
+pub(super) fn rest_lines(
     root: &SplatRoot,
     key: &crate::screen::TabKey,
-    frame: &'f crate::design::outcome::PaneFrame,
-    lines: &mut tile::TileMessages<'f>,
-) {
-    let campaign = root.app.campaigns.active_campaign().map(|c| c.path);
-    let rests = root.app.rests.lines(
-        frame,
-        campaign.as_deref(),
-        &asked_in(key),
-        tile::TileAct::Rest,
-        |_| None,
-    );
-    for line in rests.kept {
-        lines.kept(line);
-    }
-    if let Some(fault) = rests.fault {
-        lines.answer(fault);
-    }
-}
-
-/// A press of a rest line from this tab, back to the rests with its ticket.
-pub(super) fn press(
-    root: &mut SplatRoot,
-    press: crate::design::outcome::Press<tile::TileAct>,
-    cx: &mut Context<SplatRoot>,
-) {
-    match press.id {
-        #[cfg(test)]
-        tile::TileAct::Undo => {}
-        tile::TileAct::Rest(pressed) => {
-            crate::gui::pages::party::press_rest(root, pressed, press.ticket, cx);
-        }
-    }
+    cx: &Context<SplatRoot>,
+) -> Vec<(String, AnyElement)> {
+    crate::gui::pages::party::rest_lines(root, &asked_in(key), &tile::scope(key), cx)
 }
 
 /// The tile's items, from the kept projection while nothing it reads changed.

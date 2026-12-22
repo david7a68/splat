@@ -72,33 +72,11 @@ impl View {
     }
 }
 
-/// An action on a result line issued by a tab's data owner.
+/// An action on a result line issued by a tab's data owner (the tests' rows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TileAct {
     #[cfg(test)]
     Undo,
-    /// A press of the party's rests' line (`crate::rests`).
-    Rest(crate::rests::RestPress),
-}
-
-/// What a tab sends to the page footer: only lines its data's owner issued. A kept result
-/// comes from the owner's `Results` store (`Shown::outcome`, which alone makes a `KeptLine`), so
-/// its presses come back by ticket to that store; an answer is the owner's typed fault. A kind
-/// cannot put words of its own here.
-pub(super) struct TileMessages<'f> {
-    messages: crate::design::outcome::Messages<'f, TileAct>,
-}
-
-impl<'f> TileMessages<'f> {
-    /// A kept result its owner's store issued.
-    pub fn kept(&mut self, line: crate::design::outcome::KeptLine<'f, TileAct>) {
-        self.messages.kept(line);
-    }
-
-    /// A typed answer of its owner (a fault the owner keeps).
-    pub fn answer(&mut self, answer: crate::design::outcome::FaultMessage<TileAct>) {
-        self.messages.outcome(answer);
-    }
 }
 
 /// A view value that names something in its tile's data (the shown tab's pin, the chosen item,
@@ -2204,31 +2182,28 @@ pub(super) fn result_lines_at(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<PageLine> {
-    use crate::design::outcome::{Messages, PaneFrame};
+    use crate::design::outcome::Messages;
 
-    let frame = PaneFrame::new();
-    let mut lines = TileMessages {
-        messages: Messages::new(),
-    };
-    root.app.screen.tab_refusal(key, &mut lines.messages);
-    tiles::footer(root, key, kind, &frame, &mut lines);
-    let lines = lines.messages.into_plain();
-    let owner = kind.clone();
+    #[cfg(test)]
+    let frame = crate::design::outcome::PaneFrame::new();
+    let mut lines: Messages<TileAct> = Messages::new();
+    root.app.screen.tab_refusal(key, &mut lines);
+    #[cfg(test)]
+    tiles::test_footer(root, key, kind, &frame, &mut lines);
+    let lines = lines.into_plain();
+    let rests = tiles::rest_lines(root, key, kind, cx);
     let id = format!("screen-result-{}", key.element_name());
-    super::result_elements(
-        root,
-        window,
-        cx,
-        id,
-        &scope(key),
-        lines,
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            if root.app.page == crate::Page::Screen {
-                tiles::press(root, &owner, press, cx);
-                cx.notify();
-            }
-        }),
-    )
+    let press = kit::messages::handler(cx, |_root: &mut SplatRoot, _press, _, _| {
+        #[cfg(test)]
+        tiles::test_rows::footer_press(_root, _press);
+    });
+    let mut lines = super::result_elements(root, window, cx, id, &scope(key), lines, press);
+    lines.extend(rests.into_iter().map(|(said, element)| PageLine {
+        order: None,
+        said: Some(said),
+        element,
+    }));
+    lines
 }
 
 #[cfg(test)]

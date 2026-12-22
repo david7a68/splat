@@ -612,7 +612,7 @@ pub(super) fn personal(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
             if root.app.party.selected_owner() == owner {
                 super::sheet::choose_page(root, super::sheet::SYNC_PAGE);
                 root.pages.party.open.extend(part.map(str::to_owned));
-                root.pages.party.reveal_sync.set(part);
+                root.pages.party.reveal.set(part.map(str::to_owned));
             }
         }))
     };
@@ -642,7 +642,6 @@ fn sections(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
-    let requested = party.and_then(|state| state.reveal_sync.take());
     let section = |part: &'static str, title: &str, cx: &mut Context<SplatRoot>| {
         let open = party.is_some_and(|state| state.open.contains(part));
         let section = kit::Section::new(host.id(part), title.to_owned(), open);
@@ -650,7 +649,7 @@ fn sections(
             return section;
         }
         section
-            .focus(requested == Some(part))
+            .focus(party.is_some_and(|state| state.reveals(part)))
             .on_toggle(kit::on_edit(cx, move |root, expanded: &bool| {
                 let open = &mut root.pages.party.open;
                 if *expanded {
