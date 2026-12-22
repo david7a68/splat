@@ -207,12 +207,8 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     };
     let raid = |fields: &str| {
         let fields = format!("  type: event\n  in: '[[Lost Pier]]'\n{fields}");
-        world_file(
-            raid,
-            "Raid",
-            &fields,
-            "Smugglers raid the [[Old Mill]] and the Ferry.\n",
-        )
+        let words = "Smugglers raid the [[Old Mill]] and the Ferry.\n";
+        world_file(raid, "Raid", &fields, words)
     };
     let ferry = |body: &str| world_file(ferry, "Ferry", "  type: location", body);
     let pier = |name: &str| world_file(pier, name, "  type: location\n  aliases: [Quay]", "Wet.\n");
@@ -239,229 +235,96 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     ]);
     crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
     let lost = pier("Lost Pier");
-    let steps: [(&str, &[(&str, Option<String>)]); 33] = [
-        (
-            "a session's words",
-            &[(
-                "Sessions/Session 1.md",
-                Some(session(played, "Crossing", "- [ ] Find [[Lost Pier]].")),
-            )],
-        ),
-        (
-            "a session's title",
-            &[(
-                "Sessions/Session 1.md",
-                Some(session(played, "Departure", "[[Rook]] left.")),
-            )],
-        ),
+    // Rows with one name are one step. No text removes the file.
+    let (play, old, at) = (
+        "Sessions/Session 1.md",
+        "Locations/Old Mill.md",
+        "NPCs/Rook.md",
+    );
+    let (raids, port, ferries) = ("Events/Raid.md", "Notes/Harbour.md", "Locations/Ferry.md");
+    let (wet, far) = ("Locations/Lost Pier.md", "Piers/Far Pier.md");
+    let moved = "Piers/Lost Pier.md";
+    let (ago, gone) = ("  when: 9 years ago", String::new);
+    let found = "  status: Found\n  in: '[[Old Mill]]'";
+    let prompted = "  when: 3 years ago\n  participants: ['[[Rook]]']\n  relationships: ['Prompted [[Storm]]']";
+    let joined = "  when: 3 years ago\n  participants: ['[[Harbour]]']";
+    let boats = "Boats.\n\n## Market\n\nFish.\n";
+    let placed = "  in: '[[Ferry]]'\n  part_of: ['[[Raid]]', '[[Nobody]]']";
+    let stats = format!("  stat_block: {{key: '{key}'}}");
+    let looped = ferry("").replace("type: location", "type: location\nsplat_in: '[[Ferry]]'");
+    let told = |title: &str, words: &str| session(played, title, words);
+    let (many, one) = ("tags: [harbour, smugglers]\n", "tags: [harbour]\n");
+    let bay = "# Bay\n\nNear the [[Ferry]] and Rook.\n".into();
+    let wrong = "---\nsplat_schema: 2\nsplat_id: [\n---\n".into();
+    let steps = [
+        ("words", play, told("Crossing", "- [ ] Find [[Lost Pier]].")),
+        ("a title", play, told("Departure", "[[Rook]] left.")),
         (
             "a question",
-            &[(
-                "Locations/Old Mill.md",
-                Some(mill("Barrels.\n\n- [ ] Who owns them?\n")),
-            )],
+            old,
+            mill("Barrels.\n\n- [ ] Who owns them?\n"),
         ),
         (
             "links",
-            &[(
-                "Locations/Old Mill.md",
-                Some(mill("Barrels. Ask [[Rook]], see [[Ferry]].\n")),
-            )],
+            old,
+            mill("Barrels. Ask [[Rook]], see [[Ferry]].\n"),
         ),
         (
             "a heading",
-            &[(
-                "Locations/Old Mill.md",
-                Some(mill("Barrels.\n\n## Cellar\n\nAsk [[Rook]].\n")),
-            )],
+            old,
+            mill("Barrels.\n\n## Cellar\n\nAsk [[Rook]].\n"),
         ),
+        ("a status", at, rook("Rook", found)),
+        ("relations", raids, raid(prompted)),
+        ("other relations", raids, raid(joined)),
+        ("a date", raids, raid(ago)),
+        ("a loose date", raids, raid("  when: long ago")),
+        ("a tag", port, harbour(many, docks)),
+        ("a plain heading", port, harbour(one, boats)),
+        ("a plain alias", port, harbour("aliases: [Port]\n", docks)),
+        ("wrong properties", port, harbour("tags: [harbour\n", docks)),
+        ("right again", port, harbour(one, docks)),
+        ("an empty note", ferries, ferry("")),
+        ("a wanted note", wet, lost.clone()),
+        ("a name", wet, pier("Far Pier")),
+        ("the name again", wet, lost.clone()),
+        ("a move", wet, gone()),
+        ("a move", moved, lost.clone()),
+        ("a rename", moved, gone()),
+        ("a rename", far, pier("Far Pier")),
         (
-            "a status",
-            &[(
-                "NPCs/Rook.md",
-                Some(rook("Rook", "  status: Found\n  in: '[[Old Mill]]'")),
-            )],
+            "a rename",
+            raids,
+            raid(ago).replace("Lost Pier", "Far Pier"),
         ),
-        (
-            "relations",
-            &[(
-                "Events/Raid.md",
-                Some(raid(
-                    "  when: 3 years ago\n  participants: ['[[Rook]]']\n  relationships: ['Prompted [[Storm]]']",
-                )),
-            )],
-        ),
-        (
-            "other relations",
-            &[(
-                "Events/Raid.md",
-                Some(raid("  when: 3 years ago\n  participants: ['[[Harbour]]']")),
-            )],
-        ),
-        (
-            "a date",
-            &[("Events/Raid.md", Some(raid("  when: 9 years ago")))],
-        ),
-        (
-            "a loose date",
-            &[("Events/Raid.md", Some(raid("  when: long ago")))],
-        ),
-        (
-            "a tag",
-            &[(
-                "Notes/Harbour.md",
-                Some(harbour("tags: [harbour, smugglers]\n", docks)),
-            )],
-        ),
-        (
-            "a plain note's heading",
-            &[(
-                "Notes/Harbour.md",
-                Some(harbour(
-                    "tags: [harbour]\n",
-                    "Boats.\n\n## Market\n\nFish.\n",
-                )),
-            )],
-        ),
-        (
-            "a plain note's alias",
-            &[(
-                "Notes/Harbour.md",
-                Some(harbour("aliases: [Port]\n", docks)),
-            )],
-        ),
-        (
-            "properties that do not parse",
-            &[("Notes/Harbour.md", Some(harbour("tags: [harbour\n", docks)))],
-        ),
-        (
-            "properties that parse again",
-            &[(
-                "Notes/Harbour.md",
-                Some(harbour("tags: [harbour]\n", docks)),
-            )],
-        ),
-        ("an empty note", &[("Locations/Ferry.md", Some(ferry("")))]),
-        (
-            "a wanted note",
-            &[("Locations/Lost Pier.md", Some(lost.clone()))],
-        ),
-        (
-            "a name",
-            &[("Locations/Lost Pier.md", Some(pier("Far Pier")))],
-        ),
-        (
-            "the name again",
-            &[("Locations/Lost Pier.md", Some(lost.clone()))],
-        ),
-        (
-            "a move",
-            &[
-                ("Locations/Lost Pier.md", None),
-                ("Piers/Lost Pier.md", Some(lost.clone())),
-            ],
-        ),
-        (
-            "a rename with its links",
-            &[
-                ("Piers/Lost Pier.md", None),
-                ("Piers/Far Pier.md", Some(pier("Far Pier"))),
-                (
-                    "Events/Raid.md",
-                    Some(raid("  when: 9 years ago").replace("Lost Pier", "Far Pier")),
-                ),
-            ],
-        ),
-        ("a second copy", &[("Copy.md", Some(pier("Far Pier")))]),
-        ("the first copy goes", &[("Piers/Far Pier.md", None)]),
-        ("the note goes", &[("Copy.md", None)]),
-        ("the note comes back", &[("Piers/Lost Pier.md", Some(lost))]),
-        (
-            "a new plain note",
-            &[(
-                "Bay.md",
-                Some("# Bay\n\nNear the [[Ferry]] and Rook.\n".into()),
-            )],
-        ),
-        (
-            "a name",
-            &[(
-                "NPCs/Rook.md",
-                Some(rook("Rook Ambry", "  status: Found\n  in: '[[Old Mill]]'")),
-            )],
-        ),
-        (
-            "a place",
-            &[(
-                "NPCs/Rook.md",
-                Some(rook(
-                    "Rook Ambry",
-                    "  in: '[[Ferry]]'\n  part_of: ['[[Raid]]', '[[Nobody]]']",
-                )),
-            )],
-        ),
-        (
-            "a place loop",
-            &[(
-                "Locations/Ferry.md",
-                Some(ferry("").replace("type: location", "type: location\nsplat_in: '[[Ferry]]'")),
-            )],
-        ),
-        (
-            "a stat block",
-            &[(
-                "NPCs/Rook.md",
-                Some(rook(
-                    "Rook Ambry",
-                    &format!("  stat_block: {{key: '{key}'}}"),
-                )),
-            )],
-        ),
-        (
-            "a name of the book",
-            &[("NPCs/Rook.md", Some(rook("Wolf", "")))],
-        ),
-        (
-            "a file that does not parse",
-            &[(
-                "Locations/Ferry.md",
-                Some("---\nsplat_schema: 2\nsplat_id: [\n---\n".into()),
-            )],
-        ),
-        (
-            "a file that parses again",
-            &[("Locations/Ferry.md", Some(ferry("Back again.\n")))],
-        ),
+        ("a second copy", "Copy.md", pier("Far Pier")),
+        ("the first copy goes", far, gone()),
+        ("the note goes", "Copy.md", gone()),
+        ("the note comes back", moved, lost),
+        ("a new note", "Bay.md", bay),
+        ("a full name", at, rook("Rook Ambry", found)),
+        ("a place", at, rook("Rook Ambry", placed)),
+        ("a place loop", ferries, looped),
+        ("a stat block", at, rook("Rook Ambry", &stats)),
+        ("a name of the book", at, rook("Wolf", "")),
+        ("a wrong file", ferries, wrong),
+        ("a right file", ferries, ferry("Back again.\n")),
     ];
-    let words = [
-        "rook",
-        "mill",
-        "pier",
-        "quay",
-        "harbour",
-        "smugglers",
-        "docks",
-        "crossing",
-        "in:\"Old Mill\"",
-        "mentions:Ferry",
-        "type:npc",
-        "found",
-        "wolf",
-        "barrels",
-        "port",
-    ];
+    let words = "rook|mill|pier|quay|harbour|smugglers|docks|crossing|in:\"Old Mill\"|mentions:Ferry|type:npc|found|wolf|barrels|port";
+    let words: Vec<_> = words.split('|').collect();
     let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
-    for (what, files) in steps {
-        for (path, text) in files {
-            match text {
-                Some(text) => put(dir.path(), path, text),
-                None => std::fs::remove_file(dir.path().join(path)).unwrap(),
+    for files in steps.chunk_by(|a, b| a.0 == b.0) {
+        let what = files[0].0;
+        for (_, path, text) in files {
+            match text.is_empty() {
+                true => std::fs::remove_file(dir.path().join(path)).unwrap(),
+                false => put(dir.path(), path, text),
             }
         }
         // The answers that a page asked for follow the change too.
         index.note_faults();
         index.link_words();
-        let changed = files.iter().map(|(path, _)| (*path).to_owned()).collect();
+        let changed = files.iter().map(|file| file.1.to_owned()).collect();
         let before = facts(&index, &words);
         let next = index.followed(&changed).unwrap();
         assert_eq!(before, facts(&index, &words), "{what}: the old index stays");
@@ -580,20 +443,10 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
 /// The word index never changes what is found. Each query is read against every item too.
 #[test]
 fn the_indexed_search_finds_what_reading_every_item_finds() {
-    const WORDS: [&str; 12] = [
-        "harbor",
-        "smugglers",
-        "mill",
-        "of",
-        "wolf",
-        "werewolf",
-        "river-gate",
-        "(old)",
-        "fire",
-        "Æther",
-        "café",
-        "x-ray",
-    ];
+    let all: Vec<_> =
+        "harbor|smugglers|mill|of|wolf|werewolf|river-gate|(old)|fire|Æther|café|x-ray"
+            .split('|')
+            .collect();
     let mut seed = 1016u64;
     let mut pick = |count: usize| {
         let mut words = Vec::new();
@@ -601,7 +454,7 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
             seed = seed
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
-            words.push(WORDS[(seed >> 33) as usize % WORDS.len()]);
+            words.push(all[(seed >> 33) as usize % all.len()]);
         }
         words.join(" ")
     };
@@ -627,27 +480,8 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
             false => crate::body_search::prose(&item.entry).to_lowercase(),
         })
         .collect();
-    let mut queries: Vec<String> = [
-        "wolf",
-        "olf",
-        "wolf harbor",
-        "smuglers",
-        "wintr wolf",
-        "potoin of healng",
-        "the",
-        "(old",
-        "river-",
-        "x-ray",
-        "æther",
-        "cafe",
-        "spells",
-        "zzzz",
-        "12",
-        "harbor 12",
-        "fi",
-    ]
-    .map(str::to_owned)
-    .into();
+    let queries = "wolf|olf|wolf harbor|smuglers|wintr wolf|potoin of healng|the|(old|river-|x-ray|æther|cafe|spells|zzzz|12|harbor 12|fi";
+    let mut queries: Vec<_> = queries.split('|').map(str::to_owned).collect();
     queries.extend((0..12).map(|_| pick(2).to_lowercase()));
     for query in queries {
         let typed = Typed::new(&query);
@@ -1026,13 +860,8 @@ fn places_groups_and_events_connect_from_both_ends() {
     ]);
     let index = load(&campaign);
     assert!(index.errors.is_empty(), "{:?}", index.errors);
-    let at = |name: &str| {
-        index
-            .items
-            .iter()
-            .position(|item| item.entry.name == name)
-            .unwrap()
-    };
+    let named = |name: &str| index.items.iter().position(|item| item.entry.name == name);
+    let at = |name: &str| named(name).unwrap();
     let id = |name: &str| index.items[at(name)].entry.id;
     let row = |mention: &Mention| {
         let from = &index.items[mention.source];
@@ -1135,15 +964,10 @@ fn places_groups_and_events_connect_from_both_ends() {
         found.sort();
         assert_eq!(found, expected, "{words}");
     }
-    assert_eq!(
-        index.place_named("old port").map(|entry| entry.id),
-        Some(city)
-    );
+    assert_eq!(index.place_named("old port").unwrap().id, city);
     assert!(index.place_named("dock").is_none() && index.place_named("zarel").is_none());
-    assert_eq!(
-        index.type_folder(&WorldType::LOCATION).as_deref(),
-        Some("Places")
-    );
+    let folder = index.type_folder(&WorldType::LOCATION);
+    assert_eq!(folder.as_deref(), Some("Places"));
 
     // Two places have the alias, so the DM chooses. A filter is no name for a new note.
     let mut lookup = lookup_in(index, &campaign);
@@ -1213,8 +1037,8 @@ fn back_and_forward_return_to_what_was_on_screen() {
         ]
     };
     lookup.set_written(notes());
-    let [bay, qorvax] =
-        ["Bay.md", "Qorvax.md"].map(|path| lookup.index().unwrap().at_path(path).unwrap());
+    let index = lookup.index().unwrap();
+    let [bay, qorvax] = ["Bay.md", "Qorvax.md"].map(|path| index.at_path(path).unwrap());
     lookup.open_position(bay);
     lookup.open_position(qorvax);
     // The letters of one search are one step, also when its first match is open already.
@@ -1263,17 +1087,11 @@ fn back_and_forward_return_to_what_was_on_screen() {
         !lookup.can_step(Step::Forward),
         "another entry ends the way forward"
     );
-    let recent: Vec<_> = lookup
-        .recent()
-        .into_iter()
-        .map(|(_, title, _)| title)
-        .collect();
+    let recent: Vec<_> = lookup.recent().into_iter().map(|row| row.1).collect();
     assert_eq!(recent, ["Veldrin", "Qorvax Landing", "Bay"]);
     // A choice of two notes is no place. Back takes it away.
-    let index = lookup.index().unwrap();
-    lookup
-        .reader
-        .choose_link(&index, vec![bay, qorvax], "Twin", None);
+    let (index, twins) = (lookup.index().unwrap(), vec![bay, qorvax]);
+    lookup.reader.choose_link(&index, twins, "Twin", None);
     assert_eq!(lookup.showing(), Showing::Choice);
     lookup.go(Step::Back);
     assert_eq!(place(&lookup), "Qorvax");
@@ -1361,12 +1179,8 @@ fn a_late_answer_opens_only_what_the_dm_still_asks_for() {
 fn a_write_during_a_read_lands_in_the_next_index() {
     let ids: [Uuid; 5] = std::array::from_fn(|_| Uuid::new_v4());
     let file = |at: usize, words: &str| {
-        world_file(
-            ids[at],
-            &format!("Place {at}"),
-            "  type: location",
-            &format!("{words}\n"),
-        )
+        let (name, words) = (format!("Place {at}"), format!("{words}\n"));
+        world_file(ids[at], &name, "  type: location", &words)
     };
     let path = |at: usize| format!("Places/Place {at}.md");
     let notes: Vec<_> = (0..5).map(|at| (path(at), file(at, "Quiet."))).collect();
@@ -1405,19 +1219,14 @@ fn a_write_during_a_read_lands_in_the_next_index() {
             _ => lookup.close(),
         }
         settle(&mut lookup);
-        assert_eq!(
-            (lookup.current_id(), lookup.drawn()),
-            (opens, end == "words")
-        );
+        let shown = (lookup.current_id(), lookup.drawn());
+        assert_eq!(shown, (opens, end == "words"));
     }
     let mut missing = new();
     missing.open_destination(&link("Place"));
     settle(&mut missing);
-    assert_eq!(
-        (missing.current_id(), missing.query()),
-        (None, "Place"),
-        "no near name opens"
-    );
+    // No near name opens.
+    assert_eq!((missing.current_id(), missing.query()), (None, "Place"));
 
     // Keep back the answer of a read, so a write after it is newer than what it read.
     let hold = |lookup: &mut Lookup| {
