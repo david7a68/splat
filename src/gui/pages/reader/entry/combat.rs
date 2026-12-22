@@ -422,7 +422,7 @@ pub(super) fn action_text(
     name: &str,
 ) -> SharedString {
     let mut prose = String::new();
-    let (mut end, mut part) = (0, 0);
+    let mut end = 0;
     for span in dice_text::find(&chip.text, name) {
         if span.range.start < end {
             continue;
@@ -440,17 +440,16 @@ pub(super) fn action_text(
         }
         let (link, words) = match plain::adjusted(ctx, &span.link) {
             RollLink::D20 { bonus, .. } => (RollLink::d20(D20::Attack, bonus, name), signed(bonus)),
-            RollLink::Damage { parts, .. } if !parts.is_empty() => {
-                let at = part % parts.len();
-                part = at + 1;
-                let printed = matches!(&span.link, RollLink::Damage { parts: printed, .. }
-                    if printed[at] == parts[at]);
+            RollLink::Damage { parts, .. } => {
+                let part = &parts[span.part];
+                let printed = matches!(&span.link, RollLink::Damage { parts, .. }
+                    if parts[span.part] == *part);
                 let words = if printed {
                     shown.to_owned()
                 } else {
-                    parts[at].dice.replace('−', "-")
+                    part.dice.replace('−', "-")
                 };
-                (damage_link(name, &parts[at]), words)
+                (damage_link(name, part), words)
             }
             _ => (span.link, shown.to_owned()),
         };

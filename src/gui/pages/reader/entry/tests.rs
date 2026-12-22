@@ -443,9 +443,12 @@ fn an_entry_link_finds_its_entry_by_id_and_file() {
     assert_eq!(moved.place_in(&now), None, "another file opens nothing");
 }
 
+/// A printed die rolls itself: each damage link of a card holds the dice and the type that its
+/// words print.
 #[test]
 fn combat_saves_distinguish_targets_from_independent_rolls() {
     use crate::rolls::{link_label, plain};
+    use splat::content::dice_text::plain_dice;
     let ctx = crate::state_context::StateContext::new();
     let text = |source: &str| {
         let chips = plain::actions_of(source);
@@ -460,4 +463,35 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     );
     assert!(claw.contains("[+4]"), "{claw}");
     assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
+    let two = "Bite. Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Piercing damage. A wet target takes 3 (1d6) Cold damage plus 2 (1d4) Acid damage.".to_owned();
+    let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
+    let creatures = index.items.iter().map(|item| &item.entry);
+    let creatures = creatures.filter(|entry| entry.kind == "creature");
+    let mut damage = 0;
+    for body in creatures.map(|entry| entry.body.to_string()).chain([two]) {
+        for (_, chip) in plain::actions_of(&body).iter() {
+            let words = super::combat::action_text(&ctx, chip, link_label(&chip.link));
+            for (at, _) in words.match_indices("](<splat-roll:") {
+                let shown = &words[words[..at].rfind('[').unwrap() + 1..at];
+                let (link, after) = words[at + 3..].split_once(">)").unwrap();
+                let Some(RollLink::Damage { parts, .. }) = RollLink::from_destination(link) else {
+                    continue;
+                };
+                let dice = shown.split_once('(').map_or(shown, |(_, dice)| dice);
+                assert_eq!(
+                    parts[0].dice,
+                    plain_dice(dice).trim_end_matches(')'),
+                    "{words}"
+                );
+                let kind = parts[0].kind.iter().flat_map(|kind| kind.split(' ')).next();
+                let kind = kind.map_or("damage".into(), str::to_lowercase);
+                assert!(
+                    after.trim_start().to_lowercase().starts_with(&*kind),
+                    "{words}"
+                );
+                damage += 1;
+            }
+        }
+    }
+    assert!(damage > 500, "{damage}");
 }
