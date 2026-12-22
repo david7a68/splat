@@ -1422,7 +1422,7 @@ pub(super) fn add_head(
         head = head.child(duplicate_repair(at, repair, cx));
     }
     if add.close_names {
-        head = head.child(kit::secondary_text(crate::library::model::CLOSE_NAMES));
+        head = head.child(kit::secondary_text(crate::matching::CLOSE_NAMES));
     }
     for (at, unused) in unused.iter().enumerate() {
         let (package, entry) = (unused.package, unused.entry);

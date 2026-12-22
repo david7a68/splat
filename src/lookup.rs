@@ -9,7 +9,7 @@ use crate::{
     content_workspace::{Catalogue, DuplicateCopy, IndexedEntry},
     design::{self, icons},
     history::{Step, Trail},
-    library::{BuiltinName, presentation, view},
+    library::{presentation, view},
     persistence::{Campaign, Module},
     world::{self, Go, Nav, Reader, Role, lines::Line},
 };
@@ -429,7 +429,8 @@ pub struct Item {
     /// Written for this campaign, not from a package.
     private: bool,
     pub section: presentation::Section,
-    builtin: Option<BuiltinName>,
+    /// For a built-in entry: another source has an entry of this name.
+    builtin: Option<bool>,
     from_sheet: bool,
     source: Source,
     /// Duplicate World results keep their paths so the DM can choose between equal names.
@@ -1202,7 +1203,7 @@ impl Item {
         if self.private {
             Some("Campaign")
         } else if let Some(name) = self.builtin {
-            name.source()
+            name.then_some(crate::library::BUILTIN_SHORT)
         } else {
             Some(self.owner.as_str())
         }
@@ -1642,7 +1643,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         },
         private: from.private,
         section: presentation::Section::for_entry(&entry),
-        builtin: from.builtin.then_some(BuiltinName::Alone),
+        builtin: from.builtin.then_some(false),
         from_sheet,
         source: Source::Entry,
         lower_body,
@@ -2110,7 +2111,7 @@ impl ContentIndex {
                 .iter()
                 .any(|item| !item.is_builtin() && item.searched());
             for builtin in group.iter_mut().filter_map(|item| item.builtin.as_mut()) {
-                *builtin = BuiltinName::of(shared);
+                *builtin = shared;
             }
         }
         let mut index = Self {
@@ -8744,59 +8745,43 @@ mod tests {
         );
         // A Library save reaches the header before the new Lookup snapshot. When a
         // different note acquires the missing name only its linking source needs a scan.
-        use crate::library::{LINKS_CHECKED, Loaded, Note, Owner};
+        use crate::library::{Loaded, Note, Owner};
         let id = Uuid::new_v4();
         let target = |name: &str| world_file(id, name, "  type: location\n", "A shop.\n");
         let path = "Shop.md";
         std::fs::write(campaign.path.join(path), target("Bakery")).unwrap();
         let before = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
-        let source = |name: &str| {
-            let text = world_file(Uuid::new_v4(), name, "  type: npc\n", "A trader.\n");
-            Note::from_entry(
-                Entry::parse(&format!("{name}.md"), &text).unwrap(),
-                text,
-                Owner::Campaign(campaign.clone()),
-            )
+        let text = world_file(Uuid::new_v4(), "Jane", "  type: npc\n", "A trader.\n");
+        let jane = |text: String| {
+            let entry = Entry::parse("Jane.md", &text).unwrap();
+            Note::from_entry(entry, text, Owner::Campaign(campaign.clone()))
         };
-        let mut library = Loaded::fixture(vec![source("Jane"), source("Sally")]);
-        library.refresh_diagnostics();
-        assert!(library.broken_link_notes(&before).is_empty());
-        library.edit(0, |note| {
-            note.entry.as_mut().unwrap().body = "[[MiLl.md#Door]]".into()
-        });
-        let stale = library
-            .issue_rows(Some(&before))
-            .links
-            .iter()
-            .next()
-            .unwrap()
-            .0;
+        let mut library = Loaded::fixture(vec![jane(text.clone())]);
+        let broken = |library: &Loaded, index: &Arc<ContentIndex>| {
+            let issues = library.issues(Some(index));
+            issues
+                .rows
+                .iter()
+                .map(|row| row.words.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(broken(&library, &before).is_empty());
+        library.set(0, jane(text.replace("A trader.", "[[MiLl.md#Door]]")));
+        let row = ["Jane.md: 1 broken link".to_owned()];
+        assert_eq!(broken(&library, &before), row);
         let changed = |index: &ContentIndex, words: &str| {
             std::fs::write(campaign.path.join(path), words).unwrap();
             Arc::new(index.followed(&BTreeSet::from([path.to_owned()])).unwrap())
         };
         let body = changed(&before, &format!("{}More words.\n", target("Bakery")));
-        LINKS_CHECKED.set(0);
-        assert_eq!(library.broken_link_notes(&body), [(0, 1)]);
-        assert_eq!(
-            LINKS_CHECKED.replace(0),
-            0,
-            "a body edit keeps the link answers"
-        );
+        assert_eq!(broken(&library, &body), row);
         let renamed = changed(&body, &target("Mill"));
         assert!(
-            library.broken_link_notes(&renamed).is_empty(),
+            broken(&library, &renamed).is_empty(),
             "the new name fixed Jane’s link"
         );
-        assert_eq!(
-            LINKS_CHECKED.replace(0),
-            1,
-            "only Jane links to the new name"
-        );
-        assert!(library.issue_note(stale, Some(&renamed)).is_none());
         let back = changed(&renamed, &target("Bakery"));
-        assert_eq!(library.broken_link_notes(&back), [(0, 1)]);
-        assert_eq!(LINKS_CHECKED.get(), 1, "only Jane lost the link");
+        assert_eq!(broken(&library, &back), row);
     }
 
     #[test]
@@ -9803,7 +9788,7 @@ mod tests {
             );
             let found = library.index().find(
                 &library,
-                (crate::library::Scope::All, presentation::Section::All, None),
+                (crate::library::Scope::All, presentation::Section::All),
                 q,
                 &Default::default(),
             );

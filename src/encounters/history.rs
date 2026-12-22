@@ -6,7 +6,7 @@
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use crate::{
     encounter_run::{SavedRunInfo, Standing},
-    timeline::{RunEvents, SessionLink},
+    timeline::{Book, SessionLink},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
@@ -122,16 +122,16 @@ impl Arranged<'_> {
 
 const NO_SESSION: &str = "No session";
 
-/// The story as the ledger reads it: each run's events (`RunEvents`), and the sessions in their
+/// The story as the ledger reads it: each run's events (`Book::of_run`), and the sessions in their
 /// order and by id (the first link of each), made once for each ledger build (issue #1048).
 pub(super) struct Told<'a> {
-    pub events: RunEvents<'a>,
+    pub events: &'a Book,
     pub sessions: &'a [SessionLink],
     by_id: HashMap<Uuid, &'a SessionLink>,
 }
 
 impl<'a> Told<'a> {
-    pub fn new(events: RunEvents<'a>, sessions: &'a [SessionLink]) -> Self {
+    pub fn new(events: &'a Book, sessions: &'a [SessionLink]) -> Self {
         let mut by_id = HashMap::new();
         for link in sessions {
             by_id.entry(link.id).or_insert(link);
@@ -150,7 +150,7 @@ impl<'a> Told<'a> {
     /// The session of the first event that records `run`, if that event names one that exists.
     pub fn session_of(&self, run: &SavedRunInfo) -> Option<&'a SessionLink> {
         let (_, event) = self.events.of_run(run.id?).next()?;
-        self.session(event.own_session()?)
+        self.session(event.session?)
     }
 }
 
@@ -228,9 +228,7 @@ fn by_session<'a>(past: Vec<PastRun<'a>>, told: &Told<'a>) -> Rows<PastSession<'
         let id = run.id?;
         *places.entry(id).or_insert_with(|| {
             told.events.of_run(id).rev().find_map(|(index, event)| {
-                let session = event
-                    .own_session()
-                    .filter(|id| told.session(*id).is_some())?;
+                let session = event.session.filter(|id| told.session(*id).is_some())?;
                 Some((session, index))
             })
         })
@@ -269,7 +267,7 @@ mod tests {
 
     /// No story: no events, no sessions.
     fn no_story() -> Told<'static> {
-        Told::new(Box::leak(Box::<Book>::default()).run_events(), &[])
+        Told::new(Box::leak(Box::<Book>::default()), &[])
     }
 
     fn template(name: &str) -> Template {
@@ -322,7 +320,7 @@ mod tests {
         let paused = run(&bridge, Standing::Unfinished);
         let ended = run(&bridge, Standing::Ended);
         let book = Book::default();
-        let told = Told::new(book.run_events(), &[]);
+        let told = Told::new(&book, &[]);
         // Each row gives the saved fights, whether Bridge can start with Keep in Ready
         // off and on (None means absent), and the past or paused fight in each list.
         for (saved, ready, paused_id, ended_id) in [
@@ -409,7 +407,7 @@ mod tests {
             ..open.clone()
         };
         let book = Book::default();
-        let told = Told::new(book.run_events(), &[]);
+        let told = Told::new(&book, &[]);
         let row = |run: &SavedRunInfo| (run.id, run.path.clone(), run.label.clone());
         for (name, open, saved, expected_in_progress, expected_history) in [
             (
@@ -523,7 +521,7 @@ mod tests {
         let templates = Templates::new(vec![t]);
         let mut book = Book::default();
         book.events_mut().extend(events);
-        let told = Told::new(book.run_events(), &sessions);
+        let told = Told::new(&book, &sessions);
         let page = arrange(&templates, &runs, None, &told);
         let words: Vec<_> = page
             .history

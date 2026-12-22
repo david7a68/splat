@@ -575,7 +575,7 @@ impl SplatRoot {
         kit::roll_link::show(ctx, preview, live);
         app.route(ctx);
         if app.follow_page_change() == Some(Page::Screen) {
-            pages::screen::tiles_hidden(self, &pages::screen::Left::All);
+            pages::screen::tiles_hidden(self);
         }
         // After the routing above, which can change what a reader shows.
         pages::end_heading_asks(self);
@@ -962,7 +962,7 @@ impl SplatRoot {
         // Lookup in its tile is not closed by Escape: a tile stays.
         if app.lookup.place() == crate::lookup::Place::Panel
             && !view_takes_escape
-            && !(app.page == Page::Library && app.library.form_open())
+            && !(app.page == Page::Library && app.library.form != crate::library::Form::Closed)
         {
             app.lookup.close();
             cx.notify();

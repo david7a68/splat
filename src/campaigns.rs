@@ -638,7 +638,7 @@ impl Campaigns {
             .map(|_| "Save or discard your changes in Campaign → Packages first.")
     }
 
-    pub(crate) fn check_choice(&self) -> Result<(), String> {
+    pub fn check_choice(&self) -> Result<(), String> {
         self.selection_block()
             .map_or(Ok(()), |reason| Err(reason.to_owned()))
     }
@@ -838,7 +838,7 @@ impl Campaigns {
             }
         }
         if self.data.same_settings(&data) {
-            crate::file_batch::apply(&changes).done()?;
+            crate::file_batch::apply(&changes)?;
         } else {
             self.store
                 .as_mut()
@@ -963,7 +963,7 @@ impl Campaigns {
         write: &crate::content_workspace::ManifestWrite,
     ) -> Result<(), String> {
         self.check_manifest_target(campaign)?;
-        if !write.in_folder(&campaign.path) {
+        if write.root != campaign.path {
             return Err("The campaign folder changed. Reload before undoing.".into());
         }
         write.undo()?;

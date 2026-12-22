@@ -425,6 +425,8 @@ struct Reader<'a> {
 }
 
 pub(super) fn prepare(note: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
+    #[cfg(test)]
+    super::PREPARES.set(super::PREPARES.get() + 1);
     let comments = splat_content_ui::note_editor::comments::comments(note);
     let (events, destinations) = events::events(note, inputs, &comments);
     let folds = match inputs.fold_headings {

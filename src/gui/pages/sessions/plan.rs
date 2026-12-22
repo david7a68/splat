@@ -9,8 +9,8 @@
 //! the rows' heights for the scenes' fold (`Sessions::note_fold_measure`), and the rows' width
 //! for a planned fight's line, which keeps the party's size while the row has room for it.
 use super::{footer, with_plan};
-use crate::gui::pages::timeline::detail::{EventLine, event_field};
 use crate::gui::pages::timeline::notes;
+use crate::gui::pages::timeline::{self, detail::event_field};
 use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rests::{AskedIn, Rest, Who};
@@ -200,42 +200,6 @@ pub(crate) fn act(root: &mut SplatRoot, act: PlanAct) {
     });
 }
 
-/// The rests' lines in the plan's footer: the ask pressed in the plan, and the party's rest's
-/// result, while the plan shows the session being played (`Rests::lines`). Their presses carry
-/// `SessionAct::Outside` back to the rests.
-fn rest_lines(
-    root: &mut SplatRoot,
-    footer: &mut Vec<crate::sessions::page::gpui_facade::FooterLine>,
-) -> Vec<crate::sessions::page::gpui_facade::FooterLine> {
-    let Some(session) = root.app.plan_in_play() else {
-        return Vec::new();
-    };
-    let frame = crate::design::outcome::PaneFrame::new();
-    let mut messages = crate::design::outcome::Messages::new();
-    let campaign = root.app.campaigns.active_campaign().map(|c| c.path);
-    let rests = root.app.rests.lines(
-        &frame,
-        campaign.as_deref(),
-        &AskedIn::Plan(session),
-        |press| crate::sessions::page::SessionAct::Outside(press.code()),
-        |ticket| {
-            // Only this rest's own Add line moves to the result. Keep its
-            // warning about fights with saved HP and leave other events alone.
-            let at = footer.iter().position(|line| {
-                line.press_undo().and_then(|press| press.ticket).as_ref() == Some(ticket)
-            })?;
-            Some(footer.remove(at).words)
-        },
-    );
-    for line in rests.kept {
-        messages.kept(line);
-    }
-    if let Some(fault) = rests.fault {
-        messages.outcome(fault);
-    }
-    messages.into_plain()
-}
-
 /// A click handler that does `plan_act`.
 fn on(
     cx: &mut Context<SplatRoot>,
@@ -308,30 +272,35 @@ pub(super) fn render(
         probes.now.folded = view.folded;
     }
     let history = kit::messages::Footer::new("plan-footer", window, cx);
-    let mut lines = with_plan(root, |sessions, _, book, plan| {
+    let lines = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan_footer(&history.frame, book, plan)
     })
     .unwrap_or_default();
-    let on_press: footer::OnPress = Rc::new(|root, press, _, cx| {
-        if let crate::sessions::page::SessionAct::Outside(code) = press.id {
-            if let Some(pressed) = crate::rests::RestPress::from_code(code) {
-                crate::gui::pages::party::press_rest(root, pressed, press.ticket, cx);
-            }
-            return;
-        }
+    let on_press: footer::OnPress = Rc::new(|root, press, _, _| {
         with_plan(root, |sessions, _, book, plan| {
             sessions.gv_plan_press(press, book, plan);
         });
     });
     let rest_blocked = root.app.plan_rest_blocker();
-    let rests = footer::lines(
-        "plan-rest",
+    let played = root.app.plan_in_play();
+    let rests = played.map(|id| {
+        crate::gui::pages::party::rest_lines(root, &AskedIn::Plan(id), &plan_scope(), cx)
+    });
+    let rests = rests.into_iter().flatten().map(|(_, line)| line);
+    let rests = rests.collect::<Vec<_>>();
+    let mut footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    footer.extend(timeline::file_messages(root, cx));
+    let session = root.app.sessions.selected();
+    let mine = root.app.timeline.acts_in(session).map(|act| act.id);
+    let mine: Vec<_> = mine.collect();
+    let shown = |act: &crate::design::acts::Act<_>| mine.contains(&act.id);
+    footer.extend(timeline::acts(
+        root,
+        "plan-timeline-acts",
         &plan_scope(),
-        rest_lines(root, &mut lines),
-        on_press.clone(),
+        shown,
         cx,
-    );
-    let footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    ));
     let scroll = root.pages.sessions.plan.scroll.clone();
     // A new session is for prep: the keyboard starts at the Add strip's Fight.
     let fight_focus = root
@@ -467,7 +436,7 @@ fn body(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut travel = travel_block(root, window, cx);
+    let mut travel = travel_block(root, cx);
     let mut fight = fight_block(root, measures.width, window, cx);
     let probes = measures.probes;
     let split = (!measures.beside && root.app.sessions.gv_event_open()).then(|| {
@@ -1382,11 +1351,7 @@ fn event_row(
 /// The open journey's checks block (`travel_block`): **How long** with its range or help, then
 /// the Timeline's checks view in the plan's hands (`timeline::checks::Host::Plan`). `None`
 /// when the open row is not a journey.
-fn travel_block(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<(String, AnyElement)> {
+fn travel_block(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<(String, AnyElement)> {
     use crate::gui::pages::timeline::checks::{Host, render_in};
     let index = root.app.lookup.index();
     let view = with_plan(root, |sessions, _, book, plan| {
@@ -1397,8 +1362,10 @@ fn travel_block(
         .map(|index| index.loot_sources().tables.clone())
         .unwrap_or_default();
     let length = event_field(
-        root.app.timeline.of_event(&view.id),
-        EventLine::Duration(view.length.clone()),
+        &view.id,
+        "How long",
+        |event| &mut event.duration,
+        view.length.clone(),
         cx,
     )
     .focus(view.focus_length);
@@ -1406,10 +1373,7 @@ fn travel_block(
         root,
         Host::Plan,
         &view.id,
-        view.index,
-        (&view.length, view.start),
         (&tables, &|name: &str| view.plan.get(name)),
-        window,
         cx,
     );
     let element = kit::v_flex()
@@ -1445,23 +1409,12 @@ fn event_details(
         } else {
             column.children(checks)
         };
-        let place = event_field(
-            root.app.timeline.of_event(event),
-            EventLine::Place(details.place),
-            cx,
-        );
+        let place = event_field(event, "Where", |event| &mut event.place, details.place, cx);
         column = column.child(kit::field("Where", None, None, place));
     } else {
-        // No checks hides the table, but its Undo stays on the open event.
-        use crate::gui::pages::timeline::checks::{Host, result_message, setup_hint};
-        column = column.children(setup_hint(root, event)).children(
-            checks.or_else(|| result_message(root, Host::Plan, event, &plan_scope(), cx)),
-        );
-        let title = event_field(
-            root.app.timeline.of_event(event),
-            EventLine::Title(details.title),
-            cx,
-        );
+        let hint = timeline::checks::setup_hint(root, event);
+        column = column.children(hint).children(checks);
+        let title = event_field(event, "Title", |event| &mut event.title, details.title, cx);
         column = column
             .child(kit::field("Title", None, None, title))
             .child(notes::field(

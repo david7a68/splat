@@ -54,8 +54,16 @@ fn keys_change_only_what_they_say() {
         (Nest, "- ash\n- bi‸rch", Some("- ash\n  - bi‸rch")),
         (Nest, "1. ash\n2. birch‸", Some("1. ash\n   1. birch‸")),
         (Unnest, "- ash\n  - birch‸", Some("- ash\n- birch‸")),
-        (Nest, "- one\n- two‸\n  <!-- a\n  b -->", None),
-        (Nest, "- Vault\n- Trap‸\n\n      fire()", None),
+        (
+            Nest,
+            "- one\n- two‸\n  <!-- a\n  b -->",
+            Some("- one\n  - two‸\n    <!-- a\n    b -->"),
+        ),
+        (
+            Nest,
+            "- Vault\n- Trap‸\n\n      fire()",
+            Some("- Vault\n  - Trap‸\n\n        fire()"),
+        ),
         (Strong, "a« word »b", Some("a« **word** »b")),
         (Strong, "«- [ ] task»", Some("«- [ ] **task»**")),
         (Strong, "a «**word**» b", Some("a «word» b")),

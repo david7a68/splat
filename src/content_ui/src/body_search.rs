@@ -1,16 +1,9 @@
-//! A disposable full-text index for each source folder and the built-in books.
-//! Library and Lookup can hold different snapshots. Rows are immutable while
-//! either is open. Each snapshot maps only its own rows to its own positions.
-use crate::matching::fts;
-
-/// A book-sized list can answer inline. Larger searches can return tens of
-/// thousands of postings for a single keystroke and run on a worker.
-pub(crate) const INLINE_LIMIT: usize = 4096;
-
+//! A full-text index for each source folder and the built-in books, which can be made again at any time.
+//! Its rows are immutable, and each snapshot maps its rows to its own positions.
 use crate::{
     content::{self, Entry},
-    library::{creature, presentation},
-    matching::{Rank, Typed},
+    library::presentation,
+    matching::{Rank, Typed, fts},
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Result};
@@ -21,22 +14,14 @@ use std::{
     sync::{Arc, LazyLock, Mutex, Weak},
 };
 
-/// Keep the words of the reader, including custom tables, without indexing
-/// link targets, markup, or a marked table or YAML block beside the prose.
+pub(crate) const INLINE_LIMIT: usize = 4096;
+
 pub(crate) fn prose(entry: &Entry) -> String {
-    // World searches aliases and the full source. Its previews use only
-    // visible reader lines (ContentIndex::match_line).
     if entry.kind == "world" {
         return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
     }
-    // Strip comments before splitting sections. A hidden heading or
-    // roster slot must not become a search result or a preview.
     let visible = crate::note_editor::comments::without_comments(&entry.body);
-    let body = if creature::has_stats(entry) {
-        creature::without_vitals(entry, &visible)
-    } else {
-        content::stat_blocks::reading_body(entry, &visible)
-    };
+    let body = content::stat_blocks::reading_body(entry, &visible);
     let mut out = crate::library::reader::spell_search(entry);
     for section in presentation::reading_sections(&body, &entry.name) {
         let source = if content::has_data_marker(section.body) {
@@ -84,29 +69,15 @@ pub(crate) fn prose(entry: &Entry) -> String {
     out
 }
 
-// Include the fields that control removal of printed vitals.
 fn digest(entry: &Entry) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(entry.kind.as_bytes());
-    if entry.kind == "spell" {
-        hash.update(b"spell display and partial casting facts");
-    }
-    hash.update([0, creature::has_stats(entry) as u8]);
-    if entry.kind == "world" {
-        for alias in crate::world::aliases(entry) {
-            hash.update(alias.as_bytes());
-            hash.update([0]);
-        }
+    let shown = if entry.kind == "world" {
+        format!("{:?}", crate::world::aliases(entry))
     } else {
-        for vital in content::stat_blocks::reading_vitals(entry) {
-            hash.update([vital.is_some() as u8]);
-            hash.update(vital.unwrap_or_default().to_le_bytes());
-        }
-    }
-    hash.update(entry.name.as_bytes());
-    hash.update([0]);
-    hash.update(entry.body.as_bytes());
-    hash.finalize().into()
+        let vitals = content::stat_blocks::reading_vitals(entry);
+        format!("{:?}", vitals.collect::<Vec<_>>())
+    };
+    let (kind, name, body) = (&entry.kind, &entry.name, &*entry.body);
+    Sha256::digest(format!("{kind}\0{shown}\0{name}\0{body}")).into()
 }
 
 type Root = Option<PathBuf>;
@@ -117,7 +88,6 @@ type Documents<'a> = Vec<(usize, &'a Entry)>;
 #[cfg(not(any(test, feature = "test-support")))]
 fn cache_path(root: Option<&Path>) -> Option<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "splat")?;
-    // A new schema gets a new directory. Every index can be rebuilt from notes.
     let dir = dirs.cache_dir().join("search-v2");
     if root.is_some_and(|p| dir.starts_with(p)) {
         return None;
@@ -137,6 +107,10 @@ fn cache_path(_: Option<&Path>) -> Option<PathBuf> {
 
 fn shared(root: &Root) -> Shared {
     static STORES: LazyLock<Mutex<HashMap<Root, Weak<Slot>>>> = LazyLock::new(Default::default);
+    static BOOKS: LazyLock<Shared> = LazyLock::new(Default::default);
+    if root.is_none() {
+        return BOOKS.clone();
+    }
     let mut stores = STORES.lock().unwrap();
     stores.retain(|_, store| store.strong_count() > 0);
     let slot = stores.entry(root.clone()).or_default();
@@ -153,8 +127,6 @@ struct Store {
     vocab: fts::Vocabulary,
 }
 
-/// Each document carries the ASCII letters and digits in its visible prose.
-/// Lookup can index single keys without parsing the books again on each load.
 type Positions = Vec<(i64, usize, u64)>;
 
 pub(crate) fn letters(text: &str) -> u64 {
@@ -165,51 +137,33 @@ pub(crate) fn letters(text: &str) -> u64 {
 
 impl Store {
     fn open(path: Option<&Path>, docs: &[(usize, &Entry)]) -> Result<(Self, Positions)> {
-        use rusqlite::{ErrorCode, config::DbConfig};
-        if let Some(path) = path {
-            match Self::build(Some(path), docs) {
-                Ok(opened) => return Ok(opened),
-                Err(error)
-                    if matches!(
-                        error.sqlite_error_code(),
-                        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
-                    ) =>
-                {
-                    // Reset only a corrupt Splat cache. On a read-only or busy
-                    // disk, the same schema and queries work in memory.
-                    let reset = || -> Result<()> {
-                        let db = Connection::open(path)?;
-                        db.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, true)?;
-                        db.execute_batch("VACUUM")
-                    };
-                    if reset().is_ok()
-                        && let Ok(opened) = Self::build(Some(path), docs)
-                    {
-                        return Ok(opened);
-                    }
-                }
-                Err(_) => {}
+        use rusqlite::{ErrorCode::*, config::DbConfig};
+        let Some(path) = path else {
+            return Self::build(Connection::open_in_memory()?, docs);
+        };
+        let build = || Self::build(Connection::open(path)?, docs);
+        let built = build().or_else(|error| {
+            let code = error.sqlite_error_code();
+            if !matches!(code, Some(DatabaseCorrupt | NotADatabase)) {
+                return Err(error);
             }
-        }
-        Self::build(None, docs)
+            let db = Connection::open(path)?;
+            db.set_db_config(DbConfig::SQLITE_DBCONFIG_RESET_DATABASE, true)?;
+            db.execute_batch("VACUUM")?;
+            build()
+        });
+        // On a read-only or busy disk the same queries work in memory.
+        built.or_else(|_| Self::open(None, docs))
     }
 
-    fn build(path: Option<&Path>, docs: &[(usize, &Entry)]) -> Result<(Self, Positions)> {
-        let db = match path {
-            Some(path) => Connection::open(path)?,
-            None => Connection::open_in_memory()?,
-        };
+    fn build(db: Connection, docs: &[(usize, &Entry)]) -> Result<(Self, Positions)> {
         db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;",
-        )?;
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, digest BLOB UNIQUE, letters INTEGER NOT NULL)",
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;
+            CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, digest BLOB UNIQUE, letters INTEGER NOT NULL)",
         )?;
         db.execute_batch(fts::SCHEMA)?;
-        let mut store = Self {
-            db,
-            vocab: Default::default(),
-        };
+        let vocab = Default::default();
+        let mut store = Self { db, vocab };
         let positions = store.attach(docs, true)?;
         store.vocab = fts::Vocabulary::load(&store.db)?;
         Ok((store, positions))
@@ -223,12 +177,8 @@ impl Store {
         let mut insert = tx.prepare("INSERT INTO docs(digest,letters) VALUES(?,?)")?;
         for &(at, entry) in docs {
             let key = digest(entry);
-            let existing = lookup
-                .query_row([key.as_slice()], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, u64>(1)?))
-                })
-                .optional()?;
-            let (id, mask) = if let Some(row) = existing {
+            let existing = lookup.query_row([key.as_slice()], |row| Ok((row.get(0)?, row.get(1)?)));
+            let (id, mask) = if let Some(row) = existing.optional()? {
                 row
             } else {
                 let text = prose(entry).to_lowercase();
@@ -247,17 +197,13 @@ impl Store {
         positions.sort_unstable();
         // Only the first snapshot after close can discard old versions safely.
         if first {
-            let mut all = tx.prepare("SELECT id FROM docs ORDER BY id")?;
-            let mut live = positions.iter().map(|&(id, _, _)| id).peekable();
-            for row in all.query_map([], |row| row.get::<_, i64>(0))? {
-                let id = row?;
-                while live.peek().is_some_and(|&row| row < id) {
-                    live.next();
-                }
-                if live.peek() != Some(&id) {
+            let live: BTreeSet<i64> = positions.iter().map(|&(id, _, _)| id).collect();
+            let mut all = tx.prepare("SELECT id FROM docs")?;
+            let ids = all.query_map([], |row| row.get(0))?;
+            for id in ids.collect::<Result<Vec<i64>>>()? {
+                if !live.contains(&id) {
                     fts::remove(&tx, id)?;
-                    tx.prepare_cached("DELETE FROM docs WHERE id=?")?
-                        .execute([id])?;
+                    tx.execute("DELETE FROM docs WHERE id=?", [id])?;
                 }
             }
         }
@@ -274,15 +220,20 @@ struct Source {
     positions: Positions,
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
+type Loaded = Option<Source>;
+/// Most tests search nothing: their stores wait for the first query.
 #[cfg(any(test, feature = "test-support"))]
-type PendingSource = LazyLock<Option<Source>, Box<dyn FnOnce() -> Option<Source> + Send + Sync>>;
+type Loaded = LazyLock<Option<Source>, Box<dyn FnOnce() -> Option<Source> + Send + Sync>>;
 
 impl Source {
-    // A test's store lives in memory. Keep the same immutable entries and positions
-    // until a nonempty query needs them. LazyLock drops the inputs after loading
-    // and shares the result, including a failed load, with every edited snapshot.
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn of(root: Root, docs: Documents<'_>) -> Loaded {
+        Self::load(&root, &docs).ok()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
-    fn pending(root: Root, docs: Documents<'_>) -> PendingSource {
+    fn of(root: Root, docs: Documents<'_>) -> Loaded {
         let entries: Vec<_> = docs.into_iter().map(|(at, e)| (at, e.clone())).collect();
         LazyLock::new(Box::new(move || {
             let docs: Vec<_> = entries.iter().map(|(at, e)| (*at, e)).collect();
@@ -290,57 +241,7 @@ impl Source {
         }))
     }
 
-    // Test windows share one in-memory SQLite index of the embedded books. Lookup
-    // and Library give the same entries different positions. Map them without
-    // taking the connection lock or attaching every book again.
-    #[cfg(any(test, feature = "test-support"))]
-    fn books(docs: &[(usize, &Entry)]) -> Option<Self> {
-        // Generated fixtures can also use the built-in owner. Avoid loading the
-        // books for a test of a synthetic list.
-        content::definitions::source_file(&docs.first()?.1.path)?;
-        type Books = (Shared, HashMap<[u8; 32], Option<(i64, u64)>>);
-        static BOOKS: LazyLock<Option<Books>> = LazyLock::new(|| {
-            let entries = content::definitions::entries().ok()?;
-            let docs: Vec<_> = entries
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| searchable(e))
-                .collect();
-            let (store, positions) = Store::open(None, &docs).ok()?;
-            // An entry with no visible prose has no SQLite row.
-            let mut ids = vec![None; entries.len()];
-            for (id, at, mask) in positions {
-                ids[at] = Some((id, mask));
-            }
-            let rows = entries
-                .iter()
-                .zip(ids)
-                .map(|(e, id)| (digest(e), id))
-                .collect();
-            Some((Arc::new(Mutex::new(Some(store))), rows))
-        });
-        let (store, rows) = BOOKS.as_ref()?;
-        let mut positions = Positions::with_capacity(docs.len());
-        for &(at, entry) in docs {
-            // Match the same content as Store::attach. Edits can keep the id.
-            if let Some((id, mask)) = *rows.get(&digest(entry))? {
-                positions.push((id, at, mask));
-            }
-        }
-        positions.sort_unstable();
-        Some(Self {
-            store: Arc::clone(store),
-            positions,
-        })
-    }
-
     fn load(root: &Root, docs: &[(usize, &Entry)]) -> Result<Self> {
-        #[cfg(any(test, feature = "test-support"))]
-        if root.is_none()
-            && let Some(books) = Self::books(docs)
-        {
-            return Ok(books);
-        }
         let store = shared(root);
         let mut guard = store.lock().unwrap();
         let positions = if let Some(existing) = guard.as_mut() {
@@ -356,15 +257,11 @@ impl Source {
     }
 }
 
-// A save must not trigger a merge in the shared SQLite index. Keep a
-// compact, searchable list of just the changed positions until the next
-// load. An older reader shares the base and keeps its own changes.
+/// A save must not trigger a merge in the shared index, so the changed positions have their own
+/// until the next load.
 #[derive(Clone, Default)]
 pub(crate) struct Bodies {
-    #[cfg(not(any(test, feature = "test-support")))]
-    sources: Arc<[Source]>,
-    #[cfg(any(test, feature = "test-support"))]
-    sources: Arc<[PendingSource]>,
+    sources: Arc<[Loaded]>,
     changed: imbl::HashMap<usize, usize>,
     positions: imbl::Vector<usize>,
     edits: crate::matching::SearchIndex,
@@ -388,21 +285,14 @@ impl Bodies {
             }
         }
         Self {
-            #[cfg(not(any(test, feature = "test-support")))]
             sources: folders
                 .into_iter()
-                .filter_map(|(root, docs)| Source::load(&root, &docs).ok())
-                .collect(),
-            #[cfg(any(test, feature = "test-support"))]
-            sources: folders
-                .into_iter()
-                .map(|(root, docs)| Source::pending(root, docs))
+                .map(|(root, docs)| Source::of(root, docs))
                 .collect(),
             ..Self::default()
         }
     }
 
-    /// The base snapshot, before any calls to change.
     pub fn initial_letters(&self, count: usize) -> Vec<u64> {
         debug_assert!(!self.has_edits());
         let mut masks = vec![0; count];
@@ -415,14 +305,10 @@ impl Bodies {
     }
 
     fn sources(&self) -> impl Iterator<Item = &Source> {
-        let sources = self.sources.iter();
-        #[cfg(any(test, feature = "test-support"))]
-        let sources = sources.filter_map(|load| load.as_ref());
-        sources
+        self.sources.iter().filter_map(|load| load.as_ref())
     }
 
     pub fn change(&mut self, at: usize, entry: Option<&Entry>) -> u64 {
-        // An empty replacement hides an old hit, including after a deletion.
         let row = *self.changed.entry(at).or_insert_with(|| {
             self.positions.push_back(at);
             self.positions.len() - 1
@@ -522,7 +408,7 @@ mod tests {
             .iter()
             .find(|e| e.kind == "spell" && !prose(e).trim().is_empty())
             .unwrap();
-        let first = Source::books(&[(0, book)]).unwrap();
+        let first = Source::load(&None, &[(0, book)]).unwrap();
         let copy = book.clone();
         let next = Source::load(&None, &[(9, book), (3, &copy)]).unwrap();
         let row = first.positions[0].0;

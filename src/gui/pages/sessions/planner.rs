@@ -51,7 +51,8 @@ impl State {
             // Follow a rename through the editor's log. A deleted heading has no
             // place to follow. Moving a section keeps its name and subtree.
             if let Some(old) = &self.model
-                && let Some(steps) = s.since(old.revision)
+                && let Some(steps) =
+                    splat_content_ui::note_editor::history::path(s, old.revision, None)
             {
                 for scene in [&mut self.chosen, &mut self.live] {
                     let Some(at) = old.find(scene.as_ref()) else {
@@ -80,7 +81,7 @@ impl State {
                     // deleting its passage. Never transfer play to its sibling.
                     let start = heading.lines.start;
                     let mut mark = start..start + 1;
-                    for change in steps.iter().flat_map(|step| step.changes.iter()) {
+                    for (change, _) in &steps {
                         mark = change.covering(mark);
                     }
                     if !mark.is_empty()

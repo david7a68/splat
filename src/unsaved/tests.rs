@@ -86,7 +86,9 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Timeline => {
             shell.update_app(|app| {
                 app.timeline.add(timeline::Kind::LongRest, None);
-                app.timeline.edited_over_disk();
+                let path = app.timeline.path().unwrap();
+                splat_campaign::file_batch::outside::write(path, "Synced.").unwrap();
+                app.timeline.save();
             });
             Case {
                 key: key::TIMELINE_FAILED,
@@ -254,7 +256,6 @@ fn unfinished_work_follows_its_editor() {
                 .map(|(line, _)| line)
                 .collect();
             assert_eq!(lines, case.close, "{editor:?} close rows");
-            let before = crate::library::CLOSE_CHECKS.get();
             let words: Vec<_> = app
                 .statuses()
                 .into_iter()
@@ -262,11 +263,6 @@ fn unfinished_work_follows_its_editor() {
                 .chain(app.file_links().map(|file| file.status.word))
                 .collect();
             assert_eq!(words, case.rail, "{editor:?} rail");
-            assert_eq!(
-                crate::library::CLOSE_CHECKS.get(),
-                before,
-                "the rail does not check whether Library can save"
-            );
         });
         let saved =
             checkpoint(&mut shell, case.key).unwrap_or_else(|| panic!("{editor:?} kept no draft"));

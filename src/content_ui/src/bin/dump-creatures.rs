@@ -34,7 +34,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         json!({ "label": chip.label, "numbers": numbers, "facts": facts })
     };
     let mut written = 0;
-    // The --owner filter takes the package name, without a display-only folder.
     let names: std::collections::HashMap<_, _> =
         modules.iter().map(|m| (m.id, m.name.as_str())).collect();
     for (at, item) in index
@@ -82,8 +81,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 json!({
                     "spellcasting": spellcasting,
-                    "save_dc": caster.rolls.dc,
-                    "spell_attack": caster.rolls.attack,
+                    "save_dc": caster.dc,
+                    "spell_attack": caster.attack,
                     "lines": lines,
                 })
             })
@@ -105,16 +104,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect::<Vec<_>>(),
             "body": entry.body,
         });
-        let slug: String = format!("{} {}", entry.name, &entry.id.to_string()[..8])
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() {
-                    c.to_ascii_lowercase()
-                } else {
-                    '_'
-                }
-            })
-            .collect();
+        let slug = format!("{} {}", entry.name, &entry.id.to_string()[..8])
+            .to_ascii_lowercase()
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
         file_batch::create(
             &out.join(format!("{slug}.json")),
             &serde_json::to_vec_pretty(&record)?,

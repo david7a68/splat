@@ -1,4 +1,4 @@
-use super::{Entry, Value, formats, layout, list_formats, patch_fields};
+use super::{Entry, Value, formats, layout, list_formats, patch_fields, stat_blocks};
 
 fn fixture(kind: &str) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/writer");
@@ -23,6 +23,14 @@ fn a_model_edit_replaces_only_the_owned_words() {
             "Hit Points | 12",
             "Hit Points | 23",
             23.into(),
+        ),
+        (
+            "creature",
+            "splat_stats",
+            "speed",
+            "Speed |  |",
+            "Speed |  22|",
+            serde_yaml_ng::from_str("{value: 22, unit: ft}").unwrap(),
         ),
         (
             "spell",
@@ -127,6 +135,16 @@ fn bad_values_are_flagged_where_they_were_written() {
     for (kind, from, to) in [
         ("creature", "Hit Points | 12", "Hit Points | many"),
         ("creature", "Hit Points | 12", "Hit Points | = {x: 1, x: 2}"),
+        (
+            "creature",
+            "Challenge |  |",
+            "Challenge | 3 (XP 200; PB +2) |",
+        ),
+        (
+            "creature",
+            "Challenge |  |",
+            "Challenge | 5 (XP 1800; PB +2) |",
+        ),
         ("spell", "Level | 1", "Level | 12"),
         ("item", "Rarity |  ", "Rarity | peculiar "),
         ("encounter", "HP +5", "HP many"),
@@ -141,6 +159,11 @@ fn bad_values_are_flagged_where_they_were_written() {
             entry.flags
         );
     }
+    let text = fixture("creature").replace("Challenge |  |", "Challenge | 5 |");
+    assert_eq!(
+        parse(&text).fields["splat_creature"]["cr_text"],
+        "5 (XP 1800; PB +3)"
+    );
 }
 
 #[test]
@@ -257,5 +280,159 @@ fn fmt_f1_flat_scalar_edit_preserves_position_comment_and_all_noise() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_data_edit_ends_at_the_closing_line_that_the_parser_found() {
+    let slots = "splat_encounter:\n  slots: {actor_one: {initial: {temp_hp: 4}}}";
+    let payload = "splat_initial:\n  temp_hp: 4";
+    for (place, data, line) in [
+        (
+            "encounter splat_list_data splat_encounter/limits/turns",
+            slots,
+            "    turns: 9",
+        ),
+        (
+            "creature splat_initial splat_initial/temp_hp",
+            "temp_hp: 4",
+            "temp_hp: 9",
+        ),
+        (
+            "creature splat_payload splat_initial/temp_hp",
+            payload,
+            "  temp_hp: 9",
+        ),
+        (
+            "creature splat_stats_extras splat_stats/max_hp/unit",
+            "max_hp:\n  unit: hp",
+            "  unit: 9",
+        ),
+    ] {
+        let place: Vec<_> = place.split(' ').collect();
+        let (kind, block) = (place[0], place[1]);
+        let (key, path) = place[2].split_once('/').unwrap();
+        for (quote, close) in [
+            ("> ", "> ```"),
+            ("> ", ">```"),
+            ("> ", ">  ```"),
+            (">", ">```"),
+            ("", "```"),
+        ] {
+            for later in [
+                "",
+                "\n## Later\n\nWords A.\n\n> [!note]\n> ```\n> x\n> ```\n\nWords B.\n",
+                "\nWords A.\n\n```\nmap key\n```\n\nWords B.\n",
+            ] {
+                let mut text = fixture(kind) + "\n";
+                let marker = format!("<!-- splat:yaml path={block} -->\n\n```yaml\n{data}");
+                for line in marker.lines() {
+                    text += &format!("{quote}{line}\n");
+                }
+                text += &format!("{close}\n{later}");
+                let saved = edit(&text, key, |field| {
+                    *path.split('/').fold(field, |field, part| &mut field[part]) = 9.into();
+                });
+                let written = if quote.is_empty() { "" } else { "> " };
+                assert!(saved.contains(&format!("\n{written}{line}\n")), "{saved}");
+                assert!(saved.ends_with(&format!("\n{close}\n{later}")), "{saved}");
+                assert!(saved.contains("Keep this prose."), "{saved}");
+                // Under a code block with no end, the data is not data: no second copy.
+                let hidden =
+                    text.replacen(&format!("{quote}<!--"), &format!("```\n{quote}<!--"), 1);
+                let value = parse(&saved).fields[key].clone();
+                let result = formats::patch_model(&hidden, &[(key, Some(value))]);
+                assert!(result.is_err(), "{result:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hint_that_touches_the_stat_table_leaves_the_table_readable() {
+    let hint = "%% splat shape=size_literal %%";
+    let text = fixture("creature")
+        .replace("| Stat | Value |", &format!("{hint}\n| Stat | Value |"))
+        .replace("| Challenge |  |", &format!("| Challenge |  |\n{hint}"));
+    let entry = parse(&text);
+    let reading = stat_blocks::reading_body(&entry, &entry.body);
+    assert!(
+        reading.contains("Keep this prose.") && !reading.contains("| Size |"),
+        "{reading}"
+    );
+}
+
+#[test]
+fn copied_roster_rows_get_their_own_slot_and_a_party_member_stays_once() {
+    let row = "| enemies | 1 | [goblin warrior](splat:dnd2024:creatures/goblin_warrior) |  | HP +5 |  %% splat slot=actor_one %% |";
+    for (kept, rows) in [("initial: {temp_hp: 9}", 2), ("party_slot: lead", 1)] {
+        let text = fixture("encounter").replace(row, &format!("{row}\n{row}"));
+        let text = format!(
+            "{text}\n<!-- splat:yaml path=splat_list_data -->\n\n```yaml\nsplat_encounter: {{slots: {{actor_one: {{{kept}}}}}}}\n```\n"
+        );
+        let entry = parse(&text);
+        let roster = entry.fields["splat_encounter"]["roster"]
+            .as_sequence()
+            .unwrap();
+        assert_eq!(roster.len(), rows);
+        if rows == 1 {
+            assert_eq!(
+                entry.flags[0].cause(),
+                Some("This party member is already in the roster")
+            );
+            continue;
+        }
+        assert_eq!(roster[0]["initial"]["temp_hp"], 9);
+        assert!(roster[1]["initial"].is_null());
+        let saved = edit(&text, "splat_encounter", |model| {
+            model["roster"][1]["count"] = 3.into()
+        });
+        assert_eq!(saved.matches("slot=actor_one ").count(), 1);
+        assert_eq!(
+            parse(&saved).fields["splat_encounter"]["roster"][0],
+            roster[0]
+        );
+    }
+}
+
+#[test]
+fn names_that_no_longer_match_are_flagged_or_found_by_their_id() {
+    let mut target = parse(&fixture("creature"));
+    target.name = "Goblin".into();
+    let mut twin = target.clone();
+    twin.id = uuid::Uuid::new_v4();
+    let link = "[goblin warrior](splat:dnd2024:creatures/goblin_warrior)";
+    for kind in ["encounter", "encounter_group"] {
+        for (name, notes, flags) in [
+            ("[[Goblin]]", vec![&target], 0),
+            ("[[Goblin]]", vec![&target, &twin], 1),
+            ("Nobody", vec![&target], 1),
+        ] {
+            let text = fixture(kind).replace(link, name);
+            let mut entry = parse(&text);
+            list_formats::resolve(&mut entry, &formats::Readable::new(notes), &text);
+            assert_eq!(entry.flags.len(), flags, "{kind} {name}: {:?}", entry.flags);
+            for flag in &entry.flags {
+                assert!(text.lines().nth(flag.line - 1).unwrap().contains(name));
+            }
+        }
+    }
+    let mut rule = parse(&fixture("rule"));
+    rule.name = "New name".into();
+    let slot = "dnd2024:rules/combat_initiative";
+    let text = format!(
+        "{}| Combat initiative | Old name %% splat rule={slot} id={} %% |\n",
+        fixture("campaign"),
+        rule.id
+    );
+    for (notes, flags) in [(vec![&rule], 0), (vec![], 1)] {
+        let mut entry = parse(&text);
+        list_formats::resolve(&mut entry, &formats::Readable::new(notes), &text);
+        assert_eq!(entry.flags.len(), flags, "{:?}", entry.flags);
+        let choice = &entry.fields["splat_rule_choices"][slot]["id"];
+        assert_eq!(
+            choice.as_str(),
+            (flags == 0).then(|| rule.id.to_string()).as_deref()
+        );
     }
 }

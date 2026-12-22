@@ -213,18 +213,7 @@ pub(super) fn plan(
         sections
     };
     if let Some(entry) = entry {
-        let printed = sections
-            .iter()
-            .find(|section| section.title == "Source text")
-            .filter(|_| builtin && !table_stats)
-            .and_then(|section| {
-                reader::source_facts(section.body)
-                    .0
-                    .into_iter()
-                    .find(|(label, _)| label == "Identity")
-                    .map(|(_, identity)| identity)
-            });
-        if let Some(summary) = reader::item_summary_parts(entry, printed.as_deref()) {
+        if let Some(summary) = reader::item_summary_parts(entry) {
             if !summary.identity.is_empty() {
                 parts.push(Part::Identity(summary.identity.into()));
             }
@@ -233,9 +222,9 @@ pub(super) fn plan(
                 parts.push(Part::Detail(label, value.into()));
             }
         }
-        let (groups, completion) = reader::preparation_parts(entry);
-        for group in groups {
-            parts.push(Part::Facts(group));
+        let (facts, completion) = reader::preparation_parts(entry);
+        if !facts.is_empty() {
+            parts.push(Part::Facts(facts));
         }
         if let Some(mode) = completion {
             parts.push(Part::Detail("Completion".to_owned(), mode.into()));
@@ -277,8 +266,7 @@ pub(super) fn plan(
         if section.body.contains("<!-- splat:") {
             continue;
         }
-        let plain = !(section.title == "Source text"
-            && (builtin || table_stats || entry.is_some_and(class::supports)))
+        let plain = !(section.title == "Source text" && (builtin || table_stats))
             && !entry.is_some_and(creature::has_stats);
         if plain
             && !(section.title == "Source text"
@@ -297,13 +285,6 @@ pub(super) fn plan(
             section.title != "Source text" && section.title != "Overview",
         );
         if section.title == "Source text"
-            && let Some(entry) = entry.filter(|entry| class::supports(entry))
-            && let Some(traits) = class::core_traits(section.body, &entry.name)
-        {
-            core_traits(&mut parts, traits);
-            continue;
-        }
-        if section.title == "Source text"
             && entry.is_some_and(|e| reader::represented_item_source(e, section.body))
         {
             continue;
@@ -312,13 +293,6 @@ pub(super) fn plan(
             let (mut facts, prose) = reader::source_facts(section.body);
             if table_stats {
                 facts.clear();
-            }
-            if let Some(index) = facts.iter().position(|(label, _)| label == "Identity") {
-                let identity_line = facts.remove(index).1;
-                // An item's is already its identity line, above.
-                if !entry.is_some_and(|e| e.fields.contains_key("splat_item")) {
-                    parts.push(Part::Identity(identity_line.into()));
-                }
             }
             if !facts.is_empty() {
                 parts.push(Part::SourceFacts(facts));
@@ -341,24 +315,6 @@ pub(super) fn plan(
     }
     flush(&mut parts, &mut run);
     parts
-}
-
-/// A class's imported core traits: their facts, the starting equipment's options, then the
-/// source after them under its own heading.
-fn core_traits(parts: &mut Vec<Part>, traits: class::CoreTraits) {
-    parts.push(Part::Heading("Core traits".into()));
-    parts.push(Part::Facts(traits.facts));
-    if let Some((words, options)) = traits.equipment {
-        parts.push(Part::Heading("Starting equipment".into()));
-        for part in words {
-            parts.push(Part::Markdown("equipment", part.into()));
-        }
-        parts.push(Part::Facts(options));
-    }
-    if let Some((title, body)) = traits.rest {
-        parts.push(Part::Heading(title.into()));
-        parts.push(Part::Markdown("class-table", body.into()));
-    }
 }
 
 /// Draw the layout's `parts`. `lead_gap`: the gap before the prose, when nothing above needs
@@ -437,10 +393,14 @@ pub(super) fn class_features(out: &mut Out<'_>, entry: &Entry, links: &dyn Links
     if features.is_empty() {
         return;
     }
-    out.heading(if class::supports(entry) {
-        "Class features"
-    } else {
+    let subclass = entry
+        .fields
+        .get("splat_rule_group")
+        .is_some_and(|group| group["category"] == "subclass");
+    out.heading(if subclass {
         "Subclass features"
+    } else {
+        "Class features"
     });
     for (at, feature) in features.into_iter().enumerate() {
         let level = feature

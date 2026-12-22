@@ -28,14 +28,14 @@ pub struct Clock<'a> {
     pub changes: u64,
     pub conflict: bool,
     pub unreadable: Option<&'a str>,
-    pub events: &'a [timeline::Event],
+    pub day: Option<u64>,
 }
 
 pub fn today(book: &Clock<'_>) -> Today {
     let changed = book.conflict.then_some(timeline::CHANGED_UNDER_DRAFT);
     match book.unreadable.or(changed) {
         Some(why) => Today::NotRead(why.to_owned()),
-        None => Today::Day(timeline::day_now(book.events).unwrap_or(0)),
+        None => Today::Day(book.day.unwrap_or(0)),
     }
 }
 
@@ -150,6 +150,8 @@ pub struct Trackers {
     /// The house rule note of the last deletion: a refusal shows there.
     pub deleted_in: Option<Uuid>,
     made: HashMap<String, Rc<Made>>,
+    /// By object: the act that the DM added to the Timeline, its event, and whether it is there.
+    added: HashMap<String, (Rc<Made>, String, bool)>,
     /// The results of the campaigns that were open before.
     shelved: HashMap<PathBuf, (Acts<Trackers>, Acts<Trackers>)>,
     /// Where the last act was made: Ctrl+Z works there.
@@ -529,12 +531,24 @@ impl Trackers {
         Some(made)
     }
 
-    /// The event of `made` left the Timeline: its result offers the add again.
-    pub fn event_removed(&mut self, made: &Rc<Made>) {
-        let last = self.made.get(&made.object);
-        if last.is_some_and(|last| Rc::ptr_eq(last, made)) && self.acts.of(&made.object).is_some() {
-            self.show(made, true);
-        }
+    pub fn event_added(&mut self, made: Rc<Made>, event: String) {
+        self.added.insert(made.object.clone(), (made, event, true));
+    }
+
+    /// The result of an act offers `Add to Timeline` while its event is not there.
+    pub fn follow_events(&mut self, there: impl Fn(&str) -> bool) {
+        let mut added = std::mem::take(&mut self.added);
+        added.retain(|object, (made, event, was)| {
+            let last = self.made.get(object);
+            let last = last.is_some_and(|last| Rc::ptr_eq(last, made));
+            let last = last && self.acts.of(object).is_some();
+            if last && *was != there(event) {
+                *was = !*was;
+                self.show(made, !*was);
+            }
+            last
+        });
+        self.added = added;
     }
 
     fn press(&mut self, action: &ActionRef, asked: Option<i64>, from: &AskedIn) -> bool {

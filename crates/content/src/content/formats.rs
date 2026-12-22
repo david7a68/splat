@@ -1,6 +1,6 @@
 //! Schema-2 notes: their flat properties, model edits, and the writer. Loading never writes files.
 use super::{
-    Entry, Mapping, Value,
+    DataFence, Entry, Mapping, Value,
     layout::{Field, Flag, FlagKind},
     links::fold,
     patch_fields,
@@ -464,25 +464,21 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
             after = patch_fields(&after, &world_changes(old, world))?;
             continue;
         }
-        let direct = format!("<!-- splat:yaml path={key} -->");
-        let direct = fence_value(&after, &direct)?;
-        let payload =
-            fence_value(&after, "<!-- splat:yaml path=splat_payload -->")?.and_then(|range| {
-                let data =
-                    serde_yaml_ng::from_str::<Mapping>(&fence_text(&after[range.clone()])).ok()?;
-                data.contains_key(*key).then_some((range, data))
-            });
-        if let Some(range) = direct {
+        let payload = DataFence::find(&after, "splat_payload")?.and_then(|fence| {
+            let data = serde_yaml_ng::from_str::<Mapping>(&fence.code).ok()?;
+            data.contains_key(*key).then_some((fence, data))
+        });
+        if let Some(fence) = DataFence::find(&after, key)? {
             let value = value
                 .as_ref()
                 .ok_or("Cannot remove a required data fence")?;
-            replace_fence(&mut after, range, yaml(value)?);
-        } else if let Some((range, mut data)) = payload {
+            fence.replace(&mut after, &yaml(value)?);
+        } else if let Some((fence, mut data)) = payload {
             match value {
                 Some(v) => data.insert((*key).into(), v.clone()),
                 None => data.remove(*key),
             };
-            replace_fence(&mut after, range, yaml(&data)?);
+            fence.replace(&mut after, &yaml(&data)?);
         } else {
             let flat = value.as_ref().map(flatten);
             if key.starts_with("splat_")
@@ -495,9 +491,6 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
         }
     }
     let checked = Entry::parse("note.md", &after)?;
-    if edit_table {
-        stat_blocks::include_printed_vitals(&original, &checked, &mut expected);
-    }
     // A repair of individual cells may leave other flagged cells for the DM.
     let table_only = edit_table && changes.iter().all(|(key, _)| roots.contains(key));
     if *checked.fields != expected || (!table_only && !checked.flags.is_empty()) {
@@ -510,42 +503,18 @@ fn yaml(value: &impl serde::Serialize) -> Result<String, String> {
     serde_yaml_ng::to_string(value).map_err(|e| e.to_string())
 }
 
-pub(super) fn replace_fence(text: &mut String, range: std::ops::Range<usize>, mut encoded: String) {
-    if text[range.clone()].starts_with('>') {
-        encoded = encoded.lines().map(|line| format!("> {line}\n")).collect();
-    }
-    text.replace_range(range, &encoded);
-}
-
 pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String, String> {
-    let marker = format!("<!-- splat:yaml path={key} -->");
     let encoded = yaml(value)?;
     let mut after = text.to_owned();
-    if let Some(range) = fence_value(text, &marker)? {
-        replace_fence(&mut after, range, encoded);
+    if let Some(fence) = DataFence::find(text, key)? {
+        fence.replace(&mut after, &encoded);
     } else {
         after.push_str(&format!(
-            "\n## Splat data\n\n{marker}\n\n```yaml\n{encoded}```\n"
+            "\n## Splat data\n\n<!-- splat:yaml path={key} -->\n\n```yaml\n{encoded}```\n"
         ));
         after = folded_data(&after);
     }
     Ok(after)
-}
-
-fn fence_value(text: &str, marker: &str) -> Result<Option<std::ops::Range<usize>>, String> {
-    let Some(at) = text.find(marker).map(|at| at + marker.len()) else {
-        return Ok(None);
-    };
-    let open = text[at..].find("```yaml").ok_or("Missing data fence")? + at + "```yaml".len();
-    let start = text[open..].find('\n').ok_or("Missing data line")? + open + 1;
-    let stop = ["\n```", "\n> ```"]
-        .into_iter()
-        .filter_map(|close| text[start..].find(close))
-        .min()
-        .ok_or("Missing fence end")?
-        + start
-        + 1;
-    Ok(Some(start..stop))
 }
 
 pub fn aliases(entry: &Entry) -> Vec<&str> {
@@ -740,17 +709,6 @@ pub(super) fn folded_data(text: &str) -> String {
         folded.push('\n');
     }
     format!("{}{folded}{}", &text[..at], &text[end..])
-}
-
-fn fence_text(raw: &str) -> String {
-    raw.lines()
-        .map(|line| {
-            line.strip_prefix("> ")
-                .or_else(|| line.strip_prefix('>'))
-                .unwrap_or(line)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 pub(super) fn note(

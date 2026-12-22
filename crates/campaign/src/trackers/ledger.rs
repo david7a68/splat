@@ -1,6 +1,6 @@
 //! `Trackers.md`: one ordered list of acts in the campaign's root. Its one reader and writer.
 use super::LEDGER_CHANGED;
-use crate::file_batch::{Written, write};
+use crate::file_batch::write;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -438,10 +438,8 @@ pub fn commit(
     let next = ledger.apply(&op)?;
     let old = String::from_utf8_lossy(before.as_deref().unwrap_or_default());
     let text = next.render(&old).map_err(not_saved)?;
-    match write(path, before.as_deref(), text.as_bytes()) {
-        Written::Done(()) => Ok((text.into_bytes(), next, op)),
-        outcome => Err(not_saved(outcome.words(path).unwrap_or_default())),
-    }
+    write(path, before.as_deref(), text.as_bytes()).map_err(|why| not_saved(why.words(path)))?;
+    Ok((text.into_bytes(), next, op))
 }
 
 #[cfg(test)]

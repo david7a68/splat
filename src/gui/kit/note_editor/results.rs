@@ -7,7 +7,7 @@ use crate::gui::kit::{self, Button, IconButton, Message, Tone};
 use crate::gui::theme::{Density, S, XS};
 use crate::world::UnmakeError;
 use gpui::{AnyElement, App, ElementId, Entity, Window, prelude::*};
-use splat_content_ui::note_editor::history::{LinkEdit, Snapshot};
+use splat_content_ui::note_editor::history::{LinkEdit, Snapshot, path};
 
 pub(super) struct Added {
     id: uuid::Uuid,
@@ -32,10 +32,10 @@ impl Added {
 impl Written {
     /// Follows the note's changes. `false`: the link's own words changed.
     fn follow(&mut self, now: &Snapshot) -> bool {
-        let Some(writes) = now.since(self.base) else {
+        let Some(writes) = path(now, self.base, None) else {
             return false;
         };
-        for change in writes.iter().flat_map(|write| write.changes.iter()) {
+        for (change, _) in writes {
             self.range = change.covering(self.range.clone());
         }
         self.base = now.revision;
@@ -73,7 +73,6 @@ impl Links {
 
 impl Ed<'_, '_> {
     fn unmake(&mut self, id: uuid::Uuid) {
-        self.settle();
         self.cx.notify();
         let Some(at) = self.picker.added.iter().position(|added| added.id == id) else {
             return;
@@ -161,11 +160,21 @@ pub(super) fn made_lines(
         let caret = model
             .selection()
             .map_or(model.window().start(), |now| now.head);
-        let fits = model.link_context_for(&(caret.get()..caret.get()));
+        let fits = || {
+            #[cfg(test)]
+            super::tests::count_read();
+            let fits = model.link_context_for(&(caret.get()..caret.get()));
+            model.stamp((caret, fits.is_some()))
+        };
+        let kept = picker.fits.get();
+        let kept = kept.filter(|kept| model.read(kept).is_some_and(|fits| fits.0 == caret));
+        let kept = kept.unwrap_or_else(fits);
+        picker.fits.set(Some(kept));
+        let fits = model.read(&kept).is_some_and(|fits| fits.1);
         let blocked = "Move the caret to a place that can hold a link.";
         let resume = Button::quiet(child("npc-resume".into()), "Resume NPC")
             .key("/gen then Enter")
-            .blocked(fits.is_none().then_some(blocked))
+            .blocked((!fits).then_some(blocked))
             .on_click(move |_, window, cx| {
                 edit(&resumes, window, cx, |ed| ed.resume_npc(card.clone()));
             });
@@ -186,7 +195,7 @@ pub(super) fn made_lines(
             None => Message::new(Tone::Success, kind.done(&added.file.name)),
         }
         .small();
-        let Some(written) = &added.written else {
+        if added.written.is_none() {
             if let MadeKind::Image { path, .. } = kind
                 && let Some(url) = path.parent().and_then(crate::design::outcome::file_url)
             {
@@ -198,17 +207,21 @@ pub(super) fn made_lines(
             return message.dismiss(close(&state, dismiss, "Dismiss", move |state| {
                 state.picker.added.retain(|added| added.id != id);
             }));
-        };
+        }
         if let Some(section) = &added.section {
-            let (editor, end) = (state.clone(), written.range.end);
+            let editor = state.clone();
             let label = format!("Open to check #{section}");
             let check = Button::quiet(child(format!("check-section-{id}")), label);
             let check = check.density(Density::Read).on_click(move |_, window, cx| {
-                let editor = editor.read(cx);
-                let links = editor.host.links.clone();
-                if let Some(target) = editor.source_link(end.saturating_sub(1), cx) {
-                    field::follow_link(target, &links, window, cx);
-                }
+                edit(&editor, window, cx, |ed| {
+                    let mut added = ed.picker.added.iter();
+                    let added = added.find(|added| added.id == id);
+                    let written = added.and_then(|added| added.written.as_ref());
+                    let end = written.map_or(0, |written| written.range.end);
+                    if let Some(target) = ed.source_link(end.saturating_sub(1), ed.cx) {
+                        field::follow_link(target, &ed.s.host.links, ed.window, ed.cx);
+                    }
+                });
             });
             message = message.action(check);
         }

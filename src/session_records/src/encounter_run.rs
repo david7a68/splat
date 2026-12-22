@@ -5,7 +5,7 @@ use crate::design::{
 };
 use crate::saved_runs::{Observations, SavedRuns};
 use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
-use splat_campaign::file_batch::{self, Action, Print, Refusal, Written};
+use splat_campaign::file_batch::{self, Print, Refusal};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -270,7 +270,6 @@ pub struct DeletedRun {
     path: PathBuf,
     bytes: Vec<u8>,
     saved_at: Option<std::time::SystemTime>,
-    replaces: Option<u64>,
     pub encounter: String,
     pub unsent: Vec<String>,
 }
@@ -310,20 +309,16 @@ impl DeletedRun {
 
     /// Remove the file that the row was drawn from, and no other bytes.
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
-        let changed = || Refusal::Changed.explain(&info.path, Action::DeleteRun);
+        let changed = || Refusal::Changed.words(&info.path);
         let seen = info.seen.as_ref().ok_or_else(changed)?;
         let meta = fs::metadata(&info.path);
         let saved_at = meta.and_then(|meta| meta.modified()).ok();
-        let bytes = match file_batch::remove_seen(&info.path, seen) {
-            Written::Done(removed) => removed.into_undo(),
-            Written::Refused(reason) => return Err(reason.explain(&info.path, Action::DeleteRun)),
-            outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
-        };
+        let bytes = file_batch::remove_seen(&info.path, seen);
+        let bytes = bytes.map_err(|why| why.words(&info.path))?;
         Ok(Self {
             path: info.path.clone(),
             bytes,
             saved_at,
-            replaces: None,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
         })
@@ -362,8 +357,7 @@ struct Deletions {
 }
 
 impl RunDeletions {
-    pub fn record(&self, mut deleted: DeletedRun, replaces: Option<u64>) {
-        deleted.replaces = replaces;
+    pub fn record(&self, deleted: DeletedRun) {
         self.0.borrow_mut().files.record(deleted);
     }
 
@@ -378,12 +372,6 @@ impl RunDeletions {
 
     pub fn revision(&self) -> design::memo::Revision {
         self.0.borrow().files.revision()
-    }
-
-    pub fn replaces(&self, action: u64) -> bool {
-        let held = self.0.borrow();
-        let mut rows = held.files.newest_first(&());
-        rows.any(|row| row.value().replaces == Some(action))
     }
 
     pub fn visible(

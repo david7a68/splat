@@ -1195,35 +1195,19 @@ fn encounter_run_setup() {
         );
     }
     let skill = small
-        .text_bounds(|words| words == "Animal Handling:")
+        .text_bounds(|words| words == "Animal Handling")
         .expect("skill name");
+    let roll = small.expect_bounds("Nature +0", "a skill roll");
     let nature = small
-        .text_bounds(|words| words == "Nature:")
-        .expect("the next column starts with its skill label");
-    let roll = small.expect_bounds("Nature +0", "the skill roll in the next column");
+        .text_bounds(|words| words == "Nature")
+        .expect("the next skill");
     assert!(
-        skill.right() < nature.left() && nature.right() <= roll.left(),
-        "skill name {skill:?} must clear the next label {nature:?} and its roll {roll:?}"
+        skill.left() == nature.left() && skill.bottom() <= nature.top(),
+        "one skill in each row: {skill:?} {nature:?}"
     );
-    let skill_marks: Vec<_> = small
-        .texts()
-        .into_iter()
-        .filter(|(word, _)| word == "Proficient")
-        .collect();
-    // At this width each mark wraps below its label. Check both columns,
-    // including the second column's marks before its roll.
-    for start in [skill.left(), nature.left()] {
-        assert!(
-            skill_marks.iter().any(|(_, bounds)| bounds.left() == start),
-            "a proficiency label in the column at {start:?}: {skill_marks:?}"
-        );
-    }
     assert!(
-        skill_marks.iter().all(|(_, bounds)| {
-            (bounds.left() == skill.left() && bounds.right() < nature.left())
-                || (bounds.left() == nature.left() && bounds.right() < roll.left())
-        }),
-        "proficiency labels stay within their own columns: {skill_marks:?}"
+        nature.right() < roll.right() && roll.top() <= nature.top(),
+        "the skill name {nature:?} is in its roll's row {roll:?}"
     );
     // Shift+Tab from initiative lands on the player's name. The menu
     // belongs to the focused row while the previous sheet is still open.
@@ -2279,15 +2263,7 @@ fn run_loot_by_keyboard_beside_lookup() {
         assert!(shell.lookup_open());
         shell.update_app(|app| {
             let id = app.encounters.run().unwrap().id();
-            let event = app
-                .timeline
-                .run_events()
-                .of_run(id)
-                .next()
-                .unwrap()
-                .1
-                .id
-                .clone();
+            let event = app.timeline.of_run(id).next().unwrap().1.id.clone();
             app.timeline.edit_event(&event, |event| {
                 event.move_run_to(note.id);
                 event.record_play(Some(next.id), 10);
@@ -2969,7 +2945,7 @@ fn run_correct_sync_editor() {
     );
     let dex = dex.expect("a sheet with a dexterity modifier");
     let number = format!("Dexterity {}", crate::design::signed(dex));
-    shell.press("tab");
+    shell.press("tab tab");
     let focused = crate::gui::kit::probe::focused().expect("Tab reaches the next roll");
     assert_eq!(
         focused.0,
@@ -2977,7 +2953,7 @@ fn run_correct_sync_editor() {
             Query::under("run-check-dexterity", &number),
             "the Dexterity check"
         ),
-        "Tab moves from Strength to Dexterity"
+        "Tab moves from the Strength save to Dexterity"
     );
     shell.press("space");
     assert_eq!(shell.read_run(Run::log_len), log + 2);
@@ -2992,13 +2968,12 @@ fn run_correct_sync_editor() {
     });
     shell.click("id:run-sheet-pages-Spells");
     shell.click_through(&["Filter spells", "Concentration"]);
-    shell.type_in("Filter this page", "fire");
+    shell.replace_in("Filter this page", "concentration: fire");
     shell.expect_no_target("Fire Bolt", "Concentration excludes a matching spell name");
-    shell.replace_in("Filter this page", "ash");
+    shell.replace_in("Filter this page", "concentration: ash");
     shell.expect_unclipped("Ash Veil");
     shell.expect_no_target("Fire Bolt", "Run applies both spell filters");
-    shell.click("Clear spell filter");
-    shell.expect_no_target("Clear spell filter", "the menu choice is gone");
+    shell.click_through(&["Filter spells", "All spells"]);
     shell.expect_no_target("Fire Bolt", "clearing the choice keeps the search for ash");
     shell.expect_unclipped("Ash Veil");
     shell.click("Clear sheet search");

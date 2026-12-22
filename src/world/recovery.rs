@@ -93,7 +93,7 @@ impl Reader {
     pub fn recover(
         &mut self,
         drafts: &mut Drafts,
-        key: splat_content::recovery::Kind,
+        key: &'static str,
         active: &Campaign,
         index: Option<&ContentIndex>,
     ) {

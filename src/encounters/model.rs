@@ -2719,7 +2719,7 @@ fn roster_row(
         .zip(creature)
         .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
     let (detail, hp_missing) = match (sheet, creature, definition) {
-        (Some(record), ..) => (crate::party::SheetNow::of(record).line(), false),
+        (Some(record), ..) => (crate::party::sheet_line(record), false),
         (_, Some(creature), Some(entry)) => {
             let (mut detail, hp_missing) = groups::shown_detail(entry, creature, stats.as_ref());
             if !synced

@@ -1,4 +1,4 @@
-//! Select once per process. Keep tests independent of the host's language and files.
+//! The computer's dictionary, selected once. Tests always use the one for US English.
 use icu_locale_core::DataLocale;
 use spellbook::Dictionary;
 use std::{path::PathBuf, sync::OnceLock};
@@ -34,22 +34,20 @@ pub(super) fn dictionary() -> &'static Selected {
 
         #[cfg(not(any(test, feature = "test-support")))]
         {
-            let mut dirs = Vec::new();
-            if let Some(paths) = std::env::var_os("DICPATH") {
-                dirs.extend(std::env::split_paths(&paths).filter(|p| p.is_absolute()));
-            }
+            let folders = |variable: &str| -> Vec<PathBuf> {
+                let paths = std::env::var_os(variable).unwrap_or_default();
+                std::env::split_paths(&paths)
+                    .filter(|path| path.is_absolute())
+                    .collect()
+            };
+            let mut dirs = folders("DICPATH");
             if let Some(base) = directories::BaseDirs::new() {
                 dirs.push(base.data_dir().join("hunspell"));
                 #[cfg(target_os = "macos")]
                 dirs.push(base.home_dir().join("Library/Spelling"));
             }
-            if let Some(paths) = std::env::var_os("XDG_DATA_DIRS") {
-                dirs.extend(
-                    std::env::split_paths(&paths)
-                        .filter(|p| p.is_absolute())
-                        .map(|p| p.join("hunspell")),
-                );
-            }
+            let shared = folders("XDG_DATA_DIRS");
+            dirs.extend(shared.iter().map(|path| path.join("hunspell")));
             dirs.extend(
                 [
                     "/usr/local/share/hunspell",
@@ -78,20 +76,17 @@ fn select(locales: impl IntoIterator<Item = impl AsRef<str>>, dirs: &[PathBuf]) 
         })
     };
 
-    // sys-locale supplies BCP 47 tags. Use only parsed subtags as file names.
     for tag in locales {
         let Ok(locale) = tag.as_ref().parse::<DataLocale>() else {
             continue;
         };
         let language = locale.language.as_str();
         let english = language == "en";
-        if let Some(region) = locale.region {
+        let regional = locale.region.and_then(|region| {
             let name = format!("{language}_{region}");
-            if let Some(book) = installed(&name).or_else(|| bundled(&name)) {
-                return Selected { book, english };
-            }
-        }
-        if let Some(book) = installed(language) {
+            installed(&name).or_else(|| bundled(&name))
+        });
+        if let Some(book) = regional.or_else(|| installed(language)) {
             return Selected { book, english };
         }
     }
@@ -128,7 +123,7 @@ fn bundled(name: &str) -> Option<Dictionary> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use splat_campaign::file_batch::{self, Written};
+    use splat_campaign::file_batch;
 
     #[test]
     fn regional_english_and_fallback() {
@@ -159,7 +154,7 @@ mod tests {
         let put = |name: &str, text: &str| {
             assert!(matches!(
                 file_batch::write(&dir.path().join(name), None, text.as_bytes()),
-                Written::Done(())
+                Ok(())
             ));
         };
         put("fr_CA.aff", "SET UTF-8\n");

@@ -1,5 +1,5 @@
 //! One editor's state. `take` reads the text area into the model and `sync` shows the model in
-//! the text area. Every act of the DM goes through `dm`, which ends a composition first.
+//! the text area. Every act of the DM goes through `edit`, which ends a composition and a drag first.
 use super::field::{self, LinkPress};
 use super::pointer::{Hit, Pointer};
 use super::{Host, NoteEditor, NoteRead};
@@ -18,7 +18,7 @@ use splat_content_ui::note_editor::history::{self, BodyRevision, Edit, Joining, 
 use splat_content_ui::note_editor::table::Cell;
 use splat_content_ui::note_editor::{
     BlockKind, Follow, FreshLine, Managed, NoteByte, NoteModel, Revision, Seat, Selection, Stamped,
-    Taken, ViewSelection,
+    Taken, Toward, ViewSelection,
 };
 use std::ops::{Deref, DerefMut, Range};
 use std::rc::Rc;
@@ -33,8 +33,16 @@ pub(super) fn target(model: &NoteModel) -> Target {
 
 pub(super) const LINK_HINT: &str = "Click to edit. Ctrl+click or Ctrl+Enter to open the link.";
 
-/// The column that Up and Down keep, and the selection that it belongs to.
-pub(super) type Goal = (Pixels, Stamped<Option<Selection>>);
+pub(super) const CHOOSE_HINT: &str = "Ctrl+click or Ctrl+Enter to choose a destination.";
+
+/// The column that Up and Down keep, for the selection that the last step gave.
+#[derive(Clone, Copy)]
+pub(super) struct Goal {
+    pub x: Pixels,
+    pub at: Stamped<Option<Selection>>,
+    /// Where the last step came from, and its way. A step back goes to the same byte.
+    pub back: (NoteByte, Toward),
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Reveal {
@@ -59,7 +67,7 @@ pub struct NoteState {
     seated: Option<(Seat, Revision)>,
     styled: SharedString,
     pub(super) skip_spelling: Vec<Range<usize>>,
-    shown_links: Vec<Range<usize>>,
+    shown_links: Vec<(Range<usize>, LinkTarget)>,
     prose: Type,
     pub(super) rules: Rc<Vec<usize>>,
     pub(super) words: SharedString,
@@ -75,7 +83,8 @@ pub struct NoteState {
     pub(super) focus: FocusHandle,
     pub(super) press: Entity<LinkPress>,
     pub(super) pointer: Pointer,
-    pub(super) last_click: Option<Stamped<NoteByte>>,
+    /// Where the last click was in the note's content, and its byte.
+    pub(super) last_click: Option<(Point<Pixels>, Stamped<NoteByte>)>,
     pub(super) goal: Option<Goal>,
     pub(super) painted: Option<Stamped<(Option<Seat>, Option<Selection>)>>,
     pub(super) probe: SourceProbe,
@@ -113,8 +122,23 @@ impl DerefMut for Ed<'_, '_> {
     }
 }
 
-/// Runs one event, then sends its edits to the draft and checks the link picker.
+/// Runs an act of the DM. A composition and a drag end first, so the act reads its places in the
+/// words as they are now.
 pub(super) fn edit<R>(
+    state: &Entity<NoteState>,
+    window: &mut Window,
+    cx: &mut App,
+    act: impl FnOnce(&mut Ed) -> R,
+) -> R {
+    event(state, window, cx, |ed| {
+        ed.settle();
+        act(ed)
+    })
+}
+
+/// Runs an event in which a composition or a drag can go on. Then it sends the edits to the draft
+/// and checks the link picker.
+pub(super) fn event<R>(
     state: &Entity<NoteState>,
     window: &mut Window,
     cx: &mut App,
@@ -149,12 +173,12 @@ impl NoteState {
         let focus = cx.focus_handle().tab_stop(true);
         let _subscriptions = [
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-                InputEvent::Change => this.event(window, cx, |ed| ed.text_area()),
+                InputEvent::Change => this.event(window, cx, |ed| ed.text_area(true)),
                 InputEvent::Blur => this.event(window, cx, |ed| ed.left(ed.model.holding())),
                 _ => {}
             }),
             cx.observe_in(&input, window, |this, _, window, cx| {
-                this.event(window, cx, |ed| ed.text_area());
+                this.event(window, cx, |ed| ed.text_area(false));
             }),
             cx.on_focus(&focus, window, |this, window, cx| {
                 if this.model.seat().is_some() || !this.selecting() {
@@ -251,9 +275,7 @@ impl NoteState {
         let Taken::Edited(mut edit) = taken else {
             return None;
         };
-        if let Edit::Replace { joining, .. } = &mut edit {
-            *joining = Joining::Alone;
-        }
+        edit.joining = Joining::Alone;
         Some(edit)
     }
 
@@ -311,7 +333,25 @@ impl NoteState {
     pub(super) fn source_byte(&self, byte: usize) -> Option<usize> {
         let map = self.model.projection();
         let local = map.map_or(byte, |map| map.source(byte, false));
-        Some(self.model.seat()?.start().get() + local)
+        let at = self.model.seat()?.start().get() + local;
+        Some(self.model.byte(at).get())
+    }
+
+    /// Where a byte of the drawn words is in the words now. It is the only way from a place on
+    /// screen to a place in the note.
+    pub(super) fn now(&self, at: usize) -> Option<NoteByte> {
+        let model = &self.model;
+        model.carry(&model.drawn(self.painted.as_ref()?, at))
+    }
+
+    pub(super) fn now_range(&self, range: &Range<usize>) -> Option<Range<usize>> {
+        let now = self.now(range.start)?.get()..self.now(range.end)?.get();
+        (now.len() == range.len()).then_some(now)
+    }
+
+    pub(super) fn now_cell(&self, cell: Cell) -> Option<Cell> {
+        let table = self.now(cell.table)?.get();
+        Some(Cell { table, ..cell })
     }
 
     pub(super) fn source_link(&self, at: usize, cx: &App) -> Option<LinkTarget> {
@@ -425,18 +465,21 @@ impl NoteState {
         let (input, column) = (self.input.read(cx), self.scroll.bounds());
         let lines = view.and_then(|view| field::AreaLines::visible(input, column, view.text.len()));
         let Some(lines) = lines else { return hints };
-        for range in &self.shown_links {
+        for (range, target) in &self.shown_links {
             let range = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
             if range.is_empty() {
                 continue;
             }
-
+            let links = &self.host.links;
+            let target = markdown_source::resolve(target.clone(), links.from.as_ref(), cx);
+            let missing = target.is_some_and(|target| field::missing_link(&target, links, cx));
+            let words = if missing { CHOOSE_HINT } else { LINK_HINT };
             lines.each(input, &range, |bounds| {
                 let at = bounds.origin - self.origin;
                 let hint = div().id(("note-link-hint", hints.len())).absolute();
                 let hint = hint.left(at.x).top(at.y);
                 let hint = hint.w(bounds.size.width).h(bounds.size.height);
-                let tip = crate::gui::kit::tooltip::line_tip(LINK_HINT.into(), bounds);
+                let tip = crate::gui::kit::tooltip::line_tip(words.into(), bounds);
                 hints.push(hint.tooltip(tip).into_any_element());
             });
         }
@@ -445,19 +488,19 @@ impl NoteState {
 }
 
 impl Ed<'_, '_> {
-    fn text_area(&mut self) {
-        self.take();
+    fn text_area(&mut self, reported: bool) {
+        self.take(reported);
         if !self.composed && !self.model.holding() {
             self.act(false, None, |_| ());
         }
     }
 
     fn left(&mut self, pointer: bool) {
-        self.dm(NoteModel::cancel_style);
-        self.s.press.update(self.cx, LinkPress::drop);
         if pointer {
             self.cancel_pointer();
         }
+        self.dm(NoteModel::cancel_style);
+        self.s.press.update(self.cx, LinkPress::drop);
     }
 
     pub(super) fn area<R>(
@@ -472,8 +515,9 @@ impl Ed<'_, '_> {
         self.area(|input, window, cx| input.marked_text_range(window, cx).is_some())
     }
 
-    /// Nothing is taken while an input method composes.
-    fn take(&mut self) {
+    /// Nothing is taken while an input method composes. `reported`: the DM edited the text, maybe
+    /// with the same words over the selected ones.
+    fn take(&mut self, reported: bool) {
         let before = self.model.selection();
         if self.composing() {
             self.composed = true;
@@ -484,14 +528,20 @@ impl Ed<'_, '_> {
         let Some(view) = self.model.display() else {
             return;
         };
-        let replaced = (view.text != text.as_ref()).then(|| {
-            let (selected, caret) = (view.selection.range(), selection.range().end);
-            replaced(view.text, &text, selected, caret)
-        });
+        let (selected, caret) = (view.selection.range(), selection.range().end);
+        let after = selected.end..selected.end;
+        let over = reported && !selected.is_empty() && selection.range() == after;
+        let edited = over || view.text != text.as_ref();
+        let typed = selected.start..caret;
+        let replaced = edited.then(|| replaced(view.text, &text, selected, caret));
         let covered = |range: &Range<usize>| text.len() + range.len() == view.text.len();
         if composed && replaced.as_ref().is_some_and(covered) {
             // A cancelled composition gives back the words that it covered.
             return self.sync(None);
+        }
+        if replaced.is_some() && self.model.holding() {
+            self.sync(None);
+            return self.type_over(text.get(typed).unwrap_or_default());
         }
         match self.model.take_display(&text, selection, replaced) {
             Taken::Edited(edit) => {
@@ -511,6 +561,13 @@ impl Ed<'_, '_> {
         }
     }
 
+    /// Words typed in a drag go over all that it selected.
+    pub(super) fn type_over(&mut self, words: &str) {
+        self.settle();
+        self.area(|input, window, cx| input.replace_text_in_range(None, words, window, cx));
+        self.take(true);
+    }
+
     fn moved(&mut self) {
         if let Some(on_move) = self.host.on_move.clone() {
             on_move(self.window, self.cx);
@@ -526,29 +583,42 @@ impl Ed<'_, '_> {
         pointer: Option<Hit>,
         act: impl FnOnce(&mut NoteModel) -> R,
     ) -> R {
-        self.end_composition();
-        self.take();
+        self.commit();
         self.flush();
         self.act(true, pointer, act)
     }
 
-    /// Ends a composition and a selection by the pointer, before a read of the model.
+    /// Ends a composition and a drag. Only then does an act read its places.
     pub(super) fn settle(&mut self) {
+        if self.end_drag() {
+            self.keyboard_to_note();
+        }
+    }
+
+    /// Also ends a composition. `true`: a drag went on until now.
+    pub(super) fn end_drag(&mut self) -> bool {
+        let held = self.model.holding();
         self.dm(|_| ());
+        if held {
+            self.pointer = Pointer::Idle;
+            self.remember_drag_folds();
+        }
+        held
     }
 
     /// A change by the app: the caret's move is not told to the host.
     pub(super) fn program<R>(&mut self, act: impl FnOnce(&mut NoteModel) -> R) -> R {
-        self.end_composition();
-        self.take();
+        self.commit();
         self.act(false, None, act)
     }
 
-    fn end_composition(&mut self) {
+    /// The composed letters land in the note.
+    pub(super) fn commit(&mut self) {
         if self.composing() {
             self.composed = true;
             self.area(|input, window, cx| input.unmark_text(window, cx));
         }
+        self.take(false);
     }
 
     fn act<R>(
@@ -634,7 +704,7 @@ impl Ed<'_, '_> {
         if source.contains(['[', '<']) {
             let links = markdown_source::link_ranges(source);
             let links = links.filter(|(range, _)| range.start >= start);
-            let links = links.map(|(at, _)| at.start - start..at.end - start);
+            let links = links.map(|(at, target)| (at.start - start..at.end - start, target));
             state.shown_links.extend(links);
         }
         if let Some(map) = state.model.projection() {
@@ -646,7 +716,7 @@ impl Ed<'_, '_> {
                 .decorations
                 .retain_mut(|look| project(&mut look.range));
             style.skip_spelling.retain_mut(project);
-            state.shown_links.retain_mut(project);
+            state.shown_links.retain_mut(|(range, _)| project(range));
             for rule in &mut style.rules {
                 *rule = map.shown(*rule);
             }
@@ -714,7 +784,7 @@ impl Ed<'_, '_> {
         if self.cache == Some(now.revision) && self.edits.is_empty() {
             return;
         }
-        self.take();
+        self.take(false);
         if !self.edits.is_empty() {
             return self.defer_flush();
         }
@@ -781,9 +851,7 @@ impl Ed<'_, '_> {
             input_height: line * active.map_or(0, |_| rows) as f32,
             reveal: self.reveal.is_some(),
             act: Rc::new(move |cell, action, window, cx| {
-                edit(&state, window, cx, |ed| {
-                    ed.table_action(drawn, cell, action)
-                });
+                event(&state, window, cx, |ed| ed.table_press(drawn, cell, action));
             }),
         };
         Frame {
@@ -796,7 +864,9 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn toggle_source(&mut self) {
-        self.end_hold();
+        if self.model.holding() {
+            self.settle();
+        }
         if let Some(caret) = self.visible_caret(self.cx) {
             let top = caret.top() - self.scroll.bounds().top();
             self.reveal.get_or_insert(Reveal::Keep(top));

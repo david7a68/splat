@@ -788,12 +788,7 @@ impl Empty {
     /// Remove the file while it holds the bytes that the check read: audio that a sync put at the
     /// path since stays.
     pub fn remove(self) -> bool {
-        use file_batch::{OwnFile, Written, remove_read};
-        let removed = remove_read(&self.path, &self.bytes);
-        matches!(
-            removed.forget_own(OwnFile::EmptyRecording),
-            Written::Done(())
-        )
+        file_batch::remove_read(&self.path, &self.bytes).is_ok()
     }
 }
 

@@ -300,7 +300,7 @@ fn register(editor: Editor) -> Registration {
                     forms.at(Forms::Library).push((
                         CloseWork::new("Library", Draft(key::LIBRARY_FORMS), |root| {
                             root.app.page = Page::Library;
-                            if !root.app.library.forms().0 {
+                            if root.app.library.form != crate::library::Form::Packages {
                                 root.app.library.toggle_package_form();
                             }
                         }),
@@ -380,10 +380,7 @@ fn register(editor: Editor) -> Registration {
                     .collect()
             }),
             reader: None,
-            recover: checkpoint!(Campaign(|app, pages, d, _| {
-                app.sessions.recover(d);
-                pages.canvas.recover(d);
-            })),
+            recover: checkpoint!(Campaign(|app, _, d, _| app.sessions.recover(d))),
             flush: Some((Flush::Sessions, |app| app.sessions.flush())),
             lock: |app, switching| {
                 if app.sessions.recording() {
@@ -489,7 +486,6 @@ fn register(editor: Editor) -> Registration {
             reader: None,
             recover: checkpoint!(Campaign(|app, _, d, _| app.timeline.recover(d))),
             flush: Some((Flush::Timeline, |app| {
-                crate::timeline::checks::settle_length(&mut app.timeline, None);
                 app.timeline.save();
             })),
             lock: |app, switching| {

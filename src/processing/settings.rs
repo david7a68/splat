@@ -11,7 +11,7 @@ use crate::{
     state_context::StateContext,
 };
 use serde_json::{Map, Value};
-use splat_campaign::file_batch::{self, Written};
+use splat_campaign::file_batch;
 use splat_content::recovery;
 use std::{fs, path::PathBuf, sync::mpsc, time::Duration, time::Instant};
 use zeroize::Zeroizing;
@@ -808,11 +808,11 @@ impl ProcessingSettings {
             object.extend(fields(&self.draft));
             let bytes = serde_json::to_vec_pretty(&object).unwrap_or_default();
             match file_batch::write(&path, seen, &bytes) {
-                Written::Done(()) => {
+                Ok(()) => {
                     (self.seen, self.file) = (Some(bytes), FileState::InStep);
                     return true;
                 }
-                Written::Refused(reason) if reason.changed() => {
+                Err(reason) if reason.changed() => {
                     self.read_file();
                     if self.file != FileState::InStep {
                         return false;
@@ -821,8 +821,8 @@ impl ProcessingSettings {
                         break;
                     }
                 }
-                outcome => {
-                    self.save_error = outcome.words(&path);
+                Err(reason) => {
+                    self.save_error = Some(reason.words(&path));
                     return false;
                 }
             }

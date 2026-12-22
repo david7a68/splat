@@ -16,7 +16,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use splat_campaign::file_batch::{self, Action, Print, Refusal, Written, trash::Bin};
+use splat_campaign::file_batch::{self, Print, Refusal, Seen, trash::Bin};
 use splat_content::file_fault::{self, FileFault};
 use std::{
     fs,
@@ -413,20 +413,26 @@ impl Results<'_> {
             (Some((print, _)), Some(text)) => {
                 file_batch::replace_seen(&path, print, text.as_bytes())
             }
-            (Some((print, bin)), None) => file_batch::discard_seen(&path, print, bin),
+            (Some((print, bin)), None) => {
+                file_batch::discard(&path, Seen::Print(print), bin).map(drop)
+            }
             (None, Some(text)) => file_batch::write(&path, None, text.as_bytes()),
-            (None, None) if there => Written::Refused(Refusal::Exists),
+            (None, None) if there => Err(Refusal::Exists),
             (None, None) => return,
         };
         self.kept.extend(match written {
-            Written::Done(()) => None,
-            Written::Refused(reason @ (Refusal::Exists | Refusal::Changed)) => {
-                Some(reason.explain(&path, Action::KeepEdit))
-            }
-            fault => fault.words(&path).map(|words| {
+            Ok(()) => None,
+            Err(reason @ (Refusal::Exists | Refusal::Changed)) => Some(format!(
+                "{} Process again to replace it.",
+                reason.words(&path)
+            )),
+            Err(fault) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                format!("{words} Splat left {name} as it is.")
-            }),
+                Some(format!(
+                    "{} Splat left {name} as it is.",
+                    fault.words(&path)
+                ))
+            }
         });
     }
 
@@ -473,9 +479,8 @@ impl Transcript {
             self.body
         );
         match file_batch::write(path, seen, text.as_bytes()) {
-            Written::Done(()) => Ok(text.into_bytes()),
-            Written::Refused(reason) => Err(reason.explain(path, Action::Process)),
-            outcome => Err(outcome.words(path).unwrap_or_default()),
+            Ok(()) => Ok(text.into_bytes()),
+            Err(reason) => Err(reason.words(path)),
         }
     }
 
@@ -654,7 +659,8 @@ fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
     if request.replace.is_none() {
         let summary = summary_path(recording);
         if read_file(&summary)?.is_some() {
-            return Err(Refusal::Exists.explain(&summary, Action::KeepEdit));
+            let there = Refusal::Exists.words(&summary);
+            return Err(format!("{there} Process again to replace it."));
         }
         cleaned = read_file(&cleaned_path(recording))
             .ok()
@@ -1512,7 +1518,7 @@ mod tests {
         });
         assert_eq!(
             result,
-            Err("night.summary.md changed on disk, so Splat kept your edit. Process again to replace it.".to_owned())
+            Err("night.summary.md changed on disk. No outside edit was replaced. Process again to replace it.".to_owned())
         );
         assert_eq!(read(summary_path(&again.recording)), corrected);
         assert!(read(review_path(&again.recording)).contains("- Restored two."));
@@ -1536,7 +1542,7 @@ mod tests {
         let held = held.unwrap_err();
         assert!(
             held.contains(
-                "night.summary.md is there already, so Splat kept it. Process again to replace it."
+                "night.summary.md already exists. No file was replaced. Process again to replace it."
             ),
             "{held}"
         );
@@ -1575,7 +1581,7 @@ mod tests {
         );
         assert!(
             held.contains(
-                "night.summary.md changed on disk, so Splat kept your edit. Process again to replace it."
+                "night.summary.md changed on disk. No outside edit was replaced. Process again to replace it."
             ) && held.contains("Splat left night.review.md as it is."),
             "{held}"
         );
@@ -1854,7 +1860,9 @@ mod tests {
         for prompt in [default_clean_prompt(), default_review_prompt()] {
             assert!(prompt.contains("<!-- splat:event kind="));
             for kind in crate::timeline::Kind::ALL {
-                assert!(prompt.contains(&format!("- {}:", kind.wire())), "{kind:?}");
+                let word = serde_json::to_value(kind).unwrap();
+                let word = format!("- {}:", word.as_str().unwrap());
+                assert!(prompt.contains(&word), "{kind:?}");
             }
         }
         // A marker the prompt shows must be one the app reads.

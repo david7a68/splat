@@ -1,42 +1,23 @@
-//! The DM screen's keys, from its tables ([`KEYS`], [`TILE_KEYS`], [`ARRANGE_KEYS`]): the page
-//! dispatches each key by its row, and the app's Keys panel (`gui::keys`) shows the same rows
-//! ([`sections`]), so a key cannot work unseen or be shown and not work. F6 and Shift+F6
-//! are the app's (`kit::pane_step`): each tile is a pane, in reading order, and the page's band
-//! after them. Alt+1 to Alt+9 go to tile N. Ctrl+PageDown and Ctrl+PageUp show the
-//! next and the previous grid and stop at the ends; Ctrl+1 to Ctrl+9 show grid N. Up and Down
-//! move between a tile's rows (`tile::step_rows`); any other key goes to the tile that holds the
-//! keyboard (`tiles::key`), but a character typed while a field has the keyboard is the field's.
-//! The tile dispatches [`TILE_KEYS`] itself; the table names their real chords, so the clash
-//! check sees them.
-//!
-//! The root's key listener calls [`key_down`] wherever the keyboard is (a rail item just
-//! pressed, Lookup beside the page). The keys act only on the grid the page shows: each takes
-//! the [`ShownGrid`] of the page's one [`View`], so with the empty state or a fault no key acts.
-use super::{tile, tiles};
+//! The DM screen's keys, in Play and in Arrange.
+use super::{TabKey, tile, tiles};
 use crate::gui::kit::{Chord, KeyRow, key_table::Section};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::{ShownGrid, Tile, TileKey, View};
+use crate::screen::{ShownGrid, Tile, TileKey};
 use gpui::{Context, KeyDownEvent, Window};
 
-/// What a key of the DM screen does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
-    /// Tile N, by the key's digit.
     Tile,
     WriteNotes,
     NextGrid,
     PreviousGrid,
     Pan,
-    /// Grid N, by the key's digit.
     Grid,
-    /// An Arrange key: `arrange::key` moves, resizes or removes the tile, or ends Arrange.
     Arrange,
     Rename,
-    /// A key the tile that holds the keyboard dispatches (`tiles::key`, `tile::step_rows`).
     InTile,
 }
 
-/// The DM screen's keys in Play and in Arrange, in the order the page tries them.
 pub(crate) const KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::WriteNotes,
@@ -64,8 +45,6 @@ pub(crate) const KEYS: &[KeyRow<Act>] = &[
     ),
 ];
 
-/// The keys of the tile that holds the keyboard, in Play: the tile takes them itself, and the
-/// page passes on every key that no row of [`KEYS`] took.
 pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::InTile,
@@ -106,7 +85,6 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
     ),
 ];
 
-/// The keys of Arrange, for the tile that holds the keyboard (`arrange::key`).
 pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(Act::Rename, &[Chord::Plain("f2")], "Rename the grid"),
     KeyRow::new(Act::Arrange, &[Chord::Arrows], "Move the tile"),
@@ -124,7 +102,6 @@ pub(crate) const ARRANGE_KEYS: &[KeyRow<Act>] = &[
     ),
 ];
 
-/// The DM screen's keys as the Keys panel shows them: the page's, a tile's in Play, Arrange's.
 pub(crate) fn sections() -> Vec<Section> {
     vec![
         Section::new("On the DM screen", KEYS),
@@ -133,84 +110,60 @@ pub(crate) fn sections() -> Vec<Section> {
     ]
 }
 
-/// The digit 1 to 9 a key names.
-fn digit(key: &str) -> Option<usize> {
-    key.parse::<usize>().ok().filter(|n| (1..=9).contains(n))
-}
-
-/// The action of the row of the DM screen's tables that takes this key in this mode, if any.
-fn act_for(key: &str, m: gpui::Modifiers, arranging: bool) -> Option<Act> {
-    let ctrl = m.control && !m.platform && !m.function;
-    if m.function {
-        return None;
-    }
-    kit::key_table::find(KEYS, key, m, ctrl).or_else(|| {
-        arranging
-            .then(|| kit::key_table::find(ARRANGE_KEYS, key, m, ctrl))
-            .flatten()
-    })
-}
-
-/// The page's keys, while it is shown.
 pub(crate) fn key_down(
     root: &mut SplatRoot,
     event: &KeyDownEvent,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    if root.app.page != crate::Page::Screen || root.modal_open(window, cx) {
+    let busy = root.pages.screen.form.is_some() || root.modal_open(window, cx);
+    if root.app.page != crate::Page::Screen || busy {
         return;
     }
-    // The mode as the page is at this key (`PageMode::at`), not as the last frame left it.
-    let view = super::view(root);
-    let ground = super::ground_of(view.as_ref());
-    let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
-    if mode.form().is_some() {
-        return;
-    }
-    let arranging = mode.arranging();
-    let Some(View::Grid(shown)) = view else {
+    let arranging = root.pages.screen.arranging;
+    let Some(shown) = super::shown(root) else {
         return;
     };
-    let keystroke = &event.keystroke;
-    let m = keystroke.modifiers;
-    let key = keystroke.key.as_str();
-    let number = digit(key);
-    // A character typed in a field is the field's (`kit::field::typing`), wherever it is.
-    let field_types = || typed(key) && !m.control && !m.alt && kit::field::typing(window);
-    let took = match act_for(key, m, arranging) {
+    let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+    let typing = kit::field::typing(window);
+    let find = |table| kit::key_table::find(table, key, m, m.control && !m.platform);
+    let act = find(KEYS).or_else(|| find(ARRANGE_KEYS).filter(|_| arranging));
+    let number = key.parse::<usize>().map_or(0, |n| n.saturating_sub(1));
+    let took = match act.filter(|_| !m.function) {
         Some(Act::WriteNotes) => {
             !arranging && tiles::section::write_notes(root, &shown, window, cx)
         }
-        Some(Act::Tile) => focus_tile(root, &shown.tiles(), number.unwrap_or(1) - 1, window, cx),
-        Some(Act::NextGrid) => show_grid(root, &shown, shown.at + 1),
-        Some(Act::PreviousGrid) => match shown.at.checked_sub(1) {
-            Some(at) => show_grid(root, &shown, at),
-            None => true,
-        },
-        Some(Act::Grid) => show_grid(root, &shown, number.unwrap_or(1) - 1),
-        Some(Act::Pan) => {
-            if m.shift && kit::field::typing(window) {
-                return;
+        Some(Act::Tile) => {
+            if let Some((key, _)) = shown.tiles().get(number) {
+                let focus = root.pages.screen.tile(key, cx).focus.clone();
+                if focus.is_focused(window) {
+                    root.pages.screen.grid(&key.grid).reveal = Some(key.tile.clone());
+                }
+                window.focus(&focus, cx);
             }
+            true
+        }
+        Some(Act::NextGrid) => show_grid(root, &shown, Some(shown.at + 1)),
+        Some(Act::PreviousGrid) => show_grid(root, &shown, shown.at.checked_sub(1)),
+        Some(Act::Grid) => show_grid(root, &shown, Some(number)),
+        Some(Act::Pan) if m.shift && typing => false,
+        Some(Act::Pan) => {
             root.pages.screen.grid(&shown.grid.id).pan(key, window);
             true
         }
+        Some(Act::Rename) if typing => false,
         Some(Act::Rename) => {
-            if kit::field::typing(window) {
-                return;
-            }
-            super::arrange::open_rename(root, shown.grid_key(), false, window, cx);
+            let name = super::settings::Field::Name(shown.grid.id.clone());
+            super::settings::open(root, name, false, window, cx);
             true
         }
         Some(Act::Arrange) => arrange_key(root, &shown, key, m.shift, window, cx),
-        // In Play, any other key goes to the tile, as GPUI writes it: a plain `down`, or the
-        // entry tile's `ctrl-tab` and `alt-n`. In Arrange a tile's content takes no key.
-        Some(Act::InTile) | None if !arranging && !m.platform && !m.function && !field_types() => {
-            let words = keystroke.unparse(gpui::OperatingSystem::Linux);
-            tile_key(root, &shown, &words, window, cx)
+        Some(Act::InTile) | None => {
+            let types = key.chars().count() == 1 && !m.control && !m.alt && typing;
+            let words = event.keystroke.unparse(gpui::OperatingSystem::Linux);
+            !(arranging || m.platform || m.function || types)
+                && tile_key(root, &shown, &words, window, cx)
         }
-        Some(Act::InTile) | None => false,
     };
     if took {
         cx.stop_propagation();
@@ -218,70 +171,32 @@ pub(crate) fn key_down(
     }
 }
 
-/// Whether `key` types a character (`1`, `a`), not a named key (`up`, `enter`, `delete`).
-fn typed(key: &str) -> bool {
-    key.chars().count() == 1
-}
-
-/// Ctrl+S while the DM screen is shown and a tile's note has the keyboard: that note saves
-/// (`tiles::save_key`). False when no tile's note has it.
 pub(crate) fn save_key(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> bool {
-    if root.app.page != crate::Page::Screen {
-        return false;
-    }
-    let Some(View::Grid(shown)) = super::view(root) else {
-        return false;
-    };
-    tiles::save_key(root, &shown.tiles(), window, cx)
+    root.app.page == crate::Page::Screen
+        && super::shown(root).is_some_and(|shown| tiles::save_key(root, &shown.tiles(), window, cx))
 }
 
-/// The tile of the shown grid that holds the keyboard, by its place in reading order.
-fn holding(
+fn holding<'a>(
     root: &SplatRoot,
-    tiles: &[(TileKey, &Tile)],
+    shown: &'a ShownGrid,
     window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> Option<usize> {
-    tiles.iter().position(|(key, _)| {
-        root.pages
-            .screen
-            .tile_if(key)
-            .is_some_and(|state| state.focus.contains_focused(window, cx))
+) -> Option<(TileKey, &'a Tile, bool)> {
+    shown.tiles().into_iter().find_map(|(key, tile)| {
+        let focus = &root.pages.screen.tile_if(&key)?.focus;
+        let own = focus.is_focused(window);
+        let within = focus.contains_focused(window, cx);
+        within.then_some((key, tile, own))
     })
 }
 
-/// Give tile `at` (in reading order) the keyboard; a number past the last tile does nothing.
-fn focus_tile(
-    root: &mut SplatRoot,
-    tiles: &[(TileKey, &Tile)],
-    at: usize,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> bool {
-    if let Some((key, _)) = tiles.get(at) {
-        let focus = root.pages.screen.tile(key, cx).focus.clone();
-        if focus.is_focused(window) {
-            // Alt+number can bring the same tile back after a manual scroll.
-            root.pages.screen.grid(key.grid()).reveal = Some(key.tile().clone());
-        } else {
-            window.focus(&focus, cx);
-        }
-    }
-    true
-}
-
-/// Show grid `at`; past the last grid nothing changes (the keys stop at the ends). A drag on
-/// the grid shown before drops at once (`super::show_grid`).
-fn show_grid(root: &mut SplatRoot, shown: &ShownGrid, at: usize) -> bool {
-    if let Some((id, _)) = shown.grids.get(at) {
+fn show_grid(root: &mut SplatRoot, shown: &ShownGrid, at: Option<usize>) -> bool {
+    if let Some((id, _)) = at.and_then(|at| shown.grids.get(at)) {
         super::show_grid(root, shown.campaign, id);
     }
     true
 }
 
-/// A key in Arrange mode, with the tile that holds the keyboard (`arrange::key`). Only
-/// the layout controls take focus. Enter is `Done` only while the keyboard is on a tile itself or on no control: a
-/// control's Enter is its own (a tile's `Remove`, the band's row height).
 fn arrange_key(
     root: &mut SplatRoot,
     shown: &ShownGrid,
@@ -290,26 +205,17 @@ fn arrange_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let tiles = shown.tiles();
-    let held = holding(root, &tiles, window, cx).map(|at| (&tiles[at].0, tiles[at].1));
-    let own = held.is_some_and(|(key, _)| {
-        root.pages
-            .screen
-            .tile_if(key)
-            .is_some_and(|state| state.focus.is_focused(window))
-    });
-    let on_no_control = window
-        .focused(cx)
-        .is_none_or(|focused| focused == root.focus);
-    // Let the Stepper discard its unfinished value before Escape can end Arrange.
-    if (key == "enter" && !own && !on_no_control) || (key == "escape" && kit::field::typing(window))
-    {
+    let held = holding(root, shown, window, cx);
+    let own = matches!(held, Some((_, _, true)));
+    let focused = window.focused(cx);
+    let on_page = focused.is_none_or(|focused| focused == root.focus);
+    if (key == "enter" && !own && !on_page) || (key == "escape" && kit::field::typing(window)) {
         return false;
     }
+    let held = held.as_ref().map(|(key, tile, _)| (key, *tile));
     super::arrange::key(root, held, key, shift, window, cx)
 }
 
-/// A plain key for the tile that holds the keyboard: Up and Down in its rows, else its kind's.
 fn tile_key(
     root: &mut SplatRoot,
     shown: &ShownGrid,
@@ -317,30 +223,21 @@ fn tile_key(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> bool {
-    let tiles = shown.tiles();
-    let Some(at) = holding(root, &tiles, window, cx) else {
+    let Some((held, tile, own)) = holding(root, shown, window, cx) else {
         return false;
     };
-    let (held, tile) = &tiles[at];
-    if super::tabs::key(root, held, tile, key, window, cx) {
+    if super::tabs::key(root, &held, key, window, cx) {
         return true;
     }
-    let Some(selected) = super::selected(root, held, tile) else {
+    let Some(tab) = super::selected(root, &held, tile) else {
         return false;
     };
-    let tab = selected.tab();
-    let tab_key = held.tab_key(tab);
-    match key {
-        "up" if tile::step_rows(root, &tab_key, kit::ListCommand::Up, window, cx) => return true,
-        "down" if tile::step_rows(root, &tab_key, kit::ListCommand::Down, window, cx) => {
-            return true;
-        }
-        _ => {}
-    }
-    let own = root
-        .pages
-        .screen
-        .tile_if(held)
-        .is_some_and(|state| state.focus.is_focused(window));
-    tiles::key(root, &tab_key, tab.kind(), key, own, window, cx)
+    let tab_key: TabKey = held.with(&tab.id);
+    let row = match key {
+        "up" => Some(kit::ListCommand::Up),
+        "down" => Some(kit::ListCommand::Down),
+        _ => None,
+    };
+    row.is_some_and(|row| tile::step_rows(root, &tab_key, row, window, cx))
+        || tiles::key(root, &tab_key, &tab.kind, key, own, window, cx)
 }

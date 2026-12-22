@@ -1,19 +1,19 @@
-//! Find or create a World note for this canvas. The session is only ever a
-//! destination for Insert link, never the source of the card's text.
+//! The search that finds or creates the World note of a card, and Insert link.
+use super::{Mode, Placement};
 use crate::design::memo::{Revised, Revision};
-use crate::design::outcome::{Messages, PaneFrame};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::pages::filters;
 use crate::gui::pages::sessions::note::visible_editor;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::lookup::{ContentIndex, filters::Query};
-use crate::world::{self, FooterAct, WorldType};
+use crate::world::{self, WorldType};
 use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
     Styled, Window, div,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -25,32 +25,30 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn words(&self) -> &str {
-        &self.query
-    }
-
-    pub(super) fn resume(&mut self, words: String) {
+    pub(super) fn set(&mut self, words: String) {
         self.query.set(words);
         self.keys.reset();
-        self.refocus();
+    }
+
+    #[cfg(test)]
+    pub(super) fn words(&self) -> &str {
+        &self.query
     }
 
     pub(super) fn refocus(&mut self) {
         self.shown = false;
     }
 
-    /// A name has done its job once the card is placed. A filter may
-    /// still be useful for the next card on the same board.
     pub(super) fn placed(&mut self) {
         self.place = None;
-        if !Query::parse(self.words()).filtered() {
+        if !Query::parse(&self.query).filtered() {
             *self = Self::default();
         }
     }
 }
 
 struct Matches {
-    index: std::sync::Arc<ContentIndex>,
+    index: Arc<ContentIndex>,
     query: Revision,
     rows: crate::lookup::FileRows,
 }
@@ -61,10 +59,40 @@ impl kit::RowIds for Matches {
     }
 
     fn row_of(&self, path: &str) -> Option<usize> {
-        let at = self
-            .index
-            .campaign_file(self.index.campaign.as_ref()?.id, path)?;
+        let campaign = self.index.campaign.as_ref()?.id;
+        let at = self.index.campaign_file(campaign, path)?;
         self.rows.position(&self.index, at)
+    }
+}
+
+/// Put the note of a row on the canvas, if it still is that note.
+fn pick(root: &mut SplatRoot, matches: &Matches, row: usize) {
+    let state = &mut root.pages.canvas;
+    let Mode::Search(placement, _) = &state.mode else {
+        return;
+    };
+    let placement = placement.clone();
+    if state.search().query.revision() != matches.query {
+        return;
+    }
+    let entry = &matches.index.items[matches.rows.at(row)].entry;
+    let now = super::super::world::world(root).filter(|(_, now)| {
+        now.campaign == matches.index.campaign && now.generation() == matches.index.generation()
+    });
+    let item = now.as_ref().and_then(|(campaign, now)| {
+        let item = &now.items[now.campaign_file(campaign.id, &entry.path)?];
+        (item.entry.id == entry.id && world::is_world(item)).then_some(item)
+    });
+    match (item, &now) {
+        (Some(item), Some((_, now))) if now.duplicate_copies(item).is_some() => super::error(
+            root,
+            format!(
+                "{} shares an ID with another file. Repair the copies in World first.",
+                entry.path
+            ),
+        ),
+        (Some(item), _) => super::place_note(root, item, placement),
+        _ => super::error(root, "The note changed. Choose it again.".into()),
     }
 }
 
@@ -74,86 +102,47 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let Some(index) = root.app.lookup.index().filter(|index| {
-        index.campaign.as_ref().map(|campaign| campaign.id) == root.app.campaigns.active_id()
-    }) else {
+    let campaign = root.app.campaigns.active_id();
+    let index = root.app.lookup.index();
+    let Some(index) = index.filter(|index| index.campaign.as_ref().map(|c| c.id) == campaign)
+    else {
         return kit::secondary_text("Loading notes…").into_any_element();
     };
-    let state = &mut root.pages.canvas.actions;
-    let query = state.query.revision();
-    let focus = !state.shown;
-    state.shown = true;
-    let name = Query::parse(&state.query).text.to_lowercase();
-    let changed = state
-        .matches
-        .as_ref()
-        .is_none_or(|m| m.query != query || m.index.generation() != index.generation());
-    if changed {
-        state.matches = None;
-    }
-    let matches = state
-        .matches
-        .get_or_insert_with(|| {
-            Rc::new(Matches {
-                index: index.clone(),
-                query,
-                rows: index.world_files(&state.query),
-            })
-        })
-        .clone();
+    let adding = root.pages.canvas.adding();
+    let state = root.pages.canvas.search();
+    let focus = !std::mem::replace(&mut state.shown, true);
     let words = state.query.as_str().to_owned();
-    let pick = matches.clone();
-    let paths = matches.clone();
-    let source = index.clone();
+    let name = Query::parse(&words).text.to_lowercase();
+    let query = state.query.revision();
+    let old = state
+        .matches
+        .take()
+        .filter(|old| old.query == query && old.index.generation() == index.generation());
+    let changed = old.is_none();
+    let matches = old.unwrap_or_else(|| {
+        let rows = index.world_files(&words);
+        Rc::new(Matches {
+            index: index.clone(),
+            query,
+            rows,
+        })
+    });
+    state.matches = Some(matches.clone());
+    let (picked, paths) = (matches.clone(), matches.clone());
     let keys = kit::Keys::new(
         matches.rows.len(),
         5,
-        |root: &mut SplatRoot| &mut root.pages.canvas.actions.keys,
+        |root: &mut SplatRoot| &mut root.pages.canvas.search().keys,
         move |root, row, _, cx| {
-            if query != root.pages.canvas.actions.query.revision() {
-                return;
-            }
-            let entry = &source.items[pick.rows.at(row)].entry;
-            if let Some((campaign, now)) = super::super::world::world(root)
-                && now.campaign == source.campaign
-                && now.generation() == source.generation()
-                && let Some(at) = now.campaign_file(campaign.id, &entry.path)
-                && now.items[at].entry.id == entry.id
-                && world::is_world(&now.items[at])
-            {
-                let item = &now.items[at];
-                // Sync copies use temporary lookup IDs until the DM repairs them.
-                if now.duplicate_copies(item).is_some() {
-                    super::error(
-                        root,
-                        format!(
-                            "{} shares an ID with another file. Repair the copies in World first.",
-                            entry.path
-                        ),
-                    );
-                } else {
-                    super::place(root, super::Source::Existing(item));
-                }
-            } else {
-                super::error(root, "The note changed. Choose it again.".into());
-            }
+            pick(root, &picked, row);
             cx.notify();
         },
     )
     .indexed(move |_| paths.clone());
     let clear = matches.rows.unique(&index);
     if changed {
-        // An arriving duplicate invalidates a default, but never overrides
-        // a row the DM explicitly chose with the arrows.
         keys.suggest(root, clear.then_some(0), true);
     }
-    let adding = matches!(
-        root.pages.canvas.mode,
-        super::Mode::Search {
-            placement: super::Placement::Add(_),
-            ..
-        }
-    );
     let prompt = if adding {
         "Find or create a note"
     } else {
@@ -165,56 +154,34 @@ pub(super) fn render(
         prompt,
         format!("{prompt}…"),
         cx,
-        |root: &mut SplatRoot, words| {
-            let search = &mut root.pages.canvas.actions;
-            search.query.set(words.to_owned());
-            search.keys.reset();
-        },
+        |root: &mut SplatRoot, words| root.pages.canvas.search().set(words.to_owned()),
     )
     .focus(focus)
     .on_escape(kit::on_act(cx, super::cancel));
-    let actions = creation_actions(root, &index, window, cx);
-    let can_create = actions.is_some();
+    let host = filters::Host::Canvas;
+    let field = filters::search(host, field, Some(&keys), width, window, cx);
+    let create = creation_actions(root, &index, window, cx);
+    let hint = if !matches.rows.is_empty() {
+        (!name.is_empty() && !clear).then(|| "Press Down to choose, then Enter.".to_owned())
+    } else if !words.trim().is_empty() {
+        Some(match create {
+            Some(_) => "No matches. Create a note above.".to_owned(),
+            None => filters::empty(&words, Some(&index), "notes"),
+        })
+    } else if adding {
+        Some("Type a name to create your first note.".to_owned())
+    } else {
+        Some("No World notes to reconnect. Restore the note or create one first.".to_owned())
+    };
     let content = kit::v_flex()
         .size_full()
         .gap(S)
-        .child(filters::search(
-            filters::Host::Canvas,
-            field,
-            Some(&keys),
-            width,
-            window,
-            cx,
-        ))
-        .children(actions);
+        .child(field)
+        .children(create)
+        .children(hint.map(kit::secondary_text));
     if matches.rows.is_empty() {
-        if words.trim().is_empty() {
-            return content
-                .child(kit::secondary_text(if adding {
-                    "Type a name to create your first note."
-                } else {
-                    "No World notes to reconnect. Restore the note or create one first."
-                }))
-                .into_any_element();
-        }
-        if can_create {
-            return content
-                .child(kit::secondary_text("No matches. Create a note above."))
-                .into_any_element();
-        }
-        return content
-            .child(kit::secondary_text(filters::empty(
-                &words,
-                Some(&index),
-                "notes",
-            )))
-            .into_any_element();
+        return content.into_any_element();
     }
-    let content = if !name.is_empty() && !clear {
-        content.child(kit::secondary_text("Press Down to choose, then Enter."))
-    } else {
-        content
-    };
     let rows = keys.clone();
     let list = keys.fill(
         "canvas-find-results",
@@ -222,56 +189,13 @@ pub(super) fn render(
         root,
         cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
             let active = rows.active(root);
-            range
-                .map(|row| {
-                    let item = &index.items[matches.rows.at(row)];
-                    let entry = &item.entry;
-                    let placed = matches!(
-                        root.pages.canvas.mode,
-                        super::Mode::Search {
-                            placement: super::Placement::Add(_),
-                            ..
-                        }
-                    ) && super::board(root)
-                        .is_some_and(|board| board.placement(&entry.path, entry.id).is_some());
-                    let kind = super::note::type_name(item);
-                    let label = item.matched_alias(&name).map_or_else(
-                        || entry.name.clone(),
-                        |alias| format!("{} · {alias}", entry.name),
-                    );
-                    let mut name = label.clone();
-                    let mut detail = kit::h_flex().gap(XS).min_w_0();
-                    if let Some(kind) = kind {
-                        name.push_str(&format!(" · {kind}"));
-                        detail = detail.child(
-                            kit::secondary_text(format!("{kind} ·"))
-                                .max_w(gpui::relative(0.5))
-                                .truncate()
-                                .flex_none(),
-                        );
-                    }
-                    name.push_str(&format!(" · {}", entry.path));
-                    if placed {
-                        name.push_str(" · On canvas");
-                    }
-                    let path =
-                        kit::text::path_line(Type::Small, colors().muted, entry.path.clone())
-                            .min_w_0()
-                            .id(("canvas-found-path", row))
-                            .with_tooltip(entry.path.clone());
-                    let selected = active == Some(row);
-                    let title = kit::h_flex()
-                        .min_w_0()
-                        .gap(XS)
-                        .child(kit::list::title(label, selected, &[]).flex_1().min_w_0())
-                        .children(placed.then(|| kit::secondary_text("On canvas").flex_none()));
-                    kit::Row::new(("canvas-found", row), name)
-                        .height(Density::Glance.row() + S)
-                        .selected(selected)
-                        .child(kit::list::two_lines(title, detail.child(path)))
-                        .bind(&rows, row, cx.weak_entity())
-                })
-                .collect::<Vec<_>>()
+            let mut drawn = Vec::new();
+            for row in range {
+                let item = &index.items[matches.rows.at(row)];
+                let found = found_row(root, item, &name, active == Some(row));
+                drawn.push(found.bind(&rows, row, cx.weak_entity()));
+            }
+            drawn
         }),
         cx,
     );
@@ -280,25 +204,79 @@ pub(super) fn render(
         .into_any_element()
 }
 
+fn found_row(root: &SplatRoot, item: &crate::lookup::Item, name: &str, selected: bool) -> kit::Row {
+    let entry = &item.entry;
+    let placed = super::board(root).filter(|_| root.pages.canvas.adding());
+    let placed = placed.is_some_and(|board| board.placement(&entry.path, entry.id).is_some());
+    let kind = super::note::type_name(item);
+    let label = match item.matched_alias(name) {
+        Some(alias) => format!("{} · {alias}", entry.name),
+        None => entry.name.clone(),
+    };
+    let words = [Some(label.clone()), kind.clone(), Some(entry.path.clone())];
+    let words = words
+        .into_iter()
+        .flatten()
+        .chain(placed.then(|| "On canvas".to_owned()));
+    let words = words.collect::<Vec<_>>().join(" · ");
+    let kind = kind.map(|kind| {
+        let kind = kit::secondary_text(format!("{kind} ·"));
+        kind.max_w(gpui::relative(0.5)).truncate().flex_none()
+    });
+    let path = kit::text::path_line(Type::Small, colors().muted, entry.path.clone())
+        .min_w_0()
+        .id("canvas-found-path")
+        .with_tooltip(entry.path.clone());
+    let title = kit::h_flex()
+        .min_w_0()
+        .gap(XS)
+        .child(kit::list::title(label, selected, &[]).flex_1().min_w_0())
+        .children(placed.then(|| kit::secondary_text("On canvas").flex_none()));
+    let detail = kit::h_flex().gap(XS).min_w_0().children(kind).child(path);
+    let id = format!("canvas-found-{}", entry.path);
+    kit::Row::new(gpui::ElementId::Name(id.into()), words)
+        .height(Density::Glance.row() + S)
+        .selected(selected)
+        .child(kit::list::two_lines(title, detail))
+}
+
 fn creation_actions(
-    root: &SplatRoot,
-    index: &std::sync::Arc<ContentIndex>,
+    root: &mut SplatRoot,
+    index: &Arc<ContentIndex>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let title = creation_title(root)?;
-    let query = root.pages.canvas.actions.query.revision();
-    let path = world::new_entry_path(Some(index), title, &WorldType::NONE);
+    let state = root.pages.canvas.search();
+    let query = state.query.revision();
+    let path = world::new_entry_path(Some(index), &title, &WorldType::NONE);
     let make = move |root: &mut SplatRoot,
                      kind: WorldType,
                      window: &mut Window,
                      cx: &mut Context<SplatRoot>| {
-        if let Err(reason) = create(root, query, &kind, window, cx) {
-            super::error(root, reason.clone());
-            return kit::Answer::Refused(reason.into());
+        if root.pages.canvas.search().query.revision() != query {
+            return kit::Answer::Took;
         }
-        kit::Answer::Took
+        match create(root, &kind, window, cx) {
+            Ok(()) => kit::Answer::Took,
+            Err(why) => {
+                super::error(root, why.clone());
+                kit::Answer::Refused(why.into())
+            }
+        }
     };
+    let place = super::super::world::reader::creation_place(
+        "canvas-new-place",
+        state.place.as_ref(),
+        index,
+        cx,
+        move |root, place| {
+            let state = root.pages.canvas.search();
+            if state.query.revision() == query {
+                state.place = place;
+            }
+        },
+    );
     let plain = kit::Button::quiet("canvas-create-note", "Create note")
         .density(Density::Read)
         .blocked(world::entry_path_problem(index, &path))
@@ -306,64 +284,36 @@ fn creation_actions(
             make(root, WorldType::NONE, window, cx);
             cx.notify();
         }));
-    let types = kit::world_type::menu_for(
-        "canvas-types",
-        kit::world_type::Action::Create {
-            index,
-            name: title,
-            plain: false,
-        },
-        window,
-        cx,
-        make,
-    );
-    let place = super::super::world::reader::creation_place(
-        "canvas-new-place",
-        root.pages.canvas.actions.place.as_ref(),
+    let action = kit::world_type::Action::Create {
         index,
-        cx,
-        move |root, place| {
-            let state = &mut root.pages.canvas.actions;
-            if state.query.revision() == query {
-                state.place = place;
-            }
-        },
-    );
-    // Keep the type menu next to the search field. In a short Session
-    // panel it needs the space below the button for all its choices.
+        name: &title,
+        plain: false,
+    };
+    let types = kit::world_type::menu_for("canvas-types", action, window, cx, make);
+    let row = kit::wrapping_row()
+        .gap_x(S)
+        .gap_y(XS)
+        .child(kit::button::flush_line([plain]))
+        .child(types);
     Some(
         kit::v_flex()
             .gap(XS)
-            .child(
-                kit::wrapping_row()
-                    .gap_x(S)
-                    .gap_y(XS)
-                    .child(kit::button::flush_line([plain]))
-                    .child(types),
-            )
+            .child(row)
             .children(place)
             .into_any_element(),
     )
 }
 
-/// A structured query is only a search. Even a partial operator must
-/// disappear from the field before creation can use its words as a title.
-fn creation_title(root: &SplatRoot) -> Option<&str> {
-    let state = &root.pages.canvas;
-    let super::Mode::Search {
-        placement: super::Placement::Add(_),
-        ..
-    } = state.mode
-    else {
-        return None;
-    };
-    let title = state.actions.query.trim();
-    (!title.is_empty() && !Query::parse(title).filtered()).then_some(title)
+fn creation_title(root: &mut SplatRoot) -> Option<String> {
+    let state = &mut root.pages.canvas;
+    let title = state
+        .adding()
+        .then(|| state.search().query.trim().to_owned())?;
+    (!title.is_empty() && !Query::parse(&title).filtered()).then_some(title)
 }
 
 fn create(
     root: &mut SplatRoot,
-    query: Revision,
     kind: &WorldType,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -374,98 +324,93 @@ fn create(
     let Some(name) = creation_title(root) else {
         return Ok(());
     };
-    if index.campaign.as_ref() != Some(&campaign)
-        || root.pages.canvas.actions.query.revision() != query
-    {
+    let Mode::Search(placement @ Placement::Add(_), _) = &root.pages.canvas.mode else {
         return Ok(());
-    }
-    let made = world::create_placed(
-        &campaign,
-        Some(&index),
-        root.pages.canvas.actions.place.as_ref(),
-        name,
-        kind,
-        "",
-    )?;
-    root.app
-        .lookup
-        .files_written(crate::lookup::Changed::note(campaign.id, &made.relative));
+    };
+    let placement = placement.clone();
+    let place = root.pages.canvas.search().place.as_ref();
+    let made = world::create_placed(&campaign, Some(&index), place, &name, kind, "")?;
+    let changed = crate::lookup::Changed::note(campaign.id, &made.relative);
+    root.app.lookup.files_written(changed);
     root.app.lookup.files_changed = true;
     window.focus(&root.focus, cx);
-    let placement = super::place(
-        root,
-        super::Source::Created(&made.relative, (!kind.is_none()).then_some(made.id)),
-    );
-    root.app.world_page.creations.record(
-        &campaign,
-        made,
-        placement.map(world::creation::SavedCard::Canvas),
-    );
+    let typed = (!kind.is_none()).then_some(made.id);
+    let card = match super::put(root, &made.relative, typed, placement) {
+        Ok((id, card)) => {
+            root.pages.canvas.search().placed();
+            super::choose_card(root, &id);
+            root.pages.canvas.mode = Mode::Editing(super::note::State::New);
+            card
+        }
+        Err(why) => {
+            let file = &made.relative;
+            super::error(
+                root,
+                format!("Created {file}. Could not add its card. {why}"),
+            );
+            None
+        }
+    };
+    let card = card.map(world::creation::SavedCard::Canvas);
+    root.app.world_page.creations.record(&campaign, made, card);
     Ok(())
 }
 
-/// The same creation receipt as World and Lookup. Removing a placement
-/// only affects the canvas. Undo create checks for edits and incoming links.
 pub(super) fn creation(
     root: &mut SplatRoot,
     id: &str,
     scope: &kit::UndoScope,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
+    use crate::design::outcome::{Messages, PaneFrame};
     let (Some(index), Some(at)) = (root.app.lookup.index(), super::resolved(root, id)) else {
         return Vec::new();
     };
-    let frame = PaneFrame::new();
-    let mut messages = Messages::new();
-    root.app.world_page.creations.messages(
-        &frame,
-        &mut messages,
-        &index.items[at],
-        &index,
-        &root.app.lookup.reader,
-    );
-    kit::messages::lines(
-        "canvas-creation",
-        scope,
-        messages.into_plain(),
-        kit::messages::handler(cx, |root, press, _, cx| {
-            if let FooterAct::UndoCreation(id) = press.id {
-                root.undo_creation(id, press.ticket, cx);
-            }
-        }),
-    )
+    let (frame, mut messages) = (PaneFrame::new(), Messages::new());
+    let reader = &root.app.lookup.reader;
+    let creations = &mut root.app.world_page.creations;
+    creations.messages(&frame, &mut messages, &index.items[at], &index, reader);
+    let press = kit::messages::handler(cx, |root, press, _, cx| {
+        if let world::FooterAct::UndoCreation(id) = press.id {
+            root.undo_creation(id, press.ticket, cx);
+        }
+    });
+    kit::messages::lines("canvas-creation", scope, messages.into_plain(), press)
 }
 
-fn key(root: &SplatRoot, id: &str) -> Option<kit::NoteKey> {
-    let index = root.app.lookup.index()?;
-    let entry = &index.items[super::resolved(root, id)?].entry;
-    Some(kit::NoteKey::File {
-        id: entry.id,
-        path: entry.path.clone().into(),
-    })
-}
-
-/// Bind both ends of the action to what the DM saw. Release the root before
-/// calling the editor, whose edit callback borrows that same root.
+/// Put a link to the note in the session draft, if both still are what the DM saw.
 pub(super) fn insert_link(
     root: &SplatRoot,
     id: &str,
     cx: &Context<SplatRoot>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let key = |root: &SplatRoot, id: &str| {
+        let index = root.app.lookup.index()?;
+        let entry = &index.items[super::resolved(root, id)?].entry;
+        Some(kit::NoteKey::File {
+            id: entry.id,
+            path: entry.path.clone().into(),
+        })
+    };
     let host = cx.weak_entity();
-    let card = id.to_owned();
-    let target = key(root, id);
+    let (card, target) = (id.to_owned(), key(root, id));
     let session = root.app.sessions.gv_selected();
-    let revision = root.app.sessions.gv_note_snapshot().map(|s| s.revision);
+    let revision = root
+        .app
+        .sessions
+        .gv_note_snapshot()
+        .map(|note| note.revision);
     move |_, window, cx| {
+        // The editor's own callback borrows the root: end this borrow before the insert.
         let Some(host) = host.upgrade() else { return };
         let root = host.read(cx);
+        let sessions = &root.app.sessions;
         let editor = visible_editor(root).filter(|editor| {
             super::beside_draft(root)
-                && root.app.sessions.gv_selected() == session
+                && sessions.gv_selected() == session
                 && revision.is_some()
                 && editor.read(cx).revision == revision
-                && root.app.sessions.gv_note_snapshot().map(|s| s.revision) == revision
+                && sessions.gv_note_snapshot().map(|note| note.revision) == revision
                 && key(root, &card) == target
         });
         let result = match (editor, &target) {

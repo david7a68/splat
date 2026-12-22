@@ -452,7 +452,7 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &gpui::SharedString) -> bool {
                 .and_then(dice_text::ability);
             let facts = [
                 ability.map(str::to_owned),
-                caster.rolls.dc.map(|dc| format!("Save DC {dc}")),
+                caster.dc.map(|dc| format!("Save DC {dc}")),
             ]
             .into_iter()
             .flatten()

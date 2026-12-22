@@ -357,7 +357,7 @@ fn day_marks_follow_the_campaigns_day_count() {
     );
 
     // The clock goes back and forward again: a done day stays done.
-    race.timeline.remove(&travel);
+    race.timeline.remove(&travel, &[]);
     race.timeline.save();
     race.trackers.follow_clock(clock(&race.timeline));
     assert_eq!(days(&race.trackers, "month_end"), [0; 0]);
