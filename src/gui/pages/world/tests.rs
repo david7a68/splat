@@ -495,7 +495,11 @@ fn world_list_and_new_npc() {
 
         // A group inside an encounter and its separate loot list can both
         // have links that are absent from the encounter's notes on disk.
-        use splat_encounters_ui::encounters::model::GroupAt;
+        let write = |page: &mut splat_encounters_ui::encounters::Encounters, words: &str| {
+            let id = page.draft.as_ref().unwrap().groups[0].id;
+            let notes = splat_content_ui::note_draft::NoteBody::new(words);
+            page.edit_group(id, |group| group.notes = notes);
+        };
         let file = shell.read_app(|app| {
             let index = app.lookup.index().unwrap();
             campaign
@@ -505,9 +509,7 @@ fn world_list_and_new_npc() {
         shell.update_app(|app| {
             app.encounters.new_encounter();
             app.encounters.new_owned_group();
-            app.encounters.edit_group_at(GroupAt::Owned(0), |group| {
-                group.notes("Wait for [[The guild]]")
-            });
+            write(&mut app.encounters, "Wait for [[The guild]]");
         });
         shell.click(&undo);
         shell.settle();
@@ -516,15 +518,14 @@ fn world_list_and_new_npc() {
             "the owned group's link still needs this note"
         );
         shell.update_app(|app| {
+            write(&mut app.encounters, "Wait here");
             app.encounters
-                .edit_group_at(GroupAt::Owned(0), |group| group.notes("Wait here"));
-            app.encounters
-                .edit_draft(|draft| draft.loot(vec!["A token of [[The guild]]".into()]));
+                .edit_encounter(|draft| draft.loot = vec!["A token of [[The guild]]".into()]);
         });
         shell.click(&undo);
         shell.settle();
         assert!(file.exists(), "the loot link still needs this note");
-        shell.update_app(|app| app.encounters.edit_draft(|draft| draft.loot(Vec::new())));
+        shell.update_app(|app| app.encounters.edit_encounter(|draft| draft.loot.clear()));
         shell.click(&undo);
         shell.settle();
         shell.read_app(|app| {

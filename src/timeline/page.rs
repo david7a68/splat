@@ -68,7 +68,7 @@ type Seen = (Revision, usize);
 
 #[derive(Default)]
 pub struct PlanNames {
-    pub revision: Option<Uuid>,
+    pub revision: Option<Revision>,
     pub targets: Arc<splat_session_records::encounters::PlanNames>,
     pub saved_runs: SavedRuns,
     pub saved_runs_revision: Option<Revision>,

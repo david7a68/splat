@@ -2182,7 +2182,7 @@ fn run_loot() {
     crate::gui::pages::encounters::tests::ready(&mut shell);
     shell.click("id:encounters-sections-History");
     shell.click_starting("id:history-open:");
-    assert!(shell.read_app(|app| app.encounters.history_open()));
+    shell.expect_words("Final state");
     shell.expect_words("In notes");
     shell.capture("run-loot__06-history-after-restart__1200x800");
     shell.scroll_into_view("Copy rewards");
