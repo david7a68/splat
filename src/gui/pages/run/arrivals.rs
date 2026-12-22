@@ -1,7 +1,7 @@
 //! Add to fight: a creature to find or make up, the party that is not here, and the groups.
 use super::{on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus, RunCreature};
-use crate::encounter_run::{FocusTarget, Panel, Run, RunGroup};
+use crate::encounter_run::{Field, FocusTarget, Panel, Run, RunGroup};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -198,17 +198,11 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
             ("Not in this fight", kit::Button::row_add(id).name(name))
         };
         let total = missing.then(|| {
-            let typed = run.member_totals.get(&id).cloned().unwrap_or_default();
+            let key = id.to_string();
             let field = ElementId::Name(format!("run-member-total-{id}").into());
-            let field = kit::TextField::new(field, typed)
+            let field = total_field(run, field, key, cx)
                 .placeholder(if absent { "Last" } else { "Roll" })
                 .name(format!("Initiative total for {name}"))
-                .on_change(on_value(cx, move |run, words: &str| {
-                    run.member_totals.insert(id, words.to_owned());
-                }))
-                .on_escape(escape(cx, move |run| {
-                    run.member_totals.remove(&id).unwrap_or_default()
-                }))
                 .on_enter(kit::on_act(cx, add));
             kit::h_flex()
                 .gap(theme::XS)
@@ -305,18 +299,11 @@ fn group_row(
         fight,
     );
     let add = move |run: &mut Run| run.add_group_from_panel(id);
-    let total = run.group_totals.get(&id).cloned().unwrap_or_default();
-    let field = kit::TextField::new(part("total"), total)
+    let field = total_field(run, part("total"), id.to_string(), cx)
         .placeholder(blank.placeholder())
         .name(format!("Initiative total for {name}"))
         .focus(focus)
         .disabled(group.problem.is_some())
-        .on_change(on_value(cx, move |run, words: &str| {
-            run.group_totals.insert(id, words.to_owned());
-        }))
-        .on_escape(escape(cx, move |run| {
-            run.group_totals.remove(&id).unwrap_or_default()
-        }))
         .on_enter(on_run_plain(cx, add));
     let words = if group.warnings.is_empty() {
         "Add".to_owned()
@@ -357,6 +344,23 @@ fn group_row(
             row.child(kit::secondary_text("Cannot join"))
         })
         .child(div().id(part("faults")).children(faults))
+}
+
+fn total_field(
+    run: &Run,
+    id: ElementId,
+    key: String,
+    cx: &mut Context<SplatRoot>,
+) -> kit::TextField {
+    let typed = run.typed(&key, Field::Total).unwrap_or_default();
+    let edited = key.clone();
+    kit::TextField::new(id, typed.to_owned())
+        .on_change(on_value(cx, move |run, words: &str| {
+            run.type_in(&edited, Field::Total, words);
+        }))
+        .on_escape(escape(cx, move |run| {
+            run.take_typed(&key, Field::Total).unwrap_or_default()
+        }))
 }
 
 fn escape(

@@ -1,7 +1,8 @@
 //! The groups that can join the fight, and what each does to its difficulty.
 use super::ad_hoc::ArrivalFocus;
 use super::{
-    Command, FocusTarget, Grouping, GroupingWords, PlannedGroups, Run, RunGroup, grouped_number,
+    Command, Field, FocusTarget, Grouping, GroupingWords, PlannedGroups, Run, RunGroup,
+    grouped_number,
 };
 use crate::design::{self, memo::Revision, reader::human_label};
 use crate::difficulty::{Unknown, creature_xp};
@@ -173,8 +174,10 @@ impl Run {
         if let Some(problem) = &group.problem {
             return Err(problem.clone());
         }
-        let typed = self.group_totals.get(&group.id).map_or("", String::as_str);
-        let total = self.group_blank_initiative(group).total(typed);
+        let typed = self.typed(&group.id.to_string(), Field::Total);
+        let total = self
+            .group_blank_initiative(group)
+            .total(typed.unwrap_or_default());
         total.map_err(str::to_owned)
     }
 
@@ -191,7 +194,7 @@ impl Run {
             Err(reason) => self.error = Some(reason),
             Ok(total) => {
                 if self.try_command(Command::Join(group, total, super::command::Joins::Group)) {
-                    self.group_totals.remove(&id);
+                    self.take_typed(&id.to_string(), Field::Total);
                 }
             }
         }

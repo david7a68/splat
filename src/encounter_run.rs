@@ -44,64 +44,28 @@ use sync::{recognized_condition, remote_identity};
 
 const UNDO_LIMIT: usize = 100;
 
-pub enum RunFile {
-    Read(Box<Run>),
-    Unread(UnreadRunFile),
-}
-
-impl RunFile {
-    pub fn read(path: &Path, campaign: Uuid) -> Self {
-        let read = read_saved_bytes(path)
-            .map_err(|detail| (UnreadCause::Open, detail))
-            .and_then(|bytes| {
-                use splat_campaign::encounter_run::{ListedFault, listed_file};
-                let saved = listed_file(path, &bytes, campaign).map_err(|fault| match fault {
-                    ListedFault::Foreign(detail) => (UnreadCause::Foreign, detail),
-                    ListedFault::Invalid(detail) => (UnreadCause::NotARun, detail),
-                })?;
-                Run::from_saved(path, bytes, saved).map_err(|detail| (UnreadCause::NotARun, detail))
-            });
-        match read {
-            Ok(run) => Self::Read(Box::new(run)),
-            Err((cause, detail)) => Self::Unread(UnreadRunFile::new(path, cause, &detail)),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnreadCause {
-    Open,
-    NotARun,
-    Foreign,
-    NotAFile,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnreadRunFile {
     pub path: Arc<Path>,
     pub name: Arc<str>,
-    pub cause: UnreadCause,
     pub words: Arc<str>,
     pub detail: Arc<str>,
+    pub foreign: bool,
 }
 
 impl UnreadRunFile {
-    pub fn new(path: &Path, cause: UnreadCause, detail: &str) -> Self {
+    pub fn new(path: &Path, detail: &str) -> Self {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name: Arc<str> = name.to_string_lossy().into();
-        let words = match cause {
-            UnreadCause::Open | UnreadCause::NotAFile => "open",
-            UnreadCause::NotARun | UnreadCause::Foreign => "read",
-        };
-        let words = format!(
-            "Splat cannot {words} {name} in the run folder. It can hold an unfinished fight."
-        );
+        let words =
+            format!("Splat cannot read {name} in the run folder. It can hold an unfinished fight.");
         Self {
             path: path.into(),
             name,
-            cause,
             words: words.into(),
             detail: detail.into(),
+            foreign: fs::read_to_string(path)
+                .is_ok_and(|text| splat_campaign::encounter_run::check_saved_text(&text).is_ok()),
         }
     }
 }
@@ -200,23 +164,35 @@ pub use splat_content_ui::roster::{FaultKind, GroupMember, MemberFault, RunGroup
 type State = splat_campaign::encounter_run::State;
 type SavedRun = splat_campaign::encounter_run::SavedRun;
 
-type SheetValues = Vec<(usize, Option<i64>, i64)>;
+type Hp = (Option<i64>, i64);
 
-struct SetupHp {
+fn hp_of(p: &Participant) -> Hp {
+    (p.hp(), p.temporary_hp)
+}
+
+struct CarriedRow {
     index: usize,
-    sheet: (Option<i64>, i64),
-    assigned: (Option<i64>, i64, Option<i64>),
+    sheet: Hp,
+    now: Hp,
 }
 
-fn hp_values(p: &Participant) -> (Option<i64>, i64, Option<i64>) {
-    (p.hp(), p.temporary_hp, p.max_hp)
-}
-
-pub struct CarriedHp {
+/// The HP that the party brings from the session's last fight or rest.
+#[derive(Default)]
+struct CarriedHp {
     saved: bool,
     from: String,
-    sheets: SheetValues,
+    rows: Vec<CarriedRow>,
     missing: Vec<String>,
+}
+
+/// What the DM types for a row, a group or a party member, by its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Field {
+    Total,
+    Heal,
+    Tag,
+    Note,
+    Effect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,9 +263,7 @@ pub struct Run {
     syncs: BTreeMap<usize, crate::combat_sync::CombatSync>,
     spent_inspiration: BTreeSet<String>,
     sync_shadows: BTreeMap<usize, SheetShadow>,
-    undo_boundary: Option<String>,
-    last_initiative: Option<usize>,
-    automatic_hp: Vec<SetupHp>,
+    reopened: bool,
     pub page: RunPage,
     pub name: String,
     pub id: Uuid,
@@ -297,9 +271,7 @@ pub struct Run {
     pub roster_source: Option<(PathBuf, String)>,
     roster_stamp: Option<(Option<std::time::SystemTime>, u64)>,
     pub roster_faults: Vec<crate::encounters::RosterFault>,
-    roster_fault_keys: BTreeMap<String, usize>,
-    pub roster_names: BTreeMap<String, String>,
-    roster_names_revision: Option<Uuid>,
+    roster_names: BTreeMap<String, String>,
     dock: rolling::Dock,
     pub inspiration: Option<Inspiration>,
     sheet_inspiration: BTreeMap<usize, bool>,
@@ -308,26 +280,22 @@ pub struct Run {
     portraits_read: Option<Instant>,
     pub arrival_offer: arrivals::ArrivalOffer,
     reads_from: Option<Uuid>,
-    pub carried: Option<CarriedHp>,
+    carried: CarriedHp,
     pub rest_order: u64,
     standalone: Option<dock::StandaloneRoll>,
     recharged: Option<Recharged>,
-    pub note_fields: BTreeMap<String, String>,
+    typed: BTreeMap<(String, Field), String>,
+    pub effect_refused: Option<(String, String)>,
     pub dice: String,
     pub dice_error: Option<String>,
     pub outcome: String,
     pub error: Option<String>,
     pub setup_details: String,
     dialog: Dialog,
-    pub effect_fields: BTreeMap<String, dock::EffectField>,
-    pub heal_fields: BTreeMap<String, String>,
-    pub tag_fields: BTreeMap<String, String>,
     pub keep_party_synced: bool,
     pub connected: bool,
     pub simulate_connection: bool,
     pub notice: Option<String>,
-    totals: std::collections::HashMap<String, String>,
-    pub setup_inputs: BTreeMap<usize, String>,
     pub recording_notice: Option<&'static str>,
     pub copy_label: Option<String>,
     pub account_status: Option<crate::design::Status<'static>>,
@@ -344,9 +312,7 @@ pub struct Run {
     creatures: ad_hoc::CreatureSearch,
     pub planned: PlannedGroups,
     pub ad_hoc: ad_hoc::AdHoc,
-    pub group_totals: BTreeMap<Uuid, String>,
     pub party: Option<Arc<Vec<Arc<RunCreature>>>>,
-    pub member_totals: BTreeMap<Uuid, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -374,32 +340,6 @@ const CONTINUE_NEEDS_TIMELINE: &str =
     "Splat cannot read Timeline.md. Fix it on the Timeline page to continue this fight.";
 const CONTINUE_DISK_CHANGED: &str =
     "Timeline.md changed on disk. Settle it on the Timeline page to continue this fight.";
-
-fn roster_fault_keys(
-    entry: &Entry,
-    faults: &[crate::encounters::RosterFault],
-) -> BTreeMap<String, usize> {
-    let lines: BTreeSet<usize> = faults.iter().map(|fault| fault.line).collect();
-    let Some(owned) = splat::content::list_formats::owned_table(&entry.body, false) else {
-        return BTreeMap::new();
-    };
-    owned
-        .table
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let first = row.first()?;
-            let line = first.line + entry.body_line.saturating_sub(1);
-            lines.contains(&line).then(|| {
-                let key = owned
-                    .cell(row, splat::content::list_formats::Column::Note)
-                    .and_then(|note| splat::content::list_formats::machine(&note.value, "slot"))
-                    .unwrap_or_else(|| format!("actor_line_{line}"));
-                (key, line)
-            })
-        })
-        .collect()
-}
 
 pub(crate) fn continue_blocked(
     events: &[crate::timeline::Event],
@@ -502,27 +442,32 @@ impl Run {
         !pending_forms
             && self.state.phase == Phase::Setup
             && self.steps.is_empty()
-            && self.undo_boundary.is_none()
+            && !self.reopened
             && !self.has_inputs()
+    }
+
+    pub fn typed(&self, key: &str, field: Field) -> Option<&str> {
+        self.typed.get(&(key.to_owned(), field)).map(String::as_str)
+    }
+
+    pub fn type_in(&mut self, key: &str, field: Field, words: &str) {
+        self.typed.insert((key.to_owned(), field), words.to_owned());
+    }
+
+    pub fn take_typed(&mut self, key: &str, field: Field) -> Option<String> {
+        self.typed.remove(&(key.to_owned(), field))
     }
 
     fn drafts(&self) -> Vec<(String, Draft)> {
         let mut drafts = Vec::new();
         for (index, p) in self.rows().iter().enumerate() {
-            let note = self.note_fields.get(&p.key);
-            let effect = self.effect_fields.get(&p.key).map(|field| &field.words);
-            let typed = |words: Option<&String>| words.is_some_and(|words| !words.is_empty());
+            let typed = |field| self.typed(&p.key, field).is_some_and(|it| !it.is_empty());
             let sync = self.syncs.get(&index);
-            let (note, effect) = (typed(note), typed(effect));
             let rest = sync.is_some_and(|sync| sync.preparing_rest());
+            let (note, effect) = (Some(RowFocus::Note), Some(RowFocus::OtherEffect));
             for (_, what, panel, field) in [
-                (note, "DM note", Panel::Record, Some(RowFocus::Note)),
-                (
-                    effect,
-                    "effect",
-                    Panel::Conditions,
-                    Some(RowFocus::OtherEffect),
-                ),
+                (typed(Field::Note), "DM note", Panel::Record, note),
+                (typed(Field::Effect), "effect", Panel::Conditions, effect),
                 (rest, "rest", Panel::Record, None),
             ]
             .into_iter()
@@ -601,15 +546,11 @@ impl Run {
 
     pub(super) fn starting_hp(&mut self, rows: Vec<usize>, carry: Option<&Carry>) {
         let row = |index: usize| {
-            let assigned = hp_values(&self.rows()[index]);
-            let sheet = (assigned.0, assigned.1);
-            SetupHp {
-                index,
-                sheet,
-                assigned,
-            }
+            let now = hp_of(&self.rows()[index]);
+            let sheet = now;
+            CarriedRow { index, sheet, now }
         };
-        self.automatic_hp = rows.into_iter().map(row).collect();
+        self.carried.rows = rows.into_iter().map(row).collect();
         let commands = self.carry_hp(carry);
         let Some(carry) = carry else {
             return;
@@ -617,52 +558,46 @@ impl Run {
         self.rest_order = carry.rest_order;
         let lines = self.state.log.len();
         if command::several(&mut self.state, commands, self.initiative.roster_ties).is_ok() {
-            let from = format!("Party HP carried over from {}.", carry.from);
             let rested = carry.full && carry.values.is_empty();
+            let line = if rested {
+                REST_LOG.to_owned()
+            } else {
+                format!("Party HP carried over from {}.", carry.from)
+            };
             self.state.log.truncate(lines);
-            self.state
-                .log
-                .push(if rested { REST_LOG.into() } else { from });
-            self.state.last_change = self.state.log.last().cloned();
+            self.state.log.push(line.clone());
+            self.state.last_change = Some(line);
         }
         self.changed();
     }
 
     fn carry_hp(&mut self, carry: Option<&Carry>) -> Vec<Command> {
         let mut commands = Vec::new();
-        let mut sheets = Vec::new();
-        for row in &mut self.automatic_hp {
+        for row in &mut self.carried.rows {
             let mut next = self.state.participants[row.index].clone();
             next.set_hp(row.sheet.0);
             next.temporary_hp = row.sheet.1;
-            if carry.is_some_and(|carry| next.carry_over(carry).is_some()) {
-                sheets.push((row.index, row.sheet.0, row.sheet.1));
+            if let Some(carry) = carry {
+                next.carry_over(carry);
             }
-            if hp_values(&next) != row.assigned {
-                commands.extend(set_hp(row.index, next.hp(), next.max_hp, next.temporary_hp));
-                row.assigned = hp_values(&next);
+            if hp_of(&next) != row.now {
+                row.now = hp_of(&next);
+                commands.extend(set_hp(row.index, next.max_hp, row.now));
             }
         }
-        self.carried = carry.map(|carry| CarriedHp {
-            saved: false,
-            from: carry.from.clone(),
-            sheets,
-            missing: carry.missing.clone(),
-        });
+        self.carried.from = carry.map_or(String::new(), |carry| carry.from.clone());
+        self.carried.missing = carry.map_or(Vec::new(), |carry| carry.missing.clone());
         commands
     }
 
     pub fn switch_setup_session(&mut self, carry: Option<&Carry>) {
-        if self.state.phase != Phase::Setup
-            || self.automatic_hp.is_empty()
-            || self.keep_party_synced
-        {
+        if self.state.phase != Phase::Setup || self.carried.saved || self.keep_party_synced {
             return;
         }
-        let (rows, syncs) = (&self.state.participants, &self.syncs);
-        self.automatic_hp.retain(|row| {
-            hp_values(&rows[row.index]) == row.assigned && !syncs.contains_key(&row.index)
-        });
+        let (people, syncs) = (&self.state.participants, &self.syncs);
+        let mut rows = std::mem::take(&mut self.carried.rows);
+        rows.retain(|row| hp_of(&people[row.index]) == row.now && !syncs.contains_key(&row.index));
+        self.carried.rows = rows;
         let commands = self.carry_hp(carry);
         self.party_hp(
             "change starting HP",
@@ -692,19 +627,20 @@ impl Run {
         }
         let rows = self.rows().iter().enumerate();
         let rows = rows.filter(|(_, p)| is_player(p) && p.max_hp.is_some());
-        let sheets = rows
-            .clone()
-            .map(|(index, p)| (index, p.hp(), p.temporary_hp));
-        let sheets = sheets.collect();
-        let commands = rows.flat_map(|(index, p)| set_hp(index, p.max_hp, p.max_hp, 0));
-        let commands = commands.collect();
-        self.party_hp("full HP after long rest", REST_LOG, commands);
-        self.carried = Some(CarriedHp {
-            saved: true,
-            from: "the long rest".into(),
-            sheets,
-            missing: Vec::new(),
+        let rows = rows.map(|(index, p)| CarriedRow {
+            index,
+            sheet: hp_of(p),
+            now: (p.max_hp, 0),
         });
+        let rows: Vec<_> = rows.collect();
+        let full = |row: &CarriedRow| set_hp(row.index, row.now.0, row.now);
+        let commands = rows.iter().flat_map(full).collect();
+        self.party_hp("full HP after long rest", REST_LOG, commands);
+        self.carried = CarriedHp {
+            saved: true,
+            rows,
+            ..CarriedHp::default()
+        };
         self.rest_order = order;
         self.changed();
     }
@@ -714,23 +650,12 @@ impl Run {
     }
 
     fn back_to_sheets(&self) -> Vec<Command> {
-        let carried = self.carried.iter();
-        let mut commands = Vec::new();
-        for (carried, (index, hp, temp)) in
-            carried.flat_map(|carried| carried.sheets.iter().map(move |row| (carried, row)))
-        {
-            let Some(p) = self.rows().get(*index) else {
-                continue;
-            };
-            if carried.saved && (p.hp() != p.max_hp || p.temporary_hp != 0) {
-                return Vec::new();
-            }
-            let reading = self.syncs.get(index).is_some_and(|sync| sync.ready());
-            if !reading && (p.hp(), p.temporary_hp) != (*hp, *temp) {
-                commands.extend(set_hp(*index, *hp, p.max_hp, *temp));
-            }
-        }
-        commands
+        let rows = self.carried.rows.iter().filter(|row| {
+            let reading = self.syncs.get(&row.index).is_some_and(|sync| sync.ready());
+            row.now != row.sheet && hp_of(&self.rows()[row.index]) == row.now && !reading
+        });
+        rows.flat_map(|row| set_hp(row.index, self.rows()[row.index].max_hp, row.sheet))
+            .collect()
     }
 
     pub fn prep(&self) -> (&str, Option<&str>) {
@@ -782,9 +707,6 @@ impl Run {
         }
         let name = group.name.clone();
         self.add_group(group, None)?;
-        if let Some(step) = self.steps.last_mut() {
-            step.planned = true;
-        }
         self.say_added("plan", &name);
         Ok(())
     }
@@ -862,26 +784,26 @@ impl Run {
             if let Some((mut before, words)) = saved {
                 command::append_note(&mut before, &words);
                 if p.notes != before {
-                    self.note_fields.entry(p.key.clone()).or_insert(words);
+                    let note = (p.key.clone(), Field::Note);
+                    self.typed.entry(note).or_insert(words);
                 }
             }
-            let note = self
-                .note_fields
-                .get(&p.key)
-                .filter(|words| !words.is_empty());
+            let typed = |field| {
+                let words = self.typed.get(&(p.key.clone(), field));
+                words.filter(|words| !words.is_empty())
+            };
+            let note = typed(Field::Note);
             if note.is_some() || !self.unsaved {
                 claim.changes(drafts, note.is_some(), || {
                     note.map(|words| (&p.notes, words))
                 });
             }
             let (claim, saved) = drafts.claim(&self.draft_editor, field(RunField::Effect));
-            if let Some(words) = saved {
-                let field = self.effect_fields.entry(p.key.clone()).or_default();
-                if field.words.is_empty() {
-                    field.words = words;
-                }
+            if let Some(words) = saved.filter(|_| typed(Field::Effect).is_none()) {
+                let effect = (p.key.clone(), Field::Effect);
+                self.typed.insert(effect, words);
             }
-            let words = self.effect_fields.get(&p.key).map(|field| &field.words);
+            let words = self.typed.get(&(p.key.clone(), Field::Effect));
             let words = words.filter(|words| !words.is_empty());
             claim.changes(drafts, words.is_some(), || words);
             if let Some(sync) = self.syncs.get_mut(&index) {
@@ -1026,7 +948,7 @@ impl Run {
     }
 }
 
-fn set_hp(row: usize, hp: Option<i64>, max: Option<i64>, temp: i64) -> [Command; 2] {
+fn set_hp(row: usize, max: Option<i64>, (hp, temp): Hp) -> [Command; 2] {
     [Command::Health(row, hp, max), Command::TempHp(row, temp)]
 }
 
@@ -1075,9 +997,6 @@ impl Run {
         self.changed();
     }
 
-    pub fn source(&self) -> Uuid {
-        self.source
-    }
     pub fn follow_prep(&mut self, encounter: Uuid, prep: &str) -> bool {
         if self.source != encounter {
             return false;
@@ -1097,73 +1016,49 @@ impl Run {
         self.inspiration = inspiration;
     }
 
-    pub fn guard_campaign(&mut self, root: &Path) {
-        if let Some(storage) = &mut self.storage {
-            storage.root = root.to_owned();
-        }
-        if self.state.phase == Phase::Setup
-            && let Ok((entries, _)) = splat::content::read_directory(root)
-            && let Some(entry) = entries.iter().find(|entry| entry.id == self.source)
-        {
-            self.roster_source = Some((root.to_owned(), entry.path.clone()));
-            let mut name = |id: String, name: &String| self.roster_names.insert(id, name.clone());
-            for p in &self.state.participants {
-                name(p.definition.id.to_string(), &p.definition.name);
-            }
-            for entry in &entries {
-                name(entry.id.to_string(), &entry.name);
-                if let Some(key) = &entry.key {
-                    name(key.clone(), &entry.name);
-                }
-            }
-            self.refresh_roster_faults();
-        }
-    }
-
-    pub fn set_reads(
+    pub(crate) fn set_reads(
         &mut self,
         from: Uuid,
         groups: &Arc<Vec<Arc<RunGroup>>>,
         scale: &Arc<crate::difficulty::Scale>,
     ) {
-        if self.reads_from.replace(from) != Some(from) {
-            self.groups = Some(Arc::clone(groups));
-            self.scale = Some(Arc::clone(scale));
-        }
+        self.reads_from = Some(from);
+        self.groups = Some(Arc::clone(groups));
+        self.scale = Some(Arc::clone(scale));
     }
 
-    pub fn set_roster_names(&mut self, revision: Uuid, names: &BTreeMap<String, String>) {
-        if self.roster_names_revision != Some(revision) {
-            self.roster_names.extend(names.clone());
-            self.roster_names_revision = Some(revision);
-            self.roster_stamp = None;
-        }
+    pub(crate) fn reads_from(&self, revision: Uuid) -> bool {
+        self.reads_from == Some(revision)
     }
+
+    pub(crate) fn set_roster(
+        &mut self,
+        source: Option<(PathBuf, String)>,
+        names: &BTreeMap<String, String>,
+    ) {
+        self.roster_source = source;
+        self.roster_names.clone_from(names);
+        self.roster_stamp = None;
+    }
+
     pub fn refresh_roster_faults(&mut self) {
         let Some((root, path)) = &self.roster_source else {
             return;
         };
         let path = root.join(path);
-        let Ok(metadata) = fs::metadata(&path) else {
-            self.roster_faults.clear();
-            self.roster_fault_keys.clear();
-            self.roster_stamp = None;
-            return;
-        };
-        let stamp = (metadata.modified().ok(), metadata.len());
-        if self.roster_stamp == Some(stamp) {
+        let metadata = fs::metadata(&path).ok();
+        let stamp = metadata.map(|file| (file.modified().ok(), file.len()));
+        if stamp.is_some() && self.roster_stamp == stamp {
             return;
         }
-        if let Ok(text) = fs::read_to_string(&path)
-            && let Ok(entry) = splat::content::Entry::parse(&path.to_string_lossy(), &text)
+        self.roster_stamp = stamp;
+        if stamp.is_none() {
+            self.roster_faults.clear();
+        } else if let Ok(text) = fs::read_to_string(&path)
+            && let Ok(entry) = Entry::parse(&path.to_string_lossy(), &text)
         {
             self.roster_faults = crate::encounters::roster_faults(&entry, &self.roster_names);
-            self.roster_fault_keys = roster_fault_keys(&entry, &self.roster_faults);
-            self.roster_stamp = Some(stamp);
         }
-    }
-    pub fn roster_fault_line(&self, key: &str) -> Option<usize> {
-        self.roster_fault_keys.get(key).copied()
     }
 
     pub fn open(path: &Path, campaign: Uuid) -> Result<Self, String> {
@@ -1173,11 +1068,11 @@ impl Run {
     }
 
     fn from_saved(path: &Path, bytes: Vec<u8>, saved: SavedRun) -> Result<Self, String> {
-        let (details, lines) = (saved.setup_details, saved.state.log.len());
-        let mut run = Self::from_state(saved.id, saved.source, saved.name, saved.state, details);
+        let (state, details) = (saved.state, saved.setup_details);
+        let mut run = Self::from_state(saved.id, saved.source, saved.name, state, details);
         let folder = path.parent().ok_or("Invalid run location")?;
         let mut storage = Storage::new(path.into(), folder.to_owned(), saved.campaign);
-        storage.holds(bytes.into(), lines);
+        storage.holds(bytes.into());
         run.storage = Some(storage);
         run.unsaved = false;
         run.recovery = saved.recovery;
@@ -1186,7 +1081,7 @@ impl Run {
         run.spent_inspiration = saved.spent_inspiration;
         run.rest_order = saved.rest_order;
         run.keep_party_synced = saved.keep_party_synced;
-        run.undo_boundary = Some("Nothing to undo since reopening".into());
+        run.reopened = true;
         run.page.scroll = true;
         let state = &run.state;
         let (panel, row) = match state.phase {
@@ -1379,7 +1274,7 @@ impl Run {
     pub fn simulate_fresh_live_history(&mut self) {
         assert_eq!(self.state.phase, Phase::Running);
         self.steps.clear();
-        self.undo_boundary = None;
+        self.reopened = false;
     }
     pub fn simulate_untimed(&mut self) -> Vec<Vec<Condition>> {
         let rows = self.state.participants.iter_mut();

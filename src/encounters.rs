@@ -5390,7 +5390,6 @@ impl Encounters {
                 .and_then(|run| self.close_ended_run(active).map(|()| run))
             {
                 Ok(mut run) => {
-                    run.guard_campaign(&active.path);
                     if let Some(carry) = &self.carry {
                         run.rest_saved_setup(carry.rest_order);
                     }
@@ -5416,8 +5415,7 @@ impl Encounters {
                 return;
             }
             match crate::encounter_run::Run::open(path, active.id) {
-                Ok(mut run) => {
-                    run.guard_campaign(&active.path);
+                Ok(run) => {
                     self.install_run(run);
                 }
                 Err(error) => {
@@ -6160,9 +6158,9 @@ impl Encounters {
         self.creature.as_ref().is_some_and(CreatureEditor::dirty)
     }
     pub fn pending_sync_names(&self) -> Vec<String> {
-        self.run
-            .as_ref()
-            .map_or_else(Vec::new, crate::encounter_run::Run::pending_sync_names)
+        self.run.as_ref().map_or_else(Vec::new, |run| {
+            run.sync_names(crate::combat_sync::CombatSync::pending_work)
+        })
     }
     pub fn pending_sync(&self) -> bool {
         self.run
@@ -6868,7 +6866,6 @@ impl Encounters {
             &snapshot.runs_directory(campaign)?,
             snapshot.saved_options.rules.initiative.clone(),
         )?;
-        run.guard_campaign(&campaign.path);
         if fresh.setup.combat_sync && campaign.dndbeyond_campaign_id.is_some() {
             run.keep_party_synced();
         }
@@ -6899,8 +6896,7 @@ impl Encounters {
             return;
         }
         match crate::encounter_run::Run::open(path, campaign.id) {
-            Ok(mut run) => {
-                run.guard_campaign(&campaign.path);
+            Ok(run) => {
                 self.install_run(run);
                 self.go_to_run = Some(RunEntry::Open);
             }
@@ -6915,11 +6911,18 @@ impl Encounters {
         let Some(run) = &mut self.run else {
             return;
         };
-        if let Some(snapshot) = &self.snapshot {
-            run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
+        if let Some(snapshot) = &self.snapshot
+            && !run.reads_from(snapshot.revision)
+        {
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
             run.set_creatures(snapshot.run_creatures());
             run.party = Some(Arc::clone(snapshot.run_party()));
+            let template = snapshot.templates.first_with_id(run.source);
+            let source = template.zip(self.active.as_ref());
+            run.set_roster(
+                source.map(|(template, campaign)| (campaign.path.clone(), template.path.clone())),
+                &snapshot.known_creature_names,
+            );
         }
         run.planned = planned;
     }
@@ -8705,13 +8708,14 @@ impl RunsLeft {
                 .is_some_and(|id| snapshot.runs.with_id(id).nth(1).is_some());
         }
         for file in snapshot.unread_files.values() {
-            if file.cause == crate::encounter_run::UnreadCause::NotAFile {
+            if !file.path.is_file() {
                 continue;
             }
             left.reviewed.record(file.path.to_path_buf(), None);
-            match file.cause {
-                crate::encounter_run::UnreadCause::Foreign => left.foreign += 1,
-                _ => left.unread += 1,
+            if file.foreign {
+                left.foreign += 1;
+            } else {
+                left.unread += 1;
             }
         }
         left
@@ -10524,7 +10528,7 @@ mod tests {
         let mut encounters = fresh();
         encounters.start_fight_with(&with_bandit, &active, &[]);
         let run = encounters.run.take().expect("the run starts");
-        let source = run.source();
+        let source = run.source;
         let saved = Draft::open(dir.path(), "Encounters/Fight with Bandit.md").unwrap();
         let mut ids: Vec<_> = saved
             .setup
@@ -10542,7 +10546,7 @@ mod tests {
         let mut encounters = fresh();
         encounters.start_fight_with(&with_bandit, &active, &[]);
         assert_eq!(
-            encounters.run.as_ref().map(|run| run.source()),
+            encounters.run.as_ref().map(|run| run.source),
             Some(saved.id)
         );
         assert!(
@@ -10566,7 +10570,7 @@ mod tests {
         let mut encounters = fresh();
         encounters.start_fight_with(&with_bandit, &active, &[]);
         assert_ne!(
-            encounters.run.as_ref().map(|run| run.source()),
+            encounters.run.as_ref().map(|run| run.source),
             Some(three.id),
             "Start fight does not reuse the fight with three bandits"
         );

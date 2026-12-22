@@ -1,7 +1,7 @@
 //! A creature or a party member that joins the fight by hand.
 use super::arrivals::BlankInitiative;
 use super::command::Joins;
-use super::{Command, FocusTarget, GroupMember, Phase, Run, RunGroup, grouped_number};
+use super::{Command, Field, FocusTarget, GroupMember, Phase, Run, RunGroup, grouped_number};
 use crate::design::memo::Revised;
 use crate::matching::{LiteralIndex, creature_tier};
 use serde_yaml_ng::{Mapping, Value};
@@ -577,7 +577,8 @@ impl Run {
         let Some(join) = joins.find(|join| join.member.entry.id == id) else {
             return;
         };
-        let typed = self.member_totals.get(&id).map_or("", String::as_str);
+        let key = id.to_string();
+        let typed = self.typed(&key, Field::Total).unwrap_or_default();
         let total = match BlankInitiative::Roll.total(typed) {
             Ok(total) => total,
             Err(reason) => {
@@ -600,10 +601,7 @@ impl Run {
             }
         };
         if self.try_command(command) {
-            self.member_totals.remove(&id);
-            if let Some(index) = join.absent.filter(|_| total.is_some()) {
-                self.setup_inputs.remove(&index);
-            }
+            self.take_typed(&key, Field::Total);
         }
     }
 }

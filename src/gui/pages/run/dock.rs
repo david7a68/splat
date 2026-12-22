@@ -1,7 +1,7 @@
 //! The selected participant's fixed controls, and the free dice.
 use super::{on_run, on_run_plain, on_value, run_field};
 use crate::encounter_run::dock::{Act, Amount};
-use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run};
+use crate::encounter_run::{Command, Field, FocusTarget, Panel, RowFocus, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
@@ -341,36 +341,37 @@ pub(super) fn effect_field(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let key = run.state().participants[index].key.clone();
-    let draft = run.effect_fields.get(&key).cloned().unwrap_or_default();
+    let words = run
+        .typed(&key, Field::Effect)
+        .unwrap_or_default()
+        .to_owned();
+    let refused = run.effect_refused.as_ref();
+    let refused = refused.filter(|(typed, _)| typed == words.trim());
+    let refused = refused.map(|(_, why)| why.clone());
     let focus = if inline {
         RowFocus::InlineEffect
     } else {
         RowFocus::OtherEffect
     };
-    let field = kit::TextField::new(ElementId::Name(format!("{id}-{key}").into()), draft.words)
+    let field = kit::TextField::new(ElementId::Name(format!("{id}-{key}").into()), words)
         .placeholder(hint.to_owned())
         .name(if inline { "Effect" } else { "Other effect" })
         .focus(run.page.wants_row(&key, focus))
         .on_change(on_value(cx, {
             let key = key.clone();
-            move |run, words: &str| {
-                run.effect_fields
-                    .entry(key.clone())
-                    .or_default()
-                    .edit(words)
-            }
+            move |run, words: &str| run.type_in(&key, Field::Effect, words)
         }))
         .on_enter(on_run_plain(cx, {
             let key = key.clone();
             move |run| run.submit_effect(&key)
         }))
         .on_escape(on_run_plain(cx, move |run| {
-            run.effect_fields.remove(&key);
+            run.take_typed(&key, Field::Effect);
             run.page.effect_open = None;
             run.page.focus = super::is_running(run).then_some(FocusTarget::Amount);
         }));
     let mut parts = vec![run_field(field).flex_1().into_any_element()];
-    if let Some(words) = draft.error {
+    if let Some(words) = refused {
         parts.push(kit::text(Type::Small, colors().result.warning, words).into_any_element());
     }
     parts

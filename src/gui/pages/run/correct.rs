@@ -1,6 +1,8 @@
 //! The card's Conditions and Correct tabs.
 use super::{on_command, on_run, on_run_plain, on_value, run_field};
-use crate::encounter_run::{Command, MAX_FROM_SHEET, Participant, Phase, RowFocus, Run, view};
+use crate::encounter_run::{
+    Command, Field, MAX_FROM_SHEET, Participant, Phase, RowFocus, Run, view,
+};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -9,7 +11,6 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use splat_party::combat_sync::CONDITIONS;
-use std::collections::BTreeMap;
 use theme::{Density, Type, colors};
 
 const LABEL: Pixels = px(110.0);
@@ -92,10 +93,8 @@ pub(super) fn conditions(
                 .child(remove)
         });
     let others: Vec<_> = others.collect();
-    let empty = run
-        .effect_fields
-        .get(&p.key)
-        .is_none_or(|field| field.words.trim().is_empty());
+    let typed = run.typed(&p.key, Field::Effect);
+    let empty = typed.is_none_or(|words| words.trim().is_empty());
     let key = p.key.clone();
     let add = kit::Button::secondary("run-other-effect-add", "Add")
         .density(Density::Read)
@@ -349,16 +348,16 @@ struct Words {
     placeholder: &'static str,
     name: String,
     focus: RowFocus,
+    field: Field,
     width: Option<Pixels>,
     button: (&'static str, String),
     blocked: Option<String>,
-    waits: fn(&mut Run) -> &mut BTreeMap<String, String>,
     set: fn(&mut Run, &str),
 }
 
 impl Words {
     fn draw(self, run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> [gpui::Div; 2] {
-        let Self { waits, set, .. } = self;
+        let Self { field, set, .. } = self;
         let id = |part: &str| ElementId::Name(format!("{}{part}-{}", self.id, p.key).into());
         let on_key = |act: fn(&mut Run, &str)| {
             let key = p.key.clone();
@@ -370,7 +369,7 @@ impl Words {
             .name(self.name)
             .focus(run.page.wants_row(&p.key, self.focus))
             .on_change(on_value(cx, move |run, words: &str| {
-                waits(run).insert(key.clone(), words.to_owned());
+                run.type_in(&key, field, words);
             }))
             .on_enter(on_run_plain(cx, on_key(set)));
         let button = kit::Button::secondary(id("-button"), self.button.0)
@@ -390,51 +389,51 @@ impl Words {
 fn heal_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let words = Words {
         id: "run-correct-heal",
-        text: run.heal_fields.get(&p.key).cloned().unwrap_or_default(),
+        text: run.typed(&p.key, Field::Heal).unwrap_or_default().into(),
         placeholder: "Amount",
         name: format!("Heal {} by", p.name),
         focus: RowFocus::Heal,
         width: Some(px(72.0)),
         button: ("Heal", format!("Heal {}", p.name)),
         blocked: run.setup_heal(&p.key).err(),
-        waits: |run| &mut run.heal_fields,
+        field: Field::Heal,
         set: Run::heal_in_setup,
     };
     labelled("Heal").children(words.draw(run, p, cx))
 }
 
 fn tag_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let text = run.tag_fields.get(&p.key).unwrap_or(&p.tag).clone();
+    let text = run.typed(&p.key, Field::Tag).unwrap_or(&p.tag);
     let words = Words {
         id: "run-correct-tag",
         blocked: (text.trim() == p.tag).then(|| "Type a new tag first.".to_owned()),
-        text,
+        text: text.to_owned(),
         placeholder: "Red base",
         name: format!("Tag for {}", p.name),
         focus: RowFocus::Tag,
         width: Some(px(160.0)),
         button: ("Set tag", format!("Set the tag for {}", p.name)),
-        waits: |run| &mut run.tag_fields,
+        field: Field::Tag,
         set: Run::set_tag,
     };
     labelled("Tag").children(words.draw(run, p, cx))
 }
 
 fn note_row(run: &Run, p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
-    let text = run.note_fields.get(&p.key).cloned().unwrap_or_default();
+    let text = run.typed(&p.key, Field::Note).unwrap_or_default();
     let words = Words {
         id: "run-note",
         blocked: text
             .trim()
             .is_empty()
             .then(|| "Type a note first.".to_owned()),
-        text,
+        text: text.to_owned(),
         placeholder: "What happened",
         name: "DM note".to_owned(),
         focus: RowFocus::Note,
         width: None,
         button: ("Add note", "Add note".to_owned()),
-        waits: |run| &mut run.note_fields,
+        field: Field::Note,
         set: Run::add_note,
     };
     kit::h_flex()

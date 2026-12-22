@@ -130,7 +130,7 @@ fn top(run: &Run, room: Pixels, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::v_flex()
         .flex_none()
         .child(line.child(summary).child(actions))
-        .children(run.close_reason().map(kit::secondary_text))
+        .children(run.close_block().map(kit::secondary_text))
 }
 
 pub(crate) fn loot_line(

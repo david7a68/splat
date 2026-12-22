@@ -11,7 +11,7 @@ pub(super) fn close_button(run: &Run, cx: &mut Context<SplatRoot>) -> kit::Butto
     let button = if super::is_running(run) {
         kit::Button::quiet("run-pause", "Pause fight")
     } else {
-        kit::Button::quiet("run-close", "Close fight").blocked(run.close_reason())
+        kit::Button::quiet("run-close", "Close fight").blocked(run.close_block())
     };
     button
         .density(Density::Read)
@@ -172,36 +172,28 @@ fn close_dialog(
     let loses_draft = super::loses_draft(root);
     let stranded = run.stranded_names();
     let loss = run.sync_loss();
-    let block = run.close_reason();
-    let conflict = run.sync_name(SyncState::Conflict);
+    let block = run.close_block();
+    let conflict = run.sync_name(SyncState::Conflict).is_some();
     let signed_out = run.sync_needs_sign_in() && (!stranded.is_empty() || loss.is_some());
-    let title = if not_saved.is_some() {
-        "This fight is not saved".to_owned()
-    } else if let Some(name) = &conflict {
-        format!("{name} has a sync conflict")
-    } else if !stranded.is_empty() || block.is_some() || loss.is_some() {
-        "Sync has not finished".to_owned()
-    } else {
-        format!("{verb} this fight?")
+    let unsent = !stranded.is_empty() || block.is_some() || loss.is_some() || conflict;
+    let title = match &not_saved {
+        Some(_) => "This fight is not saved".to_owned(),
+        None if unsent => "Sync has not finished".to_owned(),
+        None => format!("{verb} this fight?"),
     };
     let mut words: Vec<String> = Vec::new();
     if let Some(problem) = &not_saved {
         words.extend(run.copy_failure.clone());
-        words.push(problem.clone());
-        let changes = run.unsaved_summary();
-        let changes: Vec<_> = changes.iter().map(String::as_str).collect();
-        let changes = splat_campaign::encounter_run::some_names(&changes);
-        words.push(format!("{closing} loses these changes: {changes}."));
-    } else if conflict.is_some() {
-        let free = loss.is_none() && block.is_none();
-        words.extend(free.then(|| crate::encounter_run::view::CONFLICT_ADVICE.to_owned()));
-    } else if stranded.is_empty() {
-        words.push(run.close_note(root.app.run_has_pending_forms()).to_owned());
-    } else {
+        words.push(format!(
+            "{problem} {closing} loses everything since the last save."
+        ));
+    } else if !stranded.is_empty() {
         words.push(format!(
             "Changes for {} were not sent to D&D Beyond. The saved fight keeps HP, death saves and conditions for the next sync.",
             stranded.join(", ")
         ));
+    } else if !unsent {
+        words.push(run.close_note(root.app.run_has_pending_forms()).to_owned());
     }
     if loses_draft {
         words.push(format!(
@@ -209,11 +201,8 @@ fn close_dialog(
             run.draft_fields()
         ));
     }
-    if let Some(warning) = &loss {
-        words.push(warning.clone());
-        let advice = "Finish sync before closing to keep these changes.";
-        words.extend(block.is_none().then(|| advice.to_owned()));
-    }
+    words.extend(loss.clone());
+    words.extend(block.map(str::to_owned));
     let mut recovery = Vec::new();
     if signed_out {
         let connect = kit::Button::secondary("run-close-connect", "Connect D&D Beyond");
@@ -222,7 +211,7 @@ fn close_dialog(
             run.page.wants_sign_in = true;
         })));
     }
-    if conflict.is_some() {
+    if conflict {
         let review = kit::Button::secondary("run-close-review", "Review conflict");
         recovery.push(review.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
             if let Some(run) = root.app.encounters.run_mut() {
@@ -239,12 +228,11 @@ fn close_dialog(
             .child(kit::gap(theme::S))
             .child(kit::flex_row().gap(theme::S).children(recovery));
     }
-    let dialog = dialog.children(block.clone().map(kit::secondary_text));
     let not_saved = not_saved.is_some();
     let loses = loss.is_some() || loses_draft;
     let lose = (not_saved || loses).then(|| {
         kit::Button::destructive("run-close-lose", format!("{verb} and lose changes"))
-            .blocked(block.clone())
+            .blocked(block)
             .on_click(close(
                 move |run| not_saved || run.close_run().is_ok(),
                 true,

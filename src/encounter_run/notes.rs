@@ -1,7 +1,7 @@
 //! The run page's messages, each with what the DM can do about it.
 use super::{
-    Arrival, Command, Fault, FaultKind, MemberFault, Phase, Run, RunGroup, arrival_name,
-    roll_block_first, view::STAT_BLOCK_UNREAD,
+    Arrival, Command, Fault, FaultKind, Field, MemberFault, Participant, Phase, REST_LOG, Run,
+    RunGroup, arrival_name, roll_block_first, view::STAT_BLOCK_UNREAD,
 };
 use crate::content::{Entry, Reference};
 use crate::design::Tone;
@@ -92,9 +92,7 @@ impl Run {
         if self.state.phase != Phase::Setup {
             return notes;
         }
-        let Some(carried) = &self.carried else {
-            return notes;
-        };
+        let carried = &self.carried;
         if !carried.missing.is_empty() {
             let words = format!(
                 "Could not read the run of {}, so that fight’s HP did not carry over.",
@@ -104,10 +102,7 @@ impl Run {
         }
         if !self.back_to_sheets().is_empty() {
             let (words, choice) = if carried.saved {
-                (
-                    "Party HP is full after the long rest.".into(),
-                    "Use the saved HP",
-                )
+                (REST_LOG.to_owned(), "Use the saved HP")
             } else {
                 let from = &carried.from;
                 (
@@ -220,8 +215,7 @@ impl Run {
                     .map(|group| group.path.clone());
             }
             Fix::UseSheets => {
-                let saved = self.carried.as_ref().is_some_and(|carried| carried.saved);
-                let (label, line) = if saved {
+                let (label, line) = if self.carried.saved {
                     ("use saved HP", "Party HP set to the saved values.")
                 } else {
                     ("HP from the sheets", "Party HP set from the sheets.")
@@ -240,11 +234,13 @@ impl Run {
 
     pub fn setup_blocked(&self) -> Option<String> {
         let typed = || {
-            self.setup_inputs.iter().find_map(|(&index, value)| {
-                let row = self.rows().get(index).filter(|row| row.present)?;
-                let words = format!("Enter a whole initiative total for {}.", row.shown_name());
-                Self::invalid_total(value).then_some(words)
-            })
+            let mut rows = self.rows().iter().filter(|p| p.present);
+            let bad = |p: &&Participant| {
+                let words = self.typed(&p.key, Field::Total);
+                words.is_some_and(Self::invalid_total)
+            };
+            let name = rows.find(bad)?.shown_name();
+            Some(format!("Enter a whole initiative total for {name}."))
         };
         let faults = !self.roster_faults.is_empty();
         faults

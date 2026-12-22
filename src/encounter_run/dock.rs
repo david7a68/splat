@@ -10,19 +10,6 @@ pub(super) enum StandaloneRoll {
     },
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct EffectField {
-    pub words: String,
-    pub error: Option<String>,
-}
-
-impl EffectField {
-    pub fn edit(&mut self, words: &str) {
-        self.words = words.to_owned();
-        self.error = None;
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     Damage,

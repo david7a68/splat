@@ -392,9 +392,11 @@ impl Run {
                 &[index] => now[index].name.clone(),
                 _ => crate::design::count(choices.len(), "character", "characters"),
             };
-            let mut step = Step::new(state, format!("D&D Beyond values for {who}"));
-            step.from_sheet = true;
-            step
+            Step {
+                state,
+                label: format!("D&D Beyond values for {who}"),
+                ..Step::default()
+            }
         });
         self.steps = kept;
         if !dropped.is_empty() {
@@ -419,10 +421,6 @@ impl Run {
     }
 
     pub(super) fn note_sheets(&mut self, sheets: &[(String, String)], removed: usize) {
-        self.undo_boundary = Some(match sheets {
-            [(name, _)] => format!("Nothing to undo since {name}’s sheet changed"),
-            _ => "Nothing to undo since the sheets changed".to_owned(),
-        });
         let line = |(name, words): &(String, String)| format!("{name}’s sheet changed: {words}");
         if sheets.is_empty() {
             return;
@@ -482,16 +480,8 @@ impl Run {
             .collect()
     }
 
-    pub fn pending_sync_names(&self) -> Vec<String> {
-        self.sync_names(CombatSync::pending_work)
-    }
-
     pub fn pending_sync(&self) -> bool {
         self.syncs.values().any(CombatSync::pending_work)
-    }
-
-    pub fn unsent_only_here_names(&self) -> Vec<String> {
-        self.sync_names(CombatSync::unsent_only_here)
     }
 
     pub fn stranded_names(&self) -> Vec<String> {

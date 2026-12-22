@@ -569,7 +569,7 @@ impl Splat {
 
     fn road_fight(&mut self) -> sessions::page::RoadFight {
         sessions::page::RoadFight {
-            source: self.encounters.run().map(encounter_run::Run::source),
+            source: self.encounters.run().map(|run| run.source),
             targets: self.encounters.plan_kept().names,
             runs: self.encounters.saved_runs(),
         }

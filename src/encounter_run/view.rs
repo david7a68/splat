@@ -1,6 +1,6 @@
 //! What the run page and its keys do and say.
-use super::{Command, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
-use crate::combat_sync::SyncState;
+use super::{Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
+use crate::combat_sync::{CombatSync, SyncState};
 use crate::design::{self, Status, colors, icons};
 use crate::encounter_settings::Grouping;
 
@@ -52,7 +52,7 @@ fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command
     }
 }
 
-pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
+pub fn pending_words(sync: &CombatSync) -> String {
     if sync.awaiting_action() {
         return "D&D Beyond has not confirmed this request. Check the sheet before trying again."
             .into();
@@ -118,14 +118,6 @@ impl Run {
             C::Note(index, _) => self.rows().get(*index).map(|p| p.key.clone()),
             _ => None,
         };
-        let rolled = match &command {
-            C::RollInitiative(index) => vec![*index],
-            C::InitiativeBy(index, _) => super::start::creature_rows(&self.state, *index),
-            C::RollNpcs(_) => (0..self.rows().len())
-                .filter(|&i| self.rows()[i].npc)
-                .collect(),
-            _ => Vec::new(),
-        };
         if let Err(error) = self.apply(command) {
             let said = self
                 .save_problem()
@@ -133,11 +125,8 @@ impl Run {
             self.error = (!said).then_some(error);
             return false;
         }
-        for index in rolled {
-            self.setup_inputs.remove(&index);
-        }
         if let Some(key) = noted {
-            self.note_fields.remove(&key);
+            self.take_typed(&key, Field::Note);
             self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
         } else if turn || (self.page.lookup_open && !keeps_keyboard) {
             self.follow_with_keyboard();
@@ -220,17 +209,20 @@ impl Run {
     }
 
     pub fn total_text(&self, index: usize) -> String {
-        let kept = || self.rows()[index].initiative.map(|n| n.to_string());
-        let typed = self.totals.get(&self.rows()[index].key).cloned();
-        typed.or_else(kept).unwrap_or_default()
+        let p = &self.rows()[index];
+        match self.typed(&p.key, Field::Total) {
+            Some(typed) => typed.to_owned(),
+            None => p.initiative.map_or_else(String::new, |n| n.to_string()),
+        }
     }
 
     pub fn edit_total(&mut self, index: usize, words: &str) {
-        let p = &self.state.participants[index];
-        if Self::invalid_total(words) || design::parse_signed(words) != p.initiative {
-            self.totals.insert(p.key.clone(), words.to_owned());
-        } else {
-            self.totals.remove(&p.key);
+        let p = &self.rows()[index];
+        let (key, new) = (p.key.clone(), design::parse_signed(words) != p.initiative);
+        self.type_in(&key, Field::Total, words);
+        if self.state.phase == Phase::Setup && new && !Self::invalid_total(words) {
+            let total = design::parse_signed(words);
+            self.run_command(Command::Initiative(index, total));
         }
     }
 
@@ -246,9 +238,7 @@ impl Run {
         {
             return;
         }
-        let key = self.rows()[index].key.clone();
-        self.totals.remove(&key);
-        self.page.live_initiative = None;
+        self.cancel_total(index);
         self.page.return_to_side();
     }
 
@@ -261,7 +251,7 @@ impl Run {
 
     pub fn cancel_total(&mut self, index: usize) {
         let key = self.rows()[index].key.clone();
-        self.totals.remove(&key);
+        self.take_typed(&key, Field::Total);
         self.page.live_initiative = None;
     }
 
@@ -280,8 +270,7 @@ impl Run {
     fn focus_missing(&mut self, mut rows: impl Iterator<Item = usize>) {
         let missing = rows.find(|i| {
             let p = &self.rows()[*i];
-            let invalid = |words: &String| Self::invalid_total(words);
-            p.present && (p.initiative.is_none() || self.setup_inputs.get(i).is_some_and(invalid))
+            p.present && (p.initiative.is_none() || Self::invalid_total(&self.total_text(*i)))
         });
         if let Some(index) = missing {
             self.focus_row(index, RowFocus::SetupTotal);
@@ -438,18 +427,19 @@ impl Run {
     }
 
     pub fn submit_effect(&mut self, key: &str) {
-        let Some((index, field)) = self.row_of(key).zip(self.effect_fields.get_mut(key)) else {
+        let Some(index) = self.row_of(key) else {
             return;
         };
-        let typed = field.words.trim().to_owned();
-        let command = other_effect_command(&self.state.participants[index], index, typed.clone());
+        let typed = self.typed(key, Field::Effect).unwrap_or_default().trim();
+        let typed = typed.to_owned();
+        let command = other_effect_command(&self.rows()[index], index, typed.clone());
         if !typed.is_empty()
-            && let Err(reason) = self.apply(command)
+            && let Err(why) = self.apply(command)
         {
-            self.effect_fields.entry(key.to_owned()).or_default().error = Some(reason);
+            self.effect_refused = Some((typed, why));
             return;
         }
-        self.effect_fields.remove(key);
+        self.take_typed(key, Field::Effect);
         self.page.effect_open.take_if(|open| open == key);
         if self.state.phase == Phase::Running {
             self.follow_with_keyboard();
@@ -462,7 +452,6 @@ impl Run {
         }
         self.set_key_row(row);
         let key = self.rows()[row].key.clone();
-        self.effect_fields.entry(key.clone()).or_default();
         self.focus_row(row, RowFocus::InlineEffect);
         self.page.effect_open = Some(key);
     }
@@ -482,24 +471,6 @@ impl Run {
         }
     }
 
-    pub fn close_reason(&self) -> Option<String> {
-        let general = self.close_block()?;
-        let conflict = |sync: &&crate::combat_sync::CombatSync| sync.state() == SyncState::Conflict;
-        let conflicts = self.syncs.values().filter(conflict).count();
-        let blocks = self.syncs.values().filter(|sync| sync.blocks_close());
-        let pending = blocks.filter(|sync| !conflict(sync)).count();
-        let parts = [
-            design::count(conflicts, "conflict", "conflicts"),
-            design::count(pending, "pending change", "pending changes"),
-        ];
-        let parts: Vec<_> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-        Some(if parts.is_empty() {
-            general.to_owned()
-        } else {
-            format!("Settle {} first.", parts.join(" and "))
-        })
-    }
-
     pub fn request_close(&mut self) -> bool {
         if self.closes_without_asking() {
             self.close_run().is_ok()
@@ -510,10 +481,8 @@ impl Run {
     }
 
     pub fn closes_without_asking(&self) -> bool {
-        !self.fault.is_some()
-            && self.stranded_names().is_empty()
-            && self.unsent_only_here_names().is_empty()
-            && self.close_block().is_none()
+        let unsent = |sync: &CombatSync| sync.stranded() || sync.unsent_only_here();
+        self.fault.is_none() && self.sync_names(unsent).is_empty() && self.close_block().is_none()
     }
 
     pub fn close_run(&mut self) -> Result<(), String> {
@@ -577,7 +546,7 @@ impl Run {
         if p.hp().is_some() && p.hp() == p.max_hp {
             return Err("Already at full HP.".to_owned());
         }
-        let words = self.heal_fields.get(key).map_or("", String::as_str);
+        let words = self.typed(key, Field::Heal).unwrap_or_default();
         match super::dock::Amount::read(words)?.act(Some(super::dock::Act::Heal))? {
             (_, 0) => Err("Type a whole number above 0 to heal.".to_owned()),
             (_, amount) => Ok((index, amount)),
@@ -588,7 +557,7 @@ impl Run {
         match self.setup_heal(key) {
             Ok((index, amount)) => {
                 if self.try_command(Command::Heal(index, amount)) {
-                    self.heal_fields.remove(key);
+                    self.take_typed(key, Field::Heal);
                 }
             }
             Err(reason) => self.error = Some(reason),
@@ -597,19 +566,19 @@ impl Run {
 
     pub fn add_note(&mut self, key: &str) {
         if let Some(index) = self.row_of(key).filter(|_| !self.ended())
-            && let Some(words) = self.note_fields.get(key).cloned()
+            && let Some(words) = self.typed(key, Field::Note)
             && !words.trim().is_empty()
         {
-            self.run_command(Command::Note(index, words));
+            self.run_command(Command::Note(index, words.to_owned()));
         }
     }
 
     pub fn set_tag(&mut self, key: &str) {
         if let Some(index) = self.row_of(key)
-            && let Some(words) = self.tag_fields.get(key).cloned()
-            && self.try_command(Command::Tag(index, words))
+            && let Some(words) = self.typed(key, Field::Tag)
+            && self.try_command(Command::Tag(index, words.to_owned()))
         {
-            self.tag_fields.remove(key);
+            self.take_typed(key, Field::Tag);
         }
     }
 

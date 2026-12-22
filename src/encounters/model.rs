@@ -1804,11 +1804,7 @@ impl Encounters {
                     .is_none_or(|path| path != run.path),
             )
         });
-        let follows = self
-            .run
-            .as_ref()
-            .map(crate::encounter_run::Run::source)
-            .is_some_and(|source| source == draft_id);
+        let follows = self.run.as_ref().is_some_and(|run| run.source == draft_id);
         let setup = own_open
             && self.run.as_ref().is_some_and(|run| {
                 matches!(

@@ -1,7 +1,5 @@
 //! Loot at the end of a fight: each `Roll` line rolls once, and the rewards list it.
 use super::{Command, Run, State};
-use crate::design::memo::Revision;
-use crate::library::view::Links;
 use crate::roll_table::TableRoll;
 use splat::content::loot::Loot;
 pub use splat_session_records::rewards::{Holder, Rewards, place, plain_roll};
@@ -12,8 +10,7 @@ use splat_campaign::loot::Sources;
 use std::sync::Arc;
 
 pub struct LootPick {
-    revision: Revision,
-    sources: Option<(Revision, Arc<Sources>)>,
+    sources: Option<Arc<Sources>>,
     place: String,
     owner: String,
     key: String,
@@ -26,25 +23,17 @@ impl LootPick {
     }
 
     pub fn problem(&self) -> Option<String> {
-        let (_, sources) = self.sources.as_ref()?;
-        sources.problem(&self.key)
+        self.sources.as_ref()?.problem(&self.key)
     }
 
     pub fn dice(&self) -> Option<&str> {
-        let (_, sources) = self.sources.as_ref()?;
-        Some(&sources.table(&self.key)?.dice)
+        Some(&self.sources.as_ref()?.table(&self.key)?.dice)
     }
 
     fn prepare(&self, run: &Run) -> Result<LootRoll, String> {
-        if self.revision != run.revision.revision() {
-            return Err("The fight changed. Choose the loot again.".into());
-        }
-        let (Some((revision, _)), Some(index)) = (&self.sources, &run.content) else {
-            return Err("The campaign’s notes are still loading. Roll again in a moment.".into());
-        };
-        if *revision != index.revision() {
-            return Err("The loot tables changed. Choose the loot again.".into());
-        }
+        let index = run.content.as_ref();
+        let index =
+            index.ok_or("The campaign’s notes are still loading. Roll again in a moment.")?;
         Ok(LootRoll {
             place: self.place.clone(),
             owner: self.owner.clone(),
@@ -128,10 +117,7 @@ impl Run {
     }
 
     pub fn loot_lines<'a>(&'a self, holder: &'a Holder) -> impl Iterator<Item = LootLine<'a>> {
-        let sources = self
-            .content
-            .as_ref()
-            .map(|index| (index.revision(), index.loot_sources()));
+        let sources = self.content.as_ref().map(|index| index.loot_sources());
         holder.lines.iter().enumerate().map(move |(at, line)| {
             let Loot::Roll { times, key } = Loot::parse(line) else {
                 return LootLine::Text(line);
@@ -141,7 +127,6 @@ impl Run {
                 return LootLine::Found { key, times, found };
             }
             LootLine::Waiting(LootPick {
-                revision: self.revision.revision(),
                 sources: sources.clone(),
                 place,
                 owner: holder.name.clone(),

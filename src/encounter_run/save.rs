@@ -8,7 +8,6 @@ pub(super) struct Storage {
     pub root: PathBuf,
     pub campaign: Uuid,
     pub baseline: Option<(Arc<[u8]>, Print)>,
-    saved_lines: usize,
 }
 
 #[derive(Clone)]
@@ -29,31 +28,14 @@ impl Fault {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Step {
     pub state: State,
     pub label: String,
-    pub from_sheet: bool,
     pub id: u64,
     pub arrival: Option<Arrival>,
-    pub planned: bool,
     pub cast: Option<rolling::Cast>,
     pub file: Option<Arc<[u8]>>,
-}
-
-impl Step {
-    pub fn new(state: State, label: String) -> Self {
-        Self {
-            state,
-            label,
-            from_sheet: false,
-            id: 0,
-            arrival: None,
-            planned: false,
-            cast: None,
-            file: None,
-        }
-    }
 }
 
 impl Storage {
@@ -64,13 +46,12 @@ impl Storage {
             root,
             campaign,
             baseline: None,
-            saved_lines: 0,
         }
     }
 
-    pub fn holds(&mut self, bytes: Arc<[u8]>, lines: usize) {
-        self.baseline = Some((bytes.clone(), Print::of(&bytes)));
-        self.saved_lines = lines;
+    pub fn holds(&mut self, bytes: Arc<[u8]>) {
+        let print = Print::of(&bytes);
+        self.baseline = Some((bytes, print));
     }
 
     pub fn bytes(&self) -> Option<&Arc<[u8]>> {
@@ -143,7 +124,7 @@ impl Run {
             return Err(words);
         }
         if let Some(storage) = &mut self.storage {
-            storage.holds(bytes, state.log.len());
+            storage.holds(bytes);
         }
         (self.unsaved, self.fault) = (false, None);
         (self.undo_refused, self.copy_failure) = (None, None);
@@ -204,11 +185,10 @@ impl Run {
 
     pub fn keep_this_run(&mut self) -> Result<(), String> {
         self.copy_failure = None;
-        let lines = self.state.log.len();
         let storage = self.storage.as_mut();
         let storage = storage.ok_or("This run has no save location.")?;
         match fs::read(&storage.path) {
-            Ok(bytes) => storage.holds(bytes.into(), lines),
+            Ok(bytes) => storage.holds(bytes.into()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => storage.baseline = None,
             Err(e) => {
                 let words = splat_content::file_fault::on_read(&storage.path)(e);
@@ -252,7 +232,7 @@ impl Run {
         })?
         .into();
         copy.write(&bytes).map_err(|fault| fault.words())?;
-        copy.holds(bytes, self.state.log.len());
+        copy.holds(bytes);
         self.copied = copy.path.parent().map(|folder| {
             splat_campaign::changes::Seen::begin([(folder, &splat_campaign::changes::ANY)])
         });
@@ -274,18 +254,6 @@ impl Run {
 
     pub fn path(&self) -> Option<&Path> {
         self.storage.as_ref().map(|storage| storage.path.as_path())
-    }
-
-    pub fn unsaved_summary(&self) -> Vec<String> {
-        let saved = self.storage.as_ref().map_or(0, |file| file.saved_lines);
-        let new = |step: &&Step| step.state.log.len() >= saved;
-        let steps = self.steps.iter().filter(new);
-        let changes: Vec<_> = steps.map(|step| step.label.clone()).collect();
-        if changes.is_empty() {
-            vec!["everything since the last save".to_owned()]
-        } else {
-            changes
-        }
     }
 }
 
@@ -338,7 +306,7 @@ impl Run {
         self.write_state(&state, step.file)
             .map_err(|why| format!("“{}” was not {act}. {why}", step.label))?;
         self.unsaved = self.storage.is_none();
-        let state = std::mem::replace(&mut self.state, state);
+        let state = self.install(state);
         let started = state.phase != Phase::Running && self.state.phase == Phase::Running;
         let turn = step.label == NEXT_STEP;
         let there = Step {
@@ -362,7 +330,7 @@ impl Run {
             self.undo_refused = None;
             self.added.clear();
             let cast = there.cast.clone();
-            if there.label == END_STEP || there.planned {
+            if there.label == END_STEP {
                 self.undone.clear();
             } else {
                 self.undone.push(there);
@@ -374,7 +342,6 @@ impl Run {
                 self.resume_cast(cast);
             }
         }
-        self.last_initiative = None;
         self.forget_removed_participants();
         let untouched = self.page.follows_turn
             && self.armed().is_none()
@@ -386,6 +353,19 @@ impl Run {
         }
         self.error = None;
         Ok(())
+    }
+
+    /// A typed total goes when its row gets another one.
+    pub(super) fn install(&mut self, state: State) -> State {
+        let old = std::mem::replace(&mut self.state, state);
+        for (was, now) in old.participants.iter().zip(&self.state.participants) {
+            let total = (now.key.clone(), Field::Total);
+            let stays = |words: &String| crate::design::parse_signed(words) == now.initiative;
+            if was.initiative != now.initiative && !self.typed.get(&total).is_some_and(stays) {
+                self.typed.remove(&total);
+            }
+        }
+        old
     }
 
     pub(super) fn with_confirmations(&self, snapshot: &State) -> State {
@@ -403,10 +383,8 @@ impl Run {
         self.page
             .focus
             .take_if(|focus| matches!(focus, FocusTarget::Row(key, _) if !keys.contains(key)));
-        self.totals.retain(|key, _| keys.contains(key));
         self.syncs.retain(|index, _| *index < count);
         self.sync_shadows.retain(|index, _| *index < count);
-        self.setup_inputs.retain(|index, _| *index < count);
         self.page.keep_fields(count);
         self.sheet_for = self.sheet_for.filter(|index| *index < count);
         self.forget_removed_rollers();
@@ -437,9 +415,5 @@ impl Run {
 
     pub fn undo_continues(&self) -> bool {
         self.last_step() == Some(END_STEP)
-    }
-
-    pub fn empty_undo_reason(&self) -> &str {
-        self.undo_boundary.as_deref().unwrap_or("Nothing to undo")
     }
 }

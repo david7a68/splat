@@ -1,5 +1,5 @@
 //! The saved runs of a campaign, read again only where their files changed.
-use super::{RunFile, RunFolder, RunFolderFault, UnreadCause, UnreadRunFile};
+use super::{Run, RunFolder, RunFolderFault, UnreadRunFile};
 use crate::file_batch::BytesPrint;
 use splat_campaign::encounter_run::party_hp;
 use splat_session_records::{saved_runs::Observation, stamp::Stamp};
@@ -85,19 +85,25 @@ impl Files {
         if meta.as_ref().is_err_and(gone) {
             return self.remove(path);
         }
-        let meta = meta.ok();
-        let not_a_file = meta.as_ref().is_some_and(|meta| !meta.is_file());
-        let stamp = meta.as_ref().map(Stamp::of).filter(|_| !not_a_file);
-        let runs = &self.listing.runs;
-        let kept = runs.observed_file(path).and_then(|file| file.stamp);
-        let unread = self.listing.unread.get(path).map(|file| file.cause);
-        if (stamp.is_some() && kept == stamp)
-            || (not_a_file && unread == Some(UnreadCause::NotAFile))
-        {
+        let meta = meta.ok().filter(std::fs::Metadata::is_file);
+        let stamp = meta.as_ref().map(Stamp::of);
+        let kept = self.listing.runs.observed_file(path);
+        if stamp.is_some() && kept.and_then(|file| file.stamp) == stamp {
+            return;
+        }
+        let read = match &meta {
+            Some(_) => Run::open(path, campaign),
+            None => Err("This is not a file that Splat can read.".to_owned()),
+        };
+        let unread = read.as_ref().err().map(|why| UnreadRunFile::new(path, why));
+        if unread.is_some() && self.listing.unread.get(path) == unread.as_ref() {
             return;
         }
         self.remove(path);
         self.changed = true;
+        if let Some(file) = unread {
+            self.listing.unread.insert(path.to_owned(), file);
+        }
         let mut seen = Observation {
             campaign,
             stamp: stamp.filter(|stamp| stamp.settled(now)),
@@ -105,36 +111,22 @@ impl Files {
             party: Default::default(),
             print: None,
         };
-        let file = if not_a_file {
-            let detail = "This is not a regular file.";
-            RunFile::Unread(UnreadRunFile::new(path, UnreadCause::NotAFile, detail))
-        } else {
-            RunFile::read(path, campaign)
-        };
-        match file {
-            RunFile::Read(run) => {
-                let saved_at = meta.as_ref().and_then(crate::hermetic::modified_time);
-                seen.id = Some(run.id);
-                seen.party = party_hp(run.state());
-                let bytes = run.storage.as_ref().and_then(|file| file.bytes());
-                seen.print = bytes.map(|bytes| BytesPrint::of(bytes));
-                let row = Row {
-                    id: run.id,
-                    source: run.source,
-                    copy: run.recovery.copy_number,
-                    original: run.recovery.copied_from,
-                    marked: false,
-                };
-                self.rows.insert(path.to_owned(), row);
-                let info = run.info(path.to_owned(), saved_at, true);
-                self.listing.runs.insert(info, run.recovery.closed_order);
-            }
-            RunFile::Unread(file) => {
-                if file.cause == UnreadCause::Open {
-                    seen.stamp = None;
-                }
-                self.listing.unread.insert(path.to_owned(), file);
-            }
+        if let Ok(run) = read {
+            seen.id = Some(run.id);
+            seen.party = party_hp(run.state());
+            let bytes = run.storage.as_ref().and_then(|file| file.bytes());
+            seen.print = bytes.map(|bytes| BytesPrint::of(bytes));
+            let row = Row {
+                id: run.id,
+                source: run.source,
+                copy: run.recovery.copy_number,
+                original: run.recovery.copied_from,
+                marked: false,
+            };
+            self.rows.insert(path.to_owned(), row);
+            let saved_at = meta.as_ref().and_then(crate::hermetic::modified_time);
+            let info = run.info(path.to_owned(), saved_at, true);
+            self.listing.runs.insert(info, run.recovery.closed_order);
         }
         self.listing.runs.observe(path.to_owned(), seen);
     }
@@ -179,44 +171,38 @@ impl Files {
     }
 
     fn folder(&mut self) -> RunFolder {
-        if !std::mem::take(&mut self.changed) {
-            return self.listing.clone();
-        }
-        let mut twins: BTreeMap<Uuid, Vec<&Path>> = BTreeMap::new();
-        let mut copied = BTreeSet::new();
-        for (path, row) in &self.rows {
-            twins.entry(row.id).or_default().push(path);
-            copied.extend(row.original);
-        }
-        let mut marks = Vec::new();
-        for (path, row) in &self.rows {
-            let duplicate = match twins[&row.id].as_slice() {
-                [a, b, ..] => {
-                    format!("Duplicate identity: {}, {} · ", a.display(), b.display())
-                }
-                _ => String::new(),
-            };
-            let copied = copied.contains(&row.id);
-            if row.marked || copied || !duplicate.is_empty() {
-                marks.push((path.clone(), duplicate, copied));
-            }
-        }
-        for (path, duplicate, copied) in marks {
-            let Some(row) = self.rows.get_mut(&path) else {
-                continue;
-            };
-            row.marked = copied || !duplicate.is_empty();
-            let copy = format!("Copy {} · ", row.copy);
-            self.listing.runs.relabel(&path, |label| {
-                if copied {
-                    let changed = crate::design::save_row::SaveWord::ChangedOnDisk.words();
-                    let at = if row.copy == 0 { 0 } else { copy.len() };
-                    label.insert_str(at, &format!("{changed} · "));
-                }
-                label.insert_str(0, &duplicate);
-            });
+        if std::mem::take(&mut self.changed) {
+            self.mark();
         }
         self.listing.clone()
+    }
+
+    /// Name the files with one identity, and the runs whose file changed under them.
+    fn mark(&mut self) {
+        let mut twins: BTreeMap<Uuid, Vec<String>> = BTreeMap::new();
+        for (path, row) in &self.rows {
+            let files = twins.entry(row.id).or_default();
+            files.push(path.display().to_string());
+        }
+        let copied: BTreeSet<Uuid> = self.rows.values().filter_map(|row| row.original).collect();
+        for (path, row) in &mut self.rows {
+            let twins = &twins[&row.id];
+            let (twin, copied) = (twins.len() > 1, copied.contains(&row.id));
+            if !row.marked && !twin && !copied {
+                continue;
+            }
+            row.marked = twin || copied;
+            self.listing.runs.relabel(path, |label| {
+                if copied {
+                    let changed = crate::design::save_row::SaveWord::ChangedOnDisk.words();
+                    label.insert_str(0, &format!("{changed} · "));
+                }
+                if twin {
+                    let files = twins.join(", ");
+                    label.insert_str(0, &format!("Duplicate identity: {files} · "));
+                }
+            });
+        }
     }
 }
 

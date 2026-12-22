@@ -59,6 +59,10 @@ pub enum Joins {
 
 type Did = (String, String);
 
+fn initiative_label(name: &str) -> String {
+    format!("initiative for {name}")
+}
+
 fn said(label: String, detail: &str) -> Did {
     let mut letters = label.chars();
     let first = letters.next().map(|c| c.to_uppercase().to_string());
@@ -85,12 +89,8 @@ impl Run {
         if self.ended() && !matches!(command, C::Loot(_) | C::Continue) {
             return Err("This encounter has ended. Continue the fight to change it.".into());
         }
-        let edit = match &command {
-            C::Initiative(index, _) if setup => Some(*index),
-            _ => None,
-        };
-        let live = match &command {
-            C::Initiative(index, Some(total)) if !setup => Some((*index, *total)),
+        let typed = match &command {
+            C::Initiative(index, total) => Some((*index, *total)),
             _ => None,
         };
         let (arrival, joins) = match &command {
@@ -100,8 +100,12 @@ impl Run {
             _ => (None, None),
         };
         let joins = joins.cloned();
-        let edited = edit.filter(|_| edit == self.last_initiative);
-        let edited = edited.and_then(|_| self.steps.last().cloned());
+        // Each key in a setup total is one more command: together they are one step.
+        let edited = self.steps.last().filter(|step| {
+            let row = typed.and_then(|(index, _)| self.rows().get(index));
+            setup && row.is_some_and(|p| step.label == initiative_label(&p.shown_name()))
+        });
+        let edited = edited.cloned();
         let before = match &edited {
             Some(step) => self.with_confirmations(&step.state),
             None => self.state.clone(),
@@ -132,30 +136,44 @@ impl Run {
         next.roll_results.extend(results);
         next.take_damage(damage);
 
-        let mut step = Step::new(before, label);
-        step.file = edited
-            .as_ref()
-            .map_or_else(|| self.file_now(), |step| step.file.clone());
-        step.arrival = arrival;
+        let file = match &edited {
+            Some(step) => step.file.clone(),
+            None => self.file_now(),
+        };
         if let Some(what) = &joins {
             let name = self.name.clone();
             self.write_state(&next, None)
                 .map_err(|why| format!("{what} was not added to {name}. {why}"))?;
         }
-        self.unsaved = joins.is_none() || self.storage.is_none();
         if edited.is_some() {
             self.steps.pop();
         }
-        self.state = next;
-        self.undone.clear();
-        let ended = step.state.phase == Phase::Running && self.ended();
-        let placed = live.map(|(index, total)| placed(&step.state, &self.state, index, total));
+        self.unsaved = joins.is_none() || self.storage.is_none();
+        let started = before.phase == Phase::Running;
         let cast_done = cast.is_some();
-        step.cast = cast;
-        self.push_step(step);
-        self.last_initiative = edit;
+        self.install(next);
+        self.undone.clear();
+        self.push_step(Step {
+            state: before,
+            label,
+            arrival,
+            cast,
+            file,
+            ..Step::default()
+        });
         (self.dock.reroll, self.dock.offer) = (None, None);
-        (self.notice, self.error) = (placed, None);
+        self.error = None;
+        self.notice = typed.filter(|_| !setup).map(|(index, total)| {
+            let name = self.rows()[index].shown_name();
+            let waits =
+                self.current() == Some(index) && State::moves_after_turn(&self.state).is_some();
+            let when = if waits {
+                " It moves when this turn ends."
+            } else {
+                ""
+            };
+            format!("{name} is at\u{a0}{}.{when}", display(total))
+        });
         if let Some(roll) = recharged {
             self.standalone = None;
             self.recharged = Some(Recharged {
@@ -168,7 +186,7 @@ impl Run {
         if cast_done {
             self.end_cast();
         }
-        if ended {
+        if started && self.ended() {
             self.page.show(Panel::Log);
         }
         if began {
@@ -212,9 +230,6 @@ impl Run {
                 )
             }
             C::HpBy(index, by) => {
-                if let Some(reason) = self.hp_choice_refusal(index, by) {
-                    return Err(reason);
-                }
                 let line = start::hp_by(next, index, by)?;
                 let word = start::hp_word(by);
                 said(
@@ -243,17 +258,11 @@ impl Run {
             C::Join(group, total, how) => {
                 let first = next.participants.len();
                 let by_hand = !matches!(how, Joins::Group);
-                let mut rule = self.initiative.clone();
-                if matches!(how, Joins::Member(_)) {
-                    rule.grouping = Grouping::Individual;
-                }
-                let (added, initiative) = join_group(next, &group, total, &rule, by_hand)?;
-                if let Joins::Member(Some(carry)) = &how {
-                    for p in &mut next.participants[first..] {
-                        p.carry_over(carry);
-                    }
-                }
-                let count = next.participants.len() - first;
+                let initiative = join_group(next, &group, total, &self.initiative, &how)?;
+                let added = &next.participants[first..];
+                let count = added.len();
+                let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
+                let added = names.join(", ");
                 let times = if by_hand && count > 1 {
                     format!("{count} × ")
                 } else {
@@ -311,41 +320,6 @@ impl Run {
             other => participant(next, other, ties)?,
         })
     }
-
-    pub fn hp_choice_refusal(&self, index: usize, by: start::HpBy) -> Option<String> {
-        let from_sheet = |i: usize| {
-            self.syncs.get(&i).is_some_and(|sync| {
-                let average = start::average_hp(&self.rows()[i]);
-                sync.ready() && (by == start::HpBy::Rolled || sync.max_hp() != average)
-            })
-        };
-        start::creature_hp_refusal(&self.state, index, by).or_else(|| {
-            let rows = start::creature_rows(&self.state, index);
-            let locked = rows.into_iter().any(from_sheet);
-            locked.then(|| MAX_FROM_SHEET.to_owned())
-        })
-    }
-}
-
-fn placed(before: &State, state: &State, index: usize, total: i64) -> String {
-    let p = &state.participants[index];
-    let place = |state: &State| state.order.iter().position(|i| *i == index);
-    let at = place(state).unwrap_or_default();
-    let acted = place(before).is_some_and(|at| at < before.cursor);
-    let when = if at == state.cursor && State::moves_after_turn(state).is_some() {
-        " It moves when this turn ends."
-    } else if at == state.cursor {
-        " The turn stays."
-    } else if !p.present {
-        ""
-    } else if at < state.cursor {
-        " It acts next round."
-    } else if acted {
-        " It acts again this round."
-    } else {
-        ""
-    };
-    format!("{} is at\u{a0}{total}.{when}", p.shown_name())
 }
 
 pub(super) fn several(next: &mut State, commands: Vec<Command>, ties: bool) -> Result<Did, String> {
@@ -479,10 +453,7 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             if elsewhere.is_some_and(|at| !State::in_place(state, at, ties, waiting)) {
                 State::take_place_in_order(state, index, ties, waiting);
             }
-            (
-                format!("initiative for {name}"),
-                format!(": {}", display(total)),
-            )
+            (initiative_label(&name), format!(": {}", display(total)))
         }
         C::Bonus(_, bonus) => {
             p.initiative_bonus = bonus;
@@ -495,8 +466,8 @@ fn participant(state: &mut State, command: Command, ties: bool) -> Result<Did, S
             let (die, total) = roll_initiative(&mut state.random, bonus, p.initiative_mode)?;
             p.initiative = Some(total);
             p.shared_roll = None;
-            let label = format!("initiative for {name}");
-            (label, format!(": {die} + {bonus} = {total}"))
+            let sum = format!(": {die} + {bonus} = {total}");
+            (initiative_label(&name), sum)
         }
         C::Presence(_, present) => {
             p.present = present;
@@ -593,56 +564,67 @@ fn roll_npcs(next: &mut State, grouping: Grouping) -> Result<String, String> {
     if next.phase != Phase::Setup {
         return Err("Initiative is fixed during combat.".into());
     }
-    let mut rolled: Vec<(String, Vec<usize>)> = Vec::new();
-    let mut scored: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, p) in next.participants.iter().enumerate().filter(|(_, p)| p.npc) {
-        if p.initiative_by == start::InitiativeBy::Score {
-            let key = roll_key(p, Grouping::Identical);
-            scored.entry(key).or_default().push(i);
-            continue;
-        }
-        let key = roll_key(p, grouping);
-        match rolled.iter_mut().find(|(other, _)| *other == key) {
-            Some((_, rows)) => rows.push(i),
-            None => rolled.push((key, vec![i])),
-        }
-    }
-    if rolled.is_empty() && scored.is_empty() {
+    let rows = next.participants.iter().enumerate();
+    let npcs: Vec<_> = rows.filter(|(_, p)| p.npc).map(|(at, _)| at).collect();
+    if npcs.is_empty() {
         return Err("No NPCs are marked for initiative.".into());
     }
-    let mut results = Vec::new();
-    for rows in scored.values() {
-        results.push(start::take_scores(next, rows)?);
-    }
-    for (_, rows) in rolled {
-        results.push(roll_block(next, &rows, |p| p.shown_name())?);
-    }
-    Ok(format!(
-        "NPC initiative — {}. {}",
-        grouping.label(),
-        results.join("; ")
-    ))
+    let results = roll_blocks(next, npcs, grouping)?;
+    Ok(format!("NPC initiative — {}. {results}", grouping.label()))
 }
 
-pub(super) fn roll_block(
-    state: &mut State,
-    rows: &[usize],
-    name: impl Fn(&Participant) -> String,
-) -> Result<String, String> {
-    let leader = &state.participants[rows[0]];
-    let bonus = leader.initiative_bonus;
-    let bonus = bonus.ok_or_else(|| format!("Set an initiative bonus for {}.", leader.name))?;
-    let (mode, key) = (leader.initiative_mode, leader.key.clone());
-    let (die, total) = roll_initiative(&mut state.random, bonus, mode)?;
-    let mut names = Vec::new();
+fn give_total(state: &mut State, rows: &[usize], total: i64) {
+    let key = state.participants[rows[0]].key.clone();
     for &row in rows {
         let p = &mut state.participants[row];
-        p.initiative = Some(total);
-        p.shared_roll = Some(key.clone());
-        names.push(name(p));
+        (p.initiative, p.shared_roll) = (Some(total), Some(key.clone()));
     }
-    let bonus = crate::design::signed(bonus);
-    Ok(format!("{}: {die} {bonus} = {total}", names.join(", ")))
+}
+
+/// Rows that share an initiative get one total, rolled or from their score.
+pub(super) fn roll_blocks(
+    state: &mut State,
+    rows: impl IntoIterator<Item = usize>,
+    grouping: Grouping,
+) -> Result<String, String> {
+    let score = |p: &Participant| p.initiative_by == start::InitiativeBy::Score;
+    let mut blocks: Vec<((bool, String), Vec<usize>)> = Vec::new();
+    for row in rows {
+        let p = &state.participants[row];
+        let by = if score(p) {
+            Grouping::Identical
+        } else {
+            grouping
+        };
+        let key = (score(p), roll_key(p, by));
+        match blocks.iter_mut().find(|(other, _)| *other == key) {
+            Some((_, block)) => block.push(row),
+            None => blocks.push((key, vec![row])),
+        }
+    }
+    let mut lines = Vec::new();
+    for (_, block) in blocks {
+        let names = block.iter().map(|row| &state.participants[*row]);
+        let names: Vec<_> = names.map(Participant::shown_name).collect();
+        let leader = &state.participants[block[0]];
+        let bonus = leader.initiative_bonus;
+        let bonus = bonus.ok_or_else(|| {
+            let name = leader.shown_name();
+            format!("{name} has no initiative bonus. Set one, or type a total.")
+        })?;
+        let (total, words) = if score(leader) {
+            let total = start::score(bonus);
+            (total, format!("score {total}"))
+        } else {
+            let mode = leader.initiative_mode;
+            let (die, total) = roll_initiative(&mut state.random, bonus, mode)?;
+            let bonus = crate::design::signed(bonus);
+            (total, format!("{die} {bonus} = {total}"))
+        };
+        give_total(state, &block, total);
+        lines.push(format!("{}: {words}", names.join(", ")));
+    }
+    Ok(lines.join("; "))
 }
 
 pub(super) fn roll_key(p: &Participant, grouping: Grouping) -> String {
@@ -749,66 +731,37 @@ fn group_member(
 
 fn group_initiative(
     state: &mut State,
-    added: &mut [Participant],
+    first: usize,
     total: Option<i64>,
     grouping: Grouping,
 ) -> Result<String, String> {
-    let shared = added[0].key.clone();
-    let share = |added: &mut [Participant], total| {
-        for p in added {
-            p.initiative = Some(total);
-            p.shared_roll = Some(shared.clone());
-        }
-    };
+    let rows: Vec<usize> = (first..state.participants.len()).collect();
     if let Some(total) = total {
-        share(added, total);
+        give_total(state, &rows, total);
         return Ok(format!("Initiative {total}, entered by the DM"));
     }
-    let roll = |random: &mut Random, p: &Participant| -> Result<(String, i64), String> {
-        let bonus = p
-            .initiative_bonus
-            .ok_or_else(|| format!("{} has no initiative bonus. Type a total instead.", p.name))?;
-        let (die, total) = roll_initiative(random, bonus, p.initiative_mode)?;
-        Ok((
-            format!("{die} {} = {total}", crate::design::signed(bonus)),
-            total,
-        ))
-    };
     let mut words = Vec::new();
-    match grouping {
-        Grouping::Identical | Grouping::Explicit => {
-            let (rolled, total) = roll(&mut state.random, &added[0])?;
-            share(added, total);
-            words.push(format!("Shared roll {rolled}"));
+    let mut to_roll = Vec::new();
+    for row in rows {
+        let p = &state.participants[row];
+        let mut held = state.participants[..first].iter();
+        let held = held.find(|other| {
+            grouping == Grouping::BySide
+                && (other.npc && other.side == p.side && other.initiative.is_some())
+        });
+        let Some((total, shared)) = held.map(|p| (p.initiative, p.shared_roll.clone())) else {
+            to_roll.push(row);
+            continue;
+        };
+        let joined = format!("Joins {} at\u{a0}{}", p.side, display(total));
+        if !words.contains(&joined) {
+            words.push(joined);
         }
-        Grouping::Individual => {
-            for p in added {
-                let (rolled, total) = roll(&mut state.random, p)?;
-                p.initiative = Some(total);
-                p.shared_roll = None;
-                words.push(format!("{}: {rolled}", p.name));
-            }
-        }
-        Grouping::BySide => {
-            let mut sides: BTreeMap<String, i64> = BTreeMap::new();
-            for p in added {
-                if !sides.contains_key(&p.side) {
-                    let same = |other: &&Participant| other.npc && other.side == p.side;
-                    let mut held = state.participants.iter().filter(same);
-                    let total = if let Some(total) = held.find_map(|other| other.initiative) {
-                        words.push(format!("Joins {} at\u{a0}{total}", p.side));
-                        total
-                    } else {
-                        let (rolled, total) = roll(&mut state.random, p)?;
-                        words.push(format!("{} rolled {rolled}", p.side));
-                        total
-                    };
-                    sides.insert(p.side.clone(), total);
-                }
-                p.initiative = sides.get(&p.side).copied();
-                p.shared_roll = Some(format!("side:{}", p.side));
-            }
-        }
+        let p = &mut state.participants[row];
+        (p.initiative, p.shared_roll) = (total, shared);
+    }
+    if !to_roll.is_empty() {
+        words.push(roll_blocks(state, to_roll, grouping)?);
     }
     Ok(words.join("; "))
 }
@@ -818,8 +771,8 @@ fn join_group(
     group: &RunGroup,
     total: Option<i64>,
     rule: &Initiative,
-    by_hand: bool,
-) -> Result<(String, String), String> {
+    how: &Joins,
+) -> Result<String, String> {
     let waiting = State::moves_after_turn(state);
     if let Some(problem) = &group.problem {
         return Err(format!("{}: {problem}", group.name));
@@ -842,31 +795,24 @@ fn join_group(
         ));
     }
     number_added(&state.participants, &mut added);
-    let mut initiative = group_initiative(state, &mut added, total, rule.grouping)?;
-    let tied = added.iter().find_map(|new| {
-        let total = new.initiative?;
-        let mut rows = state.order.iter().rev().map(|i| &state.participants[*i]);
-        let row = rows.find(|p| p.present && p.initiative == Some(total))?;
-        let first = roll_block_first(
-            state,
-            state.participants.iter().position(|p| p.key == row.key)?,
-        );
-        Some((state.participants[first].shown_name(), total))
-    });
-    if let Some((name, total)) = tied {
-        initiative.push_str(&format!(". Tied with {name} at\u{a0}{total}, placed after"));
-    }
-    let names: Vec<_> = added.iter().map(|p| p.name.clone()).collect();
     for p in &mut added {
         state.sides.admit(&p.side, &group.sides);
         if let Some(from) = &mut p.added_from {
             from.round = state.round;
-            if by_hand {
+            if !matches!(how, Joins::Group) {
                 from.group.clear();
             }
         }
+        if let Joins::Member(Some(carry)) = how {
+            p.carry_over(carry);
+        }
     }
     state.participants.extend(added);
+    let grouping = match how {
+        Joins::Member(_) => Grouping::Individual,
+        _ => rule.grouping,
+    };
+    let initiative = group_initiative(state, first, total, grouping)?;
     for index in first..state.participants.len() {
         state.order.push(index);
         if state.phase == Phase::Running {
@@ -876,7 +822,7 @@ fn join_group(
     if state.phase == Phase::Setup {
         State::sort_initiative(state, rule.roster_ties);
     }
-    Ok((names.join(", "), initiative))
+    Ok(initiative)
 }
 
 pub(crate) fn keyed(existing: &[Participant], rows: Vec<(Participant, u64)>) -> Vec<Participant> {

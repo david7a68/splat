@@ -145,7 +145,7 @@ fn top(
         .child(header::add_to_fight(run, cx).key("Ctrl+G"))
         .children(super::footer::sync_party(run, cx))
         .child(header::history(run, Density::Read, cx).flex_1());
-    let close = run.close_reason().map(kit::secondary_text);
+    let close = run.close_block().map(kit::secondary_text);
     kit::v_flex()
         .flex_none()
         .gap(theme::XS)
@@ -173,13 +173,9 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .items_end()
         .child(name)
         .child(div().w(slots).flex_none().child(initiative));
-    let bad = |index| {
-        run.setup_inputs
-            .get(&index)
-            .is_some_and(|words| Run::invalid_total(words))
-    };
-    let everyone_set = (0..people.len())
-        .all(|index| !people[index].present || (people[index].initiative.is_some() && !bad(index)));
+    let set =
+        |index: usize| people[index].initiative.is_some() && !Run::invalid_total(&run.total_text(index));
+    let everyone_set = (0..people.len()).all(|index| !people[index].present || set(index));
     let mut rank = 0;
     let mut places = vec![(None, None); people.len()];
     let mut shared = std::collections::HashMap::<&str, usize>::new();
@@ -365,7 +361,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
             menu = menu.item(
                 kit::MenuItem::new(words)
                     .checked(p.hp_by == by)
-                    .blocked(run.hp_choice_refusal(index, by))
+                    .blocked(start::creature_hp_refusal(run.state(), index, by))
                     .on_click(on_command(cx, Command::HpBy(index, by))),
             );
         }
@@ -395,9 +391,6 @@ fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
     let p = &run.state().participants[index];
     let number = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let mut parts = Vec::new();
-    if let Some(line) = run.roster_fault_line(p.row_key()) {
-        parts.push((format!("Line {line} not read"), c.result.error));
-    }
     let mut also = |on: bool, words: String| parts.extend(on.then_some((words, c.muted)));
     also(!p.tag.is_empty(), format!("Tag: {}", p.tag));
     let known = ["party", "enemies"].contains(&p.side.as_str());
@@ -419,25 +412,16 @@ fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
 
 fn initiative(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::TextField {
     let p = &run.state().participants[index];
-    let typed = run.setup_inputs.get(&index).filter(|text| {
-        Run::invalid_total(text) || crate::design::parse_signed(text) == p.initiative
-    });
-    let kept = || p.initiative.map_or_else(String::new, |n| n.to_string());
     let id = ElementId::Name(format!("run-setup-initiative-{}", p.key).into());
-    kit::TextField::new(id, typed.cloned().unwrap_or_else(kept))
+    kit::TextField::new(id, run.total_text(index))
         .name(format!("Initiative for {}", p.name))
         .tight()
         .focus(run.page.wants_row(&p.key, RowFocus::SetupTotal))
         .on_change(on_value(cx, move |run, words: &str| {
-            run.setup_inputs.insert(index, words.to_owned());
-            let total = crate::design::parse_signed(words);
-            if !Run::invalid_total(words) && total != run.state().participants[index].initiative {
-                run.run_command(Command::Initiative(index, total));
-            }
+            run.edit_total(index, words);
         }))
         .on_enter(on_run_plain(cx, move |run| {
-            let typed = run.setup_inputs.get(&index);
-            if !typed.is_some_and(|words| Run::invalid_total(words)) {
+            if !Run::invalid_total(&run.total_text(index)) {
                 run.initiative_entered(index);
             }
         }))
