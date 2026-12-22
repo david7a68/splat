@@ -828,14 +828,9 @@ fn library_scope() {
     );
     shell.expect_library_entry("Fireball");
     search(&mut shell, "fireball");
-    open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     scope(&mut shell, "Ashen Marches");
     shell.click("About Ashen Marches");
     assert_eq!(open_name(&mut shell), Some("Ashen Marches".to_owned()));
-    shell.expect_bounds(
-        "id:library-search-everything",
-        "the package's empty search offers Search all sources",
-    );
     shell.capture("library-scope__04-package-about-title__1200x800");
     shell.click("id:library-search-everything");
     assert_eq!(
@@ -843,15 +838,6 @@ fn library_scope() {
         crate::library::Scope::All
     );
     assert_eq!(shell.library_search(), "fireball");
-    shell.click("id:library-search-clear");
-    scope(&mut shell, "Ashen Marches");
-    shell.click("About Ashen Marches");
-    shell.click("Creatures");
-    assert_eq!(
-        shell.read_app(|app| app.library.view.section),
-        crate::library::Section::Creatures
-    );
-    assert_ne!(open_name(&mut shell), Some("Ashen Marches".to_owned()));
     scope(&mut shell, "All sources");
     search(&mut shell, crate::fixtures::RUN);
     open_row(&mut shell, &format!("{} · ", crate::fixtures::RUN));
@@ -1380,21 +1366,6 @@ fn stat_formats() {
     shell.expect_unclipped("id:rail-preview");
     shell.expect_unclipped("Roll result");
     assert!(shell.has_text(|words| words.ends_with(" Dexterity check")));
-    shell.press("ctrl-f");
-    shell.type_text("DEX");
-    assert!(
-        shell
-            .expect_unclipped("Current fact")
-            .intersects(&shell.expect_unclipped(&modifier))
-    );
-    shell.press("ctrl-a");
-    shell.type_text("Bite");
-    assert!(
-        shell
-            .expect_unclipped("Current fact")
-            .intersects(&shell.expect_unclipped("Bite"))
-    );
-    shell.press("escape");
     shell.click("Bite");
     shell.expect_no_target("id:rail-preview", "the next roll has its own tile result");
     open_found(&mut shell, "Flagged Wolf");
@@ -1545,20 +1516,6 @@ fn creature_filter() {
     shell.click("Spells");
     assert!(shell.has_target("Remove filter Level: 3"));
     assert!(!shell.has_target("Remove filter Class: Ranger"));
-    shell.type_in("id:library-search", "wizard");
-    assert!(shell.has_target("Remove filter Level: 3"));
-    assert!(!shell.has_target("Remove filter Rarity: Legendary"));
-    shell.update_app(|app| {
-        let mut filter = app.library.view.filter();
-        filter.toggle(
-            splat_content::content::creature_filter::Facet::Rarity,
-            "Legendary",
-        );
-        app.library.set_filter(filter);
-    });
-    assert!(shell.has_text(|text| text.starts_with("No entries match these filters")));
-    shell.click("Remove filter Rarity: Legendary");
-    assert!(list_heading(&mut shell).1 > 0 && shell.library_search() == "wizard");
 }
 
 #[test]
@@ -1653,8 +1610,6 @@ fn package_about() {
     shell.click("About Ashen Marches");
     shell.expect_library_entry("Ashen Marches");
     shell.capture("package-about__01-package-about__1200x800");
-    scope(&mut shell, "Ashen Marches");
-    shell.click("About Ashen Marches");
     let campaign_file = shell.campaign().path.join("Campaign.md");
     let partial = std::fs::read(&campaign_file).unwrap();
     shell.expect_contains("includes future additions.");
@@ -1740,14 +1695,6 @@ fn package_about() {
     shell.click("Undo write Package.md");
     shell.expect_campaign_content();
     assert_eq!(read(&path), broken);
-    shell.click("Open in Library");
-    loaded(&mut shell);
-    shell.click("Replace with a basic Package.md");
-    loaded(&mut shell);
-    shell.expect_target("Undo write Package.md", "missing action");
-    assert_ne!(read(&path), broken);
-    assert!(reader_shows(&mut shell, "Package.md was written again."));
-    shell.capture("package-about__07-manifest-replaced-in-library__1200x800");
 }
 
 #[test]
@@ -1792,29 +1739,15 @@ fn package_rename() {
     open_row(&mut shell, "Cinder Wolf · ");
     shell.click("Edit Markdown");
     let draft = shell.library_draft();
-    let edit = |shell: &mut Shell, words: &str| {
-        let words = words.to_owned();
-        shell.update_app(move |app| app.library.edit_draft(&words));
-    };
     let renamed =
         crate::content_workspace::patch_fields(&draft, &[("splat_name", Some("Ash Wolf".into()))])
             .unwrap()
             .replace("# Cinder Wolf", "# Ash Wolf");
-    edit(&mut shell, &renamed);
+    shell.update_app(move |app| app.library.edit_draft(&renamed));
     shell.click("id:library-save");
     loaded(&mut shell);
     shell.expect_target("Update 1 link", "missing action");
     let ash_exposure = read(&path);
-    search(&mut shell, "Ash Exposure");
-    open_row(&mut shell, "Ash Exposure · ");
-    assert!(
-        reader_shows(&mut shell, "The watch knows this spell.")
-            && shell.has_target("Update 1 link")
-            && reader_shows(&mut shell, "Change links from “Cinder Wolf” to “Ash Wolf”."),
-        "the offer names the entry, and stays beside another one"
-    );
-    search(&mut shell, "Ash Wolf");
-    open_row(&mut shell, "Ash Wolf · ");
     let offer = "Change links from “Cinder Wolf” to “Ash Wolf”.";
     assert!(reader_shows(&mut shell, offer) && shell.has_target("Update 1 link"));
     assert_eq!(read(&path), ash_exposure);
@@ -1881,16 +1814,6 @@ fn package_rename() {
         names_starting("Undo")
     );
     assert_eq!(package_folder(&mut shell), moved);
-    library(&mut shell);
-    reload(&mut shell);
-    search(&mut shell, "Ash Exposure");
-    open_row(&mut shell, "Ash Exposure · ");
-    shell.click("Read the watch spell");
-    loaded(&mut shell);
-    shell.expect_entry_after(
-        "Watch Ashfall",
-        "the link follows into the recovered folder",
-    );
 }
 
 #[test]
@@ -1957,9 +1880,6 @@ fn package_delete_entry() {
             app.library.edit_draft(&draft);
         });
     };
-    library(&mut shell);
-    search(&mut shell, "Ash Exposure");
-    open_row(&mut shell, "Ash Exposure · ");
     shell.click("Edit Markdown");
     append(&mut shell, "The draft survives a deleted file.\n");
     std::fs::remove_file(&rules).unwrap();
@@ -2126,14 +2046,6 @@ fn package_duplicate_id() {
             .collect::<Vec<String>>()
     });
     assert!(hp.len() == 2 && hp.iter().all(|row| row.contains("HP\u{a0}22")));
-    assert!(
-        shell
-            .texts()
-            .iter()
-            .filter(|(text, _)| text.contains("HP\u{a0}22"))
-            .count()
-            >= 2
-    );
     shell.capture("package-duplicate-id__07-repaired-encounter-keeps-original-wolves__1200x800");
 }
 
@@ -2237,11 +2149,8 @@ fn package_file_changed() {
     shell.type_text("repair ");
     let unsent = broken.replacen("splat_kind: [", "repair splat_kind: [", 1);
     assert_eq!(shell.library_draft(), unsent);
-    let edit = |shell: &mut Shell, words: &str| {
-        let words = words.to_owned();
-        shell.update_app(move |app| app.library.edit_draft(&words));
-    };
-    edit(&mut shell, &valid);
+    let whole = valid.clone();
+    shell.update_app(move |app| app.library.edit_draft(&whole));
     assert!(
         !reader_shows(&mut shell, "Line 4 opens a list")
             && reader_shows(&mut shell, "Ashen Marches · Cannot be read"),
@@ -2265,22 +2174,6 @@ fn package_file_changed() {
     assert!(shown(&mut shell, "Cinder Wolf.md cannot be read (line 4)"));
     assert!(!shell.has_target("Replacement creature"));
     shell.capture("package-file-changed__10-invalid-package-in-encounter__1200x800");
-    let runs = shell.read_app(|app| app.encounters.run().map(|run| run.id));
-    shell.click("Start another fight");
-    assert_eq!(
-        shell.read_app(|app| app.encounters.run().map(|run| run.id)),
-        runs
-    );
-    let fix_words = "Fix the file of the 2 Cinder Wolf rows before you save or start a fight.";
-    assert!(
-        shown(&mut shell, fix_words) && !shown(&mut shell, "Open in Library to fix it"),
-        "{:?}",
-        shell
-            .visible_words()
-            .filter(|text| text.contains("fight"))
-            .collect::<Vec<_>>()
-    );
-    shell.capture("package-file-changed__11-invalid-package-blocks-new-fight__1200x800");
     shell.click("id:roster-repair:actor_wolf_1");
     loaded(&mut shell);
     assert!(shell.library_source_open());

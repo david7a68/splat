@@ -427,6 +427,37 @@ fn a_link_or_the_history_opens_beside_a_draft() {
 }
 
 #[test]
+fn a_campaign_file_and_a_package_file_with_one_path_and_id_stay_apart() {
+    let mut bench = Bench::new(&["Watch", "Ash"]);
+    let package = bench.read("Watch.md");
+    let own = bench.campaign.path.join("Watch.md");
+    fs::write(&own, &package).unwrap();
+    bench.library.reload(&bench.ctx, &bench.campaigns);
+    bench.frame();
+    let notes = &bench.library.loaded.as_ref().unwrap().notes;
+    let at = |note: &Note| note.path == "Watch.md" && matches!(note.owner, Owner::Campaign(_));
+    let at = notes.iter().position(at).unwrap();
+    bench.library.press(at);
+    let place = bench.library.place().unwrap();
+    bench.open("Ash.md");
+    assert!(bench.library.open_place(&place));
+    assert_eq!(bench.library.open_file().as_ref(), Some(&own), "Back");
+    bench.watch();
+    assert_eq!(bench.library.open_file().as_ref(), Some(&own), "a reload");
+
+    let mut drafts = Drafts::new(Some(bench.campaign.id));
+    let draft = package.clone() + "My words.\n";
+    bench.library.set_source(true);
+    bench.library.edit_draft(&draft);
+    restart(&mut bench, &mut drafts, |_| {});
+    assert_eq!(bench.library.open_file().as_ref(), Some(&own), "a crash");
+    assert_eq!(bench.library.draft_text(), draft);
+    bench.library.save();
+    assert_eq!(fs::read_to_string(&own).unwrap(), draft);
+    assert_eq!(bench.read("Watch.md"), package);
+}
+
+#[test]
 fn a_new_entry_and_a_deleted_one_come_back_byte_for_byte() {
     let mut bench = Bench::new(&["Ash"]);
     let before = bench.files();
@@ -625,6 +656,18 @@ fn a_manifest_is_written_again_only_over_what_the_dm_saw() {
             assert_eq!(fs::read(bench.file("Package.md")).unwrap(), bytes);
         }
     }
+    // Nor is it a second manifest beside the one with another name.
+    bench.write("Marches.md", &valid);
+    bench.write("Package.md", "My README.\n");
+    bench.watch();
+    let notes = &bench.library.loaded.as_ref().unwrap().notes;
+    let manifests = notes.iter().filter(|note| note.is_manifest());
+    let paths: Vec<_> = manifests.map(|note| note.path.as_str()).collect();
+    assert_eq!(paths, ["Marches.md"]);
+    fs::remove_file(bench.file("Marches.md")).unwrap();
+    fs::remove_file(bench.file("Package.md")).unwrap();
+    assert!(ManifestWrite::write_as(&bench.module, "Package.md", true).is_err());
+    assert!(!bench.file("Package.md").exists(), "a replacement only");
     bench.write("Package.md", BROKEN);
     assert!(ManifestWrite::write_as(&bench.module, "Package.md", false).is_err());
     assert_eq!(bench.read("Package.md"), BROKEN);

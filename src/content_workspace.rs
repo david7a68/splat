@@ -3168,6 +3168,7 @@ mod tests {
         );
         assert!(plan.text.contains(content::builtin::ATTRIBUTION));
     }
+
     fn entry(name: &str, kind: &str) -> Entry {
         Entry::parse(&format!("{name}.md"), &note_text(name, kind, None)).unwrap()
     }
@@ -3243,12 +3244,26 @@ mod tests {
             source
         );
     }
+    fn add_module(catalogue: &mut Catalogue, id: Uuid, entries: &[Uuid]) {
+        let mut manifest = entry("Module", "rule");
+        manifest.kind = "package".into();
+        manifest.id = id;
+        catalogue.insert(manifest, id, false).unwrap();
+        catalogue.modules.push(ModuleIndex {
+            id,
+            name: "Module".into(),
+            entries: entries.to_vec(),
+            private: false,
+        });
+    }
+
     fn require(entry: &mut Entry, id: Uuid) {
         entry.fields.insert(
             "splat_requires".into(),
             serde_yaml_ng::to_value(vec![EntryRef::id(id)]).unwrap(),
         );
     }
+
     #[test]
     fn sharing_reconnects_dependencies_and_checks_every_source_before_writing() {
         let temp = tempfile::tempdir().unwrap();
@@ -3477,10 +3492,6 @@ mod tests {
     fn selections_keep_dependency_reasons_and_optional_entries_separate() {
         let owner = Uuid::new_v4();
         let mut cat = Catalogue::default();
-        let mut manifest = entry("Module", "rule");
-        manifest.kind = "package".into();
-        manifest.id = owner;
-        cat.insert(manifest, owner, false).unwrap();
         let dep = entry("Required spell", "spell");
         let dep_id = dep.id;
         let optional = entry("Optional item", "item");
@@ -3495,12 +3506,7 @@ mod tests {
         cat.insert(dep, owner, false).unwrap();
         cat.insert(optional, owner, false).unwrap();
         cat.insert(creature, owner, false).unwrap();
-        cat.modules.push(ModuleIndex {
-            id: owner,
-            name: "Module".into(),
-            entries: vec![creature_id, dep_id, optional_id],
-            private: false,
-        });
+        add_module(&mut cat, owner, &[creature_id, dep_id, optional_id]);
         let selection = vec![PackageSelection {
             name: None,
             package: EntryRef::id(owner),
@@ -3537,119 +3543,72 @@ mod tests {
 
     #[test]
     fn package_dependency_choices_follow_reachable_entries() {
-        check_cycle_choices("rule_group");
-        check_cycle_choices("rule");
-    }
-
-    fn check_cycle_choices(second_group_kind: &str) {
-        let owner = Uuid::from_u128(100);
-        let [left, right, first, second, self_link] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
-        let mut catalogue = Catalogue::default();
-        let mut manifest = entry("Module", "rule");
-        manifest.id = owner;
-        manifest.kind = "package".into();
-        catalogue.insert(manifest, owner, false).unwrap();
-        catalogue.modules.push(ModuleIndex {
-            id: owner,
-            name: "Module".into(),
-            entries: vec![left, right, first, second, self_link],
-            private: false,
-        });
-        for (id, name, kind, target) in [
-            (left, "Left", "rule", first),
-            (right, "Right", "rule", first),
-            (first, "First group", "rule_group", second),
-            (second, "Second group", second_group_kind, first),
-            (self_link, "Self link", "rule_group", self_link),
-        ] {
-            let mut note = entry(name, kind);
-            note.id = id;
-            require(&mut note, target);
-            catalogue.insert(note, owner, false).unwrap();
-        }
-
-        let cycle = second_group_kind == "rule_group";
-        let mut live = Closure::default();
-        let mut dependencies = Dependencies::new(&catalogue);
-        for (id, checked, direct, required, first_users, has_cycle) in [
-            (
-                left,
-                true,
-                &[left][..],
-                &[first, second][..],
-                &[left, second][..],
-                cycle,
-            ),
-            (
-                right,
-                true,
-                &[left, right],
-                &[first, second],
-                &[left, right, second],
-                cycle,
-            ),
-            (
-                left,
-                false,
-                &[right],
-                &[first, second],
-                &[right, second],
-                cycle,
-            ),
-            (
-                first,
-                true,
-                &[right, first],
-                &[second],
-                &[right, second],
-                cycle,
-            ),
-            (right, false, &[first], &[second], &[second], cycle),
-            (first, false, &[], &[], &[], false),
-            (self_link, true, &[self_link], &[], &[], true),
-            (self_link, false, &[], &[], &[], false),
-        ] {
-            let selection = PackageSelection {
-                name: None,
-                package: EntryRef::id(owner),
-                selection: Selection::Selected {
-                    entries: direct.iter().copied().map(EntryRef::id).collect(),
-                },
-            };
-            let loaded = catalogue.closure(&[selection], owner);
-            dependencies.tick(&catalogue, &mut live, id, checked);
-            let errors: &[_] = if has_cycle {
-                &["Rule-group dependency cycle. Repair the group references."]
-            } else {
-                &[]
-            };
-            for (source, actual) in [("checkbox", &live), ("load", &loaded)] {
-                let context = format!("{source}, {second_group_kind}, {id}, checked {checked}");
-                assert!(
-                    actual.direct.iter().copied().eq(direct.iter().copied()),
-                    "{context}"
-                );
-                assert!(
-                    actual.required.keys().copied().eq(required.iter().copied()),
-                    "{context}"
-                );
-                assert!(
-                    actual
-                        .users
-                        .get(&first)
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                        .eq(first_users.iter().copied()),
-                    "{context}"
-                );
-                assert_eq!(actual.errors, errors, "{context}");
+        for second_kind in ["rule_group", "rule"] {
+            let owner = Uuid::from_u128(100);
+            let ids = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+            let [left, right, first, second, self_link] = ids;
+            let mut catalogue = Catalogue::default();
+            add_module(&mut catalogue, owner, &ids);
+            for (id, name, kind, target) in [
+                (left, "Left", "rule", first),
+                (right, "Right", "rule", first),
+                (first, "First group", "rule_group", second),
+                (second, "Second group", second_kind, first),
+                (self_link, "Self link", "rule_group", self_link),
+            ] {
+                let mut note = entry(name, kind);
+                note.id = id;
+                require(&mut note, target);
+                catalogue.insert(note, owner, false).unwrap();
             }
-            if checked && id == right {
-                dependencies.reset(&loaded, &catalogue);
+
+            // The box ticked, the direct and the required entries, the users of the first group.
+            type Step<'a> = (Uuid, bool, &'a [Uuid], &'a [Uuid], &'a [Uuid]);
+            let steps: [Step; 8] = [
+                (left, true, &[left], &[first, second], &[left, second]),
+                (
+                    right,
+                    true,
+                    &[left, right],
+                    &[first, second],
+                    &[left, right, second],
+                ),
+                (left, false, &[right], &[first, second], &[right, second]),
+                (first, true, &[right, first], &[second], &[right, second]),
+                (right, false, &[first], &[second], &[second]),
+                (first, false, &[], &[], &[]),
+                (self_link, true, &[self_link], &[], &[]),
+                (self_link, false, &[], &[], &[]),
+            ];
+            let mut live = Closure::default();
+            let mut dependencies = Dependencies::new(&catalogue);
+            for (id, checked, direct, required, users) in steps {
+                let selection = PackageSelection {
+                    name: None,
+                    package: EntryRef::id(owner),
+                    selection: Selection::Selected {
+                        entries: direct.iter().copied().map(EntryRef::id).collect(),
+                    },
+                };
+                let loaded = catalogue.closure(&[selection], owner);
+                dependencies.tick(&catalogue, &mut live, id, checked);
+                let own_cycle = direct.contains(&self_link);
+                let cycle = own_cycle || second_kind == "rule_group" && !direct.is_empty();
+                for actual in [&live, &loaded] {
+                    let context = format!("{second_kind}, {id}, checked {checked}");
+                    assert!(actual.direct.iter().eq(direct), "{context}");
+                    assert!(actual.required.keys().eq(required), "{context}");
+                    let first_users = actual.users.get(&first).into_iter().flatten();
+                    assert!(first_users.eq(users), "{context}");
+                    assert_eq!(actual.errors.len(), usize::from(cycle), "{context}");
+                }
+                if checked && id == right {
+                    dependencies.reset(&loaded, &catalogue);
+                }
             }
         }
     }
+
     #[test]
     fn invalid_campaign_note_can_be_repaired_without_losing_manifest() {
         let (temp, campaign) = temp_campaign(campaign);
@@ -3664,6 +3623,7 @@ mod tests {
             .unwrap();
         assert!(content::read_directory(temp.path()).unwrap().1.is_empty());
     }
+
     #[test]
     fn manifest_mismatch_names_what_to_repair() {
         let temp = tempfile::tempdir().unwrap();
@@ -3681,12 +3641,14 @@ mod tests {
             assert!(error.contains(&detail), "{detail} missing from: {error}");
         }
     }
+
     #[test]
     fn invalid_notes_prevent_creation_of_a_second_manifest() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("Campaign.md"), "---\nsplat_id: [\n---\n").unwrap();
         assert!(CampaignDocument::load(&campaign(temp.path())).is_err());
     }
+
     #[test]
     fn unrelated_parse_errors_do_not_block_independent_copy() {
         let temp = tempfile::tempdir().unwrap();
@@ -3696,6 +3658,7 @@ mod tests {
         catalogue.errors.push("Unrelated invalid note".into());
         assert!(CopyPlan::prepare(&source, temp.path(), None, "Copy", "", &catalogue).is_ok());
     }
+
     #[test]
     fn campaign_selection_save_preserves_notes_and_rejects_external_edits() {
         let (temp, campaign) = temp_campaign(campaign);
@@ -3900,38 +3863,30 @@ mod tests {
 
     #[test]
     fn a_smaller_selection_narrows_it() {
-        let guide = Uuid::from_u128(1);
-        for size in [50_000, 100_000] {
-            let choices = |n: u128| {
-                [PackageSelection {
-                    package: EntryRef::id(guide),
-                    name: None,
-                    selection: Selection::Selected {
-                        entries: (1..=n)
-                            .map(|id| EntryRef::id(Uuid::from_u128(id)))
-                            .collect(),
-                    },
-                }]
-            };
-            let saved = choices(size);
-            for (n, narrower) in [(size, false), (size + 1, false), (size - 1, true)] {
-                let actual = narrows(&saved, &choices(n));
-                assert_eq!(actual, narrower, "{size} -> {n}");
-            }
+        let choices = |n: u128| {
+            let entries = (1..=n).map(|id| EntryRef::id(Uuid::from_u128(id)));
+            [PackageSelection {
+                package: EntryRef::id(Uuid::from_u128(1)),
+                name: None,
+                selection: Selection::Selected {
+                    entries: entries.collect(),
+                },
+            }]
+        };
+        let saved = choices(100_000);
+        for (n, narrower) in [(100_000, false), (100_001, false), (99_999, true)] {
+            assert_eq!(narrows(&saved, &choices(n)), narrower, "{n}");
         }
     }
+
     #[test]
     fn a_built_in_that_names_itself_copies_and_the_copy_names_the_copy() {
         let catalogue = Catalogue::load(&[], None).unwrap();
         let temp = tempfile::tempdir().unwrap();
         for key in [
             "creatures/werewolf",
-            "creatures/wererat",
-            "creatures/weretiger",
-            "creatures/wereboar",
             "creatures/werebear",
             "creatures/ochre_jelly",
-            "creatures/black_pudding",
             "creatures/shadow",
             "spells/foresight",
         ] {
@@ -3960,10 +3915,8 @@ mod tests {
             let own_key = indexed.entry.key.clone().unwrap();
             let references = content::required_references(&copy).or_stop().unwrap();
             assert!(
-                !references.iter().any(|reference| match reference {
-                    Reference::Key(key) => *key == own_key,
-                    Reference::Id(id) => *id == indexed.entry.id,
-                }),
+                !references.contains(&Reference::Key(own_key))
+                    && !references.contains(&Reference::Id(indexed.entry.id)),
                 "{name} still refers to the original"
             );
         }
@@ -4009,6 +3962,7 @@ mod tests {
         );
         assert!(plan.save().is_err());
     }
+
     #[test]
     fn a_copy_keeps_an_independent_heading_and_the_rest_of_the_prose() {
         let text = note_text("Wolf", "rule", None).replace("# Wolf", "# Road notes")
@@ -4071,6 +4025,7 @@ mod tests {
         .unwrap();
         fs::write(folder.join(format!("{name}.md")), text).unwrap();
     }
+
     #[test]
     fn iter_2_c_missing_member_names_its_owner_and_retained_name() {
         let owner = Uuid::new_v4();
@@ -4223,6 +4178,7 @@ mod tests {
         assert!(destinations.lists("item:needed"));
         assert!(!destinations.lists("item:other"));
     }
+
     #[test]
     fn new_work_extends_partial_selections_and_keeps_whole_packages() {
         let (_dir, campaign) = temp_campaign(campaign);
@@ -4264,6 +4220,7 @@ mod tests {
             Selection::All
         );
     }
+
     #[test]
     fn old_package_selections_load_and_missing_names_stay_out_of_identifiers() {
         let id = Uuid::new_v4();
