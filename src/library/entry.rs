@@ -72,9 +72,21 @@ impl DiskChange {
     }
 }
 
+/// The warning about a line, the words for its button, and the number if the stat block takes one.
+pub type Correction = (String, String, Option<creature::PrintedVital>);
+
+fn corrections(entry: &Entry) -> Vec<Correction> {
+    let vitals = creature::vital_checks(entry).into_iter();
+    let vitals = vitals.map(|(vital, words)| (words, vital.2.to_string(), Some(vital)));
+    let heading = presentation::heading_differs(entry);
+    let heading = heading.map(|(words, _)| (words, entry.name.clone(), None));
+    vitals.chain(heading).collect()
+}
+
 /// The draft as the reader reads it.
 pub struct Parsed {
     pub revision: Revision,
+    corrections: Vec<Correction>,
     pub entry: Result<Entry, String>,
     pub reading: Option<content::Reading>,
     /// A creature whose Actions have no words yet.
@@ -88,6 +100,7 @@ impl Parsed {
         let creature = read.filter(|entry| entry.kind == "creature");
         Self {
             revision,
+            corrections: read.map(corrections).unwrap_or_default(),
             reading: read.and_then(|entry| entry.reading().ok().flatten()),
             empty_actions: creature
                 .is_some_and(|entry| entry.body.trim_end().ends_with("## Actions")),
@@ -832,6 +845,71 @@ impl Library {
             );
         }
         lines
+    }
+
+    /// What one press corrects in the open entry. A number waits for the editor.
+    pub fn corrections(&self) -> Vec<Correction> {
+        let open = self.editable() && self.disk.is_none();
+        let parsed = self.parsed().filter(|_| open);
+        let mut lines = parsed.map_or_else(Vec::new, |parsed| parsed.corrections.clone());
+        lines.retain(|(.., number)| number.is_none() || self.editing());
+        lines
+    }
+
+    pub fn correct(&mut self, seen: &Correction) {
+        let known = self.corrections().contains(seen);
+        if let Some(Err(why)) = known.then(|| self.correct_line(seen)) {
+            self.acts.refuse(why);
+        }
+    }
+
+    /// Correct the draft while the DM edits it, and else the file.
+    fn correct_line(&mut self, seen: &Correction) -> Result<(), String> {
+        let (note, parsed) = self.open_note().zip(self.parsed()).ok_or(NOTE_CHANGED)?;
+        let entry = parsed.entry.as_ref().map_err(Clone::clone)?;
+        let root = note.owner.root().ok_or(NOTE_CHANGED)?.to_owned();
+        let path = note_path(&root, &note.path)?;
+        let before = self.draft.as_str().to_owned();
+        let (after, words, label) = match seen.2 {
+            Some((name, key, value)) => {
+                let words = format!("The stat block now says {name} {value}.");
+                let after = creature::use_vital(&before, entry, key, value)?;
+                (after, words, "Undo stat change")
+            }
+            None => {
+                let words = format!("The first heading now says {}.", entry.name);
+                let after = presentation::name_heading(&before, entry).ok_or(NOTE_CHANGED)?;
+                (after, words, "Undo heading change")
+            }
+        };
+        let shown_with = links_object(&path);
+        if self.editing() {
+            self.draft.replace(after.clone());
+            let object = draft_object(&path);
+            let undo = move |desk: &mut World| {
+                let (library, _) = desk.library();
+                let here = library.open_file().as_ref() == Some(&path);
+                if !here || library.draft.as_str() != after {
+                    return Err("The draft changed. Nothing was undone.".into());
+                }
+                library.draft.replace(before.clone());
+                Ok(())
+            };
+            self.acts.done(object, words, label, undo);
+        } else {
+            let locked = ReadOnly::of(&root, &path);
+            locked.map_or(Ok(()), |locked| Err(locked.reason()))?;
+            let act = FileAct::save(&path, before, &after).map_err(|why| why.words(&path))?;
+            self.wrote(root.clone());
+            let undo = move |library: &mut Self, _: &mut Campaigns| {
+                act.undo()?;
+                library.wrote(root.clone());
+                Ok(())
+            };
+            self.did(file_object(&path), words, label.to_owned(), undo);
+        }
+        self.acts.owned_by(shown_with);
+        Ok(())
     }
 
     pub fn title(&self) -> String {

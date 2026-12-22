@@ -97,6 +97,10 @@ Alt+Left to return to the review.
   offers **Undo discard** until the next edit or disk change.
 - If a file was deleted, use **Save my draft again** or **Close entry and
   lose draft**. If it moved, saving follows its new path.
+- If the first heading differs from the entry’s name, for example after a rename in
+  Obsidian, select **Use** with the name to change the heading. While you edit a creature,
+  Splat also compares its **Hit Points** and **Armor Class** lines with the stat block.
+  Select **Use** with the printed number to change the stat block. Both offer Undo.
 - If two files share an identity, select **Make `filename` a separate entry**.
   Review which encounters would change source. The repair offers Undo.
 

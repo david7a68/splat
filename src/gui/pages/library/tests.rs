@@ -1742,12 +1742,36 @@ fn package_rename() {
     reload(&mut shell);
     shell.click("Read the watch spell");
     shell.expect_library_entry("Watch Ashfall");
+    let (fix, spell) = ("Use Watch Ashfall", package.join("Spells/Watch Ashfall.md"));
+    shell.expect_unclipped(fix);
+    assert!(names_starting("Watch Ashfall · ")[0].contains("First heading differs · Spell"));
     shell.capture("package-rename__02-linked-entry-renamed-on-disk__1200x800");
+    shell.click(fix);
+    loaded(&mut shell);
+    assert!(read(&spell).contains("# Watch Ashfall") && !shell.has_target(fix));
+    shell.capture("package-rename__03-renamed-entry-heading-fixed__1200x800");
+    shell.click("Undo heading change");
+    loaded(&mut shell);
+    assert!(read(&spell).contains("# Ashfall") && shell.has_target(fix));
     shell.click_starting("All kinds ");
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
     shell.click("Edit Markdown");
     let draft = shell.library_draft();
+    let typed = format!("{draft}\nHit Points 24 (4d8 + 4)\n");
+    let edited = typed.clone();
+    shell.update_app(move |app| app.library.edit_draft(&edited));
+    let differs = "Hit Points line says 24; stat block says 22. The fight uses 22.";
+    assert!(reader_shows(&mut shell, differs));
+    shell.capture("package-rename__04-stat-differs__1200x800");
+    shell.click("Use 24");
+    let fixed = shell.library_draft();
+    assert!(fixed.contains("| Hit Points | 24 (4d8 + 4) |") && fixed != typed);
+    let result = "The stat block now says Hit Points 24.";
+    assert!(reader_shows(&mut shell, result));
+    shell.capture("package-rename__04-stat-fix-undo-message__1200x800");
+    shell.click("Undo stat change");
+    assert_eq!(shell.library_draft(), typed);
     let renamed =
         crate::content_workspace::patch_fields(&draft, &[("splat_name", Some("Ash Wolf".into()))])
             .unwrap()
