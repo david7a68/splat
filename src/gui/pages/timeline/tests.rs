@@ -629,8 +629,9 @@ fn a_journeys_checks() {
     shell.press("enter");
     dismiss(&mut shell);
     shell.click("Plan “Bridge Ambush”");
+    shell.expect_words("Added “Bridge Ambush” to the plan.");
     dismiss(&mut shell);
-    shell.scroll_into_view("Clear the check for Day 2");
+    shell.scroll_into_view("Enter a roll for Day 3");
     shell.expect_words("In the plan");
     let note = session_file(&mut shell);
     let planned = || {
