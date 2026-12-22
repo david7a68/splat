@@ -38,6 +38,8 @@ pub(crate) fn render_strip(
     let room = window.viewport_size().width - root.rail_width(window, cx);
     let reminders = run.turn_reminders();
     let problem = strip.conflict.is_some() || strip.sync_error.is_some() || strip.not_saved;
+    let tight = problem && reminders.is_some();
+    let share = room / if tight { 10.0 } else { 4.0 };
     let refusal = run
         .undo_refused()
         .filter(|_| running)
@@ -46,7 +48,7 @@ pub(crate) fn render_strip(
     let scope = kit::UndoScope::new("run-strip");
     let name = line(Type::Heading, c.text, strip.name.clone());
     let turn = strip.current.as_ref().filter(|_| running).map(|turn| {
-        let shown = measure::fit_name(window, Type::Name, turn, room / 4.0);
+        let shown = measure::fit_name(window, Type::Name, turn, share);
         let whole = format!("{turn}’s turn");
         let words = if &shown == turn { whole.clone() } else { shown };
         kit::named_target(
@@ -80,7 +82,7 @@ pub(crate) fn render_strip(
     } else {
         crate::gui::live_rolls::space(&root.app.party.reader, cx).into_any_element()
     };
-    let review = super::header::review_link(run, "run-strip-conflict", room / 4.0, window, cx);
+    let review = super::header::review_link(run, "run-strip-conflict", share, window, cx);
     let stopped = (strip.sync_stopped && !root.app.party.sync_stopped)
         .then(|| kit::status(&kit::Status::of(&party::SyncStopped::rail())));
     let unsaved = run.save_problem().filter(|_| strip.not_saved).map(|why| {
@@ -104,7 +106,7 @@ pub(crate) fn render_strip(
         div().flex_none().child(super::turn_reminder(
             "run-strip-reminders",
             words,
-            room / 6.0,
+            share,
             window,
         ))
     });

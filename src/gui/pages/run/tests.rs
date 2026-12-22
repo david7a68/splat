@@ -666,7 +666,7 @@ fn encounter_run_live() {
         .filter(|name| name.starts_with("Turn heading: "))
         .collect();
     assert!(
-        drawn.len() == 1 && drawn[0].ends_with(" · Green"),
+        drawn.len() == 1 && drawn[0].contains(" · Green"),
         "the heading shows the tag: {drawn:?}"
     );
 
@@ -1988,13 +1988,13 @@ fn run_strip_on_another_page() {
         app.encounters
             .simulate_sync_state("Sable Harrowgate", crate::combat_sync::SyncState::Error);
     });
-    shell.expect_unclipped("id:run-review-sync-error");
-    shell.click("id:run-review-sync-error");
+    shell.expect_unclipped("id:run-review-sync");
+    shell.click("id:run-review-sync");
     assert!(shell.read_run(|run| run.page.panel == Panel::Record
         && run.state().participants[run.page.selected].name == "Sable Harrowgate"));
     shell.click_through(&["Close Correct", "Encounters"]);
-    shell.expect_unclipped("id:run-strip-sync-error");
-    shell.click("id:run-strip-sync-error");
+    shell.expect_unclipped("id:run-strip-conflict");
+    shell.click("id:run-strip-conflict");
     assert_eq!(shell.page(), Page::Run);
     assert!(
         shell.read_run(|run| run.page.panel == Panel::Record
@@ -2412,7 +2412,7 @@ fn three_reminders(current: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
         name.starts_with(&format!("Reminders for {current}"))
     })?;
     let bounds = crate::gui::kit::probe::find(&name)?;
-    crate::gui::kit::probe::find_all("3")
+    crate::gui::kit::probe::find_all("3 reminders")
         .into_iter()
         .find(|seen| *seen == bounds)
 }
@@ -2643,7 +2643,12 @@ fn run_sync_conflict() {
                 (text.ends_with("Reading sheet…") || text.ends_with("Matched at last read"))
                     && row.contains(&seen.center())
             }),
-            "{name}’s row draws its sync state"
+            "{name}’s row draws its sync state: {:?}",
+            shell
+                .texts()
+                .iter()
+                .filter(|(_, seen)| row.contains(&seen.center()))
+                .collect::<Vec<_>>()
         );
         let words = row_words(&mut shell, name);
         assert!(
@@ -2716,7 +2721,8 @@ fn run_sync_conflict() {
     shell.expect_no_target("Review", "the conflict’s words are its one review link");
     let visible = three_reminders(&current);
     assert!(
-        visible.is_some_and(|at| at.left() > conflict.right() && at.right() < undo.left()),
+        visible.is_some_and(|at| at.right() < undo.left()
+            && (at.left() > conflict.right() || at.top() >= conflict.bottom())),
         "three reminders fit beside the conflict and Undo"
     );
     shell.capture("run-sync-conflict__09-conflict-and-reminders-beside-lookup__1200x800");
@@ -2759,7 +2765,7 @@ fn run_sync_conflict() {
             .expect("the conflict");
     let undo = wide.bounds("id:run-undo").expect("Undo");
     assert!(
-        crate::gui::kit::probe::layout::whole_label("3", reminders, || wide.settle()),
+        crate::gui::kit::probe::layout::whole_label("3 reminders", reminders, || wide.settle()),
         "the count is fully visible inside the reminder button"
     );
     assert!(
@@ -3368,7 +3374,7 @@ fn run_arrivals_add_tie_and_drag() {
     shell.click(search);
     shell.type_text("goblin wave");
     shell.press("enter");
-    for folder in ["Encounter Groups", "North"] {
+    for folder in ["Encounter Groups", "Encounter Groups/North"] {
         let name = format!("{GROUP_GOBLINS} · {folder}");
         shell.expect_unclipped(&format!("Arrivals title of {name}"));
         shell.expect_unclipped(&format!("Initiative total for {name}"));

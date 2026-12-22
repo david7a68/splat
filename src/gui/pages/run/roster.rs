@@ -519,13 +519,13 @@ fn fitted(run: &Run, index: usize, room: Pixels, scale: RunScale, window: &Windo
     let size = px(scale.condition);
     let measure = |words: &str| measure::width_at(window, Type::Body, size, words);
     let dot = measure(" · ");
-    let width = |parts: &mut dyn Iterator<Item = &Part>| {
+    // The last condition can be cut in its own room.
+    let width = |parts: &mut dyn Iterator<Item = &Part>, cut: bool| {
         parts.fold(px(0.0), |sum, part| {
-            let words = measure(&part.words);
-            let words = if part.act == Act::None {
-                words
-            } else {
-                words.max(theme::MIN_TARGET)
+            let words = match part.act {
+                Act::None => measure(&part.words),
+                Act::Conditions | Act::Rule(_) if cut => measure(&part.words).min(px(64.0)),
+                _ => measure(&part.words).max(theme::MIN_TARGET),
             };
             sum + words + dot
         }) - dot
@@ -534,8 +534,9 @@ fn fitted(run: &Run, index: usize, room: Pixels, scale: RunScale, window: &Windo
     let more = measure("9 more") + dot;
     loop {
         let all = parts.iter().chain(conditions.iter().flatten()).chain(&last);
-        let used = width(&mut { all }) + if hidden > 0 { more } else { px(0.0) };
-        if used <= room || (last.is_empty() && conditions.len() < 2) {
+        let cut = last.is_empty() && conditions.len() == 1;
+        let used = width(&mut { all }, cut) + if hidden > 0 { more } else { px(0.0) };
+        if used <= room || (last.is_empty() && conditions.is_empty()) {
             break;
         }
         if last.pop().is_none() {
@@ -591,15 +592,12 @@ fn draw_states(
         let acts = live && act != Act::None;
         // The one part that can be too long for the row is a condition's own words.
         let gives = matches!(act, Act::Conditions | Act::Rule(_));
-        let element = div()
+        let element = kit::text(Type::Body, color, words.clone())
             .id(named(format!("run-row-{}-part-{at}", p.key)))
-            .ty(Type::Body)
             .text_size(size)
-            .text_color(color)
             .when(gives, |el| el.min_w_0().truncate())
             .when(!gives, |el| el.flex_none())
-            .when(acts, |el| el.underline())
-            .child(words.clone());
+            .when(acts, |el| el.underline());
         if !acts {
             line = line.child(kit::target(element, words));
             continue;

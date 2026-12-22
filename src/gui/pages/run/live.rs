@@ -48,7 +48,7 @@ pub(super) fn render(
     let overflow = total > shown + 1.0;
     let view = if overflow {
         // Whole rows, so that the last page starts with one too.
-        ((shown - OVERFLOW_LINE) / plan.height).floor() * plan.height
+        ((shown - OVERFLOW_LINE + 2.0) / plan.height).floor() * plan.height
     } else {
         shown
     };
