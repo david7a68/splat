@@ -2,7 +2,7 @@
 extern crate self as splat;
 pub use splat_character::{character, memo};
 pub use splat_content::content;
-pub use splat_design::{choice, create_reasons, frame_clock, lead, sentence, state_context, word};
+pub use splat_design::{choice, design, frame_clock, lead, sentence, state_context};
 pub use splat_execution::execution;
 pub mod file_act;
 pub mod file_batch {
@@ -61,8 +61,6 @@ pub mod sheet_writer;
 pub mod world;
 
 pub mod content_actions;
-#[path = "../../design/content.rs"]
-pub mod design;
 pub mod note_editor;
 pub mod roster;
 pub mod session_notes;

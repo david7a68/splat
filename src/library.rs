@@ -460,8 +460,10 @@ impl Library {
                 let waits = self.loaded.is_none() && self.pending.is_some();
                 waits.then_some("Wait for the Library to load.")
             }
-            () if campaign => Some(design::DraftBlocks::EntryInCampaign.long()),
-            () => Some(design::DraftBlocks::EntryInPackage.long()),
+            () if campaign => {
+                Some("Save or discard to copy, add an entry, change packages or switch campaign.")
+            }
+            () => Some("Save or discard to copy, add an entry or change packages."),
         }
     }
 

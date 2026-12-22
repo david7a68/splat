@@ -173,16 +173,6 @@ pub struct Encounters {
     pub wants_rule: Option<Uuid>,
 }
 
-impl design::DraftOwner for Encounters {
-    fn unsaved(&self, draft: design::Unsaved) -> bool {
-        match draft {
-            design::Unsaved::Group => self.group.as_ref().is_some_and(Doc::dirty),
-            design::Unsaved::Encounter => self.draft.as_ref().is_some_and(Encounter::dirty),
-            design::Unsaved::Creature => self.creature_dirty(),
-        }
-    }
-}
-
 #[cfg(test)]
 impl Default for Encounters {
     fn default() -> Self {

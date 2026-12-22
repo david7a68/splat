@@ -9774,12 +9774,12 @@ fn plan_group_assembly() {
     // What holds Back, said when it stays open (a flake under full-suite load that no run
     // here repeated): the drafts that hold it, and the reads still in flight.
     let holds = |root: &crate::gui::SplatRoot| {
-        use crate::design::{DraftOwner, Unsaved};
+        use crate::design::Unsaved;
         let page = &root.app.encounters;
         format!(
             "group held {}, creature held {}, Encounters read in flight {}",
-            DraftOwner::unsaved(page, Unsaved::Group),
-            DraftOwner::unsaved(page, Unsaved::Creature),
+            page.draft_unsaved(Unsaved::Group),
+            page.draft_unsaved(Unsaved::Creature),
             page.busy()
         )
     };

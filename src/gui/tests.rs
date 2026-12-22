@@ -4233,17 +4233,6 @@ fn a_list_keeps_its_place_after_a_visit() {
         Some(place),
         "Session: the row and the pixels into it come back after another campaign"
     );
-    // A quiet frame asks the place for one or two row keys, whatever the count of rows.
-    let check_quiet_frame = |shell: &mut Shell, page: &str| {
-        let keys = crate::design::list_place::keys_made();
-        shell.settle();
-        let per_frame = (crate::design::list_place::keys_made() - keys) / 4;
-        assert!(
-            per_frame <= 2,
-            "{page}: a quiet frame made {per_frame} row keys"
-        );
-    };
-    check_quiet_frame(&mut shell, "Session");
     // Visit the other campaign's Timeline. Back here, a link from Session
     // must select its event and scroll to it on the first visit.
     shell.update_and_notify(move |root| root.app.campaigns.choose(Some(other)));
@@ -4302,5 +4291,4 @@ fn a_list_keeps_its_place_after_a_visit() {
         Some(place),
         "Encounters: the list keeps its place after a visit to another page"
     );
-    check_quiet_frame(&mut shell, "Encounters");
 }

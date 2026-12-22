@@ -2,7 +2,7 @@ use crate::gui::theme::S;
 use gpui::{Div, IntoElement, ParentElement, Styled, px};
 use std::fmt::Display;
 
-pub use crate::design::fact::{tile_label, words};
+pub use crate::design::fact::words;
 
 const AFTER_DOT: &str = "·\u{a0}";
 
