@@ -1,7 +1,7 @@
 //! A Markdown key acts only where the note keeps its words, its blocks and its links.
 use gpui::App;
 use pulldown_cmark::{Event, Tag, TagEnd};
-use splat_content_ui::note_editor::history::Replacement;
+use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{Declared, LinkProposal, Proposal};
 use splat_content_ui::note_editor::{Managed, parse};
 use std::ops::Range;
@@ -105,7 +105,7 @@ fn shown(words: &str) -> Vec<Shown> {
     out
 }
 
-fn applied(words: &str, edit: &Replacement) -> String {
+fn applied(words: &str, edit: &Edit) -> String {
     let mut after = words.to_owned();
     after.replace_range(edit.range.clone(), &edit.text);
     after

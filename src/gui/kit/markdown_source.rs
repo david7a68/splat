@@ -11,7 +11,7 @@ use gpui_component::input::{self as library, TextDecoration, TextareaState};
 use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::source_events;
 use splat_content_ui::markdown_source::{Look, Role, source_looks};
-use splat_content_ui::note_editor::history::Replacement;
+use splat_content_ui::note_editor::history::Edit;
 use splat_content_ui::note_editor::markdown_keys::{self, MarkdownKey, markdown_key};
 use std::ops::Range;
 
@@ -271,7 +271,7 @@ fn paste_link(
 /// One edit, as its own Undo step. False when there is none.
 fn rewrite(
     input: &Entity<TextareaState>,
-    edit: impl FnOnce(&str, Range<usize>, bool, &mut App) -> Option<Replacement>,
+    edit: impl FnOnce(&str, Range<usize>, bool, &mut App) -> Option<Edit>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {

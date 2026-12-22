@@ -7378,14 +7378,8 @@ fn section_tile_states() {
         // measuring a quiet frame, so a late reload cannot count as work on an idle screen.
         shell.new_index_in_one_frame();
         shell.settle();
-        let read = splat_content_ui::note_draft::headings::headings_read();
         crate::sessions::page::NOTE_SCANS.set(0);
         assert!(!shell.closed_after_a_frame(), "the quiet frame was drawn");
-        assert_eq!(
-            splat_content_ui::note_draft::headings::headings_read(),
-            read,
-            "a frame where nothing changed reads no headings"
-        );
         assert_eq!(
             crate::sessions::page::NOTE_SCANS.get(),
             0,

@@ -1067,8 +1067,9 @@ impl Sessions {
             }) => {
                 let step = UndoStep::of(Verb::CarryOver, format!("from {from}"))
                     .pressed_as(super::SessionAct::UndoCarry(session));
+                let waits = self.draft.as_ref().is_some_and(|draft| undo.waits(draft));
                 messages.kept(shown.outcome(frame, |_| {
-                    if undo.written() {
+                    if !waits {
                         Said::new(super::notice_sentence(words)).undo(step).into()
                     } else {
                         KeptOutcome::Fault(
@@ -2111,13 +2112,13 @@ mod tests {
         assert!(!before.contains("carried_"));
 
         // The body and its carry markers must survive a failed write together.
-        draft.failing_write = Some(28);
+        splat_content_ui::note_draft::FAILING_WRITES.set(Some(28));
         let failed = draft.apply_with_properties(tonight.id, |text| {
             carry(text, &source).ok().map(|(text, _)| text)
         });
         assert!(matches!(failed, Err(ActFault::NotSaved(..))));
         let mut moved = draft.clone();
-        moved.failing_write = None;
+        splat_content_ui::note_draft::FAILING_WRITES.set(None);
         let renamed = dir.path().join("Renamed.md");
         fs::rename(&tonight.path, &renamed).unwrap();
         moved.save();
@@ -2169,11 +2170,9 @@ mod tests {
             crate::sessions::SessionNote,
             Some(tonight.id),
             serde_json::from_value(saved).unwrap(),
-        )
-        .unwrap();
+        );
         assert!(
-            resumed.save().published().is_some()
-                && fs::read_to_string(&tonight.path).unwrap() == after,
+            resumed.save().is_some() && fs::read_to_string(&tonight.path).unwrap() == after,
             "recover the carry markers with the words"
         );
 

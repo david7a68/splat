@@ -84,11 +84,11 @@ fn restore(
     cx: &mut App,
 ) {
     let mut selection = read.selection;
-    if let Some(changes) = read.revision.and_then(|revision| now.since(revision)) {
-        for write in changes {
-            for change in write.changes.iter() {
-                selection = change.covering(selection);
-            }
+    if let Some(changes) = (read.revision)
+        .and_then(|revision| splat_content_ui::note_editor::history::path(now, revision, None))
+    {
+        for (change, _) in changes {
+            selection = change.covering(selection);
         }
     } else if read.words.as_ref() != now.words.as_ref() {
         // The note was replaced or reloaded. Never select a stranger's words.

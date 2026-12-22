@@ -355,7 +355,7 @@ impl Ed<'_, '_> {
             return find::Replaced::Changed;
         };
         let (edit, count) = replaced.made.unzip();
-        let after = edit.as_ref().and_then(Edit::after);
+        let after = edit.as_ref().map(|edit| edit.after);
         self.edited(edit);
         self.cx.notify();
         if !self.flush() {

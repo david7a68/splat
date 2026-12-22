@@ -707,9 +707,8 @@ impl Sessions {
     /// Make the open note's writes fail with OS error `code` (`None`: write again).
     #[cfg(any(test, feature = "test-support"))]
     pub fn gv_fail_note_writes(&mut self, code: Option<i32>) {
-        if let Some(draft) = &mut self.draft {
-            draft.failing_write = code;
-        }
+        let file = self.draft.as_ref().map(|draft| draft.path.clone());
+        splat_content_ui::note_draft::FAILING_FILE.set(file.zip(code));
     }
 
     /// The note's draft state, while a draft is open.
@@ -1777,19 +1776,11 @@ pub enum EmbedFrom {
 /// `None`: the edit is recorded as typed.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     // The last cell of a row can end at the newline. Keep typing in it.
-    let Edit::Replace {
-        cell: false,
-        range,
-        text,
-        before,
-        after,
-        joining,
-    } = edit
-    else {
-        return None;
-    };
+    let Edit { range, text, .. } = edit;
     let at = range.start;
-    let ends_words = range.is_empty()
+    let ends_words = !edit.cell
+        && !edit.exact
+        && range.is_empty()
         && !text.is_empty()
         && !text.starts_with('\n')
         && words.is_char_boundary(at)
@@ -1798,17 +1789,15 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
         && words[at..].chars().next().is_none_or(|c| c == '\n');
     // The break goes in at `at`, before the typed words: the caret after them moves with it.
     let brk = splat_content_ui::note_editor::history::Change { at, old: 0, new: 2 };
-    ends_words.then(|| Edit::Replace {
-        cell: false,
-        range: range.clone(),
+    ends_words.then(|| Edit {
         text: format!("\n\n{text}"),
-        before: *before,
-        after: brk.kept(*after),
-        joining: if *joining == Joining::Alone || text.contains('\n') {
+        after: brk.kept(edit.after),
+        joining: if edit.joining == Joining::Alone || text.contains('\n') {
             Joining::Alone
         } else {
             Joining::NewThought
         },
+        ..edit.clone()
     })
 }
 
@@ -1903,8 +1892,7 @@ impl Sessions {
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        let stepped = draft.body.step(back);
-        if stepped.is_none() {
+        if !draft.body.step(back) {
             return false;
         }
         self.break_before_words = None;

@@ -397,11 +397,7 @@ impl CombatSync {
         }
     }
 
-    fn keep_rest(
-        &mut self,
-        drafts: &mut splat_content::recovery::Drafts,
-        key: splat_content::recovery::Kind,
-    ) {
+    fn keep_rest(&mut self, drafts: &mut splat_content::recovery::Drafts, key: String) {
         let (rest, saved) = drafts.claim(&self.draft_editor, key);
         if self.rest_form.is_none() {
             self.rest_form = saved;

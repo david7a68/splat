@@ -510,7 +510,7 @@ mod tests {
         let first = |drafts: &mut Drafts| drafts.claim::<String>(&editor, Kind::SESSION_SCENES);
         let other = |drafts: &mut Drafts| drafts.claim::<u32>(&editor, Kind::WORLD_NPC);
         let incomplete = serde_json::json!([Uuid::from_u128(3), "Note.md", {
-            "source": "original", "displaced": false, "words": "keep these words"
+            "displaced": false, "words": "keep these words"
         }]);
         file.drafts
             .claim::<serde_json::Value>(&editor, Kind::SESSION_NOTE)

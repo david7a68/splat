@@ -7,7 +7,7 @@ use crate::gui::kit::{self, Button, IconButton, Message, Tone};
 use crate::gui::theme::{Density, S, XS};
 use crate::world::UnmakeError;
 use gpui::{AnyElement, App, ElementId, Entity, Window, prelude::*};
-use splat_content_ui::note_editor::history::{LinkEdit, Snapshot};
+use splat_content_ui::note_editor::history::{LinkEdit, Snapshot, path};
 
 pub(super) struct Added {
     id: uuid::Uuid,
@@ -32,10 +32,10 @@ impl Added {
 impl Written {
     /// Follows the note's changes. `false`: the link's own words changed.
     fn follow(&mut self, now: &Snapshot) -> bool {
-        let Some(writes) = now.since(self.base) else {
+        let Some(writes) = path(now, self.base, None) else {
             return false;
         };
-        for change in writes.iter().flat_map(|write| write.changes.iter()) {
+        for (change, _) in writes {
             self.range = change.covering(self.range.clone());
         }
         self.base = now.revision;

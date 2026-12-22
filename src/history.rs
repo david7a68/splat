@@ -1,15 +1,12 @@
-//! Back and Forward through what a reader opened. Library and Lookup each keep their own
-//! trail.
-
+//! Back and Forward through what a reader opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Back,
     Forward,
 }
 
-/// One reader's history: the places Back and Forward go to, oldest first. The open entry
-/// is not in it. It sits between `steps[at - 1]`, where Back goes, and `steps[at]`, where
-/// Forward goes. A step swaps the open entry with the one it goes to.
+/// The open entry is not in `steps`: it sits between `steps[at - 1]`, where Back goes, and
+/// `steps[at]`, where Forward goes. A step swaps it with the one it goes to.
 #[derive(Debug)]
 pub struct Trail<T> {
     steps: Vec<T>,
@@ -26,43 +23,30 @@ impl<T> Default for Trail<T> {
 }
 
 impl<T> Trail<T> {
-    /// Leave the open entry for a new one: Back returns to it, and nothing is ahead.
     pub fn leave(&mut self, here: Option<T>) {
         self.steps.truncate(self.at);
         self.steps.extend(here);
         self.at = self.steps.len();
     }
 
-    /// Keep only the places `keep` keeps, in one pass; the open entry stays between the same
-    /// neighbours.
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         self.retain_mut(|place| keep(place));
     }
 
     pub fn retain_mut(&mut self, mut keep: impl FnMut(&mut T) -> bool) {
-        let mut at = 0;
-        let mut kept = 0;
-        self.steps.retain_mut(|place| {
-            let stays = keep(place);
-            if at < self.at && stays {
-                kept += 1;
-            }
-            at += 1;
-            stays
-        });
-        self.at = kept;
+        let ahead = self.steps.split_off(self.at);
+        self.steps.retain_mut(&mut keep);
+        self.at = self.steps.len();
+        let stay = |mut place| keep(&mut place).then_some(place);
+        self.steps.extend(ahead.into_iter().filter_map(stay));
     }
 
-    /// At most `max` places: the oldest leave first.
     pub fn keep_last(&mut self, max: usize) {
         let over = self.steps.len().saturating_sub(max);
-        if over > 0 {
-            self.steps.drain(..over);
-            self.at = self.at.saturating_sub(over);
-        }
+        self.steps.drain(..over);
+        self.at = self.at.saturating_sub(over);
     }
 
-    /// The places a step goes through, nearest first.
     pub fn ahead(&self, step: Step) -> Box<dyn Iterator<Item = &T> + '_> {
         match step {
             Step::Back => Box::new(self.steps[..self.at].iter().rev()),
@@ -70,16 +54,10 @@ impl<T> Trail<T> {
         }
     }
 
-    /// Where a step would go.
     pub fn peek(&self, step: Step) -> Option<&T> {
-        match step {
-            Step::Back => self.steps.get(self.at.checked_sub(1)?),
-            Step::Forward => self.steps.get(self.at),
-        }
+        self.ahead(step).next()
     }
 
-    /// Take a step, if `find` finds where it goes. The open entry, `here`, takes its place.
-    /// A place that is gone, or a step with no open entry to leave, drops that place.
     pub fn go<R>(
         &mut self,
         step: Step,

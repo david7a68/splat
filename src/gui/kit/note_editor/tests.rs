@@ -15,7 +15,7 @@ use gpui::{
     App, Bounds, ClipboardItem, Modifiers, MouseButton, Pixels, Point, Window, point, prelude::*,
     px,
 };
-use splat_content_ui::note_editor::history::Versions;
+use splat_content_ui::note_draft::NoteBody;
 use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut, Range};
 use std::path::PathBuf;
@@ -53,11 +53,7 @@ The end of the night.
 ";
 
 /// The page's draft of the note: its words and their one history.
-#[derive(Default)]
-struct Draft {
-    words: String,
-    versions: Versions,
-}
+type Draft = NoteBody;
 
 /// A note editor in place of the page, with one more control after it.
 struct Bench {
@@ -115,8 +111,8 @@ impl Bench {
         let (shown, edits, sized) = (note.clone(), draft.clone(), size.clone());
         shell.show_preview(Rc::new(move |root, _, cx| {
             let links = crate::gui::links::note_links(root, cx, Host::Session(None));
-            let now = |draft: &Draft| draft.versions.snapshot(&draft.words);
-            let (snapshot, steps, edits) = (now(&edits.borrow()), edits.clone(), edits.clone());
+            let (snapshot, steps, edits) =
+                (edits.borrow().snapshot(), edits.clone(), edits.clone());
             let editor = NoteEditor::new("note-editor", snapshot, links)
                 .handle(&shown)
                 .name("Note editor")
@@ -125,15 +121,13 @@ impl Bench {
                 .fill()
                 .on_edit(move |edit, base, _, _| {
                     let mut draft = edits.borrow_mut();
-                    let Draft { words, versions } = &mut *draft;
-                    let applied = Some(versions.edit(words, base, edit));
-                    let now = now(&draft);
+                    let applied = Some(draft.edit(base, edit));
+                    let now = draft.snapshot();
                     Some(EditAnswer { applied, now })
                 })
                 .on_step(move |back, _, _| {
                     let mut draft = steps.borrow_mut();
-                    let Draft { words, versions } = &mut *draft;
-                    versions.step(words, back).map(|_| now(&draft))
+                    draft.step(back).then(|| draft.snapshot())
                 });
             let (width, height) = sized.get();
             let editor = gpui::div().w(px(width)).h(px(height)).child(editor);
@@ -153,12 +147,8 @@ impl Bench {
     fn load(&mut self, words: &str) {
         let now = {
             let mut draft = self.draft.borrow_mut();
-            let Draft {
-                words: held,
-                versions,
-            } = &mut *draft;
-            versions.reset(held, words);
-            versions.snapshot(held)
+            draft.act(words);
+            draft.snapshot()
         };
         let note = self.note.clone();
         self.update(move |_, window, cx| note.follow(&now, window, cx));
@@ -169,12 +159,8 @@ impl Bench {
         let (words, range) = unmark(marked);
         let now = {
             let mut draft = self.draft.borrow_mut();
-            let Draft {
-                words: held,
-                versions,
-            } = &mut *draft;
-            versions.own(held, &words, Some((range, false)));
-            versions.snapshot(held)
+            draft.own_words(words, Some((range, false)));
+            draft.snapshot()
         };
         let note = self.note.clone();
         self.update(move |_, window, cx| note.follow(&now, window, cx));
@@ -197,7 +183,11 @@ impl Bench {
     /// The words, the same in the editor and in the draft.
     fn words(&mut self) -> String {
         let words = self.inspect(|cx| self.note.read(cx).words.to_string());
-        assert_eq!(words, self.draft.borrow().words, "the draft has every word");
+        assert_eq!(
+            words,
+            self.draft.borrow().as_str(),
+            "the draft has every word"
+        );
         words
     }
 
@@ -224,6 +214,10 @@ impl Bench {
     fn keys(&mut self, cases: &[(&str, &str, &str)]) {
         for (before, keys, after) in cases {
             self.set(before);
+            // A note that ends with a table opens its last cell, not the table's source.
+            let note = self.note.clone();
+            self.update(move |_, window, cx| note.move_to_end(window, cx));
+            self.select(unmark(before).1, false);
             self.press(keys);
             assert_eq!(self.marked(), *after, "{keys} on {before:?}");
             if !keys.contains(' ') && unmark(before).0 != unmark(after).0 {
@@ -545,13 +539,17 @@ fn no_run_of_keys_loses_a_word() {
                 }
             }
             let words = bench.inspect(|cx| bench.note.read(cx).words.to_string());
-            assert_eq!(words, bench.draft.borrow().words, "seed {seed}: {done:?}");
+            assert_eq!(
+                words,
+                bench.draft.borrow().as_str(),
+                "seed {seed}: {done:?}"
+            );
         }
-        while bench.draft.borrow().versions.steps().1 > 0 {
+        while bench.draft.borrow().steps().1 > 0 {
             bench.press("ctrl-y");
         }
         let last = bench.words();
-        while bench.draft.borrow().versions.steps().0 > 0 {
+        while bench.draft.borrow().steps().0 > 0 {
             bench.press("ctrl-z");
         }
         assert_eq!(
@@ -559,7 +557,7 @@ fn no_run_of_keys_loses_a_word() {
             NOTE,
             "seed {seed}: Undo to the start: {done:?}"
         );
-        while bench.draft.borrow().versions.steps().1 > 0 {
+        while bench.draft.borrow().steps().1 > 0 {
             bench.press("ctrl-y");
         }
         assert_eq!(
@@ -603,11 +601,7 @@ fn undo_goes_back_to_its_block() {
     bench.expect_words("From disk.\n");
     // Another view wrote first: this edit is carried to the words now.
     bench.set("Ash‸ elm");
-    {
-        let mut draft = bench.draft.borrow_mut();
-        let Draft { words, versions } = &mut *draft;
-        versions.own(words, "Oak. Ash elm", None);
-    }
+    let _ = bench.draft.borrow_mut().own_words("Oak. Ash elm", None);
     bench.type_text("en");
     bench.expect_words("Oak. Ashen elm");
 }
@@ -805,11 +799,7 @@ fn the_pointer_places_selects_and_drags() {
     bench.expect_words(words);
     // The file already has the tick: the box on screen changes nothing.
     let ticked = words.replace("[ ]", "[x]");
-    {
-        let mut draft = bench.draft.borrow_mut();
-        let Draft { words, versions } = &mut *draft;
-        versions.reset(words, &ticked);
-    }
+    bench.draft.borrow_mut().act(&ticked);
     bench.click("Open task: Pay the ferryman");
     bench.expect_words(&ticked);
     // A press in the note takes the keyboard from another control.

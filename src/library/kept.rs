@@ -176,7 +176,6 @@ pub(super) struct LibraryKept {
     slots: FooterIndex<(), HashMap<KeptOwner, Position>>,
     files: FileIndex,
     linked: FooterIndex<(), Copies>,
-    pub(super) names: splat_content_ui::file_act::SeparationIndex<ResultScope>,
     pub(super) link_edits: design::Results<super::LinkOwner, super::LinkResult>,
     scope_notice: Option<ScopeWidened>,
     unregistered: Option<(Module, String)>,
