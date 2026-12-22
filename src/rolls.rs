@@ -859,7 +859,7 @@ impl ArmedAction {
     }
 }
 
-pub fn armed_under(ctx: &StateContext, chips: &[Chip]) -> Option<ArmedView> {
+pub fn armed_under(ctx: &StateContext, chips: &[&Chip]) -> Option<ArmedView> {
     let armed = ctx.get(RUN_ROW)?.armed?;
     chips.iter().any(|chip| armed.marks(chip)).then_some(armed)
 }
