@@ -475,7 +475,7 @@ impl Encounters {
         }
         let query = Query::parse(&words);
         index
-            .unused_creatures_kept(ctx, "encounter_creature_search", &query.words)
+            .unused_creatures(ctx, &query.words)
             .iter()
             .map(|(package, entry, name, owner)| UnusedCreature {
                 package: *package,
@@ -568,24 +568,21 @@ fn duplicate_repairs(index: &ContentIndex, words: &str) -> Vec<DuplicateRepair> 
                 && crate::library::encounter_uses_entry(&other.entry, entry)
         });
         let users: Vec<_> = encounters.map(|other| other.entry.name.clone()).collect();
-        let noun = IdentityNoun::of(entry);
+        let noun = IdentityNoun::of(entry).word();
         let file = |copy: &DuplicateCopy| {
             let path = copy.path();
             path.rsplit('/').next().unwrap_or(path).to_owned()
         };
         let files = copies.iter().enumerate().map(|(at, copy)| {
             let kept = copies.iter().find(|other| *other != copy);
-            let help = kept.filter(|_| !users.is_empty()).map(|kept| {
-                let by = crate::world::KeptBy::Encounters(&users);
-                let words = crate::world::duplicate_consequence(by, &file(kept), at == 0);
-                words.as_str().to_owned()
-            });
-            let label = crate::world::separate_choice(noun, &file(copy)).label();
+            let help = kept
+                .filter(|_| !users.is_empty())
+                .map(|kept| crate::world::duplicate_consequence(&users, &file(kept), at == 0));
+            let label = format!("Make {} a separate {noun}", file(copy));
             (copy.clone(), label, help)
         });
-        let cause = design::outcome::Fault::cause(&crate::world::DuplicateIdentity(noun));
         repairs.push(DuplicateRepair {
-            warning: cause.as_str().to_owned(),
+            warning: format!("These two files claim to be the same {noun}."),
             files: files.collect(),
         });
     }

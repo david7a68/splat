@@ -95,8 +95,12 @@ impl FieldDraft {
     }
 
     fn follow(&mut self, entry: &Entry) {
-        self.start = self.field.read(entry);
-        self.was_unread = self.field.unread(entry).is_some();
+        let (start, unread) = (self.field.read(entry), self.field.unread(entry).is_some());
+        // The same value keeps the words: the DM can have typed a space so far.
+        if start == self.start && unread == self.was_unread {
+            return;
+        }
+        (self.start, self.was_unread) = (start, unread);
         self.words.clone_from(&self.start);
         self.state = FieldState::Idle;
     }
@@ -492,7 +496,7 @@ impl Reader {
         let (claim, saved) = drafts.claim::<Saved>(&self.draft_editor, key);
         let saved = saved.unwrap_or_default();
         for (note, draft) in saved.fields {
-            if self.field_at(note, draft.field).is_none() {
+            if self.field_in(campaign, note, draft.field).is_none() {
                 self.fields.push(FieldDraft {
                     campaign,
                     note,
@@ -502,7 +506,8 @@ impl Reader {
         }
         for (note, log) in saved.logs.into_iter().chain(saved.parked) {
             let held = |held: &LogDraft| {
-                held.note == note && held.words == log.words && held.source == log.source
+                (held.campaign, held.note) == (campaign, note)
+                    && (&held.words, &held.source) == (&log.words, &log.source)
             };
             if !self.logs.iter().any(held) {
                 self.logs.push(LogDraft {
@@ -1183,7 +1188,7 @@ impl Reader {
             .map(|link| {
                 let shared = index
                     .world_value_target(link)
-                    .filter(|&at| index.shares_name(at));
+                    .filter(|&at| index.shared_folder(at).is_some());
                 let name =
                     shared.map_or_else(|| link_name(link, "note"), |at| index.shown_name(at));
                 format!("Remove {name}")
@@ -1286,10 +1291,15 @@ impl FieldCreation {
 
 /// The text fields.
 impl Reader {
-    fn field_at(&self, note: Uuid, field: InlineField) -> Option<usize> {
+    /// The place of a draft. A copy of a campaign has the same note ids and other drafts.
+    fn field_in(&self, campaign: Uuid, note: Uuid, field: InlineField) -> Option<usize> {
         self.fields
             .iter()
-            .position(|draft| draft.note == note && draft.field == field)
+            .position(|draft| (draft.campaign, draft.note, draft.field) == (campaign, note, field))
+    }
+
+    fn field_at(&self, note: Uuid, field: InlineField) -> Option<usize> {
+        self.field_in(self.campaign.as_ref()?.id, note, field)
     }
 
     pub fn field(&self, field: InlineField) -> Option<&FieldDraft> {
@@ -1392,7 +1402,7 @@ impl Reader {
     }
 
     fn put_back(&mut self, draft: &FieldDraft) -> Result<(), String> {
-        if let Some(at) = self.field_at(draft.note, draft.field) {
+        if let Some(at) = self.field_in(draft.campaign, draft.note, draft.field) {
             if self.fields[at].dirty() {
                 return Err(TAKEN.into());
             }
@@ -1539,10 +1549,17 @@ impl FieldDraft {
     }
 }
 
+impl LogDraft {
+    fn owner(&self) -> (Uuid, Uuid) {
+        (self.campaign, self.note)
+    }
+}
+
 /// The Log lines.
 impl Reader {
     fn log_at(&self, note: Uuid) -> Option<usize> {
-        self.logs.iter().position(|log| log.note == note)
+        let owner = (self.campaign.as_ref()?.id, note);
+        self.logs.iter().position(|log| log.owner() == owner)
     }
 
     fn log(&mut self) -> Option<&mut LogDraft> {
@@ -1607,7 +1624,7 @@ impl Reader {
         self.links_from = None;
         self.acts.changed(object(next.campaign, next.note, "log"));
         let same = |log: &LogDraft| {
-            log.note == next.note
+            log.owner() == next.owner()
                 && matches!((&log.source, &next.source), (LogSource::Reminder(a), LogSource::Reminder(b)) if a.same_prompt(b))
         };
         if let Some(at) = self.logs.iter().position(same) {
@@ -1622,7 +1639,7 @@ impl Reader {
 
     fn put_log(&mut self, log: LogDraft) {
         self.logs
-            .retain(|other| other.note != log.note || other.unsaved());
+            .retain(|other| other.owner() != log.owner() || other.unsaved());
         self.logs.insert(0, log);
     }
 
@@ -1697,9 +1714,10 @@ impl Reader {
         if !takes_log(item, index) {
             return None;
         }
-        let mut lines = self.logs.iter().filter(|log| log.note == item.entry.id);
+        let owner = (self.campaign.as_ref()?.id, item.entry.id);
+        let mut lines = self.logs.iter().filter(|log| log.owner() == owner);
         let open = lines.next()?;
-        let named = |stamp: &str| plain_named_links(stamp, index.session_names());
+        let named = |stamp: &str| plain_named_links(stamp, &index.session_names);
         Some(LogView {
             more: lines.next().is_some(),
             reminder: match &open.source {
@@ -2280,3 +2298,7 @@ pub fn accepts_members(item: &Item, index: &ContentIndex) -> bool {
     edit::editable(item, index)
         && matches!(world_type(&item.entry).as_str(), "organization" | "faction")
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

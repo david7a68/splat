@@ -1226,10 +1226,10 @@ impl Splat {
     /// Lookup's generated NPC, on the World page.
     fn show_generated(&mut self) {
         if self.world_page.has_generated() {
-            if let Some(name) = self.lookup.generated_name() {
+            if let Some(name) = self.lookup.generated().map(|npc| npc.name.as_str()) {
                 self.world_page.refuse_lookup_npc(name);
             }
-        } else if let Some(card) = self.lookup.take_generated() {
+        } else if let Some(card) = self.lookup.npc.take() {
             self.world_page.show_generated(card);
         }
         self.lookup.close();

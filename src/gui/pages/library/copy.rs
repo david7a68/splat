@@ -195,7 +195,7 @@ fn review(
             });
         });
         let undo = kit::Button::quiet("copy-undo-discard", "Undo discard").on_click(undo);
-        let words = crate::design::outcome::discarded_draft("Copy draft").to_string();
+        let words = crate::design::discarded_draft("Copy draft");
         frame = frame.child(kit::Message::new(kit::Tone::Success, words).action(undo));
     }
     let changed = dialog.changed();

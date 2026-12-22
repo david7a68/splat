@@ -12,7 +12,6 @@ test-support = []
 splat-assets = { path = "../../crates/assets" }
 similar = "2.7"
 splat-campaign = { path = "../../crates/campaign" }
-url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
