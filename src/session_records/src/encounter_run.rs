@@ -1,5 +1,5 @@
 //! The files of a campaign's runs: find one, list them, delete one and put it back.
-use crate::design;
+use crate::design::Tone;
 use crate::saved_runs::{Observations, SavedRuns};
 use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
 use splat_campaign::file_batch::{self, Print, Refusal};
@@ -11,11 +11,6 @@ pub use splat_campaign::encounter_run::{FightRow, FightSummary, fight_summary};
 pub use splat_content_ui::roster::{RunGroup, grouped_number};
 
 pub const SETUP_HEADING: &str = "## Setup (DM reference)";
-
-pub fn find_run(directory: &Path, campaign: Uuid, id: Uuid) -> Result<PathBuf, String> {
-    let known = Observations::default();
-    check_run(directory, campaign, id, &known).map_err(FindRunFault::message)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FindRunFault {
@@ -132,10 +127,10 @@ impl RunFolderFault {
         }
     }
 
-    pub fn tone(&self) -> design::Tone {
+    pub fn tone(&self) -> Tone {
         match self {
-            Self::Missing(_) | Self::Setting(_) => design::Tone::Warning,
-            Self::Unreadable { .. } => design::Tone::Error,
+            Self::Missing(_) | Self::Setting(_) => Tone::Warning,
+            Self::Unreadable { .. } => Tone::Error,
         }
     }
 
@@ -260,14 +255,13 @@ pub struct DeletedRun {
 
 impl DeletedRun {
     pub fn message(&self) -> String {
-        let words = format!("Deleted the saved run of “{}”.", self.encounter);
-        if self.unsent.is_empty() {
-            return words;
-        }
-        let held = self.unsent.join(", ");
-        format!(
-            "{words} It held changes for {held} that D&D Beyond does not have. Undo to keep them."
-        )
+        let unsent = match self.unsent.join(", ") {
+            who if who.is_empty() => who,
+            who => format!(
+                " It held changes for {who} that D&D Beyond does not have. Undo to keep them."
+            ),
+        };
+        format!("Deleted the saved run of “{}”.{unsent}", self.encounter)
     }
 
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {

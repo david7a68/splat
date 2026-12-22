@@ -1,4 +1,5 @@
 //! What the run page and its keys do and say.
+use super::command::same_roll;
 use super::rolling::Share;
 use super::{Command, Field, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
 use crate::combat_sync::{CombatSync, SyncState};
@@ -14,9 +15,12 @@ pub fn condition_toggle<'a>(
     index: usize,
     name: &str,
 ) -> (Option<&'a super::Condition>, Command) {
-    match p.conditions.iter().enumerate().find(|(_, c)| {
-        c.named(name) || (name == "Exhaustion" && c.name().starts_with("Exhaustion"))
-    }) {
+    match p
+        .conditions
+        .iter()
+        .enumerate()
+        .find(|(_, c)| c.named(name) || (name == "Exhaustion" && exhaustion(c.name()).is_some()))
+    {
         Some((at, condition)) => (Some(condition), Command::RemoveCondition(index, at)),
         None => (None, Command::Condition(index, name.to_owned())),
     }
@@ -41,15 +45,12 @@ pub fn other_effects(
 }
 
 fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
-    let exhausted = p
-        .conditions
-        .iter()
-        .any(|c| c.name().starts_with("Exhaustion"));
-    let level = typed.starts_with("Exhaustion") && !super::Condition::read(&typed).is_effect();
-    if exhausted && level {
-        set_exhaustion(index, exhaustion_level(&typed))
-    } else {
-        Command::Condition(index, typed)
+    let mut names = p.conditions.iter().map(super::Condition::name);
+    let exhausted = names.any(|name| exhaustion(name).is_some());
+    let level = exhaustion(&typed).filter(|_| exhausted);
+    match level.filter(|_| !super::Condition::read(&typed).is_effect()) {
+        Some(level) => set_exhaustion(index, level),
+        None => Command::Condition(index, typed),
     }
 }
 
@@ -89,12 +90,11 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
 
 impl Run {
     pub fn step_exhaustion(&mut self, index: usize, up: bool) {
-        let conditions = &self.rows()[index].conditions;
-        let exhaustion = |c: &super::Condition| c.name().starts_with("Exhaustion");
-        let Some(at) = conditions.iter().position(exhaustion) else {
+        let mut conditions = self.rows()[index].conditions.iter().enumerate();
+        let level = |(at, c): (usize, &super::Condition)| Some((at, exhaustion(c.name())?));
+        let Some((at, level)) = conditions.find_map(level) else {
             return;
         };
-        let level = exhaustion_level(conditions[at].name());
         let command = match up {
             true if level >= 6 => return,
             true => set_exhaustion(index, level + 1),
@@ -120,10 +120,7 @@ impl Run {
             _ => None,
         };
         if let Err(error) = self.apply(command) {
-            let said = self
-                .save_problem()
-                .is_some_and(|problem| error.ends_with(&problem));
-            self.error = (!said).then_some(error);
+            self.error = Some(error);
             return false;
         }
         if let Some(key) = noted {
@@ -181,11 +178,24 @@ impl Run {
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
             && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
+            && !self.typed_for_one()
             && self.is_target(row)
     }
 
+    /// What the DM types for the one target of a save is what it loses.
+    fn typed_for_one(&self) -> bool {
+        self.dock.typed && self.save_caster().is_some() && self.page.also.is_empty()
+    }
+
+    pub(super) fn share(&self, row: usize) -> Share {
+        let share = self.dock.shares.get(&row).copied();
+        share
+            .filter(|_| !self.typed_for_one())
+            .unwrap_or(Share::Full)
+    }
+
     pub fn takes_half(&self, row: usize) -> bool {
-        self.dock.shares.get(&row) == Some(&Share::Half)
+        self.share(row) == Share::Half
     }
 
     pub fn enter(&mut self) {
@@ -205,6 +215,10 @@ impl Run {
 
     pub fn open_initiative(&mut self, index: usize) {
         if index < self.rows().len() {
+            // Correct has a field for the same total: one of the two is open.
+            if self.page.corrects(index) {
+                return self.focus_row(index, RowFocus::CorrectTotal);
+            }
             self.page.live_initiative = Some(index);
             self.focus_row(index, RowFocus::InlineTotal);
         }
@@ -255,6 +269,22 @@ impl Run {
         let key = self.rows()[index].key.clone();
         self.take_typed(&key, Field::Total);
         self.page.live_initiative = None;
+    }
+
+    /// The rows with one total that no shared roll explains, in their order.
+    pub fn ties(&self) -> Option<String> {
+        let order = self.state.order.iter().map(|row| &self.rows()[*row]);
+        let order: Vec<_> = order.filter(|p| p.present).collect();
+        let tied = order.chunk_by(|a, b| a.initiative.is_some() && a.initiative == b.initiative);
+        let tied = tied.filter_map(|rows| {
+            let rolls = rows.chunk_by(|a, b| same_roll(a, b));
+            let names: Vec<_> = rolls.map(|rows| rows[0].shown_name()).collect();
+            (names.len() > 1).then(|| names.join(" before "))
+        });
+        let tied: Vec<_> = tied.collect();
+        let tied: Vec<_> = tied.iter().map(String::as_str).collect();
+        let words = splat_campaign::encounter_run::some_names(&tied);
+        (!tied.is_empty()).then(|| format!("Same total: {words}"))
     }
 
     pub fn roll_npcs(&mut self, mode: Grouping) {
@@ -311,6 +341,29 @@ impl Run {
         }
     }
 
+    pub fn on_condition(
+        &mut self,
+        row: usize,
+        shown: &super::Condition,
+        command: impl FnOnce(usize, usize) -> Command,
+    ) {
+        let conditions = &self.rows()[row].conditions;
+        if let Some(at) = conditions.iter().position(|c| c == shown) {
+            self.run_command(command(row, at));
+        }
+    }
+
+    pub fn toggle_presence(&mut self, index: usize) {
+        self.run_command(Command::Presence(index, !self.rows()[index].present));
+    }
+
+    pub fn toggle_concentration(&mut self, index: usize) {
+        self.run_command(Command::Concentration(
+            index,
+            !self.rows()[index].concentrates(),
+        ));
+    }
+
     pub fn toggle_half(&mut self, index: usize) {
         if !self.can_toggle_half(index) {
             return;
@@ -332,11 +385,11 @@ impl Run {
     }
 
     pub(super) fn damage_share(&self, row: usize, amount: i64) -> i64 {
-        match self.dock.shares.get(&row) {
-            Some(Share::Half) => amount / 2,
-            Some(Share::Zero) => 0,
-            Some(Share::Defended(amount)) => *amount,
-            Some(Share::Full) | None => amount,
+        match self.share(row) {
+            Share::Half => amount / 2,
+            Share::Zero => 0,
+            Share::Defended(amount) => amount,
+            Share::Full => amount,
         }
     }
 
@@ -443,24 +496,22 @@ impl Run {
         !self.connected && !self.simulate_connection && !self.linked_participants().is_empty()
     }
 
-    pub fn save_status_value(&self) -> Status<'static> {
-        use crate::design::save_row::SaveWord;
-        if self.fault.is_some() {
-            SaveWord::NotSaved.status()
-        } else if !self.needs_save() {
-            SaveWord::Saved.status()
-        } else {
-            SaveWord::Unsaved.status()
+    pub fn save_state(&self) -> design::Save<'static> {
+        design::Save {
+            changed: self.unsaved,
+            conflict: self.has_disk_conflict(),
+            failed: self.fault.is_some(),
+            saved: true,
+            ..Default::default()
         }
     }
 
     pub fn request_close(&mut self) -> bool {
-        if self.closes_without_asking() {
-            self.close_run().is_ok()
-        } else {
+        let closed = self.closes_without_asking() && self.close_run().is_ok();
+        if !closed {
             self.ask_close();
-            false
         }
+        closed
     }
 
     pub fn closes_without_asking(&self) -> bool {
@@ -614,13 +665,18 @@ impl Run {
     }
 }
 
-pub fn exhaustion_level(condition: &str) -> u8 {
-    condition
+/// The level of exhaustion that a condition's name says. The bare word is level 1.
+pub fn exhaustion(condition: &str) -> Option<u8> {
+    let (word, rest) = condition.trim().split_at_checked("Exhaustion".len())?;
+    let level = rest
         .trim()
-        .strip_prefix("Exhaustion (")
-        .and_then(|rest| rest.strip_suffix(')'))
-        .and_then(|level| level.trim().parse().ok())
-        .unwrap_or(1)
+        .strip_prefix('(')
+        .and_then(|it| it.strip_suffix(')'));
+    word.eq_ignore_ascii_case("Exhaustion").then(|| {
+        level
+            .and_then(|level| level.trim().parse().ok())
+            .unwrap_or(1)
+    })
 }
 
 fn set_exhaustion(index: usize, level: u8) -> Command {
@@ -739,9 +795,7 @@ mod tests {
                 .conditions
                 .iter()
                 .map(super::super::Condition::name);
-            names
-                .find(|name| name.starts_with("Exhaustion"))
-                .map(exhaustion_level)
+            names.find_map(exhaustion)
         };
         let before = run.step_count();
         for expected in [2, 3, 4, 5, 6, 6] {
@@ -750,6 +804,8 @@ mod tests {
         }
         assert_eq!(run.step_count(), before + 5);
         run.step_exhaustion(0, false);
+        let label = run.undo_label();
+        assert!(label.starts_with("Undo: exhaustion 6 → 5 on "), "{label}");
         run.undo();
         assert_eq!(level(&run), Some(6));
         (0..6).for_each(|_| run.step_exhaustion(0, false));
@@ -766,6 +822,14 @@ mod tests {
             run.setup_tie_directions_at(1, 1),
             Some((1, Some(0), Some(2)))
         );
+        let tied = "Same total: Guard 1 before Guard 2 before Guard 3";
+        assert_eq!(run.ties().as_deref(), Some(tied));
+        for (shared, tied) in [(2, Some("Same total: Guard 1 before Guard 3")), (3, None)] {
+            for row in 0..shared {
+                run.fixture_row(row).shared_roll = Some("one roll".into());
+            }
+            assert_eq!(run.ties().as_deref(), tied, "one roll is no tie");
+        }
         run.fixture_row(1).present = false;
         assert_eq!(run.setup_tie_directions_at(0, 0), Some((0, None, Some(2))));
         assert_eq!(run.setup_tie_directions_at(1, 1), None);
