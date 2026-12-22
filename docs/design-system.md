@@ -7452,7 +7452,8 @@ identified, ask the DM to choose a section in the play bar.
 - Check the section once per change of the note or heading. Keep the editor while the keyboard
   is in the tile's editor or its link picker, unless the heading disappears or repeats.
   Keep an active input composition in its editor until it ends, even if sync removes the heading,
-  the session changes, the tile changes in `DM screen.json` or the session note moves.
+  the session changes or the session note moves. If sync changes the tile's heading in
+  `DM screen.json` while the DM composes, the tile follows the file and that composition is lost.
   The editor is the composition's one owner
   (`tiles::Composing`, found once per frame): the tile stays on its note and heading, and Sessions keeps
   that note's draft open, so the composed letters land in the note's one draft where the DM composed them,

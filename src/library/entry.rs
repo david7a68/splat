@@ -27,7 +27,7 @@ pub enum DiskChange {
 }
 
 impl DiskChange {
-    fn at_path(text: Option<String>) -> Self {
+    pub(super) fn at_path(text: Option<String>) -> Self {
         text.map_or(Self::Missing, |text| Self::Changed(text.into()))
     }
 
@@ -158,6 +158,9 @@ struct Renamed {
     new: String,
     count: usize,
 }
+
+/// The linked entry, the warning, and the words of the button that copies it.
+pub(super) type CampaignLink = (Uuid, String, String);
 
 /// The results of an act on a file, and of an act on its draft only.
 pub(super) fn file_object(path: &Path) -> String {
@@ -313,6 +316,7 @@ impl Library {
             format!("Undo discard of {name}"),
         );
         self.draft.replace(text);
+        self.just_saved = false;
     }
 
     /// The one other file with the entry's id in these folders.
@@ -928,15 +932,6 @@ impl Library {
         (icons::EDIT, words, colors.document.clean)
     }
 
-    pub fn obsidian(&self) -> bool {
-        let note = self.open_note().filter(|note| note.fault.is_none());
-        note.is_some_and(|note| match (&note.owner, note.owner.root()) {
-            (Owner::Campaign(_), _) => true,
-            (_, Some(root)) => root.ancestors().any(|up| up.join(".obsidian").is_dir()),
-            _ => false,
-        })
-    }
-
     pub fn repairs(&mut self) -> Arc<Vec<Repair>> {
         let (Some(at), Some(loaded)) = (self.open, &self.loaded) else {
             return Arc::default();
@@ -1063,17 +1058,22 @@ impl Library {
 
     /// The entries of the campaign that this package's entry links to: another campaign that
     /// uses the package does not have them.
-    pub fn campaign_links(&self, index: &ContentIndex) -> Vec<(Uuid, String, String)> {
+    pub fn campaign_links(&mut self, index: &ContentIndex) -> Vec<CampaignLink> {
         let open = self
             .open_note()
             .filter(|_| !self.source && self.disk.is_none());
-        let Some((Owner::Package(package), Some(entry))) =
-            open.map(|note| (&note.owner, &note.entry))
-        else {
+        let (Some(note), Some(loaded)) = (open, &self.loaded) else {
             return Vec::new();
         };
+        let (Owner::Package(package), Some(entry)) = (&note.owner, &note.entry) else {
+            return Vec::new();
+        };
+        let key = (note.file(), loaded.index().revision(), index.generation());
+        if let Some((_, links)) = self.campaign_links.as_ref().filter(|(at, _)| *at == key) {
+            return links.clone();
+        }
         let found = index.campaign_dependencies(entry).into_iter();
-        found
+        let links: Vec<_> = found
             .map(|at| {
                 let (linked, package) = (&index.items[at].entry, &package.name);
                 let words = format!(
@@ -1082,7 +1082,9 @@ impl Library {
                 );
                 (linked.id, words, format!("Copy {} to {package}", linked.name))
             })
-            .collect()
+            .collect();
+        self.campaign_links = Some((key, links.clone()));
+        links
     }
 
     pub fn copy_linked(&mut self, id: Uuid, campaigns: &Campaigns) {

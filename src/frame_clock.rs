@@ -62,7 +62,8 @@ mod tests {
         ("src/design/results.rs", 4),
         ("src/gui/recovery.rs", 2),
         ("src/recording.rs", 3),
-        ("src/sessions/page.rs", 4),
+        ("src/sessions/page.rs", 1),
+        ("src/sessions/recordings.rs", 2),
         ("src/timeline.rs", 2),
     ];
 

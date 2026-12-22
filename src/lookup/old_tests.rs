@@ -2135,8 +2135,11 @@ fn moved_plain_note_changes_ephemeral_id_but_name_links_still_resolve() {
     assert_eq!(index.place_choices(npc).len(), 2);
     // A place that waits for a choice needs fixing, but it is not missing.
     assert_eq!(
-        world::broken_links(&index.items[index.position(npc).unwrap()], &index),
-        [world::LinkProblem::PlaceMatches(2)]
+        world::broken_links(&index.items[index.position(npc).unwrap()], &index)
+            .iter()
+            .map(|problem| &*problem.words)
+            .collect::<Vec<_>>(),
+        ["Place has 2 matches"]
     );
 }
 

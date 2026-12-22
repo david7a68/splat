@@ -194,7 +194,13 @@ pub(super) fn plan(
         }
         if source && (builtin || table_stats.is_some()) {
             flush(&mut parts, &mut run);
-            let (facts, prose) = reader::source_facts(section.body);
+            let (facts, mut prose) = reader::source_facts(section.body);
+            if let Some(Part::Identity(identity)) = parts.first()
+                && let Some(rest) = prose.trim_start().strip_prefix(&**identity)
+                && (rest.is_empty() || rest.starts_with('\n'))
+            {
+                prose = rest.to_owned();
+            }
             if table_stats.is_none() {
                 parts.push(Part::Facts(facts));
             }

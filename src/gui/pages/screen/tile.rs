@@ -1,5 +1,6 @@
 //! One tile: its title line, its body and its rows. Each kind gives a [`View`].
 use super::{acts_on, tabs, tiles};
+use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{Kind, Rect, ShownGrid, Target, Tile, TileKey, Title};
@@ -8,7 +9,7 @@ use gpui::{
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
 };
 use kit::WithTooltip as _;
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
 pub(crate) use crate::screen::TabKey;
 
@@ -652,11 +653,34 @@ impl RowContent {
 
 type Handles = [FocusHandle; 5];
 
+/// The id of each row, and its top and bottom.
+#[derive(Default, PartialEq)]
+pub(crate) struct Laid {
+    pub(crate) ids: Vec<String>,
+    spans: Vec<(f32, f32)>,
+}
+
+impl Laid {
+    fn of(items: Vec<(String, Pixels)>) -> Self {
+        let mut top = 0.0;
+        let spans = items.iter().map(|(_, height)| {
+            let from = top;
+            top += f32::from(*height);
+            (from, top)
+        });
+        Self {
+            spans: spans.collect(),
+            ids: numbered(items),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RowFocus {
-    pub(crate) ids: Vec<String>,
-    pub(super) handles: Vec<Handles>,
-    spans: Vec<(f32, f32)>,
+    pub(crate) laid: Arc<Laid>,
+    pub(super) handles: Rc<Vec<Handles>>,
+    size: Revised<(Pixels, Pixels)>,
+    kept: Memo<(Revision, Revision), Arc<Laid>>,
     view: Pixels,
     drawn: bool,
 }
@@ -675,7 +699,7 @@ impl RowFocus {
     }
 
     fn reveal(&self, scroll: &gpui::ScrollHandle, at: usize) {
-        let (top, bottom) = self.spans[at];
+        let (top, bottom) = self.laid.spans[at];
         let mut offset = scroll.offset();
         offset.y = offset.y.max(-px(top)).min(self.view - px(bottom));
         scroll.set_offset(offset);
@@ -726,26 +750,50 @@ fn in_row(control: impl IntoElement) -> gpui::Div {
 }
 
 impl Room<'_, '_> {
+    /// The rows of `items`, worked out again only when `source` or the size of the tile changed.
+    /// Only a short list has no `source`.
+    fn laid(
+        &mut self,
+        source: Option<Revision>,
+        items: impl FnOnce(&Self) -> Vec<(String, Pixels)>,
+    ) -> Arc<Laid> {
+        let size = (self.content_width(), self.body_height);
+        let rows = &mut self.state().row_focus;
+        rows.size.set(size);
+        let key = source.map(|source| (source, rows.size.revision()));
+        if let Some(laid) = key.and_then(|key| rows.kept.get(key)) {
+            return laid.clone();
+        }
+        let laid = Laid::of(items(self));
+        let rows = &mut self.state().row_focus;
+        let laid = match *rows.laid == laid {
+            true => rows.laid.clone(),
+            false => Arc::new(laid),
+        };
+        if let Some(key) = key {
+            rows.kept.get_or(key, || laid.clone());
+        }
+        laid
+    }
+
     pub fn rows(
         &mut self,
-        items: Vec<(String, Pixels)>,
+        source: Option<Revision>,
+        items: impl FnOnce(&Self) -> Vec<(String, Pixels)>,
         foot: Option<AnyElement>,
         row: impl Fn(&mut Self, usize, &RowControls) -> RowContent,
     ) -> Body {
-        let mut top = 0.0;
-        let mut spans = Vec::with_capacity(items.len());
-        for (_, height) in &items {
-            spans.push((top, top + f32::from(*height)));
-            top += f32::from(*height);
-        }
+        let laid = self.laid(source, items);
+        let spans = &laid.spans;
         if self.arranging {
             let mut column = kit::v_flex().w_full();
-            for (at, (_, height)) in items.iter().enumerate() {
-                if px(spans[at].0) >= self.height {
+            for (at, (top, bottom)) in spans.iter().enumerate() {
+                if px(*top) >= self.height {
                     break;
                 }
                 let content = row(self, at, &RowControls::default()).content;
-                let line = kit::v_flex().h(*height).flex_none().justify_center();
+                let line = kit::v_flex().h(px(bottom - top)).flex_none();
+                let line = line.justify_center();
                 column = column.child(line.child(content));
             }
             return Body::Content(column.into_any_element());
@@ -754,14 +802,13 @@ impl Room<'_, '_> {
         let first = spans.first().map_or(0.0, |span| span.1);
         let foot = foot.filter(|_| self.body_height >= px(first) + foot_height);
         let view = self.body_height - if foot.is_some() { foot_height } else { px(0.) };
-        let scroll = self.follow(numbered(items), spans, view);
-        let rows = &self.state().row_focus;
-        let (spans, ids, handles) = (rows.spans.clone(), rows.ids.clone(), rows.handles.clone());
+        let scroll = self.follow(&laid, view);
+        let handles = self.state().row_focus.handles.clone();
         let element = self.key.element_name();
-        let drawn = kit::placed_rows(&spans, &scroll, f32::from(view), |at| {
+        let drawn = kit::placed_rows(spans, &scroll, f32::from(view), |at| {
             let controls = RowControls {
                 focused: handles[at][0].is_focused(self.window),
-                name: format!("{element}-{}", ids[at]),
+                name: format!("{element}-{}", laid.ids[at]),
                 link: Some(handles[at][2].clone()),
                 linked: Cell::default(),
             };
@@ -785,30 +832,30 @@ impl Room<'_, '_> {
         Body::Fills(column.into_any_element())
     }
 
-    fn follow(
-        &mut self,
-        ids: Vec<String>,
-        spans: Vec<(f32, f32)>,
-        view: Pixels,
-    ) -> gpui::ScrollHandle {
+    /// The keyboard stays with its row when the rows or their room change.
+    fn follow(&mut self, laid: &Arc<Laid>, view: Pixels) -> gpui::ScrollHandle {
         let state = self.root.pages.screen.tab(&self.key, self.cx);
         let (scroll, tile) = (state.body.clone(), state.focus.clone());
         let rows = &mut state.row_focus;
-        let held = rows.held(self.window, self.cx);
-        let gone = held.map(|at| rows.ids[at].clone());
-        let moved = rows.spans != spans || rows.view != view;
-        if rows.ids != ids {
-            let mut kept: HashMap<_, _> = rows.ids.drain(..).zip(rows.handles.drain(..)).collect();
-            let new = |_| self.cx.focus_handle().tab_stop(true);
-            let mut handles = |id| kept.remove(id).unwrap_or_else(|| std::array::from_fn(new));
-            rows.handles = ids.iter().map(&mut handles).collect();
-            rows.ids = ids;
+        rows.drawn = true;
+        if Arc::ptr_eq(&rows.laid, laid) && rows.view == view {
+            return scroll;
         }
-        (rows.spans, rows.view, rows.drawn) = (spans, view, true);
-        if let Some(id) = gone {
-            match rows.ids.iter().position(|now| *now == id) {
-                Some(at) if moved || held != Some(at) => rows.reveal(&scroll, at),
-                Some(_) => {}
+        let held = rows.held(self.window, self.cx);
+        let was = std::mem::replace(&mut rows.laid, laid.clone());
+        rows.view = view;
+        if was.ids != laid.ids {
+            let mut kept: HashMap<_, _> = was.ids.iter().zip(rows.handles.iter()).collect();
+            let new = |_| self.cx.focus_handle().tab_stop(true);
+            let mut handles = |id| match kept.remove(id) {
+                Some(kept) => kept.clone(),
+                None => std::array::from_fn(new),
+            };
+            rows.handles = Rc::new(laid.ids.iter().map(&mut handles).collect());
+        }
+        if let Some(at) = held {
+            match laid.ids.iter().position(|now| *now == was.ids[at]) {
+                Some(at) => rows.reveal(&scroll, at),
                 None => self.window.focus(&tile, self.cx),
             }
         }
@@ -973,7 +1020,8 @@ pub(super) fn step_rows(
     let state = root.pages.screen.tab(key, cx);
     let rows = &state.row_focus;
     let held = rows.held(window, cx);
-    let Some(kit::ListEffect::Select(next)) = command.effect(held.into(), rows.ids.len(), 1) else {
+    let Some(kit::ListEffect::Select(next)) = command.effect(held.into(), rows.handles.len(), 1)
+    else {
         return false;
     };
     rows.reveal(&state.body, next);

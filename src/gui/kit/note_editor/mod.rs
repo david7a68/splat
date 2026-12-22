@@ -46,7 +46,6 @@ const LIBRARY_WRAP_MARGIN: Pixels = px(10.0);
 type OnEdit = Rc<dyn Fn(Edit, BodyRevision, &mut Window, &mut App) -> Option<EditAnswer>>;
 type OnStep = Rc<dyn Fn(bool, &mut Window, &mut App) -> Option<Snapshot>>;
 type OnMove = Rc<dyn Fn(&mut Window, &mut App)>;
-type ResumeTask = Rc<dyn Fn(&str, usize, &mut App) -> bool>;
 
 pub(crate) fn frame_inset() -> Pixels {
     XS + FOCUS_WIDTH
@@ -108,7 +107,6 @@ pub struct NoteEditor {
     name: Option<SharedString>,
     height: Height,
     visual: Visual,
-    resume_task: Option<ResumeTask>,
     rolls: Option<uuid::Uuid>,
     entry: Option<SharedString>,
     marked_by_caller: bool,
@@ -134,7 +132,6 @@ impl NoteEditor {
             name: None,
             height: Height::Content,
             visual: Visual::default(),
-            resume_task: None,
             rolls: None,
             entry: None,
             marked_by_caller: false,
@@ -175,14 +172,6 @@ impl NoteEditor {
 
     pub fn rows(mut self, rows: usize) -> Self {
         self.height = Height::Rows(rows);
-        self
-    }
-
-    pub(crate) fn resume_task(
-        mut self,
-        resume: impl Fn(&str, usize, &mut App) -> bool + 'static,
-    ) -> Self {
-        self.resume_task = Some(Rc::new(resume));
         self
     }
 
@@ -416,7 +405,6 @@ impl NoteEditor {
         let seat = frame.hole.filter(|_| fresh.is_none());
         let (repairs, presses, ticks) = (state.clone(), state.clone(), state.clone());
         let (replacing, editing) = (state.downgrade(), state.downgrade());
-        let resume = self.resume_task.clone().map(|act| (act, words.clone()));
         let links = &self.host.links;
         let mut reader = Markdown::new(self.part("document"), words)
             .start(start)
@@ -460,13 +448,7 @@ impl NoteEditor {
                 event(&presses, window, cx, |ed| ed.pointer_down(press, down));
             })
             .on_task_press(move |act, window, cx| {
-                let resumed = !act.done()
-                    && resume
-                        .as_ref()
-                        .is_some_and(|(resume, words)| resume(words, act.at(), cx));
-                if !resumed {
-                    edit(&ticks, window, cx, |ed| ed.toggle_task(act.at()));
-                }
+                edit(&ticks, window, cx, |ed| ed.toggle_task(act.at()));
             })
             .on_table_rc(links.on_table.clone())
             .selections(selection);
