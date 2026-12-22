@@ -637,7 +637,7 @@ impl Campaigns {
         self.close_form();
         if editing.is_none() {
             self.form_open = false;
-            self.added = Some(id).filter(|_| linking.is_none());
+            self.added = linking.is_none().then_some(id);
         }
         Ok(linking)
     }
