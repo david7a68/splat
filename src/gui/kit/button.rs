@@ -402,10 +402,12 @@ impl RenderOnce for Button {
             } else {
                 c.faint
             };
-            let shown = super::text::text(Type::Small, ink, key.clone()).pl(S);
+            let shown = div().pl(S).ty(Type::Small).text_color(ink);
             #[cfg(test)]
             let shown = shown.when(visible, |hint| super::shown_text(hint, &key));
-            button = button.child(shown.when(!visible, |hint| hint.invisible()));
+            // The hint is no part of a text that the DM selects.
+            let shown = shown.when(!visible, |hint| hint.invisible());
+            button = button.child(shown.child(key));
         }
         if enabled {
             let (hover, pressed) = if primary {

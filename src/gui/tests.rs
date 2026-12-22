@@ -1187,9 +1187,12 @@ fn dialogs() {
     };
     let first = destination(&mut shell).unwrap();
     assert!(first.0.is_empty());
-    shell.click_through(&["Destination", "id:copy-destination-choice-2"]);
+    shell.click("Destination");
+    shell.press("down enter");
     assert_ne!(destination(&mut shell).unwrap(), first);
-    shell.click_through(&["Destination", "id:copy-destination-choice-1", "Destination"]);
+    shell.click("Destination");
+    shell.press("up enter");
+    shell.click("Destination");
     shell.press("escape");
     assert!(!shell.read_window(kit::menu::any_open));
     assert_eq!(destination(&mut shell).unwrap(), first);

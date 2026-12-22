@@ -206,9 +206,7 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .child(header.flex_none())
-        .child(kit::layer::scroll_room_start(px(0.)))
         .child(column)
-        .child(kit::layer::room_end())
         .children(footer);
     match limit(shares && more) {
         Some(limit) => section.max_h(limit),

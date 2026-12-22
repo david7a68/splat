@@ -119,8 +119,7 @@ impl RenderOnce for FoldHeading {
         };
         let heading = row(&self.press, open, slot)
             .children(self.body)
-            .min_h(Density::Read.control())
-            .pr(XS);
+            .min_h(Density::Read.control());
         let toggle = self.on_toggle.filter(|_| self.press.blocked.is_none());
         let heading = heading.when_some(toggle.clone(), |heading, toggle| {
             let hover = colors().hover;

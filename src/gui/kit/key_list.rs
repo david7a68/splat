@@ -36,6 +36,8 @@ pub struct KeyList {
     measured: Option<gpui::ListState>,
     columns: Option<(Rc<RowIndex>, Rc<[Line]>)>,
     strip: Option<gpui::ScrollHandle>,
+    /// The columns changed: keep the active row in view.
+    reflow: bool,
 }
 
 /// One line of a list in two columns.
@@ -68,6 +70,7 @@ impl KeyList {
         item: impl Fn(usize) -> bool,
     ) -> usize {
         let count = rows.len();
+        self.reflow |= wide != self.columns.is_some() && self.shown().is_some();
         self.columns = self.columns.take().filter(|_| wide);
         if let Some((_, lines)) = self.columns.as_ref().filter(|(of, _)| Rc::ptr_eq(of, rows)) {
             return lines.len();
@@ -105,6 +108,14 @@ impl KeyList {
 
     fn line_for(&self, row: usize) -> usize {
         self.line_of(row).map_or(row, |(line, _)| line)
+    }
+
+    /// The active row, when a part of it is on screen.
+    fn shown(&self) -> Option<usize> {
+        let list = self.measured.as_ref()?;
+        let row = self.active?;
+        let line = list.bounds_for_item(self.line_for(row))?;
+        list.viewport_bounds().intersects(&line).then_some(row)
     }
 
     fn top_row(&self, state: &gpui::ListState) -> usize {
@@ -1187,11 +1198,14 @@ impl<V: 'static> Keys<V> {
         let list = (self.owner)(view);
         let columns = list.columns.as_ref().map(|(_, lines)| lines.clone());
         let top = list.top_row(state);
-        let shown = list.active.filter(|&row| {
-            let line = state.bounds_for_item(list.line_for(row));
-            line.is_some_and(|line| state.viewport_bounds().intersects(&line))
-        });
-        let stop = shown.or_else(|| self.tab_row(view, None)(top..self.count));
+        if std::mem::take(&mut list.reflow)
+            && let Some(row) = list.active
+        {
+            list.reveal(row);
+        }
+        let stop = list
+            .shown()
+            .or_else(|| self.tab_row(view, None)(top..self.count));
         let decorate = self.decorate(&id, view, cx);
         let rows =
             super::virtual_list::measured_column(id.clone(), state, move |at, window, cx| {

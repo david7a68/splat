@@ -1130,7 +1130,7 @@ impl<K: PartialEq + 'static> RenderOnce for Dropdown<K> {
             .enumerate()
             .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                // Two choices can have the same words.
+                // The keyboard follows a choice by its words; two choices can have the same.
                 let twin = twins.entry(words.clone()).or_insert(0);
                 *twin += 1;
                 let mut item = MenuItem::keyed(format!("{words}-{twin}"), words)
