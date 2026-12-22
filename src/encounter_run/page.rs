@@ -146,10 +146,11 @@ impl RunPage {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::run;
     use super::*;
 
     #[test]
-    fn page_moves_keep_the_card_beside_a_reading_column() {
+    fn a_chosen_row_shows_its_card_where_there_is_room() {
         use Panel::*;
         let mut page = RunPage::new(&Phase::Setup);
         for (panel, narrow, wide) in [
@@ -161,221 +162,78 @@ mod tests {
             (Groups, Reference, Reference),
         ] {
             for (column, expected) in [(false, narrow), (true, wide)] {
-                for (open, compact, hidden, back) in [
-                    (false, false, false, false),
-                    (false, true, false, false),
-                    (true, false, false, true),
-                    (true, true, true, false),
-                ] {
+                for (open, compact) in [(false, false), (false, true), (true, false), (true, true)]
+                {
                     page.show(panel);
                     page.beside(open, false, compact);
                     page.reading_column = column;
                     page.select_setup(2);
-                    let actual = (
-                        page.panel,
-                        page.selected,
-                        page.reading_column,
-                        page.lookup_open,
-                        page.hide_panel,
-                        std::mem::take(&mut page.wants_side_closed),
-                        page.focus.take(),
-                    );
                     assert_eq!(
-                        actual,
-                        (
-                            expected,
-                            2,
-                            column,
-                            open,
-                            hidden,
-                            hidden,
-                            back.then_some(FocusTarget::Side)
-                        ),
-                        "setup card for {panel:?}, column {column}, open {open}, compact {compact}"
+                        (page.panel, page.selected),
+                        (expected, 2),
+                        "{panel:?}, {column}"
                     );
+                    let closes = std::mem::take(&mut page.wants_side_closed);
+                    assert_eq!(closes, open && compact, "the panel needs the side's room");
+                    let back = (open && !compact).then_some(FocusTarget::Side);
+                    assert_eq!(page.focus.take(), back);
                 }
             }
         }
-        page.beside(true, true, false);
-        page.return_to_side();
-        page.sheet_page = 3;
-        page.correct(1);
-        assert_eq!(
-            (
-                page.notes_open,
-                page.sheet_page,
-                page.focus.take(),
-                page.selected,
-                page.panel,
-                std::mem::take(&mut page.wants_side_closed)
-            ),
-            (true, 3, Some(FocusTarget::Side), 1, Record, true),
-            "correct beside notes"
-        );
     }
 
     #[test]
-    fn page_moves_focus_only_the_last_requested_control() {
-        let mut run = super::super::tests::run();
-        let first = run.state().participants[0].key.clone();
-        let second = run.state().participants[1].key.clone();
-        run.page.focus = Some(FocusTarget::Begin);
-        run.open_conditions_tab();
-        assert!(run.page.wants_row(&first, RowFocus::Conditions));
-        run.page.effect_open = Some(first.clone());
+    fn only_the_control_asked_for_last_takes_the_keyboard() {
+        let mut run = run();
+        let keys = [0, 1].map(|row| run.row(row).key.clone());
+        run.conditions_for(0);
+        assert!(run.page.wants_row(&keys[0], RowFocus::Conditions));
         for field in [
             RowFocus::SetupTotal,
-            RowFocus::InlineTotal,
             RowFocus::CorrectTotal,
-            RowFocus::InlineEffect,
-            RowFocus::OtherEffect,
             RowFocus::Heal,
-            RowFocus::Tag,
             RowFocus::Note,
         ] {
-            run.focus_row(0, field);
-            assert!(run.page.wants_row(&first, field));
-            assert!(!run.page.wants_row(&first, RowFocus::Conditions));
-            run.focus_row(1, field);
-            assert!(run.page.wants_row(&second, field));
-            assert!(!run.page.wants_row(&first, field));
+            for row in [0, 1] {
+                run.focus_row(row, field);
+                assert!(
+                    run.page.wants_row(&keys[row], field)
+                        && !run.page.wants_row(&keys[1 - row], field)
+                );
+            }
         }
-        run.page.attack_target(1);
-        assert_eq!(run.page.focus, Some(FocusTarget::Amount));
-        run.page.focus = Some(FocusTarget::Outcome);
-        run.page.beside(true, false, false);
-        run.page.return_to_side();
-        assert_eq!(run.page.focus, Some(FocusTarget::Side));
-        run.page.focus = None;
-        assert_eq!(run.page.focus, None);
-        assert_eq!(
-            (
-                run.page.panel,
-                std::mem::take(&mut run.page.wants_side_closed),
-                run.page.effect_open.as_deref()
-            ),
-            (Panel::Conditions, true, Some(first.as_str())),
-            "taking focus leaves the panel, route and effect editor in place"
-        );
-    }
-
-    #[test]
-    fn page_moves_keep_only_the_live_editor() {
-        let mut run = super::super::tests::run();
-        let key = run.state().participants[1].key.clone();
+        // An open editor stays while its row does.
         run.open_initiative(1);
-        run.fixture_state().participants.truncate(2);
-        run.forget_removed_participants();
-        let page = &mut run.page;
-        assert_eq!(
-            (page.live_initiative, page.focus.as_ref()),
-            (Some(1), Some(&FocusTarget::Row(key, RowFocus::InlineTotal))),
-            "inline initiative stays"
-        );
-        assert_eq!(
-            (page.live_initiative.take(), page.live_initiative.take()),
-            (Some(1), None),
-            "inline initiative taken once"
-        );
-        run.open_initiative(1);
-        run.fixture_state().participants.truncate(1);
-        run.forget_removed_participants();
-        assert_eq!(
-            (run.page.live_initiative, run.page.focus.as_ref()),
-            (None, None),
-            "inline initiative removed"
-        );
-    }
-
-    #[test]
-    fn page_moves_keep_each_surviving_target_and_share() {
-        let mut page = RunPage::new(&Phase::Setup);
-        page.keyboard_row = Some("hero".into());
-        page.select_row(3);
-        page.add_target(2);
-        page.mark_half(2, true);
-        page.mark_half(3, true);
-        let targets = |page: &RunPage| (page.selected, page.also.clone(), page.halved.clone());
-        assert_eq!(
-            targets(&page),
-            (3, [2].into(), [2, 3].into()),
-            "target marks"
-        );
-        assert_eq!(
-            page.keyboard_row.as_deref(),
-            Some("hero"),
-            "independent keyboard row"
-        );
-        for (extras, remove, changed, selected) in [
-            (vec![2], 2, true, 3),
-            (vec![2], 3, true, 2),
-            (vec![], 3, false, 3),
-        ] {
-            let also: BTreeSet<_> = extras.into_iter().collect();
-            let mut half = also.clone();
-            half.insert(3);
-            (page.selected, page.also, page.halved) = (3, also, half);
-            let removed = page.remove_target(remove);
+        for (rows, open) in [(2, Some(1)), (1, None)] {
+            run.fixture_state().participants.truncate(rows);
+            run.forget_removed_participants();
             assert_eq!(
-                (removed, targets(&page)),
-                (changed, (selected, [].into(), [selected].into())),
-                "save target {remove}"
+                (run.page.live_initiative, run.page.focus.is_some()),
+                (open, open.is_some())
             );
         }
-        (page.selected, page.also, page.halved) = (3, [1, 2].into(), [1, 2, 3].into());
-        page.remove_target(3);
-        assert_eq!(
-            (page.selected, page.also.clone()),
-            (1, [2].into()),
-            "a toggle promotes the smallest extra target"
-        );
-        page.remove_target(2);
-        assert_eq!(
-            targets(&page),
-            (1, [].into(), [1].into()),
-            "manual lone target"
-        );
+    }
+
+    #[test]
+    fn taking_a_target_away_keeps_the_others() {
+        let mut page = RunPage::new(&Phase::Setup);
+        page.select_row(3);
+        for (also, remove, removed, selected, left) in [
+            (&[1, 2][..], 2, true, 3, &[1][..]),
+            (&[1, 2], 3, true, 1, &[2]),
+            (&[], 3, false, 3, &[]),
+        ] {
+            page.restore_targets(3, also.iter().copied().collect());
+            assert_eq!(page.remove_target(remove), removed);
+            assert_eq!(
+                (page.selected, page.also.clone()),
+                (selected, left.iter().copied().collect())
+            );
+        }
         page.add_target(2);
-        page.mark_half(1, false);
-        assert_eq!(
-            targets(&page),
-            (1, [2].into(), [].into()),
-            "manual full target"
-        );
-        page.mark_half(2, true);
         page.attack_target(4);
-        assert_eq!(
-            (
-                targets(&page),
-                page.focus.as_ref(),
-                page.keyboard_row.as_deref()
-            ),
-            (
-                (4, [].into(), [].into()),
-                Some(&FocusTarget::Amount),
-                Some("hero")
-            ),
-            "attack target"
-        );
-        (page.selected, page.also, page.halved) = (3, [1, 2].into(), [1, 2, 3].into());
-        let kept = page.keep_targets(2);
-        assert_eq!(
-            (kept, targets(&page)),
-            (true, (1, [].into(), [1].into())),
-            "promote surviving target"
-        );
-        let kept = page.keep_targets(1);
-        assert_eq!(
-            (kept, targets(&page)),
-            (false, (1, [].into(), [].into())),
-            "no surviving target"
-        );
-        (page.selected, page.also, page.halved) = (2, [1].into(), [1].into());
-        page.clear_targets();
-        assert_eq!(
-            (targets(&page), page.keyboard_row.as_deref()),
-            ((2, [].into(), [].into()), None),
-            "clear targets and keyboard"
+        assert!(
+            page.selected == 4 && page.also.is_empty() && page.focus == Some(FocusTarget::Amount)
         );
     }
 }

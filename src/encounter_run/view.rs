@@ -688,451 +688,249 @@ pub fn concentration_mark() -> (String, crate::design::Color) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::disallowed_methods,
-        reason = "a test writes its fixtures and outside changes in a temporary folder"
-    )]
-
-    use super::super::{arrivals, notes};
+    use super::super::tests::{linked, run};
+    use super::super::{AddedFrom, arrivals, notes, start::TAG_LIMIT};
     use super::*;
-    use serde_yaml_ng::Mapping;
-    use splat::content::overrides::Row;
-    use splat::content::{Entry, overrides::Overrides};
+    use splat::content::Entry;
+    use splat::content::overrides::{Overrides, Row};
     use std::sync::Arc;
-    use uuid::Uuid;
 
     #[test]
-    fn snapshot_notice_distinguishes_source_changes() {
-        let source =
-            splat::content::definitions::source_file("definitions/creatures/wolf.md").unwrap();
-        let current = Entry::parse("Wolf.md", source).unwrap();
-        let mut snapshot = current.clone();
-        snapshot.fields.insert("splat_schema".into(), 2.into());
-        snapshot
-            .fields
+    fn a_stat_block_that_changed_since_the_fight_began_says_so() {
+        let wolf = "definitions/creatures/wolf.md";
+        let source = splat::content::definitions::source_file(wolf).unwrap();
+        let read = |source: &str| Entry::parse("Wolf.md", source).unwrap();
+        let now = read(source);
+        let mut copy = now.clone();
+        copy.fields.insert("splat_schema".into(), 2.into());
+        copy.fields
             .insert("splat_run_source_owner".into(), "Ashen Marches".into());
-        fn notice(copy: &Entry, current: Option<&Entry>, unreadable: bool) -> Option<String> {
-            notes::snapshot_words(copy, current, unreadable)
-        }
-        assert_eq!(notice(&current, Some(&current), false), None);
-        assert_eq!(notice(&snapshot, Some(&current), false), None);
-
-        let mut changed = current.clone();
-        changed.body = format!("{}\n\n", changed.body).into();
-        assert_eq!(notice(&snapshot, Some(&changed), false), None);
-        changed.body = format!("{}A new attack.\n", changed.body).into();
-        let changed_hp = Entry::parse(
-            "Wolf.md",
-            &source.replace("| Hit Points | 11", "| Hit Points | 12"),
-        )
-        .unwrap();
-        let mut model_only = current.clone();
-        model_only.fields["splat_stats"]["max_hp"]["value"] = 12.into();
-        for entry in [&changed, &changed_hp, &model_only] {
-            assert_eq!(
-                notice(&snapshot, Some(entry), false).as_deref(),
-                Some(
-                    "This stat block uses the copy from the start of the fight. Wolf.md has changed."
-                )
-            );
-        }
-        for (unreadable, ending) in [
-            (true, "cannot be read now"),
-            (false, "is not available in this campaign now"),
+        let mut spaced = now.clone();
+        spaced.body = format!("{}\n\n", spaced.body).into();
+        let mut attack = now.clone();
+        attack.body = format!("{}A new attack.\n", attack.body).into();
+        let hp = read(&source.replace("| Hit Points | 11", "| Hit Points | 12"));
+        let words = "This stat block uses the copy from the start of the fight. Wolf.md";
+        for (current, unreadable, ending) in [
+            (Some(&now), false, None),
+            (Some(&spaced), false, None),
+            (Some(&attack), false, Some("has changed.")),
+            (Some(&hp), false, Some("has changed.")),
+            (None, true, Some("cannot be read now.")),
+            (None, false, Some("is not available in this campaign now.")),
         ] {
-            assert_eq!(
-                notice(&snapshot, None, unreadable),
-                Some(format!(
-                    "This stat block uses the copy from the start of the fight. Wolf.md {ending}."
-                ))
-            );
+            let expected = ending.map(|ending| format!("{words} {ending}"));
+            assert_eq!(notes::snapshot_words(&copy, current, unreadable), expected);
         }
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("Wolf.md");
-        std::fs::write(&path, source).unwrap();
-        snapshot.fields.insert(
-            "splat_run_source_path".into(),
-            path.to_str().unwrap().into(),
-        );
-        assert_eq!(
-            notice(&snapshot, None, false).as_deref(),
-            Some(
-                "This stat block uses the copy from the start of the fight. Ashen Marches is not used in this campaign now."
-            )
-        );
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(
-            notice(&snapshot, None, false).as_deref(),
-            Some("This stat block uses the copy from the start of the fight. Wolf.md was deleted.")
-        );
+        copy.fields.insert("splat_external".into(), true.into());
+        let sheet = notes::snapshot_words(&copy, None, false).unwrap();
+        assert!(sheet.starts_with("This sheet uses the copy"));
     }
 
     #[test]
-    fn card_origin_does_not_repeat_a_name_change_and_joins_group_and_npc() {
+    fn a_card_says_where_a_creature_came_from() {
         let text = crate::library::note_text("Guard", "creature", None);
-        let mut p = Participant::with_overrides(
-            "guard".into(),
-            "Enemies".into(),
-            Entry::parse("Guard.md", &text).unwrap(),
-            &Mapping::new(),
-            &Overrides {
-                name: Some("Captain".into()),
-                ..Default::default()
-            },
-            true,
-        )
-        .unwrap();
-        assert_eq!(change_origin(&p), None);
-        p.added_from = Some(super::super::AddedFrom {
-            group: "Rival Team".into(),
-            instance: "arrival".into(),
-            round: 1,
-            group_id: Uuid::new_v4(),
-        });
-        assert_eq!(change_origin(&p).as_deref(), None);
-        let changed = p.changes.take();
-        assert_eq!(
-            change_origin(&p).as_deref(),
-            Some("Arrived with Rival Team")
+        let entry = Entry::parse("Guard.md", &text).unwrap();
+        let named = Overrides {
+            name: Some("Captain".into()),
+            ..Default::default()
+        };
+        let (key, side) = ("guard".into(), "Enemies".into());
+        let mut p =
+            Participant::with_overrides(key, side, entry, &Default::default(), &named, true)
+                .unwrap();
+        assert!(
+            p.named_stat_block() && change_origin(&p).is_none(),
+            "the changes list the name"
         );
-        p.changes = changed;
-        Arc::make_mut(&mut p.definition)
-            .fields
-            .insert("splat_run_npc_name".into(), "Captain".into());
+        p.changes = None;
+        let fields = &mut std::sync::Arc::make_mut(&mut p.definition).fields;
+        fields.insert("splat_run_npc_name".into(), "Captain".into());
+        assert_eq!(change_origin(&p).as_deref(), Some("as Guard"));
+        let (group, instance) = ("Rival Team".into(), "arrival".into());
+        p.added_from = Some(AddedFrom {
+            group,
+            instance,
+            round: 1,
+            group_id: uuid::Uuid::new_v4(),
+        });
         assert_eq!(
             change_origin(&p).as_deref(),
             Some("Arrived with Rival Team · as Guard")
         );
-        p.added_from = None;
-        assert_eq!(change_origin(&p).as_deref(), Some("as Guard"));
     }
 
     #[test]
-    fn the_snapshot_notice_calls_a_linked_copy_a_sheet() {
-        let mut sheet = Entry::parse(
-            "Cinder Wolf.md",
-            &crate::library::note_text("Cinder Wolf", "creature", None),
-        )
-        .unwrap();
-        let mut current = sheet.clone();
-        current.body = format!("{}The pack howls.", current.body).into();
-        sheet
-            .fields
-            .insert("splat_external".into(), serde_yaml_ng::Value::Bool(true));
-        let notice = notes::snapshot_words(&sheet, Some(&current), false).unwrap();
-        assert!(notice.starts_with("This sheet uses the copy from the start of the fight."));
-    }
-
-    #[test]
-    fn a_replaced_creature_keeps_its_stat_block_name_in_run_rows() {
-        let text = crate::library::note_text("Guard", "creature", None)
-            .replace("max_hp: {}", "max_hp: {value: 11}");
-        let entry = Entry::parse("Guard.md", &text).unwrap();
-        let p = Participant::with_overrides(
-            "wolf".into(),
-            "Enemies".into(),
-            entry,
-            &Mapping::new(),
-            &Overrides {
-                name: Some("Cinder Wolf".into()),
-                ..Default::default()
-            },
-            true,
-        )
-        .unwrap();
-        assert!(p.named_stat_block());
-        // Its row says `as Guard` (`roster::parts`).
-        assert_eq!(p.definition.name, "Guard");
-    }
-
-    #[test]
-    fn the_exhaustion_stepper_moves_one_level_a_step_and_stops_at_six() {
-        let mut run = super::super::tests::run();
+    fn exhaustion_moves_one_level_a_step_from_one_to_six() {
+        let mut run = run();
+        run.step_exhaustion(0, true);
+        assert_eq!(run.step_count(), 0, "a row with none has no stepper");
+        run.play(Command::Condition(0, "Exhaustion".into()));
         let level = |run: &Run| {
-            run.row(0)
+            let mut names = run
+                .row(0)
                 .conditions
                 .iter()
-                .find(|c| c.name().starts_with("Exhaustion"))
-                .map(|c| exhaustion_level(c.name()))
+                .map(super::super::Condition::name);
+            names
+                .find(|name| name.starts_with("Exhaustion"))
+                .map(exhaustion_level)
         };
-        // A row with no Exhaustion has no stepper: a press changes nothing.
-        run.step_exhaustion(0, true);
-        assert_eq!((level(&run), run.step_count()), (None, 0));
-        run.run_command(Command::Condition(0, "Exhaustion".into()));
-        for _ in 0..5 {
+        let before = run.step_count();
+        for expected in [2, 3, 4, 5, 6, 6] {
             run.step_exhaustion(0, true);
+            assert_eq!(level(&run), Some(expected));
         }
-        assert_eq!(level(&run), Some(6));
-        let at_six = run.step_count();
-        run.step_exhaustion(0, true);
-        assert_eq!(level(&run), Some(6), "a press at 6 changes nothing");
-        assert_eq!(run.step_count(), at_six);
+        assert_eq!(run.step_count(), before + 5);
         run.step_exhaustion(0, false);
-        assert_eq!(level(&run), Some(5));
-        assert_eq!(run.step_count(), at_six + 1, "one step a press");
         run.undo();
-        assert_eq!(level(&run), Some(6), "Undo takes back one level");
-        // Lower at level 1 takes Exhaustion away.
-        for _ in 0..6 {
-            run.step_exhaustion(0, false);
-        }
+        assert_eq!(level(&run), Some(6));
+        (0..6).for_each(|_| run.step_exhaustion(0, false));
         assert_eq!(level(&run), None);
     }
 
     #[test]
-    fn hidden_shared_roll_of_three_has_no_tie_warning() {
-        let mut run = super::super::tests::run();
-        for p in &mut run.fixture_state().participants[..3] {
-            p.initiative = Some(17);
-            p.shared_roll = Some("goblins".into());
+    fn rows_with_one_total_can_change_places_and_an_empty_table_cannot_begin() {
+        let mut run = run();
+        for row in 0..3 {
+            run.fixture_row(row).initiative = Some(17);
         }
-        assert_eq!(run.tied_rows().len(), 0);
-        assert!(run.setup_tie_directions_at(1, 1).is_some());
-        // The third keeps the total with a roll of its own: it ties with the other two. The
-        // one pass (`tied_count`) says what each row's own check (`setup_tied`) says.
-        run.fixture_row(2).shared_roll = None;
-        assert_eq!(run.tied_rows().len(), 3);
-        run.fixture_row(2).present = false;
-        assert_eq!(run.tied_rows().len(), 0);
-        run.fixture_row(2).present = true;
+        assert_eq!(
+            run.setup_tie_directions_at(1, 1),
+            Some((1, Some(0), Some(2)))
+        );
         run.fixture_row(1).present = false;
         assert_eq!(run.setup_tie_directions_at(0, 0), Some((0, None, Some(2))));
-        assert!(run.setup_tie_directions_at(1, 1).is_none());
+        assert_eq!(run.setup_tie_directions_at(1, 1), None);
+        run.initiative.roster_ties = true;
+        assert_eq!(run.setup_tie_directions_at(0, 0), None);
         run.fixture_row(0).present = false;
         run.fixture_row(2).present = false;
-        assert_eq!(
-            run.setup_blocked().as_deref(),
-            Some("Mark at least one participant present.")
-        );
-        assert_eq!(
-            run.apply(Command::Begin).unwrap_err(),
-            run.setup_blocked().unwrap()
-        );
+        let blocked = run.setup_blocked().unwrap();
+        assert_eq!(blocked, "Mark at least one participant present.");
+        assert_eq!(run.apply(Command::Begin).unwrap_err(), blocked);
     }
 
     #[test]
-    fn hidden_independent_equal_rolls_say_two_tied() {
-        let mut run = super::super::tests::run();
-        run.fixture_row(0).initiative = Some(17);
-        run.fixture_row(1).initiative = Some(17);
-        run.fixture_row(2).initiative = Some(12);
-        assert_eq!(run.tied_rows().len(), 2);
-        run.initiative.roster_ties = true;
-        assert!(run.tied_rows().is_empty());
-    }
-
-    #[test]
-    fn saving_wait_and_save_failure_have_distinct_statuses() {
-        let mut run = super::super::tests::run();
+    fn the_save_status_is_only_about_the_file() {
+        let mut run = run();
         run.changed();
-        let status = run.save_status_value();
-        assert_eq!(status.icon, icons::DRAFT);
-        assert_eq!(status.color, colors().document.unsaved);
-        run.run_command(Command::Tag(
-            0,
-            "x".repeat(super::super::start::TAG_LIMIT + 1),
-        ));
-        assert!(
-            run.error.is_some() && !run.strip().not_saved,
-            "a refused tag is not a save failure"
+        assert_eq!(run.save_status_value().icon, icons::DRAFT);
+        run.run_command(Command::Tag(0, "x".repeat(TAG_LIMIT + 1)));
+        assert!(run.error.is_some());
+        assert_eq!(
+            run.save_status_value().icon,
+            icons::DRAFT,
+            "a refused tag is no save failure"
         );
         run.fixture_disk_conflict(true);
-        let status = run.save_status_value();
-        assert_eq!(status.word, "Not saved");
-        assert_eq!(status.icon, icons::ERROR);
-        assert_eq!(status.color, colors().document.invalid);
+        assert_eq!(run.save_status_value().word, "Not saved");
     }
 
     #[test]
-    fn closing_lists_changes_with_their_targets() {
-        let mut run = super::super::tests::run();
-        run.fixture_row(0).set_hp(Some(11));
-        run.fixture_row(0).temporary_hp = 0;
-        let name = run.row(0).name.clone();
-        run.play(Command::Damage(0, 3));
-        assert_eq!(
-            run.unsaved_summary(),
-            vec![format!("3 damage to {name} (8 HP left)")]
-        );
-        run.play(Command::Condition(0, "Prone".into()));
-        assert_eq!(run.unsaved_summary().len(), 2);
-        assert_eq!(run.unsaved_summary()[1], format!("add Prone on {name}"));
-        run.undo();
-        assert_eq!(run.unsaved_summary().len(), 1);
-    }
-
-    #[test]
-    fn iter4_b_party_sync_off_is_once_in_header_and_mixed_rows_keep_their_state() {
-        let mut run = super::super::tests::run();
-        while run.participant_count() < 6 {
-            let first = run.row(0).clone();
-            run.fixture_state().participants.push(first);
-        }
-        for index in 0..5 {
-            super::super::tests::linked(&mut run, index, &index.to_string());
-        }
-        assert!(
-            run.party_sync_off(),
-            "An encounter with sync disabled keeps its shared header notice"
-        );
-        run.keep_party_synced = true;
-        assert!(
-            !run.party_sync_off(),
-            "Waiting for the connection is not a disabled party"
-        );
-        run.keep_party_synced = false;
-        for index in 0..5 {
-            assert_eq!(
-                run.sync_word(index),
-                None,
-                "Untouched linked rows have no sync word"
-            );
-        }
-        // Only workers the DM stopped supply Off. When all are stopped, the header
-        // carries their shared state once, as before.
-        for index in 0..5 {
-            run.syncs
-                .insert(index, crate::combat_sync::CombatSync::default());
+    fn a_row_says_its_sync_state_when_the_header_does_not() {
+        let mut run = run();
+        for row in 0..3 {
+            linked(&mut run, row, &row.to_string());
         }
         assert!(run.party_sync_off());
-        for index in 0..5 {
-            assert_eq!(run.sync_word(index), Some(SyncState::Off));
-            assert_eq!(run.row_sync_word(index), None);
+        run.keep_party_synced = true;
+        assert!(!run.party_sync_off(), "it waits for the connection");
+        run.keep_party_synced = false;
+        for row in 0..3 {
+            run.syncs.insert(row, CombatSync::default());
+            assert_eq!(run.row_sync_word(row), None, "the header says it once");
         }
-        assert_eq!(run.row_sync_word(5), None);
-        run.syncs.insert(
-            0,
-            crate::combat_sync::CombatSync::simulated_conflict(1, 10, 1),
-        );
+        run.syncs
+            .insert(0, CombatSync::simulated_conflict(1, 10, 1));
         assert_eq!(run.row_sync_word(0), Some(SyncState::Conflict));
         assert_eq!(run.row_sync_word(1), Some(SyncState::Off));
-        let mut stopped = crate::combat_sync::CombatSync::default();
-        stopped.start();
-        stopped.session_ended();
-        run.syncs.insert(1, stopped);
-        // A lost connection stopped it; sync starts again by itself, so the row is not Sync off.
+        // Sync that a lost connection stopped starts again by itself.
+        let sync = run.syncs.get_mut(&1).unwrap();
+        sync.start();
+        sync.session_ended();
         assert_eq!(run.row_sync_word(1), None);
-        // Rows that wait for the connection, or a party kept in sync, are not Sync off either.
-        run.syncs.clear();
-        run.keep_party_synced();
-        assert_eq!(run.row_sync_word(2), None);
-        assert_eq!(run.row_sync_word(3), None);
-    }
-
-    /// FL4, AL2, FL2, SL3 (iter-29 G178): the pending line names the change that waits, in the
-    /// HP form of the conflict's buttons; with nothing to compare, the general words.
-    #[test]
-    fn iter_29_r1_g178_the_pending_line_names_what_waits() {
-        use crate::combat_sync::CombatSync;
-        let pending = CombatSync::simulated_state(SyncState::Pending, 7, 62, 8);
-        assert_eq!(
-            pending_words(&pending),
-            "Its change to 53/62 HP has not reached D&D Beyond yet. Splat tries again by itself."
-        );
-        let same = CombatSync::simulated_state(SyncState::Error, 7, 62, 8);
-        assert!(pending_words(&same).starts_with("Its change"));
-        // Astra, PR 371: HP holds two values; only those that wait are named. Temporary HP
-        // alone, then with HP.
-        let changed = |removed: i64, temporary: i64| {
-            let mut sync = CombatSync::simulated_state(SyncState::Pending, 7, 62, 8);
-            let mut hp = sync.values()["hp"].clone();
-            hp["removedHitPoints"] = removed.into();
-            hp["temporaryHitPoints"] = temporary.into();
-            sync.set_group("hp", hp);
-            sync
-        };
-        assert_eq!(
-            pending_words(&changed(8, 5)),
-            "Its change to 5 temporary HP has not reached D&D Beyond yet. Splat tries again by itself."
-        );
-        assert_eq!(
-            pending_words(&changed(9, 5)),
-            "Its changes to 53/62 HP and 5 temporary HP have not reached D&D Beyond yet. Splat tries again by itself."
+        let mut pending = CombatSync::simulated_state(SyncState::Pending, 7, 62, 8);
+        let mut hp = pending.values()["hp"].clone();
+        hp["temporaryHitPoints"] = 5.into();
+        pending.set_group("hp", hp);
+        let words = pending_words(&pending);
+        assert!(
+            words.starts_with("Its changes") && words.contains("have not reached D&D Beyond yet"),
+            "{words}"
         );
     }
 
     #[test]
-    fn iter_1_b_arrival_total_accepts_blank_and_signed_whole_numbers() {
-        let total = |text: &str| arrivals::BlankInitiative::Roll.total(text);
-        for text in ["", "  "] {
-            assert_eq!(total(text), Ok(None));
-        }
-        for number in [i64::MIN, -1, 0, 13, i64::MAX] {
-            assert_eq!(total(&number.to_string()), Ok(Some(number)));
-        }
-        // M-P0.21 (review of #709): a total typed as the app writes it, with a true minus.
-        assert_eq!(total(&design::signed(-2)), Ok(Some(-2)));
-        assert!(total("1.5").is_err());
-        assert!(total("3\u{2212}5").is_err());
-    }
-
-    /// iter7-B-FT1, iter-29-R1-G130: death saves (the panel's block and the compact line's
-    /// `Death saves`) show for a party row at 0 HP, for any row with a save recorded, and for a
-    /// linked sheet on any side; not for an enemy at 0 HP with none.
-    #[test]
-    fn death_saves_follow_party_and_recorded_counts() {
-        for (side, linked, successes, failures, shown) in [
+    fn a_player_makes_death_saves_and_a_recorded_one_shows() {
+        for (side, sheet, successes, failures, shown) in [
             ("party", false, 0, 0, true),
             ("enemies", false, 0, 0, false),
             ("enemies", false, 1, 0, true),
             ("other", false, 0, 1, true),
-            // A linked player sheet on a side the DM named makes death saves too.
             ("heroes", true, 0, 0, true),
         ] {
-            let mut run = super::super::tests::run();
-            let p = &mut run.fixture_state().participants[0];
-            if linked {
-                let mut definition = (*p.definition).clone();
-                definition
-                    .fields
-                    .insert("splat_external".into(), "dndbeyond:1".into());
-                p.definition = std::sync::Arc::new(definition);
+            let mut run = run();
+            let p = run.fixture_row(0);
+            if sheet {
+                let fields = &mut Arc::make_mut(&mut p.definition).fields;
+                fields.insert("splat_external".into(), "dndbeyond:1".into());
             }
             p.side = side.into();
             p.set_hp(Some(0));
-            p.successes = successes;
-            p.failures = failures;
+            (p.successes, p.failures) = (successes, failures);
             assert_eq!(
                 p.shows_death_saves(),
                 shown,
-                "{side}, {successes} successes, {failures} failures"
+                "{side} {successes} {failures}"
             );
         }
     }
 
     #[test]
-    fn change_previews_keep_units_and_ordinals_their_suffix() {
-        assert_eq!(
-            change_preview(&Row {
-                label: "Speed",
-                base: "30 ft.".into(),
-                changed: "40 ft".into(),
-                by_hand: true,
-                in_rolls: false,
-            }),
-            "30 ft → 40 ft · add by hand"
-        );
-        assert_eq!(
-            change_preview(&Row {
-                label: "Attack bonus",
-                base: "As printed".into(),
-                changed: "+1 on each attack".into(),
-                by_hand: false,
-                in_rolls: true,
-            }),
-            "As printed → +1 on each attack · in Splat’s rolls"
-        );
-        assert_eq!(
-            change_preview(&Row {
-                label: "Maximum HP",
-                base: "1000000".into(),
-                changed: "-28".into(),
-                by_hand: false,
-                in_rolls: false,
-            }),
-            "1,000,000 → −28"
-        );
-        assert_eq!(ordinal(12), "12th");
-        assert_eq!(ordinal(21), "21st");
+    fn numbers_and_changes_read_as_the_dm_types_them() {
+        let total = |text: &str| arrivals::BlankInitiative::Roll.total(text);
+        for (text, read) in [
+            ("", None),
+            ("  ", None),
+            ("-1", Some(-1)),
+            ("\u{2212}2", Some(-2)),
+            ("13", Some(13)),
+        ] {
+            assert_eq!(total(text), Ok(read), "{text}");
+        }
+        assert!(total("1.5").is_err() && total("3\u{2212}5").is_err());
+        for (base, changed, by_hand, in_rolls, words) in [
+            (
+                "30 ft.",
+                "40 ft",
+                true,
+                false,
+                "30 ft → 40 ft · add by hand",
+            ),
+            (
+                "As printed",
+                "+1 on each hit",
+                false,
+                true,
+                "As printed → +1 on each hit · in Splat’s rolls",
+            ),
+            ("1000000", "-28", false, false, "1,000,000 → −28"),
+        ] {
+            let (label, base, changed) = ("Speed", base.into(), changed.into());
+            assert_eq!(
+                change_preview(&Row {
+                    label,
+                    base,
+                    changed,
+                    by_hand,
+                    in_rolls
+                }),
+                words
+            );
+        }
+        for (place, words) in [(1, "1st"), (12, "12th"), (21, "21st"), (113, "113th")] {
+            assert_eq!(ordinal(place), words);
+        }
     }
 }

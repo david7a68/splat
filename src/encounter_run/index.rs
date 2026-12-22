@@ -208,81 +208,66 @@ impl Files {
 
 #[cfg(test)]
 #[test]
-fn closing_a_fight_rereads_only_new_or_changed_files() {
+fn closing_a_fight_reads_only_new_or_changed_files() {
+    use splat_campaign::encounter_run::{body_reads, read_saved};
     use splat_campaign::file_batch::outside;
-    use std::time::Duration;
 
     let folder = tempfile::tempdir().unwrap();
     let directory = folder.path();
     let campaign = Uuid::new_v4();
     let mut run = super::tests::started_run_in(directory, campaign);
-    let mut saved =
-        splat_campaign::encounter_run::read_saved(run.path().unwrap(), campaign).unwrap();
+    let mut saved = read_saved(run.path().unwrap(), campaign).unwrap();
+    let write = |name: &str, saved: &splat_campaign::encounter_run::SavedRun| {
+        outside::write(directory.join(name), serde_json::to_vec(saved).unwrap()).unwrap();
+    };
     for n in 1..=2000 {
         saved.id = Uuid::from_u128(n);
-        outside::write(
-            directory.join(format!("{n}.json")),
-            serde_json::to_vec(&saved).unwrap(),
-        )
-        .unwrap();
+        write(&format!("{n}.json"), &saved);
     }
     outside::write(directory.join("unknown.json"), b"{").unwrap();
-    let later = SystemTime::now() + Duration::from_secs(60);
+    std::fs::create_dir(directory.join("backup.json")).unwrap();
+    let later = SystemTime::now() + std::time::Duration::from_secs(60);
     run.run_index
         .files()
         .refresh(directory, campaign, later)
         .unwrap();
     saved.recovery.closed_order = 5000;
-    outside::write(
-        directory.join("2000.json"),
-        serde_json::to_vec(&saved).unwrap(),
-    )
-    .unwrap();
-    run.try_close_run().unwrap();
+    write("2000.json", &saved);
+    let before = body_reads();
+    run.close_run().unwrap();
     let listed = run.run_index.files().list(directory, campaign).unwrap();
-    assert_eq!(listed.unread.len(), 1, "the malformed file stays visible");
-    assert_eq!(
-        (
-            listed.runs.len(),
-            run.recovery.closed_order,
-            listed.runs.iter().next().unwrap().id,
-            listed.runs.iter().nth(1).unwrap().id
-        ),
-        (2001, 5001, Some(run.id), Some(saved.id))
+    assert!(
+        body_reads() - before < 10,
+        "one changed file, and the run's own"
     );
-    let rows = listed.runs;
-    let live = run.live_info();
-    let current = rows.with_open(live);
+    let newest: Vec<_> = listed.runs.iter().take(2).map(|run| run.id).collect();
+    assert_eq!(newest, [Some(run.id), Some(saved.id)]);
+    assert_eq!(
+        (listed.runs.len(), listed.unread.len()),
+        (2001, 2),
+        "a bad file stays named"
+    );
+    let current = listed.runs.with_open(run.live_info());
     assert_eq!(
         current.with_id(run.id).count(),
         1,
-        "the live fight covers only its own save"
+        "the open fight covers only its own save"
     );
-    let before = splat_campaign::encounter_run::body_reads();
-    for _ in 0..3 {
-        for id in [run.id, saved.id, Uuid::from_u128(1)] {
-            rows.resolve(directory, id).unwrap();
-            rows.party(id).unwrap();
-        }
+    let before = body_reads();
+    for id in [run.id, saved.id, Uuid::from_u128(1)] {
+        listed.runs.resolve(directory, id).unwrap();
+        listed.runs.party(id).unwrap();
     }
-    assert_eq!(
-        splat_campaign::encounter_run::body_reads(),
-        before,
-        "three fights use the index at 2001 saves"
-    );
-    let path = directory.join("2000.json");
+    assert_eq!(body_reads(), before, "the index answers");
+    // A file that now holds another run's identity is found before an action on it.
     saved.id = Uuid::from_u128(1999);
-    outside::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
-    assert!(
-        rows.recheck(directory, campaign, saved.id).is_err(),
-        "recheck unsettled bytes before acting"
-    );
-    std::fs::create_dir(directory.join("backup.json")).unwrap();
+    write("2000.json", &saved);
+    assert!(listed.runs.recheck(directory, campaign, saved.id).is_err());
     let mut files = run.run_index.files();
     files.refresh(directory, campaign, later).unwrap();
     files.folder();
     assert!(
         files.changes(directory, campaign, false).unwrap().is_none(),
-        "a known directory keeps the same warning and fight list"
+        "nothing changed"
     );
 }

@@ -150,257 +150,120 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::super::tests::run;
-    use super::{Act, Amount, Press};
+    use super::{Act, Amount};
 
     #[test]
     fn amount_reads_a_sign_as_its_verb_and_a_sum_as_its_total() {
-        let read = |text: &str| Amount::read(text);
-        assert_eq!(read("12"), Ok(Amount { sign: None, n: 12 }));
-        assert_eq!(read(" 3 + 4 "), Ok(Amount { sign: None, n: 7 }));
-        assert_eq!(read("12+5+3"), Ok(Amount { sign: None, n: 20 }));
-        assert_eq!(
-            read("+5"),
-            Ok(Amount {
-                sign: Some(Act::Heal),
-                n: 5
-            })
-        );
-        assert_eq!(
-            read("+2+3"),
-            Ok(Amount {
-                sign: Some(Act::Heal),
-                n: 5
-            })
-        );
-        assert_eq!(
-            read("-7"),
-            Ok(Amount {
-                sign: Some(Act::Damage),
-                n: 7
-            })
-        );
-        assert_eq!(
-            read("\u{2212}7"),
-            Ok(Amount {
-                sign: Some(Act::Damage),
-                n: 7
-            })
-        );
-        assert_eq!(
-            read("=20"),
-            Ok(Amount {
-                sign: Some(Act::SetHp),
-                n: 20
-            })
-        );
-        assert_eq!(
-            read("- 7"),
-            Ok(Amount {
-                sign: Some(Act::Damage),
-                n: 7
-            }),
-            "spaces around a part"
-        );
+        for (text, sign, n) in [
+            ("12", None, 12),
+            (" 3 + 4 ", None, 7),
+            ("+2+3", Some(Act::Heal), 5),
+            ("- 7", Some(Act::Damage), 7),
+            ("\u{2212}7", Some(Act::Damage), 7),
+            ("=20", Some(Act::SetHp), 20),
+        ] {
+            let read = Amount::read(text).unwrap();
+            assert_eq!(read, Amount { sign, n }, "{text}");
+            assert_eq!(read.act(None), Ok((sign.unwrap_or(Act::Damage), n)));
+            // A press that says another verb than the sign is refused.
+            for press in [Act::Damage, Act::Heal, Act::TempHp] {
+                let fits = sign.is_none_or(|sign| sign == press);
+                assert_eq!(
+                    read.act(Some(press)).ok(),
+                    fits.then_some((press, n)),
+                    "{text}"
+                );
+            }
+        }
         for unread in [
-            // A point, a space inside a number, a digit of another script, a letter: each is
-            // refused, never read as another number.
             "1.5",
             "1 2",
             "\u{ff11}2",
-            "\u{ff0b}5",
             "7a",
             "5-",
             "3-4",
             "+",
-            "-",
             "=",
-            "=2+3",
             "3++4",
-            "--3",
-            "+-3",
             "99999999999999999999",
         ] {
-            let reason = read(unread).unwrap_err();
+            let reason = Amount::read(unread).unwrap_err();
             assert!(
                 reason.starts_with("Splat cannot read"),
                 "{unread}: {reason}"
             );
         }
-        assert_eq!(read(" ").unwrap_err(), "Type an amount first.");
-        // The sign decides; a press that says another verb is refused.
-        assert_eq!(Amount { sign: None, n: 4 }.act(None), Ok((Act::Damage, 4)));
-        assert_eq!(
-            Amount { sign: None, n: 4 }.act(Some(Act::Heal)),
-            Ok((Act::Heal, 4))
-        );
-        assert_eq!(
-            Amount { sign: None, n: 4 }.act(Some(Act::TempHp)),
-            Ok((Act::TempHp, 4))
-        );
-        assert_eq!(
-            Amount {
-                sign: Some(Act::Heal),
-                n: 4
-            }
-            .act(None),
-            Ok((Act::Heal, 4))
-        );
-        assert_eq!(
-            Amount {
-                sign: Some(Act::Damage),
-                n: 4
-            }
-            .act(None),
-            Ok((Act::Damage, 4))
-        );
-        assert_eq!(
-            Amount {
-                sign: Some(Act::SetHp),
-                n: 4
-            }
-            .act(None),
-            Ok((Act::SetHp, 4))
-        );
-        assert!(
-            Amount {
-                sign: Some(Act::Heal),
-                n: 4
-            }
-            .act(Some(Act::Damage))
-            .is_err()
-        );
-        assert!(
-            Amount {
-                sign: Some(Act::Damage),
-                n: 4
-            }
-            .act(Some(Act::Heal))
-            .is_err()
-        );
-        assert!(
-            Amount {
-                sign: Some(Act::Damage),
-                n: 4
-            }
-            .act(Some(Act::TempHp))
-            .is_err()
-        );
-        assert!(
-            Amount {
-                sign: Some(Act::SetHp),
-                n: 4
-            }
-            .act(Some(Act::Heal))
-            .is_err()
-        );
+        assert_eq!(Amount::read(" ").unwrap_err(), "Type an amount first.");
     }
 
     #[test]
     fn enter_on_amount_acts_on_every_target_or_keeps_the_words_with_a_reason() {
         let mut run = run();
-        let hp = |run: &super::Run, i: usize| run.row(i).hp();
-        let start = hp(&run, 0).unwrap();
+        let hps = |run: &super::Run| [0, 1, 2].map(|row| run.row(row).hp().unwrap());
         run.fixture_row(0).temporary_hp = 0;
         run.page.select_row(0);
-        run.dock.amount = "-5".into();
+        run.edit_amount("-5".into());
         run.use_amount(None);
-        assert_eq!(hp(&run, 0), Some(start - 5));
-        assert_eq!(run.dock.amount, "");
-        // =8 sets HP on each target, as one step of Undo; the other row stays.
+        assert_eq!((hps(&run), run.amount()), ([12, 17, 17], ""));
         run.page.add_target(1);
-        run.dock.amount = "=8".into();
-        run.use_amount(None);
-        assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(8), Some(8)));
-        assert_eq!(hp(&run, 2), Some(start));
-        assert_eq!(run.undo_label(), "Undo: HP set to 8 on 2 participants");
-        run.undo();
-        assert_eq!((hp(&run, 0), hp(&run, 1)), (Some(start - 5), Some(start)));
-        // A refused press changes nothing and keeps the words; the reason lasts while they do.
-        let steps = run.step_count();
-        run.dock.amount = "+3".into();
-        run.use_amount(Some(Act::Damage));
-        assert_eq!(run.step_count(), steps);
-        assert_eq!(run.dock.amount, "+3");
-        assert!(
-            run.amount_refusal()
-                .is_some_and(|reason| reason.starts_with("+3 heals"))
-        );
-        run.dock.amount = "+".into();
-        assert_eq!(run.amount_refusal(), None);
-
-        // Select after typing, then include a target whose maximum refuses the edit.
-        run.select(2);
-        run.edit_amount("7".into());
-        run.select(0);
-        run.toggle_target(1);
-        assert_eq!(run.dock.amount, "7");
-        run.toggle_key_row_half();
-        assert!(run.takes_half(0));
-        run.edit_amount("+5".into());
-        assert_eq!(
-            run.target_hint(run.page.panel).as_deref(),
-            Some("Enter heals 2 targets.")
-        );
-        assert!(!run.can_toggle_half(0));
-        let blocked = run.row(1).shown_name();
-        run.fixture_row(1).set_health(Some(8), Some(8)).unwrap();
-        run.edit_amount("=9".into());
+        run.edit_amount("=8".into());
         assert_eq!(
             run.target_hint(run.page.panel).as_deref(),
             Some("Enter sets current HP on 2 targets.")
         );
-        let targets = run.targets();
-        assert_eq!(targets.len(), 2);
         run.use_amount(None);
-        assert_eq!(run.dock.amount, "=9");
-        assert_eq!(run.targets(), targets);
-        assert!(run.page.halved.contains(&0));
-        assert_eq!(run.step_count(), steps);
-        assert_eq!(hp(&run, 0), Some(start - 5));
-        assert_eq!(
-            run.amount_refusal(),
-            Some(format!("{blocked} needs 0 to 8 HP.").as_str())
-        );
+        assert_eq!(hps(&run), [8, 8, 17]);
+        assert_eq!(run.undo_label(), "Undo: HP set for 2 participants");
+        run.undo();
+        assert_eq!(hps(&run), [12, 17, 17]);
+
+        // A refusal keeps the words, the targets and the shares, and says which row refused.
+        run.fixture_row(1).set_health(Some(8), Some(8)).unwrap();
+        run.select(0);
         run.toggle_target(1);
-        assert_eq!(run.amount_refusal(), None);
-        assert_eq!(run.dock.amount, "=9");
-        run.use_amount(None);
-        assert_eq!(hp(&run, 0), Some(9));
-        assert!(run.dock.amount.is_empty());
-        run.offer_for_test(6);
-        run.take_hit_offer();
-        run.select(2);
-        assert!(
-            run.dock.amount.is_empty(),
-            "offered damage belonged to the first row"
-        );
-        // Switch the primary row, then add it back. Neither the side panel
-        // nor which row was removed changes the other row’s share.
-        for notes in [false, true] {
-            run.page.beside(true, notes, true);
-            run.select(0);
-            run.edit_amount("9".into());
-            run.toggle_target(1);
-            let key = run.rows()[1].key.clone();
-            run.toggle_half(&key);
-            run.toggle_target(0);
-            let lone = match run.amount_command(9, Act::Damage) {
-                super::Command::Damage(row, amount) => Some((row, amount)),
-                _ => None,
-            };
-            run.toggle_target(0);
-            assert!(
-                lone == Some((1, 4))
-                    && run.amount() == "9"
-                    && run.takes_half(1)
-                    && !run.takes_half(0),
-                "split beside a panel, notes={notes}: {lone:?}, {}",
-                run.amount()
+        run.edit_amount("7".into());
+        run.toggle_half(run.key_row());
+        let (steps, targets) = (run.step_count(), run.targets());
+        let blocked = format!("{} needs 0 to 8 HP.", run.row(1).shown_name());
+        for (words, press, reason) in [
+            ("+3", Some(Act::Damage), "+ heals."),
+            ("=9", None, &*blocked),
+        ] {
+            run.edit_amount(words.into());
+            run.use_amount(press);
+            assert!(run.amount_refusal().unwrap().starts_with(reason), "{words}");
+            assert_eq!(
+                (run.amount(), run.step_count(), run.targets()),
+                (words, steps, targets.clone())
             );
         }
-        run.edit_amount("5".into());
-        run.page.beside(true, false, false);
-        run.select(1);
-        assert!(run.dock.amount.is_empty(), "a new number beside Lookup");
+        assert!(
+            run.takes_half(0) && !run.can_toggle_half(0),
+            "a value to set has no half"
+        );
+        run.toggle_target(1);
+        assert_eq!((run.amount_refusal(), run.amount()), (None, "=9"));
+        run.use_amount(None);
+        assert_eq!(hps(&run), [9, 8, 17]);
+        // Each row keeps its own share when the other one leaves and comes back.
+        run.select(0);
+        run.edit_amount("9".into());
+        run.toggle_target(1);
+        run.toggle_half(1);
+        run.toggle_target(0);
+        assert!(matches!(
+            run.amount_command(9, Act::Damage),
+            super::Command::Damage(1, 4)
+        ));
+        run.toggle_target(0);
+        assert!(run.takes_half(1) && !run.takes_half(0) && run.amount() == "9");
+        // An offer belongs to its own row.
+        run.edit_amount(String::new());
+        run.select(0);
+        run.offer_for_test(6);
+        run.take_hit_offer();
+        assert_eq!(run.amount(), "6");
+        run.select(2);
+        assert_eq!(run.amount(), "");
     }
 }

@@ -32,7 +32,7 @@ impl RunCreature {
         Base::of(self.npc_stat.as_ref().unwrap_or(&self.entry), side)
     }
 
-    fn definition(&self) -> Arc<Entry> {
+    pub fn definition(&self) -> Arc<Entry> {
         let mut entry = match &self.npc_stat {
             Some(stat) => crate::world::npc_definition(stat.clone(), &self.entry.name),
             None if self.source.is_none() => return Arc::clone(&self.entry),
