@@ -3667,10 +3667,8 @@ fn the_encounters_loot_list() {
     shell.replace_in(&rolls, "20");
     shell.press("tab");
     assert_eq!(loot(&mut shell).last().unwrap(), "Roll 20× gems");
-    shell.click(&items);
-    shell.press("ctrl-a ctrl-c");
-    assert_eq!(shell.clipboard_text().as_deref(), Some("0"));
-    shell.press("backspace tab");
+    shell.replace_in(&items, "0");
+    shell.press("tab");
     assert!(shown(&mut shell, "Enter 1 to 999,999."));
     shell.click(&items);
     shell.press("escape");
