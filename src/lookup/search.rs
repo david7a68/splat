@@ -76,7 +76,7 @@ impl WrittenNotes {
         })
     }
 
-    fn ranks(&self, typed: &Typed) -> Vec<(Rank, usize)> {
+    pub(super) fn ranks(&self, typed: &Typed) -> Vec<(Rank, usize)> {
         let words = self.words();
         let mut found: Vec<_> = words
             .index
@@ -294,7 +294,7 @@ impl ContentIndex {
         found.into_iter().map(|(at, _)| at).collect()
     }
 
-    fn search_ranks(&self, query: &str) -> Vec<(usize, Rank)> {
+    pub(super) fn search_ranks(&self, query: &str) -> Vec<(usize, Rank)> {
         let typed = Typed::new(query);
         // One letter is in almost every text. It finds names and the World's own words.
         let bodies = match query.chars().nth(1) {

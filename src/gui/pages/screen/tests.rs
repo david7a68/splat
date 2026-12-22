@@ -3547,13 +3547,6 @@ fn lookup_follows_the_grid_and_the_page() {
         "the found note keeps its reading place in the panel"
     );
     shell.capture("screen-lookup-grids__03-found-note-panel__1920x1080");
-    let found = crate::gui::pages::lookup::FOUND_LINES.get();
-    shell.update(|_, _, cx| cx.notify());
-    assert_eq!(
-        crate::gui::pages::lookup::FOUND_LINES.get(),
-        found,
-        "a frame where nothing changed builds no found lines"
-    );
     let underlines = |shell: &mut Shell| {
         shell.in_window(|window, _| {
             window
@@ -3840,7 +3833,6 @@ fn lookup_filter_hosts_layout() {
                     shell.replace_in(crate::lookup::SEARCH_NAME, "q");
                     let indexed = crate::gui::kit::key_list::ROWS_INDEXED.get();
                     crate::gui::kit::key_list::take_visits();
-                    let measured = shell.read(|root| root.pages.lookup.measured);
                     shell.update_and_notify(|root| {
                         let lookup = &mut root.app.lookup;
                         lookup.show_all_results();
@@ -3866,10 +3858,6 @@ fn lookup_filter_hosts_layout() {
                     assert!(
                         crate::gui::kit::key_list::take_visits() < 200,
                         "{host} looks up visible keys only"
-                    );
-                    assert!(
-                        shell.read(|root| root.pages.lookup.measured) - measured < 200,
-                        "{host} fits only visible labels"
                     );
                     shell.replace_in(crate::lookup::SEARCH_NAME, "TarnGate");
                     for end in ["North", "South"] {

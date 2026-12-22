@@ -897,9 +897,9 @@ mod tests {
         std::fs::write(&path, &markdown).unwrap();
         let updated = index.followed(&[file.to_owned()].into()).unwrap();
         assert_eq!(
-            updated
-                .world_checks()
-                .requesters("places/old ford")
+            updated.world_checks().requests["places/old ford"]
+                .keys()
+                .copied()
                 .collect::<Vec<_>>(),
             [page]
         );

@@ -1813,3 +1813,7 @@ pub fn search_hint(width: f32) -> &'static str {
         "Search entries and notes…"
     }
 }
+
+#[cfg(test)]
+#[path = "old_tests.rs"]
+mod tests;

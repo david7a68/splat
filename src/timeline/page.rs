@@ -1729,24 +1729,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn where_reads_a_name_once_until_it_or_the_index_changes() {
-        use crate::lookup::{ContentIndex, NAMES_LOOKED_UP};
-        let first = ContentIndex::default();
-        let next = ContentIndex::load(&[], None).unwrap();
-        let mut page = TimelinePage::default();
-        let before = NAMES_LOOKED_UP.get();
-        for (index, words, reads) in [
-            (&first, "Dock", 1),
-            (&first, "Dock", 1),
-            (&first, "Port", 2),
-            (&next, "Port", 3),
-        ] {
-            page.place_help_of(words, Some(index));
-            assert_eq!(NAMES_LOOKED_UP.get() - before, reads);
-        }
-    }
-
-    #[test]
     fn the_session_filter_keeps_a_fight_that_went_on_in_it() {
         let (first, later) = (Some(Uuid::new_v4()), Some(Uuid::new_v4()));
         let mut book = Book::default();

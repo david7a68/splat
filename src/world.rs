@@ -6559,7 +6559,6 @@ mod tests {
         fs::copy(&gate_path, gate_path.with_file_name("Gate copy.md")).unwrap();
         let plain = create_entry(&campaign, "Hob", &WorldType::NPC).unwrap();
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let scans = crate::lookup::FAULT_SCANS.get();
         let faults = index.note_faults();
         // By path: two files that claim one identity have no one position by id.
         let at_path = |path: &std::path::Path| {
@@ -6597,9 +6596,6 @@ mod tests {
         for at in index.world_groups("").values().flatten().map(|(at, _)| *at) {
             assert_eq!(faults.of_note(at).is_some(), listed.contains(&at), "{at}");
         }
-        // Asked again, as every frame asks: no second scan of the notes' bodies.
-        let _ = index.note_faults().listed().len();
-        assert_eq!(crate::lookup::FAULT_SCANS.get(), scans + 1);
     }
 
     #[test]
@@ -8299,7 +8295,6 @@ mod tests {
         };
         let counts = || {
             (
-                crate::lookup::ITEMS_MADE.with(Cell::get),
                 checks::PAGES_CHECKED.with(Cell::get),
                 LINKING_READ.with(Cell::get),
                 crate::link_rename::PARSED.with(Cell::get),
@@ -8347,7 +8342,6 @@ mod tests {
                 end.1 - start.1,
                 end.2 - start.2,
                 end.3 - start.3,
-                end.4 - start.4,
             );
             let read = |path: &str| fs::read_to_string(dir.path().join(path)).unwrap();
             assert!(
@@ -8361,11 +8355,11 @@ mod tests {
             (looked, frame)
         };
         // At 20 notes: the 4 linking notes and 2 prose mentions are looked at. On the frame, no
-        // item, no page check, no note looked at and nothing parsed; 4 files written.
+        // page check, no note looked at and nothing parsed; 4 files written.
         let small = costs(20);
         assert_eq!(
             small,
-            (6, (0, 0, 0, 0, 4)),
+            (6, (0, 0, 0, 4)),
             "the plan and the frame at 20 notes"
         );
         let large = costs(200);

@@ -27,7 +27,7 @@ pub(super) struct Tables {
 }
 
 impl Tables {
-    fn of(index: &ContentIndex) -> Self {
+    pub(super) fn of(index: &ContentIndex) -> Self {
         let items = &index.items;
         let mut t = Self::default();
         let once = |rows: &mut Vec<usize>, at| {
@@ -109,7 +109,7 @@ impl Tables {
 }
 
 impl Item {
-    fn name_order(&self) -> NameOrder {
+    pub(super) fn name_order(&self) -> NameOrder {
         (
             crate::library::natural_key(&self.lower),
             self.lower.clone(),
@@ -195,7 +195,10 @@ fn same_identity(a: &Item, b: &Item) -> bool {
         && a.from_sheet == b.from_sheet
 }
 
-fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathBuf, world::Stamp> {
+pub(super) fn walk_stamps(
+    modules: &[Module],
+    campaign: Option<&Campaign>,
+) -> HashMap<PathBuf, world::Stamp> {
     let mut stamps = HashMap::new();
     for root in campaign
         .map(|c| &c.path)
@@ -212,7 +215,7 @@ fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathB
 pub(super) struct FilesSeen(pub imbl::HashMap<PathBuf, Option<world::Stamp>>);
 
 impl FilesSeen {
-    fn around(
+    pub(super) fn around(
         before: &HashMap<PathBuf, world::Stamp>,
         after: &HashMap<PathBuf, world::Stamp>,
     ) -> Self {
@@ -227,7 +230,7 @@ impl FilesSeen {
         )
     }
 
-    fn changed(&self, now: &HashMap<PathBuf, world::Stamp>) -> Vec<PathBuf> {
+    pub(super) fn changed(&self, now: &HashMap<PathBuf, world::Stamp>) -> Vec<PathBuf> {
         let gone = self
             .0
             .iter()
@@ -418,7 +421,7 @@ impl ContentIndex {
         Ok(index)
     }
 
-    fn index_words(&mut self) {
+    pub(super) fn index_words(&mut self) {
         let items = &self.items;
         self.words = matching::SearchIndex::new(items.len(), |at, add| {
             let item = &items[at];
@@ -1003,7 +1006,7 @@ impl ContentIndex {
             .collect()
     }
 
-    fn all_mentions(&self) -> imbl::HashMap<Uuid, Vec<Mention>> {
+    pub(super) fn all_mentions(&self) -> imbl::HashMap<Uuid, Vec<Mention>> {
         let mut found: imbl::HashMap<Uuid, Vec<Mention>> = Default::default();
         let mut walked = HashMap::new();
         let matcher = &self.mention_matcher;

@@ -435,7 +435,7 @@ fn results(
     kit::v_flex().child(list).children(all).into_any_element()
 }
 
-/// A fault in the detail comes first, so a narrow row cuts the other words.
+/// The marks of its faults stay beside the title when a narrow row cuts the detail.
 fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Row> {
     let c = colors();
     let row = root.app.lookup.result_row(at)?;
@@ -451,25 +451,24 @@ fn result_row(root: &mut SplatRoot, at: usize, window: &mut Window) -> Option<Ro
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
-        .child(kit::marked(Type::Body, c.text, row.title.clone(), &row.terms).flex_none());
-    let mut rest = String::new();
-    for part in row.detail.split(" · ").filter(|part| !part.is_empty()) {
-        let fault = [
-            (icons::WARN, c.result.warning),
-            (icons::ERROR, c.result.error),
-        ]
-        .into_iter()
-        .find_map(|(mark, tone)| Some((mark, tone, part.strip_prefix(mark)?)));
-        if let Some((mark, tone, words)) = fault {
-            line = line
-                .child(kit::secondary_text(" · ").flex_none())
-                .child(kit::icon(mark, Type::Small, tone))
-                .child(kit::secondary_text(words.to_owned()).flex_none());
-        } else {
-            rest = format!("{rest} · {part}");
+        .child(
+            kit::marked(Type::Body, c.text, row.title.clone(), &row.terms)
+                .flex_none()
+                .max_w_full(),
+        );
+    let mut rest = row.detail.clone();
+    for (mark, tone) in [
+        (icons::WARN, c.result.warning),
+        (icons::ERROR, c.result.error),
+    ] {
+        if rest.contains(mark) {
+            rest = rest.replace(&format!("{mark} "), "");
+            line = line.child(kit::icon(mark, Type::Small, tone).pl(XS));
         }
     }
-    line = line.child(kit::secondary_text(rest).truncate());
+    if !rest.is_empty() {
+        line = line.child(kit::secondary_text(format!(" · {rest}")).truncate());
+    }
     let excerpt = row
         .line
         .map(|line| kit::marked(Type::Small, c.muted, line, &row.terms));

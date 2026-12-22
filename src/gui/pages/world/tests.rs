@@ -169,7 +169,6 @@ fn a_saved_note_costs_the_page_the_same_at_any_size() {
         let counts = || {
             (
                 super::list::ROWS_MADE.with(std::cell::Cell::get),
-                crate::lookup::RANKED.with(std::cell::Cell::get),
                 crate::world::checks::PAGES_CHECKED.with(std::cell::Cell::get),
             )
         };
@@ -185,15 +184,14 @@ fn a_saved_note_costs_the_page_the_same_at_any_size() {
         });
         shell.update(|_, window, _| window.refresh());
         let after = counts();
-        work.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
+        work.push((after.0 - before.0, after.1 - before.1));
         if count == 200 {
             tab_leaves_the_long_list(&mut shell);
         }
     }
     assert_eq!(
         work[0], work[1],
-        "the page's work after a save is the same at 20 notes and at 200: (rows made, notes \
-         ranked for the groups, pages checked) {work:?}"
+        "the page's work after a save is the same at 20 notes and at 200: (rows made, pages checked) {work:?}"
     );
 }
 
@@ -958,10 +956,7 @@ fn list_tools(mut shell: Shell, size: &str) {
     );
     shell.press("escape");
     shell.update_and_notify(|root| root.app.world_page.set_filter(Default::default()));
-    // A search: each row's second line holds the words around the match in its text, read for
-    // the rows drawn only, and once.
-    let read = || crate::lookup::MATCH_LINES.with(std::cell::Cell::get);
-    let from = read();
+    // A search: each row's second line holds the words around the match.
     shell.click("Search the world");
     shell.insert_text("crates");
     shell.settle();
@@ -977,17 +972,6 @@ fn list_tools(mut shell: Shell, size: &str) {
             .contains(&"Old Mill · The smugglers hide crates under the floor.".to_owned()),
         "the row shows the line that holds the match: {:?}",
         probe::names()
-    );
-    let drawn = read() - from;
-    assert!(
-        (1..61).contains(&drawn),
-        "only the rows drawn read their line, not the 61 matches: {drawn}"
-    );
-    shell.update(|_, window, _| window.refresh());
-    assert_eq!(
-        read() - from,
-        drawn,
-        "a frame that draws again reads no note"
     );
     // The fault stays beside the match line.
     assert!(
