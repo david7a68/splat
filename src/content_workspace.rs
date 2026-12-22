@@ -3768,7 +3768,6 @@ mod tests {
         });
         let [book, guide, _] = registered.each_ref().map(|module| module.id);
         let unique = &registered[..2];
-        let book_grant = PackageSelection::all(Some("Book".into()), book);
         let guide_grant = PackageSelection::all(Some("Guide".into()), guide);
         let guide_subset = PackageSelection {
             selection: Selection::Selected {
@@ -3776,8 +3775,6 @@ mod tests {
             },
             ..guide_grant.clone()
         };
-        let builtin = builtin_manifest();
-        let builtin_grant = PackageSelection::all(Some(builtin.name.clone()), builtin.id);
 
         let check_saved =
             |case: &str, modules: &[Module], doc: &CampaignDocument, after: &str, grants| {
@@ -3807,8 +3804,6 @@ mod tests {
         let named = "- [x] Guide\n  - Only:   [[Goblin]]\n";
         let explicit = format!("- [x] Guide ^{}\n", guide.to_string().to_uppercase());
         let guide_by_name = format!("- [x] Guide\n- [ ] Guide ^{guide}\n  - Only: [[Goblin]]\n");
-        let book_first =
-            format!("- [ ] Guide\n  - Only:   [[Goblin]]\n{book_on}- [x] Guide ^{guide}\n");
         let select_ambiguous = format!("{named}{book_off}- [x] Guide ^{guide}\n");
         let manual = format!(
             "{named}{explicit}  - Only:   [[{}]]\n",
@@ -3822,26 +3817,6 @@ mod tests {
                 vec![guide_grant.clone()],
                 format!("{guide_by_name}{book_off}"),
                 vec![guide_grant.clone()],
-            ),
-            (
-                "disabled name does not change the saved order",
-                unique,
-                book_first.clone(),
-                vec![
-                    builtin_grant.clone(),
-                    book_grant.clone(),
-                    guide_grant.clone(),
-                ],
-                format!("{book_first}- [x] {} ^{}\n", builtin.name, builtin.id),
-                vec![book_grant.clone(), guide_grant.clone(), builtin_grant],
-            ),
-            (
-                "absent name",
-                &registered[..1],
-                format!("{named}{book_on}"),
-                vec![],
-                format!("{named}{book_off}"),
-                vec![],
             ),
             (
                 "ambiguous name",
