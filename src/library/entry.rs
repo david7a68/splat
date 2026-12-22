@@ -34,6 +34,11 @@ impl DiskChange {
         text.map_or(Self::Missing, |text| Self::Changed(text.into()))
     }
 
+    /// A file that no load lists can be there without an entry in it.
+    pub(super) fn in_place(owner: &Owner, path: &str) -> Self {
+        Self::at_path(owner.root().and_then(|root| read_disk(root, path).ok()?))
+    }
+
     /// The buttons: the one that keeps the draft, and the one that loses it.
     pub fn choices(&self) -> Option<(String, &'static str)> {
         let keep = match self {
@@ -127,8 +132,8 @@ fn chosen_count(count: index::PackageCount, whole: bool) -> String {
     }
 }
 
-fn deleted_words(name: &str, users: &EntryUsers) -> String {
-    let mut words = format!("Deleted “{name}”.");
+/// What the notes that used a lost entry have now.
+fn left_words(mut words: String, users: &EntryUsers) -> String {
     for (names, before, after) in [
         (&users.requires, "", " now needs a missing entry."),
         (&users.links, "Links to it in ", " now lead nowhere."),
@@ -329,16 +334,22 @@ impl Library {
             Owner::Package(module) if note.manifest_gone => Some(module.id),
             _ => note_id(&note.text),
         };
-        let mut files = id.map(|id| new.files_with_id(id)).unwrap_or_default();
-        files.retain(|&at| new.notes[at].file() != note.file());
+        let here = new.file(note.owner.key(), &note.path);
+        let here = here.filter(|&at| !new.notes[at].manifest_gone);
+        let moved = || id.map(|id| new.files_with_id(id)).unwrap_or_default();
+        let mut files = here.map_or_else(moved, |here| vec![here]);
+        files.retain(|&at| !new.notes[at].manifest_gone);
         match files[..] {
             [] if save && note.manifest_gone => self.write(true),
-            [] => self.disk = Some(DiskChange::Missing),
+            [] => self.disk = Some(DiskChange::in_place(&note.owner, &note.path)),
             [file] => {
                 let Note { owner, path, .. } = new.notes[file].clone();
                 let text = Arc::from(&*new.notes[file].text);
-                if *text != *note.text {
-                    self.disk = Some(DiskChange::Moved { owner, path, text });
+                if note.manifest_gone || *text != *note.text {
+                    self.disk = Some(match here {
+                        Some(_) => DiskChange::Changed(text),
+                        None => DiskChange::Moved { owner, path, text },
+                    });
                     return;
                 }
                 self.rebase(at, note.over(owner, &path, text));
@@ -453,14 +464,8 @@ impl Library {
         let name = note.name().to_owned();
         let (words, label) = match &change {
             DiskChange::Missing => {
-                let mut words = format!("Closed “{name}” and discarded its draft.");
-                let users = loaded.users_of(at).requires;
-                if !users.is_empty() {
-                    words.push_str(&format!(
-                        " {} now needs a missing entry.",
-                        name_list(&users)
-                    ));
-                }
+                let words = format!("Closed “{name}” and discarded its draft.");
+                let words = left_words(words, &loaded.users_of(at));
                 (words, format!("Undo close {name}"))
             }
             _ => (
@@ -589,18 +594,10 @@ impl Library {
         if !loaded.can_rename_links(at, &old, &new) {
             return;
         }
-        let count = {
-            let linking = loaded.linking(&old).into_iter();
-            let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
-            let link = &by_name(&old, &new);
-            LinkEdits::count(
-                files,
-                Renames {
-                    link,
-                    markdown: None,
-                },
-            )
-        };
+        let linking = loaded.linking(&old).into_iter();
+        let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
+        let (link, markdown) = (&by_name(&old, &new), None);
+        let count = LinkEdits::count(files, Renames { link, markdown });
         if count == 0 {
             return;
         }
@@ -608,8 +605,8 @@ impl Library {
             path: path.to_owned(),
             file: loaded.notes[at].file(),
             saved: self.draft.as_str().to_owned(),
-            old,
-            new,
+            old: old.clone(),
+            new: new.clone(),
             count,
         });
         self.say_links(renamed);
@@ -661,16 +658,9 @@ impl Library {
         });
         let files: Vec<_> = files.collect();
         let roots: Vec<_> = files.iter().map(|file| file.root.clone()).collect();
-        let link = &by_name(old, new);
-        let edits = LinkEdits::plan(
-            files,
-            Vec::new(),
-            Renames {
-                link,
-                markdown: None,
-            },
-        )
-        .write(|| Ok(()))?;
+        let (link, markdown) = (&by_name(old, new), None);
+        let plan = LinkEdits::plan(files, Vec::new(), Renames { link, markdown });
+        let edits = plan.write(|| Ok(()))?;
         let details = edits.report.words();
         if edits.files() == 0 {
             return Err(details);
@@ -1039,26 +1029,19 @@ impl Library {
         let (Some(package), Some(entry)) = (note.owner.package_id(), &note.entry) else {
             return;
         };
-        let (chosen, words) = match entry.kind == "package" {
-            true => (
-                None,
-                "Every entry in this package is now chosen for this campaign.".to_owned(),
-            ),
-            false => (
-                Some(entry.id),
-                format!("{} is now chosen for this campaign.", entry.name),
-            ),
-        };
+        let chosen = (entry.kind != "package").then_some(entry.id);
+        let what = chosen.map_or("Every entry in this package", |_| &entry.name);
+        let words = format!("{what} is now chosen for this campaign.");
         match campaigns.choose_in_campaign(campaign.id, package, chosen) {
             Ok(choice) => {
-                let folder = campaign.path;
+                let (folder, open) = (campaign.path, campaigns.open_at());
                 self.wrote(folder.clone());
                 self.did(
                     format!("choice {} {package}", campaign.id),
                     words,
                     "Undo package choice".to_owned(),
                     move |library, campaigns| {
-                        campaigns.original_campaign(campaign.id, &folder)?;
+                        campaigns.still_open(&open)?;
                         campaigns.check_choice()?;
                         choice.undo()?;
                         library.wrote(folder.clone());
@@ -1118,15 +1101,10 @@ impl Library {
             return Ok(());
         };
         let package = package.clone();
-        let linked = loaded
-            .entries_with_id(id)
-            .first()
-            .map(|&at| &loaded.notes[at]);
-        let linked = linked.ok_or("The linked entry cannot be read.")?;
-        let entry = linked
-            .entry
-            .clone()
-            .ok_or("The linked entry cannot be read.")?;
+        let linked = loaded.entries_with_id(id);
+        let linked = linked.first().map(|&at| &loaded.notes[at]);
+        let linked = linked.and_then(|note| Some((note, note.entry.clone()?)));
+        let (linked, entry) = linked.ok_or("The linked entry cannot be read.")?;
         let source = CopySource {
             entry,
             text: linked.text.to_string(),
@@ -1171,7 +1149,7 @@ impl Library {
             return self.acts.refuse(locked.delete_reason());
         }
         let (name, id) = (note.name().to_owned(), campaign.id);
-        let words = deleted_words(&name, &loaded.users_of(at));
+        let words = left_words(format!("Deleted “{name}”."), &loaded.users_of(at));
         let act = match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
             Ok(act) => act,
             Err(why) => return self.acts.refuse(why),
@@ -1183,7 +1161,7 @@ impl Library {
             words,
             label,
             move |library, campaigns| {
-                campaigns.original_campaign(id, &root)?;
+                campaigns.still_open(&Some((id, root.clone())))?;
                 act.undo()?;
                 library.wrote(root.clone());
                 library.read_file(file.clone(), Some(id));

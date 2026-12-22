@@ -1100,13 +1100,13 @@ impl Campaigns {
 
     pub fn end_superseded(&mut self) {
         self.manifests.retain(|id, write| {
-            if write.act().superseded() || !write.on_disk() {
+            if !write.on_disk() {
                 self.packages.changed(id);
             }
             self.packages.of(id).is_some()
         });
         self.copies.retain(|id, copy| {
-            if copy.superseded() || !copy.on_disk() {
+            if !copy.on_disk() {
                 self.acts.changed(id);
                 return false;
             }

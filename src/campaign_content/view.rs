@@ -685,8 +685,8 @@ impl CampaignContent {
         let Some(active) = &self.active else {
             return;
         };
-        if let Err(reason) = campaigns.original_campaign(active.id, &active.path) {
-            self.answer = Some(reason.into());
+        if let Err(reason) = campaigns.still_open(&Some((active.id, active.path.clone()))) {
+            self.answer = Some(reason);
             return;
         }
         let Some(repair) = Self::current_repair(&mut self.repairs, key) else {

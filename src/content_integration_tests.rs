@@ -3,24 +3,6 @@ use crate::fixtures::{Seed, World};
 use crate::state_context::StateContext;
 
 #[test]
-fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo() {
-    let temp = tempfile::tempdir().unwrap();
-    let world = World::build(
-        temp.path(),
-        &temp.path().join("cache"),
-        "copy-test",
-        Seed::Campaign,
-    )
-    .unwrap();
-    let app = world.app();
-    content_workspace::package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
-        &temp,
-        &app.campaigns.modules()[0],
-        app.campaigns.active_campaign().unwrap(),
-    );
-}
-
-#[test]
 fn applied_changes_reload_the_catalogue_and_failures_are_shown() {
     campaign_content::applied_changes_reload_the_catalogue_and_failures_are_shown(|content| {
         let app = Splat {

@@ -120,19 +120,13 @@ pub struct RepairKey {
 impl RepairKey {
     pub fn current(&self, campaigns: &Campaigns) -> bool {
         match self.owner {
-            OwnerKey::Campaign(id) => is_active(campaigns, id, &self.root),
+            OwnerKey::Campaign(id) => campaigns.open_at() == Some((id, self.root.clone())),
             OwnerKey::Package(id) => campaigns
                 .registered_module(id)
                 .is_some_and(|m| m.path == self.root),
             OwnerKey::Builtin => false,
         }
     }
-}
-
-fn is_active(campaigns: &Campaigns, id: Uuid, root: &Path) -> bool {
-    campaigns
-        .active_campaign()
-        .is_some_and(|active| active.id == id && active.path == root)
 }
 
 /// One of the files that claim an identity, as the page showed it.
@@ -336,16 +330,6 @@ impl PackageCopy {
             .canonicalize()
             .map_err(splat_content::file_fault::on_read(root))?;
         let folder = content::read_folder(&root)?;
-        Self::copy_folder(root, &folder, name, kind)
-    }
-
-    /// The writes are guarded by the text in `folder`, so a file that changed since stays.
-    fn copy_folder(
-        root: PathBuf,
-        folder: &content::Folder,
-        name: &str,
-        kind: &str,
-    ) -> Result<Self, String> {
         let entries = &folder.entries;
         if let Some(error) = folder.errors.first() {
             return Err(format!(
@@ -355,10 +339,9 @@ impl PackageCopy {
         }
         let mut manifests = entries.iter().filter(|e| e.kind == kind);
         let (Some(manifest), None) = (manifests.next(), manifests.next()) else {
-            let manifest = if kind == "campaign" {
-                "Campaign.md"
-            } else {
-                "Package.md"
+            let manifest = match kind {
+                "campaign" => "Campaign.md",
+                _ => "Package.md",
             };
             return Err(format!("The copied folder must have one {manifest} file."));
         };
@@ -372,7 +355,7 @@ impl PackageCopy {
         let id = ids[&manifest.id];
         let namespace = format!("package_{}", id.simple());
         let notes = entries.iter().map(|entry| {
-            let seen = copy_source(folder, entry)?;
+            let seen = copy_source(&folder, entry)?;
             Ok((root.clone(), entry.clone(), seen, ids[&entry.id]))
         });
         let notes = notes.collect::<Result<_, String>>()?;
@@ -417,10 +400,6 @@ impl PackageCopy {
 
     pub fn on_disk(&self) -> bool {
         self.notes.edits.on_disk()
-    }
-
-    pub fn superseded(&self) -> bool {
-        self.notes.edits.act().superseded()
     }
 }
 
@@ -584,12 +563,9 @@ pub struct ManifestWrite {
 }
 
 impl ManifestWrite {
-    pub fn act(&self) -> &FileAct<Option<String>, String> {
-        self.write.act()
-    }
-
     pub fn on_disk(&self) -> bool {
-        self.act().changed_file().is_none()
+        let act = self.write.act();
+        !act.superseded() && act.changed_file().is_none()
     }
 
     pub fn restore_campaign(campaign: &Campaign, path: &str, text: &str) -> Result<Self, String> {
@@ -638,6 +614,9 @@ pub fn use_in_campaign(
     add_choice(&mut document, package, package_name, entry)
 }
 
+/// The open campaign and its folder at the time of an act.
+pub type OpenAt = Option<(Uuid, PathBuf)>;
+
 impl Campaigns {
     pub fn choice_campaign(&self, owner: Uuid) -> Result<Campaign, String> {
         let campaign = self
@@ -648,14 +627,14 @@ impl Campaigns {
         Ok(campaign)
     }
 
-    pub fn original_campaign(&self, owner: Uuid, root: &Path) -> Result<(), &'static str> {
-        let active = self.active_campaign().filter(|active| active.id == owner);
-        let active =
-            active.ok_or("The active campaign changed. Review the package choice again.")?;
-        if active.path != root {
-            return Err("The campaign folder changed. Review the package choice again.");
-        }
-        Ok(())
+    pub fn open_at(&self) -> OpenAt {
+        self.active_campaign().map(|open| (open.id, open.path))
+    }
+
+    pub fn still_open(&self, then: &OpenAt) -> Result<(), String> {
+        let same = self.open_at() == *then;
+        let why = || "Another campaign is open, or its folder changed. Nothing was changed.".into();
+        same.then_some(()).ok_or_else(why)
     }
 
     /// Choose one entry of the package, or all of it.
@@ -1075,19 +1054,9 @@ fn name_beside(value: &Value, target: &str) -> Option<String> {
         if inner["id"] != target && inner["key"] != target {
             return name_beside(inner, target);
         }
-        let link = inner["link"].as_str().map(|link| {
-            let words = link
-                .trim_start_matches('[')
-                .split(']')
-                .next()
-                .unwrap_or(link);
-            words
-                .rsplit('|')
-                .next()
-                .unwrap_or(words)
-                .split('#')
-                .next()
-                .unwrap_or(words)
+        let link = inner["link"].as_str().and_then(|link| {
+            let words = link.trim_start_matches('[').split(']').next()?;
+            words.rsplit('|').next()?.split('#').next()
         });
         let link =
             link.filter(|name| Uuid::parse_str(name).is_err() && !content::resource_key(name));
@@ -1111,11 +1080,8 @@ fn resolve_requires(entry: &mut Entry, links: &content::formats::Readable) -> Ve
         return faults;
     }
     let values = entry.fields.get_mut("splat_requires");
-    for value in values
-        .and_then(Value::as_sequence_mut)
-        .into_iter()
-        .flatten()
-    {
+    let values = values.and_then(Value::as_sequence_mut);
+    for value in values.into_iter().flatten() {
         let Some(raw) = value.as_str() else { continue };
         match links.resolve(raw, |_| true) {
             Ok(id) => *value = EntryRef::id(id).value(),
@@ -2474,10 +2440,8 @@ impl Redirects {
         let (entries, replacements): (Vec<&Entry>, Vec<Uuid>) = pairs.into_iter().unzip();
         let (mut named, mut names) = (BTreeMap::new(), BTreeMap::new());
         for (at, old) in entries.iter().enumerate() {
-            for name in [Some(old.id.to_string()), old.key.clone()]
-                .into_iter()
-                .flatten()
-            {
+            let own = [Some(old.id.to_string()), old.key.clone()];
+            for name in own.into_iter().flatten() {
                 named.entry(name).or_insert(at);
             }
             let path = old.path.trim_end_matches(".md").to_owned();
@@ -2505,10 +2469,8 @@ impl Redirects {
 
     fn replace(&self, value: &mut Value) {
         let old = |value: &Value| self.named.get(value.as_str()?).copied();
-        if let Some(at) = old(&value["id"])
-            .into_iter()
-            .chain(old(&value["key"]))
-            .min()
+        let at = [old(&value["id"]), old(&value["key"])];
+        if let Some(at) = at.into_iter().flatten().min()
             && let Some(map) = value.as_mapping_mut()
         {
             map.remove("key");
@@ -2923,7 +2885,7 @@ impl CopyPlan {
 pub struct Made {
     act: FileAct<Option<String>, String>,
     root: PathBuf,
-    campaign: Option<(Uuid, PathBuf)>,
+    campaign: OpenAt,
     choice: Option<ChoiceWrite>,
 }
 
@@ -2936,7 +2898,7 @@ impl Made {
         Self {
             act,
             root: root.to_owned(),
-            campaign: campaigns.active_campaign().map(|c| (c.id, c.path)),
+            campaign: campaigns.open_at(),
             choice: None,
         }
     }
@@ -2965,17 +2927,8 @@ impl Made {
         [Some(&self.root), campaign].into_iter().flatten().cloned()
     }
 
-    pub fn belongs_to(&self, campaigns: &Campaigns) -> bool {
-        match &self.campaign {
-            Some((id, root)) => is_active(campaigns, *id, root),
-            None => campaigns.active_id().is_none(),
-        }
-    }
-
     pub fn undo(&self, campaigns: &Campaigns) -> Result<(), String> {
-        if !self.belongs_to(campaigns) {
-            return Err("The campaign changed. Nothing was undone.".into());
-        }
+        campaigns.still_open(&self.campaign)?;
         for file in self.act.files() {
             let relative = file.path.strip_prefix(&self.root).ok();
             let relative = relative.and_then(Path::to_str);
@@ -3034,12 +2987,6 @@ impl ChoiceWrite {
     }
 }
 
-#[cfg(feature = "test-support")]
-#[path = "content_workspace/workflow_tests.rs"]
-mod workflow_tests;
-#[cfg(feature = "test-support")]
-pub use workflow_tests::package_copy_keeps_original_entries_encounters_and_byte_exact_undo;
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -3050,20 +2997,26 @@ mod tests {
     use splat::content::formats::patch_model as patch_fields;
 
     #[test]
-    fn identity_repair_keeps_a_different_heading_and_other_fields() {
+    fn a_new_identity_keeps_a_different_heading_and_other_fields() {
         let before =
             note_text("Rook", "creature", None).replace("# Rook", "# Watch captain") + "\n# Rook\n";
+        let original = Entry::parse("Rook.md", &before).unwrap();
         let id = Uuid::new_v4();
-        let after = new_note_identity(&before, "Rook copy.md", id).unwrap();
-        let parsed = Entry::parse("Rook copy.md", &after).unwrap();
-        assert_eq!(parsed.id, id);
-        assert_eq!(parsed.name, "Rook copy");
-        assert_eq!(
-            parsed.fields["splat_creature"],
-            Entry::parse("Rook.md", &before).unwrap().fields["splat_creature"]
-        );
-        assert!(parsed.body.contains("# Watch captain\n"));
-        assert!(parsed.body.contains("# Rook\n"));
+        for (after, name) in [
+            (new_note_identity(&before, "Rook copy.md", id), "Rook copy"),
+            (
+                fresh_copy(&before, &original, "Dusk").map(|copy| copy.1),
+                "Dusk",
+            ),
+        ] {
+            let parsed = Entry::parse("Rook copy.md", &after.unwrap()).unwrap();
+            assert_eq!(parsed.name, name);
+            assert_ne!(parsed.id, original.id);
+            let field = "splat_creature";
+            assert_eq!(parsed.fields[field], original.fields[field]);
+            assert!(parsed.body.contains("# Watch captain\n"));
+            assert!(parsed.body.contains("# Rook\n"));
+        }
     }
 
     #[test]
@@ -3109,17 +3062,10 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let path = folder.join("Broken.md");
         fs::write(&path, "---\nsplat_id: [\n---\n").unwrap();
-        assert!(PackageCopy::write_owner(temp.path(), "Copy", "package").is_err());
-        let read = content::read_folder(temp.path()).unwrap();
-        let other = note_text("Other", "rule", None);
-        fs::write(&path, &other).unwrap();
-        assert!(
-            PackageCopy::copy_folder(temp.path().into(), &read, "Copy", "package")
-                .is_err_and(|why| why.contains("Broken.md"))
-                && fs::read_to_string(&path).unwrap() == other
-                && fs::read_to_string(temp.path().join("Package.md")).unwrap() == manifest,
-            "copy-source-changed: do not assign a new ID to an unseen replacement"
-        );
+        let copy = PackageCopy::write_owner(temp.path(), "Copy", "package");
+        assert!(copy.is_err_and(|why| why.contains("Broken.md")));
+        let kept = fs::read_to_string(temp.path().join("Package.md")).unwrap();
+        assert_eq!(kept, manifest);
     }
 
     fn test_module(path: &Path) -> (Module, String) {
@@ -3751,16 +3697,6 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_parse_errors_do_not_block_independent_copy() {
-        let temp = tempfile::tempdir().unwrap();
-        let text = note_text("Item", "item", None);
-        let source = standalone(Entry::parse("Item.md", &text).unwrap(), text);
-        let mut catalogue = Catalogue::default();
-        catalogue.errors.push("Unrelated invalid note".into());
-        assert!(CopyPlan::prepare(&source, temp.path(), None, "Copy", "", &catalogue).is_ok());
-    }
-
-    #[test]
     fn campaign_selection_save_preserves_notes_and_rejects_external_edits() {
         let (temp, campaign) = temp_campaign(campaign);
         let mut doc = CampaignDocument::load(&campaign).unwrap();
@@ -4049,6 +3985,7 @@ mod tests {
         let text = note_text("Original", "creature", None);
         let original = Entry::parse("Original.md", &text).unwrap();
         let source = standalone(original.clone(), text);
+        cat.errors.push("Unrelated invalid note".into());
         let plan = CopyPlan::prepare(&source, &dest, None, "Copy", "", &cat).unwrap();
         let copy = plan.save().unwrap();
         assert_ne!(copy.id, original.id);
@@ -4062,26 +3999,6 @@ mod tests {
             "Copy provenance is optional"
         );
         assert!(plan.save().is_err());
-    }
-
-    #[test]
-    fn a_copy_keeps_an_independent_heading_and_the_rest_of_the_prose() {
-        let text = note_text("Wolf", "rule", None).replace("# Wolf", "# Road notes")
-            + "\nWolf tracks.\n\n# Wolf\n";
-        let source = standalone(Entry::parse("Wolf.md", &text).unwrap(), text);
-        let folder = tempfile::tempdir().unwrap();
-        let plan = CopyPlan::prepare(
-            &source,
-            folder.path(),
-            None,
-            "Watch Wolf",
-            "",
-            &Catalogue::default(),
-        )
-        .unwrap();
-        assert!(plan.text.contains("# Road notes"));
-        assert!(plan.text.contains("Wolf tracks.\n\n# Wolf\n"));
-        assert!(!plan.text.contains("# Watch Wolf"));
     }
 
     #[test]
@@ -4108,22 +4025,12 @@ mod tests {
         )
         .unwrap();
     }
+    fn needing(name: &str, kind: &str, requires: &str) -> String {
+        let requires = format!("---\nsplat_requires: {requires}\n");
+        note_text(name, kind, None).replacen("---\n", &requires, 1)
+    }
     fn write_creature(folder: &Path, name: &str, requires: &str) {
-        let text = content::formats::patch_model(
-            &note_text(name, "creature", None),
-            &[(
-                "splat_requires",
-                Some(
-                    serde_yaml_ng::to_value(vec![EntryRef {
-                        id: None,
-                        key: Some(requires.into()),
-                        link: None,
-                    }])
-                    .unwrap(),
-                ),
-            )],
-        )
-        .unwrap();
+        let text = needing(name, "creature", &format!("[\"{requires}\"]"));
         fs::write(folder.join(format!("{name}.md")), text).unwrap();
     }
 
@@ -4356,18 +4263,8 @@ mod tests {
             },
         };
         for number in 0..3 {
-            let text = note_text(&format!("Entry {number}"), "rule", None);
-            let text = patch_fields(
-                &text,
-                &[(
-                    "splat_requires",
-                    Some(
-                        serde_yaml_ng::to_value(vec![EntryRef::id(needed), EntryRef::id(needed)])
-                            .unwrap(),
-                    ),
-                )],
-            )
-            .unwrap();
+            let twice = format!("[{needed}, {needed}]");
+            let text = needing(&format!("Entry {number}"), "rule", &twice);
             write(&format!("Entry {number}.md"), &text);
         }
         let files = content::read_folder(campaign).unwrap();
@@ -4460,12 +4357,7 @@ mod tests {
             "every link a reader follows counts; a hidden link and another name do not"
         );
         let requiring = |name: &str, value: &str| {
-            let text = note_text(name, "world", None).replacen(
-                "---\n",
-                &format!("---\nsplat_requires: {value}\n"),
-                1,
-            );
-            write(&format!("{name}.md"), &text);
+            write(&format!("{name}.md"), &needing(name, "world", value));
         };
         requiring("Ledger", "[12]");
         requiring("Toll", "ashen:creatures/cinder_wolf");

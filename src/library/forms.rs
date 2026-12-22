@@ -1,7 +1,8 @@
 //! The form of a new entry, and the form of the packages.
 use super::*;
 use crate::content_workspace::{
-    CampaignDocument, Catalogue, ChoiceWrite, ContentEdits, EntryUse, PackageCopy, PackageSelection,
+    CampaignDocument, Catalogue, ChoiceWrite, ContentEdits, EntryUse, OpenAt, PackageCopy,
+    PackageSelection,
 };
 use splat_content_ui::file_act::save_entry;
 use std::{cell::RefCell, rc::Rc};
@@ -116,7 +117,7 @@ fn roster_object(id: Uuid) -> String {
 /// A registered copy, and what the open campaign does with it.
 struct Copied {
     copy: PackageCopy,
-    campaign: Option<(Uuid, PathBuf)>,
+    campaign: OpenAt,
     choice: Option<ChoiceWrite>,
     /// The encounters and groups that use the copy in place of the original.
     rosters: RefCell<Option<ContentEdits>>,
@@ -124,11 +125,7 @@ struct Copied {
 
 impl Copied {
     fn check(&self, campaigns: &Campaigns) -> Result<(), String> {
-        match &self.campaign {
-            Some((id, path)) => campaigns.original_campaign(*id, path)?,
-            None if campaigns.active_id().is_none() => {}
-            None => return Err("The campaign changed. Nothing was undone.".into()),
-        }
+        campaigns.still_open(&self.campaign)?;
         let module = &self.copy.module;
         match campaigns.registered_module(module.id) == Some(module) {
             true => Ok(()),
@@ -571,7 +568,7 @@ impl Library {
         let words = format!("Registered “{}”{used}.", module.name);
         let copied = Rc::new(Copied {
             copy,
-            campaign: campaign.map(|open| (open.id, open.path)),
+            campaign: campaigns.open_at(),
             choice,
             rosters: RefCell::default(),
         });

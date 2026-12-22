@@ -4,7 +4,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::*;
-use crate::content_workspace::{CampaignDocument, note_id, patch_fields};
+use crate::content_workspace::{CampaignDocument, Catalogue, note_id, patch_fields};
 use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
@@ -611,10 +611,7 @@ fn two_files_with_one_id_become_two_entries() {
     bench.write("Wolf copy.md", text.clone() + "Variant.\n");
     bench.watch();
     let choices = CampaignDocument::load(&bench.campaign).unwrap();
-    let catalogue = crate::content_workspace::Catalogue::load(
-        bench.campaigns.modules(),
-        Some(&choices.campaign),
-    );
+    let catalogue = Catalogue::load(bench.campaigns.modules(), Some(&choices.campaign));
     let (id, catalogue) = (note_id(&text).unwrap(), catalogue.unwrap());
     assert!(!catalogue.entries.contains_key(&id), "neither file is used");
     let ash = note_id(&bench.read("Ash.md")).unwrap();
@@ -689,6 +686,22 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     let file = bench.campaign.path.join("Campaign.md");
     let read = |path: &Path| fs::read_to_string(path).unwrap();
     let (before, prose) = (read(&file), "\nWe meet on Sunday.\n");
+    // What a saved entry needs is required at once.
+    bench.open("Ash.md");
+    bench.library.choose_open(&bench.campaigns);
+    bench.frame();
+    bench.open("Ash.md");
+    let needs = vec![note_id(&bench.read("Wolf.md")).unwrap().to_string()].into();
+    let ash = patch_fields(&bench.read("Ash.md"), &[("splat_requires", Some(needs))]);
+    bench.library.set_source(true);
+    bench.library.edit_draft(&ash.unwrap());
+    bench.library.save();
+    bench.frame();
+    let (wolf, loaded) = (bench.at("Wolf.md"), bench.library.loaded.as_ref().unwrap());
+    assert!(loaded.in_scope(wolf, Scope::Uses));
+    assert_eq!(loaded.users_of(wolf).requires, ["Ash"]);
+    assert_eq!(bench.undo("Undo package choice"), None);
+
     let chosen = |bench: &Bench, id: Uuid| {
         let document = CampaignDocument::load(&bench.campaign).unwrap();
         let mut choices = document.selections.into_iter();
@@ -705,6 +718,20 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         fs::write(&file, &before).unwrap();
         bench.frame();
     }
+    // Create writes nothing when the package has another choice than the page shows.
+    bench.open("Package.md");
+    bench.library.choose_open(&bench.campaigns);
+    bench.frame();
+    fs::write(&file, &before).unwrap();
+    bench.library.new_entry.name = "Drake".into();
+    bench.library.new_entry.destination = Some(OwnerKey::Package(bench.module.id));
+    let files = bench.files();
+    bench.library.create_entry(&bench.campaigns);
+    assert!(bench.refusal().is_some() && bench.files() == files);
+    assert_eq!(bench.library.new_entry.name, "Drake");
+    bench.library.new_entry = NewEntry::default();
+    bench.frame();
+
     bench.open("Ash.md");
     bench.library.choose_open(&bench.campaigns);
     let campaign = bench.campaign.clone();
@@ -735,9 +762,20 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
         bench.library.register_copied_package(&mut bench.campaigns);
         let copied = bench.campaigns.modules().last().unwrap().id;
         assert!(chosen(&bench, copied));
+        let open = bench.campaigns.active_campaign();
+        let all = Catalogue::load(bench.campaigns.modules(), open.as_ref()).unwrap();
+        assert!(all.errors.is_empty(), "{:?}", all.errors);
+        let ash = read(&copy.join("Ash.md"));
+        fs::write(copy.join("Ash.md"), "Outside.").unwrap();
+        let now = bench.files();
+        assert!(bench.undo("Undo package registration").is_some());
+        assert_eq!(bench.files(), now);
+        fs::write(copy.join("Ash.md"), &ash).unwrap();
+        bench.frame();
         let before = read(&fight);
         bench.press_offer();
         let wolf = note_id(&read(&copy.join("Wolf.md"))).unwrap().to_string();
+        assert!(ash.contains(&wolf), "{ash}");
         let now = read(&fight);
         assert!(now.contains(&wolf) && now.contains("| Grey |") && now.contains("| 3 |"));
         if !one_undo {
@@ -914,8 +952,10 @@ fn restart(bench: &mut Bench, drafts: &mut Drafts, outside: impl FnOnce(&Bench))
     outside(bench);
     bench.library = Library::default();
     bench.library.recover(drafts, &bench.campaigns);
-    bench.frame();
-    bench.library.recover(drafts, &bench.campaigns);
+    for _ in 0..2 {
+        bench.frame();
+        bench.library.recover(drafts, &bench.campaigns);
+    }
 }
 
 #[test]
@@ -938,10 +978,6 @@ fn a_draft_comes_back_after_a_crash_over_the_file_as_it_is_now() {
         let files = bench.files();
         assert_eq!(bench.library.draft_text(), words, "{name}");
         assert!(bench.library.source && bench.library.dirty(), "{name}");
-        let disk = match name {
-            "moved and edited" => "changed",
-            _ => disk,
-        };
         assert_eq!(bench.disk(), disk, "{name}");
         // Another crash before the choice keeps the draft and the conflict.
         restart(&mut bench, &mut drafts, |_| {});
@@ -1014,11 +1050,16 @@ fn a_draft_waits_for_its_package_and_the_forms_keep_their_words() {
 #[test]
 fn the_index_finds_what_a_read_of_every_note_finds() {
     let mut bench = Bench::new(&["Ash Drake", "Cinder Wolf", "Lantern"]);
-    bench.write(
-        "Den/Hollow.md",
-        rule("Hollow") + "The drakes sleep under the bridge.\n",
-    );
+    // A change of one file reads no other file again.
+    let body = |bench: &Bench, path: &str| {
+        let note = &bench.library.loaded.as_ref().unwrap().notes[bench.at(path)];
+        note.entry.as_ref().unwrap().body.as_ptr()
+    };
+    let kept = body(&bench, "Lantern.md");
+    let hollow = rule("Hollow") + "The drakes sleep under the bridge.\n";
+    bench.write("Den/Hollow.md", hollow);
     bench.watch();
+    assert_eq!(body(&bench, "Lantern.md"), kept);
     bench.library.choose_scope(Scope::All);
     let find = |bench: &mut Bench, words: &str| {
         bench.library.set_search(words);
