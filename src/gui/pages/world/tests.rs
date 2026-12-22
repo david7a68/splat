@@ -297,7 +297,7 @@ fn world_list_and_new_npc() {
     // A group inside an encounter and its separate loot list can both
     // have links that are absent from the encounter's notes on disk.
     let write = |page: &mut splat_encounters_ui::encounters::Encounters, words: &str| {
-        let id = page.draft.as_ref().unwrap().groups[0].id;
+        let id = page.open.draft.as_ref().unwrap().groups[0].id;
         let notes = splat_content_ui::note_draft::NoteBody::new(words);
         page.edit_group(id, |group| group.notes = notes);
     };
@@ -1585,7 +1585,8 @@ fn world_broken_note_repair() {
     let mut shell = shell.reopen("world-broken-note");
     shell.show_page(Page::World);
     assert!(!shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
-    shell.click_through(&["Library", "World repair draft"]);
+    shell.click("Library");
+    shell.open_draft("Repair · NPCs/Broken.md");
     assert!(shell.read_app(|app| app.world_page.repair_open("NPCs/Broken.md")));
     shell.press("ctrl-s");
     assert_eq!(read_note(&path), fixed);
@@ -1602,9 +1603,8 @@ fn world_broken_note_repair() {
             app.world_page.edit_repair(&format!("draft in {path}"));
         });
     }
-    shell.click_through(&["Library", "World repair draft"]);
-    shell.expect_unclipped("South/Road.md");
-    shell.click("North/Road.md");
+    shell.click("Library");
+    shell.open_draft("Repair · North/Road.md");
     assert!(shell.read_app(|app| app.world_page.repair_open("North/Road.md")));
     shell.reload_index(None);
     shell.type_in("Search the world", "Broken");
@@ -2245,7 +2245,8 @@ fn the_world_draft_link_opens_its_reader() {
     shell.show_note(ferry);
     look_up(&mut shell, "Garrow Watch");
     shell.type_in("id:lookup-world-change-status", "Waiting");
-    shell.click_through(&["Close Lookup", "World draft"]);
+    shell.click("Close Lookup");
+    shell.open_draft("Garrow Watch · Lookup");
     assert_eq!(shell.selected_world_note(), Some(ferry));
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
     assert!(shell.lookup_open() && shell.has_target("Status"));
@@ -2256,14 +2257,13 @@ fn the_world_draft_link_opens_its_reader() {
     );
     shell.click_through(&["Close Lookup", "Change Status"]);
     shell.type_text("Docked");
-    shell.click_through(&["Library", "World draft"]);
-    shell.expect_unclipped("Reed Ferry · World");
-    shell.expect_unclipped("Garrow Watch · Lookup");
-    shell.click("Garrow Watch · Lookup");
+    shell.click("Library");
+    shell.open_draft("Garrow Watch · Lookup");
     assert_eq!(shell.page(), Page::Library);
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
     shell.expect_unclipped("Status");
-    shell.click_through(&["Close Lookup", "World draft", "Reed Ferry · World"]);
+    shell.click("Close Lookup");
+    shell.open_draft("Reed Ferry · World");
     assert_eq!(shell.page(), Page::World);
     assert_eq!(shell.selected_world_note(), Some(ferry));
     assert!(
@@ -3555,16 +3555,12 @@ fn unfinished_answers_return_from_the_rail() {
     let mut shell = shell.restart(name, harness::Exit::Crash);
     shell.expect_index();
     let stale = shell.update(|root, _, _| {
-        root.app
-            .local_drafts(&root.pages, false)
-            .into_iter()
-            .find(|(label, _)| label == "Unfinished answers")
-            .unwrap()
-            .1
+        let mut rows = root.unsaved_work().into_iter();
+        rows.find(|work| work.name == "Unfinished answers").unwrap()
     });
     shell.choose_menu("id:active-campaign", crate::fixtures::QUIET_CAMPAIGN);
     shell.show_page(Page::Library);
-    shell.update_and_notify(|root| crate::unsaved::resume(root, &stale));
+    shell.update_and_notify(|root| stale.open(root));
     assert_eq!(
         shell.page(),
         Page::Library,

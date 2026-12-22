@@ -12,24 +12,25 @@ use splat::content::list_formats;
 use splat_party::members::Source;
 use splat_session_records::encounters::Roster as Counted;
 
-pub(super) struct Creature {
+/// A creature that a roster can take.
+pub struct Creature {
     /// The stat block of an NPC.
-    pub stat: Option<Uuid>,
+    pub(super) stat: Option<Uuid>,
     pub unavailable: Option<String>,
     pub id: Uuid,
     pub name: String,
-    pub lower: String,
+    pub(super) lower: String,
     pub detail: String,
     pub hp_missing: bool,
     pub source: Option<String>,
     pub party: bool,
-    pub origin: crate::lookup::Origin,
-    pub member: Option<Source>,
+    pub(super) origin: crate::lookup::Origin,
+    pub(super) member: Option<Source>,
     /// A character with a sheet, or a copy from elsewhere: it joins once.
-    pub linked: bool,
-    pub character: Option<String>,
-    pub facets: Option<Facets>,
-    pub cr: Option<f64>,
+    pub(super) linked: bool,
+    pub(super) character: Option<String>,
+    pub(super) facets: Option<Facets>,
+    pub(super) cr: Option<f64>,
 }
 
 impl Creature {
@@ -37,11 +38,11 @@ impl Creature {
         !self.linked && self.stat.is_none() && self.unavailable.is_none()
     }
 
-    pub fn synced(&self) -> bool {
+    pub(super) fn synced(&self) -> bool {
         matches!(self.member, Some(Source::Linked { .. }))
     }
 
-    pub fn in_rows(&self, rows: &[Row], snapshot: &Snapshot) -> bool {
+    pub(super) fn in_rows(&self, rows: &[Row], snapshot: &Snapshot) -> bool {
         (self.linked || self.stat.is_some())
             && rows.iter().any(|row| {
                 let id = row.id_in(&snapshot.catalogue);
@@ -176,7 +177,7 @@ pub struct Preview {
     pub loot: Vec<String>,
 }
 
-#[derive(Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Participant {
     pub name: String,
     pub side: String,
@@ -227,7 +228,8 @@ pub(super) struct Snapshot {
     pub known_names: BTreeMap<String, String>,
     pub claimed_paths: HashSet<String>,
     pub entry_names: HashSet<String>,
-    pub creatures: Vec<Creature>,
+    pub creatures: Vec<Arc<Creature>>,
+    pub finder: OnceLock<search::Index>,
     by_id: HashMap<Uuid, usize>,
     npc_names: NpcNames,
     pub templates: Templates,
@@ -329,7 +331,8 @@ impl Snapshot {
             by_id: (creatures.iter().enumerate())
                 .map(|(at, creature)| (creature.id, at))
                 .collect(),
-            creatures,
+            creatures: creatures.into_iter().map(Arc::new).collect(),
+            finder: OnceLock::new(),
             npc_names,
             templates: Templates::default(),
             encounter_names: NameIndex::default(),
@@ -412,7 +415,7 @@ impl Snapshot {
             let none = Mapping::new();
             let member = match (entry, overrides) {
                 (Some(entry), Ok(changes)) => {
-                    let synced = self.creature(entry.id).is_some_and(Creature::synced);
+                    let synced = self.creature(entry.id).is_some_and(|c| c.synced());
                     let live = plan.combat_sync && synced;
                     Participant::new(
                         entry,
@@ -425,11 +428,7 @@ impl Snapshot {
                     creature: entry.map(|entry| entry.id),
                     name: row.name(self),
                     side: design::reader::human_label(side),
-                    cr: None,
-                    hp: None,
-                    ac: None,
-                    loot: None,
-                    note: None,
+                    ..Participant::default()
                 },
             };
             let party = row_count::is_party(side);
@@ -507,7 +506,7 @@ impl Snapshot {
         self.options.directory(campaign)
     }
 
-    pub fn creature(&self, id: Uuid) -> Option<&Creature> {
+    pub fn creature(&self, id: Uuid) -> Option<&Arc<Creature>> {
         self.by_id.get(&id).map(|&at| &self.creatures[at])
     }
 
@@ -531,9 +530,28 @@ impl Snapshot {
         Some((&indexed.entry.path, self.catalogue.text_of(id)?))
     }
 
+    /// Whether a saved encounter or group has this creature in a row.
+    pub fn file_uses(&self, id: Uuid) -> bool {
+        let rows = |entry: &Entry| -> Result<Vec<Row>, String> {
+            Ok(if entry.kind == "encounter" {
+                doc::setup_of::<Setup>(entry, Plan::FIELD)?.roster
+            } else {
+                let group = doc::setup_of::<GroupSetup>(entry, Team::FIELD)?;
+                group.members.into_iter().map(doc::Member::row).collect()
+            })
+        };
+        let notes = self.catalogue.entries.values().filter(|e| e.private);
+        let mut notes = notes.filter(|e| e.entry.kind.starts_with("encounter"));
+        notes.any(|e| {
+            let rows = rows(&e.entry).unwrap_or_default();
+            rows.iter()
+                .any(|row| row.id_in(&self.catalogue) == Some(id))
+        })
+    }
+
     pub fn run_creatures(&self) -> &Arc<RunCreatures> {
         self.run_creatures.get_or_init(|| {
-            let usable = |c: &&Creature| !c.linked && c.unavailable.is_none();
+            let usable = |c: &&Arc<Creature>| !c.linked && c.unavailable.is_none();
             let usable = self.creatures.iter().filter(usable);
             Arc::new(RunCreatures::new(
                 usable

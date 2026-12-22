@@ -70,7 +70,7 @@ pub(super) fn render(
         let column = if run.page.panel == Panel::Log {
             panel::log(&root.pages.run, run, cx)
         } else {
-            let prep = opened.then(|| panel::prep(run, &scroll, cx));
+            let prep = opened.then(|| panel::prep(root, run, &scroll, cx));
             let column = kit::v_flex().gap(theme::XS).children(sync).children(prep);
             kit::scroll_column("run-ended-panel", column)
                 .tracked(&scroll)

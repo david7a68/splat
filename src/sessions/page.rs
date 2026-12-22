@@ -1643,7 +1643,7 @@ mod tests {
         // The second session's file is away: its scene waits and blocks nothing.
         fs::remove_file(&second.path).unwrap();
         let mut sessions = restart(&mut drafts, &a);
-        assert!(!sessions.holds_files());
+        assert!(!sessions.has_unsent_forms());
         sessions.gv_open_form();
         assert_eq!(sessions.form.as_ref().unwrap().title, "Third");
         sessions.gv_form_cancel();

@@ -127,13 +127,12 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
 pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
         KEYS,
-        |key| {
-            let action: Box<dyn gpui::Action> = match key {
-                SessionKey::Panel => Box::new(crate::gui::ToggleSessionPanel),
-                SessionKey::List => Box::new(crate::gui::ToggleSessionList),
-                _ => return Vec::new(),
-            };
-            vec![(action, None)]
+        |key| match key {
+            SessionKey::Panel | SessionKey::List => {
+                let list = key == SessionKey::List;
+                vec![(Box::new(crate::gui::ToggleSessionPane { list }), None)]
+            }
+            _ => Vec::new(),
         },
         cx,
     )

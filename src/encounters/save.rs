@@ -101,7 +101,7 @@ impl Encounter {
         if self.baseline.as_ref() != Some(&text) {
             changes.push(self.change(campaign, Some(&text))?);
         }
-        let mut texts = Vec::new();
+        let mut texts = HashMap::new();
         for group in &mut self.groups {
             if group.for_any() && !names.insert(links::fold(group.title())) {
                 return Err(format!(
@@ -114,18 +114,18 @@ impl Encounter {
                 taken.insert(group.path.clone());
                 let text = group.written(snapshot)?;
                 changes.push(group.change(campaign, Some(&text))?);
-                texts.push((group.id, text));
+                texts.insert(group.id, text);
             }
         }
-        for (_, group) in &self.deleted {
+        for group in &self.deleted {
             if group.baseline.is_some() {
                 changes.push(group.deletion(campaign, &files)?);
             }
         }
         let act = write(campaign, &self.path, changes)?;
         self.is_saved(text);
-        for (id, text) in texts {
-            if let Some(group) = self.groups.iter_mut().find(|group| group.id == id) {
+        for group in &mut self.groups {
+            if let Some(text) = texts.remove(&group.id) {
                 group.is_saved(text);
             }
         }
@@ -173,6 +173,9 @@ impl Encounters {
             let snapshot = Snapshot::of(&campaign, document, Arc::clone(&catalogue))?;
             self.reading = Default::default();
             self.install(snapshot, basis);
+        } else if self.reading.busy() {
+            // The read on its way would show the files from before this write.
+            self.reading.want();
         }
         Ok((campaign, catalogue))
     }
@@ -185,36 +188,32 @@ impl Encounters {
         }
     }
 
-    pub fn save_draft(&mut self) -> bool {
-        let saved = self.try_save_draft();
-        self.end_save(saved)
-    }
-
-    pub fn save_group(&mut self) -> bool {
-        let saved = self.try_save_group();
-        self.end_save(saved)
-    }
-
-    /// `None` for a fault that the save row shows already.
-    fn end_save(&mut self, saved: Result<&'static str, Option<String>>) -> bool {
-        self.save_failed = None;
-        match saved {
-            Ok(words) => {
-                self.asks.push(Ask::CampaignWritten);
-                self.row_acts.clear();
-                self.acts.say(SAVED, words);
-                true
-            }
-            Err(error) => {
-                self.save_failed = error;
-                false
+    /// Save the open editor.
+    pub fn save(&mut self) -> bool {
+        let saved = if self.open.group.is_some() {
+            self.try_save_group()
+        } else {
+            self.try_save_draft()
+        };
+        let done = saved.is_ok();
+        self.open.saved = match saved {
+            Ok(()) => Some(Ok(())),
+            // The save row shows a fault of the draft already.
+            Err(error) => error.map(Err),
+        };
+        if done {
+            self.asks.push(Ask::CampaignWritten);
+            self.open.row_acts.clear();
+            if self.open.in_plan {
+                self.show(Open::default());
             }
         }
+        done
     }
 
-    fn try_save_draft(&mut self) -> Result<&'static str, Option<String>> {
+    fn try_save_draft(&mut self) -> Result<(), Option<String>> {
         let (campaign, _) = self.read_now()?;
-        let (Some(snapshot), Some(draft)) = (&mut self.snapshot, &mut self.draft) else {
+        let (Some(snapshot), Some(draft)) = (&mut self.snapshot, &mut self.open.draft) else {
             return Err(Some(STILL_READING.into()));
         };
         if draft.fault(snapshot).is_some() {
@@ -230,16 +229,16 @@ impl Encounters {
         {
             run.autosave();
         }
-        if std::mem::take(&mut self.plan_on_save) {
+        if std::mem::take(&mut self.open.plan_on_save) {
             self.asks
                 .push(Ask::PlanLink(file_link(&draft.path, &draft.name)));
         }
-        Ok("Encounter saved.")
+        Ok(())
     }
 
-    fn try_save_group(&mut self) -> Result<&'static str, Option<String>> {
+    fn try_save_group(&mut self) -> Result<(), Option<String>> {
         let (campaign, _) = self.read_now()?;
-        let (Some(snapshot), Some(group)) = (&self.snapshot, &mut self.group) else {
+        let (Some(snapshot), Some(group)) = (&self.snapshot, &mut self.open.group) else {
             return Err(Some(STILL_READING.into()));
         };
         if group.fault(snapshot, None).is_some() {
@@ -259,7 +258,7 @@ impl Encounters {
         )?;
         group.is_saved(text);
         let (id, name) = (group.id, group.title().to_owned());
-        if new && self.group_in_plan && group.for_any() {
+        if new && self.open.in_plan && group.for_any() {
             self.asks.push(Ask::PlanLink(file_link(&group.path, &name)));
         } else if group.for_any()
             && let Some(old) = was.filter(|old| *old != name)
@@ -268,11 +267,7 @@ impl Encounters {
         {
             self.asks.push(Ask::GroupRenamed(old, name));
         }
-        if self.group_in_plan {
-            self.group = None;
-            self.group_in_plan = false;
-        }
-        Ok("Group saved.")
+        Ok(())
     }
 
     /// The conflict of the open draft, or of one of its groups, with its two choices.
@@ -280,7 +275,7 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        let own = self.draft.iter();
+        let own = self.open.draft.iter();
         let own = own.filter_map(|draft| Some((draft.id, draft.disk_view(snapshot)?)));
         let groups = self.all_groups();
         own.chain(groups.filter_map(|group| Some((group.id, group.disk_view(snapshot)?))))
@@ -289,129 +284,55 @@ impl Encounters {
 
     /// Keep the draft over the file, or take the file and leave the draft to Undo.
     pub fn disk_choice(&mut self, id: Uuid, keep: bool) {
-        self.save_failed = None;
+        self.open.saved = None;
         if !keep {
-            if self.group.is_some() {
-                self.discard_group();
-            } else if self.draft.as_ref().is_some_and(|draft| draft.id == id) {
-                self.discard_draft();
+            if self.open.id() == Some(id) {
+                self.discard();
             } else if let Err(error) = self.take_disk_group(id) {
                 self.fail(error);
             }
             return;
         }
-        let own = self.draft.as_mut().filter(|draft| draft.id == id);
+        let own = self.open.draft.as_mut().filter(|draft| draft.id == id);
         let kept = match own {
             Some(draft) => draft.keep_mine(),
             None => self.group_mut(id).is_some_and(Doc::keep_mine),
         };
-        if kept && self.group.is_some() {
-            self.save_group();
-        } else if kept {
-            self.save_draft();
+        if kept {
+            self.save();
         }
     }
 
     /// Read one group of the open encounter again. The other edits stay.
     fn take_disk_group(&mut self, id: Uuid) -> Result<(), String> {
-        let (Some(draft), Some(active)) = (&mut self.draft, &self.active) else {
+        let draft = self.open.draft.as_mut();
+        let groups = draft.map(|draft| &mut draft.groups);
+        let found = groups.and_then(|all| Some((all.iter().position(|g| g.id == id)?, all)));
+        let (Some((at, groups)), Some(active)) = (found, &self.active) else {
             return Ok(());
         };
-        let Some(at) = draft.groups.iter().position(|group| group.id == id) else {
-            return Ok(());
-        };
-        let gone = draft.groups[at].disk.file_gone();
-        let again = if gone {
-            None
-        } else {
-            let path = &draft.groups[at].path;
-            Some(Doc::open_group(&active.path, path, self.snapshot.as_ref())?)
-        };
-        let read = again.clone();
-        let group = draft.groups.splice(at..=at, again).next();
-        let Some(group) = group else { return Ok(()) };
-        draft.add_to.take_if(|to| gone && *to == id);
-        let (words, undo) = discarded(&group.name, gone);
-        self.row_acts
-            .done(format!("group:{id}"), words, undo, move |world| {
-                let groups = &mut world.draft.as_mut().ok_or(edit::CHANGED)?.groups;
-                let now = groups.iter().position(|group| group.id == id);
-                let unchanged = match (now, &read) {
-                    (Some(now), Some(read)) => {
-                        !groups[now].dirty() && groups[now].source == read.source
-                    }
-                    (now, read) => now.is_none() && read.is_none(),
-                };
-                if !unchanged {
-                    return Err(edit::CHANGED.into());
-                }
-                let at = at.min(groups.len());
-                groups.splice(at..at + usize::from(now.is_some()), [group.clone()]);
-                Ok(())
-            });
+        let gone = groups[at].disk.file_gone();
+        let again = (!gone)
+            .then(|| Doc::open_group(&active.path, &groups[at].path, self.snapshot.as_ref()))
+            .transpose()?;
+        let read = again.as_ref().map(|group| group.key);
+        let old = groups.splice(at..=at, again).next();
+        let name = old.as_ref().map_or("", |old| &old.name);
+        let (words, undo) = discarded(name, gone);
+        let old = std::cell::Cell::new(old);
+        let object = format!("group:{id}");
+        self.row_done(Table::Roster, &object, words, undo, move |world| {
+            let groups = &mut world.open.draft.as_mut()?.groups;
+            let now = groups.iter().position(|group| group.id == id);
+            let same = now.map(|at| groups[at].key) == read;
+            if !same || now.is_some_and(|at| groups[at].dirty()) {
+                return None;
+            }
+            let at = now.unwrap_or(groups.len());
+            groups.splice(at..at + usize::from(now.is_some()), old.take());
+            Some(())
+        });
         Ok(())
-    }
-
-    pub fn discard_draft(&mut self) {
-        let Some(draft) = self.draft.take() else {
-            return;
-        };
-        let session = self.from_session.take();
-        let plan = std::mem::take(&mut self.plan_on_save);
-        self.close_creature();
-        self.save_failed = None;
-        let gone = draft.disk.file_gone();
-        if draft.baseline.is_some() && !gone {
-            self.from_session = session;
-            let root = self.active.as_ref().map(|active| active.path.clone());
-            let read = root.map(|root| Encounter::open(&root, &draft.path));
-            match read {
-                Some(Ok(again)) => self.draft = Some(again),
-                Some(Err(error)) => self.fail(error),
-                None => {}
-            }
-        }
-        let (words, undo) = discarded(&draft.name, gone);
-        self.row_acts.clear();
-        let object = format!("{ENCOUNTER_DRAFT} {}", draft.id);
-        self.acts.done(object, words, undo, move |world| {
-            if world.draft_dirty() {
-                return Err(BLOCKED_BY_DRAFT.into());
-            }
-            world.show(Some(draft.clone()), None);
-            world.from_session = session;
-            world.plan_on_save = plan;
-            Ok(())
-        });
-    }
-
-    pub fn discard_group(&mut self) {
-        let Some(group) = self.group.take() else {
-            return;
-        };
-        self.save_failed = None;
-        let in_plan = self.group_in_plan;
-        let gone = group.disk.file_gone();
-        if let Some(active) = &self.active
-            && group.baseline.is_some()
-            && !gone
-        {
-            match Doc::open_group(&active.path, &group.path, self.snapshot.as_ref()) {
-                Ok(again) => self.group = Some(again),
-                Err(error) => self.fail(error),
-            }
-        }
-        let (words, undo) = discarded(&group.name, gone);
-        self.row_acts.clear();
-        let object = format!("{GROUP_DRAFT} {}", group.id);
-        self.acts.done(object, words, undo, move |world| {
-            if world.draft_dirty() {
-                return Err(BLOCKED_BY_DRAFT.into());
-            }
-            world.show(None, Some(group.clone()));
-            world.group_in_plan = in_plan;
-            Ok(())
-        });
     }
 }
 

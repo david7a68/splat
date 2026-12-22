@@ -1,6 +1,6 @@
 //! A stand-alone kit window. It never constructs Splat or restores a window.
 use super::{Gallery, Host, kit};
-use crate::gui::{self, keys, theme};
+use crate::gui::{self, keys, keys::AppKey, theme};
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
 };
@@ -74,20 +74,19 @@ impl Render for Browser {
                     window.prevent_default();
                 }
             }))
-            .on_action(|_: &keys::Quit, window, _| window.remove_window())
-            .on_action(|_: &keys::FullScreen, window, _| window.toggle_fullscreen())
-            .on_action(cx.listener(|root, _: &keys::NextPane, window, cx| {
-                kit::pane_step::step(true, &root.focus, window, cx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|root, _: &keys::PreviousPane, window, cx| {
-                kit::pane_step::step(false, &root.focus, window, cx);
-                cx.notify();
-            }))
-            .on_action(|_: &keys::NextTab, window, cx| keys::step_tab(true, window, cx))
-            .on_action(|_: &keys::PreviousTab, window, cx| keys::step_tab(false, window, cx))
+            .on_action(
+                cx.listener(|root, &keys::Press(key), window, cx| match key {
+                    AppKey::Quit => window.remove_window(),
+                    AppKey::FullScreen => window.toggle_fullscreen(),
+                    AppKey::NextPane => keys::step_pane(true, &root.focus, window, cx),
+                    AppKey::PreviousPane => keys::step_pane(false, &root.focus, window, cx),
+                    AppKey::NextTab => keys::step_tab(true, window, cx),
+                    AppKey::PreviousTab => keys::step_tab(false, window, cx),
+                    _ => {}
+                }),
+            )
             .on_key_down(cx.listener(|root, event, window, cx| {
-                if keys::is(keys::AppKey::Undo, event, cx) {
+                if keys::is(AppKey::Undo, event, cx) {
                     gui::press_undo(event, &root.focus, window, cx);
                 }
             }))

@@ -1,29 +1,39 @@
-//! Work that is not in its file: the one list behind the rail, the campaign switcher, the close
-//! prompt and the local drafts.
+//! Work that is not in its file: the one list behind the drafts menu in the rail, the campaign
+//! switcher and the close prompt.
+mod local;
 mod settings;
 
-use crate::design::{Color, Status, colors, icons};
+use crate::design::{Status, colors, icons};
 use crate::gui::{SplatRoot, pages};
 use crate::sessions::page::CloseWork as Session;
-use crate::world::{self, Reader, texts::Place};
-use crate::{Page, Splat, StateContext, encounter_run::Phase, timeline::RunState};
+use crate::timeline::RunState;
+use crate::world::texts::Place;
+use crate::{Page, PageTab, SettingsTab, Splat, StateContext, encounter_run::Phase};
 pub(crate) use settings::SettingsForm;
 use splat_content::recovery::key;
-use splat_party::combat_sync::UNSENT_SHEET_CHANGES;
+use splat_party::combat_sync::{SyncState, UNSENT_SHEET_CHANGES};
 use std::rc::Rc;
 use uuid::Uuid;
 
-pub(crate) type Lines = Vec<(String, CloseWork)>;
+type Open = Rc<dyn Fn(&mut SplatRoot)>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Effect {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
     Edit,
-    Job,
-    Party,
+    /// Values that wait for D&D Beyond.
     Sheet,
-    Sync { loses: bool },
     Run,
-    Warning,
+    Job,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Lock {
+    Never,
+    /// The campaign stays open. Its folder can still change.
+    Switch,
+    /// The lock ends when the local draft is safe.
+    Unsafe,
+    Always,
 }
 
 #[derive(Clone, Copy)]
@@ -32,95 +42,68 @@ enum Save {
     Session(Session),
 }
 
-/// One piece of unsaved work, and the way back to it.
+/// One piece of unsaved work: what it is, where it leads, and what a close does to it.
 #[derive(Clone)]
-pub(crate) struct CloseWork {
-    pub place: Option<&'static str>,
-    open: Rc<dyn Fn(&mut SplatRoot)>,
-    draft: Option<&'static str>,
-    note: Option<(Place, Uuid)>,
-    pub effect: Effect,
+pub(crate) struct Work {
+    /// Names the row for the keyboard. Two rows can have the same words.
+    pub key: String,
+    /// The words of the drafts menu, or nothing for a row that is not in it.
+    pub name: String,
+    /// The words of the close prompt, or nothing when a close loses nothing.
+    pub line: String,
+    pub advice: String,
+    /// Where the row leads, or nothing.
+    pub place: &'static str,
+    pub kind: Kind,
+    pub loses: bool,
+    open: Open,
+    campaign: Option<Uuid>,
+    /// The local draft that holds this work.
+    draft: &'static str,
     save: Option<Save>,
-    pub remedy: Option<String>,
-    id: Option<String>,
+    lock: Lock,
 }
 
-impl PartialEq for CloseWork {
+impl PartialEq for Work {
     fn eq(&self, other: &Self) -> bool {
-        (self.place, self.note, &self.remedy, &self.id)
-            == (other.place, other.note, &other.remedy, &other.id)
+        let shown = |work: &Self| (work.campaign, work.loses);
+        (&self.key, &self.line, &self.advice, shown(self))
+            == (&other.key, &other.line, &other.advice, shown(other))
     }
 }
 
-impl CloseWork {
-    pub(crate) fn new(
+impl Work {
+    fn new(
+        key: impl Into<String>,
+        name: impl Into<String>,
         place: &'static str,
-        draft: impl Into<Option<&'static str>>,
         open: impl Fn(&mut SplatRoot) + 'static,
     ) -> Self {
         Self {
-            place: Some(place),
+            key: key.into(),
+            name: name.into(),
+            line: String::new(),
+            advice: String::new(),
+            place,
+            kind: Kind::Edit,
+            loses: true,
             open: Rc::new(open),
-            draft: draft.into(),
-            note: None,
-            effect: Effect::Edit,
+            campaign: None,
+            draft: "",
             save: None,
-            remedy: None,
-            id: None,
+            lock: Lock::Never,
         }
     }
 
-    /// A draft that no editor on screen shows. `owner` keeps equal labels apart.
-    pub(crate) fn local(
-        place: &'static str,
-        key: &'static str,
-        owner: String,
-        open: impl Fn(&mut SplatRoot) + 'static,
-    ) -> Self {
-        Self {
-            id: Some(format!("{key}:{owner}")),
-            ..Self::new(place, key, open)
+    fn page(key: &str, name: &str, page: Page) -> Self {
+        Self::new(key, name, page.name(), move |root| root.app.page = page)
+    }
+
+    /// The menu and the prompt can outlive the campaign that supplied a row.
+    pub(crate) fn open(&self, root: &mut SplatRoot) {
+        if root.app.campaigns.active_id() == self.campaign {
+            (self.open)(root);
         }
-    }
-
-    pub(crate) fn page(page: Page, draft: impl Into<Option<&'static str>>) -> Self {
-        Self::new(page.name(), draft, move |root| root.app.page = page)
-    }
-
-    fn stay(effect: Effect) -> Self {
-        Self {
-            place: None,
-            effect,
-            ..Self::new("", None, |_| {})
-        }
-    }
-
-    pub(crate) fn review(self, reason: &'static str) -> Self {
-        self.remedy(Some(reason.to_owned()))
-    }
-
-    fn remedy(self, remedy: Option<String>) -> Self {
-        Self { remedy, ..self }
-    }
-
-    fn effect(self, effect: Effect) -> Self {
-        Self { effect, ..self }
-    }
-
-    fn saves(self, save: Save) -> Self {
-        Self {
-            save: Some(save),
-            ..self
-        }
-    }
-
-    pub(crate) fn id(&self) -> Option<&str> {
-        self.id.as_deref()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn credential(&self) -> bool {
-        self.draft.is_none() && self.place == Some(Page::Settings.name())
     }
 
     /// This can parse the whole note: only the close prompt asks.
@@ -132,156 +115,31 @@ impl CloseWork {
         }
     }
 
-    pub(crate) fn loses_on_close(&self, saved_party: bool) -> bool {
-        match self.effect {
-            Effect::Job | Effect::Party => false,
-            Effect::Sheet => !saved_party,
-            Effect::Sync { loses } => loses,
-            Effect::Edit | Effect::Run | Effect::Warning => true,
-        }
+    /// Only the editor has these words: no local draft holds them.
+    pub(crate) fn uncopied(&self) -> bool {
+        !self.name.is_empty() && self.draft.is_empty() && self.kind == Kind::Edit
     }
 
-    /// Whether the local draft `key` holds this work. World and Lookup share one store for a
-    /// note's text; each keeps its own fields.
-    fn is_in(&self, app: &Splat, key: &str) -> bool {
-        match self.note {
-            Some((place, id)) if app.world_notes.texts().unsaved_at(id, place) => {
-                key == key::WORLD_TEXT
-            }
-            _ => self.draft.is_some_and(|name| matches_key(name, key)),
-        }
+    fn is_in(&self, key: &str) -> bool {
+        matches_key(self.draft, key)
     }
-
-    /// A switch saves this form once more before it leaves the campaign.
-    fn parked(&self, app: &Splat) -> bool {
-        let file = app.recovery.campaign.as_ref().filter(|file| file.saved());
-        file.zip(self.draft)
-            .is_some_and(|(file, key)| file.drafts.is_open(key))
-    }
-}
-
-pub(crate) fn resume(root: &mut SplatRoot, work: &CloseWork) {
-    (work.open)(root);
 }
 
 pub(crate) fn matches_key(name: &str, key: &str) -> bool {
     key == name || (name.ends_with('/') && key.starts_with(name))
 }
 
-/// One line in the rail. More than one way on makes it a menu.
-pub(crate) struct RailLine {
-    pub icon: &'static str,
-    pub word: String,
-    pub color: Color,
-    pub ways: Lines,
+fn show_run(root: &mut SplatRoot) {
+    pages::run::review_conflict(root, None);
+    root.app.lookup.open = false;
+    root.app.sessions.notes_open = false;
+    root.app.page = Page::Run;
 }
 
-impl RailLine {
-    pub(crate) fn is_draft(&self) -> bool {
-        self.icon == icons::DRAFT
-    }
-
-    fn draft(word: impl Into<String>, ways: Lines) -> Self {
-        Self {
-            icon: icons::DRAFT,
-            word: word.into(),
-            color: colors().document.unsaved,
-            ways,
-        }
-    }
-
-    fn resume(word: &str, work: CloseWork) -> Self {
-        Self::draft(word, vec![(format!("Resume {word}"), work)])
-    }
-
-    fn fault(status: Status<'static>, work: CloseWork) -> Self {
-        Self {
-            icon: status.icon,
-            word: status.word.to_owned(),
-            color: status.color,
-            ways: vec![(status.word.to_owned(), work)],
-        }
-    }
-}
-
-fn library() -> CloseWork {
-    CloseWork::new("Library", key::LIBRARY_SOURCE, |root| {
-        root.app.page = Page::Library;
-        root.app.library.refocus_draft();
-    })
-    .saves(Save::Library)
-}
-
-fn session(item: Session) -> CloseWork {
-    let draft = match item {
-        Session::Form(_) => Some(key::SESSION_FORM),
-        Session::Scene => Some(key::SESSION_SCENES),
-        Session::Note => Some(key::SESSION_NOTE),
-        Session::Template => Some(key::TEMPLATE_BODY),
-    };
-    let mut work = CloseWork::new(Page::Sessions.name(), draft, move |root| {
-        root.app.page = Page::Sessions;
-        root.app.sessions.keep_editing(item);
-        root.pages.sessions.focus_template = root.app.sessions.gv_templates_shown();
-    })
-    .saves(Save::Session(item));
-    if let Session::Form(owner) = item {
-        work.id = Some(format!("session-form-{owner:?}"));
-    }
-    work
-}
-
-fn timeline() -> CloseWork {
-    CloseWork::page(Page::Timeline, key::TIMELINE_FAILED)
-}
-
-fn character() -> CloseWork {
-    CloseWork::page(Page::Party, key::PARTY_CHARACTER)
-}
-
-fn sheets() -> CloseWork {
-    CloseWork::new(Page::Party.name(), None, pages::party::review_changes).effect(Effect::Sheet)
-}
-
-fn encounter() -> CloseWork {
-    CloseWork::new(Page::Encounters.name(), key::ENCOUNTERS, |root| {
-        let app = &mut root.app;
-        if app.encounters.group_open_in_plan() {
-            app.page = Page::Sessions;
-            app.sessions.show_group_plan();
-        } else {
-            app.page = Page::Encounters;
-            app.encounters.refocus_draft();
-        }
-    })
-}
-
-fn world_repair(path: &str) -> CloseWork {
-    let path = path.to_owned();
-    let owner = path.clone();
-    CloseWork::local(Page::World.name(), key::WORLD_REPAIRS, owner, move |root| {
-        let app = &mut root.app;
-        if let Some(campaign) = app.campaigns.active_campaign()
-            && app.world_page.dirty_repairs().any(|held| held == path)
-        {
-            app.page = Page::World;
-            app.world_page.press_repair(&campaign, &path);
-        }
-    })
-}
-
-fn sync_conflict(owner: crate::party::SheetOwner) -> CloseWork {
-    CloseWork::new(Page::Party.name(), None, move |root| {
-        if root.app.party.unconfirmed() {
-            return pages::party::review_changes(root);
-        }
-        root.app.page = Page::Party;
-        if root.app.party.can_open(owner) {
-            root.app.party.choose(owner.character.to_string());
-            pages::party::show_selected(root);
-            root.app.party.wants_combat_sync = root.app.party.by_hand.form.is_none();
-        }
-    })
+fn unconfirmed_action(names: &str) -> String {
+    format!(
+        "D&D Beyond has not confirmed the sheet action for {names}. If you close now, check the sheet before trying again."
+    )
 }
 
 impl Splat {
@@ -330,56 +188,8 @@ impl Splat {
         self.timeline.save();
     }
 
-    fn forms(&self) -> Vec<RailLine> {
-        let sessions = self.sessions.campaign_forms();
-        let mut forms: Vec<_> = sessions
-            .map(|form| match form {
-                Session::Scene => RailLine::resume("Scene draft", session(form)),
-                _ => RailLine::draft("Session draft", self.session_forms()),
-            })
-            .collect();
-        if self.party.by_hand.dirty() {
-            forms.push(RailLine::resume("Character draft", character()));
-        }
-        forms.extend(self.library_forms());
-        forms
-    }
-
-    pub(crate) fn library_forms(&self) -> impl Iterator<Item = RailLine> {
-        let form = |open: fn(&mut crate::library::Library)| {
-            CloseWork::new("Library", key::LIBRARY_FORMS, move |root| {
-                root.app.page = Page::Library;
-                open(&mut root.app.library);
-            })
-        };
-        let package = self.library.package_draft().then(|| {
-            let open = form(|library| {
-                if library.form != crate::library::Form::Packages {
-                    library.toggle_package_form();
-                }
-            });
-            RailLine::resume("Package draft", open)
-        });
-        let entry = self.library.entry_draft().then(|| {
-            RailLine::resume("Entry draft", form(crate::library::Library::open_new_entry))
-        });
-        package.into_iter().chain(entry)
-    }
-
-    fn session_forms(&self) -> Lines {
-        let forms = self.sessions.named_forms();
-        forms
-            .map(|(form, label)| {
-                (
-                    format!("Resume {label}"),
-                    session(Session::Form(form.owner())),
-                )
-            })
-            .collect()
-    }
-
-    /// Why the campaign must stay open. `switching` also counts work that the campaign list can
-    /// carry through a move.
+    /// Why the campaign must stay open. `switching` also counts work that a change of the
+    /// campaign's folder or link carries along.
     pub(crate) fn campaign_lock(&self, switching: bool) -> Option<&'static str> {
         if let Some(run) = self.encounters.run() {
             return Some(match (&run.state().phase, switching) {
@@ -395,436 +205,468 @@ impl Splat {
         let beyond = party.reader.inventory.writing()
             || party.sheet_actions().next().is_some()
             || self.rests.waiting();
-        let wait = if sessions.recording() {
-            "Stop the recording to change campaigns."
+        if sessions.recording() {
+            return Some("Stop the recording to change campaigns.");
         } else if sessions.processing() {
-            "Wait for processing to finish, or cancel it, to change campaigns."
+            return Some("Wait for processing to finish, or cancel it, to change campaigns.");
         } else if self.campaign_content.applying() {
-            "Wait until Apply has finished."
+            return Some("Wait until Apply has finished.");
         } else if party.unconfirmed() && self.recovery.campaign.is_none() {
-            "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy."
+            return Some(
+                "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",
+            );
         } else if beyond {
-            "Wait for D&D Beyond to confirm your sheet and inventory changes before changing campaigns."
+            return Some(
+                "Wait for D&D Beyond to confirm your sheet and inventory changes before changing campaigns.",
+            );
         } else if self.timeline.not_saved() {
-            "Save the Timeline to change campaigns."
+            return Some("Save the Timeline to change campaigns.");
         } else if sessions.busy_with_edit() {
-            "Resolve the file that is not saved to change campaigns."
-        } else {
-            ""
-        };
-        if !wait.is_empty() {
-            return Some(wait);
+            return Some("Resolve the file that is not saved to change campaigns.");
         }
-        let held = self.forms().iter().any(|form| {
-            let mut works = form.ways.iter().map(|(_, work)| work);
-            if switching {
-                !works.all(|work| work.parked(self))
+        let file = self.recovery.campaign.as_ref().filter(|file| file.saved());
+        let holds = |work: &Work| match work.lock {
+            Lock::Never => false,
+            Lock::Switch => switching,
+            Lock::Unsafe => !file.is_some_and(|file| file.drafts.is_open(work.draft)),
+            Lock::Always => true,
+        };
+        let held = self.editors().iter().any(holds);
+        held.then_some("Save or discard your changes to change campaigns.")
+    }
+
+    /// The work of each editor, in the order of the close prompt.
+    pub(crate) fn editors(&self) -> Vec<Work> {
+        let mut rows = Vec::new();
+        self.library_work(&mut rows);
+        settings::work(self, &mut rows);
+        self.world_work(&mut rows);
+        self.encounter_work(&mut rows);
+        self.party_work(&mut rows);
+        self.session_work(&mut rows);
+        let campaign = self.campaigns.active_id();
+        rows.iter_mut().for_each(|row| row.campaign = campaign);
+        rows
+    }
+
+    fn library_work(&self, rows: &mut Vec<Work>) {
+        if let Some((name, owner)) = self.library.draft_place() {
+            let open = |root: &mut SplatRoot| {
+                root.app.page = Page::Library;
+                root.app.library.refocus_draft();
+            };
+            rows.push(Work {
+                line: format!("“{name}” in {owner} has unsaved changes."),
+                draft: key::LIBRARY_SOURCE,
+                save: Some(Save::Library),
+                lock: Lock::Always,
+                ..Work::new("library", "Library draft", "Library", open)
+            });
+        }
+        let mut form = |held: bool, name: &str, open: fn(&mut crate::library::Library)| {
+            let open = move |root: &mut SplatRoot| {
+                root.app.page = Page::Library;
+                open(&mut root.app.library);
+            };
+            rows.extend(held.then(|| Work {
+                line: format!("The {} is not saved.", name.to_lowercase()),
+                draft: key::LIBRARY_FORMS,
+                lock: Lock::Unsafe,
+                ..Work::new(name, name, "Library", open)
+            }));
+        };
+        form(self.library.package_draft(), "Package draft", |library| {
+            if library.form != crate::library::Form::Packages {
+                library.toggle_package_form();
+            }
+        });
+        let entry = crate::library::Library::open_new_entry;
+        form(self.library.entry_draft(), "Entry draft", entry);
+    }
+
+    fn world_work(&self, rows: &mut Vec<Work>) {
+        for path in self.world_page.dirty_repairs() {
+            let held = path.to_owned();
+            let open = move |root: &mut SplatRoot| {
+                let app = &mut root.app;
+                if let Some(campaign) = app.campaigns.active_campaign()
+                    && app.world_page.dirty_repairs().any(|path| path == held)
+                {
+                    app.page = Page::World;
+                    app.world_page.press_repair(&campaign, &held);
+                }
+            };
+            rows.push(Work {
+                line: format!("The repair of “{path}” has unsaved changes."),
+                draft: key::WORLD_REPAIRS,
+                lock: Lock::Always,
+                ..Work::new(path, format!("Repair · {path}"), "World", open)
+            });
+        }
+        let mut npc = |name: Option<&str>, place, draft, open: fn(&mut SplatRoot)| {
+            rows.extend(name.map(|name| Work {
+                line: format!("The generated NPC “{name}” is not saved."),
+                draft,
+                lock: Lock::Always,
+                ..Work::new(draft, format!("{name} · {place}"), place, open)
+            }));
+        };
+        let held = self.world_page.held_npc();
+        npc(held, "World", key::WORLD_NPC, |root| {
+            root.app.page = Page::World;
+            root.app.world_page.open_held();
+        });
+        let generated = self.lookup.generated().map(|npc| npc.name.as_str());
+        npc(generated, "Lookup", key::LOOKUP_NPC, |root| {
+            root.app.notes_give_way();
+            root.app.lookup.show_generated();
+        });
+        self.note_work(Place::World, rows);
+        self.note_work(Place::Lookup, rows);
+    }
+
+    fn note_work(&self, place: Place, rows: &mut Vec<Work>) {
+        let (name, reader, fields) = match place {
+            Place::World => ("World", &self.world_page.reader, key::WORLD_READER),
+            Place::Lookup => ("Lookup", &self.lookup.reader, key::LOOKUP_READER),
+        };
+        let mut edits = reader.unsaved_edits_in(place);
+        // A field and the text can hold different names after a rename.
+        let mut seen = std::collections::HashSet::new();
+        edits.retain(|(id, _)| seen.insert(*id));
+        let index = self.lookup.index();
+        let path = |id| {
+            let index = index.as_ref()?;
+            let path = &index.items[index.position(id)?].entry.path;
+            Some(path.trim_end_matches(".md").to_owned())
+        };
+        let start = rows.len();
+        rows.extend(edits.iter().map(|&(id, ref called)| {
+            let twin = edits.iter().filter(|(_, other)| other == called).count() > 1;
+            let title = twin.then(|| path(id)).flatten();
+            let title = title.unwrap_or_else(|| called.clone());
+            let open = move |root: &mut SplatRoot| match place {
+                Place::World => {
+                    root.app.page = Page::World;
+                    root.app.world_page.press_note(id);
+                }
+                Place::Lookup => root.app.open_in_lookup(id),
+            };
+            let (key, row) = (format!("{name}-{id}"), format!("{title} · {name}"));
+            Work {
+                line: format!("Edits to “{title}” are not saved."),
+                // World and Lookup share one store for a note's text; each keeps its fields.
+                draft: match reader.texts().unsaved_at(id, place) {
+                    true => key::WORLD_TEXT,
+                    false => fields,
+                },
+                lock: Lock::Always,
+                ..Work::new(key, row, name, open)
+            }
+        }));
+        rows[start..].sort_by(|a, b| a.name.cmp(&b.name));
+    }
+
+    fn encounter_work(&self, rows: &mut Vec<Work>) {
+        let page = &self.encounters;
+        let name = page.draft_name().unwrap_or_default();
+        let kind = page.draft_kind();
+        let encounter = page.encounter_dirty().then(|| {
+            let line = format!("{kind} “{name}” has unsaved changes.");
+            (format!("{kind} draft"), line)
+        });
+        let creature = page.creature_dirty().then(|| {
+            let line = format!("A creature in “{name}” has unsaved changes.");
+            ("Creature draft".to_owned(), line)
+        });
+        let open = |root: &mut SplatRoot| {
+            let app = &mut root.app;
+            if app.encounters.group_open_in_plan() {
+                app.page = Page::Sessions;
+                app.sessions.show_group_plan();
             } else {
-                !works.any(|work| matches!(work.save, Some(Save::Session(_))))
-            }
-        });
-        let changed = held
-            || self.library.dirty()
-            || self.world_page.dirty()
-            || self.npcs().next().is_some()
-            || self.world_edits().next().is_some()
-            || self.campaign_content.dirty()
-            || self.encounters.draft_dirty()
-            || switching
-                && (sessions.holds_files()
-                    || self.timeline.unsaved()
-                    || self.encounters.settings_unsaved()
-                    || self.encounters.edited_folder().is_some());
-        changed.then_some("Save or discard your changes to change campaigns.")
-    }
-
-    /// The notes with unsaved edits, by reader: `Reed Ferry · World`.
-    fn world_edits(&self) -> impl Iterator<Item = (&'static str, String, CloseWork)> {
-        READERS.iter().flat_map(|reader| {
-            let mut edits = (reader.of)(self).unsaved_edits_in(reader.place);
-            // A field and the text can hold different names after a rename.
-            let mut seen = std::collections::HashSet::new();
-            edits.retain(|(id, _)| seen.insert(*id));
-            edits.into_iter().map(move |(id, name)| {
-                let work = CloseWork::new(reader.name, reader.draft, move |root| {
-                    (reader.open)(root, id)
-                });
-                let note = Some((reader.place, id));
-                (reader.name, name, CloseWork { note, ..work })
-            })
-        })
-    }
-
-    fn npcs(&self) -> impl Iterator<Item = (&str, &'static str, CloseWork)> {
-        let world = self.world_page.held_npc().map(|name| {
-            let work = CloseWork::new("World", key::WORLD_NPC, |root| {
-                root.app.page = Page::World;
-                root.app.world_page.open_held();
-            });
-            (name, "World", work)
-        });
-        let lookup = self
-            .lookup
-            .generated()
-            .map(|npc| npc.name.as_str())
-            .map(|name| {
-                let work = CloseWork::new("Lookup", key::LOOKUP_NPC, |root| {
-                    root.app.notes_give_way();
-                    root.app.lookup.show_generated();
-                });
-                (name, "Lookup", work)
-            });
-        world.into_iter().chain(lookup)
-    }
-
-    fn settings_forms(&self) -> impl Iterator<Item = SettingsForm> {
-        SettingsForm::ALL
-            .into_iter()
-            .filter(|form| form.unsaved(self))
-    }
-
-    pub(crate) fn rail_lines(&self) -> Vec<RailLine> {
-        let c = colors();
-        let mut lines = self.forms();
-        let mut drafts = |word: &str, ways: Lines| {
-            if !ways.is_empty() {
-                lines.push(RailLine::draft(word, ways));
+                app.page = Page::Encounters;
+                app.encounters.refocus_draft();
             }
         };
-        let party = &self.party;
-        if party.unconfirmed() && !party.connected() && !party.sync_stopped {
-            let ways = vec![(REVIEW_SHEETS.to_owned(), sheets())];
-            drafts(UNSENT_SHEET_CHANGES, ways);
+        rows.extend(encounter.into_iter().chain(creature).map(|(name, line)| {
+            let work = Work::new(name.clone(), name, Page::Encounters.name(), open);
+            Work {
+                line,
+                draft: key::ENCOUNTERS,
+                lock: Lock::Always,
+                ..work
+            }
+        }));
+        let Some(run) = page.run() else {
+            return;
+        };
+        let back = crate::encounters::BACK_TO_FIGHT;
+        rows.push(Work {
+            kind: Kind::Run,
+            ..Work::page("run", back, Page::Run)
+        });
+        let mut row = |kind, loses, line: String, advice: &str| {
+            rows.push(Work {
+                advice: advice.to_owned(),
+                kind,
+                loses,
+                ..Work::new(line.clone(), "", Page::Run.name(), show_run)
+            });
+            rows.last_mut().unwrap().line = line;
+        };
+        if let Some(loss) = run.sync_loss() {
+            row(Kind::Sheet, true, loss, "");
         }
-        let edits = self.world_edits();
-        let edits = edits.map(|(reader, name, work)| (format!("{name} · {reader}"), work));
-        drafts("World draft", edits.collect());
-        if self.library.dirty() {
-            drafts(
-                "Library draft",
-                vec![("Resume Library draft".to_owned(), library())],
+        for name in run.sync_names(|sync| sync.state() == SyncState::Conflict) {
+            let line = format!("{name} has values that differ from the sheet.");
+            let advice = crate::encounter_run::view::CONFLICT_ADVICE;
+            row(Kind::Sheet, false, line, advice);
+        }
+        let kept = run.sync_names(|sync| {
+            sync.unconfirmed() && !sync.unsent_only_here() && sync.state() != SyncState::Conflict
+        });
+        if !kept.is_empty() {
+            let names = kept.join(", ");
+            let line = format!("D&D Beyond has not confirmed changes to {names}.");
+            row(Kind::Sheet, false, line, "");
+        }
+        let actions = run.sync_names(|sync| sync.awaiting_action());
+        if !actions.is_empty() {
+            let line = unconfirmed_action(&actions.join(", "));
+            row(Kind::Sheet, false, line, "");
+        }
+        if let Some(name) = page.run_not_saved() {
+            let problem = run.save_problem().unwrap_or_default();
+            let line = format!("Run “{name}” could not be saved. {problem}");
+            row(Kind::Run, true, line.trim_end().to_owned(), "");
+        }
+    }
+
+    fn party_work(&self, rows: &mut Vec<Work>) {
+        let party = &self.party;
+        if party.by_hand.dirty() {
+            rows.push(Work {
+                line: "A character on the Party page has unsaved changes.".to_owned(),
+                draft: key::PARTY_CHARACTER,
+                lock: Lock::Unsafe,
+                ..Work::page("character", "Character draft", Page::Party)
+            });
+        }
+        let inventory = party.reader.inventory.writing().then(|| {
+            "D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned()
+        });
+        let actions = party.sheet_actions().map(unconfirmed_action);
+        rows.extend(inventory.into_iter().chain(actions).map(|line| Work {
+            line: line.clone(),
+            kind: Kind::Sheet,
+            loses: false,
+            ..Work::page(&line, "", Page::Party)
+        }));
+        let kept = self.recovery.campaign_saved();
+        rows.extend(party.pending_sheets().map(|sheet| {
+            let name = format!("Sheet changes · {}", sheet.name);
+            let (key, open) = (format!("{:?}", sheet.owner), pages::party::review_changes);
+            Work {
+                line: format!("{} · {}.", sheet.name, sheet.values.join(" · ")),
+                advice: sheet.advice.to_owned(),
+                kind: Kind::Sheet,
+                loses: !kept,
+                ..Work::new(key, name, Page::Party.name(), open)
+            }
+        }));
+    }
+
+    fn session_work(&self, rows: &mut Vec<Work>) {
+        let sessions = self.sessions.unsaved_work().into_iter();
+        rows.extend(sessions.map(|(item, name, line, advice)| {
+            let (draft, lock) = match item {
+                Session::Form(_) => (key::SESSION_FORM, Lock::Unsafe),
+                Session::Scene => (key::SESSION_SCENES, Lock::Unsafe),
+                Session::Note => (key::SESSION_NOTE, Lock::Switch),
+                Session::Template => (key::TEMPLATE_BODY, Lock::Switch),
+            };
+            let open = move |root: &mut SplatRoot| open_session(root, item);
+            Work {
+                line,
+                advice,
+                draft,
+                save: Some(Save::Session(item)),
+                lock,
+                ..Work::new(format!("{item:?}"), name, "Session", open)
+            }
+        }));
+        let failed = self.timeline.not_saved();
+        if failed || self.timeline.unsaved() {
+            let line = failed.then_some("The timeline is not saved.");
+            rows.push(Work {
+                line: line.unwrap_or_default().to_owned(),
+                draft: key::TIMELINE_FAILED,
+                lock: Lock::Switch,
+                ..Work::page("timeline", "Timeline", Page::Timeline)
+            });
+        }
+        let mut job = |line: &str| {
+            rows.push(Work {
+                line: line.to_owned(),
+                kind: Kind::Job,
+                loses: false,
+                ..Work::new(line, "", "", |_| {})
+            });
+        };
+        if self.sessions.recording() {
+            job("Closing stops the recording. What is recorded so far is kept.");
+        }
+        if self.sessions.processing() {
+            job(
+                "Closing stops processing. What is done is kept. Continue processing goes on from there.",
             );
         }
-        let repairs = self.world_page.dirty_repairs();
-        let repairs = repairs.map(|path| (path.to_owned(), world_repair(path)));
-        drafts("World repair draft", repairs.collect());
-        let npcs = self.npcs();
-        let npcs = npcs.map(|(name, place, work)| (format!("{name} · {place}"), work));
-        drafts(world::UNSAVED_NPC, npcs.collect());
-        if self.encounters.encounter_dirty() {
-            lines.push(RailLine::resume(self.encounters.draft_word(), encounter()));
-        }
-        if self.encounters.creature_dirty() {
-            let word = crate::encounters::CREATURE_DRAFT;
-            lines.push(RailLine::resume(word, encounter()));
-        }
-        let settings = self.settings_forms();
-        lines.extend(settings.map(|form| RailLine::resume(form.draft_word(), form.work())));
+    }
 
-        let warning = |word, color| Status {
-            icon: icons::WARN,
-            word,
-            color,
+    /// What the rail says needs the DM, each with its reason and its way there.
+    pub(crate) fn attention(&self) -> Vec<(Status<'static>, Option<String>, Open)> {
+        let c = colors();
+        let mut lines: Vec<(_, _, Open)> = Vec::new();
+        let status = |icon, word, color| Status { icon, word, color };
+        let page = |page| -> Open { Rc::new(move |root: &mut SplatRoot| root.app.page = page) };
+        if let Some(why) = self.campaigns.switch_error.as_deref() {
+            let hint = format!("{why} Open Settings to review the campaigns.");
+            let open = |root: &mut SplatRoot| {
+                root.app.open_tab(PageTab::Settings(SettingsTab::Account));
+                root.pages.settings.reveal = Some(pages::settings::Reveal::CampaignResults);
+            };
+            let status = status(icons::ERROR, "Switch failed", c.result.error);
+            lines.push((status, Some(hint), Rc::new(open)));
+        }
+        let trackers = &self.trackers;
+        let ledger = trackers.unreadable.as_ref();
+        let ledger = ledger.map(|_| crate::trackers::ledger::FILE);
+        let rules = trackers.rules.unreadable.as_ref();
+        let fault = if let Some(file) = ledger.or(rules.map(|_| "A house rule file")) {
+            let why = format!("{file} cannot be read.");
+            Some(("Trackers not read", why, c.result.error))
+        } else {
+            let why = || "Some notices may be missing.".to_owned();
+            let missing = trackers.due_incomplete();
+            missing.then(|| ("Check rules", why(), c.result.warning))
         };
-        let sessions = || CloseWork::page(Page::Sessions, None);
+        if let Some((word, why, color)) = fault.filter(|_| trackers.in_play()) {
+            let hint = format!("{why} Open Trackers (Ctrl+T).");
+            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
+            lines.push((status(icons::WARN, word, color), Some(hint), Rc::new(open)));
+        }
+        let mut say = |status, open: Open| lines.push((status, None, open));
         if self.sessions.folder_missing() {
-            let status = warning("Session folder not found", c.result.warning);
-            lines.push(RailLine::fault(status, sessions()));
+            let status = status(icons::WARN, "Session folder not found", c.result.warning);
+            say(status, page(Page::Sessions));
         }
         if self.timeline.unreadable().is_some() {
-            let icon = icons::ERROR;
-            let status = warning("Timeline not readable", c.document.invalid);
-            let status = Status { icon, ..status };
-            lines.push(RailLine::fault(status, timeline()));
+            let status = status(icons::ERROR, "Timeline not readable", c.document.invalid);
+            say(status, page(Page::Timeline));
         }
         let fight = self.timeline.open_fight.as_ref();
         if self.old_session && fight.is_some_and(|fact| !matches!(fact.state, RunState::Ended(_))) {
-            lines.push(RailLine::fault(
-                crate::sessions::page::old_session(),
-                sessions(),
-            ));
+            say(crate::sessions::page::old_session(), page(Page::Sessions));
         }
+        let party = &self.party;
+        let (waits, conflict) = (party.unconfirmed(), party.conflicted_sheet());
         if party.sync_stopped {
-            let work = CloseWork::new(Page::Party.name(), None, |root| {
+            let open = |root: &mut SplatRoot| {
                 if root.app.party.unconfirmed() {
                     return pages::party::review_changes(root);
                 }
                 root.app.party.wants_combat_sync = true;
                 root.app.page = Page::Party;
-            });
-            lines.push(RailLine::fault(crate::party::SyncStopped::rail(), work));
-        }
-        if let Some(owner) = party.conflicted_sheet() {
-            let word = match party.unconfirmed() {
-                true => UNSENT_SHEET_CHANGES,
-                false => "Combat sync conflict",
             };
-            let status = warning(word, c.sync.conflict);
-            lines.push(RailLine::fault(status, sync_conflict(owner)));
+            say(crate::party::SyncStopped::rail(), Rc::new(open));
+        }
+        if waits && (conflict.is_some() || !party.connected() && !party.sync_stopped) {
+            let status = status(icons::WARN, UNSENT_SHEET_CHANGES, c.sync.conflict);
+            say(status, Rc::new(pages::party::review_changes));
+        } else if let Some(owner) = conflict {
+            let open = move |root: &mut SplatRoot| {
+                root.app.page = Page::Party;
+                if root.app.party.can_open(owner) {
+                    root.app.party.choose(owner.character.to_string());
+                    pages::party::show_selected(root);
+                    root.app.party.wants_combat_sync = root.app.party.by_hand.form.is_none();
+                }
+            };
+            let status = status(icons::WARN, "Combat sync conflict", c.sync.conflict);
+            say(status, Rc::new(open));
         }
         let files = self.sessions.attention_files();
-        lines.extend(files.map(|(owner, status, word, _)| {
-            RailLine::fault(Status { word, ..status }, session(owner))
-        }));
+        for (item, status, word) in files {
+            let open = move |root: &mut SplatRoot| open_session(root, item);
+            say(Status { word, ..status }, Rc::new(open));
+        }
         if let Some(status) = self.timeline.attention_status() {
             let word = self.timeline.rail_word();
-            lines.push(RailLine::fault(Status { word, ..status }, timeline()));
+            say(Status { word, ..status }, page(Page::Timeline));
         }
         lines
     }
 
-    pub(crate) fn ways_back(&mut self, pages: &pages::States) -> Lines {
-        let mut ways = Lines::new();
-        if self.encounters.has_run() {
-            let work = CloseWork::page(Page::Run, None);
-            ways.push((crate::encounters::BACK_TO_FIGHT.to_owned(), work));
+    /// Save what the prompt named. Every row must be able to save before the first file changes.
+    pub(crate) fn save_for_close(&mut self, items: &[Work]) -> bool {
+        if items.is_empty() || !items.iter().all(|work| work.can_save(self)) {
+            return false;
         }
-        let lines = self.rail_lines().into_iter();
-        ways.extend(lines.filter(RailLine::is_draft).flat_map(|line| line.ways));
-        ways.extend(self.session_forms());
-        if self.party.unconfirmed() {
-            ways.push((REVIEW_SHEETS.to_owned(), sheets()));
+        let saves = || items.iter().filter_map(|work| work.save);
+        if saves().any(|save| matches!(save, Save::Library)) && !self.library.save_for_close() {
+            return false;
         }
-        for (owner, draft) in self.sessions.edited_files() {
-            if draft.unsaved() {
-                let kind = match owner {
-                    Session::Template => "Template",
-                    _ => "Notes",
-                };
-                let file = draft.path.file_stem().unwrap_or_default().to_string_lossy();
-                ways.push((format!("{kind} · {file}"), session(owner)));
-            }
+        if saves().all(|save| matches!(save, Save::Library)) {
+            return true;
         }
-        if self.timeline.unsaved() || self.timeline.not_saved() {
-            ways.push(("Timeline".to_owned(), timeline()));
-        }
-        ways.extend(self.local_drafts(pages, false));
-        let mut seen = Vec::new();
-        ways.retain(|(label, work)| {
-            let key = (label.clone(), work.id.clone());
-            let new = !seen.contains(&key);
-            seen.push(key);
-            new
-        });
-        ways
+        let details = saves().any(|save| matches!(save, Save::Session(Session::Form(_))));
+        self.sessions.save_for_close(details, &self.timeline)
     }
 
-    /// What closing now would end, in the order in which the prompt shows it.
-    fn close_rows(&self) -> Lines {
-        let mut rows = Lines::new();
-        if let Some((name, owner)) = self.library.draft_place() {
-            let line = format!("“{name}” in {owner} has unsaved changes.");
-            rows.push((line, library()));
-        }
-        for form in SettingsForm::ALL {
-            if form == SettingsForm::Recording
-                && let Some(words) = self.processing.key_close_warning()
-            {
-                // No local draft holds a credential.
-                let work = form.work();
-                rows.push((
-                    words,
-                    CloseWork {
-                        draft: None,
-                        ..work
-                    },
-                ));
-            }
-            rows.extend(form.close_line(self).map(|line| (line, form.work())));
-        }
-        if self.world_page.dirty()
-            && let Some(path) = self.world_page.dirty_repairs().next()
-        {
-            let line = "A World note repair has unsaved changes.".to_owned();
-            rows.push((line, world_repair(path)));
-        }
-        rows.extend(self.npcs().map(|(name, _, work)| {
-            let line = format!("The generated NPC “{name}” is not saved.");
-            (line, work)
-        }));
-        rows.extend(
-            self.world_edits()
-                .map(|(_, name, work)| (format!("Edits to “{name}” are not saved."), work)),
-        );
-        let name = self.encounters.draft_name().unwrap_or_default();
-        if self.encounters.encounter_dirty() {
-            let kind = self.encounters.draft_kind();
-            let line = format!("{kind} “{name}” has unsaved changes.");
-            rows.push((line, encounter()));
-        }
-        if self.encounters.creature_dirty() {
-            let line = format!("A creature in “{name}” has unsaved changes.");
-            rows.push((line, encounter()));
-        }
-        self.close_run(&mut rows);
-        self.close_party(&mut rows);
-        let sessions = self.sessions.close_items().into_iter();
-        rows.extend(sessions.map(|(line, item, remedy)| (line, session(item).remedy(remedy))));
-        if self.timeline.not_saved() {
-            rows.push(("The timeline is not saved.".to_owned(), timeline()));
-        }
-        if self.sessions.recording() {
-            let line = "Closing stops the recording. What is recorded so far is kept.";
-            rows.push((line.to_owned(), CloseWork::stay(Effect::Job)));
-        }
-        if self.sessions.processing() {
-            let line = "Closing stops processing. What is done is kept. Continue processing goes on from there.";
-            rows.push((line.to_owned(), CloseWork::stay(Effect::Job)));
-        }
+    pub(crate) fn world_note_unsaved(&self, id: Uuid) -> bool {
+        self.world_page.reader.unsaved_in(id, Place::World)
+            || self.lookup.reader.unsaved_in(id, Place::Lookup)
+    }
+}
+
+fn open_session(root: &mut SplatRoot, item: Session) {
+    root.app.page = Page::Sessions;
+    root.app.sessions.keep_editing(item);
+    root.pages.sessions.focus_template = root.app.sessions.gv_templates_shown();
+}
+
+impl SplatRoot {
+    /// All unsaved work, with the drafts whose editor is not on screen.
+    pub(crate) fn unsaved_work(&mut self) -> Vec<Work> {
+        let mut rows = self.app.editors();
+        let campaign = self.app.campaigns.active_id();
+        let local = self.local_drafts().into_iter();
+        rows.extend(local.map(|row| Work { campaign, ..row }));
         rows
     }
 
-    fn close_run(&self, rows: &mut Lines) {
-        let Some(run) = self.encounters.run() else {
-            return;
-        };
-        let to_run = |effect| {
-            let work = CloseWork::new(Page::Run.name(), None, |root| {
-                pages::run::review_conflict(root, None);
-                root.app.lookup.open = false;
-                root.app.sessions.notes_open = false;
-                root.app.page = Page::Run;
-            });
-            work.effect(effect)
-        };
-        if run.pending_sync() {
-            let loss = run.sync_loss();
-            let loses = loss.is_some();
-            let conflict = run.sync_name(splat_party::combat_sync::SyncState::Conflict);
-            let conflict = conflict.filter(|_| !loses);
-            let advice = conflict.map(|_| crate::encounter_run::view::CONFLICT_ADVICE);
-            let mut words: Vec<_> = loss.into_iter().chain(advice.map(str::to_owned)).collect();
-            let kept = run.sync_names(|sync| sync.unconfirmed() && !sync.unsent_only_here());
-            if !kept.is_empty() && advice.is_none() {
-                let names = kept.join(", ");
-                words.push(format!("D&D Beyond has not confirmed changes to {names}."));
-            }
-            let actions = run.sync_names(|sync| sync.awaiting_action());
-            if !actions.is_empty() {
-                words.push(unconfirmed_action(&actions.join(", ")));
-            }
-            rows.push((words.join(" "), to_run(Effect::Sync { loses })));
-        }
-        if let Some(name) = self.encounters.run_not_saved() {
-            let problem = run.save_problem().unwrap_or_default();
-            let words = format!("Run “{name}” could not be saved. {problem}");
-            rows.push((words.trim_end().to_owned(), to_run(Effect::Run)));
-        }
-    }
-
-    fn close_party(&self, rows: &mut Lines) {
-        let party = &self.party;
-        let waiting = || CloseWork::page(Page::Party, None).effect(Effect::Party);
-        if party.by_hand.dirty() {
-            let line = "A character on the Party page has unsaved changes.";
-            rows.push((line.to_owned(), character()));
-        }
-        if party.reader.inventory.writing() {
-            let line = "D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.";
-            rows.push((line.to_owned(), waiting()));
-        }
-        for name in party.sheet_actions() {
-            rows.push((unconfirmed_action(name), waiting()));
-        }
-        for sheet in party.pending_sheets() {
-            let line = format!("{} · {}.", sheet.name, sheet.values.join(" · "));
-            rows.push((line, sheets().remedy(Some(sheet.advice.to_owned()))));
-        }
-    }
-
-    /// The close rows that no verified local draft covers, and each draft file that failed.
-    pub(crate) fn unsaved_items(&self) -> Lines {
-        let mut items = self.close_rows();
-        items.extend(self.recovery.at_risk.iter().cloned());
-        for file in self.recovery.files() {
-            let drafts = &file.drafts;
-            let holds = |work: &CloseWork| drafts.open_keys().any(|key| work.is_in(self, key));
+    /// What a close would end: the work that no verified local draft holds.
+    pub(crate) fn unsaved_items(&mut self) -> Vec<Work> {
+        let mut items = self.unsaved_work();
+        items.retain(|work| !work.line.is_empty());
+        for file in self.app.recovery.files() {
+            let keys = || file.drafts.open_keys();
             if file.saved() {
-                items.retain(|(_, work)| !holds(work));
-            } else if let Some((error, writing)) = file.failure() {
-                let named = |key| items.iter().any(|(_, work)| work.is_in(self, key));
-                let unnamed = drafts.open_keys().next().is_none() || !drafts.open_keys().all(named);
-                if (drafts.changed() || writing) && unnamed {
-                    items.push((error.to_owned(), CloseWork::stay(Effect::Warning)));
+                items.retain(|work| !keys().any(|key| work.is_in(key)));
+            } else if let Some(error) = file.failure().filter(|_| file.at_risk()) {
+                let named = |key| items.iter().any(|work| work.is_in(key));
+                if keys().next().is_none() || !keys().all(named) {
+                    items.push(Work {
+                        line: error.to_owned(),
+                        ..Work::new(error, "", "", |_| {})
+                    });
                 }
             }
         }
         items
     }
-
-    /// Save what the prompt named. Every row must be able to save before the first file changes.
-    pub(crate) fn save_for_close(&mut self, saved: &mut Vec<String>) -> bool {
-        let items = self.unsaved_items();
-        if items.is_empty() || !items.iter().all(|(_, work)| work.can_save(self)) {
-            return false;
-        }
-        let saves: Vec<_> = items.iter().filter_map(|(_, work)| work.save).collect();
-        if saves.iter().any(|save| matches!(save, Save::Library)) && !self.library.save_for_close()
-        {
-            return false;
-        }
-        let mut sessions = saves.iter().filter_map(|save| match save {
-            Save::Session(item) => Some(item),
-            Save::Library => None,
-        });
-        if sessions.clone().next().is_none() {
-            return true;
-        }
-        let details = sessions.any(|item| matches!(item, Session::Form(_)));
-        let files = self.sessions.edited_files();
-        let files = files.filter(|(_, draft)| draft.unsaved());
-        let pending: Vec<_> = files.map(|(_, draft)| draft.path.clone()).collect();
-        let done = self.sessions.save_for_close(details, &self.timeline);
-        for (_, draft) in self.sessions.edited_files() {
-            if !draft.unsaved() && pending.contains(&draft.path) {
-                let name = draft.path.file_name().unwrap_or_default();
-                saved.push(name.to_string_lossy().into_owned());
-            }
-        }
-        done
-    }
-
-    pub(crate) fn world_note_unsaved(&self, id: Uuid) -> bool {
-        let mut readers = READERS.iter();
-        readers.any(|reader| (reader.of)(self).unsaved_in(id, reader.place))
-    }
 }
-
-const REVIEW_SHEETS: &str = "Review sheet changes";
-
-fn unconfirmed_action(names: &str) -> String {
-    format!(
-        "D&D Beyond has not confirmed the sheet action for {names}. If you close now, check the sheet before trying again."
-    )
-}
-
-struct NoteReader {
-    of: fn(&Splat) -> &Reader,
-    name: &'static str,
-    place: Place,
-    draft: &'static str,
-    open: fn(&mut SplatRoot, Uuid),
-}
-
-const READERS: &[NoteReader] = &[
-    NoteReader {
-        of: |app| &app.world_page.reader,
-        name: "World",
-        place: Place::World,
-        draft: key::WORLD_READER,
-        open: |root, id| {
-            root.app.page = Page::World;
-            root.app.world_page.press_note(id);
-        },
-    },
-    NoteReader {
-        of: |app| &app.lookup.reader,
-        name: "Lookup",
-        place: Place::Lookup,
-        draft: key::LOOKUP_READER,
-        open: |root, id| root.app.open_in_lookup(id),
-    },
-];
 
 #[cfg(test)]
 mod tests;

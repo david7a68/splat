@@ -142,7 +142,7 @@ fn folder(
     };
     let base = active.path.clone();
     let browse = kit::clicked(cx, move |r| {
-        if let Some(path) = crate::hermetic::pick_folder_from(Some(&base)) {
+        if let Some(path) = crate::hermetic::pick_folder(Some(&base)) {
             let relative = path.strip_prefix(&base).ok();
             let relative = relative.filter(|p| !p.as_os_str().is_empty());
             edit(r, &relative.unwrap_or(&path).to_string_lossy());

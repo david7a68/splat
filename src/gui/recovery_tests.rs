@@ -154,7 +154,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let original = std::fs::read(&subject).unwrap();
     std::fs::remove_file(&subject).unwrap();
     shell.reload_index(None);
-    shell.click("Drafts saved locally");
+    shell.click("id:rail-saved-drafts-trigger");
     shell.click_starting("Review Thread · Missing World note");
     shell.click("Copy draft");
     assert_eq!(
@@ -165,11 +165,11 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&[
         "Discard draft",
         "id:close-draft-review",
-        "Draft saved locally",
+        "Drafts saved locally",
     ]);
     shell.click_starting("Thread · Esen");
     shell.replace_in("Thread", "[[Esen]] waits here.");
-    shell.click_through(&["Draft saved locally", "Discarded drafts"]);
+    shell.click_through(&["Drafts saved locally", "Discarded drafts"]);
     shell.click_starting("Undo discard of Thread");
     std::fs::write(subject, original).unwrap();
     shell.reload_index(None);
@@ -191,7 +191,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     shell.click_through(&["DM screen", "Resume session"]);
     show(&mut shell, ira);
     shell.expect_no_target("Thread", "Save retired Ira’s draft");
-    shell.click("Draft saved locally");
+    shell.click("Drafts saved locally");
     shell.expect_bounds("Thread · Esen", "Esen’s session is named");
     shell.press("home enter");
     shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
@@ -218,6 +218,22 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
             run.state().log.clone(),
         )
     });
+
+    // Another page asks for words in Lookup and for a participant of the run.
+    shell.show_page(crate::Page::Timeline);
+    shell.expect_index();
+    shell.update_and_notify(|root| {
+        crate::markdown_view::send_lookup_link(&root.ctx, "unknown crossing".to_owned());
+        let arrival = crate::Ask::Arrival(1);
+        root.app.world_page.reader.asks.push(arrival);
+    });
+    assert!(shell.lookup_open() && shell.page() == crate::Page::Run);
+    assert_eq!(
+        shell.read_app(|app| app.lookup.query().to_owned()),
+        "unknown crossing"
+    );
+    assert_eq!(shell.read_run(|run| run.page.selected), 1);
+    shell.press("escape");
 
     shell.click("Library");
     loaded(&mut shell);
@@ -314,7 +330,10 @@ fn thread_write_fault_leads_back_to_the_editor() {
     shell.replace_in("Thread", "[[Ira]] owes a chart.");
     shell.click("Library");
     shell.update_and_notify(|root| root.checkpoint());
-    shell.click_through(&["Draft not saved", "Review drafts"]);
+    shell.click("Draft not saved");
+    shell.expect_words("Thread · Ira");
+    shell.press("escape");
+    shell.click("Unsaved changes");
     shell.capture("thread-fault__menu__960x640");
     shell.press("end enter");
     assert!(
@@ -325,7 +344,7 @@ fn thread_write_fault_leads_back_to_the_editor() {
     std::fs::remove_dir(local).unwrap();
     shell.update_and_notify(|root| root.checkpoint());
     assert!(
-        shell.has_target("Draft saved locally"),
+        shell.has_target("Drafts saved locally"),
         "a retry confirms the local copy"
     );
 }

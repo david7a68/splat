@@ -394,7 +394,7 @@ fn library_browse() {
     empty.click("Manage packages…");
     empty.type_in("Package folder", "Sources/Weather");
     empty.press("escape");
-    empty.click("Package draft");
+    empty.open_draft("Package draft");
     empty.expect_bounds("Package folder", "the empty scope shows the package draft");
     empty.capture("library-browse__06-empty-scope-package__1200x800");
     empty.click("Package folder");
@@ -486,7 +486,7 @@ fn library_author() {
     shell.click("id:content-add-package");
     assert_eq!(shell.page(), Page::Campaign);
     assert!(shell.library_dirty());
-    shell.click("Library draft");
+    shell.open_draft("Library draft");
     shell.expect_unclipped("Markdown editor");
     shell.press("ctrl-s");
     loaded(&mut shell);
@@ -663,16 +663,18 @@ fn library_author_small() {
     shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
     shell.press("ctrl-end");
     shell.type_text(DRAFT_WORDS);
-    shell.click_through(&["Read", "Entry draft"]);
+    shell.click("Read");
+    shell.open_draft("Entry draft");
     shell.expect_bounds("Create entry", "the unfinished entry opens over Read");
-    shell.click("Library draft");
+    shell.open_draft("Library draft");
     shell.expect_bounds("Markdown editor", "the Library draft opens its own editor");
     assert!(shell.library_draft().contains(DRAFT_WORDS));
     assert!(shell.read_app(|app| app.library.entry_draft()));
     shell.capture("library-author__03-resumed-source__960x640");
     let first = package_folder(&mut shell);
     let (second, _) = same_name_package(&mut shell);
-    shell.click_through(&["Entry draft", "id:library-new-place"]);
+    shell.open_draft("Entry draft");
+    shell.click("id:library-new-place");
     shell.capture("library-author__04-same-name-destinations__960x640");
     shell.press("end enter");
     let destination = |shell: &mut Shell| {
@@ -705,7 +707,8 @@ fn library_author_small() {
     std::fs::write(&from, saved).unwrap();
     std::fs::remove_file(&to).unwrap();
     shell.focus_window_again();
-    shell.click_through(&["Entry draft", "Discard “Ember cat”"]);
+    shell.open_draft("Entry draft");
+    shell.click("Discard “Ember cat”");
     assert!(!shell.read_app(|app| app.library.entry_draft()));
     assert!(shell.library_draft().contains(DRAFT_WORDS));
     shell.click("Undo discard of Ember cat");
@@ -1752,19 +1755,19 @@ fn package_rename() {
     shell.update_app(move |app| app.library.edit_draft(&renamed));
     shell.click("id:library-save");
     loaded(&mut shell);
-    shell.expect_target("Update 1 link", "missing action");
+    shell.expect_target("Update links", "missing action");
     let ash_exposure = read(&path);
     let offer = "Change links from “Cinder Wolf” to “Ash Wolf”.";
-    assert!(reader_shows(&mut shell, offer) && shell.has_target("Update 1 link"));
+    assert!(reader_shows(&mut shell, offer) && shell.has_target("Update links"));
     assert_eq!(read(&path), ash_exposure);
     shell.capture("package-rename__05-renamed-creature-offers-link-update__1200x800");
-    shell.click("Update 1 link");
+    shell.click("Update links");
     loaded(&mut shell);
     assert!(read(&path).contains("[[Ash Wolf]]"));
     assert!(
-        reader_shows(&mut shell, "Links now say “Ash Wolf”.")
+        reader_shows(&mut shell, "Links in 1 note now say “Ash Wolf”.")
             && shell.has_target("Undo link update to Ash Wolf")
-            && !shell.has_target("Update 1 link")
+            && !shell.has_target("Update links")
             && !reader_shows(&mut shell, offer),
         "the result and its Undo replace the offer: {:?}",
         names_starting("U")
@@ -2724,7 +2727,7 @@ fn two_paused_copies_keep_their_inputs_after_a_move() {
     shell.press("escape");
     let path = root.join("Rules/Ash Exposure.md");
     std::fs::rename(&path, root.join("Moved.md")).unwrap();
-    let menu = "Draft saved locally";
+    let menu = "Drafts saved locally";
     for (file, copy) in [
         ("Rules/Ash Exposure.md", "First copy"),
         ("Spells/Ashfall.md", "Second copy"),
@@ -2795,7 +2798,7 @@ fn a_waiting_source_can_be_copied_and_retired_while_another_is_open() {
         root.app.library.discard();
         root.checkpoint();
     });
-    shell.click("Draft saved locally");
+    shell.click("Drafts saved locally");
     shell.expect_target(
         "Review Ashen Marches · Rules/Ash Exposure.md",
         "the first source remains reachable",

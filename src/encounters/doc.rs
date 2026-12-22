@@ -78,16 +78,8 @@ impl Row {
     }
 
     pub fn side_now<'a>(&'a self, group: &'a str) -> &'a str {
-        let own = if self.side.is_empty() {
-            group
-        } else {
-            &self.side
-        };
-        self.overrides
-            .get("side")
-            .and_then(Value::as_str)
-            .unwrap_or(own)
-            .trim()
+        let changed = self.overrides.get("side").and_then(Value::as_str);
+        changed.unwrap_or_else(|| self.base_side(group)).trim()
     }
 
     /// The side under the row's changes.
@@ -207,6 +199,20 @@ impl Default for Plan {
 impl Doc<Plan> {
     pub(super) fn include_sides(&mut self, group: &Sides) {
         self.now.more.include_sides(&self.now.rows, group);
+    }
+
+    /// Take back the sides that came with rows, but not one that a row fights on or that the
+    /// DM changed.
+    pub(super) fn drop_sides(&mut self, brought: &Mapping) {
+        let rows = &self.now.rows;
+        let used = |side: &str| {
+            let on = |row: &Row| row.side.trim() == side || row.side_now("") == side;
+            rows.iter().any(on)
+        };
+        self.now.more.sides.retain(|side, data| {
+            let name = side.as_str().unwrap_or_default();
+            brought.get(side) != Some(data) || !sides::custom(name) || used(name)
+        });
     }
 }
 
@@ -415,14 +421,6 @@ impl<M: Kind> Doc<M> {
         found
     }
 
-    /// Unfinished text of a row goes with the row.
-    pub(super) fn drop_lost_words(&mut self) {
-        let (own, rows) = (self.key.to_string(), &self.now.rows);
-        self.typed.retain(|field, _| {
-            field.starts_with(&own) || rows.iter().any(|row| field.starts_with(&row.key))
-        });
-    }
-
     pub fn saved_form(&self) -> &Form<M> {
         &self.saved
     }
@@ -443,13 +441,6 @@ impl<M: Kind> Doc<M> {
         self.typed
             .get(&format!("{row}:{field}"))
             .map(String::as_str)
-    }
-
-    pub(super) fn uses(&self, id: Uuid) -> bool {
-        self.now
-            .rows
-            .iter()
-            .any(|row| row.creature.as_ref().is_some_and(|r| r.id == Some(id)))
     }
 
     pub(super) fn text(&self, snapshot: &Snapshot) -> Result<String, String> {
@@ -553,9 +544,13 @@ fn read_note(root: &std::path::Path, path: &str, kind: &str) -> Result<(String, 
     Ok((text, entry))
 }
 
-fn setup_of<T: serde::de::DeserializeOwned>(entry: &Entry, field: &str) -> Result<T, String> {
+pub(super) fn setup_of<T: serde::de::DeserializeOwned>(
+    entry: &Entry,
+    field: &str,
+) -> Result<T, String> {
     let path = &entry.path;
-    serde_yaml_ng::from_value(entry.fields[field].clone())
+    let data = entry.fields.get(field).cloned().unwrap_or_default();
+    serde_yaml_ng::from_value(data)
         .map_err(|e| format!("{path} needs repair in Library → Campaign only: {e}"))
 }
 
@@ -563,7 +558,8 @@ fn setup_of<T: serde::de::DeserializeOwned>(entry: &Entry, field: &str) -> Resul
 pub struct Encounter {
     pub doc: Doc<Plan>,
     pub groups: Vec<Doc<Team>>,
-    pub(super) deleted: Vec<(usize, Doc<Team>)>,
+    /// Their files go with the next save.
+    pub(super) deleted: Vec<Doc<Team>>,
     pub groups_read: bool,
     /// The group that takes the creatures the DM adds.
     pub add_to: Option<Uuid>,
@@ -619,6 +615,15 @@ impl Encounter {
         Self::of(id, source, "New encounter", setup, "")
     }
 
+    /// A new encounter with the party in its roster.
+    pub(super) fn for_party(snapshot: &Snapshot) -> Self {
+        let mut draft = Self::new();
+        let party = snapshot.creatures.iter().filter(|creature| creature.party);
+        let rows = party.map(|creature| Row::slot(creature.id, "party"));
+        draft.rows.extend(rows);
+        draft
+    }
+
     pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
         let (text, entry) = read_note(root, path, "encounter")?;
         let setup = setup_of(&entry, Plan::FIELD)?;
@@ -637,15 +642,12 @@ impl Encounter {
     pub(super) fn dirty(&self) -> bool {
         self.doc.dirty()
             || self.groups.iter().any(Doc::dirty)
-            || self
-                .deleted
-                .iter()
-                .any(|(_, group)| group.baseline.is_some())
+            || self.deleted.iter().any(|group| group.baseline.is_some())
     }
 
     pub(super) fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {
         self.groups_read = true;
-        for group in snapshot.groups.for_encounter(self.id) {
+        for group in snapshot.groups.of(Some(self.id)) {
             match Doc::open_group(root, &group.path, Some(snapshot)) {
                 Ok(draft) if draft.id == group.id && draft.belongs_to(self.id) => {
                     self.groups.push(draft);

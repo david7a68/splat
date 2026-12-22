@@ -9,7 +9,6 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    str::FromStr,
 };
 use uuid::Uuid;
 
@@ -47,24 +46,21 @@ pub struct UiState {
     pub page: Option<String>,
     #[serde(deserialize_with = "or_default")]
     pub open_run: Option<OpenRun>,
-    /// Each window's session choice per campaign.
-    #[serde(deserialize_with = "places")]
-    pub session_places: Places,
+    /// The session choice of each campaign.
+    #[serde(deserialize_with = "entries")]
+    pub session_places: BTreeMap<Uuid, SessionPlace>,
     pub column_widths: BTreeMap<String, f32>,
     #[serde(deserialize_with = "or_default")]
     pub touchpad_speed: crate::touchpad::TouchpadSpeed,
     pub party_bar: Option<bool>,
     pub party_sync_off: BTreeSet<Uuid>,
     pub party_member: BTreeMap<Uuid, String>,
-    #[serde(deserialize_with = "notebooks")]
+    #[serde(deserialize_with = "entries")]
     pub notebooks: BTreeMap<Uuid, Notebook>,
     pub dm_screen: crate::screen::Kept,
-    pub windows: BTreeMap<String, WindowPlace>,
+    #[serde(deserialize_with = "or_default")]
+    pub window: Option<WindowPlace>,
 }
-
-type Places = BTreeMap<String, BTreeMap<Uuid, SessionPlace>>;
-
-pub const MAIN_WINDOW: &str = "main";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WindowPlace {
@@ -91,25 +87,15 @@ fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     Ok(serde_json::from_value(Value::deserialize(input)?).unwrap_or_default())
 }
 
-fn entries<K: FromStr + Ord, V: DeserializeOwned>(map: Value) -> BTreeMap<K, V> {
-    let Value::Object(map) = map else {
-        return BTreeMap::new();
+fn entries<'de, D: Deserializer<'de>, V: DeserializeOwned>(
+    input: D,
+) -> Result<BTreeMap<Uuid, V>, D::Error> {
+    let Value::Object(map) = Value::deserialize(input)? else {
+        return Ok(BTreeMap::new());
     };
-    map.into_iter()
-        .filter_map(|(key, value)| Some((key.parse().ok()?, serde_json::from_value(value).ok()?)))
-        .collect()
-}
-
-fn notebooks<'de, D: Deserializer<'de>>(input: D) -> Result<BTreeMap<Uuid, Notebook>, D::Error> {
-    Value::deserialize(input).map(entries)
-}
-
-fn places<'de, D: Deserializer<'de>>(input: D) -> Result<Places, D::Error> {
-    let windows = entries::<String, Value>(Value::deserialize(input)?);
-    Ok(windows
-        .into_iter()
-        .map(|(name, places)| (name, entries(places)))
-        .collect())
+    let read =
+        |(key, value): (String, _)| Some((key.parse().ok()?, serde_json::from_value(value).ok()?));
+    Ok(map.into_iter().filter_map(read).collect())
 }
 
 #[derive(Default)]
@@ -153,12 +139,6 @@ impl Store {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         self.saved.clone()
-    }
-
-    pub fn with_places(&self, main: &BTreeMap<Uuid, SessionPlace>) -> Places {
-        let mut places = self.saved.session_places.clone();
-        places.insert(MAIN_WINDOW.to_owned(), main.clone());
-        places
     }
 
     #[cfg(test)]
@@ -238,16 +218,13 @@ mod tests {
                 shown: [(Uuid::from_u128(7), "notes".to_owned())].into(),
                 ..Default::default()
             },
-            windows: BTreeMap::from([(
-                MAIN_WINDOW.to_owned(),
-                WindowPlace {
-                    x: 40.0,
-                    y: 30.0,
-                    width: 1400.0,
-                    height: 900.0,
-                    state: WindowState::FullScreen,
-                },
-            )]),
+            window: Some(WindowPlace {
+                x: 40.0,
+                y: 30.0,
+                width: 1400.0,
+                height: 900.0,
+                state: WindowState::FullScreen,
+            }),
             ..Default::default()
         };
         fs::create_dir_all(&path).unwrap();
@@ -266,23 +243,21 @@ mod tests {
         expected.touchpad_speed = crate::touchpad::TouchpadSpeed::Four;
         assert_eq!(read(|file| file["touchpad_speed"] = 4.into()), expected);
         let mut expected = state.clone();
-        expected.windows.get_mut(MAIN_WINDOW).unwrap().state = WindowState::Normal;
+        expected.window.as_mut().unwrap().state = WindowState::Normal;
         let unknown = |file: &mut serde_json::Value| {
-            file["windows"][MAIN_WINDOW]["state"] = "fullscreen".into();
+            file["window"]["state"] = "fullscreen".into();
         };
         assert_eq!(read(unknown), expected);
 
         let mut file = serde_json::to_value(&state).unwrap();
         file["session_places"] = serde_json::json!({
-            MAIN_WINDOW: {campaign.to_string(): {"resume": false}, other.to_string(): {"add_to": null}},
-            "second": {campaign.to_string(): {"add_to": session}}
+            campaign.to_string(): {"resume": false},
+            other.to_string(): {"add_to": session},
         });
         fs::write(&path, file.to_string()).unwrap();
-        let mut store = Store::at(path.clone());
-        let main = BTreeMap::from([(other, SessionPlace::AddTo(None))]);
-        assert_eq!(store.load().session_places[MAIN_WINDOW], main);
-        let second = &store.with_places(&BTreeMap::new())["second"];
-        assert_eq!(second[&campaign], SessionPlace::AddTo(Some(session)));
+        let places = Store::at(path.clone()).load().session_places;
+        let add_to = SessionPlace::AddTo(Some(session));
+        assert_eq!(places, BTreeMap::from([(other, add_to)]));
         fs::write(&path, "not json").unwrap();
         assert_eq!(Store::at(path).load(), UiState::default());
     }

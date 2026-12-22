@@ -159,7 +159,6 @@ struct Renamed {
     saved: String,
     old: String,
     new: String,
-    count: usize,
 }
 
 /// The linked entry, the warning, and the words of the button that copies it.
@@ -172,6 +171,10 @@ pub(super) fn file_object(path: &Path) -> String {
 
 pub(super) fn draft_object(path: &Path) -> String {
     format!("draft {}", path.display())
+}
+
+fn links_object(path: &Path) -> String {
+    format!("links {}", path.display())
 }
 
 impl Library {
@@ -560,7 +563,7 @@ impl Library {
         let path = root.join(&old.path);
         self.acts.changed(file_object(&path));
         self.acts.changed(draft_object(&path));
-        self.acts.changed(format!("links {}", path.display()));
+        self.acts.changed(links_object(&path));
         let renamed = old
             .entry
             .as_ref()
@@ -599,8 +602,7 @@ impl Library {
         let linking = loaded.linking(&old).into_iter();
         let files = linking.map(|note| (note.path.as_str(), note.text.as_str()));
         let (link, markdown) = (&by_name(&old, &new), None);
-        let count = LinkEdits::count(files, Renames { link, markdown });
-        if count == 0 {
+        if LinkEdits::count(files, Renames { link, markdown }) == 0 {
             return;
         }
         let renamed = Rc::new(Renamed {
@@ -609,7 +611,6 @@ impl Library {
             saved: self.draft.as_str().to_owned(),
             old: old.clone(),
             new: new.clone(),
-            count,
         });
         self.say_links(renamed);
     }
@@ -617,16 +618,24 @@ impl Library {
     fn say_links(&mut self, renamed: Rc<Renamed>) {
         let Renamed { path, old, new, .. } = &*renamed;
         self.acts.say(
-            format!("links {}", path.display()),
+            links_object(path),
             format!("Change links from “{old}” to “{new}”."),
         );
-        let label = format!("Update {}", design::count(renamed.count, "link", "links"));
-        self.acts.offer(label, move |desk: &mut World| {
+        self.acts.offer("Update links", move |desk: &mut World| {
             let (library, _) = desk.library();
             if let Err(why) = library.update_links(&renamed) {
                 library.acts.refuse(why);
             }
         });
+    }
+
+    /// The offer to update links shows with its entry only.
+    pub fn shows_act(&self, owner: &str) -> bool {
+        let Some(path) = owner.strip_prefix("links ") else {
+            return true;
+        };
+        self.open_file()
+            .is_some_and(|open| file_object(&open) == path)
     }
 
     fn update_links(&mut self, renamed: &Rc<Renamed>) -> Result<(), String> {
@@ -664,14 +673,20 @@ impl Library {
         let plan = LinkEdits::plan(files, Vec::new(), Renames { link, markdown });
         let edits = plan.write(|| Ok(()))?;
         let details = edits.report.words();
+        if edits.files() == 0 && details.is_empty() {
+            let none = format!("No note links to “{old}” now.");
+            self.acts.say(links_object(path), none);
+            return Ok(());
+        }
         if edits.files() == 0 {
             return Err(details);
         }
         roots.iter().for_each(|root| self.wrote(root.clone()));
-        let words = format!("Links now say “{new}”. {details}");
+        let count = design::count(edits.files(), "note", "notes");
+        let words = format!("Links in {count} now say “{new}”. {details}");
         let renamed = Rc::clone(renamed);
         self.did(
-            format!("links {}", path.display()),
+            links_object(path),
             words.trim_end().to_owned(),
             format!("Undo link update to {new}"),
             move |library, _| {
@@ -679,12 +694,13 @@ impl Library {
                 roots.iter().for_each(|root| library.wrote(root.clone()));
                 match undone.1.words() {
                     details if details.is_empty() => {}
-                    details => library.acts.say("links left", details),
+                    details => library.acts.say("kept links", details),
                 }
                 library.say_links(Rc::clone(&renamed));
                 Ok(())
             },
         );
+        self.acts.owned_by(file_object(path));
         Ok(())
     }
 
@@ -954,11 +970,14 @@ impl Library {
         }
         let notes = NewIdentities::separate(&repair.copies)?;
         let key = first.key().clone();
-        let file = Path::new(first.path()).file_name().unwrap_or_default();
+        let kind = self.open_note().and_then(|note| note.entry.as_ref());
+        let usual = kind.map_or("", |entry| kind_folder(&entry.kind));
+        let path = Path::new(first.path());
+        let file = path.strip_prefix(usual).unwrap_or(path).display();
         let (object, words) = match repair.copies.len() {
             1 => (
                 key.root.join(first.path()),
-                format!("{} is now a separate entry.", file.to_string_lossy()),
+                format!("{file} is now a separate entry."),
             ),
             count => (
                 key.root.clone(),

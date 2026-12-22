@@ -248,7 +248,7 @@ fn add_folder(
     };
     let locked = library.page_locked();
     let browse = |root: &mut SplatRoot| {
-        if let Some(path) = crate::hermetic::pick_folder() {
+        if let Some(path) = crate::hermetic::pick_folder(None) {
             root.app
                 .library
                 .set_package_path(&path.display().to_string());
@@ -378,7 +378,7 @@ fn new_package(
         }))
         .with_browse("library-package-parent-browse", |button| {
             button.on_click(kit::clicked(cx, move |root| {
-                if let Some(path) = crate::hermetic::pick_folder() {
+                if let Some(path) = crate::hermetic::pick_folder(None) {
                     set_folder(root, &path);
                 }
             }))

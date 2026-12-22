@@ -447,14 +447,7 @@ impl Sessions {
         self.form.as_ref().filter(|form| form.changed())
     }
 
-    pub fn campaign_forms(&self) -> impl Iterator<Item = CloseWork> {
-        let form = self.unsent_form();
-        let form = form.map(|form| CloseWork::Form(form.owner()));
-        let scene = self.scene_drafts.line().is_some();
-        form.into_iter().chain(scene.then_some(CloseWork::Scene))
-    }
-
-    pub fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
+    fn named_forms(&self) -> impl Iterator<Item = (&Form, String)> {
         let forms = || self.unsent_form().into_iter().chain(&self.other_forms);
         forms().map(move |form| {
             let mut label = form.label();
@@ -468,43 +461,45 @@ impl Sessions {
     }
 
     pub(super) fn has_unsent_forms(&self) -> bool {
-        self.campaign_forms().next().is_some()
+        self.unsent_form().is_some() || self.scene_drafts.line().is_some()
     }
 
-    pub fn holds_files(&self) -> bool {
-        self.folder_unsaved() || self.has_unsaved_words() || self.template_unsaved()
-    }
-
-    pub fn close_items(&self) -> Vec<(String, CloseWork, Option<String>)> {
-        let mut items: Vec<_> = self
-            .named_forms()
-            .map(|(form, label)| (form.close_line(&label), CloseWork::Form(form.owner()), None))
-            .collect();
+    /// Each form and file that is not saved: its name, the words of the close prompt, and advice.
+    pub fn unsaved_work(&self) -> Vec<(CloseWork, String, String, String)> {
+        let forms = self.named_forms().map(|(form, label)| {
+            let line = form.close_line(&label);
+            (CloseWork::Form(form.owner()), label, line, String::new())
+        });
+        let mut items: Vec<_> = forms.collect();
         for (item, draft) in self.edited_files().filter(|(_, draft)| draft.unsaved()) {
             let name = crate::sessions::file_stem(&draft.path);
-            let line = if item == CloseWork::Note {
-                let label = self.note_name().unwrap_or(name);
-                format!("Notes in “{label}” are not saved.")
+            let (label, line) = if item == CloseWork::Note {
+                let title = self.note_name().unwrap_or_else(|| name.clone());
+                let line = format!("Notes in “{title}” are not saved.");
+                (format!("Notes · {name}"), line)
             } else {
-                format!("Template “{name}” is not saved.")
+                let line = format!("Template “{name}” is not saved.");
+                (format!("Template · {name}"), line)
             };
-            let (conflict, missing) = (
-                "The file changed on disk. Compare both copies before saving.",
-                "The file moved or disappeared. Choose where to save your draft.",
-            );
-            let remedy = match &draft.state {
-                DraftState::Failed(_) => draft
-                    .problem()
-                    .map(|error| error.trim_start_matches("Not saved. ").to_owned()),
-                DraftState::Conflict { .. } => Some(conflict.to_owned()),
-                DraftState::Missing { .. } => Some(missing.to_owned()),
-                _ => None,
+            let advice = match &draft.state {
+                DraftState::Failed(_) => {
+                    let error = draft.problem().unwrap_or_default();
+                    error.trim_start_matches("Not saved. ").to_owned()
+                }
+                DraftState::Conflict { .. } => {
+                    "The file changed on disk. Compare both copies before saving.".to_owned()
+                }
+                DraftState::Missing { .. } => {
+                    "The file moved or disappeared. Choose where to save your draft.".to_owned()
+                }
+                _ => String::new(),
             };
-            items.push((line, item, remedy));
+            items.push((item, label, line, advice));
         }
         if self.scene_drafts.backup().is_some() {
             let line = "The new scene is not added to the plan yet.".to_owned();
-            items.push((line, CloseWork::Scene, None));
+            let label = "Scene draft".to_owned();
+            items.push((CloseWork::Scene, label, line, String::new()));
         }
         items
     }
@@ -594,21 +589,17 @@ impl Sessions {
 
     pub fn attention_files(
         &self,
-    ) -> impl Iterator<Item = (CloseWork, Status<'static>, &'static str, String)> {
+    ) -> impl Iterator<Item = (CloseWork, Status<'static>, &'static str)> {
         let files = self.edited_files();
         let files = files.filter(|(_, draft)| draft.needs_attention());
         files.map(|(owner, draft)| {
-            let conflict = draft.state.is_conflict();
-            let word = match (owner, conflict) {
+            let word = match (owner, draft.state.is_conflict()) {
                 (CloseWork::Template, true) => "Template changed",
                 (CloseWork::Template, false) => "Template not saved",
                 (_, true) => "Notes changed",
                 (_, false) => "Notes not saved",
             };
-            let name = crate::sessions::file_stem(&draft.path);
-            let change = if conflict { " on disk" } else { "" };
-            let hover = format!("{word}{change} · {name}");
-            (owner, Self::note_state_status(&draft.state), word, hover)
+            (owner, Self::note_state_status(&draft.state), word)
         })
     }
 
