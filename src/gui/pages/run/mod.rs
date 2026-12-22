@@ -451,7 +451,7 @@ fn loses_draft(root: &SplatRoot) -> bool {
             .recovery
             .campaign
             .as_ref()
-            .is_none_or(|file| file.drafts.changed() || file.drafts.invalid())
+            .is_none_or(|file| file.drafts.changed())
 }
 
 /// The DM closed the run: it goes, and the page goes back to where the run was opened.

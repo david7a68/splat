@@ -71,6 +71,12 @@ pub struct Editor(Arc<()>);
 pub struct Drafts {
     campaign: Option<Uuid>,
     entries: BTreeMap<String, Entry>,
+    /// Work that its editor could not read. It stays in the file for the DM.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    unread: BTreeMap<String, Value>,
+    /// The forms whose work this session put in `unread`.
+    #[serde(skip)]
+    unread_forms: Vec<String>,
     #[serde(skip)]
     changed: bool,
 }
@@ -86,8 +92,6 @@ struct Entry {
     /// The editor that shows this work. A dead one leaves it waiting.
     owner: Weak<()>,
     seen: bool,
-    /// No editor could read it. It stays in the file as it is.
-    invalid: bool,
     revision: u64,
 }
 
@@ -98,7 +102,6 @@ impl Entry {
             value: Arc::new(LazyLock::new(Box::new(value))),
             owner,
             seen: true,
-            invalid: false,
             revision: NEXT.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -128,8 +131,7 @@ impl<'de> Deserialize<'de> for Entry {
 pub struct Claim {
     key: Key,
     editor: Weak<()>,
-    /// The entry's revision, 0 when there is no entry. `None`: another editor has it, or no
-    /// editor can read it.
+    /// The entry's revision, 0 when there is no entry. `None`: another editor has it.
     revision: Option<u64>,
 }
 
@@ -289,8 +291,7 @@ impl Drafts {
     }
 
     pub fn is_pending(&self, key: &str) -> bool {
-        let waits = |entry: &Entry| !entry.open() && !entry.invalid;
-        self.entries.get(key).is_some_and(waits)
+        self.entries.get(key).is_some_and(|entry| !entry.open())
     }
 
     pub fn is_open(&self, key: &str) -> bool {
@@ -340,14 +341,20 @@ impl Drafts {
     ) -> (Claim, Option<T>) {
         let (key, editor) = (key.into(), Arc::downgrade(&editor.0));
         let mut work = None;
-        let revision = match self.entries.get_mut(key.as_ref()) {
+        let revision = match self.entries.get(key.as_ref()) {
             None => Some(0),
-            Some(entry) if entry.invalid => None,
             Some(entry) if entry.open() => entry.owner.ptr_eq(&editor).then_some(entry.revision),
             Some(entry) => {
-                work = entry.value().and_then(|value| T::deserialize(value).ok());
-                entry.invalid = work.is_none() && entry.value().is_some();
-                (!entry.invalid).then_some(entry.revision)
+                let revision = entry.revision;
+                let value = entry.value().cloned();
+                work = value.as_ref().and_then(|value| T::deserialize(value).ok());
+                match value.filter(|_| work.is_none()) {
+                    Some(value) => {
+                        self.set_aside(&key, value);
+                        Some(0)
+                    }
+                    None => Some(revision),
+                }
             }
         };
         let claim = Claim {
@@ -356,6 +363,20 @@ impl Drafts {
             revision,
         };
         (claim, work)
+    }
+
+    fn set_aside(&mut self, key: &str, value: Value) {
+        let mut spare = key.to_owned();
+        while self.unread.contains_key(&spare) {
+            spare.push('+');
+        }
+        self.unread.insert(spare, value);
+        self.entries.remove(key);
+        self.changed = true;
+        let named = |part: &&str| part.parse::<u64>().is_err() && Uuid::try_parse(part).is_err();
+        let form: Vec<_> = key.split('/').filter(named).collect();
+        let form = form.join(" ").replace('-', " ").replace("npc", "NPC");
+        self.unread_forms.push(form);
     }
 
     /// The end of one round of claims. An entry its editor did not claim waits again.
@@ -369,7 +390,7 @@ impl Drafts {
 
     pub fn restart(&mut self) {
         for entry in self.entries.values_mut() {
-            (entry.owner, entry.invalid) = (Weak::new(), false);
+            entry.owner = Weak::new();
         }
     }
 
@@ -409,8 +430,8 @@ impl Drafts {
         self.entries.is_empty()
     }
 
-    pub fn invalid(&self) -> bool {
-        self.entries.values().any(|entry| entry.invalid)
+    pub fn unread_forms(&self) -> &[String] {
+        &self.unread_forms
     }
 }
 
@@ -444,12 +465,19 @@ mod tests {
         assert_eq!(again, None, "offered once");
         drop(other);
         stale.update(&mut drafts, "after the editor closed");
-        let (claim, words) = drafts.claim::<u64>(&editor, "note");
-        assert!(words.is_none() && drafts.invalid());
-        claim.resolved(&mut drafts);
-        assert_eq!(saved(&drafts), "edited", "unreadable work stays");
-
-        drafts.restart();
+        // Work in an older form moves aside each time, and stays in the file.
+        for (at, form) in ["note", "note+"].into_iter().enumerate() {
+            let (claim, words) = drafts.claim::<u64>(&editor, "note");
+            assert!(words.is_none() && drafts.unread_forms().len() == at + 1);
+            claim.update(&mut drafts, 7);
+            let file = drafts.writer()().0.unwrap();
+            let mut reopened: Drafts = serde_json::from_slice(&file).unwrap();
+            assert_eq!(reopened.claim::<u64>(&editor, "note").1, Some(7));
+            assert_eq!(reopened.unread[form], "edited");
+            let claim = drafts.claim::<u64>(&editor, "note").0;
+            claim.update(&mut drafts, "edited");
+            drafts.restart();
+        }
         note(&mut drafts, &editor).0.resolved(&mut drafts);
         let mut cache = Checkpoint::default();
         let mut capture = |drafts: &mut Drafts| {

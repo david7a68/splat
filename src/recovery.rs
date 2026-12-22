@@ -54,6 +54,8 @@ pub(crate) struct File {
     held: Held,
     read_error: Option<String>,
     write_error: Option<String>,
+    /// The forms whose old drafts could not be read. New drafts are saved as usual.
+    pub unread: Option<String>,
 }
 
 impl File {
@@ -79,6 +81,7 @@ impl File {
             held: (0, None),
             read_error: None,
             write_error: None,
+            unread: None,
         };
         match std::fs::read(&file.path) {
             Ok(bytes) => match serde_json::from_slice::<Drafts>(&bytes) {
@@ -110,13 +113,6 @@ impl File {
             // The write takes the place of nothing: someone moved the unreadable file away.
             self.read_error = None;
             self.held = written.held;
-        }
-        self.check_entries();
-    }
-
-    fn check_entries(&mut self) {
-        if self.drafts.invalid() && self.read_error.is_none() {
-            self.read_error = Some(format!("Check the drafts in {}.", self.path.display()));
         }
     }
 
@@ -152,7 +148,11 @@ impl File {
     pub fn save(&mut self, background: Option<&StateContext>) {
         self.finish_write(background.is_none());
         self.drafts.finish();
-        self.check_entries();
+        let forms = self.drafts.unread_forms().join(", ");
+        self.unread = (!forms.is_empty()).then(|| {
+            let path = self.path.display();
+            format!("Splat cannot read the last draft of: {forms}. Its text is kept in {path}.")
+        });
         if let Some((_, slow)) = &mut self.writing {
             *slow = true;
             return;
@@ -230,7 +230,7 @@ impl Recovery {
 
     pub fn would_lose_campaign(&self) -> bool {
         let file = self.campaign.as_ref();
-        file.is_some_and(|file| file.drafts.changed() || file.drafts.invalid())
+        file.is_some_and(|file| file.drafts.changed())
     }
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &File> {
@@ -247,12 +247,13 @@ impl Recovery {
 
     pub fn errors(&self) -> impl Iterator<Item = &str> {
         self.files()
-            .flat_map(|file| file.write_error.iter().chain(&file.read_error))
+            .flat_map(|file| [&file.write_error, &file.read_error, &file.unread])
+            .flatten()
             .map(String::as_str)
     }
 
     pub fn failed(&self) -> bool {
-        self.errors().next().is_some()
+        self.files().any(|file| file.failure().is_some())
     }
 
     fn write_failed(&self) -> bool {
@@ -262,6 +263,8 @@ impl Recovery {
     pub fn advice(&self) -> &'static str {
         if self.write_failed() {
             "Keep Splat open. Save your edits or copy them elsewhere. Splat retries the draft files automatically."
+        } else if !self.failed() {
+            "Splat saves your new drafts as usual. Open the draft file to copy the old text."
         } else {
             "Save your open edits. Keep a copy of the draft file, check its contents and permissions, then reopen Splat."
         }
@@ -284,7 +287,7 @@ impl Recovery {
     pub fn status(&self) -> Option<Status<'static>> {
         let c = colors();
         let status = |icon, word, color| Some(Status { icon, word, color });
-        if self.failed() {
+        if self.errors().next().is_some() {
             let word = if self.write_failed() {
                 NOT_SAVED
             } else {
@@ -463,8 +466,8 @@ mod tests {
             Some("first draft")
         );
         assert_eq!(other(&mut reopened.drafts).1, None);
-        // A bad entry must survive another editor's successful write. That
-        // success cannot clear the warning or turn the bad entry into a default.
+        // An entry in an older form moves aside. Its editor saves new words, and the DM hears
+        // where the old ones are.
         let mut mixed = File::read(&store, a).unwrap();
         let (note, work) = mixed
             .drafts
@@ -473,22 +476,23 @@ mod tests {
                 Kind::SESSION_NOTE,
             );
         assert!(work.is_none());
-        note.resolved(&mut mixed.drafts);
+        note.update(&mut mixed.drafts, "new note");
         mixed
             .drafts
             .claim::<String>(&editor, Kind::WORLD_NPC)
             .0
             .update(&mut mixed.drafts, "more words");
         mixed.save(None);
-        assert!(mixed.failure().is_some());
         let mut intact = File::read(&store, a).unwrap();
-        assert_eq!(
-            intact
-                .drafts
-                .claim::<serde_json::Value>(&editor, Kind::SESSION_NOTE)
-                .1,
-            Some(incomplete)
-        );
+        let note = intact.drafts.claim::<String>(&editor, Kind::SESSION_NOTE);
+        assert_eq!(note.1.as_deref(), Some("new note"));
+        let words = fs::read_to_string(&file.path).unwrap();
+        assert!(words.contains(&incomplete.to_string()), "{words}");
+        window.campaign = Some(mixed);
+        let said: Vec<_> = window.errors().collect();
+        let path = file.path.display().to_string();
+        assert!(said.len() == 1 && said[0].contains("session note") && said[0].contains(&path));
+        assert!(window.campaign_saved() && !window.would_lose_campaign());
         assert_eq!(
             intact
                 .drafts

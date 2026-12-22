@@ -759,7 +759,7 @@ impl Splat {
             } else if let Some((error, writing)) = file.failure() {
                 let named = |key| items.iter().any(|(_, work)| work.is_in(self, key));
                 let unnamed = drafts.open_keys().next().is_none() || !drafts.open_keys().all(named);
-                if (drafts.changed() || writing) && unnamed || drafts.invalid() {
+                if (drafts.changed() || writing) && unnamed {
                     items.push((error.to_owned(), CloseWork::stay(Effect::Warning)));
                 }
             }

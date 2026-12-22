@@ -97,6 +97,8 @@ fn keys_change_only_what_they_say() {
         (Strong, "[a]\n\n[a]: ferry.md \"«High» road\"", None),
         (Strong, "[a]\n\n[a]: ferry.md \"‸High road\"", None),
         (Strong, "[a]\n\n[a]: b\n\n[a]: c \"«High» road\"", None),
+        (Strong, "«Ash\n\n[a]: b \"High» road\"\n\n[a]", None),
+        (Strong, "«Ash\n[a]: b\n\n[a]: b \"High» road\"\n\n[a]", None),
         (Strong, "[a]\n\n[a]: b\n\n[a]: c \"‸High road\"", None),
         (Strong, "A %%hidden «word» here%% end", None),
         (Emphasis, "A %%hidden ‸word%% end", None),

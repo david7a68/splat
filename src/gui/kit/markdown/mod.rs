@@ -258,6 +258,10 @@ impl SourceProbe {
     /// Nothing is held. The note editor still calls it.
     pub(crate) fn let_go(&self, _: &mut App) {}
 
+    pub fn row_top(&self, at: usize) -> Option<Pixels> {
+        self.ask(|presses| presses.row_top(at))
+    }
+
     pub fn point(&self, at: usize) -> Option<gpui::Point<Pixels>> {
         self.ask(|presses| presses.point_at_source(at))
     }

@@ -108,14 +108,11 @@ fn shown(words: &str) -> Vec<Shown> {
     out
 }
 
-/// Words that no mark can style: comments, link titles, definitions and a callout's first line.
+/// Words that no mark can style: comments, link titles and a callout's first line.
 fn hidden(words: &str) -> Vec<String> {
     let comments = comments(words).into_iter();
     let mut out: Vec<_> = comments.map(|at| words[at].to_owned()).collect();
-    let events = parse(words);
-    let definitions = events.reference_definitions().iter();
-    out.extend(definitions.map(|(_, definition)| words[definition.span.clone()].to_owned()));
-    out.extend(events.filter_map(|(event, range)| match event {
+    out.extend(parse(words).filter_map(|(event, range)| match event {
         Event::Start(Tag::Link { title, .. } | Tag::Image { title, .. }) => Some(title.to_string()),
         Event::Start(Tag::BlockQuote(_)) => {
             let quote = &words[range];

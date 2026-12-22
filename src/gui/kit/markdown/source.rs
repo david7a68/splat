@@ -1,5 +1,7 @@
 //! Where the drawn words come from in the source, and where the last frame drew them.
 use super::found::{Match, Place, exact_source};
+use super::placed::Layout;
+use super::rows::Row;
 use super::{Block, DrawnRow, words::Line};
 use crate::gui::kit::{self, spelling};
 use crate::gui::theme::{Type, XS};
@@ -268,6 +270,8 @@ pub(super) struct Placement {
     pub built: Vec<Range<Pixels>>,
     /// The next frame puts the rows at the same places.
     pub settled: bool,
+    pub layout: Rc<Layout>,
+    pub rows: Rc<Vec<Row>>,
 }
 
 #[derive(Default)]
@@ -432,6 +436,13 @@ impl Presses {
     pub fn settled(&self) -> bool {
         let placement = self.placement.borrow();
         placement.as_ref().is_none_or(|placement| placement.settled)
+    }
+
+    /// The top of the row that holds a byte, also of a row that is not built.
+    pub fn row_top(&self, at: usize) -> Option<Pixels> {
+        let placement = self.placement.borrow();
+        let placement = placement.as_ref()?;
+        Some(placement.top + placement.layout.top_of(&placement.rows, at)?)
     }
 
     pub fn document_extent(&self) -> Option<(Pixels, Pixels)> {

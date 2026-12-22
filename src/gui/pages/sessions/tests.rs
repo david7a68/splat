@@ -1826,6 +1826,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
         shell.click("Session");
         let note = shell.expect_unclipped("Note text");
+        shell.expect_words("The ferryman waits by the reeds.");
         shell.click("Record");
         assert_eq!(
             shell.expect_unclipped("Note text"),
@@ -6545,8 +6546,8 @@ fn review_panel_after_whole_page_undo() {
     shell.press("ctrl-z");
     assert_eq!(note_words(&mut shell), before);
     // A sync writes a new sentence in front of the selected one, at the same path; both start
-    // with the same words. A load is not an edit: no selection goes through it, so the next
-    // word lands at the old caret's byte and leaves the new sentence whole.
+    // with the same words. The selection stays on its own word, so the next word leaves the new
+    // sentence whole.
     let type_after_reload =
         |shell: &mut Shell, note: crate::gui::kit::NoteHandle, word: &str, incoming: &str| {
             shell.update(|_, window, cx| {
@@ -6557,10 +6558,11 @@ fn review_panel_after_whole_page_undo() {
             load_note(shell, incoming);
             shell.type_text("Reed");
             shell.press("ctrl-s");
+            let (before, after) = incoming.rsplit_once(word).unwrap();
             assert_eq!(
                 review_saved_body(shell),
-                incoming.replacen(word, &format!("{word}Reed"), 1),
-                "a reload clears the selection of {word}"
+                format!("{before}Reed{after}"),
+                "a reload keeps the selection on {word}"
             );
         };
     let incoming = before.replace("A bell rang.", "A bell tolled.\nA bell rang.");
@@ -6597,15 +6599,13 @@ fn review_panel_after_group_rename() {
         review_saved_body(&mut shell),
         renamed.replace("A bell rang.\n\n", "A bell rang.\n\nA heron flew.")
     );
-    // A sync moves the file, adds a plan line and changes the selected words: the panel takes
-    // the new words whole, and no selection made on the old words is carried onto them. The
-    // caret is the old caret's byte, clipped (rule M1: it was moved under the heading in K1).
-    let old = shell.update(|root, window, cx| {
+    // A sync moves the file, adds a plan line and changes the selected words. The caret goes to
+    // the end of the words that took their place.
+    shell.update(|root, window, cx| {
         let handle = panel_note_handle(root);
         let at = handle.read(cx).words.find("heron").unwrap();
         handle.select(at..at + "heron".len(), window, cx);
         handle.focus(window, cx);
-        at + "heron".len()
     });
     let path = session_file(&mut shell);
     let incoming = std::fs::read_to_string(&path)
@@ -6621,16 +6621,18 @@ fn review_panel_after_group_rename() {
     shell.update_and_notify(|root| root.app.sessions.scan_folder_now());
     // The expected words are the incoming file's, not the draft's: a load that drops words
     // fails here.
-    types_at_the_loaded_caret(&mut shell, crate::sessions::body_of(&incoming), old);
+    let loaded = crate::sessions::body_of(&incoming);
+    let at = loaded.find("snapped.").unwrap() + "snapped".len();
+    types_at_the_loaded_caret(&mut shell, loaded, at, at);
     assert_eq!(
         std::fs::read_to_string(&moved).unwrap(),
         incoming,
         "after Undo the moved file holds the incoming bytes"
     );
     // A sync leaves What happened as the note's last line, or right before the next heading.
-    // The load writes nothing and asks for no save. The caret is the old caret's byte, clipped,
-    // and the first word lands there (rule M1: in L2 it started a line of its own); one Ctrl+Z
-    // gives back the loaded bytes. A second sync that changes only a property moves nothing.
+    // The load writes nothing and asks for no save. The caret stays below its words, and the
+    // first word lands there; one Ctrl+Z gives back the loaded bytes. A second sync that changes
+    // only a property moves nothing.
     for tail in ["", "\n## Open threads\n"] {
         // As the DM leaves it: a fresh line under What happened (Ctrl+J closes the panel and
         // opens it again on that line), saved.
@@ -6639,7 +6641,6 @@ fn review_panel_after_group_rename() {
             "## What happened\n\nA bell rang.\n\n\n\n## Open threads\n",
         );
         shell.press("ctrl-j ctrl-j ctrl-s");
-        let old = panel_caret_byte(&mut shell);
         let plan = "Follow the stream to the second footbridge. ".repeat(12);
         let incoming = format!("## Plan for tonight\n\n{plan}\n\n## What happened{tail}");
         load_note(&mut shell, &incoming);
@@ -6668,7 +6669,10 @@ fn review_panel_after_group_rename() {
         )
         .unwrap();
         shell.update_and_notify(|root| root.app.sessions.check_disk_now());
-        types_at_the_loaded_caret(&mut shell, &incoming, old);
+        let at = incoming.find("## Open").unwrap_or(incoming.len());
+        // A caret before a heading types after its mark.
+        let mark = if tail.is_empty() { 0 } else { "## ".len() };
+        types_at_the_loaded_caret(&mut shell, &incoming, at, at + mark);
     }
 }
 
@@ -6684,23 +6688,19 @@ fn panel_caret_byte(shell: &mut Shell) -> usize {
     })
 }
 
-/// After a load of `loaded`: the caret is `old`, clipped into the words; a word typed lands
-/// there; one Ctrl+Z gives back the loaded bytes.
-fn types_at_the_loaded_caret(shell: &mut Shell, loaded: &str, old: usize) {
-    let at = (0..=old.min(loaded.len()))
-        .rev()
-        .find(|at| loaded.is_char_boundary(*at))
-        .unwrap_or(0);
+/// After a load of `loaded`: the caret is at `at`; a word typed lands at `lands`; one Ctrl+Z
+/// gives back the loaded bytes.
+fn types_at_the_loaded_caret(shell: &mut Shell, loaded: &str, at: usize, lands: usize) {
     assert_eq!(
         panel_caret_byte(shell),
         at,
-        "after a load the caret is its old byte, clipped"
+        "the caret stays with its words: {loaded:?}"
     );
     shell.type_text("Wren");
     shell.press("ctrl-s");
     assert_eq!(
         review_saved_body(shell),
-        format!("{}Wren{}", &loaded[..at], &loaded[at..]),
+        format!("{}Wren{}", &loaded[..lands], &loaded[lands..]),
         "the word lands at the caret"
     );
     shell.press("ctrl-z ctrl-s");

@@ -50,13 +50,8 @@ impl Doc {
 
     pub fn follow(&mut self) {
         let snapshot = self.words.snapshot();
-        match path(&snapshot, self.at, Some(snapshot.revision)) {
-            Some(changes) => {
-                self.model
-                    .follow(&snapshot.words, Follow::Changes(&changes));
-            }
-            None => self.model.follow(&snapshot.words, Follow::Whole),
-        }
+        let changes = path(&snapshot, self.at, Some(snapshot.revision)).unwrap();
+        self.model.follow(&snapshot.words, &changes);
         self.at = snapshot.revision;
     }
 
@@ -407,12 +402,23 @@ fn a_selection_follows_a_write() {
         let at = old.find(words).unwrap();
         doc.model.set_selection(select(at..at + words.len(), true));
         let new = old.replace("scout", "guard").replace("red tower", "mill");
+        let again = new.replace("The", "Then the");
         doc.words.own_words(&new, None);
+        // Words from the file move it too.
+        doc.words.loaded(&again);
         doc.follow();
         let selection = doc.model.selection().unwrap();
-        assert_eq!(&new[selection.range()], now);
+        assert_eq!(&again[selection.range()], now);
         assert_eq!(selection.reversed(), !now.is_empty());
     }
+    // Only the heading is the same line. The blank lines below it are no place to go to.
+    let mut doc = Doc::new("## Recap\n\n## Plan\n\n## What happened\n\n");
+    doc.model.move_to_edge(Toward::End);
+    let new = "## What happened\n\nBells rang.\n\nGulls came.\n\nWait.";
+    doc.words.own_words(new, None);
+    doc.follow();
+    let caret = doc.model.selection().unwrap().head.get();
+    assert_eq!(&new[..caret], "## What happened\n\n");
 }
 
 #[test]

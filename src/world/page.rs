@@ -3477,7 +3477,7 @@ mod tests {
             drafts.restart();
             let mut page = WorldPage::default();
             page.recover(&mut drafts, &campaign, Some(&index));
-            assert!(drafts.invalid());
+            assert_eq!(drafts.unread_forms().len(), 1);
             assert_eq!(page.answer().unwrap().words().2, "Rook");
             // Another checkpoint must not lose the original answer when the
             // valid slot has to hold more than one draft.
@@ -3491,7 +3491,7 @@ mod tests {
             let notes = crate::world::texts::WorldNotes::default();
             let mut page = WorldPage::with_world_notes(&notes);
             page.recover(&mut drafts, &campaign, Some(&index));
-            assert!(drafts.invalid());
+            assert_eq!(drafts.unread_forms().len(), 1);
             assert_eq!(page.answer().unwrap().words().2, "At the east gate");
             page.cancel_answer();
             assert_eq!(page.answer().unwrap().words().2, "Rook");
@@ -3504,21 +3504,9 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
             page.cancel_answer();
             page.recover(&mut drafts, &campaign, Some(&index));
-            assert_eq!(
-                drafts.keys("world-answer").len(),
-                1,
-                "only the unreadable slot remains"
-            );
-            drafts.restart();
-            let blocked = if blocked_active {
-                Kind::WORLD_ANSWER
-            } else {
-                Kind::WORLD_ANSWERS_KEPT
-            };
-            assert_eq!(
-                drafts.claim::<String>(&editor, blocked).1.as_deref(),
-                Some("unreadable")
-            );
+            assert!(drafts.is_empty());
+            let file = String::from_utf8(drafts.writer()().0.unwrap()).unwrap();
+            assert!(file.contains("unreadable"), "the DM can still read it");
         }
         let mut drafts = Drafts::new(Some(campaign.id));
         drop(questions);

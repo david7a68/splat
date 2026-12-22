@@ -116,7 +116,6 @@ impl NoteBody {
             changes,
             selection,
             step,
-            load: false,
         });
         self.read = Read::default();
     }
@@ -276,9 +275,6 @@ impl NoteBody {
     pub fn loaded(&mut self, words: &str) {
         self.act(words);
         self.load = self.revision;
-        if let Some(logged) = self.log.last_mut() {
-            logged.load = true;
-        }
     }
 
     pub fn step(&mut self, back: bool) -> bool {
