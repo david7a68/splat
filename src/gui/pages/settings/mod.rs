@@ -13,10 +13,10 @@ pub struct State {
     archives: Option<archives::Cleanup>,
     scan: Option<archives::Scan>,
     account_question: Option<account::Question>,
-    account_open: bool,
+
     pub(crate) cookie_help_open: bool,
     touchpad_open: bool,
-    pub(crate) focus_name: bool,
+
     pub(crate) import_open: Option<bool>,
     pub(crate) scroll: gpui::ScrollHandle,
     pub(crate) reveal: Option<Reveal>,
@@ -32,11 +32,6 @@ pub(crate) enum Reveal {
     SavedKeys,
 }
 
-pub(crate) fn open_connect(root: &mut SplatRoot) {
-    root.pages.settings.account_open = true;
-    root.pages.settings.reveal = Some(Reveal::Connect);
-}
-
 pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement) -> AnyElement {
     if root.pages.settings.reveal != Some(which) {
         return element;
@@ -48,7 +43,9 @@ pub(crate) fn revealed(root: &mut SplatRoot, which: Reveal, element: AnyElement)
 pub(crate) fn save_key(root: &mut SplatRoot) {
     match root.app.settings_tab {
         crate::SettingsTab::Account => {
-            campaign_list::save_details_key(root);
+            if campaign_list::campaign_save(root).is_some() {
+                campaign_list::commit(root);
+            }
         }
         crate::SettingsTab::Recording => recording::save(root),
     }
@@ -97,17 +94,17 @@ pub(crate) fn footer(
             lines.extend(kit::acts(
                 "details",
                 scope,
-                c.details.of(id),
+                c.forms.of(id),
                 cx,
                 |r| &mut r.app.campaigns,
-                |c| &mut c.details,
+                |c| &mut c.forms,
             ));
         }
         lines.extend(campaign_list::form_error_inline(root, cx));
     } else if let Some(error) = c.active_id().and_then(|id| c.manifest_error(id)) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }
-    if let Some(error) = c.switch_error().or(root.app.dndbeyond.error.as_deref()) {
+    if let Some(error) = (c.switch_error.as_deref()).or(root.app.dndbeyond.error.as_deref()) {
         lines.push(kit::Message::new(kit::Tone::Error, error.to_owned()).into_any_element());
     }
     if list {
@@ -123,25 +120,13 @@ pub(crate) fn footer(
                 allow: |r| campaign_list::list_lock(r).is_none() && r.can_leave_campaign(),
             },
         ));
-        if let Some(owner) = c.opened_after_removal
-            && c.acts.of(owner).is_some()
-            && let Some(name) = c.active_id().and_then(|id| c.campaign_label(id))
-        {
-            lines.push(kit::secondary_text(format!("Opened “{name}”.")).into_any_element());
-        }
-        if let Some((id, words)) = &c.added
-            && c.active_id() == Some(*id)
-        {
-            let id = *id;
+        if let Some(name) = c.added.and_then(|id| c.campaign_label(id)) {
             let session = kit::Button::primary_when(
-                c.all().len() == 1 && !c.form_open(),
+                c.all().len() == 1 && !c.form_open,
                 "campaign-session",
                 session_action(root),
             )
             .on_click(cx.listener(move |r, _, _, cx| {
-                if !r.app.campaigns.follow_added(id) {
-                    return;
-                }
                 r.app.sessions.gv_show_notes();
                 if start_session(r) {
                     super::sessions::new_item(r);
@@ -149,29 +134,15 @@ pub(crate) fn footer(
                 r.show_page(crate::Page::Sessions, cx);
             }));
             let build = kit::Button::secondary("campaign-build", "Build an encounter").on_click(
-                kit::clicked(cx, move |r| {
-                    if r.app.campaigns.follow_added(id) {
-                        r.app
-                            .encounters
-                            .asks
-                            .push(crate::requests::Ask::NewEncounter);
-                    }
+                kit::clicked(cx, |r| {
+                    r.app
+                        .encounters
+                        .asks
+                        .push(crate::requests::Ask::NewEncounter);
                 }),
             );
-            lines.push(
-                kit::Message::new(
-                    kit::Tone::Info,
-                    if words.is_empty() {
-                        "Current campaign."
-                    } else {
-                        words.as_str()
-                    }
-                    .to_owned(),
-                )
-                .action(session)
-                .action(build)
-                .into_any_element(),
-            );
+            let open = kit::Message::new(kit::Tone::Info, format!("“{name}” is open."));
+            lines.push(open.action(session).action(build).into_any_element());
         }
     } else {
         lines.extend(kit::acts(
@@ -191,7 +162,6 @@ pub(crate) fn render_account(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let blocked = root.app.blocked_switch();
     let (_, session) = root.app.settings.campaign_session();
     let dialog = archives::dialog(root, window, cx).or_else(|| account::dialog(root, window, cx));
     let layout = kit::FormLayout::new(root.page_width(window, cx)).settings(
@@ -200,7 +170,7 @@ pub(crate) fn render_account(
         "settings-narrow",
         &root.pages.settings.scroll,
     );
-    let list = campaign_list::list(root, session, blocked, !layout.split(), window, cx);
+    let list = campaign_list::list(root, session, window, cx);
     let account = account::render(root, layout.split(), window, cx);
     let (campaign_scope, _) = layout.scopes();
     let results = footer(root, campaign_scope, true, cx);
@@ -214,15 +184,7 @@ pub(crate) fn render_account(
             .into_any_element(),
     );
     let campaigns = kit::v_flex().child(list).child(results);
-    let account = kit::v_flex()
-        .child(account)
-        .children(
-            root.app
-                .settings
-                .error()
-                .map(|e| kit::Message::new(kit::Tone::Error, e.to_owned())),
-        )
-        .child(about(root, cx));
+    let account = kit::v_flex().child(account).child(about(root, cx));
     let body = layout.draw(campaigns, account);
     root.pages.settings.reveal = None;
     div()
@@ -294,9 +256,8 @@ pub(crate) fn render_add_campaign_form(
     if root.app.campaigns.import_open() {
         root.app.campaigns.focus_add();
     }
-    root.app.campaigns.set_form_open(true);
-    let locked = root.app.campaigns.list_lock(root.app.blocked_switch());
-    let form = campaign_list::campaign_form(root, locked, cx);
+    root.app.campaigns.form_open = true;
+    let form = campaign_list::campaign_form(root, campaign_list::list_lock(root), cx);
     let error = campaign_list::form_error_inline(root, cx);
     kit::v_flex()
         .w_full()

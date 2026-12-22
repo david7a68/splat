@@ -176,7 +176,7 @@ impl Default for Splat {
             copy_dialog: None,
             copy_drafts: Default::default(),
             settings: Default::default(),
-            campaigns: Default::default(),
+            campaigns: campaigns::Campaigns::user(),
             dndbeyond: Default::default(),
             party: Default::default(),
             roll_session: sessions::page::Played::No,
@@ -845,7 +845,7 @@ impl Splat {
         let copy = self.encounters.run_copy_label();
         if let Some(run) = self.encounters.run_mut() {
             run.copy_label = copy;
-            run.account_status = Some(self.settings.connection_status());
+            run.account_status = Some(self.settings.status());
             run.recording_notice = self.sessions.run_notice();
             let notes = self.sessions.notes_open;
             let panel = self.lookup.place() == lookup::Place::Panel || notes;
@@ -946,11 +946,7 @@ impl Splat {
     }
 
     pub fn begin_draw(&mut self) {
-        // A write from another page or a worker ends an Undo before it shows.
         let written = self.file_writes.changed();
-        if written {
-            self.campaigns.end_superseded();
-        }
         let campaign = self.campaigns.active_campaign();
         let (campaign, index) = (campaign.as_ref(), self.lookup.index());
         for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
@@ -1418,10 +1414,9 @@ impl Splat {
 
     fn poll_background(&mut self, ctx: &StateContext) {
         self.settings.poll(ctx);
-        self.dndbeyond.begin_frame();
         let epoch = self.settings.account_epoch();
         let login = self.settings.login();
-        self.dndbeyond.poll(ctx, epoch, login, &mut self.campaigns);
+        self.dndbeyond.poll(epoch, login, &mut self.campaigns);
         self.art.poll(ctx, self.campaigns.modules());
         let activated = ctx.take(requests::WINDOW_ACTIVATED).is_some();
         if activated {

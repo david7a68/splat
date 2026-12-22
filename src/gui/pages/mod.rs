@@ -179,7 +179,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         Page::Timeline => timeline::save_key(root, cx),
         Page::World => world::save_key(root, cx),
         Page::Library => library::save_key(root, cx),
-        Page::Campaign => campaigns::save_key(root, cx),
+        Page::Campaign => campaigns::save_key(root),
         Page::Party => party::save_key(root, cx),
         Page::Settings => settings::save_key(root),
         Page::Screen | Page::Run => {}
