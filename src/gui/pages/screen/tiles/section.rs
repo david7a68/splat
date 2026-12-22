@@ -1263,10 +1263,6 @@ impl Settings {
         missing.then(|| self.path.clone())
     }
 
-    pub(crate) fn choose(&mut self, name: &str) {
-        name.clone_into(&mut self.heading);
-    }
-
     pub(crate) fn selected_heading(&self, all: &Choices) -> Option<usize> {
         let row = all.rows.get(&HeadingKey::of(&self.heading))?;
         Some(row.0)

@@ -61,7 +61,7 @@ pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
     let mut buttons: Vec<AnyElement> = Vec::new();
     for (n, (chosen, action)) in slots.enumerate() {
         let words = words(chosen, action);
-        let id = room.id(&format!("quick-{n}"));
+        let id = room.id(&id_part(chosen));
         let asked = asking.as_ref();
         let asked = asked.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
         if let Some(ask) = asked {
@@ -151,6 +151,11 @@ pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key
     true
 }
 
+fn id_part(action: &ActionRef) -> String {
+    let line = action.line.as_deref().unwrap_or_default();
+    format!("quick-{}-{line}-{}", action.tracker, action.label)
+}
+
 fn change(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut Vec<ActionRef>) + 'static,
@@ -189,7 +194,7 @@ pub(crate) fn form(
     let list = || kit::v_flex().gap(XS);
     let mut choices = list().child(kit::group_heading("Actions", 0, false));
     let mut keys = list().child(kit::group_heading("Key order", 0, false));
-    for (slot, (action, words, effect)) in boxes.iter().enumerate() {
+    for (action, words, effect) in &boxes {
         let at = chosen.iter().position(|chosen| chosen == action);
         let toggled = action.clone();
         let toggle = change(cx, move |chosen| {
@@ -199,7 +204,7 @@ pub(crate) fn form(
             }
         });
         let full = at.is_none() && shown >= QUICK_MOST;
-        let id = ElementId::Name(format!("screen-settings-quick-{slot}").into());
+        let id = ElementId::Name(format!("screen-settings-{}", id_part(action)).into());
         let choice = kit::Checkbox::new(id, words.clone(), at.is_some())
             .blocked(full.then_some(QUICK_FULL))
             .on_click(toggle);
@@ -208,7 +213,7 @@ pub(crate) fn form(
             .children(effect.clone().map(kit::secondary_text));
     }
     for (at, action) in chosen.iter().take(shown).enumerate() {
-        let Some(slot) = boxes.iter().position(|(other, ..)| other == action) else {
+        let Some((_, words, _)) = boxes.iter().find(|(other, ..)| other == action) else {
             continue;
         };
         let last = at + 1 == shown;
@@ -222,7 +227,7 @@ pub(crate) fn form(
             ),
         ];
         let moves = moves.map(|(direction, icon, to, end)| {
-            let id = format!("screen-settings-quick-{slot}-{direction}");
+            let id = format!("screen-settings-{}-{direction}", id_part(action));
             let name = format!("Move key {} {direction}", at + 1);
             kit::IconButton::new(ElementId::Name(id.into()), icon, name)
                 .blocked(to.is_none().then_some(end))
@@ -235,7 +240,7 @@ pub(crate) fn form(
         let row = kit::h_flex()
             .gap(S)
             .child(kit::secondary_text(format!("Key {}", at + 1)))
-            .child(kit::body_text(boxes[slot].1.clone()).flex_1().min_w_0())
+            .child(kit::body_text(words.clone()).flex_1().min_w_0())
             .child(kit::h_flex().flex_none().gap(XS).children(moves));
         keys = keys.child(row);
     }

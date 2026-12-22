@@ -122,7 +122,6 @@ pub(crate) struct Form {
     was: Value,
     pub(super) draft: Value,
     pick: Option<kit::KeyList>,
-    under: bool,
     refused: Option<Refused>,
     pub(super) focus: bool,
     pub(super) added: bool,
@@ -161,7 +160,6 @@ pub(super) fn open(
         draft: was.clone(),
         was,
         pick: None,
-        under: false,
         refused: None,
         focus: true,
         added: false,
@@ -200,7 +198,7 @@ fn close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 
 fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     match &mut root.pages.screen.form {
-        Some(form) if form.under => (form.pick, form.under) = (None, false),
+        Some(form) if form.pick.is_some() && form.draft != form.was => form.pick = None,
         // A refused edit stays for the next time that the form opens.
         Some(form) if form.refused.is_some() => root.pages.screen.form = None,
         _ => close(root, cx),
@@ -300,7 +298,7 @@ pub(super) fn dialog(
     let form = root.pages.screen.form.as_mut()?;
     let focus = std::mem::take(&mut form.focus);
     let (field, draft) = (form.field.clone(), form.draft.clone());
-    let (picking, under) = (form.pick.is_some() && !form.under, form.under);
+    let picking = form.pick.is_some();
     let stopped = form.stopped();
     let rest = match &form.was {
         Value::Quick(was) => was.len().saturating_sub(crate::screen::QUICK_MOST),
@@ -352,8 +350,7 @@ pub(super) fn dialog(
             waits = settings.for_heading(root, None).err();
             missing = settings.unresolved(root);
             let form = tiles::section::settings_form(root, settings, cx);
-            let dialog = kit::Dialog::new("screen-settings", title).children(form);
-            dialog.children(under.then(|| headings(root, settings, cx).0))
+            kit::Dialog::new("screen-settings", title).children(form)
         }
     };
     dialog = dialog.children(waits.map(kit::secondary_text));
@@ -415,16 +412,10 @@ pub(super) fn headings_button(unresolved: bool, cx: &mut Context<SplatRoot>) -> 
         .density(Density::Read)
         .name("Headings of the note")
         .blocked(unresolved.then_some("Choose a note first."))
-        .on_click(cx.listener(|root, _, window, cx| {
+        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
             if let Some(form) = &mut root.pages.screen.form {
-                form.under = !form.under;
-                form.pick = form.under.then(|| {
-                    let mut list = kit::KeyList::default();
-                    window.focus(&list.focus_handle(cx, true), cx);
-                    list
-                });
+                form.pick = Some(kit::KeyList::default());
             }
-            cx.notify();
         }))
 }
 
@@ -446,12 +437,6 @@ fn headings(
         return (caption.into_any_element(), None);
     };
     let count = headings.names.len();
-    let under = root
-        .pages
-        .screen
-        .form
-        .as_ref()
-        .is_some_and(|form| form.under);
     let Some(list) = picker(root).filter(|_| count > 0) else {
         let words = kit::body_text("The note has no headings yet.");
         return (div().child(caption).child(words).into_any_element(), None);
@@ -461,12 +446,11 @@ fn headings(
         list.select(selected.unwrap_or(0));
         selected.unwrap_or(0)
     });
-    let rows = if under { 4 } else { 10 };
     let reason = headings.blocked(&headings.names[active]);
     let focus = list.focus_handle(cx, true);
     let keys = headings.clone();
     let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
-        match picker(root).and_then(|list| list.key(&event.keystroke, count, rows, false)) {
+        match picker(root).and_then(|list| list.key(&event.keystroke, count, 10, false)) {
             None => return,
             Some(kit::ListEffect::Select(_)) => {}
             Some(kit::ListEffect::Open(at)) => save(root, Some(&keys.names[at]), window, cx),
@@ -486,12 +470,7 @@ fn headings(
             ),
             None => (heading.clone(), colors().text, heading.clone()),
         };
-        let part = if under {
-            "headings-menu"
-        } else {
-            "heading-choice"
-        };
-        let id = format!("screen-section-{part}-{heading}");
+        let id = format!("screen-section-heading-choice-{heading}");
         let mark = || kit::text::icon(icons::OK, Type::Body, colors().text);
         let mark = (Some(at) == selected).then(mark);
         let words = kit::text::one_line(Type::Body, color, label.clone()).id("heading-words");
@@ -514,13 +493,13 @@ fn headings(
             "screen-section-heading-choices",
             "Headings",
             Density::Read.control(),
-            (count, rows),
+            (count, 10),
             move |range, _, _| range.map(&row).collect(),
             key,
         )
     });
     let body = div()
-        .children((!under).then_some(caption))
+        .child(caption)
         .children(list)
         .children(reason.map(kit::secondary_text));
     (body.into_any_element(), Some(focus))
@@ -546,22 +525,12 @@ pub(super) fn save(
             Err(_) => return,
         },
     };
-    let Some(form) = &mut root.pages.screen.form else {
-        return;
-    };
-    if form.under
-        && let (Some(heading), Value::Section(section)) = (heading, &mut form.draft)
-    {
-        section.choose(heading);
-        (form.pick, form.under) = (None, false);
-        return edited(root);
-    }
     let now = field.value(&root.app.screen);
     if root.app.screen.screen().is_ok() && now.as_ref() != Some(&was) {
-        form.refused = Some(match now {
-            Some(_) => Refused::Changed,
-            None => Refused::Gone,
-        });
+        let refused = now.map_or(Refused::Gone, |_| Refused::Changed);
+        if let Some(form) = &mut root.pages.screen.form {
+            form.refused = Some(refused);
+        }
         return;
     }
     match write(root, &field, &draft, kind) {
