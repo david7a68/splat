@@ -3255,7 +3255,7 @@ suggestion.
 
 The creation form asks for a name, a place and, for a plain note, an optional type. It shows the file and the
 template before the DM creates the note. Suggest the Directory's place first, then the place of the note that is
-open. A plain note has no suggestion. For a path that is taken, offer **Open existing note**. The button names
+open. A note without a type has no place. For a path that is taken, offer **Open existing note**. The button names
 the type (`Create NPC`). Escape hides the form, and a row above the pane, `Unsaved note <name> · Show`, brings
 it back. One form exists at a time: `Create or discard this note to start another.` The new note opens with the
 caret in its text.
