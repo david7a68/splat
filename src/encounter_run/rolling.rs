@@ -132,6 +132,7 @@ impl Dock {
 
     fn aim(&mut self) {
         self.clear_amount();
+        self.shares.clear();
         (self.offer, self.refused) = (None, None);
     }
 
@@ -546,9 +547,11 @@ impl Run {
         if self.page.selected != actor {
             self.select(actor);
         }
+        let (mut amount, mut typed) = Default::default();
         if self.armed().is_some() || matches!(link, RollLink::SaveDc { .. }) {
             self.clear_targets();
-            self.dock.aim();
+        } else {
+            (amount, typed) = (std::mem::take(&mut self.dock.amount), self.dock.typed);
         }
         let concentrates = occurrence.is_some_and(|occurrence| {
             if let Some(record) = self.actor_sheet(actor) {
@@ -557,20 +560,22 @@ impl Run {
             let mut chips = self.chips(actor).into_iter();
             chips.any(|chip| chip.spell_occurrence == Some(occurrence) && chip.concentration)
         });
-        self.dock.saves.clear();
-        self.dock.badges.clear();
-        (self.dock.asking, self.dock.reroll) = (None, None);
-        self.dock.armed = Some(Armed {
-            actor,
-            link,
-            mode,
-            inspired,
-            damage: None,
-            kinds: Vec::new(),
-            occurrence,
-            concentrates,
-            cast: false,
-        });
+        self.dock = Dock {
+            armed: Some(Armed {
+                actor,
+                link,
+                mode,
+                inspired,
+                damage: None,
+                kinds: Vec::new(),
+                occurrence,
+                concentrates,
+                cast: false,
+            }),
+            amount,
+            typed,
+            ..Dock::default()
+        };
     }
 
     pub fn disarm(&mut self) {
@@ -2273,6 +2278,23 @@ mod tests {
                 offer.is_some()
             );
         }
+        // A half mark belongs to the action it was made in.
+        run.toggle_target(2);
+        run.edit_amount("8".into());
+        run.toggle_half(1);
+        assert!(run.takes_half(1));
+        run.use_link(spear());
+        assert!(!run.takes_half(1));
+        run.toggle_target(1);
+        run.edit_amount("8".into());
+        run.toggle_half(1);
+        assert!(run.takes_half(1));
+        run.fixture_row(1).armor_class = Some(16);
+        run.fixture_row(1).temporary_hp = 0;
+        run.faces([16, 3, 3]);
+        run.target(1, None);
+        run.enter();
+        assert_eq!(run.row(1).hp(), Some(9), "8 of 17, not half of it");
         let ends: [fn(&mut Run); 4] = [
             Run::disarm,
             |run| {
