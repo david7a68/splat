@@ -74,7 +74,7 @@ impl List {
             key: key.to_owned(),
             name: name.to_owned(),
             in_cell: draft.is_none_or(|draft| draft.key.to_string() != key),
-            page: (rows as usize).saturating_sub(10).max(4),
+            page: (rows as usize).saturating_sub(8).max(4),
         }
     }
 

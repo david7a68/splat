@@ -19,6 +19,7 @@ use crate::{
     timeline::{self, Book, checks, page::PlanNames},
 };
 use splat::content::links::same_name;
+use splat_content_ui::requests::{Ask, SceneLog};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -3680,7 +3681,8 @@ impl Sessions {
             SessionAct::Plan(act) => match act {
                 FooterAct::GoToGroup => self.show_group_plan(),
                 FooterAct::GoToEncounters => {
-                    self.wants_encounters = self.scenes.refused_fight.take().is_some();
+                    let refused = self.scenes.refused_fight.take();
+                    self.asks.extend(refused.map(|_| Ask::Encounters));
                 }
                 FooterAct::DismissFight => self.scenes.refused_fight = None,
                 FooterAct::UndoDeletedRun => {
@@ -3972,21 +3974,20 @@ impl Sessions {
     /// acted. An act whose save failed keeps its Undo: the fragment waits in the draft.
     pub(super) fn scene_act(&mut self, act: SceneAct, session: Option<Uuid>) {
         if let SceneAct::StartFight(fight) = act {
-            self.wants_start_fight = Some(fight);
+            self.asks.push(Ask::StartFight(fight));
             return;
         }
         if let SceneAct::AddToLog(entry, name, words) = act {
-            self.wants_log = Some(super::SceneLog {
+            let session = session.and_then(|id| {
+                let link = self.link_to(id)?;
+                Some(crate::world::SceneSession { id, link })
+            });
+            self.asks.push(Ask::SceneLog(SceneLog {
                 entry,
                 name,
                 words,
-                session: session.and_then(|id| {
-                    Some(crate::world::SceneSession {
-                        id,
-                        link: self.link_to(id)?,
-                    })
-                }),
-            });
+                session,
+            }));
             return;
         }
         let Some(note) = session else {
@@ -4084,12 +4085,12 @@ impl Sessions {
     fn record_deleted_run(&mut self, deleted: crate::encounter_run::DeletedRun) {
         self.deletion_folder.clone_from(&self.folder);
         self.deleted_run.record(deleted);
-        self.wants_runs_refresh = true;
+        self.asks.push(Ask::ReadRuns);
     }
 
     fn undo_deleted_run(&mut self, ticket: design::results::Ticket) {
         match self.deleted_run.undo(ticket) {
-            Ok(()) => self.wants_runs_refresh = true,
+            Ok(()) => self.asks.push(Ask::ReadRuns),
             Err(design::results::ByTicket::Failed(error)) => self.rename_problem = Some(error),
             Err(design::results::ByTicket::Gone) => {}
         }
@@ -6064,7 +6065,7 @@ mod tests {
     #[test]
     fn iter5_c_timeline_fight_resumes_by_run_id_without_a_planned_source() {
         use crate::encounter_run::{SavedRunInfo, Standing};
-        use crate::sessions::page::{PlanAct, PlanRow};
+        use crate::sessions::page::PlanRow;
         let session = Uuid::new_v4();
         let run = Uuid::new_v4();
         let mut book = Book::default();
@@ -6091,7 +6092,6 @@ mod tests {
             ..Default::default()
         };
         let mut runs = vec![other, saved.clone()];
-        let ctx = crate::state_context::StateContext::new();
         let mut revisions = crate::design::memo::Revised::new(());
         let fight = |page: &mut Sessions,
                      book: &mut Book,
@@ -6123,14 +6123,6 @@ mod tests {
             paused.saved.unwrap().path,
             saved.path,
             "the run by its ID, not the other run"
-        );
-        with_bare_plan(&runs, revisions.revision(), |plan| {
-            page.gv_plan_act(PlanAct::Resume(saved.target()), &mut book, plan, None, &ctx);
-        });
-        assert_eq!(
-            page.wants_resume,
-            Some(saved.target()),
-            "resume the displayed fight"
         );
         runs[1].standing = Standing::Ended;
         revisions.revise(|_| crate::design::memo::Changed::Yes);

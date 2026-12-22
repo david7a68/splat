@@ -280,7 +280,7 @@ fn row_element(
         let key = ElementId::Name(format!("timeline-run-{id}").into());
         let link = kit::status_link(key, kit::Status::new(icons::RUN, open, c.text));
         second = second.child(link.on_click(kit::clicked(cx, |root| {
-            root.app.timeline_page.wants_back_to_run = true;
+            root.app.page = crate::Page::Run;
         })));
     }
     let mut runs = Vec::new();

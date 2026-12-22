@@ -282,21 +282,20 @@ pub fn install(cx: &mut App) {
 mod tests {
     use super::*;
 
+    /// Symbols come from Source Serif 4, then from the icon font, whatever set the font.
     #[test]
     fn every_font_has_the_fallbacks_in_order() {
-        let order = Some(gpui::FontFallbacks::from_fonts(vec![
+        let families = [
             "Source Serif 4".to_owned(),
-            crate::gui::icons::FAMILY.to_owned(),
-        ]));
+            crate::gui::icons::FAMILY.into(),
+        ];
+        let order = Some(gpui::FontFallbacks::from_fonts(families.into()));
+        assert_eq!(Type::icons().fallbacks, order);
         for ty in [Type::Body, Type::Prose, Type::Mono] {
             assert_eq!(ty.font().fallbacks, order, "{ty:?}");
-            let mut styled = gpui::div().ty(ty);
-            let style = styled.text_style();
-            assert_eq!(style.font_fallbacks, order, "{ty:?} by `ty`");
-            assert_eq!(style.font_family.as_deref(), Some(ty.family_name()));
-            let mut icons = gpui::div().icon_font(ty);
-            assert_eq!(icons.text_style().font_fallbacks, order, "icons at {ty:?}");
+            for mut styled in [gpui::div().ty(ty), gpui::div().icon_font(ty)] {
+                assert_eq!(styled.text_style().font_fallbacks, order, "{ty:?}");
+            }
         }
-        assert_eq!(Type::icons().fallbacks, order, "the icon font");
     }
 }

@@ -40,7 +40,7 @@ impl Encounters {
         let snapshot = Snapshot::load(active, modules, true).expect("a read of the campaign");
         self.reading = Default::default();
         self.install(snapshot, basis);
-        self.read_run_list(active, None);
+        self.read_run_list(active, false);
     }
 
     pub fn saved_names(&self) -> Vec<String> {
@@ -119,18 +119,6 @@ impl Encounters {
         self.own_run().note_sheet_update(&[name.to_owned()]);
     }
 
-    pub fn simulate_encounter_rename(&mut self, from: &str, to: &str) {
-        let snapshot = self.read();
-        let template = snapshot
-            .templates
-            .iter()
-            .find(|template| template.name == from);
-        let template = template.expect("an encounter of that name");
-        let renamed = plain(template.path.clone(), template.id, to.to_owned());
-        snapshot.templates.put(renamed);
-        snapshot.revision = Revised::new(()).revision();
-    }
-
     pub fn simulate_run_creatures(&mut self, names: impl Iterator<Item = String>) {
         let snapshot = self.read();
         let mut rows = snapshot.run_creatures().rows().to_vec();
@@ -145,11 +133,11 @@ impl Encounters {
                 npc_stat: None,
                 source: None,
                 detail: wolf.detail.clone(),
-                hp_missing: false,
             })
         }));
         let creatures = RunCreatures::new(rows);
         snapshot.run_creatures = OnceLock::from(Arc::new(creatures));
+        snapshot.revision = Revised::new(()).revision();
     }
 
     fn simulate_runs(&mut self, rows: Vec<SavedRunInfo>) {

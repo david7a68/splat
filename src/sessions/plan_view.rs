@@ -1032,6 +1032,19 @@ impl Sessions {
                 .then_some((projection, row.position))
         };
         match act {
+            // `Splat::plan_act` does these: they belong to other pages.
+            PlanAct::NewFight
+            | PlanAct::NewGroup
+            | PlanAct::StartFight(_)
+            | PlanAct::Resume(_)
+            | PlanAct::ContinueFight(_)
+            | PlanAct::EditEncounter(_)
+            | PlanAct::EditGroup(_)
+            | PlanAct::AddToFight(_)
+            | PlanAct::BackToRun
+            | PlanAct::ReadEntry(_)
+            | PlanAct::OpenEventOnTimeline(_)
+            | PlanAct::WholeRun(_) => {}
             PlanAct::Add(kind) => {
                 if book.unreadable().is_some() {
                     return;
@@ -1072,11 +1085,6 @@ impl Sessions {
                     }
                 }
             }
-            PlanAct::NewFight => self.wants_new_fight = true,
-            PlanAct::NewGroup => {
-                self.wants_new_group = true;
-                self.group_session = self.selected;
-            }
             PlanAct::ToggleEvent(id) => self.toggle_plan_event(id),
             PlanAct::TogglePlanned(row, path) => {
                 if let Some(id) = session
@@ -1094,9 +1102,6 @@ impl Sessions {
                     self.add_to_note(&link, name);
                 }
             }
-            PlanAct::StartFight(path) => self.wants_fight = Some(path),
-            PlanAct::Resume(target) => self.wants_resume = Some(target),
-            PlanAct::ContinueFight(target) => self.wants_continue = Some(target),
             PlanAct::DeleteRun(target) => {
                 if target.id.is_some() && target.id == book.open_id() {
                     self.rename_problem = Some("Close this fight first.".into());
@@ -1116,7 +1121,6 @@ impl Sessions {
                     self.link_fault(&name, crate::sessions::ActFault::LineChanged);
                 }
             }
-            PlanAct::EditEncounter(id) => self.wants_edit_encounter = Some(id),
             PlanAct::RemoveGroup(row, name) => {
                 let Some((projection, position)) = resolve(self, book, row) else {
                     self.link_fault(&name, crate::sessions::ActFault::LineChanged);
@@ -1126,11 +1130,6 @@ impl Sessions {
                     self.remove_planned_group(name, row, &plan.targets);
                 }
             }
-            PlanAct::EditGroup(path) => {
-                self.wants_group = Some(path);
-                self.group_session = self.selected;
-            }
-            PlanAct::AddToFight(id) => self.wants_arrivals = Some(id),
             PlanAct::ShowChanges(show) => self.scenes.show_changes = show,
             PlanAct::OnScene(row, command) => {
                 let Some((projection, line)) = resolve(self, book, row) else {
@@ -1166,9 +1165,6 @@ impl Sessions {
             PlanAct::AddRewards(offer) => {
                 self.do_rewards_act((RewardsAct::Add(offer), None), book, plan);
             }
-            PlanAct::BackToRun => self.wants_back_to_run = true,
-            PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
-            PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
             PlanAct::RestRuling(id, restores) => {
                 book.set_restores(&id, restores);
             }
@@ -1178,7 +1174,6 @@ impl Sessions {
             }
             PlanAct::SceneFold(folded) => self.press_scene_fold(folded),
             PlanAct::FightLog => self.show_fight_log = !self.show_fight_log,
-            PlanAct::WholeRun(path) => self.wants_saved_run = Some(path),
             PlanAct::RollForEncounters(id) => {
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
                 self.travel_act(

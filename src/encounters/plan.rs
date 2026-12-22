@@ -416,6 +416,9 @@ impl Encounters {
     }
 
     pub fn new_encounter(&mut self) {
+        if self.held().is_some() {
+            return;
+        }
         let mut draft = Encounter::new();
         if let Some(snapshot) = &self.snapshot {
             let party = snapshot.creatures.iter().filter(|c| c.party);
