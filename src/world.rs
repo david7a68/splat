@@ -2240,49 +2240,13 @@ impl IdentityNoun {
     }
 }
 
-pub struct DuplicateIdentity(pub IdentityNoun);
-
-impl design::outcome::Fault for DuplicateIdentity {
-    fn severity(&self) -> design::outcome::Severity {
-        design::outcome::Severity::NeedsFixing
-    }
-    fn cause(&self) -> design::outcome::Sentence {
-        match self.0 {
-            IdentityNoun::Note => crate::sentence!("These two files claim to be the same note."),
-            IdentityNoun::Entry => crate::sentence!("These two files claim to be the same entry."),
-        }
-    }
-}
-
-pub fn separate_choice(noun: IdentityNoun, file: &str) -> design::outcome::ChoiceWords {
-    match noun {
-        IdentityNoun::Note => crate::choice!("Make {} a separate note", file),
-        IdentityNoun::Entry => crate::choice!("Make {} a separate entry", file),
-    }
-    .whole_objects()
-}
-
-pub enum KeptBy<'a> {
-    Encounters(&'a [String]),
-    Links,
-}
-
-pub fn duplicate_consequence(
-    kept: KeptBy<'_>,
-    remaining: &str,
-    keeps: bool,
-) -> design::outcome::Sentence {
-    match kept {
-        KeptBy::Encounters(users) => {
-            let names = crate::library::name_list(users);
-            match (keeps, users.len()) {
-                (true, 1) => crate::sentence!("{} keeps {}.", names, remaining),
-                (true, _) => crate::sentence!("{} keep {}.", names, remaining),
-                (false, _) => crate::sentence!("{} will then use {}.", names, remaining),
-            }
-        }
-        KeptBy::Links if keeps => crate::sentence!("Existing links keep {}.", remaining),
-        KeptBy::Links => crate::sentence!("Existing links will then use {}.", remaining),
+/// What the encounters that use one of two files do after the other gets a new identity.
+pub fn duplicate_consequence(users: &[String], remaining: &str, keeps: bool) -> String {
+    let names = crate::library::name_list(users);
+    match (keeps, users.len()) {
+        (true, 1) => format!("{names} keeps {remaining}."),
+        (true, _) => format!("{names} keep {remaining}."),
+        (false, _) => format!("{names} will then use {remaining}."),
     }
 }
 

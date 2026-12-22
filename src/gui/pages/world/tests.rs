@@ -3,7 +3,6 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
-use crate::design::outcome::Verb;
 use crate::fixtures::Seed;
 use crate::gui::harness::{self, Query, Shell};
 use crate::gui::kit::{self, probe};
@@ -219,8 +218,8 @@ fn world_list_and_new_npc() {
     let file = shell.campaign().path.join("NPCs/Watchkeeper.md");
     assert!(file.exists(), "Create NPC writes {file:?}");
     shell.reload_index(None);
-    let undo = undo_words(Verb::Create, "Watchkeeper");
-    shell.expect_unclipped(&undo);
+    let undo = "Undo create Watchkeeper";
+    shell.expect_unclipped(undo);
     let watchkeeper = shell.selected_world_note().unwrap();
     let marked = |shell: &mut Shell| {
         let row =
@@ -245,13 +244,13 @@ fn world_list_and_new_npc() {
     assert!(!title(&mut shell), "another note's title has none");
     shell.click_starting("Watchkeeper · ");
     assert!(title(&mut shell), "the title has the mark again");
-    shell.click(&undo);
+    shell.click(undo);
     assert!(file.exists() && title(&mut shell));
     shell.click("Save status");
     shell.reload_index(None);
     assert!(!marked(&mut shell), "Save clears the row's mark");
     assert!(!title(&mut shell), "and the title's");
-    shell.expect_no_target(&undo, "Save ended the creation result");
+    shell.expect_no_target(undo, "Save ended the creation result");
     list_tools(world("world-list", size(px(960.), px(1080.))));
     let mut shell = world_over("world-first", Seed::Campaign, default_size());
     shell.expect_bounds(
@@ -292,8 +291,8 @@ fn world_list_and_new_npc() {
             .open_log(campaign.id, story, "The crossing", "Keep my line")
     });
     look_up(&mut shell, "The guild");
-    let undo = undo_words(Verb::Create, "The guild");
-    shell.expect_unclipped(&undo);
+    let undo = "Undo create The guild";
+    shell.expect_unclipped(undo);
 
     // A group inside an encounter and its separate loot list can both
     // have links that are absent from the encounter's notes on disk.
@@ -313,7 +312,7 @@ fn world_list_and_new_npc() {
         app.encounters.new_owned_group();
         write(&mut app.encounters, "Wait for [[The guild]]");
     });
-    shell.click(&undo);
+    shell.click(undo);
     shell.settle();
     assert!(
         file.exists(),
@@ -324,11 +323,11 @@ fn world_list_and_new_npc() {
         app.encounters
             .edit_encounter(|draft| draft.loot = vec!["A token of [[The guild]]".into()]);
     });
-    shell.click(&undo);
+    shell.click(undo);
     shell.settle();
     assert!(file.exists(), "the loot link still needs this note");
     shell.update_app(|app| app.encounters.edit_encounter(|draft| draft.loot.clear()));
-    shell.click(&undo);
+    shell.click(undo);
     shell.settle();
     shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
@@ -843,17 +842,8 @@ fn world_facts_questions_tick_and_undo() {
     shell.reload_index(None);
     shell.click_starting("Resolved ");
     shell.expect_unclipped("Reopen: Can a horn ring be sold?");
-    let undo = undo_words(Verb::Tick, "“Can a horn ring be sold?”");
-    let undo = shell
-        .bounds(&undo)
-        .map(|_| undo.clone())
-        .unwrap_or_else(|| format!("{undo} in Horn Rings"));
-    shell.click(&undo);
+    shell.click_starting("Undo tick “Can a horn ring be sold?”");
     expect_disk(&path, &open, "Undo tick");
-}
-
-fn undo_words(verb: Verb, object: &str) -> String {
-    crate::design::outcome::UndoStep::of(verb, object).label()
 }
 
 #[test]
@@ -881,7 +871,7 @@ fn world_held_npc_row_discard_and_undo() {
     );
     shell.click("Discard");
     assert!(shell.read_app(|app| app.world_page.held_npc().is_none()));
-    let undo = undo_words(Verb::Discard, &name);
+    let undo = format!("Undo discard of {name}");
     shell.expect_bounds(&undo, &format!("Discard has {undo:?}"));
     shell.click(&undo);
     assert_eq!(
@@ -946,12 +936,12 @@ fn world_held_npc_row_discard_and_undo() {
         "Save NPC writes the DM's name"
     );
     shell.settle();
-    let undo = undo_words(Verb::Create, "Wren Hallow");
-    shell.expect_unclipped(&undo);
-    shell.click(&undo);
+    let undo = "Undo create Wren Hallow";
+    shell.expect_unclipped(undo);
+    shell.click(undo);
     assert!(!shell.campaign().path.join("People/Wren Hallow.md").exists());
     assert_eq!(held(&mut shell), saved);
-    shell.expect_no_target(&undo, "one Undo restores the card");
+    shell.expect_no_target(undo, "one Undo restores the card");
     shell.click("NPC manner");
     shell.press("enter");
     shell.settle();
@@ -963,7 +953,7 @@ fn world_held_npc_row_discard_and_undo() {
     let wren_id = shell.read_app(|app| app.lookup.current_id().unwrap());
     let wren = shell.campaign().path.join("People/Wren Hallow.md");
     let written = std::fs::read(&wren).unwrap();
-    shell.click(&undo);
+    shell.click(undo);
     assert_eq!(
         std::fs::read(&wren).ok(),
         Some(written),
@@ -973,7 +963,7 @@ fn world_held_npc_row_discard_and_undo() {
     shell.click("Close Lookup");
     shell.click("Save NPC");
     shell.show_note(wren_id);
-    shell.click(&undo);
+    shell.click(undo);
     assert!(!wren.exists(), "saving the newer card frees World’s slot");
     assert_eq!(held(&mut shell), saved, "retry restores Wren’s edited card");
 }
@@ -1060,12 +1050,12 @@ fn world_edit_round_trip() {
     shell.click("Use disk version");
     expect_disk(&path, &outside, "Reload writes nothing");
     assert!(!shell.has_target("Use disk version"));
-    let undo = undo_words(Verb::Discard, "Status");
+    let undo = "Undo discard of Status";
     shell.reload_index(Some(faction));
     shell.click("Change Place");
     shell.press("escape");
-    shell.expect_unclipped(&undo);
-    shell.click(&undo);
+    shell.expect_unclipped(undo);
+    shell.click(undo);
     assert!(shell.read_app(|app| {
         app.world_page.reader.field_words(InlineField::Status) == Some("ready now later")
     }));
@@ -1152,7 +1142,7 @@ fn world_fields_are_written_in_place() {
         shell.choose_menu("Make NPC…", "Make NPC");
         shell.reload_index(Some(story));
         assert!(read_note(&story_file).contains("splat_type: npc"));
-        shell.click(&undo_words(Verb::Change, "Type"));
+        shell.click("Undo change to Type");
         expect_disk(&story_file, &before, "Undo the type");
 
         shell.reload_index(None);
@@ -1161,7 +1151,7 @@ fn world_fields_are_written_in_place() {
         shell.press("enter");
         assert!(read_note(&file).contains("[[Bridge Watch]]"));
         shell.reload_index(Some(watch));
-        shell.click(&undo_words(Verb::Add, "member"));
+        shell.click("Undo add member");
         expect_disk(&file, &saved, "Undo the member");
         shell.reload_index(Some(watch));
         shell.type_in("Change Leader", "Nerava");
@@ -1172,8 +1162,8 @@ fn world_fields_are_written_in_place() {
         let npc = root.join("NPCs/Nerava.md");
         let guild = root.join("Organizations/Bridge Watch.md");
         assert!(read_note(&guild).contains("[[Nerava]]"));
-        let undo = undo_words(Verb::Change, "Leader");
-        shell.click(&undo);
+        let undo = "Undo change to Leader";
+        shell.click(undo);
         assert!(!npc.exists(), "retry removes Nerava, lookup={lookup}");
         assert!(read_note(&guild).contains("[[Reed]]"));
     }
@@ -1536,7 +1526,7 @@ fn world_text_is_written_where_it_is_read() {
         draft(&mut shell, iselle).is_some_and(|words| !words.contains("Lost?")),
         "4: Reload takes the file's words"
     );
-    shell.click(&undo_words(Verb::Reload, "Iselle"));
+    shell.click("Undo reload Iselle");
     assert!(
         draft(&mut shell, iselle).is_some_and(|words| words.contains("Lost?")),
         "4: Undo reload gives the words back"
@@ -1955,7 +1945,7 @@ fn plain_note_properties(shell: &mut Shell) {
         before,
         "the first choice keeps the note plain"
     );
-    let undo_type = undo_words(Verb::Change, "Type");
+    let undo_type = "Undo change to Type";
     let mut board = crate::canvas::Board::create(&shell.campaign().path, "Harbor").unwrap();
     board.add("Harbor Log.md", None, 20, 40, 240, 280).unwrap();
     shell.choose_menu("Make NPC…", "Make NPC");
@@ -1963,18 +1953,18 @@ fn plain_note_properties(shell: &mut Shell) {
     let assigned = note_id(shell, "Harbor Log");
     assert_ne!(assigned, harbor);
     assert_eq!(shell.selected_world_note(), Some(assigned));
-    shell.expect_unclipped(&undo_type);
+    shell.expect_unclipped(undo_type);
     let card = board
         .add("Harbor Log.md", Some(assigned), 300, 40, 240, 280)
         .unwrap();
-    shell.click(&undo_type);
+    shell.click(undo_type);
     shell.settle();
     assert!(
         drawn(shell, "Harbor.canvas"),
         "the board needs the assigned ID"
     );
     board.remove_card(&card).unwrap();
-    shell.click(&undo_type);
+    shell.click(undo_type);
     shell.reload_index(Some(harbor));
     assert_eq!(shell.selected_world_note(), Some(harbor));
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -2303,7 +2293,7 @@ fn world_log_and_inline_fields_in_lookup() {
     assert!(log_open(&mut shell), "Escape keeps a typed Log line");
     shell.click("Discard Log line");
     assert!(!log_open(&mut shell), "discard closes the field");
-    shell.click(&undo_words(Verb::Discard, "Log line"));
+    shell.click("Undo discard of Log line");
     assert!(log_open(&mut shell));
     shell.click("Discard Log line");
     shell.press("escape");
@@ -2317,7 +2307,7 @@ fn world_log_and_inline_fields_in_lookup() {
     shell.type_in("Change Status", "Ready");
     shell.click("Discard status");
     shell.expect_no_target("Save status", "discard closes the field");
-    shell.click(&undo_words(Verb::Discard, "Status"));
+    shell.click("Undo discard of Status");
     shell.press("escape");
     assert!(
         shell.lookup_open()
@@ -2601,9 +2591,9 @@ fn world_note_deleted() {
     shell.click(&discard_of(gate));
     assert_eq!(unsaved(&mut shell), 0, "9: Discard lets the words go");
     shell.click("1 older result");
-    shell.click(&undo_words(Verb::Discard, "Bellkeeper"));
+    shell.click("Undo discard of Bellkeeper");
     assert_eq!(unsaved(&mut shell), 1, "X4: A's Undo gives A's words back");
-    shell.click(&undo_words(Verb::Discard, "Gatekeeper"));
+    shell.click("Undo discard of Gatekeeper");
     assert_eq!(unsaved(&mut shell), 2, "9: its Undo gives them back");
     std::fs::write(&bell_path, &bell_file).unwrap();
     shell.open_note(bell);
@@ -3079,7 +3069,7 @@ fn world_answers_stay_with_their_questions() {
     shell.expect_no_target("Answer Who sent Ira?", "an answer opens once");
     shell.click("Discard answer to Has Esen arrived?");
     shell.expect_unclipped("Resolve: Has Esen arrived?");
-    shell.click(&undo_words(Verb::Discard, "Has Esen arrived?"));
+    shell.click("Undo discard of Has Esen arrived?");
     shell.expect_unclipped("Save answer to Has Esen arrived?");
     shell.show_note(esen);
     shell.expect_unclipped("Save answer to Has Esen arrived?");
@@ -3149,7 +3139,7 @@ fn a_thread_draft_belongs_to_its_note() {
     shell.press("escape");
     shell.expect_bounds("Thread", "Escape keeps the words");
     shell.click("Discard thread on Ira");
-    shell.click(&undo_words(Verb::Discard, "thread on Ira"));
+    shell.click("Undo discard of thread on Ira");
     show(&mut shell, esen);
     shell.expect_no_target("Thread", "Ira's thread is Ira's");
     let mut shell = shell.reopen(NAME);
@@ -3432,9 +3422,9 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     shell.press("escape");
     shell.expect_unclipped("Discard Log line");
     shell.click("Discard Log line");
-    let undo = undo_words(Verb::Discard, "Log line");
-    shell.expect_unclipped(&undo);
-    shell.click(&undo);
+    let undo = "Undo discard of Log line";
+    shell.expect_unclipped(undo);
+    shell.click(undo);
     shell.click("Log line for The seal");
     shell.press("enter");
     shell.settle();
@@ -3503,8 +3493,8 @@ fn world_file_commands() {
         }),
         "the old name is an alias"
     );
-    let undo = undo_words(Verb::Rename, "Arin");
-    shell.click(&undo);
+    let undo = "Undo rename Arin";
+    shell.click(undo);
     assert_eq!(
         shell.clipboard_text().as_deref(),
         Some("[[Aryn]]"),
@@ -3516,11 +3506,11 @@ fn world_file_commands() {
     shell.click(&row(id));
     shell.press("delete");
     assert!(!path.exists(), "Delete acts on the focused row");
-    let undo = undo_words(Verb::Delete, "Aryn");
-    shell.expect_unclipped(&undo);
+    let undo = "Undo delete Aryn";
+    shell.expect_unclipped(undo);
     let next = note_id(shell, "Guard 01");
     assert_eq!(shell.selected_world_note(), Some(next));
-    shell.click(&undo);
+    shell.click(undo);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(shell.selected_world_note(), Some(id));
     shell.click_through(&["New ▾", "Note…"]);
