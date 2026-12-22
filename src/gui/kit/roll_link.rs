@@ -78,10 +78,6 @@ pub(crate) fn armed_actions(
             .map(|(at, &(words, action))| {
                 let button = if action.continues() {
                     super::Button::secondary(id(at), words).reserve_label("Reroll damage")
-                } else if action == ArmedAction::HalfMade {
-                    super::Button::quiet(id(at), "Half on save")
-                        .name(words)
-                        .hint(words)
                 } else {
                     super::Button::quiet(id(at), words)
                 };

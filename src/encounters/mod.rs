@@ -344,7 +344,7 @@ impl Encounters {
             Some((Ok(snapshot), basis)) => {
                 self.install(snapshot, basis);
                 if let Some(active) = self.active.clone().filter(|_| !first) {
-                    self.read_run_list(&active, None);
+                    self.read_run_list(&active, false);
                 }
             }
             Some((Err(error), basis)) => {

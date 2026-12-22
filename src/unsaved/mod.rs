@@ -708,8 +708,9 @@ impl Splat {
         if run.pending_sync() {
             let loss = run.sync_loss();
             let loses = loss.is_some();
-            let conflict = run.strip().conflict.filter(|_| !loses);
-            let advice = conflict.and_then(|_| run.conflict_advice(false));
+            let conflict = run.sync_name(splat_party::combat_sync::SyncState::Conflict);
+            let conflict = conflict.filter(|_| !loses);
+            let advice = conflict.map(|_| crate::encounter_run::view::CONFLICT_ADVICE);
             let mut words: Vec<_> = loss.into_iter().chain(advice.map(str::to_owned)).collect();
             let kept = run.sync_names(|sync| sync.unconfirmed() && !sync.unsent_only_here());
             if !kept.is_empty() && advice.is_none() {

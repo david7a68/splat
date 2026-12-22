@@ -38,7 +38,7 @@ fn add_from_switcher(shell: &mut Shell) {
 }
 #[test]
 fn switcher_and_folder_locks_name_the_available_exit() {
-    use crate::gui::pages::run::test_open::{open_saved, start};
+    use crate::gui::pages::run::tests_open::{open_saved, start};
     let mut shell = Shell::new("settings-fight-lock", Seed::Groups);
     let original = shell.campaign().id;
     let removed = shell.read_app(|app| app.campaigns.all()[2].clone());

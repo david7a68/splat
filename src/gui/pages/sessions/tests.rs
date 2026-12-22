@@ -1772,7 +1772,7 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
     let mut shell = Shell::new("play-combat", Seed::Campaign);
     new_session_on_page(&mut shell, "Today");
     let today = shell.selected_session().unwrap();
-    crate::gui::pages::run::test_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
+    crate::gui::pages::run::tests_open::start(&mut shell, "Encounters/Shrine of Cinders.md");
     assert_eq!(shell.played_session(), None);
     assert!(shell.read_app(|app| app.sessions.play_lock().is_none()));
     shell.update_and_notify(|root| {
@@ -1820,7 +1820,7 @@ fn recording_from_another_session_keeps_the_fight_until_pause() {
         set_note(shell, &long_note("## What happened\n\nWait until dark."));
         assert_eq!(shell.played_session(), None);
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(ferry));
-        crate::gui::pages::run::test_open::open_saved(shell, crate::fixtures::RUN);
+        crate::gui::pages::run::tests_open::open_saved(shell, crate::fixtures::RUN);
         assert_eq!(shell.played_session(), Some(ferry));
         shell.update_app(|app| app.processing.simulate_input("table.mic"));
         shell.click("Session");
@@ -7350,7 +7350,7 @@ fn notes_panel_beside_another_page() {
                 blank
             }
             Page::Run => {
-                crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+                crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
                 if !shell.read(|root| root.app.sessions.notes_open) {
                     shell.press("ctrl-j");
                 }
@@ -9603,7 +9603,7 @@ fn plan_fight_picker_search() {
     shell.capture("session-plan__06-group-menu__960x1080");
     let group = crate::fixtures::GROUP_GOBLINS;
     shell.click(group);
-    crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
     let (id, before) = shell.read_run(|run| {
         let group = run
             .groups
@@ -9622,7 +9622,7 @@ fn plan_fight_picker_search() {
     assert!(
         shell.read_run(|run| {
             run.state().participants.len() == before
-                && run.group_totals.get(&id).is_some_and(|words| words == "13")
+                && run.typed(&id.to_string(), crate::encounter_run::Field::Total) == Some("13")
         }),
         "the chosen group takes the keyboard without joining"
     );
@@ -10129,7 +10129,7 @@ fn prep_to_table() {
         ("Sable Harrowgate", "13"),
     ];
     // The shell's dice come from its name (`first_uuid`): this name rolls the cultists 11, so
-    // Oren's typed 11 ties with them (`⚠ 3 tied`).
+    // Oren's typed 11 ties with them.
     let mut shell = Shell::new("prep-to-table-6", Seed::Campaign);
     shell.update(|root, _, cx| {
         let campaign = root.app.campaigns.active_campaign().unwrap().clone();
@@ -10153,8 +10153,8 @@ fn prep_to_table() {
     shell.click("Correct");
     let (panel, selected) = shell.read_run(|run| {
         (
-            run.page.panel(),
-            run.state().participants[run.page.selected()].name.clone(),
+            run.page.panel,
+            run.state().participants[run.page.selected].name.clone(),
         )
     });
     assert_eq!(panel, crate::encounter_run::Panel::Record);
@@ -10184,7 +10184,7 @@ fn prep_to_table() {
     // With values of one and four digits (HP 9 of 1,000), each Clear still starts at one x.
     shell.update_and_notify(|root| {
         let run = root.app.encounters.run_mut().unwrap();
-        let at = run.page.selected();
+        let at = run.page.selected;
         run.run_command(crate::encounter_run::Command::Health(
             at,
             Some(9),
@@ -10286,9 +10286,6 @@ fn prep_to_table() {
             "{player} has {total}: {totals:?}"
         );
     }
-    // Oren's 11 ties with the cultists' shared 11, and Setup says so under its title: the note's
-    // name is its count (`run::setup`), so "3 tied" is Oren and both cultists.
-    shell.expect_bounds("3 tied", "Setup shows the tie note");
     // Each initiative field shows its two digits whole.
     for (player, total) in PLAYERS {
         let room = shell

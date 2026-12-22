@@ -724,7 +724,7 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
 fn an_open_fight_links_to_its_run_and_a_crash_makes_no_second_event() {
     const NAME: &str = "timeline-open-fight";
     let mut shell = Shell::new(NAME, Seed::Campaign);
-    crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
+    crate::gui::pages::run::tests_open::open_saved(&mut shell, crate::fixtures::RUN);
     shell.update(|root, _, cx| root.show_page(crate::Page::Timeline, cx));
     let run = shell.read_run(|run| run.id());
     let of_run = |shell: &mut Shell| {

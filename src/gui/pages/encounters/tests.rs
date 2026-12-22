@@ -318,8 +318,8 @@ fn history_opens_a_run_in_place() {
         reload(shell);
     };
     unread_run(&mut shell);
-    let words = "Splat cannot read Broken run.json in the run folder as a run of this campaign. \
-                 Whether it holds an unfinished fight is unknown.";
+    let words =
+        "Splat cannot read Broken run.json in the run folder. It can hold an unfinished fight.";
     assert!(shown(&mut shell, words));
     shell.capture("encounter-history__03-unreadable-run__1200x800");
     shell.type_in("Search encounters, groups and fights by name", "goblin");
@@ -2611,7 +2611,7 @@ fn list_formats_group() {
         shell.click("Bridge guards");
         shell.expect_contains("HP lots");
         list_capture(shell, size, "07-group-in-plan");
-        crate::gui::pages::run::test_open::open_saved(shell, crate::fixtures::RUN);
+        crate::gui::pages::run::tests_open::open_saved(shell, crate::fixtures::RUN);
         shell.click("Add to fight");
         shell.type_in("Find a group", "Bridge guards");
         shell.expect_contains("HP lots");
@@ -2677,14 +2677,9 @@ fn list_formats_roster() {
         assert_eq!(fs::read_to_string(&path).unwrap(), bad);
         shell.click("Back to encounters");
         fs::write(&path, &text).unwrap();
-        crate::gui::pages::run::test_open::start(shell, file);
+        crate::gui::pages::run::tests_open::start(shell, file);
         fs::write(&path, &bad).unwrap();
-        shell.update_app(|app| {
-            app.encounters
-                .run_mut()
-                .unwrap()
-                .guard_campaign(&campaign.path)
-        });
+        shell.update_and_notify(|_| {});
         shell.settle();
         shell.expect_contains("HP lots");
         assert!(shell.read_run(|run| {

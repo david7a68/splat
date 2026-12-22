@@ -269,11 +269,11 @@ pub(crate) fn with_plan<R>(
         group_blocked,
         group_open,
         arrivals_open,
-        arrivals_source: encounters.run().map(crate::encounter_run::Run::source),
+        arrivals_source: encounters.run().map(|run| run.source),
         blocked,
         run_directory,
         open_encounter: app.timeline.open_id().and_then(|_| {
-            let source = encounters.run()?.source();
+            let source = encounters.run()?.source;
             kept.names.run_fight(source).map(|at| fights[at].id)
         }),
     };

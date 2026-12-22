@@ -53,7 +53,7 @@ pub(super) fn pane(
         })
     );
     if !past {
-        root.app.encounters.show_history(None, false);
+        root.app.encounters.show_history(None);
     }
     let Some(row) = row else {
         let words = "Select an encounter, group or fight to see its details.";
@@ -322,17 +322,15 @@ fn past_fight(
         .child(kit::status(&status))
         .child(kit::secondary_text(read.end_reason.clone()));
     body = body.child(status).child(kit::gap(S));
-    body = body.child(
-        match page.show_history(Some(read.id), encounter.is_some()) {
-            Some(words) => kit::secondary_text(words),
-            None => div().flex().child(
-                kit::Button::secondary(name_id(format!("continue:{path}")), "Continue fight")
-                    .icon(icons::RUN)
-                    .blocked(*blocked)
-                    .on_click(act(cx, ListAction::ContinueFight(target.clone()))),
-            ),
-        },
-    );
+    body = body.child(match page.show_history(Some(read.id)) {
+        Some(words) => kit::secondary_text(words),
+        None => div().flex().child(
+            kit::Button::secondary(name_id(format!("continue:{path}")), "Continue fight")
+                .icon(icons::RUN)
+                .blocked(*blocked)
+                .on_click(act(cx, ListAction::ContinueFight(target.clone()))),
+        ),
+    });
     body = body.child(final_state(read, window));
     if !log {
         return body;

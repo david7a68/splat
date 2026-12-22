@@ -762,7 +762,7 @@ fn a_fight_with_one_creature_uses_only_the_encounter_that_it_would_write() {
         let run = desk.page.run.take().expect("a fight");
         fs::remove_file(run.path().unwrap()).unwrap();
         let names = desk.page.saved_names();
-        (run.source(), names.len())
+        (run.source, names.len())
     };
     let first = start(&mut desk);
     assert_eq!(start(&mut desk), first, "the same encounter again");
@@ -1441,16 +1441,17 @@ fn a_saved_fight_opens_beside_the_draft_and_history_writes_nothing() {
     let run = desk.page.run_mut().unwrap();
     run.apply(Command::End("Won".into())).unwrap();
     // The end is not on disk yet: another fight does not take its place.
-    run.fail_next_write();
+    fs::write(&path, b"outside").unwrap();
     let other = String::from_utf8(bytes).unwrap();
     let other = other.replace(&id.to_string(), &Uuid::new_v4().to_string());
     fs::write(&copy, other).unwrap();
     desk.page.open_saved_run(&copy, &active);
     let why = desk.page.take_refusal().unwrap();
-    assert!(why.contains("The disk is full"), "{why}");
+    assert!(why.contains("changed on disk"), "{why}");
+    assert_eq!(fs::read(&path).unwrap(), b"outside");
     let run = desk.page.run_mut().unwrap();
     assert!(run.ended() && run.id() == id);
-    run.autosave();
+    run.keep_this_run().unwrap();
     fs::remove_file(&copy).unwrap();
     desk.page.close_shown_run(&active, false);
     let ended = fs::read(&path).unwrap();

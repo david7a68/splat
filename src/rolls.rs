@@ -849,7 +849,6 @@ impl ArmedView {
 pub enum ArmedAction {
     RollForThem,
     RollDamage,
-    HalfMade,
     Stop,
 }
 

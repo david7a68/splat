@@ -8,11 +8,11 @@ mod reader;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use crate::Page;
 use crate::design::Acts;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::library::{FileId, Form, Query, Reading, World};
 use crate::lookup::ContentIndex;
-use crate::{Page, encounter_run::StepOwner};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Pixels, ScrollHandle,
     Styled, Window, div, px,
@@ -21,22 +21,14 @@ pub(crate) use reader::dismiss_more;
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
-/// What the last addition changed: its result ends with it.
-#[derive(PartialEq)]
-enum AddedTo {
-    /// The draft, and the result of its new row.
-    Draft(Uuid, crate::design::ResultOrder),
-    Fight(StepOwner),
-}
-
 /// The place whose folders a form offers: the field, the folder and the kind of entry.
 type FolderKey = (&'static str, PathBuf, Option<String>);
 
 #[derive(Default)]
 pub struct State {
-    /// The result of an addition to the fight or to the open encounter draft.
+    /// The result of an addition to the open encounter draft. It ends with the new row there.
     added: Acts<SplatRoot>,
-    added_to: Option<AddedTo>,
+    added_to: Option<(Uuid, crate::design::ResultOrder)>,
     keys: kit::KeyList,
     sections: kit::KeyList,
     scroll: ScrollHandle,
@@ -150,7 +142,7 @@ fn add_to_draft(root: &mut SplatRoot, key: Uuid, id: Uuid, name: &str, place: &s
     };
     let state = &mut root.pages.library;
     state.added.clear();
-    state.added_to = Some(AddedTo::Draft(key, row));
+    state.added_to = Some((key, row));
     let words = format!("Added “{name}” from {place} to “{draft}”.");
     state
         .added
@@ -168,24 +160,14 @@ fn add_to_draft(root: &mut SplatRoot, key: Uuid, id: Uuid, name: &str, place: &s
     true
 }
 
-fn newest_step(root: &SplatRoot) -> Option<StepOwner> {
-    use crate::design::results::Kept as _;
-    let run = root.app.encounters.run()?;
-    Some(run.newest_step_result()?.value().owner())
-}
-
 /// The results of the page, under the reader and under a form.
 fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let encounters = &root.app.encounters;
-    let current = match &root.pages.library.added_to {
-        Some(AddedTo::Draft(key, row)) => {
-            let mut acts = encounters.row_acts.newest_first();
-            let to = encounters.library_destination();
-            to.is_some_and(|to| to.0 == *key) && acts.any(|act| act.id == *row)
-        }
-        Some(AddedTo::Fight(step)) => newest_step(root).as_ref() == Some(step),
-        None => false,
-    };
+    let current = root.pages.library.added_to.is_some_and(|(key, row)| {
+        let mut acts = encounters.row_acts.newest_first();
+        let to = encounters.library_destination();
+        to.is_some_and(|to| to.0 == key) && acts.any(|act| act.id == row)
+    });
     if !current {
         root.pages.library.added.clear();
         root.pages.library.added_to = None;
@@ -200,6 +182,22 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
         |root| root,
         |root| &mut root.pages.library.added,
     );
+    let joined = root.app.encounters.run().map(|run| &run.added);
+    lines.extend(kit::acts::guarded(
+        "library-fight-add",
+        &scope,
+        joined.and_then(|joined| joined.of("library")),
+        cx,
+        |root| {
+            let run = root.app.encounters.run_mut();
+            run.expect("the fight that shows its result")
+        },
+        |run| &mut run.added,
+        kit::acts::Guard {
+            blocked: None,
+            allow: |root| root.app.encounters.run().is_some(),
+        },
+    ));
     lines.extend(kit::acts(
         "library-acts",
         &scope,

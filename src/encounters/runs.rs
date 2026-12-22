@@ -71,7 +71,7 @@ impl Encounters {
             return Err(BLOCKED_BY_RUN.to_owned());
         }
         if let Some(run) = &mut self.run {
-            run.try_close_run()?;
+            run.close_run()?;
             self.close_shown_run(active, false);
         }
         Ok(())
@@ -82,9 +82,8 @@ impl Encounters {
             return;
         };
         let fault = run.remove_untouched_setup(pending_forms);
-        let closed = run.path().map(Path::to_owned);
         drop(run);
-        self.read_run_list(active, closed.as_deref());
+        self.read_run_list(active, true);
         if let Some(error) = fault {
             self.fail(error);
         }
@@ -97,7 +96,7 @@ impl Encounters {
 
     pub fn run_not_saved(&self) -> Option<String> {
         let run = self.run.as_ref().filter(|run| run.needs_save());
-        run.map(|run| run.strip().name)
+        run.map(|run| run.name.clone())
     }
 
     pub fn saved_files(&self) -> &SavedRuns {
@@ -133,9 +132,10 @@ impl Encounters {
     }
 
     pub fn pending_sync_names(&self) -> Vec<String> {
+        let waits = crate::combat_sync::CombatSync::pending_work;
         self.run
             .as_ref()
-            .map_or_else(Vec::new, Run::pending_sync_names)
+            .map_or_else(Vec::new, |run| run.sync_names(waits))
     }
 
     pub fn pending_sync(&self) -> bool {
@@ -154,7 +154,6 @@ impl Encounters {
     fn open_paused(&mut self, path: &Path, active: &Campaign) -> Result<(), String> {
         let mut run = Run::open(path, active.id)?;
         self.close_ended_run(active)?;
-        run.guard_campaign(&active.path);
         if let Some(carry) = &self.carry {
             run.rest_saved_setup(carry.rest_order);
         }
@@ -187,17 +186,14 @@ impl Encounters {
                 return self.fail(BLOCKED_BY_RUN);
             }
             match Run::open(path, active.id) {
-                Ok(mut run) => {
-                    run.guard_campaign(&active.path);
-                    self.install_run(run, RunEntry::Open);
-                }
+                Ok(run) => self.install_run(run, RunEntry::Open),
                 Err(error) => return self.fail(error),
             }
         } else {
             self.go_to_run = Some(RunEntry::Return);
         }
         if let Some(run) = self.run.as_mut().filter(|run| run.ended()) {
-            run.page.request_unend();
+            run.page.wants_unend = true;
         }
     }
 
@@ -206,10 +202,7 @@ impl Encounters {
             return;
         }
         match Run::open(path, campaign.id) {
-            Ok(mut run) => {
-                run.guard_campaign(&campaign.path);
-                self.install_run(run, RunEntry::Open);
-            }
+            Ok(run) => self.install_run(run, RunEntry::Open),
             Err(error) => self.fail(format!("The last open fight did not reopen: {error}")),
         }
     }
@@ -237,16 +230,12 @@ impl Encounters {
             self.history_blocked = self.history_shown.and_then(rule);
             self.continue_key = Some(key);
         }
-        if let Some(run) = &mut self.run {
-            run.answer_still_stands();
-        }
     }
 
-    /// Why the ended fight shown in History cannot go on. `reusable`: its encounter exists.
-    pub fn show_history(&mut self, run: Option<Uuid>, reusable: bool) -> Option<&'static str> {
+    /// Why the ended fight shown in History cannot go on.
+    pub fn show_history(&mut self, run: Option<Uuid>) -> Option<&'static str> {
         self.history_shown = run;
-        let why = self.history_blocked?;
-        Some(crate::encounter_run::continue_reason(why, reusable))
+        self.history_blocked
     }
 
     pub fn tick_sync(
@@ -269,11 +258,18 @@ impl Encounters {
         let Some(run) = &mut self.run else {
             return;
         };
-        if let Some(snapshot) = &self.snapshot {
-            run.set_roster_names(snapshot.revision, &snapshot.known_names);
+        if let Some(snapshot) = &self.snapshot
+            && !run.reads_from(snapshot.revision)
+        {
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
-            run.set_creatures(snapshot.run_creatures());
+            run.creatures = Arc::clone(snapshot.run_creatures());
             run.party = Some(Arc::clone(snapshot.run_party()));
+            let template = snapshot.templates.first_with_id(run.source);
+            let source = template.zip(self.active.as_ref());
+            run.set_roster(
+                source.map(|(template, campaign)| (campaign.path.clone(), template.path.clone())),
+                &snapshot.known_names,
+            );
         }
         run.planned = planned;
     }
@@ -286,12 +282,12 @@ impl Encounters {
     }
 
     pub fn read_runs_again(&mut self, active: &Campaign) {
-        self.read_run_list(active, None);
+        self.read_run_list(active, false);
     }
 
-    pub(super) fn read_run_list(&mut self, active: &Campaign, written: Option<&Path>) {
+    pub(super) fn read_run_list(&mut self, active: &Campaign, written: bool) {
         if let Some(snapshot) = &mut self.snapshot {
-            snapshot.read_runs(active, written.map_or(Again::Changes, Again::Wrote));
+            snapshot.read_runs(active, Again::Changes { written });
         }
         self.note_run_folder();
     }
@@ -315,15 +311,13 @@ impl Encounters {
     }
 
     pub(super) fn follow_run_folder(&mut self) {
-        let copied = self.run.as_mut().and_then(|run| {
-            run.copied.take().filter(|seen| seen.holds())?;
-            run.path().map(Path::to_owned)
-        });
+        let copied = self.run.as_mut().and_then(|run| run.copied.take());
+        let copied = copied.is_some_and(|seen| seen.holds());
         let changed = |snapshot: &Snapshot| !snapshot.runs.seen.holds();
-        if (copied.is_some() || self.snapshot.as_ref().is_some_and(changed))
+        if (copied || self.snapshot.as_ref().is_some_and(changed))
             && let Some(active) = self.active.clone()
         {
-            self.read_run_list(&active, copied.as_deref());
+            self.read_run_list(&active, copied);
         }
     }
 
@@ -398,7 +392,7 @@ impl Encounters {
             (Some(_), false) => waits.map(str::to_owned),
             (None, _) => new.clone(),
         };
-        let follows = run.is_some_and(|run| run.source() == draft.id);
+        let follows = run.is_some_and(|run| run.source == draft.id);
         Some(Start {
             word: if self.encounter_dirty() { saving } else { plain },
             reserve: saving,
@@ -526,7 +520,6 @@ impl Encounters {
         run.set_inspiration(options.rules.inspiration());
         let folder = snapshot.runs_directory(campaign)?;
         run.configure_storage(campaign.id, &folder, options.rules.initiative.clone())?;
-        run.guard_campaign(&campaign.path);
         if draft.more.combat_sync && campaign.dndbeyond_campaign_id.is_some() {
             run.keep_party_synced();
         }

@@ -1,3 +1,4 @@
+//! Saved encounter runs and the rules that change their combat state.
 pub mod effect;
 
 use crate::content::{
@@ -13,7 +14,6 @@ use splat_content::dice::Random;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Read,
     path::Path,
     sync::Arc,
 };
@@ -43,20 +43,11 @@ impl Grouping {
         Self::Explicit,
     ];
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Initiative {
     pub grouping: Grouping,
     pub roster_ties: bool,
 }
-impl Default for Initiative {
-    fn default() -> Self {
-        Self {
-            grouping: Grouping::Identical,
-            roster_ties: false,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InitiativeBy {
@@ -89,6 +80,7 @@ pub struct Participant {
     pub definition: Arc<Entry>,
     pub initial: Mapping,
     pub max_hp: Option<i64>,
+    /// Only `set_hp` changes it, so that HP from 0 clears the death saves.
     hp: Option<i64>,
     pub temporary_hp: i64,
     pub armor_class: Option<i64>,
@@ -98,12 +90,19 @@ pub struct Participant {
     pub shared_roll: Option<String>,
     pub present: bool,
     pub conditions: Vec<Condition>,
-    #[serde(flatten)]
-    concentration: Concentration,
+    concentration: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    conc_saves: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conc_spell: Option<String>,
     pub successes: u8,
     pub failures: u8,
     pub notes: String,
+    /// The last values D&D Beyond confirmed for this participant, never unsent ones: the next
+    /// first read compares the run with these.
     pub combat_values: BTreeMap<String, serde_json::Value>,
+    /// What this participant began the run with. Until a first read there is no match, so a
+    /// difference from these is the DM's.
     pub started: SheetShadow,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Changes>,
@@ -149,123 +148,37 @@ impl SheetShadow {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "ConcentrationFile", into = "ConcentrationFile")]
-pub enum Concentration {
-    #[default]
-    Off,
-    On {
-        spell: Option<String>,
-        saves: Vec<u32>,
-    },
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct ConcentrationFile {
-    concentration: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    conc_saves: Vec<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    conc_spell: Option<String>,
-}
-impl TryFrom<ConcentrationFile> for Concentration {
-    type Error = &'static str;
-
-    fn try_from(file: ConcentrationFile) -> Result<Self, Self::Error> {
-        if !file.concentration {
-            if file.conc_saves.is_empty() && file.conc_spell.is_none() {
-                return Ok(Self::Off);
-            }
-            return Err("A spell or pending save needs concentration.");
-        }
-        if file.conc_saves.iter().any(|dc| !(10..=30).contains(dc)) {
-            return Err("A concentration save needs a DC from 10 to 30.");
-        }
-        Ok(Self::On {
-            spell: file.conc_spell,
-            saves: file.conc_saves,
-        })
-    }
-}
-impl From<Concentration> for ConcentrationFile {
-    fn from(concentration: Concentration) -> Self {
-        match concentration {
-            Concentration::Off => Self {
-                concentration: false,
-                conc_saves: Vec::new(),
-                conc_spell: None,
-            },
-            Concentration::On { spell, saves } => Self {
-                concentration: true,
-                conc_saves: saves,
-                conc_spell: spell,
-            },
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConcMove<'a> {
-    Mark,
-    Cast(&'a str),
-    End,
-}
-
 impl Participant {
     pub fn concentrates(&self) -> bool {
-        matches!(self.concentration, Concentration::On { .. })
+        self.concentration
     }
 
     pub fn conc_spell(&self) -> Option<&str> {
-        match &self.concentration {
-            Concentration::On { spell, .. } => spell.as_deref(),
-            Concentration::Off => None,
-        }
+        self.conc_spell.as_deref()
     }
 
     pub fn conc_saves(&self) -> &[u32] {
-        match &self.concentration {
-            Concentration::On { saves, .. } => saves,
-            Concentration::Off => &[],
+        &self.conc_saves
+    }
+
+    /// The end of concentration clears its spell and the saves it owes.
+    pub fn mark_concentration(&mut self, on: bool) {
+        self.concentration = on;
+        if !on {
+            self.conc_saves.clear();
+            self.conc_spell = None;
         }
     }
 
-    pub fn concentrate(&mut self, to: ConcMove<'_>) -> Option<String> {
-        match (to, &mut self.concentration) {
-            (ConcMove::Mark, Concentration::On { .. }) => None,
-            (ConcMove::Mark, off) => {
-                *off = Concentration::On {
-                    spell: None,
-                    saves: Vec::new(),
-                };
-                None
-            }
-            (ConcMove::Cast(cast), Concentration::On { spell, saves }) => {
-                let ended = spell.replace(cast.to_owned()).filter(|old| old != cast);
-                if ended.is_some() {
-                    saves.clear();
-                }
-                ended
-            }
-            (ConcMove::Cast(cast), off) => {
-                *off = Concentration::On {
-                    spell: Some(cast.to_owned()),
-                    saves: Vec::new(),
-                };
-                None
-            }
-            (ConcMove::End, concentration) => {
-                *concentration = Concentration::Off;
-                None
-            }
+    /// Concentrate on this spell, and return the other spell that this ends.
+    pub fn cast(&mut self, spell: &str) -> Option<String> {
+        self.concentration = true;
+        let old = self.conc_spell.replace(spell.to_owned());
+        let ended = old.filter(|old| old != spell);
+        if ended.is_some() {
+            self.conc_saves.clear();
         }
-    }
-
-    fn conc_saves_mut(&mut self) -> Option<&mut Vec<u32>> {
-        match &mut self.concentration {
-            Concentration::On { saves, .. } => Some(saves),
-            Concentration::Off => None,
-        }
+        ended
     }
 
     pub fn shown_name(&self) -> String {
@@ -399,7 +312,9 @@ impl Participant {
             shared_roll: None,
             present,
             conditions: conditions.clone(),
-            concentration: Concentration::Off,
+            concentration: false,
+            conc_saves: Vec::new(),
+            conc_spell: None,
             successes: counter("successes"),
             failures: counter("failures"),
             notes: String::new(),
@@ -528,15 +443,6 @@ pub fn some_names(names: &[&str]) -> String {
     }
 }
 
-fn names_need(names: &[&str], one: &str, many: &str) -> Option<String> {
-    let verb = match names.len() {
-        0 => return None,
-        1 => one,
-        _ => many,
-    };
-    Some(format!("{} {verb}.", some_names(names)))
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Found {
     pub value: i64,
@@ -544,11 +450,14 @@ pub struct Found {
     pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Phase {
+    #[default]
     Setup,
     Running,
-    Ended { outcome: String },
+    Ended {
+        outcome: String,
+    },
 }
 
 impl Phase {
@@ -562,7 +471,7 @@ impl Phase {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct State {
     pub participants: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Sides::is_empty")]
@@ -588,14 +497,10 @@ impl State {
     }
 
     pub fn take_damage(&mut self, dealt: impl IntoIterator<Item = (usize, i64)>) {
-        for (row, damage) in dealt {
-            if let Some(saves) = self
-                .participants
-                .get_mut(row)
-                .and_then(Participant::conc_saves_mut)
-                && damage > 0
-            {
-                saves.push((damage / 2).clamp(10, 30) as u32);
+        for (row, damage) in dealt.into_iter().filter(|(_, damage)| *damage > 0) {
+            let p = self.participants.get_mut(row);
+            if let Some(p) = p.filter(|p| p.concentration) {
+                p.conc_saves.push((damage / 2).clamp(10, 30) as u32);
             }
         }
     }
@@ -617,31 +522,26 @@ impl State {
             .conc_check(row)
             .ok_or("No concentration save is due for this participant.")?;
         let p = &mut self.participants[row];
-        if let Some(saves) = p.conc_saves_mut() {
-            saves.remove(0);
-        }
+        let who = p.shown_name();
         if made {
-            Ok(format!(
-                "{}: concentration save made (DC {dc}).",
-                p.shown_name()
-            ))
-        } else {
-            p.concentrate(ConcMove::End);
-            Ok(format!(
-                "{}: concentration save failed (DC {dc}). Concentration ends.",
-                p.shown_name()
-            ))
+            p.conc_saves.remove(0);
+            return Ok(format!("{who}: concentration save made (DC {dc})."));
         }
+        p.mark_concentration(false);
+        Ok(format!(
+            "{who}: concentration save failed (DC {dc}). Concentration ends."
+        ))
+    }
+
+    fn need(&self, what: &str, lacks: impl Fn(&Participant) -> bool) -> Option<String> {
+        let rows = self.participants.iter().filter(|p| lacks(p));
+        let names: Vec<&str> = rows.map(|p| p.name.as_str()).collect();
+        let verb = if names.len() == 1 { "needs" } else { "need" };
+        (!names.is_empty()).then(|| format!("{} {verb} {what}.", some_names(&names)))
     }
 
     pub fn unfit_for_combat(&self) -> Option<String> {
-        let names: Vec<&str> = self
-            .participants
-            .iter()
-            .filter(|p| !p.fit_for_combat())
-            .map(|p| p.name.as_str())
-            .collect();
-        names_need(&names, "needs valid HP", "need valid HP")
+        self.need("valid HP", |p| !p.fit_for_combat())
     }
 
     pub fn nobody_present(&self) -> bool {
@@ -652,15 +552,9 @@ impl State {
         if self.nobody_present() {
             return Some("Mark at least one participant present.".into());
         }
-        self.unfit_for_combat().or_else(|| {
-            let names: Vec<&str> = self
-                .participants
-                .iter()
-                .filter(|p| p.present && p.initiative.is_none())
-                .map(|p| p.name.as_str())
-                .collect();
-            names_need(&names, "needs initiative", "need initiative")
-        })
+        let unplaced = |p: &Participant| p.present && p.initiative.is_none();
+        self.unfit_for_combat()
+            .or_else(|| self.need("initiative", unplaced))
     }
 
     pub fn begin(&mut self, roster_ties: bool) -> Result<String, String> {
@@ -670,7 +564,7 @@ impl State {
         if let Some(reason) = self.not_ready() {
             return Err(reason);
         }
-        State::sort_initiative(self, roster_ties);
+        self.sort_initiative(roster_ties);
         self.cursor = self
             .order
             .iter()
@@ -693,18 +587,14 @@ impl State {
         }
         let ending = self.order[self.cursor];
         let (from, round) = (self.participants[ending].initiative, self.round);
-        Self::end_turn(self, roster_ties)?;
+        self.end_turn(roster_ties)?;
         let starting = self.order[self.cursor];
         let ended = effect::turn(self, effect::Edge::End, ending)?;
-        self.log
-            .extend(ended.into_iter().map(|stepped| stepped.line));
+        self.log.extend(ended.into_iter().map(|(line, _)| line));
         let mut said = effect::passed(self, from, self.round != round, starting);
-        for stepped in effect::turn(self, effect::Edge::Start, starting)? {
-            if stepped.roll.is_some() {
-                said.push(stepped.line);
-            } else {
-                self.log.push(stepped.line);
-            }
+        for (line, rolled) in effect::turn(self, effect::Edge::Start, starting)? {
+            let lines = if rolled { &mut said } else { &mut self.log };
+            lines.push(line);
         }
         let mut words = format!(
             "Round {}: {}{TURN}",
@@ -747,83 +637,61 @@ impl State {
         ))
     }
 
-    pub fn sort_initiative(state: &mut Self, roster_ties: bool) {
+    pub fn sort_initiative(&mut self, roster_ties: bool) {
         if roster_ties {
-            state.order = (0..state.participants.len()).collect();
+            self.order = (0..self.participants.len()).collect();
         }
-        state
-            .order
-            .sort_by_key(|i| std::cmp::Reverse(state.participants[*i].initiative));
+        let rows = &self.participants;
+        let total = |i: &usize| std::cmp::Reverse(rows[*i].initiative);
+        self.order.sort_by_key(total);
     }
-    pub fn goes_before(state: &Self, a: usize, b: usize, roster_ties: bool) -> bool {
-        let (x, y) = (
-            state.participants[a].initiative,
-            state.participants[b].initiative,
-        );
-        x > y || (roster_ties && x == y && a < b)
+    fn goes_before(&self, a: usize, b: usize, roster_ties: bool) -> bool {
+        let total = |row: usize| self.participants[row].initiative;
+        total(a) > total(b) || (roster_ties && total(a) == total(b) && a < b)
     }
-    pub fn in_place(state: &Self, at: usize, roster_ties: bool, skip: Option<usize>) -> bool {
-        let index = state.order[at];
+    pub fn in_place(&self, at: usize, roster_ties: bool, skip: Option<usize>) -> bool {
+        let index = self.order[at];
         let others = |i: &&usize| Some(**i) != skip;
-        let after_previous = state.order[..at]
-            .iter()
-            .rfind(others)
-            .is_none_or(|previous| !Self::goes_before(state, index, *previous, roster_ties));
-        let before_next = state.order[at + 1..]
-            .iter()
-            .find(others)
-            .is_none_or(|next| !Self::goes_before(state, *next, index, roster_ties));
-        after_previous && before_next
+        let previous = self.order[..at].iter().rfind(others);
+        let next = self.order[at + 1..].iter().find(others);
+        !previous.is_some_and(|previous| self.goes_before(index, *previous, roster_ties))
+            && !next.is_some_and(|next| self.goes_before(*next, index, roster_ties))
     }
-    pub fn moves_after_turn(state: &Self) -> Option<usize> {
-        (state.phase == Phase::Running && !Self::in_place(state, state.cursor, false, None))
-            .then(|| state.order[state.cursor])
+    pub fn moves_after_turn(&self) -> Option<usize> {
+        (self.phase == Phase::Running && !self.in_place(self.cursor, false, None))
+            .then(|| self.order[self.cursor])
     }
-    pub fn take_place_in_order(
-        state: &mut Self,
-        index: usize,
-        roster_ties: bool,
-        waiting: Option<usize>,
-    ) {
-        let current = state.order[state.cursor];
-        state.order.retain(|i| *i != index);
-        let place = state
-            .order
-            .iter()
-            .position(|i| Some(*i) != waiting && Self::goes_before(state, index, *i, roster_ties))
-            .unwrap_or(state.order.len());
-        state.order.insert(place, index);
-        if let Some(cursor) = state.order.iter().position(|i| *i == current) {
-            state.cursor = cursor;
+
+    fn place(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) -> usize {
+        self.order.retain(|i| *i != index);
+        let mut rows = self.order.iter();
+        let place = rows
+            .position(|i| Some(*i) != waiting && self.goes_before(index, *i, roster_ties))
+            .unwrap_or(self.order.len());
+        self.order.insert(place, index);
+        place
+    }
+    pub fn take_place_in_order(&mut self, index: usize, roster_ties: bool, waiting: Option<usize>) {
+        let current = self.order[self.cursor];
+        self.place(index, roster_ties, waiting);
+        if let Some(cursor) = self.order.iter().position(|i| *i == current) {
+            self.cursor = cursor;
         }
     }
-    pub fn end_turn(state: &mut Self, roster_ties: bool) -> Result<(), String> {
-        if state.nobody_present() {
-            return Err(NOBODY_PRESENT.into());
-        }
-        let mut from = state.cursor + 1;
-        let next_round = state.round.checked_add(1).ok_or("Round limit reached.")?;
-        if let Some(moved) = Self::moves_after_turn(state) {
-            state.order.remove(state.cursor);
-            let place = state
-                .order
-                .iter()
-                .position(|i| Self::goes_before(state, moved, *i, roster_ties))
-                .unwrap_or(state.order.len());
-            state.order.insert(place, moved);
-            if place > state.cursor {
-                from = state.cursor;
-            }
-        }
-        let present = |i: &usize| state.participants[*i].present;
-        state.cursor = match state.order[from.min(state.order.len())..]
-            .iter()
-            .position(present)
+    pub fn end_turn(&mut self, roster_ties: bool) -> Result<(), String> {
+        let mut from = self.cursor + 1;
+        if let Some(moved) = self.moves_after_turn()
+            && self.place(moved, roster_ties, None) > self.cursor
         {
+            from = self.cursor;
+        }
+        let present = |i: &usize| self.participants[*i].present;
+        let mut later = self.order.iter().skip(from);
+        self.cursor = match later.position(present) {
             Some(at) => from + at,
             None => {
-                state.round = next_round;
-                state.order.iter().position(present).ok_or(NOBODY_PRESENT)?
+                self.round = self.round.checked_add(1).ok_or("Round limit reached.")?;
+                self.order.iter().position(present).ok_or(NOBODY_PRESENT)?
             }
         };
         Ok(())
@@ -872,24 +740,14 @@ pub struct SavedRun {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub spent_inspiration: BTreeSet<String>,
 }
-const WRONG_RUN: &str = "Unsupported run version or wrong campaign.";
 
 impl SavedRun {
-    fn parse(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
-        if campaign.is_none() && saved.version != 1 {
-            return Err("Unsupported run version.".into());
-        }
-        if saved.version != 1 || campaign.is_some_and(|campaign| saved.campaign != campaign) {
-            return Err(WRONG_RUN.into());
-        }
-        Ok(saved)
-    }
-
     pub fn reopen(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved = Self::parse(bytes, campaign)?;
-        if saved.id.is_nil() {
-            return Err(WRONG_RUN.into());
+        let saved: Self =
+            serde_json::from_slice(bytes).map_err(|error| format!("Invalid saved run: {error}"))?;
+        let other = campaign.is_some_and(|campaign| saved.campaign != campaign);
+        if saved.version != 1 || other || saved.id.is_nil() {
+            return Err("Unsupported run version or wrong campaign.".into());
         }
         if !valid_state(&saved.state) {
             return Err("Saved run state is invalid; its file has not been changed.".into());
@@ -990,25 +848,14 @@ pub fn body_reads() -> usize {
 pub fn read_saved_bytes(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(any(test, feature = "test-support"))]
     BODY_READS.set(BODY_READS.get() + 1);
-    const LIMIT: u64 = 64 * 1024 * 1024;
-    let too_large = "Saved run exceeds the size limit.";
-    let file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
-    if file
-        .metadata()
-        .map_err(splat_content::file_fault::on_read(path))?
-        .len()
-        > LIMIT
-    {
-        return Err(too_large.into());
+    let fault = splat_content::file_fault::on_read(path);
+    match fs::metadata(path) {
+        Ok(file) if file.len() > 64 * 1024 * 1024 => {
+            Err("Saved run exceeds the size limit.".into())
+        }
+        Ok(_) => fs::read(path).map_err(fault),
+        Err(error) => Err(fault(error)),
     }
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(splat_content::file_fault::on_read(path))?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(too_large.into());
-    }
-    Ok(bytes)
 }
 
 pub fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
@@ -1016,60 +863,10 @@ pub fn read_saved(path: &Path, campaign: Uuid) -> Result<SavedRun, String> {
 }
 
 pub fn reopen_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun, String> {
-    SavedRun::reopen(bytes, Some(campaign)).map_err(|reason| run_problem(path, &reason))
-}
-
-pub fn listed_file(path: &Path, bytes: &[u8], campaign: Uuid) -> Result<SavedRun, ListedFault> {
-    let saved = SavedRun::reopen(bytes, None)
-        .map_err(|reason| ListedFault::Invalid(run_problem(path, &reason)))?;
-    if saved.campaign != campaign {
-        return Err(ListedFault::Foreign(run_problem(path, WRONG_RUN)));
-    }
-    Ok(saved)
-}
-
-pub enum ListedFault {
-    Foreign(String),
-    Invalid(String),
-}
-
-fn run_problem(path: &Path, reason: &str) -> String {
-    let file = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into(),
-    );
-    format!("{file}: {reason}")
-}
-
-fn invalid_run(bytes: &[u8], error: &serde_json::Error) -> String {
-    const CHOICES: [(&str, [&str; 2]); 2] = [
-        ("initiative_by", ["roll", "score"]),
-        ("hp_by", ["average", "rolled"]),
-    ];
-    let named = serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|run| {
-            run.get("state")?
-                .get("participants")?
-                .as_array()?
-                .iter()
-                .find_map(|row| {
-                    CHOICES.iter().find_map(|(field, known)| {
-                        let value = row.get(*field)?;
-                        (!value.as_str().is_some_and(|word| known.contains(&word))).then(|| {
-                            let name = row.get("name").and_then(|n| n.as_str()).unwrap_or("?");
-                            format!(
-                                "the participant {name} has {field} {value}, which can be {} or {}",
-                                known[0], known[1]
-                            )
-                        })
-                    })
-                })
-        });
-    match named {
-        Some(words) => format!("Invalid saved run: {words}."),
-        None => format!("Invalid saved run: {error}"),
-    }
+    SavedRun::reopen(bytes, Some(campaign)).map_err(|reason| {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        format!("{}: {reason}", name.to_string_lossy())
+    })
 }
 
 pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, i64)>, String> {

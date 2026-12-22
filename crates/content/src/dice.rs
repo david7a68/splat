@@ -224,7 +224,7 @@ impl Term {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Random {
     state: u64,
     controlled: Option<std::collections::VecDeque<u32>>,

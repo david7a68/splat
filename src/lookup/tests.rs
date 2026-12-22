@@ -779,8 +779,7 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
 
     let mut lookup = lookup_in(index, &campaign);
     lookup.set_query("floodgate");
-    lookup.press_open(None);
-    let open = lookup.open_in_library.take().unwrap();
+    let open = lookup.entry_to_open().unwrap();
     assert_eq!(
         (open.file, open.passage),
         (section, Some(Passage::Heading("Floodgate".into())))
@@ -789,8 +788,7 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
     put(dir.path(), "Gate.md", "# Gate\n\nRust.\n");
     let next = follow(lookup.index.as_ref().unwrap(), "Gate.md");
     lookup.take_index(next);
-    lookup.press_open(None);
-    let open = lookup.open_in_library.take().unwrap();
+    let open = lookup.entry_to_open().unwrap();
     assert_eq!(
         (open.file.path.as_str(), open.file.heading),
         ("Gate.md", None)
