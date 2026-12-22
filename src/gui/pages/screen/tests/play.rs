@@ -464,3 +464,34 @@ fn a_wrong_file_stops_only_the_page() {
     shell.expect_painted(words, "a tile that leaves the grid");
     path.expect_bytes(outside.as_bytes(), "and it stays too");
 }
+
+/// The grid ends where the results begin, so they never cover its sideways scroll bar.
+#[test]
+fn the_results_do_not_cover_the_grid() {
+    let long = "Table and the crossing of the long northern river";
+    for (width, height) in [(960., 640.), (1200., 800.)] {
+        let size = format!("{width}x{height}");
+        let name = format!("screen-results-{size}");
+        let file = TWO_GRIDS.replace("Table", long);
+        let mut shell = playing_screen(&name, (width, height), &file);
+        shell.press("ctrl-k");
+        shell.update_app(|app| {
+            for (tile, row) in [("party", 4), ("fight", 5)] {
+                let (grid, tile) = ("table".to_owned(), tile.to_owned());
+                let key = crate::screen::TileKey { grid, tile };
+                let mut place = app.screen.tile(&key).unwrap().place;
+                place.row = row;
+                app.screen.place_tile(&key, place).unwrap();
+            }
+            app.screen.add_grid().unwrap();
+            app.screen.remove_grid("notes").unwrap();
+        });
+        shell.click("3 older results");
+        let grid = shell.expect_bounds("screen-grid", "the grid");
+        let results = shell.expect_bounds("DM screen results", "the results");
+        shell.capture(&format!("screen-results__01-four__{size}"));
+        assert!(side_panel(&mut shell) && results.size.height > px(80.));
+        assert!(grid.bottom() <= results.top(), "{grid:?} {results:?}");
+        assert!(grid.size.height > results.size.height, "{size}: {grid:?}");
+    }
+}

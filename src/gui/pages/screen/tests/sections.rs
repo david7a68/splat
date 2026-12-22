@@ -645,7 +645,12 @@ fn the_link_picker_and_the_section_form() {
     shell.expect_painted("Choose or type a heading.", "Save waits");
     shell.click("id:screen-section-headings");
     shell.capture("screen-section-states__02-headings__960x1080");
+    let before = shell.screen_file().read().unwrap();
     shell.click("id:screen-section-heading-choice-Forced trips");
+    shell.screen_file().expect_bytes(&before, "a pick fills it");
+    shell.click("id:screen-section-headings");
+    shell.press("escape");
+    shell.click("id:screen-settings-save");
     let file: serde_json::Value =
         serde_json::from_slice(&shell.screen_file().read().unwrap()).unwrap();
     let tab = &file["grids"][0]["tiles"][2]["tabs"][0];

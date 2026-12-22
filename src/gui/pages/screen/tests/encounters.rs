@@ -98,10 +98,11 @@ fn the_encounter_tile_reads_and_starts_what_the_plan_has_left() {
     shell.expect_unclipped(&format!("Resume fight for {RUN}"));
     shell.capture("screen-encounters__01-rows__1920x1080");
     crate::sessions::page::gpui_facade::COMING_WORK.set(0);
+    rows::PLACED.set(0);
     for _ in 0..2 {
         shell.display_frame(std::time::Duration::from_millis(16));
     }
-    let work = crate::sessions::page::gpui_facade::COMING_WORK.get();
+    let work = crate::sessions::page::gpui_facade::COMING_WORK.get() + rows::PLACED.get();
     assert_eq!(work, 0, "an unchanged frame reads no plan");
 
     // A name or a row reads here. It starts nothing.
