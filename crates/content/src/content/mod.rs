@@ -978,24 +978,8 @@ fn inline_value(line: &str, value: &Value) -> Option<String> {
     if encoded.contains('\n') {
         return None;
     }
-    let mut quote = None;
-    let mut escaped = false;
-    let mut old = raw;
-    for (at, ch) in raw.char_indices() {
-        if ch == '#' && quote.is_none() && (at == 0 || raw.as_bytes()[at - 1].is_ascii_whitespace())
-        {
-            old = &raw[..at];
-            break;
-        }
-        if !escaped && matches!(ch, '\'' | '"') {
-            match quote {
-                Some(q) if q == ch => quote = None,
-                None => quote = Some(ch),
-                _ => (),
-            }
-        }
-        escaped = ch == '\\' && !escaped;
-    }
+    let comment = formats::comments(raw).first().map_or(0, |c| c.len());
+    let old = &raw[..raw.len() - comment];
     let start = old.len() - old.trim_start().len();
     let end = old.trim_end().len().max(start);
     let pad = if raw.is_empty() { " " } else { &raw[..start] };

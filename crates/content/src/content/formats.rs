@@ -237,17 +237,31 @@ pub(crate) fn quoted_short(value: &str) -> Option<String> {
     Some(format!("“{}…{}”", start.trim_end(), end.trim_start()))
 }
 
+/// Each comment of some YAML, to the end of its line: without it, the YAML reads as the same value.
+pub fn comments(yaml: &str) -> Vec<&str> {
+    let read = |yaml: &str| serde_yaml_ng::from_str::<Value>(yaml).ok();
+    let mut found = Vec::new();
+    let (mut value, mut after) = (None, 0);
+    for (at, _) in yaml.match_indices('#') {
+        if at < after || !yaml[..at].is_empty() && !yaml[..at].ends_with(char::is_whitespace) {
+            continue;
+        }
+        let end = yaml[at..].find('\n').map_or(yaml.len(), |len| at + len);
+        let value = value.get_or_insert_with(|| read(yaml));
+        if value.is_some() && read(&format!("{}{}", &yaml[..at], &yaml[end..])) == *value {
+            found.push(&yaml[at..end]);
+            after = end;
+        }
+    }
+    found
+}
+
 fn unread_value(text: &str, key_line: usize) -> (String, usize) {
     let lines: Vec<&str> = text.lines().collect();
     let shown = |raw: &str| {
         let raw = raw.trim();
-        let parsed = serde_yaml_ng::from_str::<Value>(raw).ok();
-        // A comment starts at ` #` outside quotes: cutting there reads as the same value.
-        raw.match_indices(" #")
-            .map(|(at, _)| raw[..at].trim_end())
-            .find(|cut| parsed.is_some() && serde_yaml_ng::from_str::<Value>(cut).ok() == parsed)
-            .unwrap_or(if raw.starts_with('#') { "" } else { raw })
-            .to_owned()
+        let comment = comments(raw).first().map_or(0, |comment| comment.len());
+        raw[..raw.len() - comment].trim_end().to_owned()
     };
     let on_key = lines
         .get(key_line.saturating_sub(1))

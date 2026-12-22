@@ -1,4 +1,5 @@
 //! What the world's notes still need: the questions the DM left open, and the places where a
+use super::lines::Task;
 use crate::lookup::{ContentIndex, Item};
 use imbl::{OrdMap, OrdSet};
 use std::{
@@ -94,7 +95,7 @@ pub struct Found {
     pub page: usize,
     pub source: super::lines::SourceLine,
     pub words: String,
-    pub open_box: Option<(usize, String)>,
+    pub open_box: Option<Box<(usize, Task)>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -466,39 +467,10 @@ pub fn reopening(line: &str) -> bool {
         .is_some_and(|(_, rest)| rest.starts_with("x]") || rest.starts_with("X]"))
 }
 
-/// The numbers of the lines that are exactly this task.
-fn same_tasks(lines: &[super::lines::Line], task: &str) -> Vec<usize> {
-    let boxes = lines.iter().filter_map(|line| line.open_box.as_ref());
-    let same = boxes.filter(|(_, words)| words == task);
-    same.map(|(at, _)| *at).collect()
-}
-
-/// Which of the equal tasks is on line `at`, and how many there are.
-pub fn which(lines: &[super::lines::Line], task: &str, at: usize) -> Option<(usize, usize)> {
-    let same = same_tasks(lines, task);
-    Some((same.iter().position(|&line| line == at)?, same.len()))
-}
-
-/// The line of that task now. When a file holds more or fewer of them, no one can tell.
-pub fn find_task(file: &str, task: &str, (nth, of): (usize, usize)) -> Option<usize> {
-    let file = &*splat_content::normalise_line_endings(file);
-    let body = crate::session_notes::split_note(file).map_or(file, |(_, body)| body);
-    let same = same_tasks(&super::lines::lines(body, "", &Default::default()), task);
-    same.get(nth).copied().filter(|_| same.len() == of)
-}
-
-pub fn decide_file(
-    text: &str,
-    at: usize,
-    question: &str,
-    answer: &str,
-    done: bool,
-) -> Option<String> {
-    if answer.contains(['\r', '\n']) {
-        return None;
-    }
+/// The words of a question with its answer and a tick, or open again.
+pub fn answered(question: &str, answer: &str) -> Option<String> {
     let reopen = reopening(question);
-    if reopen && !answer.is_empty() {
+    if answer.contains(['\r', '\n']) || reopen && !answer.is_empty() {
         return None;
     }
     let mut decided = crate::session_notes::ticked(question, !reopen);
@@ -509,30 +481,24 @@ pub fn decide_file(
             .map_or(end.len(), |at| end[..at].trim_end().len());
         decided.insert_str(end, &format!(" {answer}"));
     }
-    let (from, to) = if done {
-        (question, decided.as_str())
-    } else {
-        (decided.as_str(), question)
+    Some(decided)
+}
+
+/// Gives the task of this name other words, and says its name after that. A file without the
+/// name has no such task: its line number tells nothing.
+pub fn put_task(text: &str, title: &str, task: &Task, to: &str) -> Option<(String, Task)> {
+    let mut text = splat_content::normalise_line_endings(text).into_owned();
+    let front = crate::session_notes::split_note(&text).map_or(0, |(front, _)| front.len());
+    let tasks = |text: &str| {
+        let lines = super::lines::lines(&text[front..], title, &Default::default());
+        lines.into_iter().filter_map(|line| line.open_box)
     };
-    let text = splat_content::normalise_line_endings(text);
-    let (front, body) = crate::session_notes::split_note(&text).unwrap_or(("", &text));
-    let start = body
-        .split_inclusive('\n')
-        .take(at)
-        .map(str::len)
-        .sum::<usize>();
-    let rest = body[start..].strip_prefix(from)?;
-    if !rest.is_empty() && !rest.starts_with('\n') {
-        return None;
-    }
-    let out = format!("{front}{}{to}{rest}", &body[..start]);
-    let original = if done { body } else { &out[front.len()..] };
-    super::lines::lines(original, "", &Default::default())
-        .into_iter()
-        .filter(|line| line.task == Some(reopen))
-        .filter_map(|line| line.open_box)
-        .any(|(number, words)| number == at && words == question)
-        .then_some(out)
+    let (line, _) = *tasks(&text).find(|found| found.1 == *task)?;
+    let above = text[front..].split_inclusive('\n').take(line);
+    let start = front + above.map(str::len).sum::<usize>();
+    text.replace_range(start..start + task.words.len(), to);
+    let now = tasks(&text).find(|now| now.0 == line && now.1.words == to)?;
+    Some((text, now.1))
 }
 
 #[cfg(test)]
@@ -641,86 +607,90 @@ mod tests {
         open.replace(second, &Default::default());
         assert_eq!((open.len(), open.groups().count()), (1, 1));
         assert_eq!(open.iter().next().unwrap().page, first);
-        let (at, line) = checks
-            .questions
-            .iter()
-            .next()
-            .unwrap()
-            .open_box
-            .clone()
-            .unwrap();
+        let first = checks.questions.iter().next().unwrap();
+        let (_, task) = *first.open_box.clone().unwrap();
+        let line = &task.words;
+        // Gives a task its answer, and gives back what Undo needs.
+        let decide = |text: &str, task: &Task, answer: &str| {
+            put_task(text, "Kabrigar", task, &answered(&task.words, answer)?)
+        };
+        let undo = |text: &str, now: &Task, task: &Task| {
+            put_task(text, "Kabrigar", now, &task.words).map(|(text, _)| text)
+        };
         let file = std::fs::read_to_string(dir.path().join("Places/Kabrigar.md")).unwrap();
-        let ticked = decide_file(&file, at, &line, "", true).unwrap();
+        let (ticked, now) = decide(&file, &task, "").unwrap();
         assert_eq!(
             ticked,
             file.replacen("- [ ] Who rules it now?", "- [x] Who rules it now?", 1)
         );
-        let checked = line.replacen("[ ]", "[X]", 1);
-        let capital = file.replacen(&line, &checked, 1);
-        let reopened = decide_file(&capital, at, &checked, "", true).expect("reopen");
+        let capital = file.replacen(line, &line.replacen("[ ]", "[X]", 1), 1);
+        let checked = Task {
+            words: line.replacen("[ ]", "[X]", 1),
+            ..task.clone()
+        };
+        let (reopened, open) = decide(&capital, &checked, "").expect("reopen");
         assert_eq!(reopened, file);
-        assert_eq!(
-            decide_file(&reopened, at, &checked, "", false).as_ref(),
-            Some(&capital)
-        );
+        assert_eq!(undo(&reopened, &open, &checked), Some(capital));
         let edited = format!("{ticked}- More words.\n");
         assert_eq!(
-            decide_file(&edited, at, &line, "", false).unwrap(),
+            undo(&edited, &now, &task).unwrap(),
             format!("{file}- More words.\n")
         );
-        assert_eq!(decide_file(&file, at, &line, "", false), None);
+        assert_eq!(undo(&file, &now, &task), None);
         let reworded = file.replace("Who rules it now?", "Who rules it?");
-        assert_eq!(decide_file(&reworded, at, &line, "", true), None);
+        assert_eq!(decide(&reworded, &task, ""), None);
+        // Words above it move a task. Another heading makes it another task.
+        let moved = file.replace(
+            "- [ ] Who rules it now?",
+            "\nNew.\n\n- [ ] Who rules it now?",
+        );
+        assert!(decide(&moved, &task, "").is_some());
+        let headed = file.replace("- [ ] Who rules", "## Rule\n- [ ] Who rules");
+        assert_eq!(decide(&headed, &task, ""), None);
+        let task_of = |body: &str| {
+            let lines = super::super::lines::lines(body, "Rook", &Default::default());
+            lines.into_iter().find_map(|line| line.open_box).unwrap().1
+        };
         let body = "- [ ] Who pays Rook\n  to open the gate?\n";
-        let (at, question) = super::super::lines::lines(body, "Rook", &Default::default())
-            .into_iter()
-            .find_map(|line| line.open_box)
-            .unwrap();
-        assert_eq!(question, "- [ ] Who pays Rook\n  to open the gate?");
+        let question = task_of(body);
+        assert_eq!(question.words, "- [ ] Who pays Rook\n  to open the gate?");
         assert_eq!(
-            decide_file(body, at, &question, "", true).as_deref(),
-            Some("- [x] Who pays Rook\n  to open the gate?\n")
+            decide(body, &question, "").unwrap().0,
+            "- [x] Who pays Rook\n  to open the gate?\n"
         );
         let changed = body.replace("open the gate", "kill the king");
-        assert_eq!(decide_file(&changed, at, &question, "", true), None);
-        let short = "- [ ] Who pays Rook";
-        assert_eq!(decide_file(body, at, short, "The guild.", true), None);
+        assert_eq!(decide(&changed, &question, ""), None);
+        let short = task_of("- [ ] Who pays Rook");
+        assert_eq!(decide(body, &short, "The guild."), None);
+        let done = task_of("- [x] Who pays Rook The guild.");
         let extended = "- [x] Who pays Rook The guild.\n  to open the gate?\n";
-        assert_eq!(decide_file(extended, at, short, "The guild.", false), None);
+        assert_eq!(undo(extended, &done, &short), None);
         let private = "- [ ] Who pays Rook? ^rook %% private\nMore details\n%%\n";
-        let first = private.lines().next().unwrap();
-        let saved = decide_file(private, 0, first, "The guild.", true).unwrap();
+        let first = task_of(private);
+        let (saved, now) = decide(private, &first, "The guild.").unwrap();
         assert_eq!(
             saved,
             "- [x] Who pays Rook? The guild. ^rook %% private\nMore details\n%%\n"
         );
-        assert_eq!(
-            decide_file(&saved, 0, first, "The guild.", false).as_deref(),
-            Some(private)
-        );
+        assert_eq!(undo(&saved, &now, &first).as_deref(), Some(private));
         let body = body.replace("gate?", "gate? ^gate");
-        let question = question.replace("gate?", "gate? ^gate");
-        let answered = decide_file(&body, at, &question, "The guild.", true).unwrap();
+        let question = task_of(&body);
+        let (saved, now) = decide(&body, &question, "The guild.").unwrap();
         assert_eq!(
-            answered,
+            saved,
             "- [x] Who pays Rook\n  to open the gate? The guild. ^gate\n"
         );
-        assert_eq!(
-            decide_file(&answered, at, &question, "The guild.", false),
-            Some(body.clone())
-        );
-        assert_eq!(
-            decide_file(&answered, at, &question, "Somebody else.", false),
-            None
-        );
+        assert_eq!(undo(&saved, &now, &question), Some(body.clone()));
+        let other = saved.replace("The guild", "Somebody else");
+        assert_eq!(undo(&other, &now, &question), None);
         let mixed = format!("---\rname: Gate\r\n---\n{}", body.replacen('\n', "\r\n", 1));
-        let saved = decide_file(&mixed, at, &question, "The guild.", true).unwrap();
+        let (saved, now) = decide(&mixed, &question, "The guild.").unwrap();
         assert_eq!(
             saved,
             "---\nname: Gate\n---\n- [x] Who pays Rook\n  to open the gate? The guild. ^gate\n"
         );
         assert_eq!(
-            decide_file(&saved, at, &question, "The guild.", false),
+            undo(&saved, &now, &question),
             Some(format!("---\nname: Gate\n---\n{body}"))
         );
         let wanted: Vec<_> = checks.requests().iter().collect();

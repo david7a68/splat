@@ -3451,6 +3451,14 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
     shell.click("Storylines");
     shell.settle();
     shell.expect_world_note(story, "the journal opens its first story");
+    let linked = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let item = &index.items[index.position(story).unwrap()];
+        let facts = crate::world::related::related_facts(item, &index);
+        let names = facts.linked.into_iter().map(|page| page.name);
+        names.collect::<Vec<_>>()
+    });
+    assert_eq!(linked, ["Court"], "a note with two links is listed once");
     shell.click("Log outcome…");
     for (cue, warning) in [
         ("North Gate · Wait here.", "No note matches [[North Gate]]"),

@@ -249,12 +249,12 @@ fn page_list(index: &ContentIndex, positions: &[usize]) -> Vec<PageFacts> {
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     if stories::is_story(item) {
-        let mut linked = Vec::new();
+        let (mut linked, mut seen) = (Vec::new(), std::collections::HashSet::new());
         for target in item.lines.iter().flat_map(Line::link_targets) {
             if let super::Go::Item(at, _) = index.follow(target, item)
                 && index.items[at].entry.id != item.entry.id
                 && super::is_world(&index.items[at])
-                && !linked.contains(&at)
+                && seen.insert(at)
             {
                 linked.push(at);
             }
