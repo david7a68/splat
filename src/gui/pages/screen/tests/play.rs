@@ -113,7 +113,11 @@ fn a_paused_fight_resumes_from_the_screen() {
     let bytes = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
     shell.click("Resume fight");
-    assert_eq!(shell.page(), Page::Encounters, "the refusal is visible");
+    assert_eq!(
+        shell.page(),
+        Page::Screen,
+        "the refusal shows where the DM asked"
+    );
     shell.expect_painted("Splat cannot find", "the missing file is explained");
     fs::write(&path, bytes).unwrap();
     shell.update_app(|app| {

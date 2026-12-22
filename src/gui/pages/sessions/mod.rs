@@ -388,7 +388,7 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
             kit::Button::secondary("session-choose-folder", "Edit session folder").on_click(
                 kit::clicked(cx, |root| {
                     root.pages.campaigns.focus_session_folder = true;
-                    root.app.sessions.wants_campaign_link = true;
+                    root.app.open_campaign(crate::CampaignTab::Link);
                 }),
             ),
         ))

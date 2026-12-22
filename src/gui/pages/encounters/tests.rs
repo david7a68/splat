@@ -5552,13 +5552,11 @@ fn use_it_offers_a_creature_from_an_unused_package() {
     shell.capture("encounter-build__17-use-it__1200x800");
     let manifest = shell.campaign().path.join("Campaign.md");
     let before = std::fs::read(&manifest).unwrap();
-    shell.update(|root, _, cx| {
+    shell.update_app(|app| {
         let missing = uuid::Uuid::nil();
-        root.ctx
-            .set(crate::requests::USE_PACKAGE_ENTRY, (missing, missing));
-        cx.notify();
+        app.encounters
+            .choose_entry(&app.campaigns, missing, missing, "Gloam Stalker");
     });
-    shell.settle();
     assert!(
         shell.shows_text("Package is no longer registered."),
         "a refusal stays in the builder"

@@ -5,6 +5,7 @@ use super::{Host, Item, SplatRoot, go, on_note, relationships};
 use crate::gui::pages::world::{on_key, on_words, panes::conflict_message, world};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
+use crate::requests::Ask;
 use crate::world::reader::{Adding, FieldState, PickAct, ValueRow, ValueShown};
 use crate::world::{InlineField, Reader, WorldType, edit, is_link_list, stories, world_type};
 use gpui::{
@@ -197,7 +198,7 @@ pub(super) fn values(
             let status = kit::Status::new(icons::RUN, words, theme::colors().accent);
             let link = kit::status_link(host.id("world-in-run"), status);
             column = column.child(link.on_click(kit::clicked(cx, move |root| {
-                host.reader(root).select_run = Some(arrival);
+                host.reader(root).asks.push(Ask::Arrival(arrival));
             })));
         } else if let Some(form) = reader.join_form(id).cloned() {
             column = column.child(join_form(root, host, item, index, form, cx));

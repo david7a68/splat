@@ -494,7 +494,11 @@ fn the_global_keys_open_and_close_panels() {
     shell.press("f1 ctrl-n");
     assert!(shell.read_app(|app| app.world_page.new_form().is_none()));
     shell.press("escape ctrl-n");
-    assert!(shell.read_app(|app| app.world_page.new_form().is_some_and(|form| form.kind == "note")));
+    assert!(shell.read_app(|app| {
+        app.world_page
+            .new_form()
+            .is_some_and(|form| form.kind == "note")
+    }));
     shell.click("Library");
     let form = |shell: &mut Shell| shell.read_app(|app| app.library.form);
     shell.press("ctrl-k ctrl-n");
@@ -535,7 +539,8 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     shell.press("escape");
     assert!(!shell.lookup_open());
     shell.click("id:session-empty-new");
-    let title = |shell: &mut Shell| shell.update_app(|app| app.sessions.form.clone().unwrap().title);
+    let title =
+        |shell: &mut Shell| shell.update_app(|app| app.sessions.form.clone().unwrap().title);
     assert_eq!(title(&mut shell), "Bridge night");
 
     // The draft cannot be written, so a close asks and names the file.
@@ -1451,7 +1456,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     shell.click_through(&["Timeline", "Session"]);
     choose(&mut shell, here.id);
     let link = event.clone();
-    shell.update_and_notify(move |root| root.app.sessions.wants_event = Some(link));
+    shell.update_and_notify(move |root| root.app.show_event(&link));
     assert_eq!(shell.page(), Page::Timeline);
     let selected = shell.read_app(|app| app.timeline_page.selected.clone());
     assert_eq!(selected.as_deref(), Some(event.as_str()));

@@ -670,7 +670,7 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
             kit::Link::new("encounter-connect", "Open Settings")
                 .small()
                 .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                    root.ctx.set(crate::requests::OPEN_ACCOUNT_SETTINGS, true);
+                    root.app.open_sign_in();
                 }))
         });
         let line = sync.line.map(|line| {

@@ -109,7 +109,6 @@ impl Act {
 
     fn press(self, root: &mut SplatRoot) -> Result<(), String> {
         let ask = |root: &mut SplatRoot, act| {
-            root.app.plan_on_screen = true;
             plan_act(root, act);
             Ok(())
         };

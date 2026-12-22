@@ -10,6 +10,7 @@ use crate::encounter_settings::{
 };
 use splat::content::layout::FlagKind;
 use splat_content::recovery::{Drafts, Kind};
+use splat_content_ui::requests::Ask;
 
 #[derive(Clone, Copy)]
 pub enum PartyNumber {
@@ -624,7 +625,7 @@ impl Encounters {
                 world.read_after_write();
                 Ok(())
             });
-        let edit = move |world: &mut Self| world.wants_rule = Some(id);
+        let edit = move |world: &mut Self| world.asks.push(Ask::Rule(id));
         self.settings.acts.offer("Edit rule", edit);
         self.read_after_write();
         Ok(())

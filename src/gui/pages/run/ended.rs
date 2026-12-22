@@ -470,9 +470,7 @@ pub(crate) fn reward_row(
                     .child(
                         kit::Button::quiet("rewards-timeline", "Open in Timeline")
                             .density(Density::Read)
-                            .on_click(kit::clicked(cx, move |root| {
-                                root.app.sessions.wants_event = Some(event.clone())
-                            })),
+                            .on_click(kit::clicked(cx, move |root| root.app.show_event(&event))),
                     )
                     .into_any_element(),
             );

@@ -19,6 +19,7 @@ use splat_campaign::file_batch;
 pub use splat_campaign::timeline::*;
 use splat_content::{file_fault::FileFault, recovery};
 use splat_content_ui::note_draft::SaveDeadline;
+use splat_content_ui::requests::Ask;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
@@ -136,7 +137,7 @@ pub struct Book {
     shelved: HashMap<PathBuf, Book>,
     pub undone: Option<String>,
     /// The session note to open, from a result.
-    pub wants_session: Option<Uuid>,
+    pub asks: Vec<Ask>,
     path: Option<PathBuf>,
     events: Vec<Event>,
     story: Story,
@@ -1350,7 +1351,7 @@ impl Book {
         });
         for &(note, ref label) in offered {
             self.acts.offer(format!("Open “{label}”"), move |book| {
-                book.wants_session = Some(note);
+                book.asks.push(Ask::Session(note));
             });
         }
     }
@@ -2218,7 +2219,7 @@ mod tests {
         assert_eq!(offers.len(), 3);
         assert_eq!(offers[1].0, "Open “Session 2”");
         offers[1].1(&mut book);
-        assert_eq!(book.wants_session.take(), Some(notes[1].0));
+        assert!(matches!(book.asks[..], [Ask::Session(id)] if id == notes[1].0));
         book.save();
         campaign.write(STORY);
         undo(&mut book, "t-mill");

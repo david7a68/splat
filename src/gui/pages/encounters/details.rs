@@ -249,7 +249,7 @@ fn open_packages(id: ElementId, cx: &mut Context<SplatRoot>) -> kit::Button {
     kit::Button::secondary(id, "Open Campaign packages")
         .density(Density::Read)
         .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.ctx.set(crate::requests::OPEN_CAMPAIGN_PACKAGES, true);
+            root.app.open_campaign(crate::CampaignTab::Packages);
         }))
 }
 

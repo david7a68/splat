@@ -102,7 +102,7 @@ pub(crate) fn reading(root: &SplatRoot) -> Option<Reading> {
     (root.app.page == Page::Library).then(|| library.reading())?
 }
 
-pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot) {
     let app = &mut root.app;
     if app.page != Page::Library {
         root.pages.library.added.clear();
@@ -112,14 +112,6 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
         && let Err(error) = app.campaigns.rename_module(id, name)
     {
         app.library.report_error(error);
-    }
-    if std::mem::take(&mut app.library.wants_settings) {
-        if app.campaigns.all().is_empty() {
-            app.campaigns.focus_add();
-        }
-        app.settings_tab = crate::SettingsTab::Account;
-        app.page = Page::Settings;
-        cx.notify();
     }
     let changes = std::mem::take(&mut app.library.content_changed);
     for folder in changes.folders {

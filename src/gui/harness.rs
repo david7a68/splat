@@ -72,21 +72,6 @@ pub(crate) fn layout<T>(
     })
 }
 
-/// A measurement that needs the very pixels the reviewer sees.
-pub(crate) fn layout_pixels<T>(
-    name: &str,
-    seed: Seed,
-    prepare: impl Fn(&mut Shell),
-    measure: impl Fn(&mut Shell, &image::RgbaImage) -> T,
-) -> Layout<T> {
-    layouts(name, seed, |shell| {
-        prepare(shell);
-        let name = shell.prepare_layout(name);
-        let pixels = shell.capture_pixels(&name);
-        measure(shell, &pixels)
-    })
-}
-
 /// Use one fresh fixture per size. Related states can each call `capture_layout`
 /// and return their measurements together, without reopening the whole app.
 pub(crate) fn layouts<T>(name: &str, seed: Seed, steps: impl Fn(&mut Shell) -> T) -> Layout<T> {
@@ -1653,32 +1638,16 @@ impl Shell {
         }
     }
 
-    pub(crate) fn expect_focus_ring(&mut self, picture: &image::RgbaImage, target: &str) {
-        self.ring_pixel(picture, target, super::theme::colors().focus, -1.);
-    }
-
     pub(crate) fn expect_ring_color(
         &mut self,
         picture: &image::RgbaImage,
         target: &str,
         color: gpui::Hsla,
     ) {
-        self.ring_pixel(picture, target, color, 0.);
-    }
-
-    fn ring_pixel(
-        &mut self,
-        picture: &image::RgbaImage,
-        target: &str,
-        color: gpui::Hsla,
-        offset: f32,
-    ) {
         let bounds = self.expect_bounds(target, target);
         let scale = picture.width() as f32 / f32::from(self.size().width);
-        // Edge colors the border just outside the probe. A stroke drawn over
-        // the control starts on the first pixel inside the probe instead.
         let edge = picture.get_pixel(
-            ((f32::from(bounds.left()) + offset) * scale) as u32,
+            (f32::from(bounds.left()) * scale) as u32,
             (f32::from(bounds.center().y) * scale) as u32,
         );
         let ring = gpui::Rgba::from(color);
