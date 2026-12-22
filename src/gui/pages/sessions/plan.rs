@@ -3,7 +3,7 @@
 use super::with_plan;
 use crate::encounter_run::{SavedRunInfo, Standing};
 use crate::gui::pages::timeline::{self, checks, detail, notes};
-use crate::gui::theme::{self, Density, L, S, Type, TypeFace as _, XS, colors};
+use crate::gui::theme::{self, Density, L, S, Type, TypeExt as _, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::{ContentIndex, NoteFile};
 use crate::rests::{AskedIn, Rest, Who};
@@ -31,6 +31,8 @@ pub(crate) struct State {
     pub(super) more_note: bool,
     /// The height of the place that the plan shares with the note, as last drawn.
     height: Rc<Cell<Option<Pixels>>>,
+    /// The plan opened: it goes to its first open scene when its height is known.
+    to_first: bool,
     /// The menu button's keyboard of each row that can move: a moved row keeps it.
     pub(super) row_focus: HashMap<RowId, FocusHandle>,
 }
@@ -895,7 +897,8 @@ impl Draw<'_> {
                             (range, style)
                         });
                         let words = gpui::StyledText::new(words).with_highlights(strong);
-                        kit::secondary_text("").child(words).into_any_element()
+                        let line = div().ty(Type::Small).text_color(c.muted);
+                        line.child(words).into_any_element()
                     }
                 };
                 let mut items = Vec::new();
@@ -1151,6 +1154,8 @@ fn plan_rows(
     let index = root.app.lookup.index();
     let state = &mut root.pages.sessions.plan;
     let scroll = state.scroll.clone();
+    state.to_first |= opening;
+    let opening = room.is_some() && std::mem::take(&mut state.to_first);
     let mut focus = std::mem::take(&mut state.row_focus);
     let note = root.app.sessions.gv_selected_note();
     let from = note.and_then(|note| super::note::document(&root.app.campaigns, &note.path));
@@ -1546,12 +1551,14 @@ fn scene_field(sessions: &mut Sessions, cx: &mut Context<SplatRoot>) -> Option<A
     // Equal words in two sessions still have their own field.
     let column = kit::v_flex()
         .id(id(format!("plan-scene-{session}")))
+        .relative()
         .gap(XS)
         .pt(S)
         .child(field)
         .child(link)
         .children(error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
         .children(blocked.map(small))
-        .child(kit::button::form_actions(close, add));
+        .child(kit::button::form_actions(close, add))
+        .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
     Some(column.into_any_element())
 }

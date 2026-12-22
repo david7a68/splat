@@ -101,6 +101,12 @@ fn plan_scenes_and_their_fold() {
         let note = shell.expect_unclipped("Note text");
         let rules = probe::find_all("Plan row rule");
         assert!(rules.len() == 4 && rules.iter().all(|rule| rule.right() == note.right()));
+        let height = |at: usize| rules[at].top() - rules[at - 1].top();
+        assert_eq!(
+            height(3),
+            height(1),
+            "a fight has two lines, as a person has"
+        );
         shell.capture(&format!(
             "session-plan-scenes__01-scenes-in-the-plan__{name}"
         ));
@@ -141,6 +147,10 @@ fn plan_scenes_and_their_fold() {
             shell.click(press);
             assert_eq!(rows("id:plan-scene-box-"), shown, "{press}");
         }
+        shell.click("Add a scene");
+        shell.expect_unclipped("id:plan-scene-field");
+        shell.expect_unclipped("Link a note");
+        shell.capture("session-plan-scenes__10-scene-field-in-view__960x640");
     }
     let views = crate::gui::harness::layout(
         "session-scene-only",
@@ -153,7 +163,9 @@ fn plan_scenes_and_their_fold() {
             shell.click("Plan");
         },
         |shell| {
-            shell.expect_unclipped("Not done: Check district 12");
+            for district in [12, 15] {
+                shell.expect_unclipped(&*format!("Not done: Check district {district}"));
+            }
             assert!(!shell.shows_text("Nothing planned yet."));
             shell.whole_rows("plan-scene-box-")
         },
