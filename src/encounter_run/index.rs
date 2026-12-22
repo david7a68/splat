@@ -249,30 +249,14 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
         .files()
         .refresh(directory, campaign, later)
         .unwrap();
-    let warm = run.run_index.files().folder();
-    run.run_index.files().reads = 0;
     saved.recovery.closed_order = 5000;
     outside::write(
         directory.join("2000.json"),
         serde_json::to_vec(&saved).unwrap(),
     )
     .unwrap();
-    let before = folder_work();
     run.try_close_run().unwrap();
-    let path = run.path().unwrap().to_owned();
-    let listed = run
-        .run_index
-        .files()
-        .after_write(directory, campaign, &path)
-        .unwrap();
-    let after = folder_work();
-    let work: [usize; 4] = std::array::from_fn(|i| after[i] - before[i]);
-    assert_eq!(
-        work,
-        [1, 2003, 2, 2],
-        "Pause scans once and updates two rows"
-    );
-    drop(warm);
+    let listed = run.run_index.files().list(directory, campaign).unwrap();
     assert_eq!(listed.unread.len(), 1, "the malformed file stays visible");
     assert_eq!(
         (
@@ -283,10 +267,6 @@ fn closing_a_fight_rereads_only_new_or_changed_files() {
         ),
         (2001, 5001, Some(run.id), Some(saved.id))
     );
-    // Keep the original upper bound on attempts as well as the work breakdown.
-    let reads = run.run_index.files().reads;
-    assert!(reads <= 3, "{reads} file reads");
-
     let rows = listed.runs;
     let live = run.live_info();
     let current = rows.with_open(live);

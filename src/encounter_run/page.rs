@@ -299,18 +299,12 @@ mod tests {
         run.forget_removed_participants();
         let page = &mut run.page;
         assert_eq!(
-            (
-                page.live_initiative.map(|edit| edit.row),
-                page.focus.as_ref()
-            ),
+            (page.live_initiative, page.focus.as_ref()),
             (Some(1), Some(&FocusTarget::Row(key, RowFocus::InlineTotal))),
             "inline initiative stays"
         );
         assert_eq!(
-            (
-                page.live_initiative.take().map(|edit| edit.row),
-                page.live_initiative.take()
-            ),
+            (page.live_initiative.take(), page.live_initiative.take()),
             (Some(1), None),
             "inline initiative taken once"
         );

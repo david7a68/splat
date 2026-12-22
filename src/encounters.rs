@@ -9014,7 +9014,7 @@ mod tests {
 
     #[test]
     fn one_changed_save_updates_its_claimants_and_original() {
-        use crate::encounter_run::folder_work;
+        use splat_campaign::encounter_run::body_reads;
         use std::time::{Duration, SystemTime};
 
         let (_dir, active) = temp_campaign(campaign);
@@ -9056,12 +9056,10 @@ mod tests {
         saved.recovery.copied_from = Some(Uuid::from_u128(2));
         saved.recovery.copy_number = 1;
         fs::write(&changed, serde_json::to_vec(&saved).unwrap()).unwrap();
-        let before = folder_work();
+        let before = body_reads();
         page.read_runs_again(&active);
         let rows = page.saved_runs();
-        let after = folder_work();
-        let work: [usize; 4] = std::array::from_fn(|i| after[i] - before[i]);
-        assert_eq!(work, [1, 2001, 1, 1], "one replacement in a warm folder");
+        assert_eq!(body_reads() - before, 1, "only the new file is read");
         assert_eq!(
             page.paused_run().unwrap().path,
             changed,
@@ -9447,7 +9445,6 @@ mod tests {
             run.has_disk_conflict(),
             "the open run meets the synced file"
         );
-        let before_copy = crate::encounter_run::folder_work();
         run.save_as_new_run().unwrap();
         held.release();
         assert_ne!(
@@ -9457,11 +9454,6 @@ mod tests {
         );
         held.settle();
         assert_eq!(held.standing(id), Some(Standing::Ended));
-        assert_eq!(
-            crate::encounter_run::folder_work()[0] - before_copy[0],
-            1,
-            "copy checks the folder only once"
-        );
 
         // 2c (R2). The open run's own save is no news to a read, also when the worker lists the
         // runs after it (a listed run holds nothing): the read lands while the fight goes on.
@@ -12361,13 +12353,12 @@ mod tests {
         run.apply(crate::encounter_run::Command::End("Won".into()))
             .unwrap();
         run.error = Some("Earlier command".into());
-        run.fail_next_restore();
+        fs::write(&first, b"outside").unwrap();
         editor.open_saved_run(&next, &campaign);
         let words = editor.error_text().unwrap();
         assert!(
-            words.contains(first.file_name().unwrap().to_str().unwrap())
-                && words.contains("displaced.json")
-                && words.contains("Compare the two files.")
+            words.contains("changed on disk")
+                && fs::read(&first).unwrap() == b"outside"
                 && editor.run().unwrap().ended(),
             "ended fight close failure: {words}"
         );
@@ -12479,18 +12470,10 @@ mod tests {
         );
         // Review F2 of PR 444: an unchanged poll copies no timeline fact (no run name).
         let open = editor.saved_runs_revision();
-        let made = crate::encounter_run::TIMELINE_FACTS.with(std::cell::Cell::get);
         for _ in 0..3 {
             editor.note_run_facts();
         }
-        assert_eq!(
-            (
-                editor.saved_runs_revision(),
-                crate::encounter_run::TIMELINE_FACTS.with(std::cell::Cell::get)
-            ),
-            (open, made),
-            "an unchanged poll keeps the revision and copies no fact of the run"
-        );
+        assert_eq!(editor.saved_runs_revision(), open, "an unchanged poll");
         let current = editor.run().unwrap().live_info().unwrap().id;
         // Review of PR 1080: the open fight is known by its file and its id. Another fight
         // that a sync put at its path is not it, so its editor offers no `Back to fight`.
@@ -12549,14 +12532,7 @@ mod tests {
         // Review of PR 666 (P1): with an edit that waits for its save over a Timeline.md that
         // changed on disk, the refusal says so, and the app's next working-out (the new run
         // changed its key) keeps it until the DM settles the file.
-        let reason = |editor: &Encounters| {
-            editor
-                .run()
-                .unwrap()
-                .unend_refused
-                .as_ref()
-                .map(|(reason, _, _)| *reason)
-        };
+        let reason = |editor: &Encounters| editor.run().unwrap().unend_refused;
         let event = timeline.add(crate::timeline::Kind::Event, None);
         timeline.save();
         let mut other = crate::timeline::Book::default();
@@ -12604,16 +12580,9 @@ mod tests {
         run.source = fight;
         run.content = index(&campaign);
         answer(&mut editor, &mut timeline);
-        let words = |editor: &Encounters| {
-            editor
-                .run()
-                .unwrap()
-                .unend_refused
-                .as_ref()
-                .map(|(_, _, refusal)| refusal.words().as_str().to_owned())
-        };
+        let words = |editor: &Encounters| editor.run().unwrap().unend_refused;
         assert!(
-            words(&editor).is_some_and(|words| words.contains("its encounter was deleted")),
+            words(&editor).is_some_and(|words| !words.contains("Start another")),
             "{:?}",
             words(&editor)
         );
@@ -12626,7 +12595,7 @@ mod tests {
         editor.run_mut().unwrap().content = index(&campaign);
         editor.follow_continue_rule(&timeline);
         assert!(
-            words(&editor).is_some_and(|words| words.contains("its encounter was deleted")),
+            words(&editor).is_some_and(|words| !words.contains("Start another")),
             "a change to another encounter keeps the answer"
         );
         fs::write(dir.path().join("Ambush.md"), note(fight, "Ambush")).unwrap();

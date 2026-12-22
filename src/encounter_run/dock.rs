@@ -216,7 +216,7 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::super::tests::run;
-    use super::{Act, Amount, Move, Press};
+    use super::{Act, Amount, Press};
 
     #[test]
     fn amount_reads_a_sign_as_its_verb_and_a_sum_as_its_total() {

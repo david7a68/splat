@@ -251,7 +251,10 @@ impl Run {
         (line, hover)
     }
 
-    fn weigh_with(&self, group: &RunGroup) -> Option<(crate::difficulty::Difficulty, u64)> {
+    pub(super) fn weigh_with(
+        &self,
+        group: &RunGroup,
+    ) -> Option<(crate::difficulty::Difficulty, u64)> {
         let scale = self.scale.as_ref()?;
         let sides = &self.state.sides;
         let (mut party, mut foes) = (Vec::new(), Vec::new());

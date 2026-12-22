@@ -43,7 +43,7 @@ pub(super) fn recognized_condition(text: &str) -> Option<(u64, serde_json::Value
 }
 
 /// Put the sheet's values on the row. A condition that the sheet keeps also keeps its time.
-fn apply_sheet_values(p: &mut Participant, values: &Groups, max_hp: Option<i64>) {
+pub(super) fn apply_sheet_values(p: &mut Participant, values: &Groups, max_hp: Option<i64>) {
     if let (Some(max), Some(hp)) = (max_hp, values.get(HP)) {
         p.max_hp = Some(max);
         let removed = hp["removedHitPoints"].as_i64().unwrap_or(0);

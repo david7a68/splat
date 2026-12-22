@@ -106,7 +106,7 @@ impl Storage {
 }
 
 impl Run {
-    fn saved_form(&self, campaign: Uuid, state: &State) -> SavedRun {
+    pub(super) fn saved_form(&self, campaign: Uuid, state: &State) -> SavedRun {
         SavedRun {
             rest_order: self.rest_order,
             version: 1,
@@ -434,7 +434,7 @@ impl Run {
         state
     }
 
-    fn forget_removed_participants(&mut self) {
+    pub(super) fn forget_removed_participants(&mut self) {
         let count = self.rows().len();
         let keys: BTreeSet<String> = self.rows().iter().map(|p| p.key.clone()).collect();
         self.page.effect_open.take_if(|key| !keys.contains(key));

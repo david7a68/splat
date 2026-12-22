@@ -285,7 +285,11 @@ impl Run {
     }
 }
 
-fn snapshot_words(copy: &Entry, current: Option<&Entry>, unreadable: bool) -> Option<String> {
+pub(super) fn snapshot_words(
+    copy: &Entry,
+    current: Option<&Entry>,
+    unreadable: bool,
+) -> Option<String> {
     let kind = if super::party_member(copy) {
         "sheet"
     } else {

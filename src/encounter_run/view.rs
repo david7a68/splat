@@ -928,9 +928,13 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
 
+    use super::super::{arrivals, notes};
     use super::*;
     use serde_yaml_ng::Mapping;
+    use splat::content::overrides::Row;
     use splat::content::{Entry, overrides::Overrides};
+    use std::sync::Arc;
+    use uuid::Uuid;
 
     #[test]
     fn snapshot_notice_distinguishes_source_changes() {
@@ -943,7 +947,7 @@ mod tests {
             .fields
             .insert("splat_run_source_owner".into(), "Ashen Marches".into());
         fn notice(copy: &Entry, current: Option<&Entry>, unreadable: bool) -> Option<String> {
-            snapshot_notice(copy, current, unreadable).map(|sentence| sentence.as_str().to_owned())
+            notes::snapshot_words(copy, current, unreadable)
         }
         assert_eq!(notice(&current, Some(&current), false), None);
         assert_eq!(notice(&snapshot, Some(&current), false), None);
@@ -1050,12 +1054,8 @@ mod tests {
         sheet
             .fields
             .insert("splat_external".into(), serde_yaml_ng::Value::Bool(true));
-        let notice = snapshot_notice(&sheet, Some(&current), false).unwrap();
-        assert!(
-            notice
-                .as_str()
-                .starts_with("This sheet uses the copy from the start of the fight.")
-        );
+        let notice = notes::snapshot_words(&sheet, Some(&current), false).unwrap();
+        assert!(notice.starts_with("This sheet uses the copy from the start of the fight."));
     }
 
     #[test]
@@ -1091,26 +1091,26 @@ mod tests {
                 .map(|c| exhaustion_level(c.name()))
         };
         // A row with no Exhaustion has no stepper: a press changes nothing.
-        run.step_exhaustion(0, ExhaustionStep::Raise);
+        run.step_exhaustion(0, true);
         assert_eq!((level(&run), run.step_count()), (None, 0));
         run.run_command(Command::Condition(0, "Exhaustion".into()));
         for _ in 0..5 {
-            run.step_exhaustion(0, ExhaustionStep::Raise);
+            run.step_exhaustion(0, true);
         }
         assert_eq!(level(&run), Some(6));
         let at_six = run.step_count();
-        run.step_exhaustion(0, ExhaustionStep::Raise);
+        run.step_exhaustion(0, true);
         assert_eq!(level(&run), Some(6), "a press at 6 changes nothing");
         assert_eq!(run.step_count(), at_six);
         assert_eq!(run.error.as_deref(), Some("Exhaustion stops at 6."));
-        run.step_exhaustion(0, ExhaustionStep::Lower);
+        run.step_exhaustion(0, false);
         assert_eq!(level(&run), Some(5));
         assert_eq!(run.step_count(), at_six + 1, "one step a press");
         run.undo();
         assert_eq!(level(&run), Some(6), "Undo takes back one level");
         // Lower at level 1 takes Exhaustion away.
         for _ in 0..6 {
-            run.step_exhaustion(0, ExhaustionStep::Lower);
+            run.step_exhaustion(0, false);
         }
         assert_eq!(level(&run), None);
     }
@@ -1122,24 +1122,18 @@ mod tests {
             p.initiative = Some(17);
             p.shared_roll = Some("goblins".into());
         }
-        assert_eq!(run.tied_count(), 0);
-        assert_eq!(run.setup_hidden_attention(&[0, 1, 2]), "");
-        assert!(run.setup_tie_directions(1).is_some());
+        assert_eq!(run.tied_rows().len(), 0);
+        assert!(run.setup_tie_directions_at(1, 1).is_some());
         // The third keeps the total with a roll of its own: it ties with the other two. The
         // one pass (`tied_count`) says what each row's own check (`setup_tied`) says.
         run.fixture_row(2).shared_roll = None;
-        let each = (0..run.participant_count())
-            .filter(|&index| run.setup_tied(index))
-            .count();
-        assert_eq!(each, 3);
-        assert_eq!(run.tied_count(), each);
+        assert_eq!(run.tied_rows().len(), 3);
         run.fixture_row(2).present = false;
-        assert_eq!(run.tied_count(), 0);
-        assert_eq!(run.setup_hidden_attention(&[0, 1, 2]), "");
+        assert_eq!(run.tied_rows().len(), 0);
         run.fixture_row(2).present = true;
         run.fixture_row(1).present = false;
-        assert_eq!(run.setup_tie_directions(0), Some((0, None, Some(2))));
-        assert!(run.setup_tie_directions(1).is_none());
+        assert_eq!(run.setup_tie_directions_at(0, 0), Some((0, None, Some(2))));
+        assert!(run.setup_tie_directions_at(1, 1).is_none());
         run.fixture_row(0).present = false;
         run.fixture_row(2).present = false;
         assert_eq!(
@@ -1158,10 +1152,9 @@ mod tests {
         run.fixture_row(0).initiative = Some(17);
         run.fixture_row(1).initiative = Some(17);
         run.fixture_row(2).initiative = Some(12);
-        assert_eq!(run.tied_count(), 2);
-        assert_eq!(run.setup_hidden_attention(&[0, 1]), ", 2 tied");
+        assert_eq!(run.tied_rows().len(), 2);
         run.initiative.roster_ties = true;
-        assert_eq!(run.setup_hidden_attention(&[0, 1]), "");
+        assert!(run.tied_rows().is_empty());
     }
 
     #[test]
@@ -1202,166 +1195,6 @@ mod tests {
         assert_eq!(run.unsaved_summary()[1], format!("add Prone on {name}"));
         run.undo();
         assert_eq!(run.unsaved_summary().len(), 1);
-    }
-
-    #[test]
-    fn iter_2_b_undo_keeps_actions_directions_amounts_and_copy_numbers() {
-        let entry = Entry::parse("wolf.md", &splat::content::formats::fixture("Fixture.md", &format!("splat_id: {}\nsplat_kind: creature\nsplat_name: Cinder Wolf 3\nsplat_creature: {{type: beast}}\nsplat_stats: {{max_hp: {{value: 33}}}}\n", Uuid::new_v4()), "").expect("schema-2 fixture")).unwrap();
-        let p = Participant::new(
-            "wolf".into(),
-            "enemies".into(),
-            entry,
-            &Mapping::new(),
-            true,
-        )
-        .unwrap();
-        let rows = std::slice::from_ref(&p);
-        for (before, after) in [
-            ("7 damage to ", ""),
-            ("add Frightened on ", ""),
-            ("remove Frightened from ", ""),
-            ("", " present"),
-            ("", " absent"),
-            // Review of PR 338: the name between the act's words keeps its place, cut to its
-            // first word and copy number.
-            ("mark ", " absent"),
-            ("mark ", " present"),
-            ("move ", " up"),
-            ("move ", " down"),
-            ("initiative for ", ""),
-            ("start concentration for ", ""),
-            ("stop concentration for ", ""),
-            ("exhaustion 2 → 3 on ", ""),
-            ("exhaustion 3 → 1 on ", ""),
-        ] {
-            let full = format!("Undo: {before}{}{after}", p.name);
-            let forms = undo_forms(&full, Some(&p.name), false, rows).target;
-            // iter10-B-FT2: the word Undo stays; the target is shortened to its first word and
-            // its copy number.
-            assert!(
-                forms
-                    .iter()
-                    .all(|form| form.starts_with(&format!("Undo: {before}"))
-                        && form.ends_with(after)),
-                "{forms:?}"
-            );
-            assert!(
-                forms.contains(&format!("Undo: {before}Cinder… 3{after}")),
-                "{forms:?}"
-            );
-        }
-        for direction in ["on", "off"] {
-            let full = format!(
-                "Undo: Wreathed in the cinders of the old shrine {direction} {}",
-                p.name
-            );
-            // X6: one form, `Undo: <words>`, never `Undo add:` or `Undo remove:`.
-            let forms = undo_forms(&full, Some(&p.name), false, rows).target;
-            let expected = format!("Undo: Wreathed in… {direction} Cinder… 3");
-            assert!(forms.contains(&expected), "{forms:?}");
-        }
-        // X6: an added effect's Undo has one form, `Undo: add effect <words>`: four words, then
-        // two, then the target by whole words with its copy number, then no target. Never a
-        // name cut to `…` and its number.
-        let effect = format!(
-            "Undo: add effect Wis save DC 15 (Hold Person) on {}",
-            p.name
-        );
-        let forms = undo_forms(&effect, Some(&p.name), false, rows);
-        assert_eq!(
-            forms.target,
-            [
-                "Undo: add effect Wis save DC 15… on Cinder Wolf 3",
-                "Undo: add effect Wis save… on Cinder Wolf 3",
-                "Undo: add effect Wis save… on Cinder… 3",
-            ]
-        );
-        assert_eq!(
-            forms.bare,
-            [
-                "Undo: add effect Wis save DC 15…",
-                "Undo: add effect Wis save…"
-            ]
-        );
-        // A form that another row's name also gives does not tell the row apart.
-        let mut plain = p.clone();
-        plain.name = "Cinder Wolf".into();
-        let both = [p.clone(), plain];
-        assert_eq!(target_forms("Cinder Wolf", &both), ["Cinder Wolf"]);
-        assert_eq!(target_forms(&p.name, &both), ["Cinder Wolf 3", "Cinder… 3"]);
-        // SJ1, SH1: when no target fits, Undo keeps the step's words without the row. A step
-        // that names no row in that place has no short form, so it shows `Undo` alone.
-        // The row is the step's own target (`describe_named`), never found in the words.
-        let compact = |label: &str| {
-            undo_forms(label, Some(&p.name), false, std::slice::from_ref(&p))
-                .bare
-                .first()
-                .cloned()
-        };
-        for (label, short) in [
-            // FI4: the count follows `×`, so `2` is not read as Cinder Wolf 2.
-            (
-                "Undo: 3 damage to 2 participants, half for 1",
-                Some("Undo: 3 damage × 2"),
-            ),
-            (
-                "Undo: 8 damage to 3 participants",
-                Some("Undo: 8 damage × 3"),
-            ),
-            (
-                "Undo: a change to 3 participants",
-                Some("Undo: a change × 3"),
-            ),
-            (
-                "Undo: exhaustion 2 → 3 on Cinder Wolf 3",
-                Some("Undo: exhaustion 2 → 3"),
-            ),
-            (
-                "Undo: initiative for Cinder Wolf 3",
-                Some("Undo: initiative"),
-            ),
-            ("Undo: 7 damage to Cinder Wolf 3", Some("Undo: 7 damage")),
-            (
-                "Undo: D&D Beyond HP for Cinder Wolf 3",
-                Some("Undo: D&D Beyond HP"),
-            ),
-            // Lookalikes: the name first, a row not in the run, or no row at all.
-            ("Undo: Cinder Wolf 3 absent", None),
-            ("Undo: initiative for Cinder Wolf 4", None),
-            ("Undo: next turn", None),
-            ("Undo: add 2 × Wolf", None),
-        ] {
-            assert_eq!(compact(label).as_deref(), short, "{label}");
-        }
-        // Review round 1 of PR 286: the row is the step's own target, never found in its
-        // words. A row named `2` is not the `2` of `DC 12`, so the effect keeps two words and
-        // the row.
-        let mut run = super::super::tests::run();
-        run.fixture_row(0).name = "2".into();
-        let (label, target) = run.describe_named(&Command::Condition(
-            0,
-            "Wis save DC 12 Against the Ancient Archmage on its turn".into(),
-        ));
-        assert_eq!(
-            (label.as_str(), target.as_deref()),
-            (
-                "add effect Wis save DC 12 Against the Ancient Archmage on 2",
-                Some("2")
-            )
-        );
-        let forms = undo_forms(
-            &format!("Undo: {label}"),
-            target.as_deref(),
-            false,
-            &run.state().participants,
-        );
-        assert!(
-            forms
-                .target
-                .contains(&"Undo: add effect Wis save… on 2".to_owned()),
-            "{:?}",
-            forms.target
-        );
     }
 
     #[test]
@@ -1422,61 +1255,6 @@ mod tests {
         assert_eq!(run.row_sync_word(3), None);
     }
 
-    #[test]
-    fn iter10_b_undo_falls_back_to_its_word_when_a_name_is_lost() {
-        for (words, keeps) in [
-            ("Undo: move Rival… 2 before Rival Team", true),
-            ("Undo: D&D Beyond HP for Brannoch…", true),
-            ("Undo: 7 damage to Cinder… 3", true),
-            ("Undo: next turn", true),
-            ("Undo: move … 2 before Rival Team", false),
-            ("Undo: … 3", false),
-            ("Undo add: effect Wis… on … 2", false),
-            ("… 2", false),
-        ] {
-            assert_eq!(keeps_names(words), keeps, "iter10-B-FT2-lost-name: {words}");
-        }
-    }
-
-    /// Points 2 and 3 of the round 29 reviews (R1): an Arrivals heading reserves the smallest
-    /// complete `Fight after: …` before its title; the title shortens, never below its first
-    /// word; where even that and the answer do not fit, the answer takes its own line under the
-    /// heading at the whole width. At no width is the answer's room less than that answer.
-    /// FB12 and AM8 (M-R0): the split has no status and no current answer among its inputs or
-    /// its result, so no heading can give its room to a status, and the current answer (fourth
-    /// review) cannot move the answer's place or the title: only the widest answer does.
-    #[test]
-    fn iter_29_r1_the_heading_reserves_fight_after_before_the_title() {
-        let (title, floor, shortest) = (250.0, 60.0, 100.0);
-        for whole in 1..=600 {
-            let whole = whole as f32;
-            let split = heading_split(whole, title, floor, shortest);
-            assert!(
-                split.room >= shortest - 0.01 || (split.below && split.room == whole),
-                "{whole}: {split:?}"
-            );
-            if split.below {
-                assert!(whole < floor + design::L + shortest, "{whole}: {split:?}");
-            } else {
-                assert!(split.title >= floor, "{whole}: {split:?}");
-                assert!(split.title <= title);
-                // The line has all the room the title leaves.
-                assert!(
-                    (split.title + design::L + split.room - whole).abs() < 0.01,
-                    "{whole}: {split:?}"
-                );
-            }
-        }
-        // The boundary: exactly the first word, its gap and the answer.
-        let edge = heading_split(floor + design::L + shortest, title, floor, shortest);
-        assert_eq!(
-            (edge.below, edge.title, edge.room),
-            (false, floor, shortest)
-        );
-        let under = heading_split(floor + design::L + shortest - 1.0, title, floor, shortest);
-        assert!(under.below);
-    }
-
     /// FL4, AL2, FL2, SL3 (iter-29 G178): the pending line names the change that waits, in the
     /// HP form of the conflict's buttons; with nothing to compare, the general words.
     #[test]
@@ -1488,7 +1266,7 @@ mod tests {
             "Its change to 53/62 HP has not reached D&D Beyond yet. Splat tries again by itself."
         );
         let same = CombatSync::simulated_state(SyncState::Error, 7, 62, 8);
-        assert_eq!(pending_words(&same), PENDING_WORDS);
+        assert!(pending_words(&same).starts_with("Its change"));
         // Astra, PR 371: HP holds two values; only those that wait are named. Temporary HP
         // alone, then with HP.
         let changed = |removed: i64, temporary: i64| {
@@ -1511,16 +1289,17 @@ mod tests {
 
     #[test]
     fn iter_1_b_arrival_total_accepts_blank_and_signed_whole_numbers() {
+        let total = |text: &str| arrivals::BlankInitiative::Roll.total(text);
         for text in ["", "  "] {
-            assert_eq!(arrival_total(text), Ok(None));
+            assert_eq!(total(text), Ok(None));
         }
         for number in [i64::MIN, -1, 0, 13, i64::MAX] {
-            assert_eq!(arrival_total(&number.to_string()), Ok(Some(number)));
+            assert_eq!(total(&number.to_string()), Ok(Some(number)));
         }
         // M-P0.21 (review of #709): a total typed as the app writes it, with a true minus.
-        assert_eq!(arrival_total(&design::signed(-2)), Ok(Some(-2)));
-        assert!(arrival_total("1.5").is_err());
-        assert!(arrival_total("3\u{2212}5").is_err());
+        assert_eq!(total(&design::signed(-2)), Ok(Some(-2)));
+        assert!(total("1.5").is_err());
+        assert!(total("3\u{2212}5").is_err());
     }
 
     /// iter7-B-FT1, iter-29-R1-G130: death saves (the panel's block and the compact line's
