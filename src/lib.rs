@@ -1,7 +1,5 @@
 //! The app's state and its frame logic. `gui` draws it.
 use crate::state_context::StateContext;
-#[doc(hidden)]
-pub use design::outcome;
 pub use splat_character::{character, memo};
 pub use splat_content::content;
 pub use splat_execution::execution;
@@ -44,7 +42,7 @@ use splat_content_ui::{
 };
 #[cfg(test)]
 use splat_content_ui::{sheet_writer, test_support};
-pub use splat_design::{choice, design, lead, sentence, state_context};
+pub use splat_design::{design, state_context};
 #[cfg(test)]
 use splat_encounters_ui::encounter_settings;
 use splat_encounters_ui::encounter_settings::CombatFolder;

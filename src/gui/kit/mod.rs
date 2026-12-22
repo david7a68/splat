@@ -80,12 +80,11 @@ pub mod markdown;
 pub mod markdown_source;
 pub mod measure;
 pub mod menu;
-pub mod messages;
+pub mod message;
 pub mod nav;
 pub mod note_editor;
 pub(crate) mod note_outline;
 pub mod npc_card;
-pub mod outcome;
 mod pager;
 pub use pager::Pager;
 pub mod pane_step;
@@ -96,7 +95,6 @@ pub mod quiet_section;
 pub mod reveal;
 pub(crate) mod rich_paste;
 pub mod roll_link;
-pub mod save_row;
 pub mod scroll;
 pub mod section;
 pub mod spell;
@@ -136,18 +134,17 @@ pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey};
 pub(crate) use markdown::TileProse;
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
+pub use message::{Message, Tone};
 pub use nav::{NavItem, NavToggle};
 pub use note_editor::{
     Attached, EditAnswer, Made, MadeFile, MadeKind, NewImage, NewNote, NoteEditor, NoteHandle,
     NoteKey, NoteLink, NoteLinks, NoteRead,
 };
-pub use outcome::{Message, Tone};
 pub use panes::{FormLayout, ListDetail, ListSize, Pane};
 pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use quiet_section::QuietSection;
 pub use roll_link::RollNumber;
-pub use save_row::{APPLIES_AT_ONCE, SaveRow};
 pub use scroll::scroll_column;
 pub use section::Section;
 pub use status::{Status, searching, status, status_link};
@@ -244,7 +241,6 @@ pub fn on_window_act<V: 'static>(
 pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 
 pub type OnSelect<K> = std::rc::Rc<dyn Fn(&K, &mut gpui::Window, &mut gpui::App)>;
-pub type OnIndex = OnSelect<usize>;
 
 pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(
     element: E,
