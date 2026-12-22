@@ -759,8 +759,8 @@ fn history_opens_a_run_in_place() {
         broken
     };
     let broken = unread_run(&mut shell);
-    let words = "Splat cannot read Broken run.json in the run folder as a run of this campaign. \
-                 Whether it holds an unfinished fight is unknown.";
+    let words =
+        "Splat cannot read Broken run.json in the run folder. It can hold an unfinished fight.";
     // The words above History's heading (In progress, beside its rows) and under it (its
     // Unreadable group), and in all.
     let places = |shell: &mut Shell| {

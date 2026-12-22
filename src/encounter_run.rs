@@ -3865,7 +3865,7 @@ mod tests {
             || panic!("the last arrival says so"),
             |note| note.choices[0].clone(),
         );
-        assert_eq!(words, "Move Second (Guard 6) before Guard 4");
+        assert_eq!(words, "Move Guard 6 before Guard 4");
         // A stale press does nothing.
         run.fix(Fix::Move(5, 0));
         assert_eq!(json(&run), before);

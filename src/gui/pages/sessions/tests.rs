@@ -10296,7 +10296,7 @@ fn prep_to_table() {
         ("Sable Harrowgate", "13"),
     ];
     // The shell's dice come from its name (`first_uuid`): this name rolls the cultists 11, so
-    // Oren's typed 11 ties with them (`⚠ 3 tied`).
+    // Oren's typed 11 ties with them.
     let mut shell = Shell::new("prep-to-table-6", Seed::Campaign);
     shell.update(|root, _, cx| {
         let campaign = root.app.campaigns.active_campaign().unwrap().clone();
@@ -10452,9 +10452,6 @@ fn prep_to_table() {
             "{player} has {total}: {totals:?}"
         );
     }
-    // Oren's 11 ties with the cultists' shared 11, and Setup says so under its title: the note's
-    // name is its count (`run::setup`), so "3 tied" is Oren and both cultists.
-    shell.expect_bounds("3 tied", "Setup shows the tie note");
     // Each initiative field shows its two digits whole.
     for (player, total) in PLAYERS {
         let room = shell

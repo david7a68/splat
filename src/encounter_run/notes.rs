@@ -121,7 +121,7 @@ impl Run {
             return Some(note);
         };
         let rows = self.rows();
-        let (arrived, name) = (arrival_name(&rows[first]), rows[before].shown_name());
+        let (arrived, name) = (rows[first].shown_name(), rows[before].shown_name());
         let words = format!("Move {arrived} before {name}");
         Some(note.choice(words, Fix::Move(first, before)))
     }
