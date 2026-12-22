@@ -94,8 +94,12 @@ impl FieldDraft {
     }
 
     fn follow(&mut self, entry: &Entry) {
-        self.start = self.field.read(entry);
-        self.was_unread = self.field.unread(entry).is_some();
+        let (start, unread) = (self.field.read(entry), self.field.unread(entry).is_some());
+        // The same value keeps the words: the DM can have typed a space so far.
+        if start == self.start && unread == self.was_unread {
+            return;
+        }
+        (self.start, self.was_unread) = (start, unread);
         self.words.clone_from(&self.start);
         self.state = FieldState::Idle;
     }

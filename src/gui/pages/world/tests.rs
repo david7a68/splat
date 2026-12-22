@@ -1955,7 +1955,9 @@ fn world_edit_round_trip() {
     shell.expect_unclipped("Undo change to Status");
     shell.click("Change Status");
     shell.press("end");
-    shell.type_text(" now");
+    shell.type_text(" ");
+    shell.reload_index(None);
+    shell.type_text("now");
     shell.expect_unclipped("Log line for Ashfall Faction");
     shell.click("Save status");
     let saved = read_note(&path);
