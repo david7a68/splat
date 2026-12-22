@@ -37,10 +37,10 @@ impl Stats<'_> {
         let stacked = self.room < px(360.);
         let wide = self.room >= px(520.);
         let gap = if wide { L } else { M };
-        let pitch = match (self.compact, wide) {
-            (true, _) => MIN_TARGET,
-            (_, true) => Density::Scan.row(),
-            _ => Density::Read.row(),
+        let pitch = if self.compact {
+            MIN_TARGET
+        } else {
+            Density::Read.row()
         };
         let skill_width = (self.room - gap) * 0.44;
         let left = kit::v_flex()

@@ -51,14 +51,6 @@ pub(super) fn show(
     }
 }
 
-pub(super) fn open(root: &mut SplatRoot) {
-    root.app.open_party_inventory();
-}
-
-pub(super) fn close(root: &mut SplatRoot) {
-    root.app.party.reader.inventory.close();
-}
-
 fn key_list(root: &mut SplatRoot) -> &mut kit::KeyList {
     let state = &mut root.pages.party.inventory;
     if root.app.party.reader.inventory.adding() {
@@ -103,7 +95,7 @@ pub(crate) fn escape(
     if inv.adding() {
         leave_catalog(root, window, cx);
     } else {
-        close(root);
+        root.app.party.reader.inventory.close();
         root.pages.party.members.focus(window, cx);
         cx.notify();
     }
@@ -272,8 +264,7 @@ fn header(
             .blocked(blocked)
             .on_click(kit::clicked(cx, |root| add_item(root, None)))
     };
-    let searches = adding || inv.count().is_some_and(|n| n > 8) || !inv.query().is_empty();
-    let search = searches.then(|| {
+    let search = {
         let (id, label) = if adding {
             ("inventory-find", "Search D&D Beyond items")
         } else {
@@ -292,14 +283,13 @@ fn header(
             .clearable("party-inventory-clear", "Clear item search")
             .focus_selected(std::mem::take(&mut root.pages.party.inventory.focus));
         div().flex_1().min_w_0().child(keys.field(field, cx))
-    });
-    let titled = wide || search.is_none();
+    };
     let heading = kit::text(Type::Title, colors().text, title).flex_none();
     kit::wrapping_row()
         .gap(S)
         .child(kit::button::flush_line([action]).w(px(120.0)).flex_none())
-        .children(titled.then_some(heading))
-        .children(search)
+        .children(wide.then_some(heading))
+        .child(search)
 }
 
 fn rows(
@@ -382,11 +372,6 @@ fn container_open(item: &Item, inv: &Inventory) -> Option<bool> {
     folds.then(|| !inv.collapsed(item.id))
 }
 
-fn disclosure(item: &Item, inv: &Inventory) -> Option<String> {
-    let verb = ["Expand", "Collapse"][usize::from(container_open(item, inv)?)];
-    Some(format!("{verb} {}", item.name))
-}
-
 fn stack_count(n: usize) -> String {
     match n {
         0 => "Empty".into(),
@@ -431,10 +416,13 @@ fn catalog_row(
                 .flex_1()
                 .min_w_0(),
         )
-        .when(wide || held == 0 || loose_only, |line| {
-            let width = if wide { px(168.0) } else { px(104.0) };
-            line.child(kit::text::one_line(Type::Small, c.muted, hint.to_owned()).w(width))
-        })
+        .child(
+            kit::text::one_line(Type::Small, c.muted, hint.to_owned()).w(if wide {
+                px(168.0)
+            } else {
+                px(104.0)
+            }),
+        )
         .child(
             kit::h_flex()
                 .justify_end()
@@ -524,12 +512,13 @@ fn bag_line(
         0..=1 => item.name.clone(),
         n => format!("{n} × {}", item.name),
     };
-    let fold = disclosure(item, inv).map(|label| {
+    let fold = container_open(item, inv).map(|open| {
+        let verb = if open { "Collapse" } else { "Expand" };
+        let label = format!("{verb} {}", item.name);
         let toggle = move |root: &mut SplatRoot, _: &bool| {
             root.app.party.reader.inventory.toggle(id);
         };
-        kit::FoldHeading::new(named("toggle", id), label, !inv.collapsed(id))
-            .on_toggle(kit::on_edit(cx, toggle))
+        kit::FoldHeading::new(named("toggle", id), label, open).on_toggle(kit::on_edit(cx, toggle))
     });
     let add = item.bag().filter(|_| add).map(|bag| {
         let label = format!("Add item to {}", bag.name);
@@ -670,7 +659,7 @@ fn question(
         }
         Change::Add(d, count, bag) => {
             let dialog = dialog.child(kit::secondary_text(d.detail.clone()));
-            let (dialog, blocked) = destination(dialog, d, bag.as_ref(), &inv.bags(), cx);
+            let dialog = destination(dialog, d, bag.as_ref(), &inv.bags(), cx);
             let rejected = review.rejected.as_deref();
             let label =
                 rejected.map_or_else(|| format!("Add {}", change.pieces()), |_| "Add".into());
@@ -695,7 +684,7 @@ fn question(
                 .child(kit::secondary_text(label_of))
                 .child(stepper);
             let row = row.child(kit::secondary_text(format!("Up to {MOST} at a time")));
-            let blocked = blocked.or(rejected.map(|_| "Correct the quantity first."));
+            let blocked = rejected.map(|_| "Correct the quantity first.");
             let dialog = dialog.children(total).child(row);
             (dialog, blocked, Button::primary("inventory-send", label))
         }
@@ -708,18 +697,15 @@ fn question(
 }
 
 fn stack_facts(dialog: kit::Dialog, item: &Item) -> kit::Dialog {
-    let c = colors();
     let summary = match item.contents {
         Some(n) => format!("Container · {}", stack_count(n)),
         None => format!("{} · Quantity {}", item.place(), item.quantity),
     };
     let printed = item.definition.as_ref().map(|d| d.detail.clone());
-    let printed = printed.filter(|detail| !detail.is_empty());
-    let detail = Some(item.detail.clone()).filter(|detail| !detail.is_empty());
-    dialog
-        .child(kit::secondary_text(summary))
-        .children(printed.map(kit::secondary_text))
-        .children(detail.map(|detail| kit::text::one_line(Type::Small, c.muted, detail)))
+    let details = printed.into_iter().chain([item.detail.clone()]);
+    let details = details.filter(|detail| !detail.is_empty());
+    let lines = std::iter::once(summary).chain(details);
+    dialog.children(lines.map(kit::secondary_text))
 }
 
 fn destination(
@@ -728,13 +714,9 @@ fn destination(
     selected: Option<&Bag>,
     bags: &[Bag],
     cx: &Context<SplatRoot>,
-) -> (kit::Dialog, Option<&'static str>) {
+) -> kit::Dialog {
     if d.loose_only() {
-        let help = "Containers and packs go in Loose items.";
-        return (dialog.child(kit::help(help)), None);
-    }
-    if bags.is_empty() && selected.is_none() {
-        return (dialog, None);
+        return dialog.child(kit::help("Containers and packs go in Loose items."));
     }
     let bag_choices = bags.iter().map(|bag| (Some(bag.clone()), bag.name.clone()));
     let choices = std::iter::once((None, "Loose items".to_owned())).chain(bag_choices);
@@ -744,13 +726,8 @@ fn destination(
         choices,
         Some(selected.cloned()),
     )
-    .placeholder("Choose a new destination")
     .on_select(kit::on_edit(cx, |root, bag: &Option<Bag>| {
         root.app.party.reader.inventory.destination(bag.clone());
     }));
-    let gone = selected.is_some_and(|bag| !bags.contains(bag));
-    (
-        dialog.child(kit::field("Put in", None, None, menu)),
-        gone.then_some("This container changed. Choose where to put the item."),
-    )
+    dialog.child(kit::field("Put in", None, None, menu))
 }

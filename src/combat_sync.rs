@@ -402,14 +402,10 @@ impl CombatSync {
     }
 
     pub fn progress(&self) -> Option<&'static str> {
-        if self.writing() || matches!(self.action, ActionState::Sent(_)) {
-            Some("Waiting for confirmation")
-        } else if self.busy() {
-            Some("Reading…")
-        } else if self.state() == SyncState::Pending {
+        if self.writing() || self.state() == SyncState::Pending {
             Some("Sending changes…")
         } else {
-            None
+            self.busy().then_some("Reading…")
         }
     }
 

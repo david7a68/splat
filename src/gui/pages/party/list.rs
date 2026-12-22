@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
     Window, div, prelude::*, px,
 };
-use splat_party::combat_sync::{SyncState, fraction};
+use splat_party::combat_sync::SyncState;
 use splat_party::party_bar::{Glance, known};
 use uuid::Uuid;
 
@@ -53,14 +53,9 @@ pub(super) fn list(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let compact = width < px(900.);
     let shared = root.app.settings.campaign_session().1.is_some()
         && root.app.party.reader.local_scope().is_some();
-    let bag = match (shared, compact) {
-        (false, _) => Pixels::ZERO,
-        (true, true) => px(84.),
-        (true, false) => px(108.),
-    };
+    let bag = if shared { px(96.) } else { Pixels::ZERO };
     let room = (width - bag).max(px(1.));
     let chosen = selected(root);
     let glances = super::glances(root);
@@ -70,13 +65,8 @@ pub(super) fn list(
     let count = index.len();
     let page = ((room / CARD_MIN).floor() as usize).clamp(1, count.max(1));
     let step = (room / page as f32).min(px(320.));
-    let spare = if compact { Pixels::ZERO } else { S };
-    let height = Type::Name.line_px()
-        + Type::Numeral.line_px()
-        + Type::Small.line_px() * 2.
-        + S
-        + XS
-        + spare;
+    let lines = Type::Name.line_px() + Type::Numeral.line_px() + Type::Small.line_px() * 2.;
+    let height = lines + S * 2. + XS;
     let body = height
         + if count > page {
             SCROLL_BAR_WIDTH
@@ -106,13 +96,9 @@ pub(super) fn list(
         ("party_members_list", "Party members"),
         root,
         (room, step),
-        |root, at, window, cx| {
+        |root, at, _, cx| {
             let member = Member::of(root, &glances[at]);
-            let focused = !member.selected
-                && keys.active(root) == Some(at)
-                && root.pages.party.members.keys.focused(window)
-                && window.last_input_was_keyboard();
-            member.card((step, height), (&keys, at), focused, cx)
+            member.card((step, height), (&keys, at), cx)
         },
         window,
         cx,
@@ -170,9 +156,9 @@ fn inventory(
         .child(kit::secondary_text(summary).text_center())
         .on_click(kit::clicked(cx, |root| {
             if root.app.inventory_selected() {
-                super::inventory::close(root);
+                root.app.party.reader.inventory.close();
             } else {
-                super::inventory::open(root);
+                root.app.open_party_inventory();
             }
         }));
     let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Border, window, cx);
@@ -201,8 +187,7 @@ struct Member<'a> {
     source: Option<String>,
     conditions: Vec<String>,
     attention: Option<kit::Status>,
-    guest: bool,
-    manual: bool,
+    kind: Option<&'static str>,
     selected: bool,
     unsaved: bool,
 }
@@ -238,34 +223,29 @@ impl<'a> Member<'a> {
             source,
             conditions,
             attention: attention(root, &glance.id),
-            guest: by_hand.is_some_and(|member| member.guest),
-            manual: by_hand.is_some() && !party.reader.members.is_empty(),
+            kind: match by_hand {
+                Some(member) if member.guest => Some("Guest"),
+                Some(_) if !party.reader.members.is_empty() => Some("By hand"),
+                _ => None,
+            },
             selected: selected(root).as_deref() == Some(&glance.id),
             unsaved: by_hand.is_some_and(|member| party.by_hand.dirty_for(member.id)),
         }
     }
 
-    fn picker_details(&self) -> Vec<String> {
-        let mut facts = vec![self.summary.clone()];
-        facts.extend(self.kind());
-        facts.extend(self.conditions.iter().cloned());
-        facts
-    }
-
-    fn kind(&self) -> impl Iterator<Item = String> {
-        let kinds = [(self.guest, "Guest"), (self.manual, "Made by hand")];
-        let kinds = kinds.into_iter().filter(|(is, _)| *is);
-        kinds.map(|(_, words)| words.to_owned())
+    fn details(&self) -> Vec<String> {
+        let mut words: Vec<_> = self.kind.map(str::to_owned).into_iter().collect();
+        words.push(self.summary.clone());
+        words.extend(self.conditions.iter().cloned());
+        words.extend(self.glance.facts().into_iter().take(3));
+        words
     }
 
     fn words(&self) -> String {
         let mut words = vec![self.glance.name.clone()];
-        words.extend(self.kind());
         words.extend(self.attention.iter().map(|status| status.word.to_string()));
-        words.push(self.summary.clone());
-        words.extend(self.glance.facts().into_iter().take(3));
         words.extend(self.unsaved.then(|| "Unsaved".to_owned()));
-        words.extend(self.conditions.iter().cloned());
+        words.extend(self.details());
         words.join(" · ")
     }
 
@@ -284,11 +264,7 @@ impl<'a> Member<'a> {
         let attention = self.attention.as_ref();
         let line = line
             .children(attention.map(|status| small(status.color, &status.word).flex_none()))
-            .children(self.guest.then(|| kit::secondary_text("Guest").flex_none()))
-            .children(
-                self.manual
-                    .then(|| kit::icon(icons::EDIT, Type::Small, c.muted)),
-            );
+            .children(self.kind.map(|kind| kit::secondary_text(kind).flex_none()));
         if !self.conditions.is_empty() {
             let words = small(c.participant.condition, &self.conditions.join(" · ").into());
             return line.child(kit::target(words.min_w_0(), self.part("conditions")));
@@ -328,7 +304,6 @@ impl<'a> Member<'a> {
         &self,
         (width, height): (Pixels, Pixels),
         (keys, at): (&kit::Keys<SplatRoot>, usize),
-        focused: bool,
         cx: &mut Context<SplatRoot>,
     ) -> AnyElement {
         let c = colors();
@@ -361,7 +336,7 @@ impl<'a> Member<'a> {
             .child(kit::hp::bar(g.hp, g.max_hp, g.temp, room))
             .child(kit::h_flex().w_full().justify_between().children(stats));
         let id = format!("party-member-{}", g.id);
-        let button = Row::new(ElementId::Name(id.clone().into()), words.clone())
+        let button = Row::new(ElementId::Name(id.into()), words.clone())
             .height(height)
             .selected(self.selected)
             .bind(keys, at, cx.weak_entity())
@@ -376,12 +351,9 @@ impl<'a> Member<'a> {
         div()
             .id(SharedString::from(format!("party-card-{}", g.id)))
             .relative()
-            .with_tooltip(words.clone())
+            .with_tooltip(words)
             .child(button)
             .child(edge)
-            .when(focused, |row| {
-                row.child(kit::tooltip::focus_tip(words, format!("{id}-words")))
-            })
             .into_any_element()
     }
 }
@@ -390,10 +362,7 @@ fn attention(root: &SplatRoot, id: &str) -> Option<kit::Status> {
     let c = colors();
     let party = &root.app.party;
     if let Some(fault) = party.sheet_fault(id) {
-        let age = party.sheet(id).map(splat_party::party::record_age);
-        let words = std::iter::once(fault.to_owned()).chain(age);
-        let words = words.collect::<Vec<_>>().join(" · ");
-        return Some(kit::Status::new(icons::ERROR, words, c.result.error));
+        return Some(kit::Status::new(icons::ERROR, fault, c.result.error));
     } else if party.reader.conflicts.contains_key(id) {
         let status = kit::Status::new(icons::WARN, "Local edits", c.result.warning);
         return Some(status);
@@ -418,7 +387,7 @@ pub(super) fn jump(
         && root.pages.party.members.choices_of != Some(stamp)
     {
         let choices = ChoiceList::new(glances.iter().map(|glance| {
-            let details = Member::of(root, glance).picker_details().join(" · ");
+            let details = Member::of(root, glance).details().join(" · ");
             (
                 glance.id.clone(),
                 format!("{} · {details}", glance.name),
@@ -463,13 +432,8 @@ fn members() -> impl kit::PickerSource<SplatRoot, Key = String> {
         Some((stamp, &ribbon.choices))
     })
     .row_at(|root, at| {
-        let glances = super::glances(root);
-        let glance = &glances[at];
-        let mut facts = Member::of(root, glance).picker_details();
-        facts.push(format!(
-            "{} HP",
-            fraction(known(glance.hp), known(glance.max_hp))
-        ));
+        let glance = &super::glances(root)[at];
+        let facts = Member::of(root, glance).details();
         kit::PickerRow {
             key: glance.id.clone(),
             words: glance.name.clone().into(),

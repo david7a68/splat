@@ -466,12 +466,8 @@ impl Inventory {
             _ => None,
         };
         let refused = matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))));
-        if let Some(Change::Add(_, _, bag)) = sent.as_ref().filter(|_| refused) {
+        if refused && matches!(sent, Some(Change::Add(..))) {
             self.adding = None;
-            self.query.clear();
-            if let Some(bag) = bag {
-                self.collapsed.remove(&bag.id);
-            }
         }
         match reply {
             Ok(Reply::Catalog(Ok(catalog))) => self.catalog = Some(catalog),
@@ -851,9 +847,6 @@ mod tests {
         let send = Request::Send(1, add.into());
         let reply = run(shop, send.clone(), &gate);
         inv.show();
-        inv.toggle(201);
-        inv.toggle(202);
-        inv.filter("Chalk");
         inv.enter_catalog(None);
         inv.confirm(Change::Add(rope.clone(), 1, None));
         inv.destination(Some(bag.clone()));
@@ -891,10 +884,9 @@ mod tests {
         assert_eq!(question.change, Change::Add(rope, 2, Some(bag.clone())));
         inv.pending = Some((send, mpsc::channel().1));
         inv.accept(reply);
-        assert!(!inv.adding() && inv.query().is_empty());
         assert!(
-            !inv.collapsed(201) && inv.collapsed(202),
-            "expose only the uncertain destination"
+            !inv.adding(),
+            "the DM sees the inventory after an uncertain add"
         );
         assert!(
             (0..inv.visible())
@@ -1037,9 +1029,12 @@ mod tests {
         let add = Change::Add(shop.catalog().unwrap()[0].clone(), 2, None);
         inv.enter_catalog(None);
         shop.lose_reply = true;
-        let send = Request::Send(1, add.into());
-        inv.pending = Some((send.clone(), mpsc::channel().1));
-        inv.accept(run(&mut shop, send, &gate));
+        let send = |inv: &mut Inventory, shop: &mut fixture::Shop, change: Change| {
+            let send = Request::Send(1, change.into());
+            inv.pending = Some((send.clone(), mpsc::channel().1));
+            inv.accept(run(shop, send, &gate));
+        };
+        send(&mut inv, &mut shop, add);
         assert!(
             inv.acts.of(refused("Rope")).is_some(),
             "a lost reply is not success"
@@ -1051,13 +1046,11 @@ mod tests {
         );
         inv.accept(run(&mut shop, Request::Refresh, &gate));
         shop.lose_reply = false;
-        let send = Request::Send(1, first.into());
-        inv.pending = Some((send.clone(), mpsc::channel().1));
-        inv.accept(run(&mut shop, send, &gate));
+        send(&mut inv, &mut shop, first);
         assert_eq!(shop.writes, 1, "never replay or remove a changed stack");
         let said = &inv.acts.newest_first().next().unwrap().words;
         assert!(said.contains("changed"));
-        inv.accept(run(&mut shop, Request::Send(1, other.into()), &gate));
+        send(&mut inv, &mut shop, other);
         assert_eq!(
             inv.stack(1).unwrap().quantity,
             2,

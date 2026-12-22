@@ -533,7 +533,7 @@ impl Reader {
             && self.wants_refresh(Instant::now())
         {
             let roster = |t: Instant| t.elapsed() + INTERVAL >= SAFETY_READ;
-            self.refresh(session, ctx, self.last_roster.is_none_or(roster));
+            self.read_sheets(session, ctx, self.last_roster.is_none_or(roster), false);
         }
     }
 
@@ -573,10 +573,6 @@ impl Reader {
                     .is_none_or(|t| now.duration_since(t) >= every))
     }
 
-    pub fn refresh(&mut self, session: Session, ctx: &StateContext, full: bool) {
-        self.read_sheets(session, ctx, full, false);
-    }
-
     pub fn refresh_by_hand(&mut self, session: Session, ctx: &StateContext) {
         if self.refresh_wait().is_none() {
             self.inventory.invalidate();
@@ -608,11 +604,7 @@ impl Reader {
         ids.extend(self.selected.clone());
         let full = full || self.selected.is_none();
         self.by_hand = by_hand;
-        let skip = if by_hand {
-            BTreeMap::new()
-        } else {
-            self.warnings.clone()
-        };
+        let failed = self.warnings.clone();
         self.background(ctx, move |send| {
             let mut ids: Vec<_> = ids.into_iter().collect();
             let started = client().and_then(|client| {
@@ -641,7 +633,9 @@ impl Reader {
             }
             for record in portraits {
                 let what = Stored::Portrait(record.source.character_id.clone());
-                let url = record.portrait_url().filter(|_| !skip.contains_key(&what));
+                let url = record
+                    .portrait_url()
+                    .filter(|_| by_hand || !failed.contains_key(&what));
                 let Some(url) = url else { continue };
                 let stored = store_portrait(&client, scope.local, &record, url);
                 if !send(Event::Stored(what, stored)) {

@@ -237,17 +237,12 @@ fn block_label(words: &'static str) -> Div {
     div().pt(L).pb(XS).child(words)
 }
 
-fn row(label: &str, width: Pixels, small: bool, value: impl IntoElement) -> Div {
-    let label = if small {
-        kit::secondary_text(label.to_owned())
-    } else {
-        kit::body_text(label.to_owned())
-    };
+fn row(label: &str, width: Pixels, value: impl IntoElement) -> Div {
     let label = kit::h_flex()
         .min_h(Density::Read.control())
         .w(width)
         .flex_none()
-        .child(label);
+        .child(kit::secondary_text(label.to_owned()));
     kit::h_flex()
         .min_h(Density::Read.control())
         .child(label)
@@ -256,12 +251,12 @@ fn row(label: &str, width: Pixels, small: bool, value: impl IntoElement) -> Div 
 
 const LABEL: Pixels = px(200.);
 
-type Columns = (Pixels, Pixels, bool);
+type Columns = (Pixels, Pixels);
 
 fn step_row(
     host: Host,
     step: &Step,
-    (label, well, small): Columns,
+    (label, well): Columns,
     writable: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -280,13 +275,13 @@ fn step_row(
     .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
         host.with(root, |sync| sync.step(&changed, *value));
     }));
-    row(&step.label, label, small, kit::h_flex().child(stepper))
+    row(&step.label, label, kit::h_flex().child(stepper))
 }
 
 pub(crate) fn run_life(
     index: usize,
     sync: &CombatSync,
-    columns: (Pixels, Pixels),
+    columns: Columns,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<Div> {
@@ -297,15 +292,14 @@ pub(crate) fn run_life(
 fn life(
     host: Host,
     editor: &Editor,
-    given: Option<(Pixels, Pixels)>,
+    given: Option<Columns>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let steps = editor.life.iter().filter(|step| {
         given.is_none() || (step.key.as_str(), step.field) != ("hp", "removedHitPoints")
     });
-    let (label, well) = given.unwrap_or((LABEL, Pixels::ZERO));
-    let columns = (label, well, given.is_some());
+    let columns = given.unwrap_or((LABEL, Pixels::ZERO));
     let mut grid = kit::v_flex().gap(XS);
     for step in steps {
         grid = grid.child(step_row(host, step, columns, editor.writable, window, cx));
@@ -359,8 +353,8 @@ fn form(
     let blocker = sync.form_blocker();
     let mut fields = kit::v_flex().gap(XS);
     let mut question = format!("Send this rest for {target} to D&D Beyond? You cannot undo it.");
-    let edit =
-        |act: fn(&mut SheetAction)| host.press(cx, move |sync| sync.form.iter_mut().for_each(act));
+    let set = |form: SheetAction| host.press(cx, move |sync| sync.form = Some(form.clone()));
+    let reset = |on| host.check("rest-reset", "Reset the maximum HP modifier to 0", on);
     let (title, take, note) = match form {
         SheetAction::RestoreLife { .. } => {
             question = format!("Restore {target} to life on D&D Beyond? You cannot undo it.");
@@ -394,12 +388,18 @@ fn form(
                 let left = kit::h_flex().h(Density::Read.control()).child(left);
                 let value = kit::h_flex().items_start().gap(S);
                 fields = fields.child(
-                    row(&label, LABEL, false, value.child(stepper).child(left))
+                    row(&label, LABEL, value.child(stepper).child(left))
                         .items_start()
                         .min_h(Density::Read.control() + px(Type::Small.line())),
                 );
             }
-            fields = fields.child(reset(host, *reset_max_hp_bonus).on_click(edit(toggle_reset)));
+            fields = fields.child(reset(*reset_max_hp_bonus).on_click(set(
+                SheetAction::ShortRest {
+                    hit_dice: hit_dice.clone(),
+                    rejected: rejected.clone(),
+                    reset_max_hp_bonus: !reset_max_hp_bonus,
+                },
+            )));
             let note = if hit_dice.values().any(|spend| *spend > 0) {
                 "This spends Hit Dice. Add the HP you gain in Current HP."
             } else {
@@ -408,26 +408,20 @@ fn form(
             ("Short rest", "Take short rest", note)
         }
         SheetAction::LongRest {
-            reset_max_hp_bonus,
-            reduce_exhaustion,
+            reset_max_hp_bonus: hp,
+            reduce_exhaustion: tired,
         } => {
+            let long = |hp, tired| {
+                set(SheetAction::LongRest {
+                    reset_max_hp_bonus: hp,
+                    reduce_exhaustion: tired,
+                })
+            };
+            let label = "Reduce Exhaustion by one level";
+            let exhaustion = host.check("rest-exhaustion", label, *tired);
             fields = fields
-                .child(reset(host, *reset_max_hp_bonus).on_click(edit(toggle_reset)))
-                .child(
-                    host.check(
-                        "rest-exhaustion",
-                        "Reduce Exhaustion by one level",
-                        *reduce_exhaustion,
-                    )
-                    .on_click(edit(|form| {
-                        if let SheetAction::LongRest {
-                            reduce_exhaustion, ..
-                        } = form
-                        {
-                            *reduce_exhaustion ^= true;
-                        }
-                    })),
-                );
+                .child(reset(*hp).on_click(long(!hp, *tired)))
+                .child(exhaustion.on_click(long(*hp, !tired)));
             (
                 "Long rest",
                 "Take long rest",
@@ -435,7 +429,7 @@ fn form(
             )
         }
     };
-    let close = kit::on_act(cx, move |root| host.with(root, CombatSync::cancel_rest));
+    let close = kit::on_act(cx, move |root| host.with(root, |sync| sync.form = None));
     let send = |part, label, all| {
         let button = Button::destructive(host.id(part), label).blocked(blocker);
         button.on_click(host.press(cx, move |sync| {
@@ -452,7 +446,7 @@ fn form(
         .children(blocker.is_none().then(|| kit::help(question)))
         .action(
             Button::secondary(host.id("cancel-rest"), "Cancel")
-                .on_click(host.press(cx, CombatSync::cancel_rest)),
+                .on_click(host.press(cx, |sync| sync.form = None)),
         );
     let dialog = match form {
         SheetAction::RestoreLife { .. } => {
@@ -462,22 +456,6 @@ fn form(
     };
     let dialog = dialog.action(send("take-rest", take, true));
     Some(dialog.present(window, cx))
-}
-
-fn reset(host: Host, on: bool) -> Checkbox {
-    host.check("rest-reset", "Reset the maximum HP modifier to 0", on)
-}
-
-fn toggle_reset(form: &mut SheetAction) {
-    if let SheetAction::ShortRest {
-        reset_max_hp_bonus, ..
-    }
-    | SheetAction::LongRest {
-        reset_max_hp_bonus, ..
-    } = form
-    {
-        *reset_max_hp_bonus ^= true;
-    }
 }
 
 const COINS: &str = "section-currency";
@@ -536,7 +514,7 @@ fn sections(
             .gap_x(L)
             .gap_y(XS)
             .children(boxes);
-        let columns = (LABEL, Pixels::ZERO, true);
+        let columns = (LABEL, Pixels::ZERO);
         let exhaustion = editor.exhaustion.as_ref();
         let exhaustion = exhaustion.map(|step| step_row(host, step, columns, writable, window, cx));
         column = column.child(
@@ -547,7 +525,7 @@ fn sections(
     }
     for part in &editor.sections {
         let named = part.things.iter().any(|(name, _)| !name.is_empty());
-        let columns = (LABEL, Pixels::ZERO, named);
+        let columns = (LABEL, Pixels::ZERO);
         let mut block = kit::v_flex().gap(XS);
         for (name, steps) in &part.things {
             let rows = steps

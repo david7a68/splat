@@ -639,13 +639,10 @@ fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
     let words = character::spell_description(def).unwrap_or(NO_DESCRIPTION);
     let mut display = SpellDisplay::from_casting(&casting, spell_markdown(words));
     let facts = &mut display.facts;
-    if ritual_only {
-        let time = facts.iter().position(|(key, _)| key == "Casting time");
-        if let Some(at) = time {
-            facts[at].0 = "Base casting time".into();
-        }
-        let ritual = ("Casting time".into(), "Ritual only".into());
-        facts.insert(time.unwrap_or(facts.len()), ritual);
+    if let Some((_, time)) = facts.iter_mut().find(|(key, _)| key == "Casting time")
+        && ritual_only
+    {
+        *time = format!("Ritual only ({time})");
     }
     let number = |value: &Value| value.as_u64().filter(|n| *n > 0);
     let words = |value: &Value| {
@@ -1075,8 +1072,7 @@ mod sheet_now_tests {
         assert!(!ritual.matches(&copies[0]));
         assert!(ritual.matches(&copies[1]));
         for fact in [
-            "Casting time: Ritual only",
-            "Base casting time: 1 action",
+            "Casting time: Ritual only (1 action)",
             "Cast at level: 3",
             "Save DC: 15",
             "Restriction: While holding the staff",

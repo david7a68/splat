@@ -7,12 +7,22 @@ impl Reader {
     /// The party page is open on a linked campaign.
     pub(crate) fn link_for_test(&mut self, remote: &str) {
         self.on_page = true;
-        self.scope = Some(Scope {
-            epoch: Some(1),
-            local: Uuid::new_v4(),
-            remote: remote.into(),
-            path: "/unused".into(),
-        });
+        self.scope = Some(scope(Some(1), remote, "/unused".as_ref()));
+    }
+}
+fn scope(epoch: Option<u64>, remote: &str, path: &Path) -> Scope {
+    Scope {
+        epoch,
+        local: Uuid::new_v4(),
+        remote: remote.into(),
+        path: path.into(),
+    }
+}
+fn member(id: &str) -> Member {
+    Member {
+        id: id.into(),
+        name: id.into(),
+        level: None,
     }
 }
 
@@ -62,13 +72,8 @@ fn a_wrong_reply_is_an_error_and_not_an_empty_party() {
 fn switching_campaign_closes_workers_and_discards_late_replies() {
     let mut reader = Reader::default();
     let ctx = StateContext::new();
-    let id = Uuid::new_v4();
-    reader.scope = Some(Scope {
-        epoch: Some(1),
-        local: id,
-        remote: "12".into(),
-        path: "/unused".into(),
-    });
+    reader.link_for_test("12");
+    let id = reader.scope.as_ref().unwrap().local;
     let alive = Arc::downgrade(&reader.alive);
     let (tx, rx) = mpsc::channel();
     reader.pending = Some(rx);
@@ -226,12 +231,7 @@ fn saving(scope: Scope) -> Reader {
 fn only_the_computer_with_the_turn_saves_automatic_reads() {
     let campaign = tempfile::tempdir().unwrap();
     let record = Arc::new(crate::test_support::sheets::sample_sheet());
-    let mut reader = saving(Scope {
-        epoch: Some(1),
-        local: Uuid::new_v4(),
-        remote: record.source.campaign_id.clone(),
-        path: campaign.path().into(),
-    });
+    let mut reader = saving(scope(Some(1), &record.source.campaign_id, campaign.path()));
     let saved = |root: &std::path::Path| {
         std::fs::read_dir(root.join("Characters/D&D Beyond")).map_or(0, |files| {
             files
@@ -263,7 +263,6 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert_eq!(reader.writer_elsewhere.as_deref(), Some("Desk"));
     assert!(reader.sheet(&id).unwrap().same_sheet(&record));
     // A manual refresh may publish even while Desk holds the turn.
-    let scope = reader.scope.clone().unwrap();
     let refreshed = || Job::Sheet(record.clone(), SheetRead::Refresh);
     reader.save(refreshed());
     reader.wait_for_load();
@@ -280,7 +279,7 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     let confirmed = EntitySnapshot::from_beyond(
         source.raw,
         source.computed,
-        &scope.remote,
+        &record.source.campaign_id,
         &id,
         source.raw_fetched_at + 1,
         source.fetched_at + 1,
@@ -343,12 +342,7 @@ fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
     let campaign = tempfile::tempdir().unwrap();
     let record = crate::test_support::sheets::sample_sheet();
     // No note yet: this computer claims the turn, and the claim has not settled.
-    let mut reader = saving(Scope {
-        epoch: None,
-        local: Uuid::new_v4(),
-        remote: record.source.campaign_id.clone(),
-        path: campaign.path().into(),
-    });
+    let mut reader = saving(scope(None, &record.source.campaign_id, campaign.path()));
     reader.take(Event::Cache(Ok(vec![record.clone()])));
     reader.wait_for_load();
     assert!(reader.cache_saves_at.is_some());
@@ -374,11 +368,6 @@ fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
 #[test]
 fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     let mut reader = Reader::default();
-    let member = |id: &str| Member {
-        id: id.into(),
-        name: id.into(),
-        level: None,
-    };
     reader.members = vec![member("12"), member("13"), member("14")];
     reader.selected = Some("12".into());
     reader.note_change("13");
@@ -443,12 +432,7 @@ fn a_warning_stays_until_the_same_thing_saves_and_a_replacement_reads_at_once() 
     reader.take(Event::Copy("14".into(), conflict()));
     assert!(!reader.conflicts["14"].replacing);
     reader.replace_conflict("14", &path);
-    let row = |id: &str| Member {
-        id: id.into(),
-        name: id.into(),
-        level: None,
-    };
-    reader.take(Event::Roster(Ok(vec![row("12"), row("13")])));
+    reader.take(Event::Roster(Ok(vec![member("12"), member("13")])));
     assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
 
     reader.take(Event::Copy("12".into(), Ok(vec![path.clone()])));
@@ -467,12 +451,7 @@ fn stream_driven_refresh_obeys_debounce_and_rate_limits() {
     let now = Instant::now();
     let mut reader = Reader::default();
     let session = Session::for_test(INTERVAL, SAFETY_READ);
-    reader.scope = Some(Scope {
-        epoch: Some(session.epoch()),
-        local: Uuid::new_v4(),
-        remote: "12".into(),
-        path: "/unused".into(),
-    });
+    reader.scope = Some(scope(Some(session.epoch()), "12", "/unused".as_ref()));
     reader.connection = live_rolls::Connection::Live;
     reader.last_check = Some(now);
     assert!(!reader.wants_refresh(now + Duration::from_secs(15)));

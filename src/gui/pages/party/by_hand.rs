@@ -25,11 +25,8 @@ fn named(part: &str, key: &str) -> ElementId {
 
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let draft = root.app.party.by_hand.form.clone()?;
-    let mut save = root.app.party.by_hand.save_state()?;
+    let save = root.app.party.by_hand.save_state()?;
     let new = draft.of.is_none();
-    if new && !draft.dirty() && save.wrong.is_some() {
-        save.waits = Some("Name, level, armor class and maximum HP are required.".into());
-    }
     let key = draft.key();
     let focus_name = std::mem::take(&mut root.pages.party.focus_name) && new;
     let bar = kit::SaveBar::new("party-hand", "Save character", &save)

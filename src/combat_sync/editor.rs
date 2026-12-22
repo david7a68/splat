@@ -310,7 +310,10 @@ impl CombatSync {
     }
 
     pub fn preparing_rest(&self) -> bool {
-        self.form.as_ref().is_some_and(SheetAction::is_rest)
+        matches!(
+            self.form,
+            Some(SheetAction::ShortRest { .. } | SheetAction::LongRest { .. })
+        )
     }
 
     pub fn set_rest_dice(&mut self, class: u64, amount: &Result<i64, String>) {
@@ -346,10 +349,6 @@ impl CombatSync {
         Ok(())
     }
 
-    pub fn cancel_rest(&mut self) {
-        self.form = None;
-    }
-
     pub fn recover_rest(&mut self, drafts: &mut recovery::Drafts, owner: &str) {
         let sheet = self.sheet();
         if let Some(sheet) = sheet.filter(|_| self.enabled || self.preparing_rest()) {
@@ -376,11 +375,5 @@ impl CombatSync {
             self.form = saved;
         }
         draft.changes(drafts, self.preparing_rest(), || &self.form);
-    }
-}
-
-impl SheetAction {
-    fn is_rest(&self) -> bool {
-        matches!(self, Self::ShortRest { .. } | Self::LongRest { .. })
     }
 }

@@ -454,7 +454,9 @@ fn read(root: &Path) -> Read {
             continue;
         }
         for copy in copies {
-            fault(copy.path, two_notes(&copy.facts.name), Some(id));
+            let name = &copy.facts.name;
+            let words = format!("Two notes hold {name}. Keep one and delete the other.");
+            fault(copy.path, words, Some(id));
         }
     }
     let by_name = |member: &Member| (member.facts.name.to_lowercase(), member.id);
@@ -462,11 +464,7 @@ fn read(root: &Path) -> Read {
     read
 }
 
-fn two_notes(name: &str) -> String {
-    format!("Two notes hold {name}. Keep one and delete the other.")
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Draft {
     pub of: Option<(Uuid, String, String)>,
     /// The DM chose to save the character again after its note went away.
@@ -650,13 +648,9 @@ impl ByHand {
                 ..Form::default()
             };
             self.form = Some(Draft {
-                of: None,
-                gone: false,
                 saved: form.clone(),
                 form,
-                error: None,
-                written: false,
-                locked: None,
+                ..Draft::default()
             });
         }
     }
@@ -664,12 +658,10 @@ impl ByHand {
     pub fn select(&mut self, id: Uuid) {
         self.form = self.member(id).map(|member| Draft {
             of: Some((id, member.path.clone(), member.text.clone())),
-            gone: false,
             saved: member.form.clone(),
             form: member.form.clone(),
-            error: None,
-            written: false,
             locked: member.locked.clone(),
+            ..Draft::default()
         });
         self.selected = self.form.as_ref().map(|_| id);
     }
@@ -771,10 +763,6 @@ impl ByHand {
         }
     }
 
-    fn copies(&self, id: Uuid) -> bool {
-        self.faults().iter().any(|fault| fault.copy_of == Some(id))
-    }
-
     pub fn delete(&mut self, id: Uuid) {
         let (Some((_, root)), Some(member)) = (self.root.clone(), self.member(id).cloned()) else {
             return;
@@ -785,8 +773,9 @@ impl ByHand {
         if self.dirty_for(id) {
             return self.acts.refuse(SAVE_OR_DISCARD);
         }
-        if self.copies(id) {
-            return self.acts.refuse(two_notes(&name));
+        if self.member(id).is_none() {
+            let words = format!("The note of {name} changed. Check it before you delete it.");
+            return self.acts.refuse(words);
         }
         let bytes = match remove_seen(&path, &Print::of(member.text.as_bytes())) {
             Ok(bytes) => bytes,
@@ -801,7 +790,7 @@ impl ByHand {
         let undo = format!("Undo delete {name}");
         self.acts.done(id, words, undo, move |hand| {
             hand.reload();
-            if hand.member(id).is_some() || hand.copies(id) {
+            if hand.member(id).is_some() {
                 return Err(format!("Another note now holds {name}."));
             }
             let written = write(&path, None, &bytes);

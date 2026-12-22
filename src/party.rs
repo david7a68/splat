@@ -111,15 +111,12 @@ fn import(entry: &Entry) -> Vec<String> {
         unsupported.count()
     )];
     for (title, key) in [
-        ("Rules still to read:", "gaps"),
-        ("Required character or encounter inputs:", "required_inputs"),
+        ("Rule still to read", "gaps"),
+        ("Character or encounter input", "required_inputs"),
     ] {
         let reasons = list(key).iter();
-        let mut reasons = reasons
-            .filter_map(|item| item.get("reason")?.as_str())
-            .peekable();
-        lines.extend(reasons.peek().map(|_| title.to_owned()));
-        lines.extend(reasons.map(str::to_owned));
+        let reasons = reasons.filter_map(|item| item.get("reason")?.as_str());
+        lines.extend(reasons.map(|reason| format!("{title}: {reason}")));
     }
     lines
 }
@@ -134,22 +131,15 @@ fn check(record: &EntitySnapshot, entry: &Entry) -> Vec<String> {
     } else {
         format!("Matches the SRD rules: {}.", review.matched.join(", "))
     }];
-    for (kind, title) in [
-        (FindingKind::Differs, "Differs from the SRD rules:"),
-        (FindingKind::MissingChoice, "Missing choices:"),
-        (
-            FindingKind::InvalidChoice,
-            "Choices the rules do not allow:",
-        ),
-        (FindingKind::NotChecked, "Not compared:"),
-    ] {
-        let found = review.findings.iter().filter(|found| found.kind == kind);
-        let mut found = found.map(|found| found.message.clone()).peekable();
-        if found.peek().is_some() {
-            lines.push(title.to_owned());
-            lines.extend(found);
-        }
-    }
+    lines.extend(review.findings.iter().map(|found| {
+        let title = match found.kind {
+            FindingKind::Differs => "Differs from the SRD rules",
+            FindingKind::MissingChoice => "Missing choice",
+            FindingKind::InvalidChoice => "Choice the rules do not allow",
+            FindingKind::NotChecked => "Not compared",
+        };
+        format!("{title}: {}", found.message)
+    }));
     lines
 }
 
@@ -160,30 +150,21 @@ fn options(entry: &Entry) -> Vec<String> {
         return Vec::new();
     };
     let mut lines = vec!["Optional character rules:".to_owned()];
-    for (key, name) in [
-        ("dark_bargain", "Dark Bargain"),
-        ("character_threads", "Character Threads"),
-        ("runestones", "Runestones"),
-    ] {
+    for (key, state) in &sheet.campaign_options {
+        let name = crate::design::reader::human_label(key);
         let mut say = |words: &str| lines.push(format!("{name}: {words}."));
-        match sheet.campaign_options.get(key) {
-            Some(CampaignOptionState::Inactive) => say("not granted on the sheet"),
-            Some(CampaignOptionState::Unselected) => say("no effect selected"),
-            Some(CampaignOptionState::Unknown) => say("D&D Beyond gives no selection"),
-            Some(CampaignOptionState::Active { selections }) => {
+        match state {
+            CampaignOptionState::Inactive => say("not granted on the sheet"),
+            CampaignOptionState::Unselected => say("no effect selected"),
+            CampaignOptionState::Unknown => say("D&D Beyond gives no selection"),
+            CampaignOptionState::Active { selections } => {
                 for selected in selections {
                     let status = ["needs rule conversion", "converted"];
                     let status = status[usize::from(selected.rule.is_some())];
                     say(&format!("{} ({status})", selected.name));
                 }
             }
-            None => {}
         }
     }
-    lines.push(
-        "Selections follow the D&D Beyond sheet. Active choices can need further details. \
-         Simulation support is separate."
-            .into(),
-    );
     lines
 }

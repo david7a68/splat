@@ -214,7 +214,7 @@ fn an_unsent_rest_form_survives_a_close_with_its_sheet_and_campaign() {
     sync = read(true);
     sync.recover_party_rest(&mut drafts, 11, 7);
     assert_eq!(dice(&sync), Some(4));
-    sync.cancel_rest();
+    sync.form = None;
     sync.recover_party_rest(&mut drafts, 11, 7);
     drafts.restart();
     sync.recover_party_rest(&mut drafts, 11, 7);
@@ -235,7 +235,7 @@ fn an_unsent_rest_form_survives_a_close_with_its_sheet_and_campaign() {
         sync.take_rest(),
         Err("Correct the Hit Dice amounts or cancel this rest.")
     );
-    sync.cancel_rest();
+    sync.form = None;
     sync.open_rest(true);
     assert_eq!(sync.take_rest(), Ok(()));
     assert_eq!(

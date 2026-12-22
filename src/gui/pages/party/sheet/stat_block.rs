@@ -138,13 +138,11 @@ impl<'a> Sheet<'a> {
         let pact = key
             .starts_with("pact_slots_")
             .then(|| kit::secondary_text("Pact"));
-        let none = left == Some(0) && pool.max > 0;
         let row = kit::h_flex()
             .gap(XS)
             .id(id(self.key(key)))
             .children(pact)
-            .child(marks)
-            .children(none.then(|| kit::secondary_text("No slots left")));
+            .child(marks);
         let row = kit::named_target(row, gpui::Role::Label, label.clone());
         row.with_tooltip(label).into_any_element()
     }
@@ -252,21 +250,8 @@ impl<'a> Sheet<'a> {
         if levels.is_empty() && (self.filtered() || !casts) {
             return None;
         }
-        let key = self.key("bonuses");
-        let open = self.open(&key) && !self.filtered();
-        let mut header = title("Spellcasting");
-        if !self.filtered() {
-            let bonus = match array(&casting["spellAttacks"]) {
-                [one] => one["value"].as_i64(),
-                _ => None,
-            };
-            let words = bonus.map(|bonus| format!("Spell attack {}", crate::design::signed(bonus)));
-            let words = words.unwrap_or_else(|| "Casting details".to_owned());
-            let fold = FoldHeading::new(id(key.clone()), "Casting details", open)
-                .on_toggle(toggle(key, cx))
-                .child(kit::text(Type::Small, colors().accent, words));
-            header = header.child(fold);
-        }
+        let numbers = (!self.filtered()).then(|| kit::secondary_text(casting_facts(self.record)));
+        let header = title("Spellcasting").children(numbers);
         let mut list = kit::v_flex().gap(L);
         let mut reader = None;
         let selected = self
@@ -301,11 +286,7 @@ impl<'a> Sheet<'a> {
             let group = kit::v_flex().gap(XS).child(marker).child(tiles);
             list = list.child(group);
         }
-        let column = kit::v_flex()
-            .gap(XS)
-            .child(header)
-            .children(open.then(|| casting_facts(self.record)))
-            .child(list);
+        let column = kit::v_flex().gap(XS).child(header).child(list);
         Some((kit::target(column, "Party spellcasting"), reader))
     }
 

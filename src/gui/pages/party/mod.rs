@@ -109,21 +109,27 @@ pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.pages.party.reviewing = true;
 }
 
-fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
-    Link::new(id, "Connect D&D Beyond")
-        .hint("Open Settings to connect. Press Alt+Left to return to Party.")
-        .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
-}
-
-fn link_campaign(cx: &Context<SplatRoot>) -> Link {
-    Link::new("party-link", "Open Link and folder")
-        .hint("Open Campaign to link this party. Press Alt+Left to return.")
-        .on_click(kit::clicked(cx, |root| {
-            root.app.open_campaign(crate::CampaignTab::Link)
-        }))
-}
-
-fn refresh_party(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
+/// The step that brings the sheets: connect, then link, then read.
+fn read_sheets(
+    root: &SplatRoot,
+    connected: bool,
+    linked: bool,
+    cx: &Context<SplatRoot>,
+) -> AnyElement {
+    if !connected {
+        return Link::new("party-connect", "Connect D&D Beyond")
+            .hint("Open Settings to connect. Press Alt+Left to return to Party.")
+            .on_click(kit::clicked(cx, |root| root.app.open_sign_in()))
+            .into_any_element();
+    }
+    if !linked {
+        return Link::new("party-link", "Open Link and folder")
+            .hint("Open Campaign to link this party. Press Alt+Left to return.")
+            .on_click(kit::clicked(cx, |root| {
+                root.app.open_campaign(crate::CampaignTab::Link)
+            }))
+            .into_any_element();
+    }
     Button::quiet("party-refresh", "Refresh party")
         .icon(icons::REFRESH)
         .blocked(root.app.party.reader.refresh_wait())
@@ -132,6 +138,7 @@ fn refresh_party(root: &SplatRoot, cx: &Context<SplatRoot>) -> Button {
                 root.app.party.reader.refresh_by_hand(session, &root.ctx);
             }
         }))
+        .into_any_element()
 }
 
 type FightParty = BTreeMap<Uuid, FightRow>;
@@ -318,11 +325,7 @@ pub(crate) fn render(
         );
     }
     if reviewing || !empty {
-        actions.push(match (connected, linked) {
-            (false, _) => connect("party-connect-to-refresh", cx).into(),
-            (true, false) => link_campaign(cx).into(),
-            (true, true) => refresh_party(root, cx).into(),
-        });
+        actions.push(read_sheets(root, connected, linked, cx).into());
         if !reviewing && root.app.party.has_members() {
             actions.push(new_character("party-add", false, cx).into());
         }
@@ -404,24 +407,14 @@ fn empty_page(
         "No characters yet"
     };
     let steps = kit::empty::steps([new_character("party-empty-add", true, cx)]);
-    let (help, steps) = if !connected {
-        (
-            "Add a character by hand, or connect to D&D Beyond to read the party’s sheets.",
-            steps.child(connect("party-connect", cx)),
-        )
-    } else if !linked {
-        (
-            "Add a character by hand, or link this campaign to D&D Beyond to read the party’s sheets.",
-            steps.child(link_campaign(cx)),
-        )
-    } else {
-        let inventory = Button::secondary("party-empty-inventory", "Party inventory")
-            .on_click(kit::clicked(cx, inventory::open));
-        (
-            "Add a character by hand, or add one on D&D Beyond and choose Refresh party.",
-            steps.child(refresh_party(root, cx)).child(inventory),
-        )
-    };
+    let inventory = (connected && linked).then(|| {
+        Button::secondary("party-empty-inventory", "Party inventory")
+            .on_click(kit::clicked(cx, |root| _ = root.app.open_party_inventory()))
+    });
+    let steps = steps
+        .child(read_sheets(root, connected, linked, cx))
+        .children(inventory);
+    let help = "Add a character by hand, or read the party’s sheets from D&D Beyond.";
     let page = crate::Page::Party;
     super::page_empty(page, icons::PARTY, title, Some(help), steps).into_any_element()
 }
@@ -468,7 +461,7 @@ fn body(
             .icon(icons::HISTORY_BACK)
             .on_click(kit::clicked(cx, |root| {
                 if root.pages.party.inventory.shown.is_some() {
-                    inventory::close(root);
+                    root.app.party.reader.inventory.close();
                 }
                 root.app.party.by_hand.leave();
                 if root.app.party.by_hand.form.is_none() {

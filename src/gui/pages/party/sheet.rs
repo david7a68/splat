@@ -365,7 +365,7 @@ pub(crate) fn page_body(
     let owner = format!("{host}-{}-{page}", record.definition.splat_id);
     let selection = id(format!("{owner}-{:?}", run.as_ref().map(|run| run.index)));
     let body = match page {
-        BACKGROUND_PAGE => background(root, record, &owner, cx),
+        BACKGROUND_PAGE => background(record),
         SPELLS_PAGE => {
             let place = place(host, record, page);
             let field = search_field(root, place.clone(), "Find spells…".into(), cx);
@@ -422,69 +422,33 @@ fn toggle(
     })
 }
 
-fn quiet(
-    root: &SplatRoot,
-    key: String,
-    title: &str,
-    cx: &Context<SplatRoot>,
-    body: impl FnOnce() -> Vec<AnyElement>,
-) -> AnyElement {
-    let open = root.pages.party.open.contains(&key);
-    let section = kit::QuietSection::new(id(format!("party-quiet-{key}")), title.to_owned())
-        .open(open)
-        .on_toggle(toggle(key, cx));
-    let body = if open { body() } else { Vec::new() };
-    section.children(body).into_any_element()
-}
-
-fn background(
-    root: &SplatRoot,
-    record: &EntitySnapshot,
-    key: &str,
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
+fn background(record: &EntitySnapshot) -> AnyElement {
     let who = record.profile();
-    let details = profile::detail_rows(&who.details);
-    let characteristics = profile::characteristic_rows(&who.characteristics);
-    let story = profile::story_rows(&who.story);
     let mut column = kit::v_flex().max_w(LIST_MEASURE);
-    let rows = details.len() + characteristics.len() + story.len() + who.companions.len();
-    if who.background.is_none() && rows == 0 {
-        let words = "This sheet has no background, details or notes.";
-        return column
-            .child(section("Background", 0, true))
-            .child(kit::text(Type::Body, c.muted, words))
-            .into_any_element();
-    }
-    if let Some(background) = &who.background {
+    let background = who.background.as_ref();
+    column = column.child(section("Background", 0, true));
+    if let Some(background) = background {
         let custom = if background.custom { " (custom)" } else { "" };
         let name = format!("{}{custom}", background.name);
-        let feature = who.background_feature.as_ref().map(|(_, feature)| feature);
-        let feats = &background.feats;
+        let feature = who.background_feature.as_ref();
+        let words = Some(&background.description).filter(|words| !words.is_empty());
         column = column
-            .child(section("Background", 0, true))
-            .child(kit::text(Type::Strong, c.text, name))
-            .children(feature.map(|feature| fact("Feature", [&feature.name])))
-            .children((!feats.is_empty()).then(|| fact("Feats", feats)));
-        let words = &background.description;
-        if !words.is_empty() || feature.is_some() {
-            let texts = || {
-                let own = (!words.is_empty()).then(|| prose(None, words));
-                let feature =
-                    feature.map(|feature| prose(Some(&feature.name), &feature.description));
-                own.into_iter().chain(feature).collect()
-            };
-            let key = format!("{key}-background-text");
-            column = column.child(quiet(root, key, "Background text", cx, texts));
-        }
+            .child(kit::text(Type::Strong, colors().text, name))
+            .children(feature.map(|(_, feature)| fact("Feature", [&feature.name])))
+            .children((!background.feats.is_empty()).then(|| fact("Feats", &background.feats)))
+            .children(words.map(|words| prose(None, words)));
+    } else {
+        column = column.child(kit::secondary_text("None on this sheet."));
     }
+    let details = profile::detail_rows(&who.details);
     if !details.is_empty() {
         let details = details.iter().map(|(label, value)| fact(label, [value]));
         column = column
             .child(section("Details", 0, false))
             .child(kit::wrapping_row().gap_x(L).children(details));
     }
+    let characteristics = profile::characteristic_rows(&who.characteristics);
+    let story = profile::story_rows(&who.story);
     for (title, rows) in [("Characteristics", characteristics), ("Notes", story)] {
         if !rows.is_empty() {
             column = column
@@ -501,33 +465,39 @@ fn background(
     for companion in who.companions.values() {
         let words = &companion.description;
         column = column
-            .child(kit::text(Type::Strong, c.text, companion.name.clone()).pt(S))
+            .child(kit::text(Type::Strong, colors().text, companion.name.clone()).pt(S))
             .child(kit::secondary_text(profile::companion_line(companion)))
             .children((!words.is_empty()).then(|| prose(None, words)));
     }
     column.into_any_element()
 }
 
-fn casting_facts(record: &EntitySnapshot) -> gpui::Div {
-    let help = "Spell text shows the printed numbers. Splat does not work out upcasting or this character’s own bonuses.";
+/// The spell numbers. Several values of one kind name the class that each is for.
+fn casting_facts(record: &EntitySnapshot) -> String {
     let facts = [
-        ("Spell save DC", "saveDcs"),
+        ("Save DC", "saveDcs"),
         ("Spell attack", "spellAttacks"),
-        ("Casting modifier", "modifiers"),
+        ("Modifier", "modifiers"),
     ];
-    let lines = facts.into_iter().flat_map(|(label, which)| {
-        let values = array(&record.character.casting[which]).iter();
-        values.map(move |value| {
-            let number = value["value"].as_i64().filter(|_| which == "spellAttacks");
+    let facts = facts.into_iter().filter_map(|(label, which)| {
+        let values = array(&record.character.casting[which]);
+        let words = values.iter().map(|value| {
+            let number = value["value"].as_i64().filter(|_| which != "saveDcs");
             let number = number.map(crate::design::signed);
             let number = number.unwrap_or_else(|| value["value"].to_string());
             let sources = array(&value["sources"])
                 .iter()
                 .filter_map(|source| source.as_str());
-            fact(label, std::iter::once(number.as_str()).chain(sources))
-        })
+            let sources: Vec<_> = sources.filter(|_| values.len() > 1).collect();
+            match sources.as_slice() {
+                [] => number,
+                sources => format!("{number} ({})", sources.join(", ")),
+            }
+        });
+        let words: Vec<_> = words.collect();
+        (!words.is_empty()).then(|| format!("{label} {}", words.join(", ")))
     });
-    kit::v_flex().child(kit::help(help)).children(lines)
+    facts.collect::<Vec<_>>().join(" · ")
 }
 
 fn uses_left(record: &EntitySnapshot, key: &str, pool: &Pool) -> String {
@@ -627,22 +597,23 @@ fn technical(
     selected: &str,
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
-    let body = || {
-        let source = &record.source;
-        let version = (source.content_hash.clone(), source.fetched_at);
-        let make = || splat_party_page::technical(record).into();
-        let checked: Arc<[String]> = kept(&root.pages.party.technical, version, make);
-        let reader = &root.app.party.reader;
-        let copy = reader.campaign_path();
-        let copy = copy.map(|root| record.campaign_path(root));
-        let copy = copy.map(|path| format!("Campaign copy: {}", path.display()));
-        let lines = checked.iter().cloned().chain(copy);
-        lines
-            .map(|line| kit::help(line).into_any_element())
-            .collect()
-    };
     let key = format!("party-tech-{selected}");
-    quiet(root, key, "Technical details", cx, body)
+    let open = root.pages.party.open.contains(&key);
+    let section = kit::QuietSection::new(id(format!("party-quiet-{key}")), "Technical details")
+        .open(open)
+        .on_toggle(toggle(key, cx));
+    if !open {
+        return section.into_any_element();
+    }
+    let source = &record.source;
+    let version = (source.content_hash.clone(), source.fetched_at);
+    let make = || splat_party_page::technical(record).into();
+    let checked = kept(&root.pages.party.technical, version, make);
+    let copy = root.app.party.reader.campaign_path();
+    let copy = copy.map(|root| record.campaign_path(root));
+    let copy = copy.map(|path| format!("Campaign copy: {}", path.display()));
+    let lines = checked.iter().cloned().chain(copy);
+    section.children(lines.map(kit::help)).into_any_element()
 }
 
 pub(super) const SYNC_PAGE: usize = SHEET_PAGES.len();

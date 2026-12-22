@@ -10,6 +10,16 @@ use wire::*;
 fn remote() -> Remote {
     Remote::from_raw(123,30,&json!({"id":123,"canEdit":true,"removedHitPoints":5,"temporaryHitPoints":3,"deathSaves":{"successCount":0,"failCount":0},"conditions":[{"id":11,"level":null}],"spellSlots":[{"level":1,"used":1},{"level":2,"used":2}],"pactMagic":[{"level":2,"used":1}],"actions":{"class":[{"id":8,"entityTypeId":9,"name":"Second Wind","limitedUse":{"numberUsed":1}}]},"classSpells":[{"spells":[{"id":20,"entityTypeId":21,"definition":{"id":999,"entityTypeId":998,"name":"Gift spell"},"limitedUse":{"numberUsed":0}}]}]})).unwrap()
 }
+/// Sync on, with `remote` just read and nothing edited.
+fn synced(remote: &Remote) -> CombatSync {
+    CombatSync {
+        enabled: true,
+        desired: remote.groups.clone(),
+        remote: Some(remote.clone()),
+        fresh: true,
+        ..CombatSync::default()
+    }
+}
 use crate::state_context::Slot;
 pub(super) const NETWORK: Slot<Fake> = Slot::new("test-sheet");
 pub(super) const REPLY: Slot<(Fake, mpsc::Sender<Reply>, Reply)> = Slot::new("test-reply");
@@ -342,7 +352,7 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
     };
     let (applied, external) = (with(8, last.max_hp, true), with(12, last.max_hp, true));
     let (denied, new_maximum) = (with(5, last.max_hp, false), with(5, 40, true));
-    let (edit, none) = (&applied.groups, &last.groups);
+    let (edit, none, free) = (&applied.groups, &last.groups, BTreeSet::new());
     let (known, timeout) = (Some(&last), Err("Timeout after send"));
     let exchange =
         |baseline, target, blocked: &BTreeSet<String>, forced, reads: &[&Remote], reply| {
@@ -354,125 +364,29 @@ fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
             let got = exchange(&mut wire, baseline, target, blocked, forced).unwrap();
             assert_eq!(wire.reads.len(), 0, "a read did not come");
             assert_eq!(got.remote.groups, reads.last().unwrap().groups);
-            (
-                wire.writes,
-                got.blocked.into_keys().collect::<BTreeSet<_>>(),
-            )
+            let blocked: BTreeSet<_> = got.blocked.into_keys().collect();
+            (wire.writes, blocked)
         };
-    for (name, baseline, target, forced, reads, reply, writes, conflict) in [
-        (
-            "first sync",
-            None,
-            edit,
-            false,
-            &[&last][..],
-            Ok(()),
-            0,
-            false,
-        ),
-        ("Read now", known, edit, true, &[&last], Ok(()), 0, false),
-        (
-            "regained permission",
-            Some(&denied),
-            edit,
-            false,
-            &[&last],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "inbound HP only",
-            known,
-            none,
-            false,
-            &[&external],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "permission denied",
-            known,
-            edit,
-            false,
-            &[&denied],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "competing edit",
-            known,
-            edit,
-            false,
-            &[&external],
-            Ok(()),
-            0,
-            true,
-        ),
-        (
-            "changed maximum",
-            known,
-            edit,
-            false,
-            &[&new_maximum],
-            Ok(()),
-            0,
-            true,
-        ),
-        (
-            "already applied",
-            known,
-            edit,
-            false,
-            &[&applied],
-            Ok(()),
-            0,
-            false,
-        ),
-        (
-            "confirmed",
-            known,
-            edit,
-            false,
-            &[&last, &applied],
-            Ok(()),
-            1,
-            false,
-        ),
-        (
-            "lost reply, applied",
-            known,
-            edit,
-            false,
-            &[&last, &applied],
-            timeout,
-            1,
-            false,
-        ),
-        (
-            "lost reply, not applied",
-            known,
-            edit,
-            false,
-            &[&last, &last],
-            timeout,
-            1,
-            true,
-        ),
-        (
-            "answered, not applied",
-            known,
-            edit,
-            false,
-            &[&last, &last],
-            Ok(()),
-            1,
-            true,
-        ),
+    for (name, baseline, target, forced, read) in [
+        ("first sync", None, edit, false, &last),
+        ("Read now", known, edit, true, &last),
+        ("regained permission", Some(&denied), edit, false, &last),
+        ("inbound HP only", known, none, false, &external),
     ] {
-        let (sent, blocked) = exchange(baseline, target, &BTreeSet::new(), forced, reads, reply);
+        let only_read = exchange(baseline, target, &free, forced, &[read], Ok(()));
+        assert_eq!(only_read, (0, BTreeSet::new()), "{name}");
+    }
+    for (name, reads, reply, writes, conflict) in [
+        ("permission denied", &[&denied][..], Ok(()), 0, false),
+        ("competing edit", &[&external], Ok(()), 0, true),
+        ("changed maximum", &[&new_maximum], Ok(()), 0, true),
+        ("already applied", &[&applied], Ok(()), 0, false),
+        ("confirmed", &[&last, &applied], Ok(()), 1, false),
+        ("lost, applied", &[&last, &applied], timeout, 1, false),
+        ("lost, not applied", &[&last, &last], timeout, 1, true),
+        ("answered, not applied", &[&last, &last], Ok(()), 1, true),
+    ] {
+        let (sent, blocked) = exchange(known, edit, &free, false, reads, reply);
         assert_eq!((sent, blocked.contains("hp")), (writes, conflict), "{name}");
         if writes == 1 && conflict {
             let again = exchange(known, edit, &blocked, false, &[&last], reply);
@@ -659,19 +573,12 @@ fn a_restarted_sheet_owns_only_its_new_reply() {
 }
 #[test]
 fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
-    let old = remote();
-    let mut sync = CombatSync::default();
-    sync.remote = Some(old.clone());
-    sync.fresh = true;
-    let mut sent = old.groups.clone();
-    sent.insert(
-        "hp".into(),
-        json!({"removedHitPoints":5,"temporaryHitPoints":0}),
-    );
-    sync.desired = sent.clone();
-    sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-    let mut confirmed = old;
-    confirmed.groups = sent.clone();
+    let mut confirmed = remote();
+    let mut sync = synced(&confirmed);
+    let hp = |spent| json!({"removedHitPoints": spent, "temporaryHitPoints": 0});
+    confirmed.groups.insert("hp".into(), hp(5));
+    let sent = confirmed.groups.clone();
+    sync.desired.insert("hp".into(), hp(8));
     sync.accept(
         Outcome {
             remote: confirmed,
@@ -679,19 +586,14 @@ fn response_keeps_newer_edits_and_does_not_conflict_with_own_write() {
         },
         &sent,
     );
-    assert_eq!(sync.desired["hp"]["removedHitPoints"], 8);
-    assert!(sync.blocked.is_empty());
-    assert!(sync.dirty());
+    assert_eq!(sync.desired["hp"], hp(8));
+    assert!(sync.blocked.is_empty() && sync.dirty());
 }
 #[test]
 fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
     let old = remote();
     for (lost_reply, restart) in [(false, true), (true, true), (true, false)] {
-        let mut sync = CombatSync::default();
-        sync.enabled = true;
-        sync.desired = old.groups.clone();
-        sync.remote = Some(old.clone());
-        sync.fresh = true;
+        let mut sync = synced(&old);
         sync.dispatch(|_, _| mpsc::channel().1);
         assert!(sync.busy() && !sync.unconfirmed());
         let mut sent = old.groups.clone();
@@ -711,7 +613,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
         sync.blocked.clear();
         sync.dispatch(|_, _| mpsc::channel().1);
         assert!(sync.writing(), "this request can send edits");
-        assert_eq!(sync.progress(), Some("Waiting for confirmation"));
+        assert_eq!(sync.progress(), Some("Sending changes…"));
         sync.desired = old.groups.clone();
         assert!(sync.unconfirmed(), "the DM's change is on its way");
         // Both values were stepped back while the write was on its way. The
@@ -745,10 +647,7 @@ fn a_read_with_nothing_to_send_does_not_hold_a_close_and_a_write_does() {
 }
 #[test]
 fn a_new_session_keeps_what_was_last_matched() {
-    let mut sync = CombatSync::default();
-    sync.enabled = true;
-    sync.remote = Some(remote());
-    sync.fresh = true;
+    let mut sync = synced(&remote());
     let matched = remote().groups;
     sync.enter_scope((2, "1".into(), "123".into()));
     assert_eq!(sync.state(), SyncState::FirstRead);
@@ -764,32 +663,22 @@ fn a_new_session_keeps_what_was_last_matched() {
 }
 #[test]
 fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
-    let old = remote();
-    let mut sync = CombatSync::default();
-    sync.remote = Some(old.clone());
-    sync.fresh = true;
-    sync.desired = old.groups.clone();
+    let mut read = remote();
+    let mut sync = synced(&read);
     sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
     let sent = sync.desired.clone();
-    sync.accept(
-        Outcome {
-            remote: old.clone(),
-            blocked: BTreeMap::new(),
-        },
-        &sent,
-    );
-    assert_eq!(sync.desired, sent);
-    let mut changed = old;
-    changed.groups.get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
-    sync.accept(
-        Outcome {
-            remote: changed,
-            blocked: BTreeMap::new(),
-        },
-        &sent,
-    );
-    assert_eq!(sync.desired, sent);
-    assert!(sync.blocked.contains_key("hp"));
+    for (damage, conflict) in [(5, false), (12, true)] {
+        read.groups.get_mut("hp").unwrap()["removedHitPoints"] = damage.into();
+        sync.accept(
+            Outcome {
+                remote: read.clone(),
+                blocked: BTreeMap::new(),
+            },
+            &sent,
+        );
+        assert_eq!(sync.desired, sent);
+        assert_eq!(sync.blocked.contains_key("hp"), conflict);
+    }
     sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 12.into();
     sync.desired.get_mut("hp").unwrap()["temporaryHitPoints"] = 5.into();
     let row = &sync.conflict_rows()[0];
@@ -946,11 +835,19 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
             "a rest cannot follow the sign-in or campaign link"
         );
     }
-    let mut fake = Fake::new(r.clone());
-    let (_, taken) = act(&mut fake, &short).unwrap();
+    // One write and a fresh read. A sheet that says no gets no write.
+    let send = |remote: &Remote, action: &SheetAction, lost| {
+        let mut fake = Fake::new(remote.clone());
+        fake.failure_after_apply = lost;
+        let taken = sent_once(act(&mut fake, action)).taken;
+        let sent = fake.writes.pop();
+        assert!(fake.writes.is_empty(), "never sent again");
+        assert_eq!(fake.read_count, 1 + usize::from(sent.is_some()));
+        (taken, sent)
+    };
+    let (taken, w) = send(&r, &short, false);
+    let w = w.unwrap();
     assert_eq!(taken, Ok(()));
-    assert_eq!((fake.read_count, fake.writes.len()), (2, 1));
-    let w = &fake.writes[0];
     assert_eq!(
         (w.method.clone(), w.route.as_str()),
         (Method::POST, "/character/rest/short")
@@ -965,23 +862,15 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
         rejected: BTreeMap::new(),
         reset_max_hp_bonus: false,
     };
-    let mut fake = Fake::new(r.clone());
-    let (_, taken) = act(&mut fake, &too_many).unwrap();
-    assert!(taken.is_err() && fake.writes.is_empty());
+    assert!(matches!(send(&r, &too_many, false), (Err(_), None)));
 
     // Restore to life goes only while the new read still shows 0 HP.
+    let restore = SheetAction::RestoreLife { full: false };
     let mut alive = r.clone();
-    alive.groups.insert(
-        "hp".into(),
-        json!({"removedHitPoints": 10, "temporaryHitPoints": 0}),
-    );
-    let mut fake = Fake::new(alive);
-    let (_, taken) = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
-    assert!(matches!(taken, Err(e) if e.contains("no longer at 0 HP")));
-    assert!(fake.writes.is_empty());
-    let mut fake = Fake::new(r.clone());
-    let _ = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
-    let w = &fake.writes[0];
+    alive.groups.get_mut("hp").unwrap()["removedHitPoints"] = 10.into();
+    let (taken, sent) = send(&alive, &restore, false);
+    assert!(sent.is_none() && taken.unwrap_err().contains("no longer at 0 HP"));
+    let w = send(&r, &restore, false).1.unwrap();
     assert_eq!(
         (&w.method, w.route.as_str()),
         (&Method::PUT, "/life/restore")
@@ -991,45 +880,26 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
         json!({"characterId": 123, "totalHp": 30, "restoreType": 2})
     );
 
-    // A party rest sent outside a sync gets one write and a fresh read.
     let long = SheetAction::LongRest {
         reset_max_hp_bonus: true,
         reduce_exhaustion: true,
     };
-    let mut fake = Fake::new(r.clone());
-    let sent = sent_once(act(&mut fake, &long));
-    assert_eq!(sent.taken, Ok(()));
-    assert_eq!((fake.read_count, fake.writes.len()), (2, 1));
-    assert_eq!(fake.writes[0].route, "/character/rest/long");
+    let (taken, w) = send(&r, &long, false);
+    let w = w.unwrap();
+    assert_eq!((taken, w.route.as_str()), (Ok(()), "/character/rest/long"));
     assert_eq!(
-        fake.writes[0].body,
+        w.body,
         json!({"characterId": 123, "resetMaxHpModifier": true, "adjustConditionLevel": true})
     );
-    let mut fake = Fake::new(full_remote(false));
-    let sent = sent_once(act(&mut fake, &long));
-    assert!(matches!(sent.taken, Err(e) if e.contains("cannot edit")));
-    assert!(
-        fake.writes.is_empty(),
-        "a sheet this sign-in cannot edit gets nothing"
-    );
-    let mut fake = Fake::new(r);
-    fake.failure_after_apply = true;
-    let sent = sent_once(act(&mut fake, &long));
-    assert!(matches!(sent.taken, Err(e) if e.contains("Check the sheet")));
-    assert_eq!(
-        (fake.read_count, fake.writes.len()),
-        (2, 1),
-        "an uncertain write is read back without sending it again"
-    );
+    let (taken, sent) = send(&full_remote(false), &long, false);
+    assert!(sent.is_none() && taken.unwrap_err().contains("cannot edit"));
+    let (taken, sent) = send(&r, &long, true);
+    assert!(sent.is_some() && taken.unwrap_err().contains("Check the sheet"));
 }
 #[test]
 fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     let r = full_remote(true);
-    let mut sync = CombatSync::default();
-    sync.enabled = true;
-    sync.desired = r.groups.clone();
-    sync.remote = Some(r.clone());
-    sync.fresh = true;
+    let mut sync = synced(&r);
     let long = SheetAction::LongRest {
         reset_max_hp_bonus: false,
         reduce_exhaustion: true,

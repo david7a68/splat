@@ -217,14 +217,11 @@ impl Party {
         if !sync.enabled {
             let words = "Turn on Combat sync in Party to review the unsent changes.";
             sync.pending_changes().then_some(words)
-        } else if sync.state() == SyncState::Conflict {
-            Some("Settle the conflicts first.")
-        } else if sync.busy() || sync.awaiting_action() {
-            Some("Wait for the current sheet read.")
-        } else if sync.pending_changes() {
-            Some("Wait until your changes reach D&D Beyond.")
+        } else if sync.ready() {
+            sync.action_blocker()
         } else {
-            None
+            sync.has_work()
+                .then_some("Wait for the current sheet read.")
         }
     }
 
