@@ -1411,13 +1411,13 @@ mod tests {
 
             let outside = format!("{outside}Newer\r\n");
             fs::write(&path, &outside).unwrap();
-            sessions.last_check = None;
-            sessions.poll(&ctx, Some(&campaign), &mut book);
-            sessions.draft_act(is_template, first, DraftAct::Overwrite);
+            sessions.flush();
+            let old = draft(&mut sessions).revision();
+            sessions.draft_act(is_template, old, DraftAct::Overwrite);
             assert_eq!(
                 fs::read_to_string(&path).unwrap(),
                 outside,
-                "an old press cannot approve a newer file"
+                "a press cannot approve a file that the DM has not seen"
             );
             let overwrite = format!("Undo overwrite {name}");
             let now = draft(&mut sessions).revision();
