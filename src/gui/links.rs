@@ -1,6 +1,6 @@
 //! Links to the campaign's notes and Timeline events, as every note editor finds and writes them,
 //! and the unfinished names and characters that belong to a note.
-use super::{DiscardedDraft, DraftId, SplatRoot, kit};
+use super::{SplatRoot, kit};
 use crate::lookup::{Changed, ContentIndex, EntryFile, NoteFile, card::Destination};
 use crate::sessions::StoryTask;
 use crate::timeline::EventNames;
@@ -43,7 +43,7 @@ enum Card {
     Discarded(Uuid, Rc<Generated>),
 }
 
-pub(super) type NameKey = (Host, WorldType, String);
+pub(crate) type NameKey = (Host, WorldType, String);
 
 #[derive(Clone, Default)]
 struct Drafts {
@@ -53,7 +53,7 @@ struct Drafts {
     request: Rc<RefCell<Option<(NameKey, String)>>>,
 }
 
-pub(super) struct HeldDraft {
+pub(crate) struct HeldDraft {
     pub host: Host,
     pub label: String,
     pub name: Option<(WorldType, String)>,
@@ -87,7 +87,7 @@ fn name_label(kind: &WorldType, task: &str, words: &str) -> String {
 }
 
 impl EditorDrafts {
-    pub(super) fn held(&self, campaign: Uuid) -> Vec<HeldDraft> {
+    pub(crate) fn held(&self, campaign: Uuid) -> Vec<HeldDraft> {
         let Some(local) = self.0.get(&campaign) else {
             return Vec::new();
         };
@@ -108,7 +108,7 @@ impl EditorDrafts {
         cards.chain(names).collect()
     }
 
-    pub(super) fn request_name(&self, campaign: Uuid, key: NameKey, label: String) {
+    pub(crate) fn request_name(&self, campaign: Uuid, key: NameKey, label: String) {
         if let Some(local) = self.0.get(&campaign)
             && local.names.borrow().contains_key(&key)
         {
@@ -173,7 +173,7 @@ impl Splat {
         note.map_or_else(|| "Unavailable session".to_owned(), |note| note.label())
     }
 
-    pub(super) fn host_name(&mut self, host: &Host) -> (&'static str, String) {
+    pub(crate) fn host_name(&mut self, host: &Host) -> (&'static str, String) {
         let name = match host {
             Host::Session(id) => {
                 let name = id.map(|id| self.session_name(id));
@@ -206,7 +206,7 @@ impl Splat {
 }
 
 impl Host {
-    pub(super) fn available(&self, app: &mut Splat) -> bool {
+    pub(crate) fn available(&self, app: &mut Splat) -> bool {
         match self {
             Self::Session(Some(id)) => app.sessions.gv_note_of(*id).is_some(),
             Self::Session(None) => app.sessions.gv_selected().is_none(),
@@ -227,7 +227,7 @@ impl Host {
         }
     }
 
-    pub(super) fn open(&self, app: &mut Splat, name: &str) {
+    pub(crate) fn open(&self, app: &mut Splat, name: &str) {
         app.page = match self {
             Self::Session(id) => {
                 if let Some(id) = id {
@@ -264,7 +264,7 @@ impl Host {
 }
 
 impl SplatRoot {
-    pub(super) fn review_npc(&mut self, campaign: Uuid, host: Host, label: String) {
+    pub(crate) fn review_npc(&mut self, campaign: Uuid, host: Host, label: String) {
         if host.available(&mut self.app) {
             return;
         }
@@ -280,26 +280,18 @@ impl SplatRoot {
         };
         let words = format!("{}\n\n{}", npc.name, npc.details());
         let reason = "Restore the original note to edit this character.";
-        let draft = DraftId::Npc(host.clone());
-        self.review_draft(draft, label, reason.into(), words, move |root| {
+        self.review_draft(format!("{host:?}"), label, reason, words, move |root| {
             let same = matches!(local.cards.borrow().get(&host), Some(Card::Held(card))
                 if card.id == id && card.draft.borrow().current() == &npc);
             if !same || host.available(&mut root.app) {
                 return None;
             }
             local.npc_action(&host, NpcAction::Discard(id));
-            let (owner, target) = (host.clone(), host.clone());
-            let (held, drafts) = (local.clone(), local.clone());
-            Some(DiscardedDraft::new(
-                move |_, _| {
-                    let cards = held.cards.borrow();
-                    matches!(cards.get(&owner), Some(Card::Discarded(now, _)) if *now == id)
-                },
-                move |_, _| {
-                    let undo = NpcAction::UndoDiscard(id);
-                    drafts.npc_action(&target, undo).is_some()
-                },
-            ))
+            let (host, local) = (host.clone(), local.clone());
+            Some(Box::new(move |_| {
+                let undo = NpcAction::UndoDiscard(id);
+                local.npc_action(&host, undo).is_some()
+            }))
         });
     }
 
@@ -310,8 +302,7 @@ impl SplatRoot {
         };
         let (names, words) = (local.names.clone(), name.words.clone());
         let reason = "Splat could not find where to put this link. You can copy the name.";
-        let draft = DraftId::EntryName(key.clone());
-        self.review_draft(draft, label, reason.into(), words, move |root| {
+        self.review_draft(format!("{key:?}"), label, reason, words, move |root| {
             let (host, kind, task) = &key;
             if let Host::Session(Some(id)) = host
                 && *kind == WorldType::STORYLINE
@@ -325,15 +316,15 @@ impl SplatRoot {
                 return None;
             }
             let removed = names.borrow_mut().remove(&key)?;
-            let (owner, restore) = (key.clone(), key.clone());
-            let (held, undo) = (names.clone(), names.clone());
-            Some(DiscardedDraft::new(
-                move |_, _| !held.borrow().contains_key(&owner),
-                move |_, _| {
-                    let mut names = undo.borrow_mut();
-                    names.insert(restore.clone(), removed.clone()).is_none()
-                },
-            ))
+            let (key, names) = (key.clone(), names.clone());
+            Some(Box::new(move |_| {
+                let mut names = names.borrow_mut();
+                let free = !names.contains_key(&key);
+                if free {
+                    names.insert(key.clone(), removed.clone());
+                }
+                free
+            }))
         });
     }
 }
@@ -1413,12 +1404,21 @@ mod tests {
         let card = format!("Mey\n\n{}", npc("Mey").details());
         assert_eq!(shell.clipboard_text(), Some(card));
         shell.click_through(&["Discard draft", "id:close-draft-review"]);
-        shell.click("Draft saved locally");
+        shell.click("Drafts saved locally");
         shell.click_starting("NPC · Aldous");
         assert_eq!(shell.selected_session(), other);
-        shell.click_through(&["Draft saved locally", "Discarded drafts"]);
+        shell.click_through(&["Drafts saved locally", "Discarded drafts"]);
         shell.click_starting("Undo discard of NPC");
-        let mut shell = shell.reopen(name);
+        // A form that this Splat cannot read hides no other draft.
+        let local = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()));
+        let local = local.unwrap();
+        let mut data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&local).unwrap()).unwrap();
+        data["entries"]["entry-names"] = serde_json::json!({ "old": "form" });
+        std::fs::write(&local, data.to_string()).unwrap();
+        let mut shell = shell.restart(name, Exit::Crash);
+        shell.expect_index();
+        shell.expect_unclipped("Draft not read");
         shell.click("Drafts saved locally");
         assert!(shell.has_target("Review NPC · Mey · Unavailable session"));
         assert!(!path.exists());

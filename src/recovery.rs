@@ -1,8 +1,7 @@
 //! The local draft files: one for the campaign, one for Settings and a Library with no campaign.
-use crate::design::{Status, colors, icons};
-use crate::{SettingsForm, StateContext, ui_state::Store};
+use crate::{StateContext, ui_state::Store};
 use splat_campaign::{campaign::Campaign, file_batch};
-use splat_content::recovery::{Drafts, key};
+use splat_content::recovery::Drafts;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use uuid::Uuid;
@@ -14,32 +13,11 @@ pub(crate) struct Recovery {
     owner: Option<(Uuid, PathBuf)>,
     pub next: f64,
     pub ready: (bool, bool),
-    pub at_risk: crate::unsaved::Lines,
 }
 
 struct Written {
     bytes: Option<Vec<u8>>,
     error: Option<String>,
-    held: Held,
-}
-
-type Held = (usize, Option<String>);
-
-fn held(drafts: &Drafts) -> Held {
-    const SHARED: [&str; 5] = [
-        key::ENTRY_NAMES,
-        key::SLASH_NPCS,
-        key::WORLD_THREADS,
-        key::WORLD_TEXT,
-        key::SCREEN_SETTINGS,
-    ];
-    match &*drafts.keys("") {
-        [key] if !SHARED.contains(&key.as_str()) || !drafts.multiple_owners(key) => {
-            (1, Some(key.clone()))
-        }
-        [_] => (2, None),
-        keys => (keys.len(), None),
-    }
 }
 
 pub(crate) const NOT_SAVED: &str = "Draft not saved";
@@ -51,7 +29,8 @@ pub(crate) struct File {
     pub drafts: Drafts,
     /// The write that runs now, and whether it outlasted a check.
     writing: Option<(Receiver<Written>, bool)>,
-    held: Held,
+    /// The file on disk holds drafts.
+    kept: bool,
     read_error: Option<String>,
     write_error: Option<String>,
     /// The forms whose old drafts could not be read. New drafts are saved as usual.
@@ -64,12 +43,12 @@ impl File {
     }
 
     pub(crate) fn at_risk(&self) -> bool {
-        self.failure().is_some() && self.drafts.changed()
+        self.failure().is_some() && (self.drafts.changed() || self.writing.is_some())
     }
 
-    pub(crate) fn failure(&self) -> Option<(&str, bool)> {
-        let error = self.write_error.as_ref().or(self.read_error.as_ref())?;
-        Some((error, self.writing.is_some()))
+    pub(crate) fn failure(&self) -> Option<&str> {
+        let error = self.write_error.as_ref().or(self.read_error.as_ref());
+        error.map(String::as_str)
     }
 
     fn read(store: &Store, campaign: Option<Uuid>) -> Option<Self> {
@@ -78,7 +57,7 @@ impl File {
             before: None,
             drafts: Drafts::new(campaign),
             writing: None,
-            held: (0, None),
+            kept: false,
             read_error: None,
             write_error: None,
             unread: None,
@@ -86,7 +65,7 @@ impl File {
         match std::fs::read(&file.path) {
             Ok(bytes) => match serde_json::from_slice::<Drafts>(&bytes) {
                 Ok(drafts) if drafts.campaign() == campaign => {
-                    file.held = held(&drafts);
+                    file.kept = !drafts.is_empty();
                     file.drafts = drafts;
                     file.before = Some(bytes);
                 }
@@ -112,7 +91,7 @@ impl File {
         } else {
             // The write takes the place of nothing: someone moved the unreadable file away.
             self.read_error = None;
-            self.held = written.held;
+            self.kept = !self.drafts.is_empty();
         }
     }
 
@@ -128,7 +107,6 @@ impl File {
         let lost = || Written {
             bytes: None,
             error: Some(format!("Could not save drafts in {}.", self.path.display())),
-            held: (0, None),
         };
         let written = written.unwrap_or_else(lost);
         self.accept(written);
@@ -162,12 +140,12 @@ impl File {
         }
         if self.before.is_none() && self.drafts.is_empty() {
             self.drafts.saved();
-            self.held = (0, None);
+            self.kept = false;
             self.write_error = None;
             return;
         }
         let (encode, path) = (self.drafts.writer(), self.path.clone());
-        let (held, before) = (held(&self.drafts), self.before.take());
+        let before = self.before.take();
         let write = move || {
             let not_saved = |why| format!("Could not save drafts in {}. {why}", path.display());
             let (bytes, fault) = encode();
@@ -182,7 +160,7 @@ impl File {
                 Ok(bytes) => (Some(bytes), fault.map(not_saved)),
                 Err(error) => (before, Some(error)),
             };
-            Written { bytes, error, held }
+            Written { bytes, error }
         };
         self.drafts.saved();
         match background {
@@ -270,38 +248,26 @@ impl Recovery {
         }
     }
 
-    pub(crate) fn slow_write(&self) -> bool {
-        self.files()
-            .any(|file| matches!(file.writing, Some((_, true))))
+    pub fn fault(&self) -> Option<&'static str> {
+        let word = if self.write_failed() {
+            NOT_SAVED
+        } else {
+            NOT_READ
+        };
+        self.errors().next().map(|_| word)
     }
 
-    pub fn sole_saved_form(&self) -> Option<SettingsForm> {
-        let mut held = self
-            .files()
-            .map(|file| &file.held)
-            .filter(|held| held.0 > 0);
-        let sole = held.next().filter(|_| held.next().is_none())?;
-        SettingsForm::for_key(sole.1.as_ref()?).filter(|_| !self.failed() && !self.slow_write())
-    }
-
-    pub fn status(&self) -> Option<Status<'static>> {
-        let c = colors();
-        let status = |icon, word, color| Some(Status { icon, word, color });
-        if self.errors().next().is_some() {
-            let word = if self.write_failed() {
-                NOT_SAVED
-            } else {
-                NOT_READ
-            };
-            return status(icons::ERROR, word, c.document.invalid);
-        }
-        if self.slow_write() {
-            return status(icons::BUSY, "Saving draft", c.muted);
-        }
-        match self.files().map(|file| file.held.0).sum() {
-            0usize => None,
-            1 => status(icons::DRAFT, "Draft saved locally", c.muted),
-            _ => status(icons::DRAFT, "Drafts saved locally", c.muted),
+    /// The words of the drafts menu in the rail.
+    pub fn progress(&self) -> Option<&'static str> {
+        let slow = |file: &File| matches!(file.writing, Some((_, true)));
+        if self.failed() {
+            let held = self.files().any(|file| !file.drafts.is_empty());
+            held.then_some("Unsaved changes")
+        } else if self.files().any(slow) {
+            Some("Saving draft")
+        } else {
+            let kept = self.files().any(|file| file.kept);
+            kept.then_some("Drafts saved locally")
         }
     }
 }
@@ -309,7 +275,7 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use splat_content::recovery::{Editor, Kind};
+    use splat_content::recovery::{Editor, Kind, key};
     use std::fs;
 
     #[test]
@@ -326,9 +292,9 @@ mod tests {
             file.save(Some(&ctx));
         };
         edit(recovery.global.as_mut().unwrap(), "my prompt");
-        assert!(recovery.status().is_none());
+        assert_eq!(recovery.progress(), None);
         recovery.finish_writes(true);
-        assert_eq!(recovery.sole_saved_form(), Some(SettingsForm::Recording));
+        assert_eq!(recovery.progress(), Some("Drafts saved locally"));
         // A third edit arrives while the second write is slow.
         let file = recovery.global.as_mut().unwrap();
         edit(file, "new prompt");
@@ -336,11 +302,10 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel();
         let result = std::mem::replace(&mut pending.0, receive).recv().unwrap();
         edit(file, "third prompt");
-        assert_eq!(recovery.status().unwrap().word, "Saving draft");
-        assert_eq!(recovery.sole_saved_form(), None);
+        assert_eq!(recovery.progress(), Some("Saving draft"));
         send.send(result).unwrap();
         recovery.global.as_mut().unwrap().save(None);
-        assert_eq!(recovery.status().unwrap().word, "Draft saved locally");
+        assert_eq!(recovery.progress(), Some("Drafts saved locally"));
         let mut drafts = File::read(&store, None).unwrap().drafts;
         let saved = drafts.claim::<String>(&editor, Kind::RECORDING).1;
         assert_eq!(saved.as_deref(), Some("third prompt"));
@@ -351,7 +316,7 @@ mod tests {
         slot.update(&mut file.drafts, bad);
         file.save(None);
         assert!(file.at_risk());
-        assert_eq!(recovery.status().unwrap().word, NOT_SAVED);
+        assert_eq!(recovery.fault(), Some(NOT_SAVED));
         let mut drafts = File::read(&store, None).unwrap().drafts;
         let kept = drafts.claim::<String>(&editor, Kind::RECORDING).1;
         assert_eq!(kept.as_deref(), Some("third prompt"));
@@ -455,7 +420,7 @@ mod tests {
         let unread = window.campaign.as_mut().unwrap();
         first(&mut unread.drafts).0.resolved(&mut unread.drafts);
         unread.save(None);
-        assert_eq!(window.status().unwrap().word, NOT_READ);
+        assert_eq!(window.fault(), Some(NOT_READ));
         assert_eq!(fs::read_to_string(&file.path).unwrap(), "outside");
     }
 }

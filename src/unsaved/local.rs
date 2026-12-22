@@ -1,0 +1,230 @@
+//! The drafts that only this computer holds, with no editor on screen.
+use super::{Work, key};
+use crate::gui::{SplatRoot, pages};
+use crate::library::{Library, WaitingSource};
+use crate::{Page, Splat, recovery::File};
+
+/// The close prompt names a local draft only while its file is `at_risk`.
+fn local(
+    at_risk: bool,
+    draft: &'static str,
+    id: impl std::fmt::Display,
+    name: String,
+    place: &'static str,
+    open: impl Fn(&mut SplatRoot) + 'static,
+) -> Work {
+    Work {
+        line: at_risk.then(|| name.clone()).unwrap_or_default(),
+        draft,
+        ..Work::new(format!("{draft}:{id}"), name, place, open)
+    }
+}
+
+fn review_label(missing: bool, title: &str) -> String {
+    match missing {
+        true => format!("Review {title}"),
+        false => title.to_owned(),
+    }
+}
+
+impl SplatRoot {
+    pub(super) fn local_drafts(&mut self) -> Vec<Work> {
+        let Self { app, pages, .. } = self;
+        let mut rows = app.library_drafts();
+        let Some(campaign) = app.campaigns.active_id() else {
+            return rows;
+        };
+        let file = app.recovery.campaign.as_ref();
+        let at_risk = file.is_some_and(File::at_risk);
+        let unticked = file.is_some_and(|file| file.drafts.is_open(key::TRACKER_CHOICES));
+        if let Some(run) = app.encounters.run() {
+            let owner = run.id();
+            rows.extend(run.draft_locations().map(|(label, field, review)| {
+                let open = move |root: &mut SplatRoot| {
+                    let app = &mut root.app;
+                    if let Some(run) = app.encounters.run_mut().filter(|run| run.id() == owner) {
+                        review(run);
+                        app.page = Page::Run;
+                        app.lookup.open = false;
+                        app.sessions.notes_open = false;
+                    }
+                };
+                local(
+                    at_risk,
+                    "run/",
+                    field,
+                    format!("Fight · {label}"),
+                    "Run",
+                    open,
+                )
+            }));
+        }
+        if app.world_page.has_answers() {
+            let open = |root: &mut SplatRoot| {
+                let app = &mut root.app;
+                if app.world_page.has_answers() {
+                    app.lookup.close();
+                    app.sessions.notes_open = false;
+                    app.world_page
+                        .open_view(crate::world::page::View::Questions);
+                    app.page = Page::World;
+                }
+            };
+            let name = "Unfinished answers".to_owned();
+            rows.push(local(at_risk, key::WORLD_ANSWER, "", name, "World", open));
+        }
+        if unticked {
+            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
+            let name = "Trackers · Changes left unchecked".to_owned();
+            rows.push(local(
+                at_risk,
+                key::TRACKER_CHOICES,
+                "",
+                name,
+                "Trackers",
+                open,
+            ));
+        }
+        let index = app.lookup.index();
+        for entry in pages.world.thread_drafts(campaign) {
+            let item = index
+                .as_ref()
+                .and_then(|index| Some(&index.items[index.position(entry)?]));
+            let title = match item {
+                Some(item) => format!("Thread · {}", item.entry.name),
+                None => format!("Thread · Missing World note {entry}"),
+            };
+            let missing = item.is_none();
+            let (id, label) = (format!("{missing}-{entry}"), review_label(missing, &title));
+            rows.push(local(
+                at_risk,
+                key::WORLD_THREADS,
+                id,
+                label,
+                "World",
+                move |root| {
+                    pages::world::State::resume_thread(root, (campaign, entry), title.clone());
+                },
+            ));
+        }
+        for held in pages.editor_drafts.held(campaign) {
+            let (host, draft) = (held.host, held.label);
+            let (place, name) = app.host_name(&host);
+            let title = match &*name {
+                "" => format!("{draft} · {place}"),
+                _ if place == "Session" => format!("{draft} · {name}"),
+                _ => format!("{draft} · {place} · {name}"),
+            };
+            let missing = held.name.is_none() && !host.available(app);
+            let id = format!("{missing}-{host:?}-{:?}", held.name);
+            let draft = match held.name {
+                Some(_) => key::ENTRY_NAMES,
+                None => key::SLASH_NPCS,
+            };
+            let label = review_label(missing, &title);
+            rows.push(local(at_risk, draft, id, label, place, move |root| {
+                if missing {
+                    return root.review_npc(campaign, host.clone(), title.clone());
+                }
+                if let Some((kind, task)) = &held.name {
+                    let key = (host.clone(), kind.clone(), task.clone());
+                    let drafts = &root.pages.editor_drafts;
+                    drafts.request_name(campaign, key, title.clone());
+                    root.app.lookup.close();
+                    root.app.sessions.notes_open = false;
+                }
+                host.open(&mut root.app, &name);
+            }));
+        }
+        let fields = pages.screen.draft_fields(campaign, &app.screen);
+        rows.extend(fields.map(|(field, title, why)| {
+            let label = review_label(why.is_some(), &title);
+            let id = format!("{}-{field:?}", why.is_some());
+            let open = move |root: &mut SplatRoot| {
+                pages::screen::resume_draft(root, campaign, &field, title.clone(), why);
+            };
+            let work = local(at_risk, key::SCREEN_SETTINGS, id, label, "DM screen", open);
+            let advice = why.unwrap_or_default().to_owned();
+            Work { advice, ..work }
+        }));
+        rows
+    }
+
+    fn review_library_source(&mut self, source: WaitingSource) {
+        let file = self.app.recovery.active_or_global();
+        let Some(saved) = file.and_then(|file| source.read(&file.drafts)) else {
+            return;
+        };
+        let available = source.registered(&self.app.campaigns);
+        let reason = match available {
+            true => "Finish the open edit to resume this draft.",
+            false => "Register the original package in Library to resume this draft.",
+        };
+        let label = source.label(&self.app.campaigns);
+        let (id, words) = (source.key(), saved.words.clone());
+        self.review_draft(id, label, reason, words, move |root| {
+            let drafts = &mut root.app.recovery.active_or_global_mut()?.drafts;
+            if source.registered(&root.app.campaigns) != available
+                || !source.discard(drafts, &saved)
+            {
+                return None;
+            }
+            let (source, saved) = (source.clone(), saved.clone());
+            Some(Box::new(move |root| {
+                let app = &mut root.app;
+                let file = app.recovery.active_or_global_mut();
+                let free = file.filter(|file| source.vacant(&file.drafts, &app.library));
+                free.map(|file| file.drafts.restore_source(&saved))
+                    .is_some()
+            }))
+        });
+    }
+}
+
+impl Splat {
+    /// Library work with no editor: a source that waits for its package, and a paused copy.
+    fn library_drafts(&self) -> Vec<Work> {
+        let Some(file) = self.recovery.active_or_global() else {
+            return Vec::new();
+        };
+        let (at_risk, scope) = (file.at_risk(), file.drafts.campaign());
+        let sources = Library::waiting_sources(&file.drafts).map(|source| {
+            let label = format!("Review {}", source.label(&self.campaigns));
+            let id = source.key();
+            local(
+                at_risk,
+                key::LIBRARY_SOURCE,
+                id,
+                label,
+                "Library",
+                move |root| {
+                    root.review_library_source(source.clone());
+                },
+            )
+        });
+        let open = self.copy_dialog.iter().filter(|dialog| dialog.changed());
+        let open = open.map(|dialog| {
+            let name = format!("Copy · {}", dialog.name);
+            local(at_risk, key::LIBRARY_COPY, "open", name, "Library", |_| {})
+        });
+        let copies = self.copy_drafts.paused(&self.campaigns).into_iter();
+        let copies = copies.map(|(source, label)| {
+            let id = format!("{scope:?}:{source}");
+            local(
+                at_risk,
+                key::LIBRARY_COPY,
+                id,
+                label,
+                "Library",
+                move |root| {
+                    let app = &mut root.app;
+                    if app.copy_dialog.is_none() {
+                        app.copy_dialog =
+                            app.copy_drafts.resume(&source, &app.campaigns, &root.ctx);
+                    }
+                },
+            )
+        });
+        sources.chain(open).chain(copies).collect()
+    }
+}

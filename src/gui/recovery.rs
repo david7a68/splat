@@ -14,9 +14,14 @@ pub(super) fn fault_details(
     cx: &gpui::Context<SplatRoot>,
 ) -> gpui::Div {
     let copied = copied.and_then(kit::Copied::owner);
-    let faults = app.recovery.files().filter_map(|file| {
-        let fault = file.failure().map(|(reason, _)| reason);
-        let reason = fault.or(file.unread.as_deref())?;
+    let faults = app.recovery.files().flat_map(|file| {
+        let reasons = [file.failure(), file.unread.as_deref()];
+        reasons
+            .into_iter()
+            .flatten()
+            .map(move |reason| (file, reason))
+    });
+    let faults = faults.map(|(file, reason)| {
         let (name, key) = match file.drafts.campaign() {
             Some(_) => (app.campaigns.switcher_label(), "campaign"),
             None => ("Settings", "global"),
@@ -36,7 +41,7 @@ pub(super) fn fault_details(
             .min_w_0()
             .child(kit::body_text(format!("Drafts for {name}")))
             .child(kit::secondary_text(reason.to_owned()));
-        Some(kit::h_flex().gap(theme::S).child(words).child(copy))
+        kit::h_flex().gap(theme::S).child(words).child(copy)
     });
     v_flex()
         .min_w_0()
@@ -104,10 +109,5 @@ impl SplatRoot {
                 file.confirm_copy();
             }
         }
-        let failed = app.recovery.files().any(crate::recovery::File::at_risk);
-        app.recovery.at_risk = match failed {
-            true => app.local_drafts(pages, true),
-            false => Vec::new(),
-        };
     }
 }

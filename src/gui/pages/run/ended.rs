@@ -70,7 +70,7 @@ pub(super) fn render(
         }
         column = match run.page.panel {
             Panel::Log => column.child(panel::log(&root.pages.run, run, cx)),
-            Panel::Encounter => column.child(panel::prep(run, &scroll, cx)),
+            Panel::Encounter => column.child(panel::prep(root, run, &scroll, cx)),
             _ => column,
         };
         let column = kit::scroll::scroll_column_with("run-ended-panel", &scroll, column);

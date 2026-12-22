@@ -1,9 +1,8 @@
 //! The forms that a close or a crash left unsaved: each opens again at its own object.
 use super::super::{Loaded, State, arrange, show_grid, shown};
 use super::{Field, SettingsKind, Value, open};
-use crate::gui::{DiscardedDraft, DraftId, SplatRoot, pages::screen::tabs};
+use crate::gui::{SplatRoot, pages::screen::tabs};
 use crate::screen::{DmScreen, Tile};
-use crate::unsaved::CloseWork;
 use splat_content::recovery;
 use uuid::Uuid;
 
@@ -77,32 +76,18 @@ impl State {
         (self.loaded.as_mut()).filter(|loaded| loaded.campaign == Some(campaign))
     }
 
+    /// Each draft, its name, and why its form cannot open.
     pub(crate) fn draft_fields(
         &self,
         campaign: Uuid,
         screen: &DmScreen,
-    ) -> impl Iterator<Item = (String, CloseWork)> {
+    ) -> impl Iterator<Item = (Field, String, Option<&'static str>)> {
         let loaded = self.loaded.as_ref();
         let loaded = loaded.filter(|loaded| loaded.campaign == Some(campaign));
         let fields = loaded.into_iter().flat_map(|loaded| loaded.edits.keys());
-        fields.filter(|field| durable(field)).map(move |field| {
+        fields.filter(|field| durable(field)).map(|field| {
             let (label, why) = locate(field, screen);
-            let (asked, title) = (field.clone(), label.clone());
-            let resume = move |root: &mut SplatRoot| match why {
-                Some(why) => review(root, campaign, &asked, title.clone(), why),
-                None => {
-                    if let Some(loaded) = root.pages.screen.loaded_for(campaign) {
-                        loaded.resume = Some(asked.clone());
-                        root.app.page = crate::Page::Screen;
-                    }
-                }
-            };
-            let key = recovery::key::SCREEN_SETTINGS;
-            let work = CloseWork::local("DM screen", key, format!("{field:?}"), resume);
-            match why {
-                Some(why) => (format!("Review {label}"), work.review(why)),
-                None => (label, work),
-            }
+            (field.clone(), label, why)
         })
     }
 
@@ -151,9 +136,22 @@ pub(in crate::gui::pages::screen) fn open_draft(
     }
 }
 
-fn review(root: &mut SplatRoot, campaign: Uuid, field: &Field, label: String, why: &str) {
-    let loaded = root.pages.screen.loaded_for(campaign);
-    let Some(edit) = loaded.and_then(|loaded| loaded.edits.get(field).cloned()) else {
+pub(crate) fn resume_draft(
+    root: &mut SplatRoot,
+    campaign: Uuid,
+    field: &Field,
+    label: String,
+    why: Option<&'static str>,
+) {
+    let Some(loaded) = root.pages.screen.loaded_for(campaign) else {
+        return;
+    };
+    let Some(why) = why else {
+        loaded.resume = Some(field.clone());
+        root.app.page = crate::Page::Screen;
+        return;
+    };
+    let Some(edit) = loaded.edits.get(field).cloned() else {
         return;
     };
     let words = match &edit.1 {
@@ -166,28 +164,19 @@ fn review(root: &mut SplatRoot, campaign: Uuid, field: &Field, label: String, wh
         }
     };
     let field = field.clone();
-    let id = DraftId::Screen(format!("{field:?}"));
-    root.review_draft(id, label, why.to_owned(), words, move |root| {
+    root.review_draft(format!("{field:?}"), label, why, words, move |root| {
         locate(&field, &root.app.screen).1?;
         let edits = &mut root.pages.screen.loaded_for(campaign)?.edits;
         if edits.get(&field) != Some(&edit) {
             return None;
         }
         edits.remove(&field);
-        let (owner, restored, edit) = (field.clone(), field.clone(), edit.clone());
-        Some(DiscardedDraft::new(
-            move |_, pages| {
-                let loaded = pages.screen.loaded.as_ref();
-                let loaded = loaded.filter(|loaded| loaded.campaign == Some(campaign));
-                loaded.is_some_and(|loaded| !loaded.edits.contains_key(&owner))
-            },
-            move |_, pages| {
-                let loaded = pages.screen.loaded_for(campaign);
-                let put = |loaded: &mut Loaded| {
-                    loaded.edits.insert(restored.clone(), edit.clone());
-                };
-                loaded.map(put).is_some()
-            },
-        ))
+        let (field, edit) = (field.clone(), edit.clone());
+        Some(Box::new(move |root| {
+            let loaded = root.pages.screen.loaded_for(campaign);
+            let free = loaded.filter(|loaded| !loaded.edits.contains_key(&field));
+            free.map(|loaded| loaded.edits.insert(field.clone(), edit.clone()))
+                .is_some()
+        }))
     });
 }

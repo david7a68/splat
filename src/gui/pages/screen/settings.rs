@@ -11,9 +11,10 @@ use tiles::section::Settings;
 
 mod recovery;
 pub(super) use recovery::open_draft;
+pub(crate) use recovery::resume_draft;
 
 #[derive(Clone, Copy, Debug, PartialOrd, Ord, Eq, PartialEq, Serialize, Deserialize)]
-pub(super) enum SettingsKind {
+pub(crate) enum SettingsKind {
     Section,
     QuickActions,
 }
@@ -37,7 +38,7 @@ impl SettingsKind {
 
 /// What a form edits, by ids. Drafts on disk have it.
 #[derive(Clone, Debug, PartialOrd, Ord, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Field {
+pub(crate) enum Field {
     Name(String),
     NewSection(String),
     NewQuick(String),

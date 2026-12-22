@@ -18,6 +18,7 @@ mod grid_search;
 mod keys;
 pub(crate) mod placement;
 mod settings;
+pub(crate) use settings::resume_draft;
 mod tabs;
 mod tile;
 mod tiles;

@@ -140,7 +140,7 @@ pub(super) fn render(
                 .child(correct::render(run, index, window, cx))
         }
         Panel::Log => body.child(log(&root.pages.run, run, cx)),
-        Panel::Encounter => body.child(prep(run, &scroll, cx)),
+        Panel::Encounter => body.child(prep(root, run, &scroll, cx)),
         Panel::Groups => {
             let room = inner - theme::SCROLL_BAR_WIDTH;
             body.children(arrivals::render(run, room, window, cx))
@@ -685,7 +685,7 @@ pub(super) fn reading_column(
     let scroll = root.pages.run.panel_scroll(&id);
     let body = match panel {
         Panel::Log => log(&root.pages.run, run, cx),
-        Panel::Encounter => prep(run, &scroll, cx),
+        Panel::Encounter => prep(root, run, &scroll, cx),
         _ => {
             let rows = window.viewport_size().height / Type::Small.line_px() + 1.0;
             log_lines(run, rows as usize)
@@ -734,6 +734,7 @@ fn log_lines(run: &Run, count: usize) -> AnyElement {
 }
 
 pub(super) fn prep(
+    root: &SplatRoot,
     run: &Run,
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SplatRoot>,
@@ -742,6 +743,12 @@ pub(super) fn prep(
     let source = run.source;
     let edit = kit::Button::quiet("run-edit-encounter", "Open in Encounters")
         .hint("Edit the encounter. Press Alt+Left to return to the fight.")
+        .blocked(
+            root.app
+                .encounters
+                .first_unsaved()
+                .map(crate::design::Unsaved::reason),
+        )
         .on_click(kit::clicked(cx, move |root| {
             root.app.edit_run_encounter(source);
         }));
@@ -750,7 +757,7 @@ pub(super) fn prep(
         .when(!prep.is_empty(), |column| column.pl(theme::S))
         .items_start()
         .child(kit::button::line([edit]))
-        .children(refusal.map(|refusal| kit::secondary_text(refusal.reason().to_owned())));
+        .children(refusal.map(|refusal| kit::secondary_text(refusal.clone())));
     let words = |id: &'static str, words: &str| {
         kit::markdown::Markdown::new(id, words.to_owned())
             .entry("Prep")

@@ -2,7 +2,6 @@
 use crate::gui::theme::TypeFace;
 
 mod close;
-mod draft_links;
 mod draft_review;
 mod file;
 pub(crate) mod gallery;
@@ -32,8 +31,6 @@ use crate::lookup::Place;
 use crate::state_context::StateContext;
 use crate::ui_state::{MAIN_WINDOW, Store, WindowPlace, WindowState};
 use crate::{CampaignTab, CloseState, Page, PageTab, SettingsTab, Splat};
-pub(crate) use close::CloseReview;
-use draft_review::{DiscardedDraft, DraftId};
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Pixels, Render, Styled, Task, TitlebarOptions, Window,
@@ -118,8 +115,8 @@ fn window_bounds(cx: &App) -> WindowBounds {
         (bounds, place.state)
     });
     let screens = cx.displays();
-    let mut screens = screens.iter().map(|display| display.bounds());
-    match kept.filter(|(bounds, _)| can_restore(*bounds, &mut screens)) {
+    let screens = screens.iter().map(|display| display.bounds());
+    match kept.filter(|(bounds, _)| can_restore(*bounds, screens.clone())) {
         Some((bounds, WindowState::Normal)) => WindowBounds::Windowed(bounds),
         Some((bounds, WindowState::Maximized)) => WindowBounds::Maximized(bounds),
         Some((bounds, WindowState::FullScreen)) => WindowBounds::Fullscreen(bounds),
@@ -127,10 +124,17 @@ fn window_bounds(cx: &App) -> WindowBounds {
     }
 }
 
-fn can_restore(window: Bounds<Pixels>, mut screens: impl Iterator<Item = Bounds<Pixels>>) -> bool {
-    let title = gpui::point(window.center().x, window.top());
-    let below = title + gpui::point(px(0.0), px(WINDOW_MIN_SIZE.1 / 2.0));
-    screens.any(|screen| screen.contains(&title) && screen.contains(&below))
+/// The title bar and room to work must be on the screens. A window can straddle two of them.
+fn can_restore(window: Bounds<Pixels>, screens: impl Iterator<Item = Bounds<Pixels>>) -> bool {
+    let parts = screens.map(|screen| window.intersect(&screen));
+    let room = |part: &Bounds<Pixels>| {
+        part.top() == window.top() && part.size.height >= px(WINDOW_MIN_SIZE.1)
+    };
+    let mut parts: Vec<_> = parts.filter(room).collect();
+    // Two screens can show the same picture.
+    parts.dedup();
+    let width = parts.iter().map(|part| part.size.width.max(px(0.)));
+    width.fold(px(0.), |sum, part| sum + part) >= px(WINDOW_MIN_SIZE.0)
 }
 
 fn default_bounds(cx: &App) -> WindowBounds {
@@ -298,20 +302,19 @@ impl SplatRoot {
     pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.app.campaign_content.applying() {
             if !matches!(self.app.close_state, CloseState::AfterApply(_)) {
-                self.app.close_state = CloseState::AfterApply(None);
+                self.app.close_state = CloseState::AfterApply(Vec::new());
             }
             // A stopped worker can drop its channel without a frame.
             self.ctx.request_repaint();
         } else {
             self.app.flush_for_close();
             self.checkpoint_for_close();
-            if self.app.unsaved_items().is_empty() {
+            if self.unsaved_items().is_empty() {
                 return true;
             }
-            if !matches!(self.app.close_state, CloseState::Prompt(_)) {
+            if self.app.close_state != CloseState::Prompt {
                 self.close_saved.clear();
-                let opening = crate::design::memo::Revised::new(()).revision();
-                self.app.close_state = CloseState::Prompt(opening);
+                self.app.close_state = CloseState::Prompt;
             }
         }
         kit::menu::close_open_popup(window, cx);
@@ -403,15 +406,17 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !matches!(self.app.close_state, CloseState::AfterApply(_)) {
+        let CloseState::AfterApply(accepted) = &self.app.close_state else {
             return false;
-        }
+        };
+        let accepted = accepted.clone();
         if self.app.campaign_content.applying() {
             self.ctx.request_repaint();
             return false;
         }
         if applied {
-            return CloseReview::finish_wait(self) || self.should_close(window, cx);
+            self.app.close_state = CloseState::Open;
+            return self.close_and_lose(&accepted) || self.should_close(window, cx);
         }
         // Stay at the result of a write that failed.
         self.app.close_state = CloseState::Open;
@@ -905,7 +910,7 @@ impl SplatRoot {
             copy.then(|| pages::library::render_copy_dialog(self, window, cx)),
             match self.app.close_state {
                 CloseState::AfterApply(_) => Some(close::waiting(window, cx)),
-                CloseState::Prompt(_) => Some(close::prompt(self, window, cx)),
+                CloseState::Prompt => Some(close::prompt(self, window, cx)),
                 CloseState::Open => None,
             },
         ];
@@ -1025,7 +1030,6 @@ impl Render for SplatRoot {
             .children(self.file_notice(cx))
             .children(pages::sessions::render_banner(self, window, cx));
         places::observe(self);
-        self.expire_draft_results();
         let rail = rail::render(self, window, cx);
         let rail = rail.when(inert, |rail| rail.opacity(0.6));
         let rail = rail::column(window).render(window.viewport_size().width, rail, window, cx);

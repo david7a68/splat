@@ -1,11 +1,11 @@
 //! The rail: the campaign switcher, one place per page, the statuses, and the side panels.
-use super::{SplatRoot, draft_links, icons, keys, kit, live_rolls, pages, theme};
+use super::{SplatRoot, icons, keys, kit, live_rolls, pages, theme};
 use crate::gui::kit::{
     Dropdown, IconButton, NavItem, NavToggle, Popover, Status, WithTooltip as _,
 };
-use crate::gui::kit::{button, clicked, layer, secondary_text, status_link, v_flex};
+use crate::gui::kit::{clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::{CampaignTab, Page, PageTab, SettingsTab, settings::Account};
+use crate::{CampaignTab, Page, PageTab, SettingsTab, settings::Account, unsaved::Work};
 use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role};
 use gpui::{Styled, Window, div, prelude::*, px};
 use pages::settings::Reveal;
@@ -153,8 +153,7 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
         let lines = all.map(|campaign| format!("{}\n{}", campaign.name, campaign.path.display()));
         menu = menu.compact_choices(width, lines);
         if blocked.is_some() {
-            let ways = root.app.ways_back(&root.pages);
-            menu = menu.remedies(draft_links::items(ways, root, cx));
+            menu = menu.remedies(draft_items(root, cx));
         }
     }
     let add = kit::MenuItem::new("Add campaign");
@@ -170,6 +169,12 @@ fn statuses(
     cx: &mut Context<SplatRoot>,
 ) -> (Option<kit::status::StatusLink>, Div) {
     let c = colors();
+    // The work that a blocked draft file does not hold, in the words of the close prompt.
+    let at_risk = match root.app.recovery.failed() {
+        true => root.unsaved_items(),
+        false => Vec::new(),
+    };
+    let at_risk: Vec<_> = at_risk.into_iter().map(|work| work.line).collect();
     let app = &root.app;
     let mut faults = v_flex().gap(RAIL_ITEM_GAP);
     let mut facts = v_flex().gap(RAIL_ITEM_GAP);
@@ -219,36 +224,23 @@ fn statuses(
             facts = facts.child(line);
         }
     }
-    let mut menu = None;
-    let failed: Vec<_> = app.recovery.errors().collect();
-    let sole = app.recovery.sole_saved_form();
-    if let Some(status) = app.recovery.status().map(|state| Status::of(&state)) {
-        if !failed.is_empty() {
-            let hint = format!("{} {}", app.recovery.advice(), failed.join(" "));
-            let link = status_link("rail-draft-error", status)
-                .hint(hint)
-                .show_hint_on_focus();
-            let mut details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
-            if !app.recovery.at_risk.is_empty() || root.has_discarded_drafts() {
-                menu = Some(Status::new(icons::DRAFT, "Local drafts", c.muted));
-                let review = kit::Button::secondary("fault-review-drafts", "Review drafts");
-                details = details.child(button::line([review.on_click(|_, window, cx| {
-                    kit::menu::open_popup(draft_links::SAVED_DRAFTS, window, cx);
-                    window.refresh();
-                })]));
-            }
-            faults = faults.child(details_on("rail-draft-help", link, details));
-        } else if app.recovery.slow_write() {
-            facts = facts.child(kit::status(&status).pl(XS));
-        } else if !sole.is_some_and(|form| form.unsaved(app)) {
-            menu = Some(status);
-        }
+    if let Some(word) = app.recovery.fault() {
+        let errors: Vec<_> = app.recovery.errors().collect();
+        let status = Status::new(icons::ERROR, word, c.document.invalid);
+        let link = status_link("rail-draft-error", status)
+            .hint(format!("{} {}", app.recovery.advice(), errors.join(" ")))
+            .show_hint_on_focus();
+        let details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
+        let details = details.children(at_risk.into_iter().map(secondary_text));
+        faults = faults.child(details_on("rail-draft-help", link, details));
     }
-    if root.has_discarded_drafts() && menu.is_none() {
-        let status = Status::new(icons::DRAFT, "Discarded drafts", c.muted);
-        let line = status_link("discarded-drafts", status).hint("Review discarded drafts");
-        facts = facts.child(line.on_click(clicked(cx, SplatRoot::show_discarded_drafts)));
-    }
+    // One menu leads to every draft. Its words say how safe they are.
+    let word = if app.editors().iter().any(Work::uncopied) {
+        Some("Unsaved changes")
+    } else {
+        let discarded = || root.has_discarded_drafts().then_some("Discarded drafts");
+        app.recovery.progress().or_else(discarded)
+    };
     if root.state_retry.is_some_and(|(_, again)| again) {
         let words = "Splat will try to save the window layout again automatically.";
         let status = Status::new(icons::WARN, "Window layout not saved", c.muted);
@@ -262,18 +254,13 @@ fn statuses(
             .on_click(clicked(cx, |root| pages::trackers::show(root, None)));
         faults = faults.child(line);
     }
-    let roll = app.rail_roll(&root.ctx);
-    let lines = app.rail_lines();
-    if let Some(status) = menu {
-        facts = facts.child(draft_links::saved_drafts(root, status, window, cx));
+    for (status, open) in app.attention() {
+        let line = status_link(format!("rail-{}", status.word), Status::of(&status));
+        faults = faults.child(line.on_click(clicked(cx, move |root| open(root))));
     }
-    let mut drafts = v_flex().gap(RAIL_ITEM_GAP);
-    for line in lines {
-        let slot = match line.is_draft() {
-            true => &mut drafts,
-            false => &mut faults,
-        };
-        slot.extend([draft_links::rail_line(line, root, window, cx)]);
+    let roll = app.rail_roll(&root.ctx);
+    if let Some(word) = word {
+        facts = facts.child(drafts(root, word, window, cx));
     }
     if let Some(roll) = roll {
         let status = Status::new(icons::DICE, roll.total, c.accent);
@@ -289,7 +276,45 @@ fn statuses(
             ));
         facts = facts.child(shown);
     }
-    (live, faults.child(drafts).child(facts))
+    (live, faults.child(facts))
+}
+
+fn drafts(
+    root: &mut SplatRoot,
+    word: &'static str,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> impl IntoElement {
+    let id = "rail-saved-drafts";
+    let status = Status::new(icons::DRAFT, word, colors().document.unsaved);
+    let mut menu = kit::StatusMenu::new(id, status).hint("Resume a draft");
+    if kit::menu::is_open(&id.into(), window, cx) {
+        let mut items = draft_items(root, cx);
+        if root.has_discarded_drafts() {
+            let item = kit::MenuItem::new("Discarded drafts");
+            items.push(item.on_click(clicked(cx, SplatRoot::show_discarded_drafts)));
+        }
+        if items.is_empty() {
+            let item = kit::MenuItem::new("Open the original editor to restore its draft");
+            items.push(item.blocked(Some("The editor is not open.")));
+        }
+        menu = items.into_iter().fold(menu, kit::StatusMenu::item);
+    }
+    layer::in_window(menu)
+}
+
+fn draft_items(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem> {
+    let rows = root.unsaved_work().into_iter();
+    let rows = rows.filter(|work| !work.name.is_empty());
+    rows.map(|work| {
+        let item = kit::MenuItem::keyed(work.key.clone(), work.name.clone());
+        let item = match &*work.advice {
+            "" => item,
+            advice => item.detail(advice.to_owned()),
+        };
+        item.on_click(clicked(cx, move |root| work.open(root)))
+    })
+    .collect()
 }
 
 fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> impl IntoElement {

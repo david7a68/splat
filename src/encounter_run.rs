@@ -295,7 +295,8 @@ pub struct Run {
     pub account_status: Option<crate::design::Status<'static>>,
     pub continue_blocked: Option<&'static str>,
     unend_asked: bool,
-    pub prep_refusal: Option<PrepRefusal>,
+    /// Why the encounter of this run did not open.
+    pub prep_refusal: Option<String>,
     pub content: Option<Arc<crate::lookup::ContentIndex>>,
     pub sheet: Option<Arc<splat::character::EntitySnapshot>>,
     pub sheet_for: Option<usize>,
@@ -1102,21 +1103,6 @@ impl Run {
             unsent: unsent.map(|(_, p)| p.name.clone()).collect(),
             seen: baseline.map(|(_, print)| *print),
             path,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum PrepRefusal {
-    Draft(crate::design::Unsaved),
-    Other(String),
-}
-
-impl PrepRefusal {
-    pub fn reason(&self) -> &str {
-        match self {
-            Self::Draft(draft) => draft.reason(),
-            Self::Other(words) => words,
         }
     }
 }

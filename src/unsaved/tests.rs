@@ -26,19 +26,17 @@ enum Editor {
     Trackers,
 }
 
-fn rail(app: &Splat) -> Vec<String> {
-    app.rail_lines().into_iter().map(|line| line.word).collect()
-}
-
-fn close_lines(app: &Splat) -> Vec<String> {
-    app.close_rows().into_iter().map(|(line, _)| line).collect()
+/// The words that the rows show in the menu, or in the close prompt.
+fn shown(app: &Splat, words: fn(Work) -> String) -> Vec<String> {
+    let words = app.editors().into_iter().map(words);
+    words.filter(|words| !words.is_empty()).collect()
 }
 
 struct Case {
     key: &'static str,
     lock: Option<&'static str>,
     close: &'static [&'static str],
-    rail: &'static [&'static str],
+    menu: &'static [&'static str],
 }
 
 fn local(key: &'static str) -> Case {
@@ -46,7 +44,7 @@ fn local(key: &'static str) -> Case {
         key,
         lock: None,
         close: &[],
-        rail: &[],
+        menu: &[],
     }
 }
 
@@ -58,7 +56,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.update_app(|app| app.processing.set_input(Some("table.mic".into())));
             Case {
                 close: &["Recording and processing settings have unsaved changes."],
-                rail: &["Recording settings draft"],
+                menu: &["Recording settings draft"],
                 ..local(key::RECORDING)
             }
         }
@@ -77,7 +75,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::LIBRARY_SOURCE,
                 lock: Some(CHANGES),
                 close: &["“Ash Exposure” in the Ashen Marches package has unsaved changes."],
-                rail: &["Library draft"],
+                menu: &["Library draft"],
             }
         }
         Copy => {
@@ -107,7 +105,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::SESSION_FORM,
                 lock: Some(CHANGES),
                 close: &["The new session “Winter” is not made yet."],
-                rail: &["Session draft"],
+                menu: &["New session"],
             }
         }
         Timeline => {
@@ -121,16 +119,18 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::TIMELINE_FAILED,
                 lock: Some("Save the Timeline to change campaigns."),
                 close: &["The timeline is not saved."],
-                rail: &["Timeline changed"],
+                menu: &["Timeline"],
             }
         }
         World => {
-            let id = shell.world_entry("Factions/Reed Ferry.md", "faction", "");
             shell.show_page(Page::World);
-            shell.reload_index(Some(id));
-            shell.update_and_notify(|root| root.app.world_page.press_note(id));
-            shell.click("Change Status");
-            shell.type_text("Docked");
+            for path in ["Places/Reed Ferry.md", "Factions/Reed Ferry.md"] {
+                let id = shell.world_entry(path, "faction", "");
+                shell.reload_index(Some(id));
+                shell.update_and_notify(|root| root.app.world_page.press_note(id));
+                shell.click("Change Status");
+                shell.type_text("Docked");
+            }
             shell.update_app(|app| {
                 app.world_page
                     .press_repair(&campaign, "Factions/Reed Ferry.md");
@@ -140,10 +140,15 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::WORLD_READER,
                 lock: Some(CHANGES),
                 close: &[
-                    "A World note repair has unsaved changes.",
-                    "Edits to “Reed Ferry” are not saved.",
+                    "The repair of “Factions/Reed Ferry.md” has unsaved changes.",
+                    "Edits to “Factions/Reed Ferry” are not saved.",
+                    "Edits to “Places/Reed Ferry” are not saved.",
                 ],
-                rail: &["World draft", "World repair draft"],
+                menu: &[
+                    "Repair · Factions/Reed Ferry.md",
+                    "Factions/Reed Ferry · World",
+                    "Places/Reed Ferry · World",
+                ],
             }
         }
         Threads => {
@@ -164,7 +169,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::LOOKUP_NPC,
                 lock: Some(CHANGES),
                 close: &["The generated NPC “Winter” is not saved."],
-                rail: &["Unsaved NPC"],
+                menu: &["Winter · Lookup"],
             }
         }
         NoteLinks => {
@@ -183,7 +188,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::PACKAGE_CHOICES,
                 lock: Some(CHANGES),
                 close: &["Package selections for The Emberfall Marches have unsaved changes."],
-                rail: &["Package selections draft"],
+                menu: &["Package selections draft"],
             }
         }
         RunSettings => {
@@ -191,7 +196,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             Case {
                 lock: Some(CHANGES),
                 close: &["Run settings for The Emberfall Marches have unsaved changes."],
-                rail: &["Run settings draft"],
+                menu: &["Run settings draft"],
                 ..local(key::RUN_SETTINGS)
             }
         }
@@ -202,15 +207,18 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::ENCOUNTERS,
                 lock: Some(CHANGES),
                 close: &["Encounter “Ashfall Crossing” has unsaved changes."],
-                rail: &["Encounter draft"],
+                menu: &["Encounter draft"],
             }
         }
         Run => {
             open_saved(shell, RUN);
             shell.click_through(&["Ember Cultist", "Correct"]);
             shell.type_in("DM note", "Watch the door");
+            shell.update_app(|app| app.encounters.simulate_sync_conflict("Brannoch Vale"));
             Case {
                 lock: Some("Pause the fight to change campaigns."),
+                close: &["Brannoch Vale has values that differ from the sheet."],
+                menu: &["Back to fight", "Timeline"],
                 ..local("run/")
             }
         }
@@ -221,7 +229,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
                 key: key::PARTY_CHARACTER,
                 lock: Some(CHANGES),
                 close: &["A character on the Party page has unsaved changes."],
-                rail: &["Character draft"],
+                menu: &["Character draft"],
             }
         }
         Screen => {
@@ -290,13 +298,22 @@ fn unfinished_work_follows_its_editor() {
         let case = edit(editor, &mut shell);
         shell.read_app(|app| {
             assert_eq!(app.campaign_lock(true), case.lock, "{editor:?} switch lock");
-            assert_eq!(close_lines(app), case.close, "{editor:?} close rows");
-            assert_eq!(rail(app), case.rail, "{editor:?} rail");
+            assert_eq!(shown(app, |work| work.line), case.close, "{editor:?}");
+            assert_eq!(shown(app, |work| work.name), case.menu, "{editor:?}");
         });
+        let mut keys = shell.update(|root, _, _| root.unsaved_work());
+        keys.sort_by_key(|work| work.key.clone());
+        keys.dedup_by_key(|work| work.key.clone());
+        let rows = shell.update(|root, _, _| root.unsaved_work().len());
+        assert_eq!(
+            keys.len(),
+            rows,
+            "{editor:?}: the keyboard has one row for each"
+        );
         let saved = checkpoint(&mut shell, case.key);
         assert!(saved.is_some(), "{editor:?} kept no draft");
         if matches!(editor, Sessions | Timeline | World) {
-            let left = shell.read_app(|app| app.unsaved_items().len());
+            let left = shell.update(|root, _, _| root.unsaved_items().len());
             assert_eq!(left, 0, "a local copy clears the close warning");
         }
         let mut reopened = shell.restart(&name, Exit::Crash);
@@ -313,8 +330,14 @@ fn unfinished_work_follows_its_editor() {
     edit(Screen, &mut blocked);
     blocked.show_page(crate::Page::Timeline);
     edit(Trackers, &mut blocked);
+    edit(Copy, &mut blocked);
+    blocked.replace_in("Copy name", "Long night");
     blocked.press("ctrl-q");
+    blocked.expect_unclipped("Copy · Long night");
     blocked.expect_unclipped("Trackers · Changes left unchecked");
+    blocked.press("escape");
+    blocked.click("Keep draft");
+    blocked.press("ctrl-q");
     blocked.click_starting("DM screen · ");
     blocked.click("id:screen-section-heading");
     blocked.press("ctrl-a ctrl-c");
@@ -325,9 +348,17 @@ fn unfinished_work_follows_its_editor() {
         [Library, Party, Sessions, Timeline].map(|editor| edit(editor, &mut shell));
     shell.read_app(|app| {
         assert_eq!(app.campaign_lock(true), timeline.lock, "a file comes first");
-        let close = [library.close, party.close, session.close, timeline.close];
-        assert_eq!(close_lines(app), close.concat());
-        let lines = [session.rail, party.rail, library.rail, timeline.rail];
-        assert_eq!(rail(app), lines.concat());
+        let all = [library, party, session, timeline];
+        let close = all.each_ref().map(|case| case.close).concat();
+        assert_eq!(shown(app, |work| work.line), close);
+        let menu = all.each_ref().map(|case| case.menu).concat();
+        assert_eq!(shown(app, |work| work.name), menu);
     });
+    // The fight does not take an unsaved encounter's place in the editor.
+    edit(Encounters, &mut shell);
+    open_saved(&mut shell, RUN);
+    shell.click_through(&["Prep", "Open in Encounters"]);
+    assert_eq!(shell.page(), Page::Run);
+    shell.press("tab shift-tab");
+    shell.expect_words("Save or discard the open encounter first.");
 }

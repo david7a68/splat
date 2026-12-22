@@ -1,4 +1,4 @@
-use super::{CloseWork, key};
+use super::{Lock, Work, key};
 use crate::{CampaignTab, CombatFolder, PageTab, SettingsTab, Splat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,16 +11,8 @@ pub(crate) enum SettingsForm {
     Recording,
 }
 
-struct Facts {
-    /// The ids of its save row's controls: `{id}-save`, `{id}-discard`, `{id}-cancel`.
-    id: &'static str,
-    draft_word: &'static str,
-    tab: PageTab,
-    draft: Option<&'static str>,
-}
-
 impl SettingsForm {
-    pub(crate) const ALL: [Self; 8] = [
+    const ALL: [Self; 8] = [
         Self::Packages,
         Self::RunSettings,
         Self::SessionFolder,
@@ -31,75 +23,64 @@ impl SettingsForm {
         Self::Recording,
     ];
 
-    fn facts(self) -> Facts {
-        use PageTab::{Campaign, Settings};
-        let facts = |id, draft_word, tab, draft| Facts {
-            id,
-            draft_word,
-            tab,
-            draft,
-        };
-        let folder = |id, word| facts(id, word, Campaign(CampaignTab::Link), None);
+    /// The id starts the ids of its save row's controls: `{id}-save`, `{id}-discard`,
+    /// `{id}-cancel`. A folder and the details keep no local draft: they are short.
+    fn facts(self) -> (&'static str, &'static str, PageTab, &'static str, Lock) {
+        let link = PageTab::Campaign(CampaignTab::Link);
         match self {
-            Self::Packages => facts(
-                "content",
-                "Package selections draft",
-                Campaign(CampaignTab::Packages),
-                Some(key::PACKAGE_CHOICES),
-            ),
-            Self::RunSettings => facts(
-                "run-settings",
-                crate::encounters::RUN_SETTINGS_DRAFT,
-                Campaign(CampaignTab::RunSettings),
-                Some(key::RUN_SETTINGS),
-            ),
-            Self::SessionFolder => folder("session-folder", "Session folder draft"),
-            Self::CombatFolder(CombatFolder::Runs) => folder("run-folder", "Run folder draft"),
-            Self::CombatFolder(CombatFolder::Encounters) => {
-                folder("encounter-folder", "Encounter folder draft")
+            Self::Packages => {
+                let tab = PageTab::Campaign(CampaignTab::Packages);
+                (
+                    "content",
+                    "Package selections",
+                    tab,
+                    key::PACKAGE_CHOICES,
+                    Lock::Always,
+                )
             }
+            Self::RunSettings => {
+                let tab = PageTab::Campaign(CampaignTab::RunSettings);
+                (
+                    "run-settings",
+                    "Run settings",
+                    tab,
+                    key::RUN_SETTINGS,
+                    Lock::Switch,
+                )
+            }
+            Self::SessionFolder => ("session-folder", "Session folder", link, "", Lock::Switch),
+            Self::CombatFolder(CombatFolder::Runs) => {
+                ("run-folder", "Run folder", link, "", Lock::Switch)
+            }
+            Self::CombatFolder(CombatFolder::Encounters) => (
+                "encounter-folder",
+                "Encounter folder",
+                link,
+                "",
+                Lock::Switch,
+            ),
             Self::CombatFolder(CombatFolder::Groups) => {
-                folder("group-folder", "Group folder draft")
+                ("group-folder", "Group folder", link, "", Lock::Switch)
             }
-            Self::CampaignDetails => facts(
-                "campaign-details",
-                "Campaign details draft",
-                Settings(SettingsTab::Account),
-                None,
-            ),
-            Self::Recording => facts(
-                "recording-settings",
-                "Recording settings draft",
-                Settings(SettingsTab::Recording),
-                Some(key::RECORDING),
-            ),
+            Self::CampaignDetails => {
+                let tab = PageTab::Settings(SettingsTab::Account);
+                ("campaign-details", "Campaign details", tab, "", Lock::Never)
+            }
+            Self::Recording => {
+                let tab = PageTab::Settings(SettingsTab::Recording);
+                (
+                    "recording-settings",
+                    "Recording settings",
+                    tab,
+                    key::RECORDING,
+                    Lock::Never,
+                )
+            }
         }
     }
 
     pub(crate) fn id(self) -> &'static str {
-        self.facts().id
-    }
-
-    pub(crate) fn draft_word(self) -> &'static str {
-        self.facts().draft_word
-    }
-
-    pub(crate) fn for_key(key: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|form| form.facts().draft == Some(key))
-    }
-
-    pub(super) fn work(self) -> CloseWork {
-        let Facts { tab, draft, .. } = self.facts();
-        CloseWork::new(tab.page().name(), draft, move |root| {
-            let app = &mut root.app;
-            app.open_tab(tab);
-            if self == Self::Recording && app.processing.key_close_warning().is_some() {
-                app.processing.clear_focus();
-                root.pages.settings.recording.resume_key();
-            }
-        })
+        self.facts().0
     }
 
     pub(crate) fn unsaved(self, app: &Splat) -> bool {
@@ -109,22 +90,49 @@ impl SettingsForm {
             Self::SessionFolder => app.sessions.folder_unsaved(),
             Self::CombatFolder(kind) => app.encounters.folder_unsaved(kind),
             Self::CampaignDetails => app.campaigns.details_pending(),
-            Self::Recording => app.processing.settings_unsaved(),
+            Self::Recording => app.processing.settings_draft(),
         }
     }
+}
 
-    pub(super) fn close_line(self, app: &Splat) -> Option<String> {
-        let what = match self {
-            Self::Packages => "Package selections",
-            Self::RunSettings => "Run settings",
-            Self::Recording if app.processing.settings_draft() => {
-                return Some("Recording and processing settings have unsaved changes.".to_owned());
-            }
-            _ => return None,
+pub(super) fn work(app: &Splat, rows: &mut Vec<Work>) {
+    let campaign = app.campaigns.active_campaign();
+    let campaign = campaign.map_or_else(|| "this campaign".to_owned(), |campaign| campaign.name);
+    if let Some(line) = app.processing.key_close_warning() {
+        let open = |root: &mut crate::gui::SplatRoot| {
+            root.app.open_tab(PageTab::Settings(SettingsTab::Recording));
+            root.app.processing.clear_focus();
+            root.pages.settings.recording.resume_key();
         };
-        let campaign = app.campaigns.active_campaign();
-        let name = campaign.map_or_else(|| "this campaign".to_owned(), |campaign| campaign.name);
-        self.unsaved(app)
-            .then(|| format!("{what} for {name} have unsaved changes."))
+        // No local draft holds a credential.
+        rows.push(Work {
+            line,
+            ..Work::new("api-key", "API key", "Settings", open)
+        });
     }
+    let forms = SettingsForm::ALL
+        .into_iter()
+        .filter(|form| form.unsaved(app));
+    rows.extend(forms.map(|form| {
+        let (id, name, tab, draft, lock) = form.facts();
+        let line = match form {
+            SettingsForm::Packages | SettingsForm::RunSettings => {
+                format!("{name} for {campaign} have unsaved changes.")
+            }
+            SettingsForm::Recording => {
+                "Recording and processing settings have unsaved changes.".to_owned()
+            }
+            _ => String::new(),
+        };
+        let open = move |root: &mut crate::gui::SplatRoot| {
+            root.app.open_tab(tab);
+        };
+        let work = Work::new(id, format!("{name} draft"), tab.page().name(), open);
+        Work {
+            line,
+            draft,
+            lock,
+            ..work
+        }
+    }));
 }
