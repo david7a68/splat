@@ -397,6 +397,7 @@ fn typed_row(run: &Run, p: &Participant, field: Field, cx: &mut Context<SplatRoo
         on_run_plain(cx, move |run| set(run, &key))
     };
     let (key, press) = (p.key.clone(), set(cx));
+    let left = p.key.clone();
     let entry = kit::TextField::new(named(""), text.to_owned())
         .placeholder(placeholder)
         .name(name)
@@ -405,6 +406,13 @@ fn typed_row(run: &Run, p: &Participant, field: Field, cx: &mut Context<SplatRoo
             run.type_in(&key, field, words);
         }))
         .on_enter(set(cx));
+    // A note can be long, so Escape leaves its words.
+    let entry = match field {
+        Field::Note => entry,
+        _ => entry.on_escape(on_run_plain(cx, move |run| {
+            run.take_typed(&left, field);
+        })),
+    };
     let button = kit::Button::secondary(named("-button"), words)
         .density(Density::Read)
         .blocked(blocked)

@@ -290,6 +290,11 @@ fn linked_sheet_layout() {
                 shell.size().width >= px(1920.),
                 "the wider sheet fits spellcasting beside actions: {actions:?}, {casting:?}"
             );
+            let numbers = shell.text_bounds(|text| text.starts_with("Save DC"));
+            shell.hint_at(numbers.unwrap().center(), "does not work out upcasting");
+            let start = shell.has_text(|text| text.starts_with("Recover expended spell slots"));
+            let wide = shell.size().width > px(960.);
+            assert_eq!(start, wide, "a wide sheet starts the text of each trait");
             shell.expect_unclipped("Level 1 spell slots · 3/4 remaining");
             shell.expect_unclipped("Level 2 spell slots · 0/3 remaining");
             shell.click("Fire Bolt");

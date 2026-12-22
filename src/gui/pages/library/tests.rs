@@ -1546,6 +1546,9 @@ fn creature_filter() {
 
     shell.click("Items");
     assert!(shell.has_target("Remove filter Rarity: Legendary"));
+    search(&mut shell, "sword");
+    assert!(shell.has_target("Remove filter Rarity: Legendary"));
+    shell.press("escape");
     shell.click("Spells");
     assert!(shell.has_target("Remove filter Level: 3"));
     assert!(!shell.has_target("Remove filter Class: Ranger"));

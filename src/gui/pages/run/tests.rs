@@ -479,6 +479,10 @@ fn correct_makes_one_step_of_one_typed_value() {
     assert_eq!(hp(&mut shell, CASTER), 15);
     shell.press("ctrl-z");
     assert_eq!(hp(&mut shell, CASTER), 9, "the words and the press are one");
+    shell.replace_in("Tag for Ember Cultist", "Green");
+    shell.press("escape");
+    let empty = "Hint for Tag for Ember Cultist: Red base";
+    shell.expect_target(empty, "Escape clears it");
     enter(&mut shell, "Tag for Ember Cultist", "Blue");
     whole(
         &mut shell,
@@ -564,7 +568,10 @@ fn setup_starts_round_one_and_undo_brings_it_back() {
     shell.type_text("1.5");
     shell.press("enter");
     assert_eq!(hp(&mut shell, PLAYER), max - 8);
-    enter(&mut shell, &format!("Heal {PLAYER} by"), "20");
+    let heal = format!("Heal {PLAYER} by");
+    shell.press("escape");
+    shell.expect_target(&format!("Hint for {heal}: Amount"), "Escape clears it");
+    enter(&mut shell, &heal, "20");
     assert_eq!(hp(&mut shell, PLAYER), max);
     shell.click(&menu);
     enter(&mut shell, "Tag", "Red base");

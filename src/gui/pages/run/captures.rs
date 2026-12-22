@@ -11,7 +11,7 @@ use crate::gui::theme;
 use crate::rolls::Mode;
 use gpui::{point, px};
 use splat::content::inspiration::Inspiration;
-use splat::execution::dice::Random;
+use splat::dice::Random;
 use splat_campaign::file_batch::outside;
 use std::sync::Arc;
 
@@ -141,6 +141,8 @@ fn a_save_hits_each_target_by_its_own_result() {
     dice(&mut shell, &[3, 14, 3, 4]);
     shell.click_through(&[WOLF, OTHER]);
     shell.capture("run-rolls__07-save-targets__1200x800");
+    let chosen = shell.expect_unclipped(OTHER).center();
+    shell.hint_at(chosen, "Click to take it out of the targets.");
     let before = [WOLF, OTHER].map(|name| hp(&mut shell, name));
     shell.click("Roll damage");
     let other = index(&mut shell, OTHER);

@@ -1952,7 +1952,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     assert!(shell.read_app(|app| app.encounters.creature_dirty()));
     // A duplicate has identical slot keys. Only the original owns this discard.
     let undo = "Undo discard of Ember Cultist copy";
-    shell.click("id:creature-discard");
+    shell.click("Discard creature changes");
     shell.expect_unclipped(undo);
     shell.click("id:encounter-back");
     ready(&mut shell);

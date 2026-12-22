@@ -643,6 +643,14 @@ impl Shell {
         self.after_action();
     }
 
+    /// The pointer rests at a place until its hint shows.
+    #[track_caller]
+    pub(crate) fn hint_at(&mut self, at: Point<Pixels>, words: &str) {
+        self.pointer_batch(vec![pointer::hover(at)]);
+        self.wait(Duration::from_millis(600));
+        self.expect_contains(words);
+    }
+
     /// Wait for a job outside `background_reads`.
     #[track_caller]
     pub(crate) fn wait_until(&mut self, why: &str, ready: impl Fn(&SplatRoot) -> bool) {

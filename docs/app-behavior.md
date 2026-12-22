@@ -161,8 +161,8 @@ This reference describes how Splat behaves across pages. The
   Library update links and embeds that use the old name. They keep the link
   text, heading and block. A note that changed on disk since Splat read it
   keeps its words and is named in the result. Undo puts back each note that
-  still holds what the rename wrote. A note that held other bytes at a reload
-  since leaves the Undo for good, and Undo names it.
+  holds what the rename wrote. It keeps a note that holds other words, and
+  names it.
 - **Rename the file** first saves typed words and reads the campaign's files
   again, then follows each link as the reader does. It changes a link that
   names the file by its file name or path (`[[Old]]`, `[[Folder/Old.md#Part]]`)
