@@ -394,7 +394,7 @@ pub(crate) fn reward_row(
                 .density(Density::Read)
                 .on_click(
                     cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                        root.app.sessions.gv_open_session(note);
+                        root.app.sessions.open(note);
                         root.show_page(crate::Page::Sessions, cx);
                     }),
                 ),

@@ -398,7 +398,7 @@ struct ReadKey {
 }
 
 impl Sessions {
-    pub(super) fn note_previews(
+    pub fn note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
         plan: &Plan<'_>,
@@ -697,9 +697,7 @@ mod tests {
         page.refresh();
         page.select(Some(tonight.id));
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
-            let previews = with_plan(&[], |plan| {
-                page.gv_note_previews(Some(index), plan, true, 0)
-            });
+            let previews = with_plan(&[], |plan| page.note_previews(Some(index), plan, true, 0));
             let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
             for preview in previews.unwrap().iter().rev() {
                 let words = match &preview.content {

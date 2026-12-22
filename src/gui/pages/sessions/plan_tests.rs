@@ -42,7 +42,7 @@ fn plan_rewards_layout() {
                     note.label().contains(crate::fixtures::PLAIN_LAST)
                 };
                 let last = sessions.gv_notes().iter().find(last).unwrap().id;
-                sessions.gv_choose(last);
+                sessions.open(last);
             });
             shell.click("Plan");
         },

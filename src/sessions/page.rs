@@ -65,7 +65,7 @@ pub use files::{DraftAct, FolderAct, SessionRemoval};
 pub use forms::{CloseWork, Form, FormField};
 pub use journey::{RoadFight, road_key};
 pub use links::{LinkOffer, WrittenRead, event_key};
-pub use list::{ListModel, Titles};
+pub use list::ListModel;
 pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
@@ -203,7 +203,7 @@ pub struct Sessions {
     pub modal: bool,
 
     pub list_search: String,
-    list_model: Option<std::rc::Rc<ListModel>>,
+    list_model: Option<(list::Key, std::rc::Rc<ListModel>)>,
     list_builds: u64,
     list_twins: design::memo::Memo<design::memo::Revision, Arc<std::collections::HashSet<Uuid>>>,
 
@@ -630,10 +630,6 @@ impl Sessions {
         self.select(Some(session));
     }
 
-    pub fn gv_open_session(&mut self, id: Uuid) {
-        self.select(Some(id));
-    }
-
     pub fn select(&mut self, session: Option<Uuid>) {
         self.before_panel = None;
         self.flush();
@@ -969,20 +965,6 @@ impl Sessions {
         self.job.as_ref().is_some_and(|(job, _)| !job.is_held())
     }
 
-    pub fn simulate_today(&mut self, date: &str) {
-        self.today = Some(date.to_owned());
-        let today = self.notes.iter().find(|note| note.date == date);
-        self.today_note = today.map(|note| note.id);
-    }
-
-    pub fn simulate_job_finished(&mut self) {
-        let session = self.selected.expect("an open session");
-        let folder = self.folder.as_deref().expect("an open session folder");
-        let path = new_recording_path(folder, session);
-        self.job = Some((Job::held(path, processing::Progress::Reading), session));
-        self.simulate_job_end(Ok(None));
-    }
-
     pub fn simulate_job(&mut self, progress: processing::Progress) {
         let session = self.selected.expect("an open session");
         let path = self.recordings[0].path.clone();
@@ -1000,13 +982,6 @@ impl Sessions {
         }
         self.job = Some((Job::held(path, progress), session));
         self.refresh_recordings();
-    }
-
-    pub fn simulate_job_end_warned(&mut self, words: &str) {
-        let (job, _) = self.job.as_ref().expect("a job");
-        splat_campaign::file_batch::outside::write(processing::warning_path(&job.recording), words)
-            .expect("the warning");
-        self.simulate_job_end(Ok(Some(words.to_owned())));
     }
 
     pub fn simulate_job_end(&mut self, result: Result<Option<String>, String>) {
@@ -1031,10 +1006,6 @@ impl Sessions {
 
     pub fn simulated_recording_input(&self) -> Option<&str> {
         self.live.as_ref()?.recorder.simulated_input.as_deref()
-    }
-
-    pub fn gv_draft_state(&self) -> Option<&DraftState> {
-        Some(&self.draft.as_ref()?.state)
     }
 
     pub fn gv_note_words(&self, view: &crate::sessions::NoteView) -> Option<String> {
@@ -1661,14 +1632,14 @@ mod tests {
         };
         scene(&mut sessions, first.id, "Meet the guide");
         sessions.refresh();
-        sessions.gv_choose(second.id);
+        sessions.open(second.id);
         scene(&mut sessions, second.id, "Cross the pass");
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Date, "2026-");
-        sessions.gv_choose(first.id);
+        sessions.open(first.id);
         sessions.gv_open_form();
         sessions.gv_form_set(FormField::Title, "Third");
-        sessions.gv_choose(second.id);
+        sessions.open(second.id);
         sessions.gv_edit_details();
         assert_eq!(sessions.form.as_ref().unwrap().date, "2026-");
         let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
@@ -1694,7 +1665,7 @@ mod tests {
         // The second session's file is away: its scene waits and blocks nothing.
         fs::remove_file(&second.path).unwrap();
         let mut sessions = restart(&mut drafts, &a);
-        assert!(!sessions.holds_campaign());
+        assert!(!sessions.holds_files());
         sessions.gv_open_form();
         assert_eq!(sessions.form.as_ref().unwrap().title, "Third");
         sessions.gv_form_cancel();
@@ -1713,12 +1684,12 @@ mod tests {
         // The details follow a file that moved while Splat was closed.
         sessions.gv_edit_details();
         sessions.gv_form_set(FormField::Title, "After the move");
-        sessions.gv_choose(first.id);
+        sessions.open(first.id);
         sessions.recover(&mut drafts);
         let moved = second.path.with_file_name("Moved.md");
         fs::rename(&second.path, &moved).unwrap();
         let mut sessions = restart(&mut drafts, &a);
-        sessions.gv_choose(second.id);
+        sessions.open(second.id);
         sessions.gv_edit_details();
         sessions.gv_form_create(&book);
         assert!(!sessions.gv_editing_details());

@@ -304,11 +304,6 @@ impl<F: NoteFile> FileDraft<F> {
         &self.head
     }
 
-    pub fn propose_header(&mut self, header: String) {
-        self.head = header;
-        self.revision = next_revision();
-    }
-
     pub fn owner(&self) -> Option<Uuid> {
         self.owner
     }
@@ -461,14 +456,6 @@ impl<F: NoteFile> FileDraft<F> {
                 }
                 self.state = DraftState::Failed(Failure::Read(words));
             }
-        }
-    }
-
-    pub fn conflict_with_followed(&mut self) {
-        if self.base.displaced {
-            self.gone();
-        } else {
-            self.conflict(self.base.clone());
         }
     }
 

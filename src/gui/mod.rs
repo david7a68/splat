@@ -883,7 +883,7 @@ impl SplatRoot {
         let (side, text) = if self.lookup_beside() {
             (Some(pages::lookup::render_panel(self, window, cx)), None)
         } else if self.notes_beside() {
-            let (panel, text) = pages::sessions::render_notes_panel(self, window, cx);
+            let (panel, text) = pages::sessions::panel::render(self, window, cx);
             (Some(panel), text)
         } else {
             (None, None)

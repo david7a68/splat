@@ -3,7 +3,7 @@ use super::{comparison, planner, session};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::sessions::{Note, page::View};
+use crate::sessions::page::View;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div,
     prelude::FluentBuilder as _, px,
@@ -11,10 +11,6 @@ use gpui::{
 use uuid::Uuid;
 
 pub(super) const PICKER: &str = "draft-session";
-
-pub(super) fn label(note: &Note) -> String {
-    note.label()
-}
 
 fn picker(
     root: &mut SplatRoot,
@@ -133,7 +129,7 @@ pub(super) fn render(
     let selected = sessions
         .gv_selected()
         .and_then(|id| sessions.gv_note_of(id))
-        .map(|note| (note.id, label(note)));
+        .map(|note| (note.id, note.label()));
     let id = selected.as_ref().map(|(id, _)| *id);
     let can_play = browsing && sessions.gv_has_draft();
     let record = live || (browsing && id.is_some());

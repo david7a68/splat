@@ -8,7 +8,7 @@ pub(crate) use form::editing_field;
 mod header;
 mod list;
 pub(crate) mod note;
-mod panel;
+pub(crate) mod panel;
 mod plan;
 mod selector;
 pub(crate) use plan::in_notes;
@@ -243,7 +243,7 @@ pub(crate) fn with_plan<R>(
 
 fn choose_draft(root: &mut SplatRoot, id: uuid::Uuid) {
     if !root.app.sessions.gv_locked() && root.app.sessions.gv_note_of(id).is_some() {
-        root.app.sessions.gv_choose(id);
+        root.app.sessions.open(id);
     }
 }
 
@@ -442,12 +442,4 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
             sessions.gv_save_note();
         }
     }
-}
-
-pub(crate) fn render_notes_panel(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> (AnyElement, Option<kit::NoteHandle>) {
-    panel::render(root, window, cx)
 }

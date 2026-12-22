@@ -333,7 +333,7 @@ fn plain_evening_states() {
             .unwrap()
             .id
     });
-    shell.update_and_notify(|root| root.app.sessions.gv_choose(last));
+    shell.update_and_notify(|root| root.app.sessions.open(last));
     shell.click(PLAIN_PLAYED);
     shell.expect_bounds("Whole run", "the played fight");
     let hp = |shell: &mut Shell, hp: &str| {
@@ -1454,7 +1454,7 @@ fn session_delete_and_undo() {
     let [ford, mill, gate] =
         ["Ford", "Mill", "Gate"].map(|title| shell.session_named(title).unwrap());
     let open = |shell: &mut Shell, id: uuid::Uuid| {
-        shell.update_and_notify(|root| root.app.sessions.gv_choose(id));
+        shell.update_and_notify(|root| root.app.sessions.open(id));
     };
     let read = |path: &std::path::Path| std::fs::read(path).unwrap();
     let refresh = |shell: &mut Shell| shell.update_and_notify(|root| root.app.sessions.refresh());

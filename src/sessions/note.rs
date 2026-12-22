@@ -360,16 +360,6 @@ impl Sessions {
         Ok(())
     }
 
-    pub fn gv_note_previews(
-        &mut self,
-        index: Option<&crate::lookup::ContentIndex>,
-        plan: &Plan<'_>,
-        beside: bool,
-        events: usize,
-    ) -> Option<NotePreviews> {
-        self.note_previews(index, plan, beside, events)
-    }
-
     pub fn gv_open_link(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,

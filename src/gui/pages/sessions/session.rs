@@ -271,9 +271,7 @@ fn messages(
         let open = kit::Button::secondary("session-open-played", format!("Open Session {number}"));
         message.action(
             open.density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.sessions.gv_open_session(id)
-                })),
+                .on_click(kit::clicked(cx, move |root| root.app.sessions.open(id))),
         )
     });
     let plan = sessions.agenda_open();

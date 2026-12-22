@@ -1093,13 +1093,6 @@ pub fn plan_entries_in(headings: &Headings<'_>) -> Vec<PlanEntry> {
         .collect()
 }
 
-pub fn plan_links_in(headings: &Headings<'_>) -> Vec<PlanLink> {
-    plan_entries_in(headings)
-        .into_iter()
-        .flat_map(|entry| entry.links)
-        .collect()
-}
-
 pub fn linked_names_in(headings: &Headings<'_>) -> Vec<String> {
     let body = headings.body();
     let mut seen = std::collections::BTreeSet::new();
@@ -1798,18 +1791,6 @@ pub fn rewards_file(base: &str, live: &[RewardsBlock]) -> Result<(String, usize)
     Ok((format!("{prefix}{body}"), at))
 }
 
-pub fn rewards_stand(text: &str, written: &RewardsBlock) -> bool {
-    let found = outline(text);
-    let mut matching = found
-        .iter()
-        .filter(|block| !block.review && block.id == written.id);
-    let Some(block) = matching.next() else {
-        return false;
-    };
-    let line = text[..block.range.start].rfind('\n').map_or(0, |n| n + 1);
-    matching.next().is_none() && text[line..block.range.end] == written.block
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -1874,18 +1855,6 @@ mod tests {
             "# Session 2\n\n## What happened\n\n## Loot and rewards\n\n## Open threads\n\n";
         let (one, at) = with(template).unwrap();
         assert_eq!(&one[at..at + a.len()], a);
-        // Words of the DM in the block, or under it, end the act.
-        assert!(rewards_stand(&one, &blocks[0]));
-        for (old, new) in [
-            ("30 gp", "40 gp"),
-            ("  - 30 gp\n", "  - 30 gp\n  - A signet ring\n"),
-            ("- [[Timeline", "> - [[Timeline"),
-        ] {
-            assert!(
-                !rewards_stand(&one.replace(old, new), &blocks[0]),
-                "{new:?}"
-            );
-        }
         let new_heading = format!("{REWARDS_HEADING}\n\n{a}");
         for note in ["# S\n\nWords.\n", "# S\n\nWords.", "", "# S\n\n"] {
             assert!(with(note).unwrap().0.ends_with(&new_heading), "{note:?}");

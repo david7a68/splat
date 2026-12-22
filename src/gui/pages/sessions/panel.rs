@@ -5,7 +5,7 @@ use crate::sessions::page::{NotesPanel, Sessions};
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
 use theme::{S, Type, colors};
 
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,

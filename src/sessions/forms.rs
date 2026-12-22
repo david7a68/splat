@@ -473,10 +473,6 @@ impl Sessions {
         self.campaign_forms().next().is_some()
     }
 
-    pub fn holds_campaign(&self) -> bool {
-        self.has_unsent_forms() || self.holds_files()
-    }
-
     pub fn holds_files(&self) -> bool {
         self.folder_unsaved() || self.has_unsaved_words() || self.template_unsaved()
     }
@@ -591,11 +587,6 @@ impl Sessions {
                 self.scenes.focus_now = true;
             }
         }
-    }
-
-    pub fn form_not_saved(&self) -> Option<String> {
-        let form = self.unsent_form()?;
-        Some(form.close_line(&form.label()))
     }
 
     pub fn edited_files(&self) -> impl Iterator<Item = (CloseWork, &Draft)> {

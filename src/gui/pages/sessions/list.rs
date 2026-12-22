@@ -174,7 +174,7 @@ fn row(
     if locked {
         name.push_str(&format!(" · {}", super::SWITCH_BLOCKED));
     }
-    let title = kit::list::title(super::header::label(note), selected, &[]);
+    let title = kit::list::title(note.label(), selected, &[]);
     let item = kit::Row::new(
         ElementId::Name(SharedString::from(format!("session-row-{id}"))),
         name.clone(),

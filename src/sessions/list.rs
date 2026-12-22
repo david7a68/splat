@@ -2,38 +2,17 @@
 use super::*;
 use std::{cell::OnceCell, collections::HashMap, collections::HashSet, rc::Rc};
 
+type Twins = Arc<HashSet<Uuid>>;
+pub(super) type Key = (design::memo::Revision, u64, String);
+
+/// The sessions that a search finds, in the order of the notes, with what their rows say.
+#[derive(Default)]
 pub struct ListModel {
-    key: (design::memo::Revision, u64, String),
     pub rows: Vec<usize>,
+    words: String,
     excerpts: Vec<OnceCell<Option<String>>>,
-    twins: Arc<HashSet<Uuid>>,
+    twins: Twins,
     pub made: u64,
-}
-
-pub struct Titles {
-    places: Arc<HashMap<Uuid, usize>>,
-    twins: Arc<HashSet<Uuid>>,
-}
-
-impl Titles {
-    pub fn place(&self, id: Uuid) -> Option<usize> {
-        self.places.get(&id).copied()
-    }
-
-    pub fn matching(&self, sessions: &Sessions, words: &str) -> Option<Vec<usize>> {
-        let ids = sessions.folder_read.search(words)?;
-        let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.place(id)).collect();
-        rows.sort_unstable();
-        Some(rows)
-    }
-
-    pub fn twin_path(&self, sessions: &Sessions, note: &Note) -> Option<String> {
-        let folder = sessions.folder.as_deref().unwrap_or(Path::new(""));
-        let path = note.path.strip_prefix(folder).unwrap_or(&note.path);
-        self.twins
-            .contains(&note.id)
-            .then(|| path.to_string_lossy().into_owned())
-    }
 }
 
 impl Sessions {
@@ -43,22 +22,32 @@ impl Sessions {
             self.folder_read.words_revision(),
             self.list_search.trim().to_lowercase(),
         );
-        if let Some(model) = self.list_model.as_ref().filter(|model| model.key == key) {
+        if let Some((_, model)) = self.list_model.as_ref().filter(|(kept, _)| *kept == key) {
             return model.clone();
         }
-        let titles = self.gv_titles();
-        let found = titles.matching(self, &key.2);
-        let excerpts = found.as_ref().map_or(0, Vec::len);
+        let twins = self.twins();
         self.list_builds += 1;
         let model = Rc::new(ListModel {
-            key,
-            rows: found.unwrap_or_else(|| (0..self.notes.len()).collect()),
-            excerpts: vec![OnceCell::new(); excerpts],
-            twins: titles.twins,
             made: self.list_builds,
+            ..self.list_of(&key.2, twins)
         });
-        self.list_model = Some(model.clone());
+        self.list_model = Some((key, model.clone()));
         model
+    }
+
+    pub fn list_of(&self, words: &str, twins: Twins) -> ListModel {
+        let found = self.folder_read.search(words).map(|ids| {
+            let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.place_of(id)).collect();
+            rows.sort_unstable();
+            rows
+        });
+        ListModel {
+            excerpts: vec![OnceCell::new(); found.as_ref().map_or(0, Vec::len)],
+            rows: found.unwrap_or_else(|| (0..self.notes.len()).collect()),
+            words: words.to_owned(),
+            twins,
+            made: 0,
+        }
     }
 
     pub(super) fn next_in_list(&mut self, id: Uuid) -> Option<Uuid> {
@@ -69,7 +58,8 @@ impl Sessions {
         Some(self.notes[*next].id)
     }
 
-    pub fn gv_titles(&mut self) -> Titles {
+    /// The sessions that have the title and the date of another one.
+    pub fn twins(&mut self) -> Twins {
         let notes = &self.notes;
         let twins = self.list_twins.get_or(notes.revision(), || {
             let mut first = HashMap::with_capacity(notes.len());
@@ -81,11 +71,7 @@ impl Sessions {
             }
             Arc::new(twins)
         });
-        let twins = twins.clone();
-        Titles {
-            places: self.note_places().clone(),
-            twins,
-        }
+        twins.clone()
     }
 
     pub fn gv_search_revision(&self) -> u64 {
@@ -100,7 +86,7 @@ impl Sessions {
         })
     }
 
-    pub(super) fn place_of(&self, id: Uuid) -> Option<usize> {
+    pub fn place_of(&self, id: Uuid) -> Option<usize> {
         match self.ids.get(self.notes.revision()) {
             Some(places) => places.get(&id).copied(),
             None => self.notes.iter().position(|note| note.id == id),
@@ -123,14 +109,19 @@ impl Sessions {
             .ok()
     }
 
+    /// The file of a session with a twin, and the line that the search found.
     pub fn list_facts(&self, model: &ListModel, row: usize) -> (Option<String>, Option<String>) {
         let note = &self.notes[model.rows[row]];
-        let file = model.twins.contains(&note.id);
+        let file = model.twins.contains(&note.id).then(|| {
+            let folder = self.folder.as_deref().unwrap_or(Path::new(""));
+            let path = note.path.strip_prefix(folder).unwrap_or(&note.path);
+            path.to_string_lossy().into_owned()
+        });
         let excerpt = model.excerpts.get(row).and_then(|slot| {
-            slot.get_or_init(|| self.folder_read.excerpt(note, &model.key.2))
+            slot.get_or_init(|| self.folder_read.excerpt(note, &model.words))
                 .clone()
         });
-        (file.then(|| super::super::path_name(&note.path)), excerpt)
+        (file, excerpt)
     }
 
     pub fn list_status(&self, session: Uuid) -> Option<Clip> {
@@ -147,10 +138,6 @@ impl Sessions {
         let mut notices = self.notices.iter().rev();
         let of_session = |notice: &&Notice| notice.session == session && notice.clip != Clip::Saved;
         Some(notices.find(of_session)?.clip)
-    }
-
-    pub fn gv_excerpt(&self, note: &Note, query: &str) -> Option<String> {
-        self.folder_read.excerpt(note, query)
     }
 
     pub fn gv_body_term(&self, id: Uuid, query: &str) -> Option<String> {
@@ -181,10 +168,5 @@ impl Sessions {
                 self.gv_show_in_note(text.len() - body.len() + at);
             }
         }
-    }
-
-    pub fn gv_choose(&mut self, id: Uuid) {
-        self.leave_form();
-        self.select(Some(id));
     }
 }

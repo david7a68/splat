@@ -367,7 +367,7 @@ pub(super) fn drawn_editor(
             .on_embed(kit::on_edit(
                 cx,
                 move |root, file: &crate::lookup::NoteFile| match targets.get(file) {
-                    Some(EmbedFrom::Session(id)) => root.app.sessions.gv_open_session(*id),
+                    Some(EmbedFrom::Session(id)) => root.app.sessions.open(*id),
                     Some(EmbedFrom::Note(id)) => root.app.sessions.asks.push(Ask::Entry(*id)),
                     None => {}
                 },
@@ -431,7 +431,7 @@ fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     let index = root.app.lookup.index();
     let items = with_plan(root, |sessions, _, book, plan| {
         let events = book.shape().of_session(sessions.gv_selected()).len();
-        sessions.gv_note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
+        sessions.note_previews(index.as_deref(), plan, sessions.agenda_open(), events)
     })??;
     let kept = &mut root.pages.sessions.note.previews;
     Some(kept.get_or(items.revision(), || {
