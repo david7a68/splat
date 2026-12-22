@@ -36,7 +36,7 @@ pub struct State {
     /// The search for a replacement: its words, whether it takes all rows, and its page.
     replacing: HashMap<String, (String, bool, usize)>,
     /// The highlighted row of a picker, by the picker's identity.
-    choice: Option<(ElementId, usize)>,
+    choice: Option<(ElementId, String)>,
     reveal_choice: Cell<bool>,
     /// The row form to scroll into view.
     reveal: Option<String>,
@@ -231,39 +231,45 @@ fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::MenuItem>) -> 
 fn picker_keys(
     field: kit::TextField,
     id: ElementId,
-    count: usize,
+    rows: Vec<String>,
     first: bool,
     pick: impl Fn(&mut SplatRoot, Option<usize>) + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> kit::TextField {
-    let owner = id.clone();
+    let rows = Rc::new(rows);
+    let (owner, all) = (id.clone(), rows.clone());
     let keys = cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
-        if count == 0 || event.keystroke.modifiers.modified() {
+        if all.is_empty() || event.keystroke.modifiers.modified() {
             return;
         }
-        let at = active_choice(root, &owner, count, first);
+        let at = active_choice(root, &owner, &all, first);
         let next = match (event.keystroke.key.as_str(), at) {
             ("down", None) => 0,
-            ("down", Some(at)) => (at + 1).min(count - 1),
+            ("down", Some(at)) => (at + 1).min(all.len() - 1),
             ("up", Some(at)) => at.saturating_sub(1),
             _ => return,
         };
-        root.pages.encounters.choice = Some((owner.clone(), next));
+        root.pages.encounters.choice = Some((owner.clone(), all[next].clone()));
         root.pages.encounters.reveal_choice.set(true);
         cx.stop_propagation();
         cx.notify();
     });
-    field.list_keys(keys).on_enter(kit::on_act(cx, move |root| {
-        pick(root, active_choice(root, &id, count, first));
+    let field = field.list_keys(keys);
+    field.on_enter(kit::on_act(cx, move |root| {
+        let at = active_choice(root, &id, &rows, first);
+        let chosen = root.pages.encounters.choice.take();
+        // The chosen row can go with an outside change: Enter then takes no other row.
+        if at.is_some() || chosen.is_none_or(|(owner, _)| owner != id) {
+            pick(root, at);
+        }
     }))
 }
 
-fn active_choice(root: &SplatRoot, id: &ElementId, count: usize, first: bool) -> Option<usize> {
-    let chosen = root.pages.encounters.choice.as_ref();
-    let chosen = chosen.filter(|(owner, at)| owner == id && *at < count);
-    chosen
-        .map(|(_, at)| *at)
-        .or((first && count > 0).then_some(0))
+fn active_choice(root: &SplatRoot, id: &ElementId, rows: &[String], first: bool) -> Option<usize> {
+    match &root.pages.encounters.choice {
+        Some((owner, chosen)) if owner == id => rows.iter().position(|row| row == chosen),
+        _ => (first && !rows.is_empty()).then_some(0),
+    }
 }
 
 /// Scroll to the row that an arrow key made active.

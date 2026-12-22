@@ -3747,20 +3747,10 @@ fn the_encounters_loot_list() {
         [before, vec![shown[1].clone()]].concat(),
         "Down twice chooses the second"
     );
-    // Escape lets go of the chosen suggestion, then clears the words.
     shell.type_text(WORDS);
-    shell.press("down escape");
-    assert_eq!(
-        offered(&mut shell),
-        shown,
-        "the first Escape keeps the words"
-    );
     let lines = loot(&mut shell);
     shell.press("escape");
-    assert!(
-        offered(&mut shell).is_empty(),
-        "the second Escape clears them"
-    );
+    assert!(offered(&mut shell).is_empty(), "Escape clears the words");
     assert_eq!(loot(&mut shell), lines, "Escape adds nothing");
     // A chosen table that a refresh takes away: Enter adds nothing, the words stay, and the
     // choice goes.

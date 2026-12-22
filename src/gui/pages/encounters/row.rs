@@ -901,7 +901,8 @@ fn replacement(
         root.pages.encounters.replacing.remove(&owner);
     };
     let picker = name_id(format!("replacement-choice:{key}:{start}:{query}"));
-    let active = active_choice(root, &picker, rows.len(), true);
+    let names: Vec<_> = rows.iter().map(|row| row.id.to_string()).collect();
+    let active = active_choice(root, &picker, &names, true);
     let ids: Vec<_> = rows
         .iter()
         .map(|row| row.unavailable.is_none().then_some(row.id))
@@ -925,7 +926,7 @@ fn replacement(
             use_it(root, id);
         }
     };
-    let field = picker_keys(field, picker, rows.len(), true, pick, cx);
+    let field = picker_keys(field, picker, names, true, pick, cx);
     let mut block = kit::v_flex().gap(XS).pb(S).child(field);
     if total == 0 {
         block = block.child(kit::help(crate::design::no_matches("creatures")));

@@ -573,7 +573,8 @@ fn items(
     let (browse, page) = (state.mode == Mode::Items, state.page);
     let (quantity, wrong) = (state.quantity.max(1), state.wrong.clone());
     let owner = list.id(&format!("choices:{page}:{typed}"));
-    let active = active_choice(root, &owner, rows.len(), browse);
+    let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
+    let active = active_choice(root, &owner, &ids, browse);
     let target = list.clone();
     let field = kit::TextField::new(list.id("add"), typed.clone())
         .search()
@@ -602,7 +603,7 @@ fn items(
         }
         submit(root, &target, line);
     };
-    let field = picker_keys(field, owner, rows.len(), browse, pick, cx);
+    let field = picker_keys(field, owner, ids, browse, pick, cx);
     let filter = catalogue
         .filter(|_| browse)
         .map(|catalogue| rarity(root, list, catalogue, cx));
@@ -979,7 +980,8 @@ fn find_table(
         .filter_map(|at| catalogue.sources.tables.get(found.at(at)?))
         .collect();
     let owner = list.id(&format!("table-choice:{}:{words}", shown.start));
-    let active = active_choice(root, &owner, rows.len(), true);
+    let ids: Vec<_> = rows.iter().map(|table| table.key.clone()).collect();
+    let active = active_choice(root, &owner, &ids, true);
     let target = list.clone();
     let field = kit::TextField::new(list.id("find-table"), words)
         .search()
@@ -1003,7 +1005,7 @@ fn find_table(
             picks[at](root);
         }
     };
-    let field = picker_keys(field, owner, rows.len(), true, pick, cx);
+    let field = picker_keys(field, owner, ids, true, pick, cx);
     let mut panel = kit::v_flex().gap(XS).children(cancel).child(field);
     if rows.is_empty() {
         panel = panel.child(kit::help(crate::design::no_matches("tables")));
