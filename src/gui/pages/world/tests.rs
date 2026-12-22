@@ -4107,7 +4107,7 @@ fn world_note_renamed_takes_the_file_name() {
         app.world_page.reader.texts().check_next_poll();
     });
     shell.expect_bounds(
-        "Rook Vale.md changed on disk. No outside edit was replaced.",
+        "NPCs/Rook Vale.md changed on disk. No outside edit was replaced.",
         "the refusal and its reason",
     );
     assert!(vale.exists() && !root_path.join("NPCs/Rook Ambry.md").exists());

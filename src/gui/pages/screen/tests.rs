@@ -9283,7 +9283,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.update_and_notify(|root| {
             let book = &mut root.app.timeline;
             book.touch();
-            splat_campaign::file_batch::outside::write(book.path().unwrap(), "Synced.").unwrap();
+            fs::write(book.path().unwrap(), "Synced.").unwrap();
             book.save();
             root.app
                 .trackers
@@ -9307,6 +9307,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         assert!(words_in(&mut shell, "due").contains("Day notices paused"));
         shell.update_and_notify(|root| {
             let timeline = &mut root.app.timeline;
+            fs::remove_file(timeline.path().unwrap()).unwrap();
             timeline.reload();
             timeline.add(crate::timeline::Kind::Day, None);
             let road = timeline.add(crate::timeline::Kind::Travel, None);

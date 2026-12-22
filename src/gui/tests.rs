@@ -368,8 +368,7 @@ fn each_page_says_what_it_is_for() {
             }
             shell.expect_primary(primary);
             if page == Page::Timeline {
-                shell.expect_unclipped("Other events");
-                shell.expect_no_target("Add Travel", "first use has no event strip");
+                shell.expect_unclipped("Add Travel");
             }
             if page == Page::World {
                 shell.expect_no_target("Storylines", "an empty World has no views to switch");

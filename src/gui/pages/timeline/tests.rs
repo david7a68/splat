@@ -585,6 +585,8 @@ fn a_journeys_checks() {
     shell.type_in("Assign session", "Crossing");
     shell.press("enter");
     shell.click("Plan “Bridge Ambush”");
+    dismiss(&mut shell);
+    shell.scroll_into_view("Clear the check for Day 2");
     shell.expect_words("In the plan");
     let note = session_file(&mut shell);
     let planned = || {

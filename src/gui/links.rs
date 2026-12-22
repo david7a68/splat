@@ -1889,7 +1889,7 @@ mod tests {
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|error| matches!(error, UnmakeError::Ended(reason) if reason.contains("“Still Pool” changed or moved"))),
+                .is_err_and(|error| matches!(error, UnmakeError::Ended(reason) if reason.contains("Still Pool.md changed on disk"))),
             "a file changed since its make refuses its Undo: {refused:?}"
         );
         assert_eq!(

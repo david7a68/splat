@@ -67,10 +67,10 @@ pub struct Receipt {
 
 impl Receipt {
     pub fn watch(path: &Path) -> Self {
-        Self {
-            path: path.to_owned(),
-            at: log().count,
-        }
+        let (mut log, path) = (log(), path.to_owned());
+        let at = log.count;
+        log.last.entry(path.clone()).or_insert(at);
+        Self { path, at }
     }
 
     pub fn ended(&self) -> bool {
@@ -88,12 +88,13 @@ impl FileWrites {
     }
 }
 
-/// A whole action wrote `path`: an older result of the file ends.
+/// A whole action wrote `path`: an older result of the file ends. A file without one is no news.
 pub(crate) fn completed(path: &Path) {
-    let mut log = log();
-    log.count += 1;
-    let count = log.count;
-    log.last.insert(path.to_owned(), count);
+    let log = &mut *log();
+    if let Some(last) = log.last.get_mut(path) {
+        log.count += 1;
+        *last = log.count;
+    }
 }
 
 pub(crate) fn changed(change: &Change<'_>) {

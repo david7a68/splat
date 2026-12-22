@@ -5595,7 +5595,7 @@ A new paragraph from outside.
     );
     std::fs::write(&file, &changed).unwrap();
     shell.click("Try again to choose for this campaign");
-    shell.expect_contains("River Watch.md changed since the copy was saved.");
+    shell.expect_contains("River Watch.md changed on disk. No outside edit was replaced.");
     assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
     assert_eq!(std::fs::read(&file).unwrap(), changed);
     shell.expect_unclipped("Try again to choose for this campaign");

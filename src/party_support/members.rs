@@ -1797,14 +1797,13 @@ impl ByHand {
             )]
             let wrote =
                 splat_content_ui::file_act::save_entry(&root, &path, baseline.as_deref(), &text);
-            match wrote {
-                Err(error) if error == crate::library::NOTE_CHANGED.as_str() => Err(match prompt {
+            // The folder read above knows more of a changed note than the refused write.
+            wrote
+                .map(|(entry, _)| entry.id)
+                .map_err(|error| match prompt {
                     Prompt::Changed(words) => words,
-                    // The note changed after the folder read.
-                    _ => format!("{path} changed. Check the note before discarding your edits."),
-                }),
-                other => other.map(|(entry, _)| entry.id),
-            }
+                    _ => error,
+                })
         });
         match written {
             Ok(id) => {

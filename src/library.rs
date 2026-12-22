@@ -2802,7 +2802,11 @@ impl Library {
                 Err(fault) => {
                     self.disk_change = Some(DiskChange::Unreadable(fault));
                 }
-                Ok(text) if e == NOTE_CHANGED.as_str() => {
+                Ok(text)
+                    if refused.is_none()
+                        && text.as_deref().map(splat_content::normalise_line_endings)
+                            != (!file_gone).then(|| note.text.as_str().into()) =>
+                {
                     self.disk_change = Some(DiskChange::at_path(text));
                 }
                 // The disk refused the write: the draft's state slot says so with Save's reason.
