@@ -1,15 +1,12 @@
-//! The roster's rows: the initiative and the turn
-//! mark, the side's shape, the picture, the name over its conditions, AC, temporary HP, the HP
-//! readout and bar, and the HP word and sync state. A live row selects on click, adds a target
-//! on Ctrl+click, opens its initiative on a click of the number, and offers its menu on a
-//! right-click; the ended view's rows only show.
-use super::measure;
-use super::on_run;
+//! The roster's rows and their menus. A live row selects on click and adds a target on Ctrl+click.
+use super::{measure, on_run, on_run_plain, on_value};
 use crate::design::{hp_state, hp_word};
 use crate::encounter_run::effect::Time;
-use crate::encounter_run::rolling::{RowAction, RowMenu, ShownRow};
-use crate::encounter_run::view::{self, RowColumns};
-use crate::encounter_run::{Command, Condition, FocusTarget, Participant, Phase, RowFocus, Run};
+use crate::encounter_run::rolling::RowMenu;
+use crate::encounter_run::view::{self, RowClick};
+use crate::encounter_run::{
+    Command, Condition, FocusTarget, Panel, Participant, Phase, RowFocus, Run,
+};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -17,52 +14,51 @@ use gpui::{
     ParentElement, Pixels, Styled, Window, div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
-use theme::{Density, RunScale, Type, TypeExt, TypeFace, colors};
+use theme::{Density, RunScale, Type, TypeExt, colors};
 
-/// The current turn's bar at a row's left edge.
-const TURN_BAR: gpui::Pixels = gpui::px(6.0);
-
-/// An initiative field's width (`L` × 3): a whole total of three characters (`-12`) with the caret,
-/// inside a tight field's padding (`kit::TextField::tight`).
+const TURN_BAR: Pixels = px(6.0);
+/// A tight field for three characters.
 pub(super) const INITIATIVE_FIELD: Pixels = px(48.0);
-
-/// Keep AC near the name on a wide monitor, at the same edge throughout the fight.
+/// Keeps AC near the name on a wide monitor.
 pub(super) const NAME_LIMIT: Pixels = px(theme::RUN_REGULAR.name * 24.0);
+const NAME_LEFT: f32 = 58.0 + 12.0;
+const LINE: Pixels = px(26.0);
 
-/// A row's place in the turn order.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum TurnMark {
-    Current,
-    Next,
-    None,
-}
-
-impl TurnMark {
-    pub(super) fn of(index: usize, current: Option<usize>, next_up: Option<usize>) -> Self {
-        if current == Some(index) {
-            Self::Current
-        } else if next_up == Some(index) {
-            Self::Next
-        } else {
-            Self::None
-        }
-    }
-}
-
-/// How a row is used: live (it acts), or shown in the ended view's final state.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Use {
-    Live,
-    Final,
-}
-
-/// The sync state's status (`view::sync_status`).
 pub(super) fn sync_status(state: SyncState) -> kit::Status {
-    super::status(&crate::encounter_run::view::sync_status(state))
+    kit::Status::of(&view::sync_status(state))
 }
 
-/// The side's shape: a square for the party, a diamond for enemies, a circle for others. The
-/// dock and tooltip give the word.
+fn named(words: String) -> ElementId {
+    ElementId::Name(words.into())
+}
+
+fn number(value: Option<i64>) -> String {
+    value.map_or_else(|| "—".to_owned(), |n| n.to_string())
+}
+
+/// A press on a row finds it by its key: an added creature moves the indexes.
+fn on_row(
+    cx: &Context<SplatRoot>,
+    p: &Participant,
+    act: impl Fn(&mut Run, usize) + 'static,
+) -> super::OnClick {
+    let key = p.key.clone();
+    on_run(cx, move |run| {
+        if let Some(index) = run.row_of(&key) {
+            act(run, index);
+        }
+    })
+}
+
+/// The row under the control does not take the click too.
+fn alone(act: super::OnClick) -> super::OnClick {
+    Box::new(move |event, window, cx| {
+        cx.stop_propagation();
+        act(event, window, cx);
+    })
+}
+
+/// A square for the party, a diamond for enemies, a circle for others.
 fn side_mark(side: &str, size: f32) -> AnyElement {
     let c = colors().side;
     let size = px(size);
@@ -99,481 +95,159 @@ fn side_mark(side: &str, size: f32) -> AnyElement {
     }
 }
 
-/// How many of a row's changed-stat bonuses its second line shows.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Bonuses {
-    All,
-    One,
-    None,
-}
-
-/// What a press on a part of the second line does.
-#[derive(Clone, PartialEq, Debug)]
-enum Act {
-    None,
-    Conflict,
-    /// A single condition or a group folded into its count.
-    Conditions,
-    More,
-    /// `No initiative`: the initiative field.
-    Initiative,
-    /// The count of the changes: the stat block, where they are.
-    Changes,
-    /// An official condition's name: its rule in Lookup, beside the run.
-    Rule(String),
-    /// An effect's count: spend a use, mark it spent or roll its recharge, or remove it when
-    /// its time is up. Its place in the row's conditions, and its name, which must still be
-    /// there at the press.
-    Effect(EffectAct, usize, String),
-    /// A pending concentration save's DC, with the bonus the run rolls it with: roll it
-    /// (`Run::roll_conc_save`), or with no bonus open the row's menu to record it.
-    ConcSave(Option<i64>),
-}
-
-/// What a press on an effect's count does.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum EffectAct {
-    /// `Legendary actions 2 of 3`: one use (at 0, every use back).
-    Spend,
-    /// `Fire Breath ready`: mark it spent; `spent`: roll 1d6 for it.
-    Recharge,
-    /// `time is up`: the effect goes.
-    Remove,
-}
-
-/// One part of the second line: its words, colour and press.
-#[derive(Clone, Debug)]
-struct Part {
-    words: String,
-    color: Hsla,
-    act: Act,
-    /// `No initiative` is underlined even in setup.
-    underline: bool,
-    /// A state word at the mark's size (a sync state that opens the line).
-    mark: bool,
-    /// It follows the part before after a space, not ` · `: an effect's count after its name.
-    joined: bool,
-}
-
-/// A row's second line as it fits.
-#[derive(Clone, Debug, Default)]
-struct Line {
-    parts: Vec<Part>,
-    /// A tall conditions column can wrap at a whole fact before folding anything.
-    wrap: Option<usize>,
-    /// The line takes the small type at the mark's size to stay on one line.
-    small: bool,
-    /// The roll words take a line of their own under it.
-    badge_below: bool,
-    /// The line's width as drawn, where the roll words start after it.
-    used: f32,
-}
-
-/// The whole roster's fit for one frame: its scale, columns, each row's layout (in order), and
-/// whether it is longer than its room.
-#[derive(Clone)]
+/// The columns and the height that every row shares.
 pub(super) struct Plan {
-    pub(super) scale: RunScale,
-    columns: RowColumns,
+    pub(super) height: f32,
+    scale: RunScale,
     aiming: bool,
-    // Geometry belongs to the whole list. Adding words to a row cannot change its height.
-    height: f32,
-    line_y: f32,
+    /// The states have a column. Without it they are a second line under the name.
     beside: bool,
-    rows: Vec<Line>,
-    /// The list's room, as the scale was chosen for it.
-    pub(super) room: f32,
-    /// Too tall even at its tightest: it scrolls, with the line that says what is out of view.
-    pub(super) overflow: bool,
+    picture: f32,
+    name: f32,
+    ac: f32,
+    perception: f32,
+    hp: f32,
+    states: f32,
 }
 
 impl Plan {
-    /// With states below the name, an automatic reveal must start at a name.
-    pub(super) fn stacked_pitch(&self) -> Option<f32> {
-        (self.overflow && !self.beside).then_some(self.height)
-    }
-
-    /// Each row's top and bottom in the list, with its participant.
-    pub(super) fn spans(&self, order: &[usize]) -> Vec<(f32, f32, usize)> {
-        order
-            .iter()
-            .enumerate()
-            .map(|(at, &index)| {
-                (
-                    at as f32 * self.height,
-                    (at + 1) as f32 * self.height,
-                    index,
-                )
-            })
-            .collect()
-    }
-}
-
-/// The room kept free under the live roster's rows for a message of up to two lines: its two
-/// Body lines, its margin (`XS`) and the `S` above it, and never less than 44 px.
-fn kept_for_message() -> f32 {
-    f32::from(Type::Body.line_px() * 2.0 + theme::S + theme::XS).max(44.0)
-}
-
-/// How a list uses room it does not need.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Spare {
-    /// The live roster: spare room goes to the rows, so no gap opens under the list, less the
-    /// room a message of up to two lines under it needs (R6, FK1). `lent` is what a message under
-    /// the list takes now: the rows are fitted as if it were free, so a message that comes or goes
-    /// moves no row while the rows fit.
-    ToRows { lent: f32 },
-    /// Results have no temporary notice below the rows. Loot follows the last row.
-    Keep,
-}
-
-/// The last plan and the hash of what it was fitted from (`plan_key`): a frame whose rows,
-/// room and width did not change takes it, and no row's words are measured again.
-#[derive(Default)]
-pub(super) struct PlanCache(Option<(u64, Plan)>);
-
-/// A target row's damage mark: a check for full, or `½` for half.
-/// It acts on the mark only: the row under it must not also take the click, which would
-/// select the row and clear every target and half. It takes the side mark's and the picture's
-/// slot in the row (`row`), never a place over the initiative.
-fn half_mark(
-    run: &Run,
-    index: usize,
-    selected: bool,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    if !selected || !run.can_toggle_half(index) {
-        return None;
-    }
-    let c = colors();
-    let p = &run.state().participants[index];
-    let half = run.takes_half(index);
-    let action = if half {
-        "Half damage, rounded down. Press for full damage"
-    } else {
-        "Press for half damage, rounded down"
-    };
-    let key_hint = if run.page.lookup_open() { "" } else { " (H)" };
-    let key = p.key.clone();
-    Some(
-        kit::named_target(
-            div()
-                .id(ElementId::Name(format!("run-row-{}-half", p.key).into()))
-                .map(kit::row_control)
-                .aria_toggled(half.into())
-                .size(px(24.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .ty(Type::Heading)
-                .text_color(c.accent)
-                .child(if half {
-                    div().child("½")
-                } else {
-                    kit::icon(icons::OK, Type::Heading, c.accent)
-                })
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.toggle_half(&key);
-                        }
-                        cx.notify();
-                    }),
-                )
-                .with_tooltip(format!("{action}{key_hint}.")),
-            gpui::Role::CheckBox,
-            format!("Half damage for {}", p.name),
-        )
-        .into_any_element(),
-    )
-}
-
-#[cfg(test)]
-thread_local! {
-    /// How many plans were fitted, counted in `plan` itself (a test of the cache).
-    pub(super) static PLANS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// `plan`, or the cached one when nothing it reads changed.
-pub(super) fn plan_cached(
-    cache: &mut PlanCache,
-    run: &Run,
-    order: &[usize],
-    width: f32,
-    room: f32,
-    spare: Spare,
-    window: &Window,
-) -> Plan {
-    let key = plan_key(run, order, width, room, spare);
-    if let Some((kept, plan)) = &cache.0
-        && *kept == key
-    {
-        return plan.clone();
-    }
-    let plan = plan(run, order, width, room, spare, window);
-    cache.0 = Some((key, plan.clone()));
-    plan
-}
-
-/// Every fact a plan is fitted from, hashed: the room, the order and the turn, and each row's
-/// words and marks as `parts`, `fit_line` and `live_plan` read them.
-fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    width.to_bits().hash(&mut hash);
-    room.to_bits().hash(&mut hash);
-    match spare {
-        Spare::ToRows { lent } => (1_u8, lent.to_bits()).hash(&mut hash),
-        Spare::Keep => 0_u8.hash(&mut hash),
-    }
-    order.hash(&mut hash);
-    run.current().hash(&mut hash);
-    for (index, p) in run.state().participants.iter().enumerate() {
-        p.name.hash(&mut hash);
-        p.tag.hash(&mut hash);
-        p.side.hash(&mut hash);
-        p.present.hash(&mut hash);
-        p.initiative.is_some().hash(&mut hash);
-        perception(p).is_some().hash(&mut hash);
-        p.concentrates().hash(&mut hash);
-        (p.hp(), p.max_hp).hash(&mut hash);
-        p.conditions.hash(&mut hash);
-        p.npc_identity().hash(&mut hash);
-        p.definition.name.hash(&mut hash);
-        p.loot_ready().hash(&mut hash);
-        p.changes
-            .as_ref()
-            .filter(|_| p.stat_changes())
-            .map(|changes| changes.overrides.table_bonuses(&changes.base))
-            .hash(&mut hash);
-        run.row_sync_word(index).hash(&mut hash);
-        run.row_chance(index).hash(&mut hash);
-        row_result(run, index).hash(&mut hash);
-        run.conc_save_dc(index).hash(&mut hash);
-    }
-    hash.finish()
-}
-
-/// The run's list of rows in `width` (inside the scroll column's lane) and `room`: its scale, then each row
-/// laid out in the measured columns; spare room goes to the rows (`Spare`); a list that needs the
-/// height compresses, then summarises, and the rest scrolls under a line that counts it.
-pub(super) fn plan(
-    run: &Run,
-    order: &[usize],
-    width: f32,
-    room: f32,
-    spare: Spare,
-    window: &Window,
-) -> Plan {
-    // Counted where the fit runs, so a caller that fits without the cache is seen too.
-    #[cfg(test)]
-    PLANS_MADE.with(|made| made.set(made.get() + 1));
-    let lent = match spare {
-        Spare::ToRows { lent } => lent,
-        Spare::Keep => 0.0,
-    };
-    live_plan(run, order, width, room, lent, window)
-}
-
-/// The roster and its labels share one set of edges. The available room decides where all
-/// conditions go. A change of HP, an attack or a result cannot move the next target.
-fn live_plan(
-    run: &Run,
-    order: &[usize],
-    width: f32,
-    room: f32,
-    lent: f32,
-    window: &Window,
-) -> Plan {
-    let count = order.len().max(1) as f32;
-    let wide = width >= 760.0;
-    // A narrow roster that needs ten or more rows shares a compact state
-    // column when the two-line rows would scroll.
-    let crowded = width < 560.0 && count >= 10.0 && 52.0 * count > room + lent;
-    // If all rows have room for two lines, use the full width under the
-    // name until there is space for a wide conditions column.
-    let beside = wide || crowded || (width >= 560.0 && 52.0 * count + 2.0 > room + lent);
-    let floor = if !beside {
-        52.0
-    } else if wide {
-        32.0
-    } else {
-        28.0
-    };
-    let available = room + lent;
-    let pitch = ((available - 2.0) / count).clamp(floor, if wide { 68.0 } else { 52.0 });
-    let scale = if wide && pitch >= 42.0 {
-        theme::RUN_REGULAR
-    } else {
-        theme::RUN_COMPACT
-    };
-    let initiative_right = 58.0;
-    let gap = 6.0;
-    let picture = if wide { 24.0 } else { 17.0 };
-    let name_left = initiative_right + gap + scale.name * 0.7 + picture + view::PICTURE_GAP;
-    let ac_width = if wide { 54.0 } else { 38.0 };
-    let aiming = order.iter().any(|&index| run.row_chance(index).is_some());
-    let known = order
-        .iter()
-        .filter(|&&index| perception(&run.state().participants[index]).is_some())
-        .count();
-    // Only the dense plan trades an incomplete column for readable names.
-    // The row's full description still gives every known perception value.
-    let temp_width = if !aiming && (known == 0 || (crowded && known * 2 < order.len())) {
-        0.0
-    } else if wide {
-        52.0
-    } else {
-        36.0
-    };
-    let hp_width = if wide {
-        164.0
-    } else if width < 610.0 {
-        108.0
-    } else {
-        130.0
-    };
-    let free = width - name_left - ac_width - temp_width - hp_width;
-    let name_width = if crowded {
-        (free - 88.0).max(72.0)
-    } else if beside {
-        // Keep a condition, its duration and the remaining count visible.
-        // Only an actual name or tag can borrow the last 20 px of that room.
-        // Reserve the turn's heavier name for everyone so the columns never move on Next turn.
-        let need = order
-            .iter()
-            .map(|&index| {
-                let name = run.state().participants[index].shown_name();
-                f32::from(measure::width_at(
-                    window,
-                    Type::Name,
-                    Some(px(scale.name)),
-                    &name,
-                ))
-                .ceil()
-                    + 8.0
-            })
-            .fold(0.0, f32::max);
-        (free * 0.55)
-            .min(free - 148.0)
-            .max(need)
-            .min(f32::from(NAME_LIMIT))
-            .min(free - 128.0)
-    } else {
-        free.min(f32::from(NAME_LIMIT))
-    };
-    let ac_right = name_left + name_width + ac_width;
-    let temp_right = ac_right + temp_width;
-    let hp_right = temp_right + hp_width;
-    let state_width = if beside {
-        (width - hp_right).max(0.)
-    } else {
-        0.0
-    };
-    let columns = RowColumns {
-        initiative_right,
-        gap,
-        picture,
-        name_left,
-        name_width,
-        ac_width,
-        temp_width,
-        hp_width,
-        state_width,
-        inline_state: true,
-        ac_right,
-        temp_right,
-        hp_right,
-        bar_inset: width - temp_right,
-    };
-    let reserve = if floor * count + kept_for_message() <= available {
-        kept_for_message()
-    } else {
-        0.0
-    };
-    let height = ((room.min(available - reserve) - 2.0) / count).clamp(floor, pitch);
-    let rows = order
-        .iter()
-        .map(|&index| {
-            fit_line(
-                run,
-                index,
-                scale,
-                &columns,
-                window,
-                beside && height >= 52.0,
-            )
-        })
-        .collect();
-    let overflow = height * order.len() as f32 > room;
-    Plan {
-        scale,
-        columns,
-        height,
-        line_y: if beside {
-            height / 2.0
+    pub(super) fn new(run: &Run, order: &[usize], width: f32, room: f32, window: &Window) -> Self {
+        let count = order.len().max(1) as f32;
+        let wide = width >= 760.0;
+        let tight = 52.0 * count > room;
+        let beside = wide || (tight && (width >= 560.0 || count >= 10.0));
+        let (floor, top) = match (beside, wide) {
+            (false, _) => (52.0, 52.0),
+            (true, true) => (32.0, 68.0),
+            (true, false) => (28.0, 52.0),
+        };
+        let height = ((room - 2.0) / count).clamp(floor, top);
+        let scale = if wide && height >= 42.0 {
+            theme::RUN_REGULAR
         } else {
-            (height - 24.0) / 2.0
-        },
-        beside,
-        aiming,
-        rows,
-        room,
-        overflow,
+            theme::RUN_COMPACT
+        };
+        let picture = if wide { 24.0 } else { 17.0 };
+        let ac = if wide { 54.0 } else { 38.0 };
+        let hp = match width {
+            _ if wide => 164.0,
+            610.0.. => 130.0,
+            _ => 108.0,
+        };
+        let people = &run.state().participants;
+        let aiming = order.iter().any(|&index| run.row_chance(index).is_some());
+        let known = order
+            .iter()
+            .filter(|&&i| perception(&people[i]).is_some())
+            .count();
+        let narrow = beside && width < 560.0;
+        let perception = if !aiming && (known == 0 || (narrow && known * 2 < order.len())) {
+            0.0
+        } else if wide {
+            52.0
+        } else {
+            36.0
+        };
+        let free = width - NAME_LEFT - scale.name * 0.7 - picture - ac - perception - hp;
+        let limit = f32::from(NAME_LIMIT);
+        let name = if narrow {
+            (free - 88.0).max(72.0)
+        } else if beside {
+            let need = order.iter().map(|&index| {
+                let name = people[index].shown_name();
+                f32::from(measure::width_at(window, Type::Name, px(scale.name), &name)).ceil() + 8.0
+            });
+            (free * 0.55)
+                .min(free - 148.0)
+                .max(need.fold(0.0, f32::max))
+                .min(limit)
+                .min(free - 128.0)
+        } else {
+            free.min(limit)
+        };
+        Self {
+            height,
+            scale,
+            aiming,
+            beside,
+            picture,
+            name,
+            ac,
+            perception,
+            hp,
+            states: if beside { (free - name).max(0.0) } else { 0.0 },
+        }
     }
-}
 
-pub(super) fn labels(plan: &Plan, count: usize) -> gpui::Div {
-    let c = &plan.columns;
-    let label = |width, words: String| {
-        div()
-            .w(px(width))
+    fn slot(&self) -> f32 {
+        self.scale.name * 0.7 + self.picture
+    }
+
+    pub(super) fn labels(&self, count: usize) -> gpui::Div {
+        let label = |width: f32, words: String| {
+            let words = kit::text::one_line(Type::Label, colors().muted, words);
+            div()
+                .w(px(width))
+                .flex_none()
+                .overflow_hidden()
+                .child(words)
+        };
+        let names = if self.name < 128.0 {
+            "NAME"
+        } else {
+            "PARTICIPANTS"
+        };
+        let (known, hint) = if self.aiming {
+            ("HIT", "Chance to hit")
+        } else {
+            ("PP", "Passive Perception")
+        };
+        let states = if self.states < 100.0 {
+            "STATES"
+        } else {
+            "CONDITIONS"
+        };
+        kit::h_flex()
             .flex_none()
-            .overflow_hidden()
-            .child(kit::text::one_line(Type::Label, colors().muted, words))
-    };
-    kit::h_flex()
-        .flex_none()
-        .h(px(26.0))
-        .border_b(theme::HAIRLINE_WIDTH)
-        .border_color(colors().hairline)
-        .child(div().w(px(26.0)))
-        .child(label(c.name_left - 26.0, "INIT".into()))
-        .child(label(
-            c.name_width,
-            if c.name_width < 128.0 {
-                format!("NAME · {count}")
-            } else {
-                format!("PARTICIPANTS · {count}")
-            },
-        ))
-        .child(label(c.ac_width, "AC".into()))
-        .when(c.temp_width > 0., |row| {
-            row.child(
-                label(c.temp_width, if plan.aiming { "HIT" } else { "PP" }.into())
-                    .id("run-pp")
-                    .with_tooltip(if plan.aiming {
-                        "Chance to hit"
-                    } else {
-                        "Passive Perception"
-                    }),
-            )
+            .h(LINE)
+            .border_b(theme::HAIRLINE_WIDTH)
+            .border_color(colors().hairline)
+            .child(div().w(LINE))
+            .child(label(NAME_LEFT + self.slot() - 26.0, "INIT".into()))
+            .child(label(self.name, format!("{names} · {count}")))
+            .child(label(self.ac, "AC".into()))
+            .when(self.perception > 0.0, |row| {
+                row.child(
+                    label(self.perception, known.into())
+                        .id("run-pp")
+                        .with_tooltip(hint),
+                )
+            })
+            .child(label(self.hp, "HP".into()))
+            .when(self.beside, |row| {
+                row.child(label(self.states, states.into()))
+            })
+    }
+
+    /// The rows in view, with a view's height on each side.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn rows(
+        &self,
+        root: &SplatRoot,
+        run: &Run,
+        order: &[usize],
+        handle: &gpui::ScrollHandle,
+        view: f32,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<SplatRoot>,
+    ) -> AnyElement {
+        let place = |at: usize| (at as f32 * self.height, (at + 1) as f32 * self.height);
+        let places: Vec<_> = (0..order.len()).map(place).collect();
+        kit::placed_rows(&places, handle, view, |at| {
+            row(root, run, order[at], self, live, window, cx)
         })
-        .child(label(c.hp_width, "HP".into()))
-        .when(c.state_width > 0., |row| {
-            row.child(label(
-                c.state_width,
-                if c.state_width < 100.0 {
-                    "STATES"
-                } else {
-                    "CONDITIONS"
-                }
-                .into(),
-            ))
-        })
+    }
 }
 
 pub(super) fn perception(p: &Participant) -> Option<i64> {
@@ -647,193 +321,151 @@ pub(super) fn life(p: &Participant, scale: RunScale, current: bool) -> gpui::Div
         .child(bar)
 }
 
-/// The parts of a row's second line, showing `conditions` of its conditions and its changes as
-/// `bonuses` says, in this order: the state words when they have no column, Absent, No
-/// initiative, Conc, the conditions and the count of the rest, the side, `as <stat block>`, the
-/// changes, Loot, the sync state when it has no column, and the save DC.
-fn parts(
-    run: &Run,
-    index: usize,
-    inline: bool,
-    order: &[usize],
-    conditions: usize,
-    bonuses: Bonuses,
-    short: Option<&str>,
-) -> Vec<Part> {
-    let c = colors();
-    let p = &run.state().participants[index];
-    let part = |words: String, color: Hsla, act: Act| Part {
+/// What a press on a part of the states does.
+#[derive(Clone, PartialEq)]
+enum Act {
+    None,
+    Conflict,
+    Conditions,
+    More,
+    Initiative,
+    Changes,
+    /// An official condition's rule in Lookup.
+    Rule(String),
+    /// The condition's place and name, which must still be there at the press.
+    Effect(usize, String),
+    ConcSave(Option<i64>),
+}
+
+struct Part {
+    words: String,
+    color: Hsla,
+    act: Act,
+    /// It follows the part before after a space, without a dot.
+    joined: bool,
+}
+
+fn part(words: impl Into<String>, color: Hsla, act: Act) -> Part {
+    let (words, joined) = (words.into(), false);
+    Part {
         words,
         color,
         act,
-        underline: false,
-        mark: false,
-        joined: false,
-    };
-    let mut parts = Vec::new();
-    // Attendance takes precedence over a health word. HP stays in its column.
-    if inline
-        && p.present
-        && let Some((icon, word, color)) = hp_word(p.hp(), p.max_hp)
-    {
-        parts.push(part(
-            format!("{icon} {word}"),
-            theme::color(color),
-            Act::None,
-        ));
+        joined,
     }
+}
+
+/// The states that always show, the conditions (each a group), and the facts that go first.
+fn states(run: &Run, index: usize) -> (Vec<Part>, Vec<Vec<Part>>, Vec<Part>) {
+    let c = colors();
+    let p = &run.state().participants[index];
+    let sync = run.row_sync_word(index);
+    let mut first = Vec::new();
     if !p.present {
-        parts.push(part(
+        first.push(part(
             format!("{} Absent", icons::ABSENT),
             c.muted,
             Act::None,
         ));
+    } else {
+        if let Some((icon, word, color)) = hp_word(p.hp(), p.max_hp) {
+            first.push(part(
+                format!("{icon} {word}"),
+                theme::color(color),
+                Act::None,
+            ));
+        }
+        if p.initiative.is_none() {
+            first.push(part("No initiative", c.accent, Act::Initiative));
+        }
     }
-    if p.present && p.initiative.is_none() {
-        parts.push(Part {
-            underline: true,
-            ..part("No initiative".into(), c.accent, Act::Initiative)
-        });
+    if sync == Some(SyncState::Conflict) {
+        let status = sync_status(SyncState::Conflict);
+        first.push(part(status.word.to_string(), status.color, Act::Conflict));
     }
-    let conc = p.concentrates().then(|| {
-        part(
+    let conc = c.participant.concentrating;
+    if p.concentrates() {
+        first.push(part(
             format!("{} Conc", icons::CONCENTRATING),
-            c.participant.concentrating,
+            conc,
             Act::None,
-        )
-    });
-    parts.extend(conc);
-    for (shown, &at) in order.iter().take(conditions).enumerate() {
-        let short = short.filter(|_| shown == 0);
-        parts.extend(condition_parts(&p.conditions[at], at, short));
-    }
-    if order.len() > conditions {
-        parts.push(part(
-            crate::design::count(order.len() - conditions, "more", "more").replace(' ', "\u{a0}"),
-            c.participant.condition,
-            Act::More,
         ));
     }
+    if let Some(dc) = run.conc_save_dc(index) {
+        let words = if p.concentrates() {
+            "save DC"
+        } else {
+            "Conc save DC"
+        };
+        first.push(part(
+            format!("{words} {dc}"),
+            conc,
+            Act::ConcSave(run.conc_save_bonus(index)),
+        ));
+    }
+
+    // Effects lead: one that is due on this turn, then a count that the DM can press.
+    let turn = run.current() == Some(index);
+    let unused = |condition: &Condition| {
+        matches!(condition, Condition::Effect(effect) if effect.from.is_some()
+            && matches!(effect.time, Time::Uses { left, uses } if left == uses))
+    };
+    let mut shown: Vec<(usize, &Condition)> = p.conditions.iter().enumerate().collect();
+    shown.retain(|(_, condition)| run.state().phase != Phase::Running || !unused(condition));
+    shown.sort_by_key(|(_, condition)| {
+        let effect = condition.is_effect();
+        (
+            !effect,
+            effect && turn && !condition.due(),
+            effect && condition.count().is_none(),
+        )
+    });
+    let conditions = shown
+        .into_iter()
+        .map(|(at, condition)| condition_parts(condition, at));
+
+    let mut last = Vec::new();
     if !["party", "enemies"].contains(&p.side.as_str()) {
-        parts.push(part(
+        last.push(part(
             crate::design::reader::human_label(&p.side),
             c.side.other,
             Act::None,
         ));
     }
     if p.npc_identity() {
-        parts.push(part(
+        last.push(part(
             format!("as {}", p.definition.name),
             c.muted,
             Act::None,
         ));
     }
-    let changes = p
-        .changes
-        .as_ref()
-        .filter(|_| p.stat_changes())
-        .map(|changes| changes.overrides.table_bonuses(&changes.base));
-    if let Some(list) = changes {
-        if bonuses == Bonuses::None && !list.is_empty() {
-            parts.push(part(
-                format!(
-                    "{}\u{a0}{}",
-                    icons::CHANGED,
-                    crate::design::count(list.len(), "change", "changes")
-                )
-                .replace(' ', "\u{a0}"),
-                c.participant.changed,
-                Act::Changes,
-            ));
-        } else {
-            parts.push(part(
-                format!("{}\u{a0}Changed", icons::CHANGED),
-                c.participant.changed,
-                Act::None,
-            ));
-            let shown = match bonuses {
-                Bonuses::All => list.len(),
-                Bonuses::One => 1,
-                Bonuses::None => 0,
-            };
-            for bonus in list.iter().take(shown) {
-                parts.push(part(
-                    bonus.replace(' ', "\u{a0}"),
-                    c.participant.changed,
-                    Act::None,
-                ));
-            }
-            if bonuses == Bonuses::One && list.len() > 1 {
-                parts.push(part(
-                    crate::design::count(list.len() - 1, "more", "more").replace(' ', "\u{a0}"),
-                    c.participant.changed,
-                    Act::Changes,
-                ));
-            }
-        }
+    if let Some(changes) = p.changes.as_ref().filter(|_| p.stat_changes()) {
+        let list = changes.overrides.table_bonuses(&changes.base);
+        let words = match list.as_slice() {
+            [] => "Changed".to_owned(),
+            [only] => only.clone(),
+            more => crate::design::count(more.len(), "change", "changes"),
+        };
+        last.push(part(
+            format!("{} {words}", icons::CHANGED),
+            c.participant.changed,
+            Act::Changes,
+        ));
     }
     if p.loot_ready() {
-        parts.push(part(
-            format!("{}\u{a0}Loot", icons::LOOT),
-            c.accent,
+        last.push(part(format!("{} Loot", icons::LOOT), c.accent, Act::None));
+    }
+    if let Some(sync) = sync.filter(|sync| *sync != SyncState::Conflict) {
+        let status = sync_status(sync);
+        last.push(part(
+            format!("{} {}", status.icon, status.word),
+            status.color,
             Act::None,
         ));
     }
-    if inline && let Some(sync) = run.row_sync_word(index) {
-        let status = sync_status(sync);
-        let state = if sync == SyncState::Conflict {
-            part(status.word.to_string(), status.color, Act::Conflict)
-        } else {
-            part(
-                format!("{} {}", status.icon, status.word),
-                status.color,
-                Act::None,
-            )
-        };
-        parts.push(Part {
-            mark: true,
-            ..state
-        });
-    }
-    if let Some(dc) = run.conc_save_dc(index) {
-        // R7: right after the row's own `Conc` mark the save says `save DC 10`.
-        let beside = parts
-            .last()
-            .is_some_and(|last| last.color == c.participant.concentrating);
-        parts.push(part(
-            if beside {
-                format!("save DC {dc}")
-            } else {
-                format!("Conc save DC {dc}")
-            },
-            c.participant.concentrating,
-            Act::ConcSave(run.conc_save_bonus(index)),
-        ));
-    }
-    parts
+    (first, conditions.collect(), last)
 }
 
-/// The order a row shows its conditions in: the effects first (on the turn's row, one due on
-/// this turn leads), then the plain conditions (section 1.4). Each is its place in the row's
-/// conditions.
-fn condition_order(run: &Run, index: usize) -> Vec<usize> {
-    let conditions = &run.state().participants[index].conditions;
-    let turn = run.current() == Some(index);
-    let mut effects: Vec<usize> = (0..conditions.len())
-        .filter(|&at| conditions[at].is_effect())
-        .filter(|&at| !matches!(&conditions[at],Condition::Effect(e) if run.state().phase==Phase::Running && e.from.is_some() && matches!(e.time,Time::Uses{left,uses} if left==uses)))
-        .collect();
-    // A due reminder leads. A count with a direct action takes priority over
-    // plain words so folding a long effect cannot hide the only visible counter.
-    effects.sort_by_key(|&at| {
-        let condition = &conditions[at];
-        (turn && !condition.due(), condition.count().is_none())
-    });
-    effects.extend((0..conditions.len()).filter(|&at| !conditions[at].is_effect()));
-    effects
-}
-
-/// An official condition's name (`Poisoned`, `Exhaustion (2)`): it has a rule to open.
 fn official(name: &str) -> bool {
     let base = name.split(" (").next().unwrap_or(name).trim();
     crate::encounter_run::effect::CONDITIONS
@@ -841,505 +473,197 @@ fn official(name: &str) -> bool {
         .any(|(_, official)| official.eq_ignore_ascii_case(base))
 }
 
-/// FD8: words of more than four show their first four and `…`.
-fn first_words(words: &str) -> String {
-    if words.split_whitespace().count() > 4 {
-        let first: Vec<&str> = words.split_whitespace().take(4).collect();
-        format!("{}…", first.join(" "))
-    } else {
-        words.to_owned()
-    }
-}
-
-/// One condition's parts: its name, then its count after a space (or ` · ` for the words of
-/// a time), each its own target. An official condition's name opens its rule; other words
-/// open Conditions. A count of uses spends one, a recharge marks it spent or rolls for it, and
-/// `time is up` removes the effect. `short` stands for the name in a tight row.
-fn condition_parts(condition: &Condition, at: usize, short: Option<&str>) -> Vec<Part> {
+/// A condition's name and its count, each its own target.
+fn condition_parts(condition: &Condition, at: usize) -> Vec<Part> {
     let c = colors();
     let name = condition.name();
-    let name_act = if official(name) {
+    let act = if official(name) {
         Act::Rule(name.to_owned())
     } else {
         Act::Conditions
     };
-    let part = |words: String, color: Hsla, act: Act, joined: bool| Part {
-        words,
-        color,
-        act,
-        underline: false,
-        mark: false,
-        joined,
-    };
-    let Some(count) = condition.count() else {
-        let words = short.map_or_else(|| first_words(&condition.words()), str::to_owned);
-        return vec![part(words, c.participant.condition, name_act, false)];
-    };
-    let words = short.map_or_else(|| first_words(name), str::to_owned);
-    let effect = |act| Act::Effect(act, at, name.to_owned());
-    let (words_of_count, color, act) = match condition.time() {
-        Some(Time::Rounds { left: 0, .. }) => (
-            format!("{} {count}", icons::WARN),
-            c.result.warning,
-            effect(EffectAct::Remove),
-        ),
-        Some(Time::Uses { .. }) => (count, c.participant.condition, effect(EffectAct::Spend)),
-        Some(Time::Recharge { spent: true, .. }) => (
-            format!("{count} {}", icons::DICE),
-            c.participant.condition,
-            effect(EffectAct::Recharge),
-        ),
-        Some(Time::Recharge { .. }) => {
-            (count, c.participant.condition, effect(EffectAct::Recharge))
+    let first_words = |words: &str| {
+        let list: Vec<&str> = words.split_whitespace().collect();
+        match list.get(..4) {
+            Some(first) if list.len() > 4 => format!("{}…", first.join(" ")),
+            _ => words.to_owned(),
         }
-        _ => (count, c.participant.condition, Act::Conditions),
     };
+    let color = c.participant.condition;
+    let Some(count) = condition.count() else {
+        return vec![part(first_words(&condition.words()), color, act)];
+    };
+    let effect = Act::Effect(at, name.to_owned());
     // `Bless 9`, but `Bless · last round`.
-    let joined = words_of_count.starts_with(|c: char| c.is_ascii_digit())
+    let joined = count.starts_with(|c: char| c.is_ascii_digit())
         || !matches!(condition.time(), Some(Time::Rounds { .. }));
+    let count = match condition.time() {
+        Some(Time::Rounds { left: 0, .. }) => {
+            part(format!("{} {count}", icons::WARN), c.result.warning, effect)
+        }
+        Some(Time::Recharge { spent: true, .. }) => {
+            part(format!("{count} {}", icons::DICE), color, effect)
+        }
+        Some(Time::Uses { .. } | Time::Recharge { .. }) => part(count, color, effect),
+        _ => part(count, color, Act::Conditions),
+    };
     vec![
-        part(words, c.participant.condition, name_act, false),
-        part(words_of_count.replace(' ', "\u{a0}"), color, act, joined),
+        part(first_words(name), color, act),
+        Part { joined, ..count },
     ]
 }
 
-/// The separator between two parts: ` · ` that keeps to its next word.
-const DOT: &str = " ·\u{a0}";
-
-/// The words of `parts` on one line, with their separators.
-fn line_text(parts: &[Part]) -> String {
-    let mut text = String::new();
-    for (at, part) in parts.iter().enumerate() {
-        if at > 0 {
-            text.push_str(if part.joined { " " } else { DOT });
-        }
-        text.push_str(&part.words);
-    }
-    text
-}
-
-/// The width of `parts` on one line in `ty` at `size`.
-fn line_width(window: &Window, parts: &[Part], ty: Type, size: Pixels) -> f32 {
-    let width = measure::width_at(window, ty, Some(size), &line_text(parts));
-    // Short counters and labels still need a full target.
-    let extra = parts
-        .iter()
-        .filter(|part| part.act != Act::None)
-        .map(|part| {
-            let actual = measure::width_at(window, ty, Some(size), &part.words);
-            let target = if part.act == Act::Conflict {
-                conflict_status(&part.words).link_width(window)
-            } else {
-                theme::MIN_TARGET
-            };
-            f32::from(target - actual).max(0.0)
-        })
-        .sum::<f32>();
-    f32::from(width) + extra
-}
-
-/// The decision and total appear while a save awaits its damage roll. The full
-/// damage or defence result takes their place once it is known.
-fn row_result(run: &Run, index: usize) -> Option<String> {
-    if run.inline_initiative(index).is_some() && Run::invalid_total(&run.total_text(index)) {
-        return Some("Enter a whole number.".into());
-    }
-    if run.row_chance(index).is_some() {
-        return None;
-    }
-    run.row_badge(index).or_else(|| run.save_outcome(index))
-}
-
-/// Fit the state words into the same column on every row. A narrow window has
-/// room under the name instead. A tall row can keep a result under the column.
-fn fit_line(
-    run: &Run,
-    index: usize,
-    scale: RunScale,
-    columns: &RowColumns,
-    window: &Window,
-    two_lines: bool,
-) -> Line {
-    let p = &run.state().participants[index];
-    let role = Type::Body;
+/// The states in `room`: the plain facts go first, then the last conditions fold to `N more`.
+fn fitted(run: &Run, index: usize, room: Pixels, scale: RunScale, window: &Window) -> Vec<Part> {
+    let (mut parts, mut conditions, mut last) = states(run, index);
     let size = px(scale.condition);
-    let room = if columns.state_width > 1.0 {
-        columns.state_width
-    } else {
-        columns.temp_right + columns.bar_inset - columns.name_left
-    } - 6.0;
-    let badge = row_result(run, index);
-    let badge_width = badge.as_ref().map_or(0.0, |badge| {
-        f32::from(theme::S + measure::width_at(window, Type::Small, None, badge))
-    });
-    let stacked = two_lines && badge.is_some();
-    let room = if stacked || !p.present {
-        room
-    } else {
-        (room - badge_width).max(48.0)
-    };
-    let more = |n| Part {
-        words: format!("+{n}"),
-        act: Act::More,
-        color: colors().participant.condition,
-        mark: false,
-        joined: true,
-        underline: false,
-    };
-    let fits = |parts: &[Part], ty: Type, size: Pixels| line_width(window, parts, ty, size) <= room;
-    let mut bonuses = Bonuses::All;
-    let order = condition_order(run, index);
-    let mut shown = order.len();
-    let mut short: Option<String> = None;
-    let build = |shown, bonuses, short: Option<&str>| {
-        parts(
-            run,
-            index,
-            columns.inline_state,
-            &order,
-            shown,
-            bonuses,
-            short,
-        )
-    };
-    let mut parts = build(shown, bonuses, None);
-    let first_effect = order
-        .first()
-        .map(|&at| &p.conditions[at])
-        .filter(|condition| condition.count().is_some())
-        .map(|condition| condition.name().to_owned());
-    loop {
-        if fits(&parts, role, size) {
-            break;
-        }
-        if two_lines && !stacked {
-            for (ty, at) in [(role, size), (Type::Small, px(scale.mark))] {
-                let end = (1..parts.len())
-                    .rev()
-                    .find(|&i| !parts[i].joined && fits(&parts[..i], ty, at));
-                if let Some(wrap) = end.filter(|&i| fits(&parts[i..], ty, at)) {
-                    return Line {
-                        parts,
-                        small: ty == Type::Small,
-                        wrap: Some(wrap),
-                        ..Line::default()
-                    };
-                }
-            }
-        }
-        if shown > 0
-            && matches!(
-                run.row_sync_word(index),
-                Some(SyncState::Matching | SyncState::FirstRead | SyncState::Off)
-            )
-        {
-            parts.retain(|part| !part.mark);
-            if fits(&parts, role, size) {
-                break;
-            }
-        }
-        if bonuses != Bonuses::None && p.changes.is_some() && p.stat_changes() {
-            bonuses = if bonuses == Bonuses::All {
-                Bonuses::One
+    let measure = |words: &str| measure::width_at(window, Type::Body, size, words);
+    let dot = measure(" · ");
+    let width = |parts: &mut dyn Iterator<Item = &Part>| {
+        parts.fold(px(0.0), |sum, part| {
+            let words = measure(&part.words);
+            let words = if part.act == Act::None {
+                words
             } else {
-                Bonuses::None
+                words.max(theme::MIN_TARGET)
             };
-        } else if shown == 2
-            && short.is_none()
-            && let Some(name) = &first_effect
-        {
-            // Before the first effect is alone with `N more`, its name gives up words so the
-            // next condition keeps its place: `Legendary… 2 of 3 · Prone · 1 more`.
-            let whole = line_width(window, &parts, role, size);
-            let name_width = f32::from(measure::width_at(window, role, Some(size), name));
-            let room_for_name = room - (whole - name_width);
-            let cut = crate::design::words_that_fit_by(name, room_for_name, |words| {
-                f32::from(measure::width_at(window, role, Some(size), words))
-            });
-            if cut == *name || cut == "…" {
-                shown -= 1;
-            } else {
-                short = Some(cut);
-                let trial = build(shown, bonuses, short.as_deref());
-                if !fits(&trial, role, size) {
-                    short = None;
-                    shown -= 1;
-                }
-            }
-        } else if shown > 1 {
-            short = None;
-            shown -= 1;
-        } else {
+            sum + words + dot
+        }) - dot
+    };
+    let mut hidden = 0;
+    let more = measure("9 more") + dot;
+    loop {
+        let all = parts.iter().chain(conditions.iter().flatten()).chain(&last);
+        let used = width(&mut { all }) + if hidden > 0 { more } else { px(0.0) };
+        if used <= room || (last.is_empty() && conditions.len() < 2) {
             break;
         }
-        parts = build(shown, bonuses, short.as_deref());
-    }
-    let small = !fits(&parts, role, size);
-    let (ty, at) = if small {
-        (Type::Small, px(scale.mark))
-    } else {
-        (role, size)
-    };
-    if p.present
-        && !fits(&parts, ty, at)
-        && let Some((icon, _, _)) = hp_word(p.hp(), p.max_hp)
-        && let Some(health) = parts.first_mut()
-        && health.words.starts_with(icon)
-    {
-        health.words = icon.to_owned();
-        health.mark = true;
-    }
-    if !p.present && !fits(&parts, ty, at) {
-        // Keep Absent first and offer all effects through their count.
-        let folded = build(0, Bonuses::None, None);
-        parts = folded
-            .into_iter()
-            .enumerate()
-            .filter_map(|(pos, part)| {
-                (pos == 0 || matches!(part.act, Act::More | Act::Conflict)).then_some(part)
-            })
-            .collect();
-        if !fits(&parts, ty, at)
-            && let Some(count) = parts.iter_mut().find(|part| part.act == Act::More)
-        {
-            *count = more(order.len());
-        }
-        if !fits(&parts, ty, at) {
-            parts.truncate(1);
+        if last.pop().is_none() {
+            conditions.pop();
+            hidden += 1;
         }
     }
-    if !fits(&parts, ty, at) {
-        // The HP fraction, portrait and card already give the secondary facts.
-        // Keep a pending choice and the first active condition ahead of those facts.
-        if parts.iter().any(|part| part.mark || part.act != Act::None) {
-            parts.retain(|part| part.mark || part.act != Act::None);
-        } else {
-            parts.truncate(1);
-            if let Some(part) = parts.first_mut() {
-                part.words = crate::design::words_that_fit_by(&part.words, room, |words| {
-                    f32::from(measure::width_at(window, ty, Some(at), words))
-                });
-            }
-        }
-        if !fits(&parts, ty, at) {
-            if let Some(pos) = parts
-                .iter()
-                .position(|part| matches!(part.act, Act::Conditions | Act::Rule(_)))
-            {
-                let available = room - line_width(window, &parts, ty, at)
-                    + f32::from(measure::width_at(window, ty, Some(at), &parts[pos].words));
-                parts[pos].words = crate::design::words_that_fit_by(
-                    &parts[pos].words,
-                    available.max(0.0),
-                    |words| f32::from(measure::width_at(window, ty, Some(at), words)),
-                );
-            }
-            if !fits(&parts, ty, at) {
-                if let Some(choice) = parts
-                    .iter()
-                    .find(|part| {
-                        matches!(part.act, Act::Conflict | Act::ConcSave(_) | Act::Initiative)
-                    })
-                    .or_else(|| {
-                        parts
-                            .iter()
-                            .find(|part| part.mark && part.words.contains(' '))
-                    })
-                {
-                    parts = vec![choice.clone()];
-                    if !order.is_empty() {
-                        parts.push(more(order.len()));
-                        if !fits(&parts, ty, at) {
-                            parts[0].words = match parts[0].act {
-                                Act::Conflict => "Fix".to_owned(),
-                                Act::Initiative => "Init?".to_owned(),
-                                Act::ConcSave(_) => {
-                                    format!("DC {}", run.conc_save_dc(index).unwrap_or_default())
-                                }
-                                _ => parts[0]
-                                    .words
-                                    .split_whitespace()
-                                    .next()
-                                    .unwrap_or_default()
-                                    .to_owned(),
-                            };
-                        }
-                    }
-                } else if let Some(counter) = parts
-                    .iter()
-                    .position(|part| matches!(part.act, Act::Effect(..)))
-                {
-                    // A short count of hidden conditions leaves the first effect actionable.
-                    let hidden = order.len().saturating_sub(1);
-                    parts.truncate(counter + 1);
-                    if hidden > 0 {
-                        parts.push(more(hidden));
-                    }
-                    if !fits(&parts, ty, at) {
-                        parts.drain(..counter);
-                    }
-                } else {
-                    parts.retain(|part| part.mark);
-                    if !order.is_empty() {
-                        parts.push(more(order.len()));
-                    }
-                }
-            }
-        }
+    parts.extend(conditions.into_iter().flatten());
+    if hidden > 0 {
+        let color = colors().participant.condition;
+        parts.push(part(format!("{hidden} more"), color, Act::More));
     }
-    Line {
-        used: line_width(window, &parts, ty, at),
-        parts,
-        small,
-        badge_below: stacked,
-        wrap: None,
-    }
+    parts.extend(last);
+    parts
 }
 
-/// The row's second line, drawn: each part in its colour, a press where it has one.
-fn second_line(
+fn draw_states(
     p: &Participant,
-    shown: ShownRow,
-    line: &Line,
+    parts: Vec<Part>,
     scale: RunScale,
     live: bool,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
-    let (ty, size) = if line.small {
-        (Type::Small, px(scale.mark))
-    } else {
-        (Type::Body, px(scale.condition))
-    };
-    let row = || {
-        kit::flex_row()
-            .items_center()
-            .h(theme::MIN_TARGET)
-            .whitespace_nowrap()
-            .min_w_0()
-    };
-    let mut words = row();
-    let mut lines = kit::v_flex();
-    for (at, part) in line.parts.iter().enumerate() {
-        if line.wrap == Some(at) {
-            lines = lines.child(words);
-            words = row();
-        } else if at > 0 {
-            words = words.child(
-                div()
-                    .ty(ty)
+) -> gpui::Div {
+    let size = px(scale.condition);
+    let mut line = kit::flex_row()
+        .items_center()
+        .h(theme::MIN_TARGET)
+        .whitespace_nowrap()
+        .min_w_0()
+        .overflow_hidden();
+    for (
+        at,
+        Part {
+            words,
+            color,
+            act,
+            joined,
+        },
+    ) in parts.into_iter().enumerate()
+    {
+        if at > 0 {
+            let dot = if joined { "\u{a0}" } else { " ·\u{a0}" };
+            line = line.child(
+                kit::text(Type::Body, colors().muted, dot)
                     .text_size(size)
-                    .text_color(c.muted)
-                    .whitespace_nowrap()
-                    .child(if part.joined { "\u{a0}" } else { DOT }),
+                    .flex_none(),
             );
         }
-        if part.act == Act::Conflict {
-            let status = conflict_status(&part.words);
-            words = if live {
-                words.child(conflict_link(p, status, cx))
-            } else {
-                words.child(kit::status(&status))
-            };
+        if act == Act::Conflict {
+            line = line.child(conflict(p, live, cx));
             continue;
         }
-        let id = ElementId::Name(format!("run-row-{}-part-{at}", p.key).into());
-        let mut element = div()
-            .id(id)
-            .ty(if part.mark { Type::Heading } else { ty })
-            .text_size(if part.mark { px(scale.mark) } else { size })
-            .text_color(part.color)
-            .whitespace_nowrap()
-            .when(part.underline || (live && part.act != Act::None), |words| {
-                words.underline()
-            })
-            .map(|el| {
-                if part.mark
-                    && let Some((icon, word)) = part.words.split_once(' ')
-                {
-                    el.flex().gap(theme::XS).child(icon.to_owned()).child(
-                        kit::text(Type::Small, part.color, word.to_owned())
-                            .text_size(px(scale.mark)),
-                    )
-                } else {
-                    el.child(part.words.clone())
-                }
-            });
-        if live && part.act != Act::None {
-            let (act, key) = (part.act.clone(), p.key.clone());
-            element = element
-                .map(kit::row_control)
-                .min_h(theme::MIN_TARGET)
-                .min_w(theme::MIN_TARGET)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        cx.notify();
-                        let Some(run) = root.app.encounters.run_mut() else {
-                            return;
-                        };
-                        let Some(index) = shown.resolve(run) else {
-                            return;
-                        };
-                        match act.clone() {
-                            Act::Conditions | Act::More => run.conditions_for(index),
-                            Act::Changes => run.inspect_record(index, RowFocus::Changes),
-                            Act::Initiative => {
-                                run.open_initiative(index);
-                            }
-                            Act::Rule(name) => read_rule(root, index, &name, window, cx),
-                            // A press on a counter or a concentration mark acts on its own row
-                            // and keeps the selection, its targets and the rolled damage.
-                            Act::Effect(act, at, name) => {
-                                let condition = run.state().participants[index]
-                                    .conditions
-                                    .get(at)
-                                    .filter(|condition| condition.name() == name);
-                                let empty = matches!(
-                                    condition.and_then(Condition::time),
-                                    Some(Time::Uses { left: 0, .. })
-                                );
-                                if empty {
-                                    // None left: the row menu has Refill; a press gives none back.
-                                    kit::menu::open_popup(row_menu_id(&key), window, cx);
-                                } else if condition.is_some() {
-                                    run.run_command(match act {
-                                        EffectAct::Spend => Command::Spend(index, at),
-                                        EffectAct::Recharge => Command::Recharge(index, at),
-                                        EffectAct::Remove => Command::RemoveCondition(index, at),
-                                    });
-                                }
-                            }
-                            Act::ConcSave(bonus) => {
-                                if bonus.is_some() {
-                                    run.roll_conc_save(index);
-                                } else {
-                                    kit::menu::open_popup(row_menu_id(&key), window, cx);
-                                }
-                            }
-                            Act::None | Act::Conflict => {}
-                        }
-                    }),
-                );
-            let name = act_name(p, &part.act, &part.words);
-            let element = if matches!(part.act, Act::Rule(_) | Act::Effect(..) | Act::ConcSave(_)) {
-                element.with_tooltip(name.clone())
-            } else {
-                element
-            };
-            words = words.child(kit::named_target(element, gpui::Role::Button, name));
-        } else {
-            words = words.child(kit::target(element, part.words.clone()));
+        let acts = live && act != Act::None;
+        // The one part that can be too long for the row is a condition's own words.
+        let gives = matches!(act, Act::Conditions | Act::Rule(_));
+        let element = div()
+            .id(named(format!("run-row-{}-part-{at}", p.key)))
+            .ty(Type::Body)
+            .text_size(size)
+            .text_color(color)
+            .when(gives, |el| el.min_w_0().truncate())
+            .when(!gives, |el| el.flex_none())
+            .when(acts, |el| el.underline())
+            .child(words.clone());
+        if !acts {
+            line = line.child(kit::target(element, words));
+            continue;
         }
+        let name = act_name(p, &act, words);
+        let element = kit::row_control(element)
+            .min_h(theme::MIN_TARGET)
+            .min_w(theme::MIN_TARGET)
+            .line_height(theme::MIN_TARGET)
+            .cursor_pointer()
+            .on_click(press(p, act, cx))
+            .with_tooltip(name.clone());
+        line = line.child(kit::named_target(element, gpui::Role::Button, name));
     }
-    lines.child(words).into_any_element()
+    line
 }
 
-/// A rule is reading, not a change of target. Give Lookup the keyboard so
-/// Escape closes the rule before it can clear the pending amount.
+/// A press on a state acts on its own row, and keeps the selection and the rolled damage.
+fn press(
+    p: &Participant,
+    act: Act,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    let key = p.key.clone();
+    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, window, cx| {
+        cx.stop_propagation();
+        cx.notify();
+        let Some(run) = root.app.encounters.run_mut() else {
+            return;
+        };
+        let Some(index) = run.row_of(&key) else {
+            return;
+        };
+        match &act {
+            Act::Conditions | Act::More => run.conditions_for(index),
+            Act::Changes => run.inspect_record(index, RowFocus::Changes),
+            Act::Initiative => {
+                run.open_initiative(index);
+            }
+            Act::Rule(name) => read_rule(root, index, name, window, cx),
+            Act::Effect(at, name) => {
+                let conditions = &run.state().participants[index].conditions;
+                let condition = conditions
+                    .get(*at)
+                    .filter(|condition| condition.name() == name);
+                match condition.and_then(Condition::time) {
+                    // The menu has Refill: a press gives no use back.
+                    Some(Time::Uses { left: 0, .. }) => {
+                        kit::menu::open_popup(row_menu_id(&key), window, cx);
+                    }
+                    Some(Time::Uses { .. }) => run.run_command(Command::Spend(index, *at)),
+                    Some(Time::Recharge { .. }) => run.run_command(Command::Recharge(index, *at)),
+                    Some(_) => run.run_command(Command::RemoveCondition(index, *at)),
+                    None => {}
+                }
+            }
+            Act::ConcSave(Some(_)) => run.roll_conc_save(index),
+            Act::ConcSave(None) => kit::menu::open_popup(row_menu_id(&key), window, cx),
+            Act::None | Act::Conflict => {}
+        }
+    })
+}
+
+/// Lookup takes the keyboard, so Escape closes the rule before it clears the amount.
 fn read_rule(
     root: &mut SplatRoot,
     index: usize,
@@ -1349,7 +673,7 @@ fn read_rule(
 ) {
     if let Some(run) = root.app.encounters.run_mut() {
         if let Some(rule) = condition_rule(run, name) {
-            run.page.request_lookup(rule);
+            run.page.wants_lookup = Some(rule);
             if let Some(handle) = &root.pages.lookup.panel_focus {
                 window.focus(handle, cx);
             }
@@ -1365,692 +689,501 @@ fn condition_rule(run: &Run, name: &str) -> Option<crate::lookup::EntryFile> {
     content.entry_file(content.condition_rule(name)?)
 }
 
-/// The name of a part's press, as its hover and the accessibility tree give it.
-fn act_name(p: &Participant, act: &Act, words: &str) -> String {
-    let condition = |at: usize| p.conditions.get(at);
+fn act_name(p: &Participant, act: &Act, words: String) -> String {
     let who = p.shown_name();
     match act {
-        Act::ConcSave(bonus) => match bonus {
-            Some(bonus) => format!(
-                "Roll the concentration save of {} ({})",
-                who,
-                crate::design::signed(*bonus)
-            ),
-            None => format!("Record the concentration save of {who}"),
-        },
+        Act::ConcSave(Some(bonus)) => {
+            let bonus = crate::design::signed(*bonus);
+            format!("Roll the concentration save of {who} ({bonus})")
+        }
+        Act::ConcSave(None) => format!("Record the concentration save of {who}"),
         Act::Initiative => format!("No initiative for {who}"),
         Act::Rule(name) => format!("Rule: {name}"),
-        Act::Effect(EffectAct::Remove, _, name) => format!("Remove {name}"),
-        Act::Effect(EffectAct::Spend, at, name) => match condition(*at).and_then(Condition::time) {
+        Act::More => format!("Read all conditions for {who}"),
+        Act::Effect(at, name) => match p.conditions.get(*at).and_then(Condition::time) {
             Some(Time::Uses { left: 0, .. }) => {
                 format!("No use of {name} of {who} is left: open its menu")
             }
-            _ => format!("Spend one use of {name} of {who}"),
-        },
-        Act::Effect(EffectAct::Recharge, at, name) => {
-            match condition(*at).and_then(Condition::time) {
-                Some(Time::Recharge {
-                    spent: true,
-                    recharge,
-                }) => {
-                    let range = if recharge[0] == recharge[1] {
-                        recharge[0].to_string()
-                    } else {
-                        format!("{}–{}", recharge[0], recharge[1])
-                    };
-                    format!("Roll 1d6. {range} makes it ready")
-                }
-                _ => format!("Mark {name} spent"),
+            Some(Time::Uses { .. }) => format!("Spend one use of {name} of {who}"),
+            Some(Time::Recharge {
+                spent: true,
+                recharge: [low, high],
+            }) if low == high => {
+                format!("Roll 1d6. {low} makes it ready")
             }
-        }
-        Act::More => format!("Read all conditions for {who}"),
-        Act::Conditions | Act::Changes | Act::None | Act::Conflict => words.to_owned(),
+            Some(Time::Recharge {
+                spent: true,
+                recharge: [low, high],
+            }) => {
+                format!("Roll 1d6. {low}–{high} makes it ready")
+            }
+            Some(Time::Recharge { .. }) => format!("Mark {name} spent"),
+            _ => format!("Remove {name}"),
+        },
+        Act::Conditions | Act::Changes | Act::None | Act::Conflict => words,
     }
 }
 
-/// The accessible name of a row: every fact it shows, as `row_name` gives it.
-fn row_name(
-    p: &Participant,
-    turn: TurnMark,
-    sync: Option<SyncState>,
-    chance: Option<String>,
-) -> String {
-    let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
+/// Every fact of a row, for the accessibility tree.
+fn row_name(run: &Run, index: usize) -> String {
+    let p = &run.state().participants[index];
+    let hp = crate::design::fraction(number(p.hp()), number(p.max_hp));
     let mut parts = vec![
         p.shown_name(),
         p.side.clone(),
-        format!(
-            "HP {}",
-            crate::design::fraction(display(p.hp()), display(p.max_hp))
-        ),
+        format!("HP {hp}"),
         format!("Temp {}", p.temporary_hp),
-        format!("AC {}", display(p.armor_class)),
-        format!("Initiative {}", display(p.initiative)),
+        format!("AC {}", number(p.armor_class)),
+        format!("Initiative {}", number(p.initiative)),
     ];
-    if let Some(value) = perception(p) {
-        parts.push(format!("Passive Perception {value}"));
-    }
-    if let Some(chance) = chance {
-        parts.push(format!("{chance} to hit"));
-    }
-    match turn {
-        TurnMark::Current => parts.push("Current turn".into()),
-        TurnMark::Next => parts.push("Next up".into()),
-        TurnMark::None => {}
-    }
-    if !p.present {
-        parts.push("Absent".into());
-    }
-    if let Some((_, word, _)) = hp_word(p.hp(), p.max_hp) {
-        parts.push(word.into());
-    }
-    if p.concentrates() {
-        parts.push("Concentrating".into());
-    }
+    parts.extend(perception(p).map(|value| format!("Passive Perception {value}")));
     parts.extend(
-        p.conditions
-            .iter()
-            .map(crate::encounter_run::Condition::words),
+        run.row_chance(index)
+            .map(|chance| format!("{chance} to hit")),
     );
-    if p.loot_ready() {
-        parts.push("Loot".into());
+    let mut also = |on: bool, words: &str| {
+        if on {
+            parts.push(words.to_owned());
+        }
+    };
+    also(run.current() == Some(index), "Current turn");
+    also(
+        run.current() != Some(index) && run.next_up() == Some(index),
+        "Next up",
+    );
+    also(!p.present, "Absent");
+    if let Some((_, word, _)) = hp_word(p.hp(), p.max_hp) {
+        also(true, word);
     }
-    if let Some(sync) = sync {
-        parts.push(sync_status(sync).word.to_string());
+    also(p.concentrates(), "Concentrating");
+    for condition in &p.conditions {
+        also(true, &condition.words());
+    }
+    also(p.loot_ready(), "Loot");
+    if let Some(sync) = run.row_sync_word(index) {
+        also(true, &sync_status(sync).word);
     }
     parts.join(", ")
 }
 
-/// One roster row, laid out by the list's `plan` (`at` is its place in the order): the turn
-/// bar, the initiative and the turn mark, the side's mark, the picture, the name, AC (or the
-/// save owed), temporary HP, HP and its bar, and the state words in their column, on the name
-/// line; the second line under the name, reaching under AC and temporary HP.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn row(
-    root: &SplatRoot,
+/// A target's damage mark: a check for full, `½` for half.
+fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let c = colors();
+    let p = &run.state().participants[index];
+    let half = run.takes_half(index);
+    let action = if half {
+        "Half damage, rounded down. Press for full damage"
+    } else {
+        "Press for half damage, rounded down"
+    };
+    let key_hint = if run.page.lookup_open { "" } else { " (H)" };
+    let mark = div()
+        .id(named(format!("run-row-{}-half", p.key)))
+        .map(kit::row_control)
+        .aria_toggled(half.into())
+        .size(theme::MIN_TARGET)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .ty(Type::Heading)
+        .text_color(c.accent)
+        .map(|mark| {
+            if half {
+                mark.child("½")
+            } else {
+                mark.child(kit::icon(icons::OK, Type::Heading, c.accent))
+            }
+        })
+        .on_click(alone(on_row(cx, p, |run, index| {
+            let key = run.state().participants[index].key.clone();
+            run.toggle_half(&key);
+        })))
+        .with_tooltip(format!("{action}{key_hint}."));
+    let name = format!("Half damage for {}", p.name);
+    kit::named_target(mark, gpui::Role::CheckBox, name).into_any_element()
+}
+
+/// The initiative with the turn's mark, or its field while the DM changes it.
+fn initiative(
     run: &Run,
     index: usize,
-    turn: TurnMark,
     plan: &Plan,
-    (at, use_): (usize, Use),
-    window: &Window,
+    live: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let p = &run.state().participants[index];
-    let layout = &plan.rows[at];
-    let columns = &plan.columns;
-    let scale = plan.scale;
-    let live = use_ == Use::Live;
-    let current = turn == TurnMark::Current;
+    let current = live && run.current() == Some(index);
+    let place = div().relative().w(INITIATIVE_FIELD).h(LINE).flex_none();
+    if live && run.page.live_initiative == Some(index) {
+        let field = kit::TextField::new(
+            named(format!("run-live-initiative-{}", p.key)),
+            run.total_text(index),
+        )
+        .name(format!("Initiative for {}", p.name))
+        .tight()
+        .focus_selected(run.page.wants_row(&p.key, RowFocus::InlineTotal))
+        .on_change(on_value(cx, move |run, words: &str| {
+            run.edit_total(index, words)
+        }))
+        .on_enter(on_run_plain(cx, move |run| run.submit_total(index)))
+        .on_escape(on_run_plain(cx, move |run| run.cancel_total(index)))
+        .on_blur(on_run_plain(cx, move |run| run.leave_total(index)));
+        let top = (LINE - Density::Read.control()) / 2.0;
+        let field = super::run_field(field)
+            .absolute()
+            .left_0()
+            .top(top)
+            .w_full();
+        return place.child(field).into_any_element();
+    }
+    let mark = |icon, color| kit::icon(icon, Type::Strong, color);
+    let mark = if current {
+        Some(mark(icons::MAJOR_EVENT, c.turn.current))
+    } else if live && run.next_up() == Some(index) {
+        Some(mark(icons::NEXT, c.turn.next))
+    } else {
+        None
+    };
+    let total = kit::text(
+        Type::Numeral,
+        if current { c.turn.current } else { c.muted },
+        number(p.initiative),
+    )
+    .text_size(px(plan.scale.stat));
+    let column = place
+        .id(named(format!("run-row-{}-initiative", p.key)))
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(theme::XS)
+        .children(mark)
+        .child(total);
+    let column = kit::target(column, format!("Initiative of {}", p.name));
+    let several = run.is_target(index) && !run.page.also.is_empty();
+    if !live || run.state().phase != Phase::Running || several {
+        return column.into_any_element();
+    }
+    let column = kit::row_control(column)
+        .cursor_pointer()
+        .on_click(alone(on_row(cx, p, |run, index| {
+            run.open_initiative(index);
+        })))
+        .with_tooltip("Change initiative");
+    let name = format!("Change initiative for {}", p.name);
+    kit::named_target(column, gpui::Role::Button, name).into_any_element()
+}
+
+/// Between the initiative and the name: the half mark of a target, the menu of a selected or
+/// acting row, or the side's mark and the picture.
+fn identity(
+    root: &SplatRoot,
+    run: &Run,
+    index: usize,
+    plan: &Plan,
+    live: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let p = &run.state().participants[index];
+    let slot = kit::h_flex().w(px(plan.slot())).h(LINE).flex_none();
     let selected = live && run.is_target(index);
-    let sync = run.row_sync_word(index);
-    let chance = run.row_chance(index);
-    let text = if p.present {
+    if selected && run.can_toggle_half(index) {
+        return slot
+            .justify_center()
+            .child(half_mark(run, index, cx))
+            .into_any_element();
+    }
+    let armed = run.armed().filter(|armed| live && armed.actor == index);
+    if (selected || armed.is_some()) && run.page.live_initiative != Some(index) {
+        let opener = row_menu_id(&p.key);
+        let id = named(format!("run-row-more-{}", p.key));
+        let shown = p.shown_name();
+        let button = match armed {
+            Some(armed) => {
+                let action = crate::rolls::link_label(&armed.link);
+                let label = format!("Acting: {shown} · {action}");
+                let spell = run.save_caster().is_some();
+                let key = if run.key_row() == index {
+                    " (Shift+F10)"
+                } else {
+                    ""
+                };
+                let icon = if spell { icons::SPELL } else { icons::ATTACK };
+                kit::IconButton::new(id, icon, label.clone())
+                    .hint(format!("{label}. More actions{key}"))
+            }
+            None => kit::IconButton::more(id, &shown),
+        };
+        let button = button
+            .row_menu(&opener, window, cx)
+            .on_click(move |_, window, cx| {
+                kit::menu::open_popup(opener.clone(), window, cx);
+                cx.stop_propagation();
+            });
+        let slot = slot.map(kit::row_control).justify_center();
+        return slot.child(button).into_any_element();
+    }
+    let art = run.row_art(&root.ctx, p);
+    let size = px(plan
+        .picture
+        .min(plan.height - 4.0)
+        .max(16.0)
+        .min(plan.picture));
+    let picture =
+        kit::portrait(art.as_deref(), &p.name, size).when(!p.present, |circle| circle.opacity(0.5));
+    let side = div()
+        .w(px(plan.scale.name * 0.7))
+        .child(side_mark(&p.side, plan.scale.name * 0.55));
+    slot.child(kit::target(side, format!("Side mark of {}", p.name)))
+        .child(picture)
+        .into_any_element()
+}
+
+/// The decision and total of a save that waits for damage, then the damage or the defence.
+fn row_result(run: &Run, index: usize) -> Option<String> {
+    if run.page.live_initiative == Some(index) && Run::invalid_total(&run.total_text(index)) {
+        return Some("Enter a whole number.".into());
+    }
+    if run.row_chance(index).is_some() {
+        return None;
+    }
+    run.row_badge(index).or_else(|| run.save_outcome(index))
+}
+
+fn badge(run: &Run, index: usize, words: String) -> impl IntoElement {
+    let p = &run.state().participants[index];
+    let line = kit::text::one_line(Type::Small, colors().accent, words.clone());
+    let (name, hover) = match run.row_badge_detail(index) {
+        Some(detail) => (detail.clone(), format!("{words}\n{detail}")),
+        None => (format!("{} · {words}", p.shown_name()), words),
+    };
+    let badge = super::cut(named(format!("run-row-roll-{}", p.key)), line, hover);
+    kit::named_target(badge, gpui::Role::Label, name)
+}
+
+fn row(
+    root: &SplatRoot,
+    run: &Run,
+    index: usize,
+    plan: &Plan,
+    live: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let c = colors();
+    let p = &run.state().participants[index];
+    let scale = plan.scale;
+    let current = live && run.current() == Some(index);
+    let selected = live && run.is_target(index);
+    let shown = p.shown_name();
+    let face = if current { Type::Name } else { Type::Body };
+    let color = if current {
+        c.turn.current
+    } else if selected {
+        c.accent
+    } else if p.present {
         c.text
     } else {
         c.participant.absent
     };
-    let height = px(plan.height);
-    let name_line = px(26.0);
-    let line_top = px(plan.line_y) - name_line / 2.0;
-    let initiative_words = p
-        .initiative
-        .map_or_else(|| "—".to_owned(), |n| n.to_string());
-    let mark = match turn {
-        TurnMark::Current => Some(("TURN", c.turn.current)),
-        TurnMark::Next => Some(("NEXT", c.turn.next)),
-        TurnMark::None => None,
-    };
-    let initiative_width = px(columns.initiative_right - 6.0) - theme::XS;
-    let editor = run.inline_initiative(index).filter(|_| live);
-    let editing = editor.is_some();
-    // The initiative, with the turn mark under it (beside it in narrow columns), or a field
-    // while the DM changes it.
-    let initiative: AnyElement = if let Some(editor) = editor {
-        use view::InitiativeEvent;
-
-        let text = run.total_text(index);
-        let name = format!("Initiative for {}", p.name);
-        let focus = run.page.wants_row(&p.key, RowFocus::InlineTotal);
-        // The field keeps the column's place, so the name after it does not move; it stays
-        // inside the column, clear of the side's mark, and is tight, so a whole total shows.
-        div()
-            .relative()
-            .w(initiative_width)
-            .h(name_line)
-            .flex_none()
-            .child(
-                div()
-                    .key_context("RunField")
-                    .absolute()
-                    .left_0()
-                    .top((name_line - Density::Read.control()) / 2.0)
-                    .w(initiative_width)
-                    .child(
-                        kit::TextField::new(
-                            ElementId::Name(format!("run-live-initiative-{}", p.key).into()),
-                            text,
-                        )
-                        .name(name)
-                        .tight()
-                        .focus_selected(focus)
-                        .on_change(kit::on_edit(cx, move |root, words: &str| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                editor.handle(run, InitiativeEvent::Edit(words));
-                            }
-                        }))
-                        .on_enter(super::on_run_plain(cx, move |run| {
-                            editor.handle(run, InitiativeEvent::Submit)
-                        }))
-                        .on_escape(super::on_run_plain(cx, move |run| {
-                            editor.handle(run, InitiativeEvent::Cancel)
-                        }))
-                        .on_blur(super::on_run_plain(cx, move |run| {
-                            editor.handle(run, InitiativeEvent::Blur)
-                        })),
-                    ),
-            )
-            .into_any_element()
-    } else {
-        let number = div()
-            .ty(Type::Numeral)
-            .text_size(px(scale.stat))
-            .text_color(if current { c.turn.current } else { c.muted })
-            .child(initiative_words);
-        let word = mark.map(|(word, color)| {
-            if live {
-                return kit::icon(
-                    if current {
-                        icons::MAJOR_EVENT
-                    } else {
-                        icons::NEXT
-                    },
-                    Type::Strong,
-                    color,
-                )
-                .into_any_element();
-            }
-            div()
-                .ty(Type::Label)
-                .text_size(px(scale.mark))
-                .text_color(color)
-                .child(word)
-                .into_any_element()
-        });
-        let column = div()
-            .id(ElementId::Name(
-                format!("run-row-{}-initiative", p.key).into(),
-            ))
-            .relative()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .gap(theme::XS)
-            .w(initiative_width)
-            .h(name_line)
-            .flex_none();
-        let column = column.children(word).child(number);
-        // The whole column, number and turn word, is the initiative's place in the row.
-        let column = kit::target(column, format!("Initiative of {}", p.name));
-        if live && run.state().phase == Phase::Running && (!selected || run.page.also().is_empty())
-        {
-            let key = p.key.clone();
-            // The number's own press: the row under it does not also select, so the keyboard goes to the field, not to Amount.
-            let column = kit::row_control(column)
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        let Some(run) = root.app.encounters.run_mut() else {
-                            return;
-                        };
-                        let Some(index) =
-                            run.state().participants.iter().position(|p| p.key == key)
-                        else {
-                            return;
-                        };
-                        run.open_initiative(index);
-                        cx.notify();
-                    }),
-                );
-            kit::named_target(
-                kit::WithTooltip::with_tooltip(column, "Change initiative"),
-                gpui::Role::Button,
-                format!("Change initiative for {}", p.name),
-            )
-            .into_any_element()
-        } else {
-            column.into_any_element()
-        }
-    };
-    let picture = px(columns.picture.min(plan.height - 4.0).max(16.0));
-    let art = run.row_art(&root.ctx, p);
-    // The column reserves the turn face, but fit each name and tag in the face it uses.
-    let shown = p.shown_name();
-    let name_type = if current { Type::Name } else { Type::Body };
-    let visible = measure::fit_name_at(
+    let words = measure::fit_name_at(
         window,
-        name_type,
+        face,
         px(scale.name),
         &shown,
-        px(columns.name_width) - theme::S,
+        px(plan.name) - theme::S,
     );
-    let name_color = if live && current {
-        c.turn.current
-    } else if selected {
-        c.accent
-    } else {
-        text
-    };
+    let name = kit::text::one_line(face, color, words)
+        .text_size(px(scale.name))
+        .line_height(px(scale.name * 1.25));
     let name = div()
-        .w(px(columns.name_width))
+        .w(px(plan.name))
         .flex_none()
-        .min_h(name_line)
-        .flex()
-        .items_center()
-        .child(kit::target(
-            kit::text::one_line(name_type, name_color, visible)
-                .w_full()
-                .text_size(px(scale.name))
-                .line_height(px(scale.name * 1.25)),
-            format!("Name of {shown}"),
-        ));
-    let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
-    let cell = |width, words: String| {
-        kit::h_flex()
-            .flex_none()
-            .w(px(width))
-            .h(name_line)
-            .child(kit::text(Type::Numeral, c.muted, words))
+        .child(kit::target(name, format!("Name of {shown}")));
+    let cell = |width: f32, words| {
+        let words = kit::text(Type::Numeral, c.muted, words);
+        div().flex_none().w(px(width)).child(words)
     };
-    // The slot between the initiative and the name: the side's mark and the picture, or, while
-    // this row is one of several targets, its ½ mark in their place, so the mark never covers
-    // the initiative or the name at any width (`half_mark`).
-    let acting = run.armed().filter(|armed| live && armed.actor == index);
-    let identity = match (half_mark(run, index, selected, cx), acting) {
-        (Some(mark), _) => div()
-            .w(px(scale.name * 0.7 + columns.picture))
-            .h(name_line)
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(mark)
-            .into_any_element(),
-        (None, actor) if live && (actor.is_some() || selected) && !editing => {
-            let opener = row_menu_id(&p.key);
-            let id = ElementId::Name(format!("run-row-more-{}", p.key).into());
-            let button = if let Some(actor) = actor {
-                let label = format!(
-                    "Acting: {shown} · {}",
-                    crate::rolls::link_label(&actor.link)
-                );
-                let icon = if run.save_caster().is_some() {
-                    icons::SPELL
-                } else {
-                    icons::ATTACK
-                };
-                kit::IconButton::new(id, icon, label.clone())
-                    .row_menu(&opener, window, cx)
-                    .hint(if run.key_row() == index {
-                        format!("{label}. More actions (Shift+F10)")
-                    } else {
-                        format!("{label}. More actions")
-                    })
-            } else {
-                kit::IconButton::more(id, &shown).row_menu(&opener, window, cx)
-            };
-            kit::h_flex()
-                .map(kit::row_control)
-                .w(px(scale.name * 0.7 + columns.picture))
-                .h(name_line)
-                .flex_none()
-                .justify_center()
-                .child(button.on_click(move |_, window, cx| {
-                    kit::menu::open_popup(opener.clone(), window, cx);
-                    cx.stop_propagation();
-                }))
-                .into_any_element()
-        }
-        (None, _) => kit::flex_row()
-            .flex_none()
-            .child(kit::target(
-                div()
-                    .w(px(scale.name * 0.7))
-                    .h(name_line)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(side_mark(&p.side, scale.name * 0.55)),
-                format!("Side mark of {}", p.name),
-            ))
-            .child(
-                div()
-                    .w(px(columns.picture))
-                    .h(name_line)
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(super::portrait(
-                        art,
-                        &p.name,
-                        picture.min(px(columns.picture)),
-                        !p.present,
-                    )),
-            )
-            .into_any_element(),
+    let known = if plan.aiming {
+        let words = run.row_chance(index).unwrap_or_else(|| "—".to_owned());
+        let chance = kit::text(Type::Small, c.accent, words.clone());
+        let chance = kit::target(chance, format!("{shown} · {words} to hit"));
+        div().flex_none().w(px(plan.perception)).child(chance)
+    } else {
+        cell(plan.perception, number(perception(p)))
     };
-    let first = kit::flex_row()
-        .absolute()
-        .left_0()
-        .top(line_top)
-        .w_full()
-        .items_start()
-        .child(div().w(px(6.0) + theme::XS).flex_none())
-        .child(initiative)
-        .child(div().w(px(columns.gap)).flex_none())
-        .child(identity)
-        .child(div().w(px(view::PICTURE_GAP)).flex_none())
+    let first = kit::h_flex()
+        .h(LINE)
+        .pl(TURN_BAR + theme::XS)
+        .child(initiative(run, index, plan, live, cx))
+        .child(div().w(px(6.0)).flex_none())
+        .child(identity(root, run, index, plan, live, window, cx))
+        .child(div().w(px(6.0)).flex_none())
         .child(name)
-        .child(cell(columns.ac_width, display(p.armor_class)))
-        .when(columns.temp_width > 0., |row| {
-            row.child(if plan.aiming {
-                let words = chance.clone().unwrap_or_else(|| "—".to_owned());
-                kit::h_flex()
-                    .flex_none()
-                    .w(px(columns.temp_width))
-                    .h(name_line)
-                    .child(kit::target(
-                        kit::text(Type::Small, c.accent, words.clone()),
-                        format!("{shown} · {words} to hit"),
-                    ))
-            } else {
-                cell(columns.temp_width, display(perception(p)))
-            })
-        })
+        .child(cell(plan.ac, number(p.armor_class)))
+        .when(plan.perception > 0.0, |row| row.child(known))
         .child(
-            kit::h_flex()
-                .h(name_line)
-                .w(px(columns.hp_width))
+            div()
+                .w(px(plan.hp))
                 .flex_none()
                 .child(life(p, scale, current)),
         );
-    let condition_line = px(24.0);
-    let second_room = px(columns.temp_right + columns.bar_inset - columns.name_left);
-    let second_top = line_top + name_line;
-    let state_top = if !plan.beside {
-        second_top
-    } else if layout.badge_below || layout.wrap.is_some() {
-        line_top - px(12.0)
+
+    let result = row_result(run, index);
+    let stacked = plan.beside && plan.height >= 52.0;
+    let room = if plan.beside {
+        plan.states
     } else {
-        line_top
+        plan.name + plan.ac + plan.perception + plan.hp
     };
-    let has_line = !layout.parts.is_empty();
-    let second = has_line.then(|| {
-        div()
-            .absolute()
-            .left(px(if plan.beside {
-                columns.hp_right
-            } else {
-                columns.name_left
-            }))
-            .top(state_top)
-            .w(if plan.beside {
-                px(columns.state_width)
-            } else {
-                second_room
-            })
-            .child(second_line(
-                p,
-                run.shown_row(index),
-                layout,
-                scale,
-                live,
-                cx,
-            ))
-    });
-    // A result shares the column or line under the name. Keep its full words on hover.
-    let detail = run
-        .row_badge_detail(index)
-        .filter(|_| !editing || !Run::invalid_total(&run.total_text(index)));
-    let badge = row_result(run, index).map(|badge| {
-        let stack = layout.badge_below && has_line;
-        let after = if stack || !has_line {
-            px(0.)
-        } else {
-            px(layout.used) + theme::S
-        };
-        let start = if plan.beside {
-            px(columns.hp_right)
-        } else {
-            px(columns.name_left)
-        };
-        let room = (if plan.beside {
-            px(columns.state_width)
-        } else {
-            second_room
-        }) - after
-            - theme::XS;
-        let result = format!("{shown} · {badge}");
-        let fits = |text: &str| measure::width_at(window, Type::Small, None, text) <= room;
-        let display = if fits(&badge) {
-            badge.clone()
-        } else {
-            let short = badge.replace(" damage (half)", " ½").replace(" damage", "");
-            let short = short.replace("if it hits, ", "if hit ");
-            if fits(&short) {
-                short
-            } else {
-                // Keep the applied or conditional amount ahead of extra defence details.
-                let damage = badge.split(" · ").find(|part| {
-                    part.contains(" damage") && part.contains(|c: char| c.is_ascii_digit())
-                });
-                damage.map_or(short, |part| {
-                    part.replace(" damage (half)", " ½")
-                        .replace("if it hits, ", "if hit ")
-                        .replace(" damage", "")
-                })
-            }
-        };
-        let words = div()
-            .ty(Type::Small)
-            .text_color(c.accent)
-            .max_w(room.max(px(0.0)))
-            .truncate()
-            .child(display);
-        // A rolled attack's dice and run change: on hover, and as the words' name.
-        let words = match detail.clone() {
-            Some(detail) => kit::target(
-                div().child(kit::WithTooltip::with_tooltip(
-                    words
-                        .id(ElementId::Name(format!("run-row-roll-{}", p.key).into()))
-                        .role(gpui::Role::Label)
-                        .aria_label(detail.clone()),
-                    format!("{badge}\n{detail}"),
-                )),
-                detail,
-            )
-            .into_any_element(),
-            None => kit::named_target(
-                words
-                    .id(ElementId::Name(format!("run-row-roll-{}", p.key).into()))
-                    .with_tooltip(badge),
-                gpui::Role::Label,
-                result,
-            )
-            .into_any_element(),
-        };
-        div()
-            .absolute()
-            .top(if stack {
-                state_top + condition_line
-            } else if plan.beside {
-                line_top
-            } else {
-                second_top
-            })
-            .left(start + after)
-            .h(condition_line)
-            .flex()
-            .items_center()
-            .child(words)
-    });
+    let room = px(room) - theme::S;
+    let taken = result
+        .as_ref()
+        .filter(|_| !stacked)
+        .map_or(px(0.0), |words| {
+            (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
+        });
+    let parts = fitted(run, index, room - taken, scale, window);
+    let has_states = !parts.is_empty();
+    let states = has_states.then(|| draw_states(p, parts, scale, live, cx));
+    let result = result.map(|words| badge(run, index, words));
+    let states = if stacked {
+        kit::v_flex().children(states).children(result)
+    } else {
+        let result = result.map(|badge| {
+            div()
+                .min_w(taken.max(px(0.0)) - theme::S)
+                .flex_1()
+                .child(badge)
+        });
+        kit::h_flex()
+            .gap(theme::S)
+            .h(theme::MIN_TARGET)
+            .children(states)
+            .children(result)
+    };
+    let states = states.w(room).overflow_hidden();
+    let body = if plan.beside {
+        kit::h_flex().size_full().child(first).child(states)
+    } else {
+        let left = px(NAME_LEFT + plan.slot());
+        let states = div().pl(left).child(states);
+        kit::v_flex()
+            .size_full()
+            .justify_center()
+            .child(first)
+            .child(states)
+    };
+
+    let mut facts: Vec<String> = p.conditions.iter().map(Condition::words).collect();
+    facts.extend(
+        run.conc_save_dc(index)
+            .map(|dc| format!("Conc save DC {dc}")),
+    );
+    let mut hover = vec![shown, p.side.clone(), facts.join(" · ")];
+    if live {
+        hover.push(run.row_click_words(index).to_owned());
+    }
+    hover.retain(|line| !line.is_empty());
     let row = div()
-        .id(ElementId::Name(format!("run-row-{}", p.key).into()))
+        .id(named(format!("run-row-{}", p.key)))
         .relative()
         .w_full()
-        .h(height)
+        .h(px(plan.height))
         .flex_none()
         .when(selected && !current, kit::selected_look)
-        .when(current, |row| {
-            row.bg(c.current_row).when(!live, |row| {
-                row.border(theme::FOCUS_WIDTH)
-                    .border_color(c.turn.current)
-                    .rounded(px(2.0))
-            })
-        })
         .when(live && !selected && !current, |row| {
             row.hover(|s| s.bg(c.hover))
         })
-        .child(
-            // The current turn's bar at the left edge.
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .w(TURN_BAR)
-                .h_full()
-                .when(current, |bar| bar.bg(c.turn.current)),
-        )
-        // A selected turn row keeps its turn look, with the selection's mark beside the bar.
+        .when(current, |row| {
+            let bar = div().absolute().left_0().top_0().w(TURN_BAR).h_full();
+            row.bg(c.current_row).child(bar.bg(c.turn.current))
+        })
         .when(selected && current, |row| {
             row.child(kit::selected_mark().left(TURN_BAR + theme::XS / 2.0))
         })
-        .child(first)
-        .children(second)
-        .children(badge)
-        // The keyboard's row, when Ctrl+Up or Ctrl+Down moved it off the selected row: the
-        // focus ring inside the row's edge, with no fill and no bar, so it reads apart from the
-        // turn (fill, bar and border) and from the targets (fill).
-        .when(run.keyboard_mark() == Some(index), |row| {
-            row.child(kit::target(
-                div()
-                    .absolute()
-                    .inset(theme::XS / 2.0)
-                    .border(theme::FOCUS_WIDTH)
-                    .border_color(c.focus)
-                    .rounded(theme::RADIUS_CONTROL),
-                format!("Keyboard on {}", p.name),
-            ))
-        });
-    // A name cut short is whole in hover; the effects' whole words and the save's DC too.
-    let effects: Vec<String> = p
-        .conditions
-        .iter()
-        .map(crate::encounter_run::Condition::words)
-        .chain(
-            run.conc_save_dc(index)
-                .map(|dc| format!("Conc save DC {dc}")),
-        )
-        .collect();
-    let side = if effects.is_empty() {
-        p.side.clone()
-    } else {
-        format!("{}\n{}", p.side, effects.join(" · "))
-    };
-    let row = if live {
-        row.with_tooltip(format!("{}\n{side}\n{}", shown, run.row_click_words(index)))
-    } else {
-        row.with_tooltip(format!("{shown}\n{side}"))
-    };
-    let row = kit::named_target(row, gpui::Role::Group, row_name(p, turn, sync, chance));
-    if live {
-        let key = p.key.clone();
-        let row = row.cursor_pointer().on_click(cx.listener(
-            move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
+        .child(body)
+        .when(live && run.keyboard_mark() == Some(index), |row| {
+            let ring = div()
+                .absolute()
+                .inset(theme::XS / 2.0)
+                .border(theme::FOCUS_WIDTH)
+                .border_color(c.focus)
+                .rounded(theme::RADIUS_CONTROL);
+            row.child(kit::target(ring, format!("Keyboard on {}", p.name)))
+        })
+        .with_tooltip(hover.join("\n"));
+    let row = kit::named_target(row, gpui::Role::Group, row_name(run, index));
+    if !live {
+        return row.into_any_element();
+    }
+    let key = p.key.clone();
+    let menu_id = row_menu_id(&p.key);
+    let opener = menu_id.clone();
+    let row = row
+        .cursor_pointer()
+        .aria_selected(selected)
+        .on_click(
+            cx.listener(move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
                 let Some(run) = root.app.encounters.run_mut() else {
                     return;
                 };
-                let Some(index) = run.state().participants.iter().position(|p| p.key == key) else {
+                let Some(index) = run.row_of(&key) else {
                     return;
                 };
                 let modifiers = event.modifiers();
-                run.row_click(
-                    index,
-                    if modifiers.secondary(cx) {
-                        view::RowClick::Ctrl
-                    } else if modifiers.shift {
-                        view::RowClick::Shift
-                    } else {
-                        view::RowClick::Plain
-                    },
-                );
-                if run.page.panel() == crate::encounter_run::Panel::Conditions {
+                let click = if modifiers.secondary(cx) {
+                    RowClick::Ctrl
+                } else if modifiers.shift {
+                    RowClick::Shift
+                } else {
+                    RowClick::Plain
+                };
+                run.row_click(index, click);
+                if run.page.panel == Panel::Conditions {
                     run.page.focus = Some(FocusTarget::Roster);
                 }
                 cx.notify();
-            },
-        ));
-        let menu_id = row_menu_id(&p.key);
-        let opener = menu_id.clone();
-        let row = row.on_mouse_down(MouseButton::Right, move |_, window, cx| {
+            }),
+        )
+        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             kit::menu::open_popup(opener.clone(), window, cx);
         });
-        let menu = row_menu(&menu_id, run, index, window, cx);
-        let row = kit::target(row.aria_selected(selected), p.name.clone());
-        return kit::v_flex()
-            .w_full()
-            .flex_none()
-            .relative()
-            .child(kit::layer::body_height_start(theme::M))
-            .child(row)
-            .children(menu)
-            .child(kit::layer::room_end())
-            .into_any_element();
+    let menu = row_menu(&menu_id, run, index, window, cx);
+    kit::v_flex()
+        .w_full()
+        .flex_none()
+        .relative()
+        .child(kit::layer::body_height_start(theme::M))
+        .child(kit::target(row, p.name.clone()))
+        .children(menu)
+        .child(kit::layer::room_end())
+        .into_any_element()
+}
+
+/// Review this conflict without a target on the row underneath.
+fn conflict(p: &Participant, live: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let status = sync_status(SyncState::Conflict);
+    if !live {
+        return kit::status(&status).into_any_element();
     }
-    row.into_any_element()
-}
-
-fn conflict_status(words: &str) -> kit::Status {
-    let mut status = sync_status(SyncState::Conflict);
-    status.word = words.to_owned().into();
-    status
-}
-
-/// Select this specific conflict without also targeting the row underneath.
-fn conflict_link(
-    p: &Participant,
-    status: kit::Status,
-    cx: &mut Context<SplatRoot>,
-) -> impl IntoElement {
     let key = p.key.clone();
     let name = format!("Review conflict for {}", p.shown_name());
-    let id = ElementId::Name(format!("run-conflict-{key}").into());
-    let link = kit::status_link(id, status)
+    let link = kit::status_link(named(format!("run-conflict-{key}")), status)
         .hint(name.clone())
         .on_click(cx.listener(move |root, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             super::review_conflict(root, Some(&key));
             cx.notify();
         }));
-    kit::target(
-        kit::row_control(div())
-            .flex_none()
-            .whitespace_nowrap()
-            .child(link),
-        name,
-    )
+    kit::target(kit::row_control(div()).flex_none().child(link), name).into_any_element()
 }
 
-/// The row's menu: the armed action's rolls against it, a reroll with inspiration, or the
-/// question that waits on it (`row_menu`). Open from a right-click, or by itself while it asks.
-/// The id of a row's menu, by the participant's key: the right-click, Shift+F10 and a question
-/// all open this one.
+/// The right-click, Shift+F10 and a question all open this menu.
 pub(super) fn row_menu_id(key: &str) -> ElementId {
-    ElementId::Name(format!("run-row-menu-{key}").into())
+    named(format!("run-row-menu-{key}"))
 }
 
 fn row_menu(
@@ -2064,119 +1197,95 @@ fn row_menu(
         return None;
     }
     let p = &run.state().participants[index];
-    let shown = run.shown_row(index);
     let key = p.key.as_str();
     let name = p.shown_name();
-    // Each choice is known by the row's key and its words; the kit closes the menu as it acts.
-    let choice = |at: String,
-                  heading: &str,
-                  words: String,
-                  choice: RowAction,
-                  cx: &mut Context<SplatRoot>| {
-        let spoken = choice.spoken(&name, heading, &words);
-        let act = on_run(cx, move |run| choice.press(run));
-        let item = kit::MenuItem::keyed(at, words);
-        let item = if let Some(name) = spoken {
-            item.accessible_name(name)
-        } else {
-            item
-        };
-        item.on_click(move |event, window, cx| act(event, window, cx))
-    };
     let mut menu =
         kit::LayerMenu::new(id.clone()).height_limit(window.viewport_size().height * 0.75);
-    match run.row_menu(index) {
+    let sections = match run.row_menu(index) {
         RowMenu::Question(question, choices) => {
-            menu = menu.top(
-                div()
-                    .px(theme::S)
-                    .py(theme::XS)
-                    .max_w(px(320.0))
-                    .child(kit::body_text(question)),
-            );
+            let question = div()
+                .px(theme::S)
+                .py(theme::XS)
+                .max_w(px(320.0))
+                .child(kit::body_text(question));
+            menu = menu.top(question);
             for (words, action) in choices {
-                menu = menu.item(choice(format!("{key}:{words}"), "", words, action, cx));
+                let item = kit::MenuItem::keyed(format!("{key}:{words}"), words);
+                menu = menu.item(item.on_click(on_run(cx, move |run| action.press(run))));
             }
+            return Some(menu.on_row().into_any_element());
         }
-        RowMenu::Sections(sections) => {
-            // The counter heading already names the participant.
-            let conditions = kit::MenuItem::new("Conditions");
-            let conditions = match sections.last().and_then(|(_, items)| items.first()) {
-                Some((_, action)) if action.is_counter() => conditions.rule_before(),
-                _ => conditions.heading_before(name.clone()),
-            };
-            for (heading, items) in sections {
-                for (at, (words, row_choice)) in items.into_iter().enumerate() {
-                    let item = choice(
-                        format!("{key}:{heading}:{at}:{words}"),
-                        &heading,
-                        words,
-                        row_choice,
-                        cx,
-                    );
-                    menu = menu.item(if at == 0 {
-                        item.heading_before(heading.clone())
-                    } else {
-                        item
-                    });
-                }
+        RowMenu::Sections(sections) => sections,
+    };
+    // The heading of a counter already names the participant.
+    let counters = sections
+        .last()
+        .and_then(|(_, items)| items.first())
+        .is_some_and(|(_, action)| action.is_counter());
+    for (heading, items) in sections {
+        for (at, (words, action)) in items.into_iter().enumerate() {
+            let spoken = action.spoken(&name, &heading, &words);
+            let mut item = kit::MenuItem::keyed(format!("{key}:{heading}:{at}:{words}"), words);
+            if let Some(spoken) = spoken {
+                item = item.accessible_name(spoken);
             }
-            let (presence, hint) = view::presence_action(p.present);
-            let present = p.present;
-            let concentrating = p.concentrates();
-            let inspect = |field, cx: &mut Context<SplatRoot>| {
-                on_run(cx, move |run| {
-                    if let Some(index) = shown.resolve(run) {
-                        run.inspect_record(index, field);
-                    }
-                })
-            };
-            menu = menu
-                .item(conditions.key("C").on_click(on_run(cx, move |run| {
-                    if let Some(index) = shown.resolve(run) {
-                        run.conditions_for(index);
-                    }
-                })))
-                .item(kit::MenuItem::new("Correct").on_click(inspect(RowFocus::CorrectTotal, cx)))
-                .item(kit::MenuItem::new("Tag").on_click(inspect(RowFocus::Tag, cx)))
-                .item(
-                    kit::MenuItem::new(if concentrating {
-                        "Clear concentration"
-                    } else {
-                        "Mark concentration"
-                    })
-                    .key("Shift+C")
-                    .on_click(on_run(cx, move |run| {
-                        if let Some(index) = shown.resolve(run) {
-                            run.run_command(Command::Concentration(index, !concentrating));
-                        }
-                    })),
-                )
-                .item(
-                    kit::MenuItem::new(presence)
-                        .key("Shift+A")
-                        .detail(hint)
-                        .on_click(on_run(cx, move |run| {
-                            if let Some(index) = shown.resolve(run) {
-                                run.run_command(Command::Presence(index, !present));
-                            }
-                        })),
-                );
-            for condition in &p.conditions {
-                let name = condition.name().to_owned();
-                if condition_rule(run, &name).is_some() {
-                    menu = menu.item(kit::MenuItem::new(format!("Read {name}")).on_click(
-                        cx.listener(move |root: &mut SplatRoot, _, window, cx| {
-                            if let Some(index) =
-                                root.app.encounters.run().and_then(|run| shown.resolve(run))
-                            {
-                                read_rule(root, index, &name, window, cx);
-                            }
-                        }),
-                    ));
-                }
+            if at == 0 {
+                item = item.heading_before(heading.clone());
             }
+            menu = menu.item(item.on_click(on_run(cx, move |run| action.press(run))));
         }
+    }
+    let conditions = kit::MenuItem::new("Conditions");
+    let conditions = if counters {
+        conditions.rule_before()
+    } else {
+        conditions.heading_before(name)
+    };
+    let (presence, hint) = view::presence_action(p.present);
+    let (present, on) = (p.present, p.concentrates());
+    let mark = if on {
+        "Clear concentration"
+    } else {
+        "Mark concentration"
+    };
+    let inspect = |field| on_row(cx, p, move |run, index| run.inspect_record(index, field));
+    menu = menu
+        .item(
+            conditions
+                .key("C")
+                .on_click(on_row(cx, p, Run::conditions_for)),
+        )
+        .item(kit::MenuItem::new("Correct").on_click(inspect(RowFocus::CorrectTotal)))
+        .item(kit::MenuItem::new("Tag").on_click(inspect(RowFocus::Tag)))
+        .item(
+            kit::MenuItem::new(mark)
+                .key("Shift+C")
+                .on_click(on_row(cx, p, move |run, index| {
+                    run.run_command(Command::Concentration(index, !on))
+                })),
+        )
+        .item(
+            kit::MenuItem::new(presence)
+                .key("Shift+A")
+                .detail(hint)
+                .on_click(on_row(cx, p, move |run, index| {
+                    run.run_command(Command::Presence(index, !present))
+                })),
+        );
+    for condition in &p.conditions {
+        let name = condition.name().to_owned();
+        if condition_rule(run, &name).is_none() {
+            continue;
+        }
+        let key = p.key.clone();
+        let item = kit::MenuItem::new(format!("Read {name}"));
+        menu = menu.item(
+            item.on_click(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
+                if let Some(index) = root.app.encounters.run().and_then(|run| run.row_of(&key)) {
+                    read_rule(root, index, &name, window, cx);
+                }
+            })),
+        );
     }
     Some(menu.on_row().into_any_element())
 }

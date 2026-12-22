@@ -1,6 +1,4 @@
-//! Show the participant's starting snapshot with the values of this fight.
-//! The Reader shares the parsed entry with the live card. Keep snapshot
-//! warnings visible while the DM scrolls its actions and spells.
+//! The stat block that a participant started with, with the values of this fight.
 use crate::encounter_run::{Participant, Run, view};
 use crate::gui::pages::reader::entry::{self, EntryView, Source};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -11,13 +9,12 @@ use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, Styled, Window, div,
 };
+use splat::content::overrides::Row;
 use std::rc::Rc;
 use theme::{Type, colors};
 
-/// Where the run's copy of a stat block comes from.
 const OWNER: &str = "Starting snapshot, saved with this fight";
 
-/// The tab's body for a stat block (not a sheet, and not a creature made up in the fight).
 pub(super) fn render(
     run: &Run,
     index: usize,
@@ -29,14 +26,9 @@ pub(super) fn render(
     let p = &run.state().participants[index];
     let definition = &p.definition;
     let mut column = kit::v_flex().gap(theme::XS).w_full();
-    column = column.children(super::ended::card_loot(run, index, cx));
     if definition.fields.contains_key("splat_external") {
-        let (_, notice) = run.reference_messages(index);
-        column = column.child(kit::text(
-            Type::Small,
-            c.document.read_only,
-            view::snapshot_values_line(notice),
-        ));
+        let words = "Saved when this fight began. The roster has the current values.";
+        column = column.child(kit::text(Type::Small, c.document.read_only, words));
     }
     column = column.children(changes(p, true));
     let links = run.content.clone().map_or_else(
@@ -58,8 +50,6 @@ pub(super) fn render(
         initiative: p.initiative_bonus,
         speed,
     };
-    // A row's definition changes only with a step of the run (a new row, an Undo), and every
-    // step gives the run a new revision: the text is kept by it.
     let revision = run.revision().revision();
     let shared = std::sync::Arc::clone(definition);
     let view = EntryView::new(
@@ -79,16 +69,12 @@ pub(super) fn render(
         },
         links,
     )
-    // Its controls come into the panel's view when Tab reaches them.
     .jump_in(panel_scroll)
     .run(values)
     .on_open({
         let open = kit::on_edit(
             cx,
             |root, link: &crate::gui::pages::reader::entry::EntryLink| {
-                // A followed related, feature or spell link opens in Lookup beside the run, at
-                // the press: the entry by its id and file, at its place in Lookup's index now (a
-                // queued place could meet a newer index).
                 let at = root
                     .app
                     .lookup
@@ -104,12 +90,12 @@ pub(super) fn render(
     });
     let view = if run.state().phase == crate::encounter_run::Phase::Running {
         column = column.pr(theme::XS);
-        let shown = run.shown_row(index);
+        let key = p.key.clone();
         let change = kit::on_edit(cx, move |root, press: &entry::combat::Change| {
             let Some(run) = root.app.encounters.run_mut() else {
                 return;
             };
-            let Some(row) = shown.resolve(run) else {
+            let Some(row) = run.row_of(&key) else {
                 return;
             };
             let p = &run.state().participants[row];
@@ -138,81 +124,71 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// The tab's footer: the snapshot's notice and `Read the new version`, as kit messages.
-pub(super) fn footer(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let (messages, _) = run.reference_messages(index);
-    kit::messages::lines(
-        ElementId::Name(format!("run-reference-footer-{index}").into()),
-        &super::page_scope(),
-        messages.into_plain(),
-        kit::messages::handler(cx, |root, press, _, cx| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.reference_press(press);
-            }
-            cx.notify();
-        }),
-    )
-}
-
-/// What the encounter or group changed on this creature (`changes_block`): what to add by hand
-/// above a stat block, the origin, `Changed`, each change with the value it replaces, and the
-/// by-hand note.
+/// What the encounter or group changed on this creature. Above the stat block, the values that the
+/// block shows itself are left out.
 pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElement> {
     let c = colors();
-    let lines = view::change_lines(p, above_stat_block);
+    let origin = view::change_origin(p);
+    let changes = p.changes.as_ref().filter(|_| p.stat_changes());
+    if origin.is_none() && changes.is_none() {
+        return None;
+    }
+    let own = ["Maximum HP", "AC", "Initiative bonus"];
+    let shown = |row: &Row| {
+        !(above_stat_block && own.contains(&row.label))
+            && !(p.npc_identity() && row.label == "Name")
+    };
+    let rows = changes.map(|changes| changes.overrides.rows(&changes.base));
+    let rows = rows.into_iter().flatten().filter(shown);
+    // What the DM must do comes first, in larger type.
+    let (by_hand, applied): (Vec<_>, Vec<_>) = rows.partition(|row| row.by_hand);
+    let line = |row: &Row| {
+        let ty = if row.by_hand { Type::Body } else { Type::Small };
+        let preview = view::change_preview(row);
+        let name = format!("{}: {preview}", row.label);
+        let line = kit::flex_row()
+            .flex_wrap()
+            .child(kit::text(ty, c.muted, format!("{}: ", row.label)))
+            .child(kit::text(ty, c.participant.changed, preview));
+        kit::target(line, name)
+    };
     let mut block = kit::v_flex().gap(theme::XS);
-    let mut any = false;
-    if let Some(words) = lines.add_by_hand {
-        any = true;
-        block = block.child(kit::target(
-            kit::text(Type::Body, c.participant.changed, words.clone()),
-            words,
-        ));
+    if above_stat_block && !by_hand.is_empty() {
+        let short = |row: &Row| {
+            let value = row.changed.split(" on each").next().unwrap_or(&row.changed);
+            let value = value.split(" (").next().unwrap_or(value);
+            let label = row.label.trim_end_matches(" bonus").to_lowercase();
+            format!("{label} {value}")
+        };
+        let list: Vec<_> = by_hand.iter().map(short).collect();
+        let words = format!("Add by hand: {}", list.join(", "));
+        let line = kit::text(Type::Body, c.participant.changed, words.clone());
+        block = block.child(kit::target(line, words));
     }
-    if let Some(origin) = lines.origin {
-        any = true;
-        block = block.child(kit::secondary_text(origin));
-    }
-    if let Some(word) = lines.status {
-        any = true;
-        block = block.child(kit::status(&kit::Status::new(
-            icons::CHANGED,
-            word,
-            c.participant.changed,
-        )));
-    }
-    if lines.gap {
-        any = true;
-        // What the DM must do comes first, in larger type; the rest the run has done.
-        let (by_hand, applied): (Vec<_>, Vec<_>) = lines.rows.iter().partition(|row| row.by_hand);
-        let separate = !by_hand.is_empty() && !applied.is_empty();
-        for (at, row) in by_hand.iter().chain(&applied).enumerate() {
-            if separate && at == by_hand.len() {
-                block = block.child(kit::gap(theme::S));
-            }
-            let ty = if row.by_hand { Type::Body } else { Type::Small };
-            let preview = view::change_preview(row);
-            block = block.child(kit::target(
-                kit::flex_row()
-                    .flex_wrap()
-                    .child(kit::text(ty, c.muted, format!("{}: ", row.label)))
-                    .child(kit::text(ty, c.participant.changed, preview.clone())),
-                format!("{}: {preview}", row.label),
-            ));
+    block = block.children(origin.map(kit::secondary_text));
+    if changes.is_some() {
+        let from = p.added_from.as_ref().filter(|from| !from.group.is_empty());
+        let words = from.map_or_else(
+            || "Changed".to_owned(),
+            |from| format!("Changed · arrived with {}", from.group),
+        );
+        let status = kit::Status::new(icons::CHANGED, words, c.participant.changed);
+        block = block.child(kit::status(&status));
+        if !above_stat_block && !by_hand.is_empty() {
+            block = block
+                .children(by_hand.iter().map(line))
+                .child(kit::gap(theme::S));
         }
-        if let Some(note) = lines.note {
-            block = block.child(kit::secondary_text(note));
+        block = block.children(applied.iter().map(line));
+        if !above_stat_block && !by_hand.is_empty() {
+            block = block.child(kit::secondary_text(splat::content::overrides::BY_HAND));
         }
         block = block.child(kit::gap(theme::S));
     }
-    any.then(|| block.into_any_element())
+    Some(block.into_any_element())
 }
 
-/// The Reader's entry view as the run's row reads it. While it builds, the row is the roller in
-/// the app's state context (`rolls::set_roller`): its
-/// tiles show their `Ctrl+n`, the armed action and the numbers the run rolls. A press inside it
-/// asks with the row as its roller, so the run rolls it (`Splat::route_rolls`); the same press in
-/// Lookup stays a preview.
+/// The entry view with the row as the roller, while it builds and at a press inside it.
 #[derive(IntoElement)]
 struct RunReader {
     view: EntryView,
@@ -232,7 +208,6 @@ impl RenderOnce for RunReader {
             rolls::set_inspired(ctx, self.inspired);
             rolls::set_changes(ctx, row, self.changes);
         }
-        // The entry view builds its tiles now, while the row is the roller.
         let view = self.view.render(window, cx).into_any_element();
         if let Some(ctx) = &ctx {
             rolls::set_roller(ctx, None);
@@ -241,15 +216,12 @@ impl RenderOnce for RunReader {
         div()
             .id("run-reader")
             .w_full()
-            // Before the tile or dice link under the pointer asks (its click is a bubbling mouse
-            // up), the row becomes the roller again; the next frame's poll clears it.
+            // Before the tile under the pointer asks. The next frame's poll clears it.
             .capture_any_mouse_up(move |_, _, cx| {
                 if let Some(ctx) = host(cx) {
                     rolls::set_roller(&ctx, Some(row));
                 }
             })
-            // Enter or Space on a tile, an ability number or a dice link does what its click
-            // does: its keyboard click comes with the key's release, after this.
             .capture_key_up(move |event, _, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space")
                     && let Some(ctx) = host(cx)
@@ -261,14 +233,11 @@ impl RenderOnce for RunReader {
     }
 }
 
-/// The app's state context, where rolls wait for the frame logic.
 fn host(cx: &App) -> Option<StateContext> {
     cx.try_global::<kit::markdown::Host>()
         .map(|host| host.0.clone())
 }
 
-/// Each frame on the Run page, before anything draws: what was pressed under an armed tile
-///, and no roller left from a press.
 pub(super) fn poll(root: &mut SplatRoot, cx: &App) {
     let Some(ctx) = host(cx) else {
         return;

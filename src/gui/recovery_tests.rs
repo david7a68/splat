@@ -216,7 +216,7 @@ fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
     shell.type_in("DM note", NOTE);
     let (key, log) = shell.read_run(|run| {
         (
-            run.state().participants[run.page.selected()].key.clone(),
+            run.state().participants[run.page.selected].key.clone(),
             run.state().log.clone(),
         )
     });

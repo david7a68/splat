@@ -201,8 +201,8 @@ impl Run {
     /// action. The other panels need the full instruction beside Amount.
     pub fn target_hint(&self, panel: super::Panel) -> Option<String> {
         let set = self.dock.amount.trim_start().starts_with('=');
-        if self.page.also().is_empty() {
-            let row = self.page.selected();
+        if self.page.also.is_empty() {
+            let row = self.page.selected;
             if (self.armed().is_none() || panel != super::Panel::Reference)
                 && self.takes_half(row)
                 && let Some(amount) = Amount::read(&self.dock.amount)
@@ -217,13 +217,13 @@ impl Run {
             }
             return set.then(|| "Enter sets current HP.".to_owned());
         }
-        let count = self.page.also().len() + 1;
+        let count = self.page.also.len() + 1;
         Some(if set {
             format!("Enter sets current HP on {count} targets.")
         } else if self.dock.amount.trim_start().starts_with('+') {
             format!("Enter heals {count} targets.")
         } else {
-            let share = if self.page.lookup_open() {
+            let share = if self.page.lookup_open {
                 "Click a mark for half or full damage."
             } else {
                 "H halves one share."
@@ -364,7 +364,7 @@ mod tests {
         assert!(run.takes_half(0));
         run.edit_amount("+5".into());
         assert_eq!(
-            run.target_hint(run.page.panel()).as_deref(),
+            run.target_hint(run.page.panel).as_deref(),
             Some("Enter heals 2 targets.")
         );
         assert!(!run.can_toggle_half(0));
@@ -372,7 +372,7 @@ mod tests {
         run.fixture_row(1).set_health(Some(8), Some(8)).unwrap();
         run.edit_amount("=9".into());
         assert_eq!(
-            run.target_hint(run.page.panel()).as_deref(),
+            run.target_hint(run.page.panel).as_deref(),
             Some("Enter sets current HP on 2 targets.")
         );
         let targets = run.targets();
@@ -380,7 +380,7 @@ mod tests {
         run.use_amount(Press::Enter);
         assert_eq!(run.dock.amount, "=9");
         assert_eq!(run.targets(), targets);
-        assert!(run.page.halved().contains(&0));
+        assert!(run.page.halved.contains(&0));
         assert_eq!(run.step_count(), steps);
         assert_eq!(hp(&run, 0), Some(start - 5));
         assert_eq!(

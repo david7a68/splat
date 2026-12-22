@@ -1132,8 +1132,8 @@ impl Splat {
             self.sessions.after_a_step_back_to_note(self.notes_gave_way);
         }
         if let Some(run) = self.encounters.run_mut()
-            && run.page.take_close_lookup()
-            && run.page.hide_panel()
+            && std::mem::take(&mut run.page.wants_side_closed)
+            && run.page.hide_panel
         {
             // The requested card needs its space back. Keep a reference beside
             // the card when both fit. Preserve the reference and its reading room.
@@ -1347,7 +1347,7 @@ impl Splat {
         if let Some(file) = self
             .encounters
             .run_mut()
-            .and_then(|run| run.page.take_lookup())
+            .and_then(|run| run.page.wants_lookup.take())
             && let Some(index) = self.lookup.index()
             && let Ok(position) = index.at_entry_file(&file)
         {
@@ -1578,24 +1578,26 @@ impl Splat {
             self.settings_tab = SettingsTab::default();
             self.settings.focus_sign_in();
         }
+        let run = self.encounters.run_mut();
+        if run.is_some_and(|run| std::mem::take(&mut run.page.wants_packages)) {
+            self.page = Page::Campaign;
+            self.set_campaign_tab(CampaignTab::Packages);
+        }
         if let Some(run) = self.encounters.run_mut() {
             // An act that makes an ended fight live again goes by the rule, with the Timeline
             // as it is now.
-            if run.page.take_unend() {
+            if std::mem::take(&mut run.page.wants_unend) {
                 run.unend(&mut self.timeline);
                 ctx.request_repaint();
             }
-            if run.page.take_sign_in() {
+            if std::mem::take(&mut run.page.wants_sign_in) {
                 self.page = Page::Settings;
                 self.settings_tab = SettingsTab::default();
                 self.settings.focus_sign_in();
             }
-            let (new_group, packages, group) = run.page.take_group_requests();
-            if packages {
-                self.page = Page::Campaign;
-                self.set_campaign_tab(CampaignTab::Packages);
-            }
-            if let Some(path) = group
+            let new_group = std::mem::take(&mut run.page.wants_new_group)
+                .then(|| run.page.group_search.clone());
+            if let Some(path) = run.page.wants_group_editor.take()
                 && let Some(campaign) = &active
             {
                 let _ = self.encounters.open_group_in_plan(&path, campaign);

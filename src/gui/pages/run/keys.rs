@@ -1,12 +1,4 @@
-//! The run's keys: one table ([`KEYS`]) that both the dispatch here and the Keys panel read, so
-//! a key cannot exist without its row.
-//!
-//! Single letters work inside the run when no text field has the keyboard, and
-//! in Amount, which takes only an amount's characters. Beside Notes, words typed with nothing
-//! focused, and letters in Amount, are the note's. The roster and Amount share Enter and
-//! Shift+Enter through this table. Every run key listener passes one gate
-//! ([`listener`]): no key while a dialog or a menu is open. A key the run takes goes no further, so a
-//! letter never lands in Amount.
+//! The run's keys: one table for the dispatch here and for the Keys panel.
 use crate::encounter_run::dock::Press;
 use crate::encounter_run::{FocusTarget, Panel, Phase, Run};
 use crate::gui::SplatRoot;
@@ -48,26 +40,21 @@ kit::key_table::actions! {
     }
 }
 
-/// The run's keys as the Keys panel shows them (`gui::keys`), before the app's keys.
 pub(crate) fn sections() -> Vec<kit::key_table::Section> {
     vec![kit::key_table::Section::new("In a fight", KEYS).note(
         "Use letters in the roster or Amount. When Notes is open, typing in the page goes to Notes.",
     )]
 }
 
-/// Where the keyboard is, for the run's keys.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// A text field or a control beside the page takes all but explicit shortcuts.
     FieldOrSide,
     Amount,
     Roster,
     Control,
 }
 
-/// The one gate of every run key listener: while a dialog or a kit layer (a row menu, a
-/// drop-down) is open, the run takes no key, in Amount, a run field or the page, so a key
-/// meant for the layer never acts on a row behind it. Every run `on_key_down` is built here.
+/// The run takes no key while a dialog or a menu is open.
 pub(crate) fn listener(
     cx: &mut Context<SplatRoot>,
     handle: impl Fn(&mut SplatRoot, &KeyDownEvent, &mut Window, &mut Context<SplatRoot>) + 'static,
@@ -82,15 +69,13 @@ pub(crate) fn listener(
     )
 }
 
-/// The two places that hear the run's keys.
 #[derive(Clone, Copy)]
 pub(crate) enum KeySource {
     Page,
     Beside,
 }
 
-/// The page hears its own keys. The root hears keys from beside it (such as Ctrl+G in Lookup),
-/// but only while the Run is shown and the keyboard is outside the page area.
+/// The page hears its own keys. The root hears those from beside it, such as Ctrl+G in Lookup.
 pub(crate) fn key_listener(
     cx: &mut Context<SplatRoot>,
     source: KeySource,
@@ -150,7 +135,7 @@ fn take_key(
     let Some(action) = kit::key_table::find(KEYS, key, modifiers, ctrl) else {
         return;
     };
-    if action == RunKey::Dice && run.page.hide_panel() && run.state().phase == Phase::Running {
+    if action == RunKey::Dice && run.page.hide_panel && run.state().phase == Phase::Running {
         kit::menu::open_popup("run-quick-dice", window, cx);
         cx.stop_propagation();
         cx.notify();
@@ -177,18 +162,15 @@ fn take_key(
     cx.notify();
 }
 
-/// Whether the run took a key, and the row menu it opens.
 #[derive(Debug, PartialEq)]
 enum Took {
     No,
     Yes,
-    /// Open the menu of the row with this key.
+    /// Open the menu of the row with this key, in the fight or in Setup.
     Menu(String),
-    /// Open the Setup menu of the row with this key.
     SetupMenu(String),
 }
 
-/// What the run does with a key of its table.
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     let ended = matches!(run.state().phase, Phase::Ended { .. });
     let setup = run.state().phase == Phase::Setup;
@@ -210,7 +192,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     // Beside Notes, words typed at the page and letters in Amount are the note's.
     let free = matches!(place, Place::Roster | Place::Amount);
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
-    if letter && free && run.page.notes_open() {
+    if letter && free && run.page.notes_open {
         return Took::No;
     }
     // Escape backs out of a footer's second step, in every phase.
@@ -218,7 +200,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         run.back_to_fight();
         return Took::Yes;
     }
-    if action == RunKey::Escape && run.page.panel() == Panel::Groups && !run.page.hide_panel() {
+    if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
         run.close_arrivals();
         return Took::Yes;
     }
@@ -239,7 +221,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         return Took::No;
     }
     // Arrivals owns the entire card. Never apply an amount the DM cannot see.
-    if run.page.panel() == Panel::Groups && !run.page.hide_panel() {
+    if run.page.panel == Panel::Groups && !run.page.hide_panel {
         match action {
             RunKey::Enter | RunKey::Heal | RunKey::TempHp => return Took::No,
             RunKey::Effect | RunKey::TypeAmount | RunKey::FocusAmount | RunKey::Arm => {
@@ -252,21 +234,21 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     match action {
         RunKey::Escape => {
             // Only the initiative field's own Escape can cancel its draft.
-            if run.page.panel() == Panel::Record {
+            if run.page.panel == Panel::Record {
                 run.page.show(Panel::Reference);
                 run.follow_with_keyboard();
             } else if place == Place::Amount && !run.amount().is_empty() {
                 run.edit_amount(String::new());
-            } else if run.page.panel() == Panel::Conditions
-                || (run.armed().is_none() && run.page.panel() != Panel::Reference)
+            } else if run.page.panel == Panel::Conditions
+                || (run.armed().is_none() && run.page.panel != Panel::Reference)
             {
                 run.page.show(Panel::Reference);
                 run.page.focus = Some(FocusTarget::Amount);
             } else if run.armed().is_some() {
                 run.disarm();
             } else if let Some(current) = run.current()
-                && (run.page.selected() != current
-                    || !run.page.also().is_empty()
+                && (run.page.selected != current
+                    || !run.page.also.is_empty()
                     || run.keyboard_mark().is_some())
             {
                 // Back to whose turn it is, after a look at someone else.

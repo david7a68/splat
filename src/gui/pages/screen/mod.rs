@@ -1373,9 +1373,9 @@ fn encounter_result(
         .app
         .encounters
         .run()
-        .and_then(crate::encounter_run::Run::undo_refusal_message)
+        .and_then(crate::encounter_run::Run::undo_refused)
     {
-        messages.outcome(refusal);
+        messages.outcome(crate::design::outcome::Notice::warning(refusal.words()));
     }
     result_elements(
         root,

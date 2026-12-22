@@ -105,13 +105,15 @@ impl WriteFault {
         // File detail replaces the generic cause. Keep the changed-file diagnosis
         // beside its choices even when the recovery path adds a second sentence.
         let detail = detail
-            .and_then(view::outside_words)
+            .and_then(crate::design::outcome::Sentence::outside)
             .or_else(|| displaced.map(|_| cause.words()));
         let mut refusal = Refusal::new(act, cause, Recovery::First(step));
         if let Some(words) = detail {
             refusal = refusal.with_file_detail(words);
         }
-        if let Some(file) = displaced.and_then(|file| view::outside_words(file.words())) {
+        if let Some(file) =
+            displaced.and_then(|file| crate::design::outcome::Sentence::outside(file.words()))
+        {
             refusal = refusal.with_file_detail(file);
         }
         refusal

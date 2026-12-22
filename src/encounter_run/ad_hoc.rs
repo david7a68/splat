@@ -1,7 +1,7 @@
 //! One creature added to a fight with no group prepared: found in the campaign, or made up at
 //! the table. It joins as a group of one kind does, so its initiative, numbered names, undo and
 //! saved state follow the same rules. A creature made up here lives only in this run.
-use super::view::BlankInitiative;
+use super::arrivals::BlankInitiative;
 use super::{Command, FocusTarget, GroupMember, Phase, Run, RunGroup};
 use crate::design;
 use crate::design::memo::{Revised, Revision};
@@ -73,9 +73,8 @@ pub struct AdHoc {
     pub ac: String,
     pub total: String,
     pub side: Option<String>,
-    /// The words for which the DM chose Show all.
     #[serde(skip)]
-    pub show_all: Option<String>,
+    pub show_all: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -465,7 +464,7 @@ impl Run {
 
     fn open_arrivals(&mut self, focus: ArrivalFocus) {
         self.page.show(super::Panel::Groups);
-        self.page.request_close_lookup();
+        self.page.wants_side_closed = true;
         self.page.focus = Some(FocusTarget::Arrival(focus));
     }
 
@@ -473,7 +472,7 @@ impl Run {
     pub fn change_creature(&mut self) {
         self.ad_hoc.picked = None;
         self.ad_hoc.query.clear();
-        self.ad_hoc.show_all = None;
+        self.ad_hoc.show_all = false;
         self.page.focus = Some(FocusTarget::Arrival(ArrivalFocus::Search));
     }
 
@@ -553,7 +552,7 @@ impl Run {
     /// The name in the made-up form, while Arrivals shows it.
     #[cfg(test)]
     pub fn made_up_name(&self) -> Option<&str> {
-        (self.page.panel() == super::Panel::Groups
+        (self.page.panel == super::Panel::Groups
             && self.page.focus == Some(FocusTarget::Arrival(ArrivalFocus::Hp)))
         .then_some(self.ad_hoc.query.as_str())
     }
@@ -667,8 +666,7 @@ impl Run {
     pub fn creature_matches(&self) -> (Arc<CreatureMatches>, usize) {
         let matches = self.creatures.matches(&self.ad_hoc.query);
         let count = matches.len();
-        let all = self.ad_hoc.show_all.as_deref() == Some(matches.typed.as_str());
-        let shown = if all || count == MATCHES_SHOWN + 1 {
+        let shown = if self.ad_hoc.show_all || count == MATCHES_SHOWN + 1 {
             count
         } else {
             count.min(MATCHES_SHOWN)
@@ -718,7 +716,7 @@ impl Run {
             return;
         }
         let typed = self.member_totals.get(&id).map_or("", String::as_str);
-        let total = match super::view::arrival_total(typed) {
+        let total = match BlankInitiative::Roll.total(typed) {
             Ok(total) => total,
             Err(reason) => {
                 self.error = Some(reason.into());

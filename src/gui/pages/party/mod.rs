@@ -111,7 +111,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
         .app
         .encounters
         .run()
-        .filter(|run| run.page.sheet_page() == 2 && run.sheet_for == Some(run.panel_row()))
+        .filter(|run| run.page.sheet_page == 2 && run.sheet_for == Some(run.panel_row()))
         .and_then(|run| Some((run.id(), run.sheet.as_ref()?.definition.splat_id)));
     if state.run_reader != run_reader {
         state.run_reader = run_reader;

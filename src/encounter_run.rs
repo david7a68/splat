@@ -9,12 +9,12 @@ pub use splat_campaign::encounter_run::effect;
 mod fight;
 use fight::{Fight, save};
 use save::{SaveMove, Saving};
+#[path = "encounter_run/arrivals.rs"]
+pub mod arrivals;
 #[path = "encounter_run/loot.rs"]
 pub mod loot;
-#[path = "encounter_run/messages.rs"]
-pub mod messages;
-#[path = "encounter_run/notice.rs"]
-pub mod notice;
+#[path = "encounter_run/notes.rs"]
+pub mod notes;
 #[path = "encounter_run/rolling.rs"]
 pub mod rolling;
 #[path = "encounter_run/start.rs"]
@@ -239,209 +239,6 @@ impl Run {
 pub use splat_session_records::encounters::PlannedGroups;
 
 pub use splat_content_ui::roster::{FaultKind, GroupMember, MemberFault, RunGroup, grouped_number};
-/// A campaign's groups, as one run sorts them.
-#[derive(Debug, Default)]
-pub struct OfferedGroups {
-    pub own: Vec<Arc<RunGroup>>,
-    pub any: Vec<Arc<RunGroup>>,
-}
-/// Arrivals' groups (`keep_arrival_offer`): every offered group in Find a group's list
-/// (`kit::Picker`), and the ones that show as rows, in one ordered list with their headings
-/// (`items`): this encounter's, tonight's plan's, then the ones the DM chose, each once. The
-/// panel draws only the items in view. Made once for each read of the groups or change of the
-/// plan, never at a frame: a campaign's groups can be thousands.
-#[derive(Default)]
-pub struct ArrivalOffer {
-    /// What the rows and the list were made from: the groups' read, the run's encounter and the
-    /// plan's group IDs.
-    made: Option<(
-        crate::design::memo::Revision,
-        Uuid,
-        crate::design::memo::Revision,
-    )>,
-    /// The groups for this encounter.
-    own: Vec<Uuid>,
-    /// The groups for any encounter that tonight's plan names.
-    planned: Vec<Uuid>,
-    /// The groups the DM chose in Find a group that show for no other reason, newest first.
-    picks: Vec<Uuid>,
-    /// Every offered group, in the read's order, with its name index: Find a group's list.
-    pub choices: Arc<splat_content::matching::choices::ChoiceList<Uuid>>,
-    by_id: std::collections::HashMap<Uuid, Arc<RunGroup>>,
-    /// The rows in their order, with their headings: the one list the panel draws.
-    items: Vec<ArrivalItem>,
-    /// Moves on with each change of the list or of the rows: the picker's revision, and the
-    /// panel's cue to lay its rows out again.
-    pub serial: u64,
-    /// A plan row requested before the Groups panel loaded its list.
-    pub requested: Option<Uuid>,
-    /// The shortest distinguishing folder for equal names.
-    details: std::collections::HashMap<Uuid, String>,
-}
-
-/// One item of Arrivals' rows: a heading with its count, or a group.
-#[derive(Clone)]
-pub enum ArrivalItem {
-    Heading(&'static str, usize),
-    Group(Arc<RunGroup>),
-}
-
-impl ArrivalOffer {
-    /// Make the rows and the list again when the groups, the encounter or the plan changed.
-    /// A chosen group that is no longer offered, or that now shows for another reason, goes
-    /// from the chosen ones.
-    pub fn keep(
-        &mut self,
-        groups: Option<&Arc<Vec<Arc<RunGroup>>>>,
-        revision: crate::design::memo::Revision,
-        source: Uuid,
-        planned: &PlannedGroups,
-    ) {
-        let inputs = (revision, source, planned.revision());
-        if self.made == Some(inputs) {
-            return;
-        }
-        self.made = Some(inputs);
-        let offered = groups.map_or_else(OfferedGroups::default, |groups| {
-            OfferedGroups::of(groups, source)
-        });
-        self.planned = offered
-            .any
-            .iter()
-            .filter(|group| planned.contains(&group.id))
-            .map(|group| group.id)
-            .collect();
-        self.own = offered.own.iter().map(|group| group.id).collect();
-        let all: Vec<Arc<RunGroup>> = offered.own.iter().chain(&offered.any).cloned().collect();
-        self.choices = Arc::new(splat_content::matching::choices::ChoiceList::new(
-            all.iter()
-                .map(|group| (group.id, group.name.clone(), Some(group.path.clone()))),
-        ));
-        self.details.clear();
-        let mut counts = std::collections::HashMap::new();
-        let mut shared = Vec::new();
-        for group in &all {
-            if self
-                .choices
-                .get(&group.id)
-                .is_some_and(|row| row.detail.is_some())
-            {
-                let path = crate::design::layout::picker_folder(&group.path, &group.name)
-                    .unwrap_or(&group.path);
-                let suffixes: Vec<_> = path
-                    .rmatch_indices('/')
-                    .map(|(at, _)| &path[at + 1..])
-                    .chain(std::iter::once(path))
-                    .collect();
-                let name = group.name.to_lowercase();
-                for &suffix in &suffixes {
-                    *counts.entry((name.clone(), suffix)).or_insert(0) += 1;
-                }
-                shared.push((group, name, suffixes));
-            }
-        }
-        for (group, name, suffixes) in shared {
-            let detail = suffixes
-                .into_iter()
-                .find(|suffix| counts.get(&(name.clone(), *suffix)) == Some(&1))
-                .unwrap_or(&group.path);
-            self.details.insert(group.id, detail.to_owned());
-        }
-        self.by_id = all.into_iter().map(|group| (group.id, group)).collect();
-        self.order();
-    }
-
-    pub fn label(&self, group: &RunGroup) -> String {
-        match self.details.get(&group.id) {
-            Some(detail) => format!("{} · {detail}", group.name),
-            None => group.name.clone(),
-        }
-    }
-
-    /// The rows again, from the three sets: each group once, under its heading.
-    fn order(&mut self) {
-        let (own, planned) = (&self.own, &self.planned);
-        let by_id = &self.by_id;
-        self.picks
-            .retain(|id| by_id.contains_key(id) && !own.contains(id) && !planned.contains(id));
-        let mut items = Vec::new();
-        for (heading, ids) in [
-            ("For this encounter", own),
-            ("In tonight’s plan", planned),
-            ("From group search", &self.picks),
-        ] {
-            let groups: Vec<&Arc<RunGroup>> = ids.iter().filter_map(|id| by_id.get(id)).collect();
-            if groups.is_empty() {
-                continue;
-            }
-            items.push(ArrivalItem::Heading(heading, groups.len()));
-            items.extend(groups.into_iter().cloned().map(ArrivalItem::Group));
-        }
-        self.items = items;
-        self.serial += 1;
-    }
-
-    /// The rows in their order, with their headings.
-    pub fn items(&self) -> &[ArrivalItem] {
-        &self.items
-    }
-
-    /// The place of group `id`'s row in `items`, if it shows: one look over the rows, made
-    /// only for a pick.
-    pub fn item_of(&self, id: Uuid) -> Option<usize> {
-        self.items
-            .iter()
-            .position(|item| matches!(item, ArrivalItem::Group(group) if group.id == id))
-    }
-
-    /// The groups the DM chose that show for no other reason, newest first.
-    pub fn picks(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
-        self.picks.iter().filter_map(|id| self.by_id.get(id))
-    }
-
-    /// Every offered group.
-    pub fn len(&self) -> usize {
-        self.by_id.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.by_id.is_empty()
-    }
-
-    /// Whether any group shows as a row.
-    pub fn has_rows(&self) -> bool {
-        !self.items.is_empty()
-    }
-}
-
-impl Run {
-    /// Find a group and a plan link both reveal the row and focus its total.
-    pub fn pick_group(&mut self, id: Uuid) {
-        let offer = &mut self.arrival_offer;
-        if !offer.by_id.contains_key(&id) {
-            return;
-        }
-        if !offer.own.contains(&id) && !offer.planned.contains(&id) && !offer.picks.contains(&id) {
-            offer.picks.insert(0, id);
-            offer.order();
-        }
-        self.page.focus = Some(FocusTarget::Arrival(ad_hoc::ArrivalFocus::Group(id)));
-    }
-}
-
-impl OfferedGroups {
-    pub fn of(groups: &[Arc<RunGroup>], encounter: Uuid) -> Self {
-        let mut offered = Self::default();
-        for group in groups {
-            match group.encounter {
-                None => offered.any.push(group.clone()),
-                Some(owner) if owner == encounter => offered.own.push(group.clone()),
-                Some(_) => {}
-            }
-        }
-        offered
-    }
-}
 /// One creature of an encounter group: at full HP, on the group's side unless it says
 /// otherwise. A run needs known HP once combat begins, so a creature with none is refused.
 fn group_member(
@@ -509,25 +306,6 @@ impl ArrivalName {
     }
 }
 
-/// The state, groups and scale an answer in Arrivals was worked out from: the count of steps
-/// kept or taken back, and the revisions of the two reads (never an address, which a freed read
-/// can hand to the next one).
-type ArrivalKey = (
-    u64,
-    crate::design::memo::Revision,
-    crate::design::memo::Revision,
-);
-/// What an Arrivals line says comes from the run's steps, the groups' read and the scale's read
-/// (ruling M6: the owner's revisions, never a hash of the line's parts).
-type ArrivalLineKey = (
-    crate::design::memo::Revision,
-    crate::design::memo::Revision,
-    crate::design::memo::Revision,
-);
-/// What each group would make the fight, with the XP its members on the other side add.
-/// Per group: the fight it makes (with its word: groups without one are not listed) and the
-/// XP it adds.
-pub(crate) type ArrivalWords = BTreeMap<Uuid, (crate::difficulty::Difficulty, u64)>;
 /// Each carried player's place in the roster, and HP and temporary HP from their sheet.
 type SheetValues = Vec<(usize, Option<i64>, i64)>;
 /// A fresh Setup can follow a change of session only while the player
@@ -668,19 +446,7 @@ pub struct Run {
     /// Each character's cached portrait, by D&D Beyond ID.
     portraits: BTreeMap<String, Option<PathBuf>>,
     portraits_read: Option<Instant>,
-    /// What each group in Arrivals would make the fight, with the XP its members on the other
-    /// side add, worked out for one `revision`, one read of the groups and one scale. Never saved.
-    arrival_words: Option<(ArrivalKey, ArrivalWords)>,
-    /// Arrivals' difficulty lines, fitted and kept by group (point 1 of the round 29 review):
-    /// this run's own, so they die with it and no other run reads them.
-    arrival_lines: crate::difficulty::Kept<Uuid, Option<crate::difficulty::Fitted>, ArrivalLineKey>,
-    /// The groups' revision that `arrival_lines` was last trimmed to.
-    arrival_lines_seen: Option<crate::design::memo::Revision>,
-    /// Arrivals' rows and its Find a group list (`keep_arrival_offer`).
-    pub arrival_offer: ArrivalOffer,
-    /// How often frames asked for the Arrivals words, and how often they were worked out.
-    #[cfg(any(test, feature = "test-support"))]
-    arrival_counts: (usize, usize),
+    pub arrival_offer: arrivals::ArrivalOffer,
     /// The Encounters page's snapshot that `groups` and `scale` came from (`set_reads`).
     reads_from: Option<Uuid>,
     /// A new revision with each new read of `groups` (a reload replaces it, also while
@@ -688,10 +454,6 @@ pub struct Run {
     groups_read: crate::design::memo::Revised<()>,
     /// A new revision with each new read of `scale`.
     scale_read: crate::design::memo::Revised<()>,
-    /// The tie's Move words (`move_choice`) for the arrival's and the passed row's names, made
-    /// once for them: an unchanged frame builds no form. Replaced when another tie shows.
-    /// Never saved.
-    tie_choice: Option<(String, String, crate::design::outcome::ChoiceWords)>,
     /// Never saved.
     pub carried: Option<CarriedHp>,
     pub rest_order: u64,
@@ -731,8 +493,8 @@ pub struct Run {
     /// taken by `note_sync_changes` for its notice (FJ1).
     removed_steps: usize,
     pub notice_summary: Option<String>,
-    inline_totals: BTreeMap<String, String>,
-    correct_totals: BTreeMap<String, String>,
+    /// Initiative totals typed and not set yet, by the key of the row they are for.
+    totals: std::collections::HashMap<String, String>,
     pub setup_inputs: BTreeMap<usize, String>,
     /// The recording needs a look, shown where the run's notices go, so nothing moves.
     pub recording_notice: Option<&'static str>,
@@ -1333,16 +1095,10 @@ impl Run {
             draft_owner: id,
             portraits: BTreeMap::new(),
             portraits_read: None,
-            arrival_words: None,
-            arrival_lines: crate::difficulty::Kept::default(),
-            arrival_lines_seen: None,
-            #[cfg(any(test, feature = "test-support"))]
-            arrival_counts: (0, 0),
-            arrival_offer: ArrivalOffer::default(),
+            arrival_offer: Default::default(),
             reads_from: None,
             groups_read: crate::design::memo::Revised::new(()),
             scale_read: crate::design::memo::Revised::new(()),
-            tie_choice: None,
             carried: None,
             rest_order: 0,
             standalone: None,
@@ -1364,8 +1120,7 @@ impl Run {
             notice_changes: 0,
             removed_steps: 0,
             notice_summary: None,
-            inline_totals: BTreeMap::new(),
-            correct_totals: BTreeMap::new(),
+            totals: Default::default(),
             recording_notice: None,
             copy_label: None,
             account_status: None,
@@ -1525,7 +1280,7 @@ impl Run {
         if self.ended() {
             return;
         }
-        self.page.request_close_lookup();
+        self.page.wants_side_closed = true;
         match input {
             DraftInput::Row(index, field) => {
                 self.select(index);
@@ -2170,7 +1925,7 @@ impl Run {
         if index < self.fight.rows().len() {
             self.select(index);
             self.page.show(Panel::Reference);
-            self.page.scroll();
+            self.page.scroll = true;
         }
     }
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
@@ -2321,7 +2076,7 @@ impl Run {
         if let Some(current) = self.current() {
             self.page.follow_turn(current);
         }
-        self.page.scroll();
+        self.page.scroll = true;
         self.clear_targets();
         self.dock.step(rolling::Move::Turn);
     }
@@ -2423,11 +2178,11 @@ impl Run {
             // A new action or amount already belongs to the row that prepared it.
             if undo_turn {
                 self.interrupted = None;
-                if self.page.follows_turn()
+                if self.page.follows_turn
                     && self.armed().is_none()
                     && self.amount().is_empty()
                     && self.keyboard_mark().is_none()
-                    && self.page.halved().is_empty()
+                    && self.page.halved.is_empty()
                 {
                     self.follow_turn();
                 }
@@ -2500,14 +2255,13 @@ impl Run {
         let keys: BTreeSet<&str> = self.fight.rows().iter().map(|p| p.key.as_str()).collect();
         if self
             .page
-            .effect_open()
+            .effect_open
+            .as_deref()
             .is_some_and(|key| !keys.contains(key))
         {
-            self.page.edit_effect(None);
+            self.page.effect_open = None;
         }
-        for totals in [&mut self.inline_totals, &mut self.correct_totals] {
-            totals.retain(|key, _| keys.contains(key.as_str()));
-        }
+        self.totals.retain(|key, _| keys.contains(key.as_str()));
         if let Some(FocusTarget::Row(key, _)) = &self.page.focus
             && !keys.contains(key.as_str())
         {
@@ -2526,17 +2280,6 @@ impl Run {
 }
 
 impl Run {
-    /// True when a sheet made the newest Undo step.
-    fn undo_from_sheet(&self) -> bool {
-        self.fight
-            .history()
-            .last()
-            .is_some_and(|step| step.from_sheet)
-    }
-    /// The words of the newest step's label that name what it acted on (`describe_named`).
-    fn undo_target(&self) -> Option<&str> {
-        self.fight.history().last()?.target.as_deref()
-    }
     pub fn undo_label(&self) -> String {
         self.last_step().map_or_else(
             || "Undo".to_owned(),
@@ -2662,8 +2405,8 @@ impl Run {
         } else {
             Panel::Reference
         });
-        self.page.scroll();
-        self.page.request_close_lookup();
+        self.page.scroll = true;
+        self.page.wants_side_closed = true;
         Some(index)
     }
     /// The character whose sheet the side panel wants, if its participant is linked: the
@@ -3845,7 +3588,7 @@ impl Run {
         run.rest_order = saved.rest_order;
         run.page.show(panel);
         run.keep_party_synced = saved.keep_party_synced;
-        run.page.scroll();
+        run.page.scroll = true;
         run.reopened = true;
         Ok(run)
     }
@@ -6640,7 +6383,7 @@ mod tests {
 
         run.undo();
         assert_eq!(
-            run.page.panel(),
+            run.page.panel,
             Panel::Reference,
             "undo an ending returns to Reference"
         );
@@ -8106,7 +7849,7 @@ mod tests {
         run.page.add_target(1);
         run.page.mark_half(1, true);
         run.next_turn();
-        assert!(run.page.also().is_empty() && run.page.halved().is_empty());
+        assert!(run.page.also.is_empty() && run.page.halved.is_empty());
         // Committing a turn also resets the keyboard without any page handler.
         run.step_key_row(-1);
         run.edit_amount("5".into());
@@ -8121,7 +7864,7 @@ mod tests {
         run.edit_amount("7".into());
         run.redo();
         assert_eq!(run.current(), Some(2));
-        assert_eq!(run.page.selected(), 2);
+        assert_eq!(run.page.selected, 2);
         assert_eq!(run.key_row(), 2);
         assert!(run.dock.amount.is_empty());
         // Even if the two meet, one target takes one amount.
@@ -8410,10 +8153,10 @@ mod tests {
     fn a_ctrl_click_on_the_selected_row_gives_the_selection_to_another_target() {
         let mut run = run();
         run.toggle_target(1);
-        assert!(run.page.also().contains(&1));
+        assert!(run.page.also.contains(&1));
         run.toggle_target(0);
-        assert_eq!(run.page.selected(), 1);
-        assert!(run.page.also().is_empty());
+        assert_eq!(run.page.selected, 1);
+        assert!(run.page.also.is_empty());
     }
     #[test]
     fn the_prep_tab_separates_a_runs_words_from_its_setup() {
@@ -10170,8 +9913,7 @@ mod tests {
         assert_eq!(run.state().log, before_log);
         assert_eq!(run.current(), Some(1));
         assert_eq!(
-            run.page.selected(),
-            1,
+            run.page.selected, 1,
             "a row that went away moves to the current turn"
         );
         assert!(run.setup_inputs.is_empty() && run.syncs().is_empty());

@@ -1,44 +1,13 @@
-//! What the run's views read and do (the GPUI views are `gui::pages::run`): the words, sizes and
-//! columns of the rows, the presses of the run's messages, the Arrivals words, the close
-//! dialog's words, the Undo forms and the keys, and the other effects of a participant.
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{
-    Command, Fight, FocusTarget, Participant, PartySync, Phase, RowFocus, Run, SHEET_SOURCE,
-    UNDO_NOT_KEPT,
-};
-use crate::{
-    combat_sync::SyncState,
-    design::{self, Status, colors, icons, reader as style},
-    encounter_settings::{Grouping, GroupingWords},
-};
-use splat::content::overrides::{BY_HAND, Row};
-use splat::content::{Entry, Reference, sides::Role};
-#[cfg(test)]
-use std::sync::Arc;
-use uuid::Uuid;
-
-/// Why Setup's `Heal` did nothing.
-pub const HEAL_AMOUNT: &str = "Type a whole number above 0 to heal.";
-/// Why Setup's `Heal` does nothing at full HP.
-pub const HEAL_FULL: &str = "Already at full HP.";
+//! What the run's page asks and does: the words of a row, the targets, the keyboard's row and the
+//! typed fields.
+use super::{Command, Fight, FocusTarget, Panel, Participant, PartySync, Phase, RowFocus, Run};
+use crate::combat_sync::SyncState;
+use crate::design::{self, Status, colors, icons};
+use crate::encounter_settings::Grouping;
 pub const READ_ALOUD: &str = "Read-aloud and notes";
-/// FI10: Arrivals says what the fight becomes when a group joins.
-pub const FIGHT_AFTER: &str = "Fight after: ";
-/// Two lines of controls in a frame.
-pub const DOCK_HEIGHT: f32 = 36.0 + 4.0 + 28.0 + 8.0;
-/// Room for the note under a long roster, past the scroll area's clip margin.
-pub const OVERFLOW_LINE: f32 = 22.0;
-/// X7: what the Conditions tab records, and what Splat does with a time the DM types.
 pub const CONDITIONS_HELP: &str = "Bless 10 rounds counts down by itself.";
 pub const CONDITIONS_HINT: &str = "No HP, AC or roll changes by itself. A time you type counts down at the end of that creature’s turn: Bless 10 rounds goes from 10 to 9. Add “, start of turn” or “, end of Mara’s turn” to count on another turn, or type “Lair action at 20” for a reminder at that count. Other effects stay local and do not sync.";
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// How many times a group row scanned the run's participants for that group's joins.
-    static GROUP_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Read the active condition and choose its toggle command in one lookup.
 pub fn condition_toggle<'a>(
     p: &'a Participant,
     index: usize,
@@ -52,10 +21,7 @@ pub fn condition_toggle<'a>(
     }
 }
 
-/// The effects and unofficial conditions the Conditions tab lists under `Other effects`, by
-/// their place: an effect whose count the toggles show stays on its toggle.
-/// An effect moved by a turn says which (`Condition::clock_words`), with `name_of` giving a
-/// participant's name by its key: `Hold Person 9 · goes down at the end of Mara’s turn`.
+/// The effects and unofficial conditions that have no toggle, by their place.
 pub fn other_effects(
     p: &Participant,
     name_of: impl Fn(&str) -> Option<String>,
@@ -74,7 +40,7 @@ pub fn other_effects(
         .collect()
 }
 
-/// `Other effect…`'s words, added: an Exhaustion level sets the level of the one it has.
+/// A typed Exhaustion level replaces the one that the row has.
 fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
     let exhausted = p
         .conditions
@@ -88,186 +54,7 @@ fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command
     }
 }
 
-/// What happens when this initiative field is empty.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum BlankInitiative {
-    Roll,
-    Side,
-    Required,
-}
-
-impl BlankInitiative {
-    pub fn placeholder(self) -> &'static str {
-        match self {
-            Self::Roll => "Roll",
-            Self::Side => "Side",
-            Self::Required => "Total",
-        }
-    }
-
-    pub fn hint(self) -> &'static str {
-        match self {
-            Self::Roll => "Blank rolls initiative",
-            Self::Side => "Leave blank to use the side’s initiative.",
-            Self::Required => "No initiative bonus. Type a total.",
-        }
-    }
-
-    pub(super) fn total(self, text: &str) -> Result<Option<i64>, &'static str> {
-        arrival_total(text).map_err(|why| match self {
-            Self::Roll => why,
-            Self::Side => "Enter a whole number, or clear the field to use the side’s initiative.",
-            Self::Required => "Enter a whole number.",
-        })
-    }
-}
-
-/// Invalid text must never silently request a roll.
-pub(super) fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
-    let text = text.trim();
-    if text.is_empty() {
-        Ok(None)
-    } else {
-        design::parse_signed(text)
-            .map(Some)
-            .ok_or("Enter a whole number, or clear the field to roll.")
-    }
-}
-
-/// Every smallest `Fight after: …` an Arrivals heading can show: each difficulty word and
-/// each reason. The heading reserves the widest of them (point 3 of the fourth review).
-pub const WIDEST_ANSWERS: [&str; 6] = [
-    "Fight after: Low",
-    "Fight after: Moderate",
-    "Fight after: High",
-    "Fight after: Above High",
-    "Fight after: XP not known",
-    "Fight after: Level not known",
-];
-
-/// How one Arrivals heading shares its width (points 2 and 3 of the round 29 reviews). The
-/// heading holds the title and the difficulty line only: a group's join status (`Added in
-/// round 1`, `For …`, `Changed`) has ONE place in every group, its member line (FB12, AM8), so
-/// no heading gives a fact of its line to a status and every heading gives way in one order.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HeadingSplit {
-    /// The title's room.
-    pub title: f32,
-    /// The difficulty line's room.
-    pub room: f32,
-    /// The line has its own line under the heading.
-    pub below: bool,
-}
-
-/// `whole` is the heading's width, `title` the whole title's, `floor` its first word with `…`
-/// (or the whole title when shorter), and `widest` the widest smallest `Fight after: …` the row
-/// can show. R1: beside the title or on its own line is decided by `widest` (fourth review), so
-/// a change of difficulty never moves the answer or Add; the title shortens to leave `widest`,
-/// never below `floor`. Where even `floor` and the answer do not fit together (the rule for the
-/// boundary), the answer takes its own line under the heading at the whole width, and the title
-/// keeps the heading.
-pub fn heading_split(whole: f32, title: f32, floor: f32, widest: f32) -> HeadingSplit {
-    if whole < floor + design::L + widest {
-        return HeadingSplit {
-            title: title.min(whole),
-            room: whole,
-            below: true,
-        };
-    }
-    let title = title.min(whole - design::L - widest).max(floor);
-    HeadingSplit {
-        title,
-        room: whole - title - design::L,
-        below: false,
-    }
-}
-
-/// The repair a group's fault in Arrivals offers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GroupRepair {
-    /// Choose the package with the creature (Campaign → Packages).
-    Packages,
-    /// Open the group's editor.
-    EditGroup,
-}
-
-/// An Arrivals heading, fitted for a view that measures its own words (`Run::arrival_heading`).
-pub struct ArrivalHeading {
-    /// How the title and the line share the heading.
-    pub split: HeadingSplit,
-    /// The `Fight after: …` line at its room, or none (the group's totals show instead).
-    pub line: Option<ArrivalLine>,
-    /// The group's own facts: `Enemies · 3 members · XP 150`.
-    pub totals: String,
-    /// The line's description, for its accessible name and hover.
-    pub described: Option<String>,
-    /// The heading's hover: the group's totals, its notes, the join rule and the budget.
-    pub hover: String,
-}
-
-/// A fitted difficulty line: the muted words before the form, then the form's parts (the word
-/// in the text colour); `wrap` when the protected answer is wider than its room and wraps.
-pub struct ArrivalLine {
-    pub lead: String,
-    pub form: Vec<(String, bool)>,
-    pub wrap: bool,
-}
-
-/// The words of a blocked Add whose group would roll with no bonus (R35: the same value gives
-/// the lock and the painted words).
-const NO_BONUS: &str = "The first member has no initiative bonus. Type a total.";
-
-/// Why a group's Add, its drop and its Enter do not run now (R35, ruling M1). This ONE value
-/// gives the lock, the hover and the accessible description, and the painted words: the
-/// group row shows either the member faults or its own reason for waiting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AddWaits<'a> {
-    /// The group's own faults (`RunGroup::problem`).
-    Faults(&'a str),
-    /// The typed total cannot be read (`arrival_total`).
-    Total(&'static str),
-    /// The total is blank, so the group rolls, and its first member has no bonus to roll with.
-    NoBonus,
-}
-
-impl<'a> AddWaits<'a> {
-    fn words(self) -> &'a str {
-        match self {
-            Self::Faults(words) => words,
-            Self::Total(words) => words,
-            Self::NoBonus => NO_BONUS,
-        }
-    }
-}
-
-/// A group whose members' changes make another creature says `Changed`, with its muted pencil,
-/// after its members (FJ5). The no-break space keeps the two on one line.
-pub fn changed_mark(group: &super::RunGroup) -> Option<String> {
-    group
-        .members
-        .iter()
-        .any(|member| member.overrides.changes_creature())
-        .then(|| format!("{}\u{a0}Changed", icons::CHANGED))
-}
-
-pub fn arrival_add_word(group: &super::RunGroup) -> String {
-    if group.warnings.is_empty() {
-        "Add".to_owned()
-    } else {
-        format!("Add {}", group.joinable_count())
-    }
-}
-
-/// FL4: the line under a pending sync block's heading in the ended view. The heading above it
-/// names the character, and `Stop sync` for the fight is the way to close now, so the line
-/// says only what waits and that it needs no step (two lines at 960, not three).
-const PENDING_WORDS: &str =
-    "Its changes have not reached D&D Beyond yet. Splat tries again by itself.";
-
-/// FL4, AL2, FL2, SL3 (iter-29 G178): the pending line names what waits, from the values that
-/// Splat would send and D&D Beyond does not have yet: `Its change to 49/62 HP has not reached
-/// D&D Beyond yet. Splat tries again by itself.` HP has the form of the conflict's buttons.
-/// With nothing to compare, the general words.
+/// What Splat would send and D&D Beyond does not have yet.
 pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
     if sync.awaiting_action() {
         return "D&D Beyond has not confirmed this request. Check the sheet before trying again."
@@ -285,7 +72,6 @@ pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
         if sheet == Some(value) {
             continue;
         }
-        // HP holds two values; each one that waits is named, and only those (Astra, PR 371).
         if key == "hp" {
             let field = |value: Option<&serde_json::Value>, name: &str| {
                 value.and_then(|value| value[name].as_i64())
@@ -319,7 +105,7 @@ pub fn pending_words(sync: &crate::combat_sync::CombatSync) -> String {
     }
     let tail = "D&D Beyond yet. Splat tries again by itself.";
     match changed.as_slice() {
-        [] => PENDING_WORDS.to_owned(),
+        [] => format!("Its changes have not reached {tail}"),
         [one] => format!("Its change to {one} has not reached {tail}"),
         [first @ .., last] => format!(
             "Its changes to {} and {last} have not reached {tail}",
@@ -379,7 +165,7 @@ pub fn sync_status(state: SyncState) -> Status<'static> {
     }
 }
 
-/// The key held on a click of a live row (`Run::row_click`).
+/// The key held on a click of a live row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowClick {
     Plain,
@@ -387,96 +173,24 @@ pub enum RowClick {
     Ctrl,
 }
 
-/// A press on the Exhaustion stepper (`Run::step_exhaustion`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExhaustionStep {
-    Raise,
-    Lower,
-}
-
-pub fn raise_exhaustion_blocked(level: u8) -> Option<&'static str> {
-    (level >= EXHAUSTION_MAX).then_some("Exhaustion stops at 6.")
-}
-
-/// Only the field that opened this edit may cancel it. A callback from an older
-/// field is stale even when the same row has been opened again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InlineInitiative {
-    pub(super) row: usize,
-    instance: Uuid,
-}
-
-/// A dismissed roster edit may be resumed in the roster, but only the
-/// field that owns a draft can submit it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TotalField {
-    Roster,
-    Correct,
-}
-
-pub enum InitiativeEvent<'a> {
-    Edit(&'a str),
-    Submit,
-    Blur,
-    Cancel,
-}
-
-impl InlineInitiative {
-    pub fn handle(self, run: &mut Run, event: InitiativeEvent<'_>) {
-        if run.page.live_initiative() != Some(self) {
-            return;
-        }
-        match event {
-            InitiativeEvent::Edit(words) => run.edit_total(self.row, TotalField::Roster, words),
-            InitiativeEvent::Submit => run.submit_total(self.row, TotalField::Roster),
-            InitiativeEvent::Blur if Run::invalid_total(&run.total_text(self.row)) => {}
-            InitiativeEvent::Blur => run.close_total(),
-            InitiativeEvent::Cancel => {
-                run.inline_totals.remove(&run.fight.rows()[self.row].key);
-                run.close_total();
-            }
-        }
-    }
-}
-
 impl Run {
-    /// One press on a row's Exhaustion stepper, as one Undo step: Raise adds a level and
-    /// stops at the highest with the reason; Lower takes one off, and at level 1 takes
-    /// Exhaustion away. A row with no Exhaustion has no stepper, so nothing changes.
-    ///
-    /// ```compile_fail
-    /// // A page does not set a level itself, past the highest or not: it presses the stepper.
-    /// let _ = splat_encounters_ui::encounter_run::view::set_exhaustion(0, 7);
-    /// ```
-    pub fn step_exhaustion(&mut self, index: usize, step: ExhaustionStep) {
-        let Some((at, level)) = self.fight.rows().get(index).and_then(|p| {
-            p.conditions
-                .iter()
-                .position(|c| c.name().starts_with("Exhaustion"))
-                .map(|at| (at, exhaustion_level(p.conditions[at].name())))
-        }) else {
+    /// Raise or lower the Exhaustion of a row that has one.
+    pub fn step_exhaustion(&mut self, index: usize, up: bool) {
+        let conditions = &self.fight.rows()[index].conditions;
+        let at = conditions
+            .iter()
+            .position(|c| c.name().starts_with("Exhaustion"));
+        let Some(at) = at else {
             return;
         };
-        let command = match step {
-            ExhaustionStep::Raise => {
-                if let Some(reason) = raise_exhaustion_blocked(level) {
-                    self.error = Some(reason.into());
-                    return;
-                }
-                set_exhaustion(index, level + 1)
-            }
-            ExhaustionStep::Lower if level <= 1 => Command::RemoveCondition(index, at),
-            ExhaustionStep::Lower => set_exhaustion(index, level - 1),
+        let level = exhaustion_level(conditions[at].name());
+        let command = match up {
+            true if level >= 6 => return,
+            true => set_exhaustion(index, level + 1),
+            false if level <= 1 => Command::RemoveCondition(index, at),
+            false => set_exhaustion(index, level - 1),
         };
         self.run_command(command);
-    }
-
-    /// The last refused Undo as a message for the footer that shows the run's result.
-    pub fn undo_refusal_message<A>(&self) -> Option<crate::design::outcome::FaultMessage<A>> {
-        use crate::design::outcome::FaultMessage;
-
-        let refusal = self.undo_refused()?;
-        Some(FaultMessage::new(&RunFault::Refused(refusal.clone())))
     }
 
     pub fn run_command(&mut self, command: Command) {
@@ -529,7 +243,7 @@ impl Run {
                 if let Some(key) = noted {
                     self.note_fields.remove(&key);
                     self.page.focus = Some(FocusTarget::Row(key, RowFocus::Note));
-                } else if follow || (self.page.lookup_open() && !keeps_keyboard) {
+                } else if follow || (self.page.lookup_open && !keeps_keyboard) {
                     self.follow_with_keyboard();
                 }
                 true
@@ -546,20 +260,20 @@ impl Run {
     /// row.
     pub fn key_row(&self) -> usize {
         self.page
-            .keyboard_row()
+            .keyboard_row
+            .as_deref()
             .and_then(|key| self.fight.row_for_key(key))
-            .unwrap_or(self.page.selected())
+            .unwrap_or(self.page.selected)
     }
 
     /// The row Ctrl+Up or Ctrl+Down moved the keyboard to, when it is not the selected row:
     /// the roster marks it.
     pub fn keyboard_mark(&self) -> Option<usize> {
-        Some(self.key_row()).filter(|row| *row != self.page.selected())
+        Some(self.key_row()).filter(|row| *row != self.page.selected)
     }
 
     fn set_key_row(&mut self, row: usize) {
-        self.page
-            .point_keyboard(self.fight.rows().get(row).map(|p| p.key.clone()));
+        self.page.keyboard_row = self.fight.rows().get(row).map(|p| p.key.clone());
     }
 
     /// Ctrl+Up and Ctrl+Down: move the keyboard's row in turn order, selecting nothing, so the
@@ -573,7 +287,7 @@ impl Run {
             .saturating_add_signed(delta)
             .min(order.len().saturating_sub(1));
         self.set_key_row(order[next]);
-        self.page.scroll();
+        self.page.scroll = true;
     }
 
     /// Space: the keyboard's row joins the targets of one amount, or leaves them.
@@ -600,12 +314,12 @@ impl Run {
     /// Keep a surviving half mark available to switch back to full damage.
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
-            && (!self.page.also().is_empty() || self.takes_half(row) || self.has_save_amount())
+            && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
             && self.is_target(row)
     }
 
     pub fn takes_half(&self, row: usize) -> bool {
-        self.page.halved().contains(&row)
+        self.page.halved.contains(&row)
     }
 
     /// Plain Enter follows Amount's sign. With an action armed and Amount empty, the armed
@@ -627,122 +341,65 @@ impl Run {
     }
 
     pub fn open_initiative(&mut self, index: usize) {
-        if index >= self.fight.rows().len() {
-            return;
+        if index < self.fight.rows().len() {
+            self.page.live_initiative = Some(index);
+            self.focus_row(index, RowFocus::InlineTotal);
         }
-        self.page.edit_initiative(InlineInitiative {
-            row: index,
-            instance: Uuid::new_v4(),
-        });
-        self.focus_row(index, RowFocus::InlineTotal);
     }
 
-    pub fn inline_initiative(&self, index: usize) -> Option<InlineInitiative> {
-        self.page.live_initiative().filter(|edit| edit.row == index)
+    fn total_pending(words: &str, committed: Option<i64>) -> bool {
+        Self::invalid_total(words) || design::parse_signed(words) != committed
     }
 
-    pub fn initiative_open(&self) -> bool {
-        self.page.live_initiative().is_some()
-    }
-
-    pub(super) fn total_pending(words: &str, committed: Option<i64>) -> bool {
-        Self::invalid_total(words) || crate::design::parse_signed(words) != committed
-    }
-
+    /// A total typed on the roster or in Correct, which is not the row's own yet.
     pub fn total_draft(&self, index: usize) -> Option<&str> {
         let key = &self.fight.rows().get(index)?.key;
-        self.inline_totals.get(key).map(String::as_str)
+        self.totals.get(key).map(String::as_str)
     }
 
     pub fn total_text(&self, index: usize) -> String {
-        self.field_total(index, TotalField::Roster)
+        let kept = || self.fight.rows()[index].initiative.map(|n| n.to_string());
+        let draft = self.total_draft(index).map(str::to_owned);
+        draft.or_else(kept).unwrap_or_default()
     }
 
-    pub fn correct_total_text(&self, index: usize) -> String {
-        self.field_total(index, TotalField::Correct)
-    }
-
-    fn field_total(&self, index: usize, field: TotalField) -> String {
+    pub fn edit_total(&mut self, index: usize, words: &str) {
         let p = &self.fight.rows()[index];
-        let totals = match field {
-            TotalField::Roster => &self.inline_totals,
-            TotalField::Correct => &self.correct_totals,
-        };
-        totals.get(&p.key).cloned().unwrap_or_else(|| {
-            p.initiative
-                .map_or_else(String::new, |value| value.to_string())
-        })
-    }
-
-    pub fn edit_correct_total(&mut self, index: usize, words: &str) {
-        self.edit_total(index, TotalField::Correct, words);
-    }
-
-    fn edit_total(&mut self, index: usize, field: TotalField, words: &str) {
-        let Some(p) = self.fight.rows().get(index) else {
-            return;
-        };
-        let totals = match field {
-            TotalField::Roster => &mut self.inline_totals,
-            TotalField::Correct => &mut self.correct_totals,
-        };
         if Self::total_pending(words, p.initiative) {
-            totals.insert(p.key.clone(), words.to_owned());
+            self.totals.insert(p.key.clone(), words.to_owned());
         } else {
-            totals.remove(&p.key);
+            self.totals.remove(&p.key);
         }
     }
 
-    fn close_total(&mut self) {
-        let _ = self.page.take_initiative();
-        if matches!(
-            self.page.focus,
-            Some(FocusTarget::Row(_, RowFocus::InlineTotal))
-        ) {
-            self.page.focus = None;
-        }
-    }
-
-    pub fn submit_correct_total(&mut self, index: usize) {
-        self.submit_total(index, TotalField::Correct);
-    }
-
-    fn submit_total(&mut self, index: usize, field: TotalField) {
-        let Some(p) = self.fight.rows().get(index) else {
-            return;
-        };
-        let key = p.key.clone();
-        let words = self.field_total(index, field);
+    pub fn submit_total(&mut self, index: usize) {
+        let words = self.total_text(index);
         if Self::invalid_total(&words) {
             return;
         }
-        if let Some(total) = crate::design::parse_signed(&words)
-            && p.initiative != Some(total)
+        let total = design::parse_signed(&words);
+        if total.is_some()
+            && total != self.fight.rows()[index].initiative
+            && !self.try_command(Command::Initiative(index, total))
         {
-            self.run_command(Command::Initiative(index, Some(total)));
-            if self.fight.rows()[index].initiative != Some(total) {
-                return;
-            }
+            return;
         }
-        // Both editors can hold a draft. End the other one only if it
-        // now agrees with the committed value.
-        let committed = self.fight.rows()[index].initiative;
-        for (owner, totals) in [
-            (TotalField::Roster, &mut self.inline_totals),
-            (TotalField::Correct, &mut self.correct_totals),
-        ] {
-            if owner == field
-                || totals
-                    .get(&key)
-                    .is_some_and(|text| !Self::total_pending(text, committed))
-            {
-                totals.remove(&key);
-            }
-        }
-        if field == TotalField::Roster {
-            self.close_total();
-        }
+        self.totals.remove(&self.fight.rows()[index].key);
+        self.page.live_initiative = None;
         self.page.return_to_side();
+    }
+
+    /// The field on row `index` lost the keyboard. A total that is no number stays in view.
+    pub fn leave_total(&mut self, index: usize) {
+        if self.page.live_initiative == Some(index) && !Self::invalid_total(&self.total_text(index))
+        {
+            self.page.live_initiative = None;
+        }
+    }
+
+    pub fn cancel_total(&mut self, index: usize) {
+        self.totals.remove(&self.fight.rows()[index].key);
+        self.page.live_initiative = None;
     }
 
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
@@ -780,7 +437,7 @@ impl Run {
     }
 
     /// Add or take back one row, for one amount on several targets.
-    pub(super) fn toggle_target(&mut self, index: usize) {
+    pub fn toggle_target(&mut self, index: usize) {
         if self.is_target(index) {
             if !self.page.remove_target(index) {
                 return;
@@ -800,8 +457,8 @@ impl Run {
     /// state, so a Ctrl+click never does both.
     pub fn row_click(&mut self, index: usize, click: RowClick) {
         // A click on another row can leave focus in the field.
-        if let Some(edit) = self.page.live_initiative().filter(|edit| edit.row != index) {
-            edit.handle(self, InitiativeEvent::Blur);
+        if let Some(open) = self.page.live_initiative.filter(|open| *open != index) {
+            self.leave_total(open);
         }
         let mode = match click {
             RowClick::Plain => None,
@@ -863,7 +520,7 @@ impl Run {
 
     /// Before the first target is chosen the caster holds the card, but takes no damage.
     pub fn is_target(&self, row: usize) -> bool {
-        (row == self.page.selected() || self.page.also().contains(&row))
+        (row == self.page.selected || self.page.also.contains(&row))
             && (Some(row) != self.save_caster() || self.dock.saves.contains_key(&row))
     }
 
@@ -885,7 +542,7 @@ impl Run {
             return fixed;
         }
         let exact = self.save_caster().is_some()
-            && self.page.also().is_empty()
+            && self.page.also.is_empty()
             && self.dock.amount_source == super::rolling::AmountSource::Action;
         if self.takes_half(row) && !exact {
             amount / 2
@@ -906,15 +563,14 @@ impl Run {
     pub fn select(&mut self, index: usize) {
         self.page.reveal_card();
         self.selection_left_save();
-        if self.page.selected() != index || !self.page.also().is_empty() || self.page.lookup_open()
-        {
+        if self.page.selected != index || !self.page.also.is_empty() || self.page.lookup_open {
             self.dock.step(super::rolling::Move::TargetsChanged {
-                fresh: self.page.lookup_open(),
+                fresh: self.page.lookup_open,
             });
         }
         self.clear_targets();
-        if self.page.selected() != index {
-            self.page.scroll();
+        if self.page.selected != index {
+            self.page.scroll = true;
         }
         self.page.select_row(index);
         self.page.focus = Some(FocusTarget::Amount);
@@ -924,7 +580,7 @@ impl Run {
     /// DM may be typing there, and a digit and Enter must never become damage. Only a click
     /// on a row or on Amount itself takes the keyboard from a panel, for one number.
     pub fn follow_with_keyboard(&mut self) {
-        if self.page.lookup_open() {
+        if self.page.lookup_open {
             self.page.focus = Some(FocusTarget::Side);
         } else {
             self.page.focus = Some(FocusTarget::Amount);
@@ -938,7 +594,7 @@ impl Run {
 
     pub fn step_selection(&mut self, delta: isize) {
         let order = &self.fight.state().order;
-        let Some(position) = order.iter().position(|i| *i == self.page.selected()) else {
+        let Some(position) = order.iter().position(|i| *i == self.page.selected) else {
             return;
         };
         let next = position
@@ -953,226 +609,11 @@ impl Run {
                 .undo_boundary()
                 .unwrap_or("Nothing to undo since the sheets changed")
         } else if self.reopened {
-            UNDO_NOT_KEPT
+            super::UNDO_NOT_KEPT
         } else {
             "Nothing to undo"
         }
     }
-
-    /// FI2: the run's one message footer, typed (round 28, package M2). The notices that come by
-    /// themselves (a changed file, an error, Undo steps that could not be read) and, in setup,
-    /// the rest and carry-over offers and their result. The pane (`Messages::pane`) places it
-    /// under the body, so a row the DM aims at never moves when one comes or goes. A stat-block
-    /// error is one of them: its whole fault wraps there, with its repair place as a choice.
-    /// Owners: the step's result is its step's (`step_results`); the reasons and notices are
-    /// worked out again each frame from the run's own state, which owns them.
-    pub fn run_messages<'f>(
-        &self,
-        frame: &'f design::outcome::PaneFrame,
-        setup: bool,
-    ) -> design::outcome::Messages<'f, RunPress> {
-        use design::outcome::{
-            Choice, FaultMessage, Lost, MessageChoice, Messages, Notice, Said, UndoStep,
-        };
-        let mut messages = Messages::new();
-        let disk = self.has_disk_conflict();
-        let saved_hp = if setup {
-            self.saved_hp()
-        } else {
-            super::SavedHp::None
-        };
-        let rest = saved_hp == super::SavedHp::Offered;
-        let used = saved_hp == super::SavedHp::Used;
-        // The result of the DM's own press, with its Undo: the newest step's kept result.
-        if used && let Some(shown) = self.newest_step_result() {
-            messages.kept(shown.outcome(frame, |_| {
-                Said::new(crate::sentence!("Party HP set to the saved values."))
-                    .undo(UndoStep::act(super::SAVED_HP_STEP).pressed_as(RunPress::UndoStep))
-                    .into()
-            }));
-        }
-        if setup
-            && self.last_step() == Some(super::SESSION_HP_STEP)
-            && let Some(shown) = self.newest_step_result()
-        {
-            messages.kept(shown.outcome(frame, |_| {
-                Said::new(crate::sentence!("Starting HP changed with the session."))
-                    .undo(UndoStep::act(super::SESSION_HP_STEP).pressed_as(RunPress::UndoStep))
-                    .into()
-            }));
-        }
-        // X4: a recharge roll's result, until the next act. Its Undo is the header's.
-        if !setup
-            && let Some(recharged) = self.recharge_result()
-            && let Some(words) = outside_words(recharged.words.clone())
-            && let Some(shown) = self.newest_step_result()
-        {
-            messages.kept(shown.outcome(frame, |_| Said::new(words).into()));
-        }
-        let file_fault = self.fight.saving().problem();
-        let problem = file_fault.as_ref().map(|fault| fault.reason());
-        let same = self
-            .undo_refused()
-            .filter(|refusal| problem.as_ref() == Some(&refusal.reason()));
-        let same_refusal = same.is_some();
-        if let Some(words) = self.copy_failure.clone().and_then(outside_words) {
-            messages.outcome(FaultMessage::new(&RunFault::Error(words)));
-        }
-        if disk {
-            // A refused Undo and the conflict can have one cause. Keep both the
-            // conflict choices and Dismiss, which only ends the Undo's answer.
-            let words = if let Some(refusal) = same {
-                refusal.words()
-            } else {
-                problem.expect("a conflict has a cause")
-            };
-            let mut message = FaultMessage::new(&RunFault::DiskConflict(words))
-                .choice(Choice::new(
-                    MessageChoice::Choice("Save as a new file"),
-                    RunPress::SaveAsNew,
-                ))
-                .choice(Choice::new(
-                    MessageChoice::Lose("Replace the file with this fight"),
-                    RunPress::Replace,
-                ));
-            if same_refusal {
-                message = message.choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissRefusal,
-                ));
-            }
-            messages.outcome(message);
-        } else if !same_refusal && let Some(words) = problem {
-            messages.outcome(
-                FaultMessage::new(&RunFault::Error(words)).choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissSave,
-                )),
-            );
-        }
-        if let Some(error) = self.error.as_deref().filter(|_| !disk) {
-            // Astra 3 (FI11, AI1): a stat-block error says its whole fault, wrapped, with its
-            // repair place as a choice under its words. Nothing is cut.
-            let repair = error.contains(STAT_BLOCK_UNREAD);
-            let words = if repair {
-                let first = error
-                    .split_once(" Its row")
-                    .map_or(error, |(first, _)| first);
-                format!("{first} Its row still works.")
-            } else {
-                error.to_owned()
-            };
-            if let Some(words) = outside_words(words) {
-                let mut message = FaultMessage::new(&RunFault::Error(words));
-                if repair {
-                    message = message.choice(Choice::new(
-                        MessageChoice::Choice("Open Campaign packages"),
-                        RunPress::ToPackages,
-                    ));
-                }
-                messages.outcome(message.choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissError,
-                )));
-            }
-        }
-        // Issue #507: a refused Continue fight or Undo of the ending says what did not happen,
-        // why, in its diagnosis's tone (R41), and the next step, until its attempt ends.
-        if let Some((_, _, refusal)) = self.unend_refused.as_ref().filter(|_| !disk) {
-            messages.outcome(
-                FaultMessage::new(&RunFault::Refused(refusal.clone())).choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissRefusal,
-                )),
-            );
-        }
-        // #1020: a refused Undo of a step says what was not undone, why and the next step,
-        // until its attempt ends. A changed file also stops saving, so it stands beside that
-        // fault, whose choices are its next step.
-        if !(disk && same_refusal)
-            && let Some(mut refusal) = self.undo_refused().cloned()
-        {
-            if !same_refusal && let Some(shown) = &file_fault {
-                refusal = refusal.without_shared_file_detail(shown);
-            }
-            messages.outcome(
-                FaultMessage::new(&RunFault::Refused(refusal)).choice(Choice::new(
-                    MessageChoice::Dismiss(Lost::Nothing),
-                    RunPress::DismissRefusal,
-                )),
-            );
-        }
-        if setup
-            && let Some(words) = self.carry_missing()
-            && let Some(words) = outside_words(words)
-        {
-            messages.outcome(FaultMessage::new(&RunFault::Carry(words)));
-        }
-        if rest {
-            messages.outcome(
-                Notice::new(crate::sentence!("Party HP is full after the long rest.")).choice(
-                    Choice::new(
-                        MessageChoice::Choice("Use the saved HP"),
-                        RunPress::UseSaved,
-                    ),
-                ),
-            );
-        }
-        if setup
-            && !rest
-            && !used
-            && let Some((from, _)) = self.back_to_sheets()
-        {
-            messages.outcome(
-                Notice::new(crate::sentence!("Party HP carries over from {}.", from)).choice(
-                    Choice::new(
-                        MessageChoice::Choice("Use the sheets’ HP"),
-                        RunPress::UseSheets,
-                    ),
-                ),
-            );
-        }
-        messages
-    }
-
-    /// What a press in the run's footer does, in its frame. The step's Undo goes by its ticket:
-    /// a step that is gone (undone, or no longer the newest) does nothing.
-    pub fn run_press(
-        &mut self,
-        press: Option<design::outcome::Press<RunPress>>,
-        command: &mut Option<Command>,
-    ) {
-        let Some(press) = press else {
-            return;
-        };
-        match press.id {
-            RunPress::UndoStep => {
-                let Some(ticket) = press.ticket else {
-                    return;
-                };
-                // Review of PR 338: the stack's Undo takes back the newest step only, so the
-                // press of an older step's line (the body added a step in the same frame) does
-                // nothing, and its line stays. The newest step's line goes by the run's one
-                // Undo, which ends it once the step is gone (#1020).
-                let newest = self.newest_step_id();
-                if self
-                    .fight
-                    .step_results()
-                    .get_by(&ticket)
-                    .is_some_and(|result| Some(result.value().owner.step) == newest)
-                {
-                    self.undo();
-                }
-            }
-            other => {
-                if let Some(back) = self.press_message(other) {
-                    *command = Some(back);
-                }
-            }
-        }
-    }
-
-    // ---- Live -------------------------------------------------------------------
 
     /// The sync state a row shows, if this participant has one.
     pub(super) fn sync_word(&self, index: usize) -> Option<SyncState> {
@@ -1274,14 +715,15 @@ impl Run {
     }
 
     pub fn open_conditions_tab(&mut self) {
-        self.conditions_for(self.page.selected());
+        self.conditions_for(self.page.selected);
     }
 
     /// Condition controls act on the indicated participant. The HP targets
     /// remain independent, including a pending save.
     pub fn conditions_for(&mut self, row: usize) {
         self.set_key_row(row);
-        self.page.show_conditions();
+        self.page.panel = Panel::Conditions;
+        self.page.wants_side_closed = true;
         self.focus_row(row, RowFocus::Conditions);
     }
 
@@ -1314,8 +756,8 @@ impl Run {
             return;
         }
         self.effect_fields.remove(key);
-        if self.page.effect_open() == Some(key) {
-            self.page.edit_effect(None);
+        if self.page.effect_open.as_deref() == Some(key) {
+            self.page.effect_open = None;
         }
         if self.fight.state().phase == Phase::Running {
             self.follow_with_keyboard();
@@ -1323,7 +765,7 @@ impl Run {
     }
 
     pub fn open_effect_field(&mut self) {
-        self.effect_for(self.page.selected());
+        self.effect_for(self.page.selected);
     }
 
     pub fn effect_for(&mut self, row: usize) {
@@ -1334,7 +776,7 @@ impl Run {
         let key = self.fight.rows()[row].key.clone();
         self.effect_fields.entry(key.clone()).or_default();
         self.focus_row(row, RowFocus::InlineEffect);
-        self.page.edit_effect(Some(key));
+        self.page.effect_open = Some(key);
     }
 
     pub fn sync_needs_sign_in(&self) -> bool {
@@ -1493,506 +935,7 @@ impl Run {
         self.fight.apply_party_sync(plan, self.simulate_connection);
     }
 
-    // ---- Side panel -------------------------------------------------------------
-
-    /// Only the newest arrival and a tie's Move belong in the result.
-    pub fn arrival_lines<'f>(
-        &mut self,
-        messages: &mut design::outcome::Messages<'f, ArrivalPress>,
-        frame: &'f design::outcome::PaneFrame,
-    ) {
-        let said = self
-            .arrival_result_shown()
-            .then(|| self.arrival_said())
-            .flatten();
-        if let Some(said) = said
-            && let Some(shown) = self.newest_step_result()
-        {
-            messages.kept(shown.outcome(frame, |_| said.into()));
-        }
-    }
-
-    /// A press in the Arrivals footer. The tie's Move acts only while its line is the newest
-    /// step's result: a step made in the same frame (the body added another arrival) ends it,
-    /// and the press does nothing.
-    pub fn arrival_press(&mut self, press: design::outcome::Press<ArrivalPress>) {
-        let newest = self.newest_step_id();
-        let live = press.ticket.as_ref().is_some_and(|ticket| {
-            self.fight
-                .step_results()
-                .get_by(ticket)
-                .is_some_and(|shown| Some(shown.value().owner.step) == newest)
-        });
-        match press.id {
-            ArrivalPress::Move(first, before) if live => {
-                self.run_command(Command::MoveArrivalBefore(first, before));
-            }
-            ArrivalPress::Move(..) => {}
-        }
-    }
-
-    /// The revision of the groups' read (`set_reads`): a new one with each read, whatever page
-    /// was open when it came.
-    pub(super) fn groups_revision(&self) -> design::memo::Revision {
-        self.groups_read.revision()
-    }
-
-    /// The revision of the scale's read, as `groups_revision` is for the groups.
-    pub(super) fn scale_revision(&self) -> design::memo::Revision {
-        self.scale_read.revision()
-    }
-
-    /// The words of `add_waits`, for a view in any toolkit.
-    pub fn add_waits_words(&self, group: &super::RunGroup) -> Option<String> {
-        self.add_waits(group).map(|waits| waits.words().to_owned())
-    }
-
-    pub(super) fn blank_initiative(&self, side: &str, bonus: Option<i64>) -> BlankInitiative {
-        if self.joins_side(side) {
-            BlankInitiative::Side
-        } else if bonus.is_some() {
-            BlankInitiative::Roll
-        } else {
-            BlankInitiative::Required
-        }
-    }
-
-    pub fn group_blank_initiative(&self, group: &super::RunGroup) -> BlankInitiative {
-        group.leader().map_or(BlankInitiative::Roll, |leader| {
-            self.blank_initiative(&leader.side, leader.initiative_bonus)
-        })
-    }
-
-    /// Why this group's Add waits now, or `None` when it runs: its faults, then its typed total,
-    /// then a roll with no bonus. The ONE value for the button, its drop, its Enter and the
-    /// painted words (`AddWaits`).
-    fn add_waits<'g>(&self, group: &'g super::RunGroup) -> Option<AddWaits<'g>> {
-        if let Some(faults) = group.problem.as_deref() {
-            return Some(AddWaits::Faults(faults));
-        }
-        let typed = self.group_totals.get(&group.id).map_or("", String::as_str);
-        let blank = self.group_blank_initiative(group);
-        match blank.total(typed) {
-            Err(reason) => Some(AddWaits::Total(reason)),
-            Ok(None) if blank == BlankInitiative::Required => Some(AddWaits::NoBonus),
-            _ => None,
-        }
-    }
-
-    /// What each group would make the fight when it joins, for the groups whose XP is known. The
-    /// party is the characters who are present; the fight is every present creature against them.
-    /// Worked out again only after a step, a new read of the groups or of the scale.
-    pub fn arrival_words(&mut self) -> Option<&super::ArrivalWords> {
-        let key = (
-            **self.fight.revision(),
-            self.groups_revision(),
-            self.scale_revision(),
-        );
-        let (groups, scale) = (self.groups.as_ref()?, self.scale.as_ref()?);
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.arrival_counts.0 += 1;
-        }
-        if self.arrival_words.as_ref().map(|(at, _)| *at) != Some(key) {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.arrival_counts.1 += 1;
-            }
-            // Each input with the name that a missing one is called by (`Difficulty::named`).
-            let (mut party, mut foes) = (Vec::new(), Vec::new());
-            let mut characters = false;
-            for p in self.fight.rows() {
-                let role = self.fight.state().sides.role(&p.side);
-                if role == Role::Party {
-                    let level = scale.level(&p.definition);
-                    characters |= level.is_some();
-                    if p.present {
-                        party.extend(level.map(|level| (level, p.name.clone())));
-                    }
-                } else if role == Role::Foe && p.present {
-                    foes.push((
-                        crate::difficulty::creature_xp(&p.definition),
-                        p.name.clone(),
-                    ));
-                }
-            }
-            // The campaign's party stands in only for a fight with no character at all. When
-            // every character is absent, there is no party to weigh against.
-            let nobody = characters && party.is_empty();
-            let words = groups
-                .iter()
-                .filter_map(|group| {
-                    if nobody {
-                        return None;
-                    }
-                    // Each member joins on its own side; one on the party's side is an ally,
-                    // and an ally that is a character brings its level (R1, FJ3: a group of
-                    // allies says the fight after it joins too).
-                    let (mut allies, mut added) = (Vec::new(), Vec::new());
-                    for member in &group.members {
-                        let side = member.overrides.side.as_deref().unwrap_or(&group.side);
-                        let base = splat::content::overrides::Base::of(&member.entry, side);
-                        let name = member
-                            .overrides
-                            .resolve(&base)
-                            .map_or(base.name, |resolved| resolved.name);
-                        let count = member.count as usize;
-                        let role = self.fight.state().sides.joining(side, &group.sides);
-                        if role == Role::Party {
-                            if let Some(level) = scale.level(&member.entry) {
-                                allies.extend(std::iter::repeat_n((level, name), count));
-                            }
-                        } else if role == Role::Foe {
-                            let xp = crate::difficulty::creature_xp(&member.entry);
-                            added.extend(std::iter::repeat_n((xp, name), count));
-                        }
-                    }
-                    let adds = added.iter().map(|(xp, _)| xp.unwrap_or(0)).sum();
-                    let party: Vec<_> = party.iter().chain(&allies).collect();
-                    let foes: Vec<_> = foes.iter().chain(&added).collect();
-                    // R1 (FK3, SK3): a fight with no word still has its line: `XP not known`
-                    // in the word's place, with whose XP or level it is.
-                    let levels: Vec<_> = party.iter().map(|(level, _)| *level).collect();
-                    let fight =
-                        scale
-                            .weigh(&levels, foes.iter().map(|(xp, _)| *xp))
-                            .named(|what, at| match what {
-                                crate::difficulty::Unknown::Xp => {
-                                    foes.get(at).map(|(_, n)| n.clone())
-                                }
-                                crate::difficulty::Unknown::Level => {
-                                    party.get(at).map(|(_, n)| n.clone())
-                                }
-                            });
-                    Some((group.id, (fight, adds)))
-                })
-                .collect();
-            self.arrival_words = Some((key, words));
-        }
-        self.arrival_words.as_ref().map(|(_, words)| words)
-    }
-
-    /// Whether `arrival_result` has a result to show: the newest step added an arrival, or it
-    /// settled a tie.
-    pub(super) fn arrival_result_shown(&self) -> bool {
-        self.arrival_now().is_some()
-    }
-
-    /// The newest arrival's result, as data: who joined and at what total, with
-    /// `Move … before …` when it tied, or the move that settled a tie. Every result is a success
-    /// message; the Move choice shows that a choice is open, and gives up the whole parenthesis
-    /// before anything else when its line is short (`move_choice`, FA6).
-    /// `arrival_result_shown` says when it shows.
-    fn arrival_said(&mut self) -> Option<design::outcome::Said<ArrivalPress>> {
-        use design::outcome::{Choice, Said};
-        if let Some(previous) = self.fight.history().last().filter(|_| {
-            matches!(
-                self.arrival_now(),
-                Some(super::Arrival::Joined | super::Arrival::Creature)
-            )
-        }) {
-            let start = previous.before.participants.len();
-            let tied = self.fight.arrival_tie(start);
-            let group_line = self.group_arrival_notice(start);
-            let line = group_line
-                .as_deref()
-                .unwrap_or_else(|| self.fight.state().log.last().map_or("", String::as_str));
-            let Some((first, before)) = tied else {
-                return outside_words(line.to_owned()).map(Said::new);
-            };
-            let name = Fight::roll_block_name(self.fight.state(), &self.fight.rows()[before]);
-            let waits = self.fight.state().phase == Phase::Running
-                && self
-                    .fight
-                    .state()
-                    .order
-                    .iter()
-                    .position(|i| *i == before)
-                    .is_some_and(|at| at <= self.fight.state().cursor);
-            let total = self.fight.rows()[first].initiative?;
-            let tie = if group_line.is_some() {
-                format!(" Tied with {name} at\u{a0}{total}, placed after.")
-            } else {
-                String::new()
-            };
-            let parts = Fight::arrival_parts(self.fight.state(), first, &name);
-            let arrival = parts.whole();
-            let mut line = format!("{line}{tie}");
-            if waits {
-                line.push_str(&format!(
-                    " If you move {arrival} ahead of {name}, it acts next round."
-                ));
-            }
-            // Its forms are made once for these two names (review of PR 490): an unchanged
-            // frame clones the kept words (their forms are shared) and builds none.
-            let words = match &self.tie_choice {
-                Some((kept_arrival, kept_name, words))
-                    if *kept_arrival == arrival && *kept_name == name =>
-                {
-                    words.clone()
-                }
-                _ => {
-                    let words = move_choice(&parts, &name);
-                    self.tie_choice = Some((arrival, name, words.clone()));
-                    words
-                }
-            };
-            // A finished change, tie or not: the Move choice shows the open choice.
-            return outside_words(line).map(|line| {
-                Said::new(line).choice(Choice::named(words, ArrivalPress::Move(first, before)))
-            });
-        }
-        // A move's own log line is its result.
-        self.fight
-            .state()
-            .log
-            .last()
-            .filter(|_| self.arrival_now() == Some(super::Arrival::Moved))
-            .and_then(|line| outside_words(line.clone()))
-            .map(Said::new)
-    }
-
-    /// The roster shows members; this notice keeps just the group and its totals.
-    /// Roll details and member names remain in the unmodified Log.
-    pub(super) fn group_arrival_notice(&self, start: usize) -> Option<String> {
-        let added = self.fight.rows().get(start..)?;
-        let origin = added.first()?.added_from.as_ref()?;
-        // A creature added by hand has no group: the notice names the rows it added, in the
-        // group's words. `entered by the DM` stays in the Log, which is not spoken to the DM.
-        let who = if origin.group.is_empty() {
-            let names: Vec<_> = added.iter().map(|p| p.name.as_str()).collect();
-            splat_campaign::and_list(&names)
-        } else {
-            origin.group.clone()
-        };
-        let totals: std::collections::BTreeSet<_> =
-            added.iter().filter_map(|p| p.initiative).collect();
-        let totals = totals
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        Some(format!("{who} joined at\u{a0}{totals}."))
-    }
-
-    /// Arrivals' rows and Find a group's list (`ArrivalOffer::keep`), made again only when the
-    /// groups, the encounter or the plan changed.
-    pub fn keep_arrival_offer(&mut self) {
-        let revision = self.groups_revision();
-        self.arrival_offer
-            .keep(self.groups.as_ref(), revision, self.source, &self.planned);
-        if self.groups.is_some()
-            && let Some(id) = self.arrival_offer.requested.take()
-        {
-            if self.arrival_offer.choices.place(&id).is_some() {
-                self.pick_group(id);
-            } else {
-                self.error =
-                    Some("That group is no longer available for this encounter.".to_owned());
-            }
-        }
-    }
-
-    /// Point 1 of the fourth review: a group that is no longer offered here
-    /// (`OfferedGroups::of`, as this list shows them) drops its kept Arrivals line. It runs where
-    /// the list is built, also when the list is empty, once for each read of the groups.
-    pub fn keep_offered_lines(&mut self) {
-        let revision = self.groups_revision();
-        if self.arrival_lines_seen == Some(revision) {
-            return;
-        }
-        self.arrival_lines_seen = Some(revision);
-        let offered: std::collections::BTreeSet<Uuid> = self
-            .groups
-            .as_ref()
-            .map(|groups| {
-                let shown = super::OfferedGroups::of(groups, self.source);
-                shown
-                    .own
-                    .iter()
-                    .chain(&shown.any)
-                    .map(|group| group.id)
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.arrival_lines.retain(|id| offered.contains(id));
-    }
-
-    /// By side, a creature joins its side's initiative with no roll, when the side has one.
-    pub(super) fn joins_side(&self, side: &str) -> bool {
-        self.fight.joins_side(side)
-    }
-
-    /// The newest round this group joined in (0 for setup), from one scan of the participants
-    /// and no list. Its row's status and its layout both take it from here.
-    pub fn group_joined(&self, group: &super::RunGroup) -> Option<u64> {
-        #[cfg(any(test, feature = "test-support"))]
-        GROUP_SCANS.with(|count| count.set(count.get() + 1));
-        self.fight.group_joined(group)
-    }
-
-    /// The newest addition of this group, shown before its members.
-    pub fn group_status(&self, group: &super::RunGroup) -> String {
-        if let Some(round) = self.group_joined(group) {
-            if round == 0 {
-                // Short enough for the member slot at 960, in the run's own phase word, so a
-                // first join in setup needs no line of its own (review 2).
-                "Added in setup".to_owned()
-            } else {
-                format!("Added in round {round}")
-            }
-        } else {
-            String::new()
-        }
-    }
-
-    /// An Arrivals heading for a view that measures its own words (`group_row`'s rule): how the
-    /// title and the `Fight after: …` line share `block` (`heading_split`), the line's words at
-    /// its room (`Line::fit_or_wrap`; `None` with no form, when the group's totals show
-    /// instead), the line's description and the heading's hover. `small` and `strong` measure
-    /// words in those types. Reads the kept `arrival_words`; call `arrival_words` first.
-    pub fn arrival_heading(
-        &self,
-        group: &super::RunGroup,
-        block: f32,
-        small: impl Fn(&str) -> f32,
-        strong: impl Fn(&str) -> f32,
-    ) -> ArrivalHeading {
-        let label = self.arrival_offer.label(group);
-        let name = label.as_str();
-        let rating = self
-            .arrival_words
-            .as_ref()
-            .and_then(|(_, words)| words.get(&group.id))
-            .cloned();
-        let (rating, adds) = rating.map_or((None, 0), |(rating, adds)| (Some(rating), adds));
-        let no_form = crate::difficulty::Difficulty::default();
-        let (side, members, worth) = (
-            style::human_label(&group.side),
-            group.count_label(),
-            group.xp_label(),
-        );
-        let line = crate::difficulty::Line::fight_after(
-            rating.as_ref().unwrap_or(&no_form),
-            crate::difficulty::FightAfter {
-                side: &side,
-                members: &members,
-                worth: &worth,
-            },
-        );
-        let heading_width = strong(&format!("{} {name}", icons::DRAG));
-        let first_word = name.split_whitespace().next().unwrap_or(name);
-        let floor = heading_width.min(strong(&format!("{} {first_word}…", icons::DRAG)));
-        let shortest = line
-            .shortest()
-            .map_or(0.0, |shortest| small(&shortest.text()));
-        let widest = WIDEST_ANSWERS
-            .iter()
-            .map(|answer| small(answer))
-            .fold(shortest, f32::max);
-        let split = heading_split(block, heading_width, floor, widest);
-        let fitted = line
-            .fit_or_wrap(|text| small(text) <= split.room)
-            .map(|fitted| ArrivalLine {
-                lead: fitted.lead,
-                form: fitted.form,
-                wrap: fitted.wrap,
-            });
-        let totals_text = group.facts(true);
-        let shown = rating.as_ref().and_then(|fight| fight.rating.as_ref());
-        let described = match (shown, rating.as_ref().and_then(|f| f.missing.as_ref())) {
-            (Some(rating), _) => Some(format!(
-                "{totals_text}. Adds {} XP. {FIGHT_AFTER}{}.",
-                crate::encounter_run::grouped_number(adds),
-                rating.form(true)
-            )),
-            (None, Some(missing)) => Some(format!(
-                "{totals_text}. {FIGHT_AFTER}{}.",
-                missing
-                    .words()
-                    .unwrap_or_else(|| missing.short().to_owned())
-            )),
-            (None, None) => None,
-        };
-        let changed = changed_mark(group).is_some();
-        let hover = format!(
-            "{name}. {totals_text}.{} {} {}{}",
-            if changed { " Changed." } else { "" },
-            group.notes.trim(),
-            self.fight.initiative().grouping.arrival_rule(),
-            shown.map_or_else(String::new, |rating| format!("\n{}", rating.budget_line()))
-        );
-        ArrivalHeading {
-            split,
-            line: fitted,
-            totals: totals_text,
-            described,
-            hover,
-        }
-    }
-
-    /// A group's `Cannot join` faults in Arrivals, each with its repair, as plain lines for a
-    /// view (the group row's member fault rows): the members' faults, then
-    /// the group's own reasons. When every fault points to packages, the last also offers the
-    /// group editor.
-    pub fn arrival_faults(
-        &self,
-        group: &super::RunGroup,
-    ) -> Vec<design::outcome::plain::PlainLine<GroupRepair>> {
-        use design::outcome::{Choice, FaultMessage, MessageChoice};
-        let own: Vec<super::MemberFault> = group
-            .own_problems()
-            .into_iter()
-            .map(|line| super::MemberFault::new(super::FaultKind::CannotJoin, line.into()))
-            .collect();
-        let faults: Vec<&super::MemberFault> = group.warnings.iter().chain(&own).collect();
-        let packages_only = faults
-            .iter()
-            .all(|fault| fault.kind == super::FaultKind::NotInPackages);
-        faults
-            .iter()
-            .enumerate()
-            .map(|(at, fault)| {
-                let (label, repair) = if fault.kind == super::FaultKind::NotInPackages {
-                    (crate::encounters::PACKAGES_LINK, GroupRepair::Packages)
-                } else {
-                    (crate::encounters::EDIT_GROUP, GroupRepair::EditGroup)
-                };
-                let mut message = FaultMessage::new(*fault)
-                    .choice(Choice::new(MessageChoice::Choice(label), repair));
-                if packages_only && at + 1 == faults.len() && repair == GroupRepair::Packages {
-                    message = message.choice(Choice::new(
-                        MessageChoice::Choice(crate::encounters::EDIT_GROUP),
-                        GroupRepair::EditGroup,
-                    ));
-                }
-                message.into_plain()
-            })
-            .collect()
-    }
-
-    /// A repair pressed under a group's fault in Arrivals.
-    pub fn group_repair(&mut self, group: uuid::Uuid, repair: GroupRepair) {
-        match repair {
-            GroupRepair::Packages => self.page.request_packages(),
-            GroupRepair::EditGroup => {
-                if let Some(path) = self
-                    .groups
-                    .iter()
-                    .flat_map(|groups| groups.iter())
-                    .find(|found| found.id == group)
-                    .map(|found| found.path.clone())
-                {
-                    self.page.request_group_editor(path);
-                }
-            }
-        }
-    }
-
-    /// What Setup's `Heal` would do for the row with this key: its row and the amount to heal,
-    /// or why it heals nothing. The ONE check for the button and for Enter. The words are read
-    /// by Amount's reader (`dock::Amount::read`) as a heal, so `1.5` or `7a` is refused, never
-    /// read as another number.
+    /// The heal that Setup's field asks for, or why there is none.
     pub fn setup_heal(&self, key: &str) -> Result<(usize, i64), String> {
         let index = self
             .fight
@@ -2000,19 +943,15 @@ impl Run {
             .ok_or("This participant is no longer here.")?;
         let p = &self.fight.rows()[index];
         if p.hp().is_some() && p.hp() == p.max_hp {
-            return Err(HEAL_FULL.to_owned());
+            return Err("Already at full HP.".to_owned());
         }
         let words = self.heal_fields.get(key).map_or("", String::as_str);
         match super::dock::Amount::read(words)?.act(super::dock::Press::Heal)? {
             (super::dock::Act::Heal, amount) if amount > 0 => Ok((index, amount)),
-            _ => Err(HEAL_AMOUNT.to_owned()),
+            _ => Err("Type a whole number above 0 to heal.".to_owned()),
         }
     }
 
-    /// A heal before combat (a short rest) for the row with this key, by the one heal step
-    /// (`Command::Heal`, which sets HP through `set_hp` and stops at the maximum), when
-    /// `setup_heal` allows it; else the footer says why, and nothing changes. The run's Undo
-    /// takes a heal back.
     pub fn heal_in_setup(&mut self, key: &str) {
         match self.setup_heal(key) {
             Ok((index, amount)) => {
@@ -2024,130 +963,53 @@ impl Run {
         }
     }
 
-    /// Set the tag typed in Correct for the row with this key, by one step (`Command::Tag`);
-    /// words that cannot be a tag set nothing, and the footer says why.
     pub fn set_tag(&mut self, key: &str) {
-        let Some(index) = self.fight.row_for_key(key) else {
-            return;
-        };
-        let Some(words) = self.tag_fields.get(key).cloned() else {
-            return;
-        };
-        if self.try_command(Command::Tag(index, words)) {
+        if let Some(index) = self.fight.row_for_key(key)
+            && let Some(words) = self.tag_fields.get(key).cloned()
+            && self.try_command(Command::Tag(index, words))
+        {
             self.tag_fields.remove(key);
         }
     }
 
-    /// The one step for the button, a drop and Enter in the total: the total typed beside it,
-    /// or a roll. A group whose Add waits (`add_waits`) does not join, and the footer says why.
-    pub fn add_group_from_panel(&mut self, id: Uuid) {
-        let Some(group) = self
-            .groups
+    /// The current turn's reminders, from the effects with a time: all of them whole, their
+    /// count, and the whole words for the hover and the accessible name.
+    pub fn turn_reminders(&self) -> Option<(String, String, String)> {
+        if self.fight.state().phase != Phase::Running {
+            return None;
+        }
+        let p = self.fight.rows().get(self.current()?)?;
+        let mut reminders: Vec<String> = p
+            .conditions
             .iter()
-            .flat_map(|groups| groups.iter())
-            .find(|group| group.id == id)
-            .cloned()
-        else {
-            return;
-        };
-        if let Some(waits) = self.add_waits_words(&group) {
-            self.error = Some(waits);
-            return;
+            .filter_map(super::Condition::reminder)
+            .collect();
+        // A count that this turn moves on another participant, such as the caster's spell on
+        // its target: `Ogre: Hold Person 3`.
+        for other in self.fight.rows().iter().filter(|o| o.key != p.key) {
+            reminders.extend(
+                other
+                    .conditions
+                    .iter()
+                    .filter(|c| c.clock().and_then(|clock| clock.by.as_deref()) == Some(&p.key))
+                    .filter_map(super::Condition::reminder)
+                    .map(|words| format!("{}: {words}", other.shown_name())),
+            );
         }
-        let total = match arrival_total(self.group_totals.get(&id).map_or("", String::as_str)) {
-            Ok(total) => total,
-            Err(reason) => {
-                self.error = Some(reason.into());
-                return;
-            }
-        };
-        if self.try_command(Command::AddGroup(group, total)) {
-            self.group_totals.remove(&id);
+        if reminders.is_empty() {
+            return None;
         }
+        let whole = reminders.join(" · ");
+        let full = format!("Reminders for {}: {whole}", p.shown_name());
+        Some((whole, reminders.len().to_string(), full))
     }
 
-    /// The stat-block pane's footer (both views): a snapshot whose file changed, went or cannot
-    /// be read now, with `Read the new version` while the campaign has the entry. Also whether it
-    /// has that notice (a sheet's values line says so).
-    pub fn reference_messages(
-        &self,
-        index: usize,
-    ) -> (design::outcome::Messages<'static, ReferencePress>, bool) {
-        let p = &self.fight.rows()[index];
-        let definition = &p.definition;
-        let mut notice = None;
-        if let Some(content) = &self.content {
-            let at = content.position_of(&Reference::Id(definition.id));
-            let current = at.map(|at| &content.items[at].entry);
-            let unreadable = content
-                .errors
-                .iter()
-                .any(|error| error.contains(&definition.path));
-            notice = snapshot_notice(definition, current, unreadable).map(|words| {
-                // FD3: a file that cannot be read now is an error, as in every other view; a
-                // changed file is one to look at (warning). The kind decides the tone.
-                (
-                    SnapshotFault {
-                        words,
-                        severity: if unreadable {
-                            design::outcome::Severity::CannotRead
-                        } else {
-                            design::outcome::Severity::NeedsFixing
-                        },
-                    },
-                    at.and_then(|at| content.entry_file(at)),
-                )
-            });
-        }
-        let mut messages = design::outcome::Messages::<ReferencePress>::new();
-        let shown = notice.is_some();
-        if let Some((fault, at)) = &notice {
-            let message = design::outcome::FaultMessage::new(fault);
-            messages.outcome(match at {
-                Some(at) => message.choice(design::outcome::Choice::new(
-                    design::outcome::MessageChoice::Choice("Read the new version"),
-                    ReferencePress::Read(at.clone()),
-                )),
-                None => message,
-            });
-        }
-        (messages, shown)
+    pub fn row_of(&self, key: &str) -> Option<usize> {
+        self.fight.row_for_key(key)
     }
 
-    /// A press in the stat-block pane's footer.
-    pub fn reference_press(&mut self, press: design::outcome::Press<ReferencePress>) {
-        match press.id {
-            ReferencePress::Read(at) => self.page.request_lookup(at),
-        }
-    }
-
-    // ---- Setup ------------------------------------------------------------------
-
-    /// How many the DM must order, when Notes hide the panel that says so.
-    /// `setup_tied` for every row in one pass: a row is tied when another row has its total
-    /// and does not share its roll. Counted by total and by total with shared roll, so a frame
-    /// grows with the roster, not with its square.
     pub fn tied_rows(&self) -> Vec<usize> {
         self.fight.tied_rows(self.state().order.iter().copied())
-    }
-
-    #[cfg(test)]
-    pub(super) fn tied_count(&self) -> usize {
-        self.tied_rows().len()
-    }
-
-    #[cfg(test)]
-    fn setup_tied(&self, index: usize) -> bool {
-        let p = &self.fight.rows()[index];
-        !self.fight.initiative().roster_ties
-            && p.present
-            && p.initiative.is_some()
-            && self.fight.rows().iter().enumerate().any(|(other, q)| {
-                index != other
-                    && q.present
-                    && p.initiative == q.initiative
-                    && !self.shared_initiative(index, other)
-            })
     }
 
     pub(super) fn setup_hidden_attention(&self, rows: &[usize]) -> String {
@@ -2169,42 +1031,13 @@ impl Run {
         words
     }
 
-    #[cfg(test)]
-    fn shared_initiative(&self, a: usize, b: usize) -> bool {
-        let p = &self.fight.rows()[a];
-        let q = &self.fight.rows()[b];
-        p.shared_roll.is_some() && p.shared_roll == q.shared_roll
-    }
-
-    #[cfg(test)]
-    fn setup_tie_directions(&self, index: usize) -> Option<(usize, Option<usize>, Option<usize>)> {
-        let position = self.fight.state().order.iter().position(|i| *i == index)?;
-        self.setup_tie_directions_at(index, position)
-    }
-
-    /// Only present rows ask for neighbours. Each gap of absent rows is skipped at most
-    /// once in each direction across the whole roster.
+    /// The places before and after the tied rows of one present row.
     pub fn setup_tie_directions_at(
         &self,
         index: usize,
         position: usize,
     ) -> Option<(usize, Option<usize>, Option<usize>)> {
         self.fight.setup_tie_directions_at(index, position)
-    }
-
-    // ---- Ended ------------------------------------------------------------------
-
-    /// The shorter forms of Undo's words, longest first, for a view that measures them itself:
-    /// the one rule's target forms (`undo_forms`), then its forms without the target. After
-    /// them a view shows `Undo` alone.
-    pub fn undo_word_forms(&self, full: &str) -> Vec<String> {
-        let forms = undo_forms(
-            full,
-            self.undo_target(),
-            self.undo_from_sheet(),
-            self.fight.rows(),
-        );
-        forms.target.into_iter().chain(forms.bare).collect()
     }
 }
 
@@ -2218,187 +1051,8 @@ pub fn exhaustion_level(condition: &str) -> u8 {
         .unwrap_or(1)
 }
 
-/// The highest exhaustion level. The stepper stops here and says why (`Run::step_exhaustion`).
-const EXHAUSTION_MAX: u8 = 6;
-
-/// One step of undo: the old level goes, and the new one comes.
-/// The one Exhaustion entry at another level. Its time stays. Only this module builds it, so
-/// a page cannot step past the highest level: it asks `Run::step_exhaustion`.
 fn set_exhaustion(index: usize, level: u8) -> Command {
     Command::Condition(index, format!("Exhaustion ({level})"))
-}
-
-/// The line under a character's card. The notice above it, when it shows, already says the
-/// card is the copy from the start of the fight, so the line does not say it again.
-pub fn snapshot_values_line(notice_shown: bool) -> &'static str {
-    if notice_shown {
-        "The roster has the current values."
-    } else {
-        "Saved when this fight began. The roster has the current values."
-    }
-}
-
-/// Words from outside the app's own: a write's or the system's error, a stat block's file
-/// name, the DM's names in a recharge roll or a carry-over. `Sentence::outside` gives them a
-/// capital and an end mark; blank words give `None`.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the run’s errors carry the system’s words, and its results the DM’s names"
-)]
-pub(crate) fn outside_words(words: String) -> Option<design::outcome::Sentence> {
-    design::outcome::Sentence::outside(words)
-}
-
-/// What the Arrivals footer can press: the tie's Move, by the arrival's first row and the row it
-/// moves before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArrivalPress {
-    Move(usize, usize),
-}
-
-/// What the run's message footer can press.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunPress {
-    /// The Undo of the newest step's result (the saved HP's use).
-    UndoStep,
-    SaveAsNew,
-    Replace,
-    DismissError,
-    DismissSave,
-    /// Dismiss of a refused Continue fight or Undo of the ending.
-    DismissRefusal,
-    ToPackages,
-    UseSaved,
-    UseSheets,
-}
-
-/// The run's faults in its footer. The kind decides the tone.
-enum RunFault {
-    /// The run's file changed on disk: saving has stopped until the DM chooses.
-    DiskConflict(design::outcome::Sentence),
-    /// The run's own error (a write, a stat block that cannot be read), in its own words.
-    Error(design::outcome::Sentence),
-    /// Party HP that a carry-over could not bring.
-    Carry(design::outcome::Sentence),
-    /// A refused Continue fight or Undo of the ending (#507): its tone is its diagnosis's.
-    Refused(design::results::Refusal),
-}
-
-impl design::outcome::Fault for RunFault {
-    fn severity(&self) -> design::outcome::Severity {
-        use design::outcome::Severity;
-        match self {
-            Self::DiskConflict(_) => Severity::NotSaved,
-            Self::Error(_) => Severity::CannotRead,
-            Self::Carry(_) => Severity::NeedsFixing,
-            Self::Refused(refusal) => match refusal.tone() {
-                design::Tone::Error => Severity::CannotRead,
-                _ => Severity::NeedsFixing,
-            },
-        }
-    }
-    fn cause(&self) -> design::outcome::Sentence {
-        match self {
-            Self::DiskConflict(words) | Self::Error(words) | Self::Carry(words) => words.clone(),
-            Self::Refused(refusal) => refusal.words(),
-        }
-    }
-}
-
-/// What the stat-block pane's footer can press.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ReferencePress {
-    /// `Read the new version`: the file shown beside the run's copy.
-    Read(crate::lookup::EntryFile),
-}
-
-/// A row's stat block whose file is no longer the run's copy: changed, gone, or unreadable.
-/// Its kind decides its tone (FD3).
-struct SnapshotFault {
-    words: design::outcome::Sentence,
-    severity: design::outcome::Severity,
-}
-
-impl design::outcome::Fault for SnapshotFault {
-    fn severity(&self) -> design::outcome::Severity {
-        self.severity
-    }
-    fn cause(&self) -> design::outcome::Sentence {
-        self.words.clone()
-    }
-}
-
-pub fn snapshot_notice(
-    snapshot: &Entry,
-    current: Option<&Entry>,
-    unreadable: bool,
-) -> Option<design::outcome::Sentence> {
-    let name = std::path::Path::new(&snapshot.path)
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy();
-    // The card says first what it shows: the copy the run took at its start.
-    let kind = if crate::encounter_run::party_member(snapshot) {
-        "sheet"
-    } else {
-        "stat block"
-    };
-    let Some(current) = current else {
-        if !unreadable
-            && let Some(path) = snapshot
-                .fields
-                .get("splat_run_source_path")
-                .and_then(|value| value.as_str())
-            && std::path::Path::new(path).is_file()
-        {
-            let owner = snapshot
-                .fields
-                .get("splat_run_source_owner")
-                .and_then(|value| value.as_str())
-                .unwrap_or("This package");
-            return Some(crate::sentence!(
-                "This {} uses the copy from the start of the fight. {} is not used in this campaign now.",
-                kind,
-                owner
-            ));
-        }
-        return Some(crate::sentence!(
-            "This {} uses the copy from the start of the fight. {} {}.",
-            kind,
-            name,
-            if unreadable {
-                "cannot be read now"
-            } else if snapshot.fields.contains_key("splat_run_source_path") {
-                "was deleted"
-            } else {
-                "is not available in this campaign now"
-            }
-        ));
-    };
-    let fields = |entry: &Entry| {
-        entry
-            .fields
-            .iter()
-            .filter(|(key, _)| {
-                !key.as_str()
-                    .is_some_and(|key| key == "splat_schema" || key.starts_with("splat_run_"))
-            })
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect::<serde_yaml_ng::Mapping>()
-    };
-    // Normalization ignores schema/run metadata. With the same model and kind,
-    // identical source bodies therefore have identical normalized bodies too.
-    (fields(snapshot) != fields(current)
-        || ((snapshot.body != current.body || snapshot.kind != current.kind)
-            && splat::content::stat_blocks::comparison_body(snapshot)
-                != splat::content::stat_blocks::comparison_body(current)))
-    .then(|| {
-        crate::sentence!(
-            "This {} uses the copy from the start of the fight. {} has changed.",
-            kind,
-            name
-        )
-    })
 }
 
 pub fn change_origin(p: &Participant) -> Option<String> {
@@ -2425,90 +1079,6 @@ pub fn change_origin(p: &Participant) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// What `changes_block` shows, as data for either view: what to add by hand (above a stat
-/// block), the origin line, the `Changed` status, the change rows and the by-hand note.
-pub struct ChangeLines {
-    /// `Add by hand: …`, in the changed colour, first (above a stat block only).
-    pub add_by_hand: Option<String>,
-    /// `Arrived with …`, `as …`, muted.
-    pub origin: Option<String>,
-    /// `Changed`, or `Changed · arrived with <group>`.
-    pub status: Option<String>,
-    /// The change rows to list (`change_rows`).
-    pub rows: Vec<Row>,
-    /// The note under the rows when some are done by hand.
-    pub note: Option<&'static str>,
-    /// The block ends with `S` (a creature the encounter or group changed).
-    pub gap: bool,
-}
-
-/// What the encounter or group changed on this creature, for `changes_block` and the GPUI
-/// panel. `above_stat_block` leaves out the vitals the stat block shows itself.
-pub fn change_lines(p: &Participant, above_stat_block: bool) -> ChangeLines {
-    let origin = change_origin(p);
-    let status = p.stat_changes().then(|| {
-        p.added_from
-            .as_ref()
-            .filter(|added| !added.group.is_empty())
-            .map_or_else(
-                || "Changed".to_owned(),
-                |added| format!("Changed · arrived with {}", added.group),
-            )
-    });
-    let Some(changes) = p.changes.as_ref().filter(|_| p.stat_changes()) else {
-        return ChangeLines {
-            add_by_hand: None,
-            origin,
-            status,
-            rows: Vec::new(),
-            note: None,
-            gap: false,
-        };
-    };
-    let rows: Vec<_> = changes
-        .overrides
-        .rows(&changes.base)
-        .into_iter()
-        .filter(|row| {
-            !above_stat_block || !matches!(row.label, "Maximum HP" | "AC" | "Initiative bonus")
-        })
-        .filter(|row| !p.npc_identity() || row.label != "Name")
-        .collect();
-    let note = (!above_stat_block && rows.iter().any(|row| row.by_hand)).then_some(BY_HAND);
-    if above_stat_block {
-        let by_hand = rows
-            .iter()
-            .filter(|row| row.by_hand)
-            .map(|row| {
-                let value = row.changed.split(" on each").next().unwrap_or(&row.changed);
-                let value = value.split(" (").next().unwrap_or(value);
-                format!(
-                    "{} {value}",
-                    row.label.trim_end_matches(" bonus").to_lowercase()
-                )
-            })
-            .collect::<Vec<_>>();
-        ChangeLines {
-            add_by_hand: (!by_hand.is_empty())
-                .then(|| format!("Add by hand: {}", by_hand.join(", "))),
-            origin,
-            status,
-            rows: rows.into_iter().filter(|row| !row.by_hand).collect(),
-            note,
-            gap: true,
-        }
-    } else {
-        ChangeLines {
-            add_by_hand: None,
-            origin,
-            status,
-            rows,
-            note,
-            gap: true,
-        }
-    }
-}
-
 pub use splat_content_ui::roster::change_preview;
 
 pub fn ordinal(place: usize) -> String {
@@ -2525,8 +1095,7 @@ pub fn ordinal(place: usize) -> String {
     format!("{place}{suffix}")
 }
 
-/// The words of an error for a stat block that cannot be read, whose repair is in Campaign →
-/// Packages.
+/// An error with these words is repaired in Campaign → Packages.
 pub(crate) const STAT_BLOCK_UNREAD: &str = "stat block could not be read";
 
 impl Run {
@@ -2541,341 +1110,12 @@ impl Run {
     }
 }
 
-/// The close dialog's words for a sync conflict. They offer a close only when a close can happen.
-/// Round 27 FN4: a blocked close has no words here. The title names the conflict, and the reason
-/// beside the disabled `Close now` says what to do, once.
 fn conflict_close_words(blocked: bool, hp_only: bool) -> Option<&'static str> {
     (!blocked).then_some(if hp_only {
         "Choose which HP to keep, or close and choose next time."
     } else {
         "Choose which values to keep, or close and choose next time."
     })
-}
-
-/// What a close keeps. A close keeps the run's Undo steps too (they are saved with the run), so
-/// nothing here may say that closing ends Undo.
-pub fn close_saved_words(sync: bool) -> String {
-    if sync {
-        "The fight stays saved. Sync stops."
-    } else {
-        "The fight stays saved. Resume it from Encounters."
-    }
-    .to_owned()
-}
-
-/// The tie choice's words, `Move <arrival> before <name>`. FA6: the choice sits under the
-/// message that names its arrival whole, and it only ever moves that arrival, so when the whole
-/// words do not fit, an arrival named by its first member, `Shrine Reserve (Goblin Warrior 3)`,
-/// gives up the parenthesis, never just the member's name: `Move Shrine Reserve before Brannoch
-/// Vale`. A bare `(… 3)` tells the DM nothing. Then (at once, for an arrival with no
-/// parenthesis) the two names give up their last words in turn (`shortened_names`): the label
-/// shortens by whole words only (R3f X43, X44). The typed choice shows the first form that fits
-/// (`ChoiceWords::or_shorter`); hover and the accessible name keep the whole words.
-fn move_choice(arrival: &super::ArrivalName, before: &str) -> design::outcome::ChoiceWords {
-    let whole = crate::choice!("Move {} before {}", arrival.whole(), before);
-    // The member goes by data (#512): a member's own parentheses are never read as the end of
-    // the group's name.
-    let group = arrival.group.as_str();
-    // With no member, the first pair is the whole words again.
-    let forms = shortened_names(group, before)
-        .skip(usize::from(arrival.member.is_none()))
-        .inspect(|_| {
-            #[cfg(any(test, feature = "test-support"))]
-            MOVE_FORMS.with(|forms| forms.set(forms.get() + 1));
-        });
-    whole
-        .or_shorter(forms.map(|(group, before)| crate::choice!("Move {} before {}", group, before)))
-}
-
-// Move forms built on this thread, for a test that an unchanged frame builds none.
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static MOVE_FORMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Two names with their last words given up in turn, the other name's last: each pair from
-/// both whole to both at their first word and `…`.
-fn shortened_names<'a>(group: &'a str, before: &'a str) -> impl Iterator<Item = (String, String)> {
-    let groups = name_words(group);
-    name_words(before).into_iter().flat_map(move |before| {
-        groups
-            .clone()
-            .into_iter()
-            .map(move |group| (group, before.clone()))
-    })
-}
-
-/// The forms of one Undo label, longest first: see `undo_forms`.
-pub struct UndoForms {
-    /// Forms that name the act's target, from the whole label to its shortest telling form.
-    pub(super) target: Vec<String>,
-    /// Forms without the target, for an Undo too narrow for any of `target`:
-    /// `Undo: 8 damage × 3`. After them, the caller shows `Undo` alone.
-    pub(super) bare: Vec<String>,
-}
-
-/// The one rule of the run's Undo labels. A label names its act and its target, which
-/// `describe_named` gives as `target`: never read back out of the label's words. A long
-/// effect keeps four of its words, then two (`Undo: add effect Wis save… on Cinder Wolf 2`). Then
-/// the target shortens by whole words and keeps the part that tells it from another row: its
-/// copy number or letter (`Cinder… 2`), else its last word. A sheet's step gives up its source
-/// before its target's short forms. When no telling form fits, the target goes (`bare`). No
-/// form cuts a name to only `…` and its number. Hover and the accessible name keep the whole
-/// label.
-pub(crate) fn undo_forms(
-    label: &str,
-    target: Option<&str>,
-    from_sheet: bool,
-    participants: &[Participant],
-) -> UndoForms {
-    let (prefix, action) = label
-        .strip_prefix("Undo: ")
-        .map_or(("", label), |action| ("Undo: ", action));
-    let mut actions = vec![action];
-    if from_sheet && let Some(rest) = action.strip_prefix(SHEET_SOURCE) {
-        actions.push(rest);
-    }
-    let mut seen = std::collections::HashSet::new();
-    // SP3 (`docs/design-system.md:1538`): a sheet's step gives up `D&D Beyond` before any
-    // short form of its target. With the source, only the whole label; then every form without.
-    let sourced = actions.len() > 1;
-    let forms = actions
-        .iter()
-        .enumerate()
-        .flat_map(|(at, action)| {
-            let forms = action_forms(action, target, participants);
-            let keep = if sourced && at == 0 { 1 } else { forms.len() };
-            forms.into_iter().take(keep)
-        })
-        .filter(|words| keeps_names(words) && seen.insert(words.clone()))
-        .map(|words| format!("{prefix}{words}"))
-        .collect();
-    let bare = if let Some((verb, ..)) = move_parts(action) {
-        vec![verb.to_owned()]
-    } else if let Some((before, after)) = target.and_then(|target| split_target(action, target)) {
-        // SP2 (`undo-action-words-fit`): a step whose words go on after its target (`mark
-        // Brannoch Vale present`) keeps its verb and its state without the name: `mark
-        // present`, as a short footer Undo keeps its verb (`UndoStep::short`). `U` and the
-        // name give way before these words; `Undo` alone comes only after them.
-        let mut words = act_words(before);
-        let rest = after.trim();
-        // A name-first step (`Brannoch Vale absent`) has no verb to keep: none.
-        if words.is_empty() && !before.trim().is_empty() && !rest.is_empty() {
-            words.push(format!("{} {rest}", before.trim()).trim().to_owned());
-        }
-        words
-    } else {
-        undo_compact(label).into_iter().collect()
-    };
-    UndoForms {
-        target: forms,
-        bare: bare
-            .into_iter()
-            .map(|words| format!("{prefix}{}", words.trim_start_matches(prefix)))
-            .collect(),
-    }
-}
-
-/// An action's words before and after its target, which `describe_named` puts at the label's
-/// end, or at its start (`Brannoch Vale absent`).
-fn split_target<'a>(action: &'a str, target: &str) -> Option<(&'a str, &'a str)> {
-    if target.is_empty() {
-        return None;
-    }
-    action
-        .strip_suffix(target)
-        .map(|before| (before, ""))
-        .or_else(|| action.strip_prefix(target).map(|after| ("", after)))
-        // A name between the act's words, as a whole word: `mark ` · name · ` absent`.
-        .or_else(|| {
-            let at = action.find(&format!(" {target} "))? + 1;
-            Some((&action[..at], &action[at + target.len()..]))
-        })
-}
-
-/// The act's own words without the target and its joining word: an effect's four, then two
-/// (`add effect Wis save…`), or `7 damage`, `initiative`, `2 loot rolls`. None for a name-first
-/// step.
-fn act_words(before: &str) -> Vec<String> {
-    if let Some((words, _)) = effect_words(before) {
-        return words;
-    }
-    [" on ", " off ", " for ", " to ", " from "]
-        .into_iter()
-        .find_map(|joining| before.strip_suffix(joining))
-        .map(str::trim)
-        .filter(|words| !words.is_empty())
-        .map(str::to_owned)
-        .into_iter()
-        .collect()
-}
-
-/// One action's forms with its target, longest first.
-fn action_forms(action: &str, target: Option<&str>, participants: &[Participant]) -> Vec<String> {
-    if let Some(forms) = move_forms(action) {
-        return forms;
-    }
-    let Some((name, (before, after))) =
-        target.and_then(|name| Some((name, split_target(action, name)?)))
-    else {
-        return vec![action.to_owned()];
-    };
-    let words: Vec<String> = match effect_words(before).filter(|_| after.is_empty()) {
-        Some((words, joining)) => words
-            .into_iter()
-            .map(|words| format!("{words}{joining}"))
-            .collect(),
-        None => vec![before.to_owned()],
-    };
-    let shortest = words.last().expect("one form of the words");
-    let mut forms: Vec<String> = words
-        .iter()
-        .map(|words| format!("{words}{name}{after}"))
-        .collect();
-    forms.extend(
-        target_forms(name, participants)
-            .into_iter()
-            .skip(1)
-            .map(|name| format!("{shortest}{name}{after}")),
-    );
-    forms
-}
-
-/// The words of an effect's step before its target (`add effect Wis save DC 15 (Hold Person)
-/// on `) when they are more than four: four of them, then two, each with `…`, and the joining
-/// word. The verb (`add effect`, `add`, `remove`) stays and is not counted. None for any other step's words,
-/// which stay whole.
-fn effect_words(before: &str) -> Option<(Vec<String>, &'static str)> {
-    let (words, joining) = [" on ", " off ", " from "]
-        .into_iter()
-        .find_map(|joining| Some((before.strip_suffix(joining)?, joining)))?;
-    // FK4 (iter-27-R): every effect step starts with its verb, `add effect`, `add` or `remove`.
-    let (verb, words) = ["add effect ", "add ", "effect ", "remove "]
-        .into_iter()
-        .find_map(|verb| Some((verb.to_owned(), words.strip_prefix(verb)?)))
-        .unwrap_or((String::new(), words));
-    let words: Vec<&str> = words.split_whitespace().collect();
-    (words.len() > 4).then(|| {
-        let forms = [4, 2]
-            .into_iter()
-            .map(|n| format!("{verb}{}…", words[..n].join(" ")))
-            .collect();
-        (forms, joining)
-    })
-}
-
-/// A row's name by whole words, longest first, each form telling it from every other row:
-/// `Cinder Wolf 2` then `Cinder… 2`; `Brannoch Vale` then `Brannoch…`. A form that another
-/// row's name also gives (`Rival…` beside `Rival Captain 2`) keeps the last word instead, or is
-/// left out.
-fn target_forms(name: &str, participants: &[Participant]) -> Vec<String> {
-    let words: Vec<&str> = name.split_whitespace().collect();
-    let mut forms = vec![name.to_owned()];
-    let Some(last) = words.last().copied() else {
-        return forms;
-    };
-    let copy =
-        words.len() > 1 && (last.chars().all(|c| c.is_ascii_digit()) || last.chars().count() == 1);
-    let tells = |kept: &str, end: Option<&str>| {
-        !participants.iter().any(|p| {
-            p.name != name
-                && p.name.starts_with(&format!("{kept} "))
-                && end.is_none_or(|end| p.name.ends_with(&format!(" {end}")))
-        })
-    };
-    let longest = words.len().saturating_sub(if copy { 2 } else { 1 });
-    for count in (1..=longest).rev() {
-        let kept = words[..count].join(" ");
-        if !copy && tells(&kept, None) {
-            forms.push(format!("{kept}…"));
-        } else if count + 1 < words.len() && tells(&kept, Some(last)) {
-            forms.push(format!("{kept}… {last}"));
-        }
-    }
-    forms
-}
-
-/// A move's verb, its arrival and the name it moved before: `move <arrival> before <name>`.
-fn move_parts(action: &str) -> Option<(&'static str, &str, &str)> {
-    let (verb, words) = action
-        .strip_prefix("move ")
-        .map(|words| ("move", words))
-        .or_else(|| action.strip_prefix("Move ").map(|words| ("Move", words)))?;
-    let (moved, before) = words.split_once(" before ")?;
-    Some((verb, moved, before))
-}
-
-/// A move's forms with its target, longest first. SJ1: Undo is not beside the message that
-/// names the arrival, so an arrival with a copy number keeps it. The moved arrival is what the
-/// DM must know (iter-27-R FI8), so the place goes first, `move Rival Team (Rival Captain 2)`,
-/// then the group, `move Rival Captain 2`; last the member's name gives way to `…`,
-/// `move Rival Team (… 2)`, then `move Rival… (… 2)`.
-/// An arrival with no copy number shortens with the other name by whole words. None for any
-/// other step.
-fn move_forms(action: &str) -> Option<Vec<String>> {
-    let (verb, moved, before) = move_parts(action)?;
-    let parts = moved
-        .strip_suffix(')')
-        .and_then(|rest| rest.rsplit_once(" ("));
-    let copy = parts.and_then(|(group, member)| {
-        let (_, last) = member.rsplit_once(' ')?;
-        (!last.is_empty() && last.chars().all(|c| c.is_ascii_digit()))
-            .then_some((group, member, last))
-    });
-    let mut forms = vec![action.to_owned()];
-    match copy {
-        Some((group, member, copy)) => {
-            forms.push(format!("{verb} {moved}"));
-            forms.push(format!("{verb} {member}"));
-            forms.extend(
-                name_words(group)
-                    .into_iter()
-                    .map(|group| format!("{verb} {group} (…\u{a0}{copy})")),
-            );
-        }
-        None => {
-            let moved = parts.map_or(moved, |(group, _)| group);
-            forms.extend(
-                shortened_names(moved, before)
-                    .map(|(moved, before)| format!("{verb} {moved} before {before}")),
-            );
-        }
-    }
-    Some(forms)
-}
-
-/// A step on several rows without them, for an Undo too narrow for its words:
-/// `Undo: 8 damage × 3` (a step on one row gives up its row by `act_words`). FI4: the row count follows `×`, never `to`, so it cannot be read as a copy number
-/// (`to 2` beside `Cinder Wolf 2`). `None` when the words name no row to leave out.
-pub(crate) fn undo_compact(label: &str) -> Option<String> {
-    let action = label.strip_prefix("Undo: ")?;
-    let several = action.split(super::HALF_FOR).next().unwrap_or(action);
-    let counted = several.strip_suffix(super::SEVERAL_TARGETS)?;
-    let (words, count) = counted.rsplit_once(" to ")?;
-    Some(format!("Undo: {words} × {count}"))
-}
-
-/// False when shortening left a name as only `…` and its copy number (`move … 2 before`,
-/// `effect Wis… on … 2`): such a form tells the DM nothing, so `undo_forms` never gives it.
-pub(crate) fn keeps_names(words: &str) -> bool {
-    !words.split(' ').any(|word| word == "…")
-}
-
-/// A name with its last words given up in turn, by whole words: from the whole name to its
-/// first word and `…`.
-fn name_words(name: &str) -> Vec<String> {
-    let all: Vec<&str> = name.split_whitespace().collect();
-    (1..=all.len())
-        .rev()
-        .map(|n| {
-            let kept = all[..n].join(" ");
-            if n == all.len() {
-                kept
-            } else {
-                format!("{kept}…")
-            }
-        })
-        .collect()
 }
 
 pub fn presence_action(present: bool) -> (&'static str, &'static str) {
@@ -2889,7 +1129,6 @@ pub fn presence_action(present: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// The death-save counts in words: `1 success · 0 failures`.
 pub fn death_save_words(successes: u8, failures: u8) -> String {
     format!(
         "{successes} {} · {failures} {}",
@@ -2902,46 +1141,13 @@ pub fn death_save_words(successes: u8, failures: u8) -> String {
     )
 }
 
-/// Concentration, as a run row marks it and History's Final state repeats it: its icon and
-/// `Conc`, in its own colour.
+/// A run row and History mark concentration alike.
 pub fn concentration_mark() -> (String, crate::design::Color) {
     (
         format!("{} Conc", icons::CONCENTRATING),
         colors().participant.concentrating,
     )
 }
-
-/// A run row's fixed columns (both views): from the left, the turn bar and the initiative, the
-/// side's mark, the picture, the name, AC, temporary HP, HP and the state words.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RowColumns {
-    /// The initiative column's right edge, from the row's left.
-    pub initiative_right: f32,
-    /// The gap after the initiative.
-    pub gap: f32,
-    /// The picture's column.
-    pub picture: f32,
-    /// Where the name, and the second line under it, start.
-    pub name_left: f32,
-    /// The name's column: near its HP in a wide window, unless a name in the list needs more.
-    pub name_width: f32,
-    pub ac_width: f32,
-    pub temp_width: f32,
-    pub hp_width: f32,
-    /// The state words' column (none when `inline_state`).
-    pub state_width: f32,
-    /// No room for a state column: the state words open the second line.
-    pub inline_state: bool,
-    pub ac_right: f32,
-    pub temp_right: f32,
-    pub hp_right: f32,
-    /// How far the HP bar starts after the temporary HP column's edge, so the second line
-    /// keeps the width the turn word took.
-    pub bar_inset: f32,
-}
-
-/// The fixed columns of a run row, and its second line, which grows rather than cuts.
-pub const PICTURE_GAP: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {

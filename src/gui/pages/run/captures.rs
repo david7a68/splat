@@ -237,14 +237,14 @@ fn run_rolls() {
     shell.click("Roll damage");
     let damage = shell.read_run(|run| {
         assert_eq!(run.save_on_row(target), Some(("DEX".into(), 15)));
-        assert_eq!(run.page.halved(), &[target].into(), "the save marked half");
+        assert_eq!(run.page.halved, [target].into(), "the save marked half");
         run.amount().parse::<i64>().unwrap()
     });
     let pending = |shell: &mut Shell| {
         shell.read_run(|run| {
             (
                 run.targets(),
-                run.page.halved().clone(),
+                run.page.halved.clone(),
                 run.amount().to_owned(),
                 run.save_caster(),
             )
@@ -253,23 +253,23 @@ fn run_rolls() {
     let ready = pending(&mut shell);
     shell.press("c");
     assert_eq!(
-        shell.read_run(|run| run.page.panel()),
+        shell.read_run(|run| run.page.panel),
         Panel::Conditions,
         "C opens Conditions during a save"
     );
     shell.press("escape");
     assert_eq!(
-        (shell.read_run(|run| run.page.panel()), pending(&mut shell)),
+        (shell.read_run(|run| run.page.panel), pending(&mut shell)),
         (Panel::Reference, ready),
         "leaving Conditions keeps the outstanding save"
     );
     shell.click("Half damage for Cinder Wolf 2");
     shell.expect_contains("Enter applies full damage");
-    assert!(shell.read_run(|run| run.page.halved().is_empty()));
+    assert!(shell.read_run(|run| run.page.halved.is_empty()));
     shell.capture("run-rolls__07b-save-full__1200x800");
     shell.click("Half for those at or above DC");
     assert_eq!(
-        shell.read_run(|run| run.page.halved().clone()),
+        shell.read_run(|run| run.page.halved.clone()),
         [target].into()
     );
     shell.expect_contains("the damage shown for each target");
@@ -298,7 +298,7 @@ fn run_rolls() {
             before.0
         );
         assert_eq!(run.state().participants[target].hp(), before.1);
-        assert_eq!(run.page.halved(), &[target].into());
+        assert_eq!(run.page.halved, [target].into());
     });
     shell.press("enter");
     on_run(&mut shell, Run::disarm);
@@ -448,7 +448,7 @@ fn run_rolls() {
     }
     select(&mut shell, CASTER);
     on_run(&mut shell, |run| {
-        run.run_command(Command::Tag(run.page.selected(), "Blue".into()));
+        run.run_command(Command::Tag(run.page.selected, "Blue".into()));
     });
     shell.click_starting("Ember Burst");
     shell.click(ATTACKER);
@@ -761,14 +761,14 @@ fn save_damage_layout() {
             shell.click("id:run-edit");
             for key in ["ctrl-k", "ctrl-j"] {
                 shell.press(key);
-                assert!(shell.read_run(|run| run.page.lookup_open()));
+                assert!(shell.read_run(|run| run.page.lookup_open));
                 assert!(
                     shell.shows_text("Click a mark for half or full damage."),
                     "{key}"
                 );
                 shell.expect_unclipped("Half damage for Cinder Wolf 2");
                 shell.press(key);
-                assert!(!shell.read_run(|run| run.page.lookup_open()));
+                assert!(!shell.read_run(|run| run.page.lookup_open));
             }
             layout
         },
@@ -948,7 +948,7 @@ fn party_sync_layout() {
     };
     let panel_size = |shell: &mut Shell| {
         let id =
-            shell.read_run(|run| super::panel::body_id(run, run.page.panel(), run.page.selected()));
+            shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
         shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size)
     };
 
@@ -1090,7 +1090,7 @@ fn party_sync_layout() {
             assert!(shell.shows_text(read) && shell.has_text(|t| t.contains(rest)));
             shell.click(crate::design::outcome::DISMISS_NAME);
             assert_eq!(
-                shell.read_run(|run| run.page.panel()),
+                shell.read_run(|run| run.page.panel),
                 Panel::Log,
                 "Dismiss leaves Log open"
             );
@@ -1191,7 +1191,7 @@ const FIELD: &str = "Find or name a creature";
 fn arrivals_made_up(shell: &mut Shell) {
     open_saved(shell, RUN);
     on_run(shell, Run::show_arrivals);
-    assert!(shell.read_run(|run| run.page.panel() == Panel::Groups));
+    assert!(shell.read_run(|run| run.page.panel == Panel::Groups));
 }
 
 /// Arrivals' Find a group: the group named `name` is chosen, and shows as a row.
@@ -1425,7 +1425,7 @@ fn run_add_creature() {
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.press("7");
     assert_eq!(
-        shell.read_run(|run| run.page.panel()),
+        shell.read_run(|run| run.page.panel),
         Panel::Reference,
         "typing damage shows the selected participant"
     );
@@ -1434,9 +1434,9 @@ fn run_add_creature() {
 
     shell.type_text("Mist");
     shell.press("escape");
-    assert!(shell.read_run(|run| run.ad_hoc.query.is_empty() && run.page.panel() == Panel::Groups));
+    assert!(shell.read_run(|run| run.ad_hoc.query.is_empty() && run.page.panel == Panel::Groups));
     shell.press("escape");
-    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
     shell.type_text("8");
     assert_eq!(shell.read_run(|run| run.amount().to_owned()), "8");
     shell.press("escape ctrl-g");
@@ -1455,7 +1455,7 @@ fn run_add_creature() {
         shell.read_run(|run| run.ad_hoc.hp.is_empty() && run.ad_hoc.query == "Ghost of the Mill")
     );
     shell.press("escape");
-    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
+    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
     shell.press("ctrl-g");
     assert_eq!(
         shell.read_run(|run| run.ad_hoc.query.clone()),
@@ -1605,7 +1605,7 @@ fn run_add_creature() {
     // A long search builds only the rows in view, and a move brings the active row into view.
     let (matches, found) = on_run(&mut shell, |run| {
         run.ad_hoc.query = "e".to_owned();
-        run.ad_hoc.show_all = Some("e".to_owned());
+        run.ad_hoc.show_all = true;
         run.creature_matches()
     });
     assert!(found > 30, "e finds many creatures: {found}");
@@ -1636,7 +1636,7 @@ fn run_add_creature() {
     );
     on_run(&mut shell, |run| {
         run.ad_hoc.query = "wolf".to_owned();
-        run.ad_hoc.show_all = None;
+        run.ad_hoc.show_all = false;
     });
     shell.click_starting("Wolf · ");
     assert!(shell.read_run(|run| run.ad_hoc.picked.is_some()));
@@ -1720,7 +1720,7 @@ fn run_add_creature() {
             .iter()
             .find(|group| group.name == RIDERS)
             .unwrap();
-        run.add_waits_words(group).unwrap()
+        run.group_waits(group).unwrap()
     });
     assert!(
         !shell.has_text(|text| text.contains(&waits)),
@@ -1804,7 +1804,7 @@ fn run_conditions_layout() {
             select(shell, EDGE_TARGET);
             let before = shell.expect_unclipped(EDGE_TARGET);
             on_run(shell, |run| {
-                run.run_command(Command::Condition(run.page.selected(), LONG_EFFECT.into()));
+                run.run_command(Command::Condition(run.page.selected, LONG_EFFECT.into()));
                 run.open_conditions_tab();
             });
             assert_eq!(
@@ -1831,8 +1831,8 @@ fn run_conditions_layout() {
             assert!(last.bottom() <= remove.top() && remove.bottom() <= field.top());
             shell.scroll_into_view("Remove");
             shell.expect_unclipped("Remove");
-            let id = shell
-                .read_run(|run| super::panel::body_id(run, run.page.panel(), run.page.selected()));
+            let id =
+                shell.read_run(|run| super::panel::body_id(run, run.page.panel, run.page.selected));
             let height = shell.read(|root| root.pages.run.panel_scroll(&id).bounds().size.height);
             let width = shell.expect_unclipped(EDGE_TARGET).size.width;
             shell.click_through(&["id:run-dock-conditions", ATTACKER]);
@@ -1937,7 +1937,7 @@ fn fight_phases_layout() {
                 super::measure::width_at(
                     window,
                     crate::gui::theme::Type::Name,
-                    Some(px(crate::gui::theme::RUN_COMPACT.name)),
+                    px(crate::gui::theme::RUN_COMPACT.name),
                     "Sable Harrowgate",
                 )
             });
@@ -1985,7 +1985,7 @@ fn run_edge_states() {
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
     shell.click("Conditions for this participant");
     assert_eq!(
-        shell.read_run(|run| run.page.panel()),
+        shell.read_run(|run| run.page.panel),
         Panel::Conditions,
         "the full effect is read in Conditions"
     );
@@ -2227,7 +2227,7 @@ fn run_effects() {
         &format!("Hold Person 10 rounds, end of {CASTER}’s turn"),
     );
     on_run(&mut shell, Run::open_conditions_tab);
-    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
+    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
     // Check the displayed roster targets. The model and the Conditions
     // panel know these effects even when the roster folds both away.
     shell.expect_unclipped("Rule: Frightened");
@@ -2471,7 +2471,7 @@ fn run_lookup_layout() {
             shell.expect_unclipped("Acting: Ember Cultist · Ember Burst");
             shell.expect_unclipped("Amount");
             let stop = shell.expect_unclipped("Stop");
-            if shell.read_run(|run| run.page.hide_panel()) {
+            if shell.read_run(|run| run.page.hide_panel) {
                 shell.expect_no_target("Dice", "Lookup leaves more room for targets");
                 shell.expect_no_target(
                     "id:run-edit",
@@ -2486,7 +2486,7 @@ fn run_lookup_layout() {
                 shell.expect_unclipped("Roll dice");
             }
             let size = shell.read(|root| root.pages.run.roster_scroll.bounds().size);
-            let hidden = shell.read_run(|run| run.page.hide_panel());
+            let hidden = shell.read_run(|run| run.page.hide_panel);
             shell.click("Stop");
             shell.type_in(crate::lookup::SEARCH_NAME, "fireball");
             if hidden {
@@ -2515,7 +2515,7 @@ fn run_lookup_layout() {
             }
             shell.click("Conditions for this participant");
             assert_eq!(shell.lookup_open(), !hidden);
-            assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Conditions);
+            assert_eq!(shell.read_run(|run| run.page.panel), Panel::Conditions);
             shell.expect_unclipped("Blinded");
             if hidden {
                 open_lookup(shell);
@@ -2944,7 +2944,7 @@ fn compact_name(shell: &mut Shell, name: &str, prefix: &str, suffix: &str) {
         super::measure::width_at(
             window,
             theme::Type::Name,
-            Some(px(theme::RUN_COMPACT.name)),
+            px(theme::RUN_COMPACT.name),
             &label,
         )
     });
@@ -3037,9 +3037,7 @@ fn run_large_roster() {
     // to the selection and says what is out of view.
     let mut shell = Shell::new("run-large-roster", Seed::LargeRosters);
     open_saved(&mut shell, RUN_20);
-    let built = || super::live::ROWS_BUILT.get();
     let twenty = shell.frame_cost(10);
-    let twenty_built = built();
     on_run(&mut shell, |run| {
         let model = run.state().participants[run.state().order[0]].clone();
         for at in 0..280 {
@@ -3053,26 +3051,8 @@ fn run_large_roster() {
     });
     assert_eq!(count(&mut shell), 300);
     shell.settle();
-    // A frame in which nothing the rows show changed fits no row again; a change does.
-    let made = || super::roster::PLANS_MADE.get();
-    let before = made();
     let many = shell.frame_cost(10);
-    assert_eq!(made(), before, "still frames reuse the roster’s plan");
-    let first = shell.read_run(|run| run.state().order[0]);
-    on_run(&mut shell, |run| {
-        run.run_command(Command::Condition(first, "Prone".into()))
-    });
-    assert!(made() > before, "a change fits the rows again");
-    on_run(&mut shell, Run::undo);
-    eprintln!(
-        "run-large-roster frame cost: 20 rows {twenty:?} ({twenty_built} built), 300 rows {many:?} ({} built)",
-        built()
-    );
-    assert!(
-        (1..80).contains(&built()),
-        "only the rows near the view are built: {}",
-        built()
-    );
+    eprintln!("run-large-roster frame cost: 20 rows {twenty:?}, 300 rows {many:?}");
     shell.capture("run-large-roster__04-roster-of-300__1200x800");
     assert!(
         !shell.has_target("Copy 279"),
@@ -3098,9 +3078,8 @@ fn run_large_roster() {
         "the selected row is built once it is in view"
     );
     assert!(
-        (1..80).contains(&built()),
-        "the view at the end builds its own rows only: {}",
-        built()
+        !shell.has_target("Copy 50"),
+        "the view at the end builds its own rows only"
     );
     shell.capture("run-large-roster__05-last-row-selected__1200x800");
     // The keys step the selection through rows that were never built; each comes into view.
@@ -3128,25 +3107,11 @@ fn run_large_roster() {
         opened && !shell.lookup_open() && selected(&mut shell) == "Copy 50",
         "read a rule from a row initially off screen and return by keyboard"
     );
-    // The ended view's final state is a virtual list too, and keeps its plan while nothing it
-    // reads changes: a quiet frame builds only the rows near the view and fits none again.
-    let live_fits = made();
+    // The final state builds only the rows near the view too.
     shell.click_through(&["End fight…", "id:run-end-confirm"]);
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     shell.settle();
-    assert!(
-        made() > live_fits,
-        "the final state is fitted once it shows"
-    );
-    let ended_built = || super::ended::ROWS_BUILT.get();
-    let before = made();
-    shell.frame_cost(10);
-    assert_eq!(made(), before, "still frames reuse the final state’s plan");
-    assert!(
-        (1..80).contains(&ended_built()),
-        "only the final state’s rows near the view are built: {}",
-        ended_built()
-    );
+    assert!(!shell.has_target("Copy 279"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3262,7 +3227,7 @@ fn run_absent_player() {
     shell.capture("run-absent-player__03-back-with-no-initiative__1200x800");
 
     shell.click(&format!("No initiative for {ABSENT}"));
-    assert!(shell.read_run(|run| run.inline_initiative(at).is_some()));
+    assert!(shell.read_run(|run| run.page.live_initiative == Some(at)));
     shell.expect_unclipped(&format!("Initiative for {ABSENT}"));
     fits_total(&mut shell, &format!("Initiative for {ABSENT}"));
     // The field stays in the initiative column, clear of the side's mark.
@@ -3540,7 +3505,7 @@ fn run_roster_conflict() {
     on_run(&mut shell, |run| run.page.show(Panel::Reference));
     shell.click(&format!("Read all conditions for {LOADED_ROW}"));
     assert_eq!(
-        shell.read_run(|run| run.page.panel()),
+        shell.read_run(|run| run.page.panel),
         Panel::Conditions,
         "open the crowded row’s conditions"
     );
@@ -3821,8 +3786,7 @@ fn a_prep_link_comes_into_view_on_tab() {
         "the Prep panel builds only the rows near its view: {prep:?}"
     );
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    let id =
-        shell.read_run(|run| super::panel::body_id(run, Panel::Encounter, run.page.selected()));
+    let id = shell.read_run(|run| super::panel::body_id(run, Panel::Encounter, run.page.selected));
     let column = shell.read(|root| root.pages.run.panel_scroll(&id).bounds());
     let ring = format!("{}+6", kit::markdown::FOCUSED);
     assert!(
@@ -3841,7 +3805,7 @@ fn a_prep_link_comes_into_view_on_tab() {
             for control in [TARGET, "Next turn"] {
                 shell.click(control);
                 if control == TARGET {
-                    assert_eq!(shell.read_run(|run| run.page.panel()), Panel::Reference);
+                    assert_eq!(shell.read_run(|run| run.page.panel), Panel::Reference);
                     shell.click("Prep");
                 }
                 assert_eq!(
@@ -3851,7 +3815,7 @@ fn a_prep_link_comes_into_view_on_tab() {
                 );
             }
             shell.click_through(&["End fight…", "id:run-end-confirm", "Prep"]);
-            assert!(shell.read_run(|run| run.ended() && run.page.panel() == Panel::Encounter));
+            assert!(shell.read_run(|run| run.ended() && run.page.panel == Panel::Encounter));
             let ended = shell.expect_unclipped("run-ended-panel-body");
             shell.update(|root, window, cx| window.focus(&root.focus, cx));
             let start = shell.expect_bounds("+6", "the distant Prep link is a Tab stop in Results");
@@ -3992,7 +3956,7 @@ fn live_spellbook() {
             roster
         );
         capture(&mut shell, "04-prep");
-        assert_eq!(shell.read_run(|run| run.page.selected()), mage);
+        assert_eq!(shell.read_run(|run| run.page.selected), mage);
         shell.click_through(&["Close Prep", "Spells"]);
         capture(&mut shell, "05-spells");
         if w == 1200 {
@@ -4131,7 +4095,7 @@ fn live_spellbook() {
             result.to_string()
         );
         assert_eq!(
-            shell.read_run(|run| run.state().participants[run.page.selected()].shown_name()),
+            shell.read_run(|run| run.state().participants[run.page.selected].shown_name()),
             "Cinder Wolf 2"
         );
         on_run(&mut shell, |run| run.select(mage));

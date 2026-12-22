@@ -5430,7 +5430,7 @@ impl Encounters {
         if let Some(run) = &mut self.run
             && run.ended()
         {
-            run.page.request_unend();
+            run.page.wants_unend = true;
         }
         self.set_history_read(None);
         self.go_to_run = Some(if open_here {
@@ -12543,7 +12543,10 @@ mod tests {
         timeline.open(Some(dir.path()));
         let answer = |editor: &mut Encounters, timeline: &mut crate::timeline::Book| {
             let run = editor.run_mut().unwrap();
-            assert!(run.page.take_unend(), "Continue fight waits for the rule");
+            assert!(
+                std::mem::take(&mut run.page.wants_unend),
+                "Continue fight waits for the rule"
+            );
             run.unend(timeline);
         };
         answer(&mut editor, &mut timeline);

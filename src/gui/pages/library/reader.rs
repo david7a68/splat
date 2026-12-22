@@ -344,11 +344,13 @@ pub(super) fn undo_fight(root: &mut SplatRoot, ticket: Option<crate::design::res
         && current(root, &addition.owner)
         && let Some(run) = root.app.encounters.run_mut()
     {
-        let press = crate::design::outcome::Press {
-            id: crate::encounter_run::view::RunPress::UndoStep,
-            ticket,
-        };
-        run.run_press(Some(press), &mut None);
+        if ticket.is_some()
+            && run
+                .newest_step_result()
+                .is_some_and(|step| step.value().owner() == addition.step)
+        {
+            run.undo();
+        }
     }
 }
 
