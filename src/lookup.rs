@@ -603,45 +603,65 @@ fn world_link<'a, At: Copy>(
     only(found.into_iter().map(|(at, ..)| at).collect())
 }
 
-/// The World notes with a creature, and the stat block that each names.
-pub fn world_stat_blocks(
-    catalogue: &Catalogue,
-) -> impl Iterator<Item = (&IndexedEntry, &Value, Option<Uuid>)> {
-    // The catalogue does not hold the plain notes and the second copies. They hide a package's
-    // file of the same name, as they do in World.
-    let hidden = std::cell::LazyCell::new(|| {
-        let plain = catalogue.campaign_files.iter();
-        let plain = plain.flat_map(|folder| folder.other_paths());
-        let copies = catalogue.duplicate_world();
-        let copies = copies.map(|copy| copy.entry.path.as_str());
-        plain
-            .chain(copies)
-            .flat_map(file_keys)
-            .collect::<HashSet<_>>()
+/// The campaign's files that have a name in the index and no entry in the catalogue: its plain
+/// notes and the second copies.
+fn beside_catalogue(catalogue: &Catalogue, campaign: &Campaign) -> HashMap<String, Vec<Entry>> {
+    let sessions = crate::session_notes::folder(campaign)
+        .unwrap_or_else(|_| campaign.path.join(crate::session_notes::DEFAULT_FOLDER));
+    let plain = catalogue.campaign_files.iter();
+    let plain = plain.flat_map(|folder| folder.plain_notes());
+    let plain = plain.filter_map(|(path, front)| {
+        let (front, file) = (front.as_deref(), campaign.path.join(path));
+        let (path, name, role) = world::plain_name(&campaign.path, &sessions, &file, front)?;
+        let mut entry = world::note_entry(&path, &name, String::new());
+        let front = front.filter(|front| role == Role::World && front.contains("alias"));
+        if let world::properties::Properties::Read(fields) =
+            world::properties::Properties::read(front)
+        {
+            entry.fields = fields.into();
+        }
+        Some(entry)
     });
-    let named = move |name: &str| {
+    let copies = catalogue.duplicate_world().map(|copy| copy.entry.clone());
+    let mut named: HashMap<_, Vec<_>> = HashMap::new();
+    for entry in plain.chain(copies) {
+        for name in splat::content::links::names_of(&entry) {
+            named.entry(name).or_default().push(entry.clone());
+        }
+    }
+    named
+}
+
+/// The World notes with a creature, and the stat block that each names.
+pub fn world_stat_blocks<'a>(
+    catalogue: &'a Catalogue,
+    campaign: &Campaign,
+) -> Vec<(&'a IndexedEntry, &'a Value, Option<Uuid>)> {
+    let others = std::cell::LazyCell::new(|| beside_catalogue(catalogue, campaign));
+    let named = |name: &str| {
         let found = catalogue.links().files_named(name).into_iter();
-        let found = found.filter(|_| !hidden.contains(name));
-        let found = found.filter_map(|entry| {
-            let found = catalogue.entries.get(&entry.id);
-            let found = found.filter(|found| in_index(&found.entry))?;
-            Some((entry.id, &found.entry, found.private))
-        });
-        found.collect()
+        let found = found.filter_map(|entry| catalogue.entries.get(&entry.id));
+        let found = found.filter(|found| in_index(&found.entry));
+        let found = found.map(|found| (&found.entry, found.private));
+        let others = others.get(name).into_iter().flatten();
+        let found = found.chain(others.map(|entry| (entry, true)));
+        found.map(|(entry, own)| (entry.id, entry, own)).collect()
     };
-    let entries = catalogue
-        .entries
-        .values()
-        .chain(catalogue.duplicate_world());
-    entries.filter_map(move |item| {
+    let entries = catalogue.entries.values();
+    let entries = entries.chain(catalogue.duplicate_world());
+    let blocks = entries.filter_map(|item| {
         let value = item.entry.fields.get("splat_world")?.get("creature")?;
         if item.entry.kind != "world" || value.as_str().is_some_and(|raw| raw.trim().is_empty()) {
             return None;
         }
-        let id = world_link(value, |to| catalogue.resolve(to).ok(), &named);
-        let creature = |id: &Uuid| catalogue.entries[id].entry.kind == "creature";
+        let id = world_link(value, |to| catalogue.resolve(to).ok(), named);
+        let creature = |id: &Uuid| {
+            let found = catalogue.entries.get(id);
+            found.is_some_and(|found| found.entry.kind == "creature")
+        };
         Some((item, value, id.filter(creature)))
-    })
+    });
+    blocks.collect()
 }
 
 /// The shown name of each session note, by path and by a file name that one note has.
