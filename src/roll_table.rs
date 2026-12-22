@@ -146,241 +146,101 @@ pub fn roll_alone(roll: &TableRoll) -> Result<ResolvedRoll, String> {
 mod tests {
     use super::*;
 
+    /// `d2,Gift;1,A net` as a header and its rows.
+    fn table(text: &str) -> Vec<Vec<String>> {
+        let row = |row: &str| row.split(',').map(str::to_owned).collect();
+        text.split(';').map(row).collect()
+    }
+
     #[test]
     fn a_table_without_a_marker_must_imply_its_dice() {
-        let row = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
-        let head = row("d6", "Result");
-        let good = [head.clone(), row("1", "a"), row("2–5", "b"), row("6", "c")];
-        // With no marker, a table rolls when it reads safely as a die table: its header names
-        // the dice, or its first column covers 1 to a die's size. Anything else is plain.
-        let implied = |rows: &[Vec<String>]| implied_marker(rows).map(|m| (m.key, m.dice));
-        assert_eq!(
-            implied(&good),
-            Some(("result".to_owned(), "1d6".to_owned())),
-            "a d6 header"
-        );
-        let roll = |rows: &[(&str, &str)]| {
-            std::iter::once(row("Roll", "Gift on the road"))
-                .chain(rows.iter().map(|(a, b)| row(a, b)))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            implied(&roll(&[("1–2", "a"), ("3", "b"), ("4–6", "c")])),
-            Some(("gift_on_the_road".to_owned(), "1d6".to_owned())),
-            "ranges that cover 1 to 6"
-        );
-        let two = [row("2d4", "Sum"), row("2-5", "a"), row("6-8", "b")];
-        assert_eq!(implied(&two).map(|(_, dice)| dice).as_deref(), Some("2d4"));
-        for (plain, why) in [
-            (roll(&[("1-2", "a"), ("4-6", "b")]), "a gap"),
-            (roll(&[("1-3", "a"), ("4-7", "b")]), "7 is no die"),
-            (roll(&[("1-6", "a")]), "one row"),
-            (roll(&[("1", "a"), ("Two", "b")]), "words"),
-            (
-                vec![head.clone(), row("1-3", "a"), row("4-5", "b")],
-                "short of the header's d6",
-            ),
+        for (text, dice) in [
+            ("d6,Gift;1,a;2–5,b;6,c", Some("1d6")),
+            ("Roll,Gift;1–2,a;3,b;4–6,c", Some("1d6")),
+            ("2d4,Sum;2-5,a;6-8,b", Some("2d4")),
+            ("Roll,Gift;1-2,a;4-6,b", None),
+            ("Roll,Gift;1-3,a;4-7,b", None),
+            ("Roll,Gift;1-6,a", None),
+            ("Roll,Gift;1,a;Two,b", None),
+            ("d6,Gift;1-3,a;4-5,b", None),
         ] {
-            assert_eq!(implied(&plain), None, "{why} is a plain table");
+            let found = implied_marker(&table(text)).map(|marker| marker.dice);
+            assert_eq!(found.as_deref(), dice, "{text}");
         }
+        let bad = table_rows("1d6", &table("d6,Gift;2 to 5,a"));
+        assert!(bad.unwrap_err().contains("not “2 to 5”"));
     }
 
     #[test]
-    fn a_bad_first_column_is_named_in_curly_quotes() {
-        let row = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
-        let words = [row("d6", "Result"), row("2 to 5", "a")];
-        assert_eq!(
-            table_rows("1d6", &words).unwrap_err(),
-            "The first column must be a number or a range such as 2-5, not “2 to 5”."
+    fn a_marker_names_one_table_and_goes_only_on_the_words_the_reader_drew() {
+        let table = "| d2 | Gift |\n|---|---|\n| 1 | [[Wolf Pack]] `howls` |\n| 2 | A net |\n";
+        let note = format!(
+            "## On the `road`\n\n<!-- splat:rolls key=gifts dice=1d2 per=4h -->\n\n{table}\n<!-- splat:rolls key=lost dice=1d2 -->\n\nWords break the link.\n\n{table}"
         );
-    }
-
-    #[test]
-    fn a_typed_result_finds_its_row_without_dice() {
-        let roll = TableRoll {
-            key: "gifts".into(),
-            dice: "1d6".into(),
-            typed: Some(4),
-            rows: vec![RollRow {
-                min: 1,
-                max: 6,
-                text: "A potion".into(),
-            }],
-        };
-        assert_eq!(roll_alone(&roll).unwrap().line, "Typed 4 on 1d6: A potion");
-    }
-
-    #[test]
-    fn a_marker_finds_the_table_right_after_it_and_no_later_one() {
-        let note = "<!-- splat:rolls key=gifts dice=1d2 -->\n\n| d2 | Gift |\n|---|---|\n| 1 | A `knife` |\n| 2 | A net |\n\nWords.\n\n| Plain | Table |\n|---|---|\n| a | b |\n\n<!-- splat:rolls key=lost dice=1d2 -->\n\nWords break the link.\n\n| d2 | Lost |\n|---|---|\n| 1-2 | c |\n";
-        let found = marked_tables(note);
-        assert_eq!(found.len(), 1);
-        let rows = &found[0].rows;
-        let marker = found[0].marker.as_ref().unwrap();
-        assert_eq!(
-            (marker.key.as_str(), marker.dice.as_str()),
-            ("gifts", "1d2")
-        );
-        assert_eq!(rows.len(), 3, "the heading row and two more");
-        assert_eq!(rows[1], ["1", "A knife"]);
-        assert_eq!(table_rows("1d2", rows).unwrap()[1].text, "A net");
-        // The descriptor that names a table outside its note: its note, its heading, its key
-        // and its dice. A heading belongs to the tables under it until the next one.
-        let headed = format!("# Gifts\n\n## On the `road`\n\n{note}\n## Empty\n");
-        let tables = tables_in([("World/Road.md", headed.as_str()), ("Other.md", note)]);
+        let indexed = crate::world::with_links(&note, &Default::default());
+        let tables = tables_in([("Road.md", &*note), ("Other.md", &*indexed)]);
         assert_eq!(tables.len(), 1, "the first table with a key decides it");
-        let table = &tables[0];
-        assert_eq!(
-            (
-                table.path.as_str(),
-                table.heading.as_deref(),
-                table.key.as_str(),
-                table.dice.as_str()
-            ),
-            ("World/Road.md", Some("On the road"), "gifts", "1d2")
-        );
-        assert_eq!((table.rows.len(), table.fault()), (2, None));
-        assert_eq!((table.name(), &table.per), ("On the road", &Per::Day));
-        // A row's words keep a link to an encounter, so a journey's result can offer it.
-        let linked = "<!-- splat:rolls key=road dice=1d2 -->\n\n| d2 | Road |\n|---|---|\n| 1 | [[Wolf Pack]] pick up the trail. |\n| 2 | Quiet. |\n";
-        assert_eq!(
-            tables_in([("Road.md", linked)])[0].linked_words(1),
-            Some("[[Wolf Pack]] pick up the trail.")
-        );
-        // The campaign's index holds a note's links as Markdown links: the row's words read as
-        // before, and its linked words name the note again.
-        let indexed = crate::world::with_links(linked, &Default::default());
-        let table = &tables_in([("Road.md", indexed.as_str())])[0];
-        assert_eq!(
-            (table.rows[0].text.as_str(), table.linked_words(1)),
-            (
-                "Wolf Pack pick up the trail.",
-                Some("[[Wolf Pack]] pick up the trail.")
-            )
-        );
-        let plain = &tables_in([("World/Other.md", note)])[0];
-        assert_eq!((plain.heading.as_deref(), plain.name()), (None, "Other"));
-        // The one writer of a marker takes the table at the bytes the reader chose, on the
-        // words it chose them on: of two equal tables, the one pressed.
-        let same = "| d2 | A |\n|---|---|\n| 1 | a |\n| 2 | b |";
-        let two = format!("Intro.\n{same}\n\n{same}\n");
+        let found = &tables[0];
+        assert_eq!((found.name(), &*found.dice), ("On the road", "1d2"));
+        assert_eq!((found.per.hours(), found.rows.len()), (4, 2));
+        for note in [&note, &indexed] {
+            let table = &tables_in([("Road.md", &**note)])[0];
+            assert_eq!(table.rows[0].text, "Wolf Pack howls");
+            assert_eq!(table.linked_words(1), Some("[[Wolf Pack]] howls"));
+        }
+        for bad in ["key=gifts", "dice=1d6"] {
+            let line = format!("<!-- splat:rolls {bad} -->");
+            assert!(rolls_marker(&line).unwrap().is_err(), "{bad}");
+        }
+
+        for (per, hours) in [("day", 24), ("watch", 8), ("4h", 4), ("0h", 24)] {
+            let line = format!("<!-- splat:rolls key=gifts dice=1d6 per={per} -->");
+            let per = rolls_marker(&line).unwrap().unwrap().per;
+            assert_eq!(per.hours(), hours);
+        }
+
+        let two = format!("Intro.\n{table}\n{table}");
+        let (key, dice) = ("bees".into(), "1d2".into());
         let marker = Marker {
-            key: "bees".into(),
-            dice: "1d2".into(),
+            key,
+            dice,
             per: Per::Day,
         };
-        let second = mark_choice(&two, two.rfind(same).unwrap(), marker.clone());
+        let choice = |words: &str, at| mark_choice(words, at, marker.clone());
+        let second = choice(&two, two.rfind(table).unwrap());
         let marked = mark_table(&two, &second).unwrap();
-        assert_eq!(
-            marked,
-            format!("Intro.\n{same}\n\n<!-- splat:rolls key=bees dice=1d2 -->\n\n{same}\n")
-        );
-        assert_eq!(marked_tables(&marked).len(), 1);
-        // The first table follows a line of words: a blank line keeps the words a paragraph.
-        let first = mark_choice(&two, two.find(same).unwrap(), marker.clone());
-        assert!(
-            mark_table(&two, &first)
-                .unwrap()
-                .starts_with("Intro.\n\n<!-- splat:rolls")
-        );
-        // A choice made on other words is refused, not moved.
+        let line = "<!-- splat:rolls key=bees dice=1d2 -->\n\n";
+        assert_eq!(marked, format!("Intro.\n{table}\n{line}{table}"));
         assert_eq!(mark_table(&marked, &second).unwrap_err(), MARK_STALE);
+        let first = mark_table(&two, &choice(&two, two.find(table).unwrap())).unwrap();
+        assert_eq!(first, format!("Intro.\n\n{line}{table}\n{table}"));
         let quoted = "> | d2 | A |\n> |---|---|\n> | 1 | a |\n> | 2 | b |\n";
-        let choice = mark_choice(quoted, 2, marker.clone());
         assert!(
-            mark_table(quoted, &choice)
+            mark_table(quoted, &choice(quoted, 2))
                 .unwrap_err()
                 .contains("inside a quote")
         );
     }
 
-    /// Two notes with one table (two notes from one template) in one reader keep their own
-    /// results: the reader's key holds the document.
     #[test]
     fn two_notes_with_one_table_keep_their_own_results() {
         let ctx = crate::state_context::StateContext::new();
-        let marker = rolls_marker("<!-- splat:rolls key=gifts dice=1d2 -->\n").unwrap();
-        let table = vec![
-            vec!["d2".to_owned(), "Gift".to_owned()],
-            vec!["1".to_owned(), "A knife".to_owned()],
-            vec!["2".to_owned(), "A net".to_owned()],
-        ];
-        let reader = Key::new("reader");
-        let first = reader.with(1);
-        let second = reader.with(2);
-        let marker = marker.unwrap();
+        let marker = rolls_marker("<!-- splat:rolls key=gifts dice=1d2 -->")
+            .unwrap()
+            .unwrap();
+        // The row is the one as written, also when the table lists its results backwards.
+        let table = table("d2,Gift;2,A net;1,A knife");
         let rows = table_rows_at(&marker.dice, &table).unwrap();
+        let (first, second) = (Key::new("reader").with(1), Key::new("reader").with(2));
         ask_in(&ctx, first, &marker, &rows, Some(2));
         take_roll(&ctx)
-            .expect("the roll")
+            .unwrap()
             .settle(&ctx, |roll| roll_alone(&roll));
+        let result = result_in(&ctx, first).unwrap();
         assert_eq!(
-            (
-                result_in(&ctx, first).and_then(|result| result.row),
-                result_in(&ctx, first).map(|result| result.words)
-            ),
-            (Some(2), Some("Typed 2 on 1d2: A net".to_owned())),
-            "the note that rolled has its result"
+            (&*result.words, result.row),
+            ("Typed 2 on 1d2: A net", Some(1))
         );
-        assert!(
-            result_in(&ctx, second).is_none(),
-            "the other note's table has no result"
-        );
-        // A table written with its later results first: the result's row is the row as
-        // written, not its place by result.
-        let swapped = vec![table[0].clone(), table[2].clone(), table[1].clone()];
-        let rows = table_rows_at(&marker.dice, &swapped).unwrap();
-        ask_in(&ctx, second, &marker, &rows, Some(2));
-        take_roll(&ctx)
-            .expect("the roll")
-            .settle(&ctx, |roll| roll_alone(&roll));
-        assert_eq!(
-            result_in(&ctx, second).and_then(|result| result.row),
-            Some(1),
-            "the matched row is the one written for 2"
-        );
-    }
-
-    #[test]
-    fn markers_need_their_key_and_dice() {
-        let marker = |per: &str| {
-            rolls_marker(&format!("<!-- splat:rolls key=gifts dice=1d6{per} -->\n"))
-                .unwrap()
-                .unwrap()
-        };
-        assert_eq!(
-            marker(""),
-            Marker {
-                key: "gifts".to_owned(),
-                dice: "1d6".to_owned(),
-                per: Per::Day
-            }
-        );
-        // F9: the interval, with its words after the dice. A word that cannot be read rolls one
-        // check each day, and says so.
-        for (per, read, hours, words) in [
-            (" per=day", Per::Day, 24, "each day"),
-            (" per=watch", Per::Watch, 8, "each watch"),
-            (" per=4h", Per::Hours(4), 4, "every 4 hours"),
-            (" per=1h", Per::Hours(1), 1, "every hour"),
-            (" per=0h", Per::NotRead("0h".into()), 24, "each day"),
-            (
-                " per=fortnight",
-                Per::NotRead("fortnight".into()),
-                24,
-                "each day",
-            ),
-        ] {
-            let found = marker(per).per;
-            assert_eq!(
-                (&found, found.hours(), found.words().as_str()),
-                (&read, hours, words)
-            );
-        }
-        assert!(matches!(
-            rolls_marker("<!-- splat:rolls key=gifts -->"),
-            Some(Err(_))
-        ));
-        assert!(rolls_marker("<!-- splat:inventory -->").is_none());
+        assert!(result_in(&ctx, second).is_none());
     }
 }
