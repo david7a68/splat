@@ -220,7 +220,7 @@ fn creature_stat_block_and_its_dice() {
         // Enter rolls it again.
         let other = RollLink::d20(D20::Save, 3, "Wisdom");
         shell.update(|root, _, _| {
-            crate::rolls::ask_pressed(&root.ctx, &dragon_rolls, &other, false, false);
+            crate::rolls::Ask::action(Some(&root.ctx), &dragon_rolls, other, None).send(&root.ctx);
         });
         assert!(rolled_for(&mut shell, &dragon_rolls, link).is_none());
         shell.press("enter");
@@ -246,16 +246,17 @@ fn creature_stat_block_and_its_dice() {
         .clone();
     shell.update_and_notify(|root| {
         let ctx = &root.ctx;
-        crate::rolls::set_roller(ctx, Some(0));
-        crate::rolls::set_armed(
-            ctx,
-            Some(crate::rolls::ArmedView {
-                link: armed,
-                occurrence: None,
-                status: "Click a target. Escape stops.".into(),
-                actions: vec![("Stop", crate::rolls::ArmedAction::Stop)],
-            }),
-        );
+        let armed = crate::rolls::ArmedView {
+            link: armed,
+            occurrence: None,
+            status: "Click a target. Escape stops.".into(),
+            actions: vec![("Stop", crate::rolls::ArmedAction::Stop)],
+        };
+        let row = crate::rolls::RunRow {
+            armed: Some(armed),
+            ..Default::default()
+        };
+        crate::rolls::set_run_row(ctx, Some(row));
     });
     // The armed action's follow-up shows under its tiles: `scroll_to` fails the test otherwise.
     scroll_to(&mut shell, &scroll, "Stop");
@@ -269,8 +270,7 @@ fn creature_stat_block_and_its_dice() {
     // Tab from the top through the stat block: each control that takes the keyboard (ability
     // numbers, the Skills links, the action tiles) comes into the column's view.
     shell.update_and_notify(|root| {
-        crate::rolls::set_armed(&root.ctx, None);
-        crate::rolls::set_roller(&root.ctx, None);
+        crate::rolls::set_run_row(&root.ctx, None);
     });
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     scroll.set_offset(point(px(0.0), px(0.0)));

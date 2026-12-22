@@ -54,7 +54,6 @@ const ANTHROPIC_FALLBACK_MODELS: [&str; 4] = [
 ];
 const ANTHROPIC_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
-/// The headings that divide the second pass's reply.
 const REVIEW_HEADING: &str = "# Review";
 const MARKED_HEADING: &str = "# Marked transcript";
 /// Cleaning removes filler. Far less than this means that words were lost.
@@ -140,17 +139,14 @@ The whole corrected transcript, with its time headings and event markers."#
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
-    /// The `codex` command on this computer, with the DM's own Codex sign-in.
     #[default]
     CodexCli,
     Anthropic,
     OpenAiCompatible,
 }
 
-/// What the DM chose. It holds no secret: keys stay in the desktop keyring.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Config {
-    /// The recorder's input, by its system name. None is the system's default.
     pub input: Option<String>,
     pub speech_url: String,
     pub speech_model: String,
@@ -193,7 +189,6 @@ fn service_url(text: &str) -> Result<Url, String> {
     }
 }
 
-/// `path` under the service's address, whether or not the address ends in a slash.
 fn endpoint(base: &str, path: &str) -> Result<Url, String> {
     let base = service_url(base)?;
     let joined = format!("{}/{path}", base.as_str().trim_end_matches('/'));
@@ -204,7 +199,6 @@ pub fn is_local(text: &str) -> bool {
     service_url(text).is_ok_and(|url| url.scheme() == "http")
 }
 
-/// The host and a port of its own, so that two services on one computer differ.
 pub fn host(text: &str) -> String {
     let url = service_url(text).ok();
     let host = url
@@ -222,7 +216,6 @@ pub fn host(text: &str) -> String {
 pub(crate) struct KeyService {
     pub slot: KeySlot,
     pub provider: Provider,
-    /// As `endpoint` uses it, without a slash at the end.
     pub address: String,
 }
 
@@ -245,7 +238,6 @@ impl Config {
         })
     }
 
-    /// The first thing that stops Process, in the words the DM reads.
     pub fn problem(&self, plan: AudioPlan) -> Option<String> {
         let (speech, llm) = (plan.sends_audio(), self.provider != Provider::CodexCli);
         let needed = [
@@ -274,13 +266,10 @@ impl Config {
 pub struct Request {
     pub recording: PathBuf,
     pub config: Config,
-    /// What the LLM reads beside the transcript.
     pub context: String,
-    /// A line for the speech service, on what the recording is.
     pub speech_hint: String,
     pub speech_key: Option<Zeroizing<String>>,
     pub llm_key: Option<Zeroizing<String>>,
-    /// The command for `Provider::CodexCli`. Tests name a script.
     pub codex_program: PathBuf,
     /// The results the DM agreed to replace. `None`: make only results that are not there.
     pub replace: Option<Replace>,
@@ -298,7 +287,6 @@ pub enum Progress {
     Transcribing { part: u64, of: u64 },
     Waiting { seconds: u64 },
     Asking { pass: Pass, seconds: u64 },
-    Writing { pass: Pass, seconds: u64 },
 }
 
 pub(crate) fn elapsed(seconds: u64) -> String {
@@ -317,7 +305,7 @@ impl Progress {
             Self::Waiting { seconds } => {
                 format!("The service is busy. Trying again in {seconds} s")
             }
-            Self::Asking { pass, seconds } | Self::Writing { pass, seconds } => {
+            Self::Asking { pass, seconds } => {
                 let pass = match pass {
                     Pass::Clean => "Pass 1 of 2: cleaning the transcript",
                     Pass::Review => "Pass 2 of 2: checking the first pass",
@@ -341,7 +329,6 @@ pub fn summary_path(recording: &Path) -> PathBuf {
     recording.with_extension("summary.md")
 }
 
-/// What the second pass changed, and what it could not verify.
 pub fn review_path(recording: &Path) -> PathBuf {
     recording.with_extension("review.md")
 }
@@ -350,7 +337,6 @@ pub fn marked_path(recording: &Path) -> PathBuf {
     recording.with_extension("marked.md")
 }
 
-/// What a person must know about the result, beside it, for as long as it stands.
 pub fn warning_path(recording: &Path) -> PathBuf {
     recording.with_extension("warning.md")
 }
@@ -367,7 +353,6 @@ const RESULTS: [ResultPath; 5] = [
 pub const NO_CHECK_WARNING: &str =
     "The check returned nothing, so the clean transcript was not checked.";
 
-/// A file's exact bytes (the baseline of a write), and its text with `\n` line endings.
 fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
     match fs::read(path) {
         Ok(bytes) => {
@@ -380,12 +365,10 @@ fn read_file(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
     }
 }
 
-/// What the DM agreed to replace: the results as the Process again dialog showed them.
 #[derive(Clone, Debug)]
 pub struct Replace {
     recording: PathBuf,
     shown: Vec<(PathBuf, Print)>,
-    /// Where a file goes that the new result has no place for. The dialog's words come from it.
     bin: Bin,
 }
 
@@ -411,16 +394,13 @@ impl Replace {
     }
 }
 
-/// Writes the results of one run. A file is replaced only while it holds what the dialog
-/// showed, and made only while none is there. A file kept stops only itself.
+/// A file is replaced only while it holds what the dialog showed. A file kept stops only itself.
 struct Results<'a> {
     request: &'a Request,
-    /// The words for each file kept as it was.
     kept: Vec<String>,
 }
 
 impl Results<'_> {
-    /// `None`: the new result has no such file.
     fn put(&mut self, file: ResultPath, text: Option<&str>) {
         let path = file(&self.request.recording);
         let there = path.exists();
@@ -459,7 +439,6 @@ impl Results<'_> {
     }
 }
 
-/// A transcript in progress. Its frontmatter says how much of the recording it covers.
 #[derive(Debug, Default, PartialEq)]
 struct Transcript {
     parts_done: u64,
@@ -485,7 +464,6 @@ impl Transcript {
         })
     }
 
-    /// Gives back the bytes that the next write must find.
     fn write(&self, path: &Path, model: &str, seen: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let text = format!(
             "---\ntranscript_parts_done: {}\ntranscript_parts: {}\ntranscript_model: {}\n---\n\n{}",
@@ -535,14 +513,12 @@ impl AudioPlan {
     }
 }
 
-/// How far a transcript got when it is not finished: parts done, and parts in all.
 pub fn transcript_short_of(recording: &Path) -> Option<(u64, u64)> {
     Transcript::read(recording)
         .filter(|t| !t.complete())
         .map(|t| (t.parts_done, t.parts))
 }
 
-/// A failure's advice to process again. It is true only while the audio is there to process.
 pub const WAIT_ADVICE: &str = "Wait, then choose Continue processing.";
 pub const LATER_ADVICE: &str = "Process it again later.";
 pub const GOES_ON_ADVICE: &str = "It goes on from where it stopped.";
@@ -571,7 +547,7 @@ impl From<String> for Failure {
     }
 }
 
-/// `place` names the service. A reqwest error's own text can include the request's address.
+/// A reqwest error's own text can include the request's address.
 fn unreachable(place: &str, error: &reqwest::Error) -> Failure {
     let why = if error.is_timeout() {
         "It took too long."
@@ -586,7 +562,6 @@ fn unreachable(place: &str, error: &reqwest::Error) -> Failure {
     }
 }
 
-/// A refusal comes back in Splat's words for its status, then the service's own.
 fn send(service: &str, place: &str, post: RequestBuilder) -> Result<Response, Failure> {
     let response = post.send().map_err(|error| unreachable(place, &error))?;
     let status = response.status().as_u16();
@@ -618,7 +593,6 @@ fn send(service: &str, place: &str, post: RequestBuilder) -> Result<Response, Fa
 fn client() -> Result<Client, String> {
     Client::builder()
         .connect_timeout(Duration::from_secs(30))
-        // A long transcript can take many minutes. The stream's events show it is alive.
         .timeout(Duration::from_secs(60 * 60))
         // A key must not follow a redirect to another host.
         .redirect(Policy::none())
@@ -631,8 +605,6 @@ pub(crate) fn accepts_prompt(model: &str) -> bool {
     !model.contains("diarize")
 }
 
-/// What the speech service knows before it hears a part: what the recording is, and how the last
-/// part ended, so that names and a sentence carry over a cut.
 fn speech_prompt(hint: &str, so_far: &str) -> String {
     let last = so_far
         .rsplit("\n\n")
@@ -651,14 +623,11 @@ fn falls_back(url: &Url, model: &str) -> bool {
     url.host_str() == Some("api.anthropic.com") && ANTHROPIC_FALLBACK_MODELS.contains(&model)
 }
 
-/// What a run starts from, all checked before the first request.
 struct Start {
     layout: Layout,
     plan: Vec<Part>,
     transcript: Transcript,
-    /// The transcript file's bytes.
     seen: Option<Vec<u8>>,
-    /// The first pass's words, from a run that failed after it.
     cleaned: Option<String>,
 }
 
@@ -707,12 +676,10 @@ fn read_start(request: &Request, approved: AudioPlan) -> Result<Start, String> {
 #[derive(Debug, Default, PartialEq)]
 struct Stream {
     text: String,
-    /// Why the model stopped, in the provider's own word.
     stop: Option<String>,
 }
 
 impl Stream {
-    /// One event of the Messages API or of an OpenAI-compatible service.
     fn read(&mut self, event: &Value) -> Result<(), String> {
         let error = &event["error"];
         if !error.is_null() {
@@ -736,7 +703,6 @@ impl Stream {
     }
 }
 
-/// The second pass's reply, by its headings.
 #[derive(Debug, Default, PartialEq)]
 struct Reviewed<'a> {
     summary: &'a str,
@@ -766,7 +732,6 @@ fn split_reply(text: &str) -> Reviewed<'_> {
     }
 }
 
-/// What a machine can check about the result itself, whatever the two passes said.
 fn coverage_problem(raw: &str, result: &str) -> Option<String> {
     let times = |text: &'_ str| -> Vec<String> {
         text.lines()
@@ -791,7 +756,6 @@ fn coverage_problem(raw: &str, result: &str) -> Option<String> {
     Some(format!("{problem} Compare it with the raw transcript."))
 }
 
-/// One run over one recording.
 struct Run<'a> {
     request: &'a Request,
     cancel: &'a AtomicBool,
@@ -806,7 +770,6 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Runs a step again when the failure can pass. Each wait can be cancelled.
     fn with_retries<T>(&self, mut step: impl FnMut() -> Result<T, Failure>) -> Result<T, String> {
         let mut waits = RETRY_WAITS.iter();
         loop {
@@ -889,7 +852,6 @@ impl Run<'_> {
         Ok(transcript.body)
     }
 
-    /// Reads server-sent events to the end, or until the DM cancels.
     fn read_events(&self, reader: impl Read, pass: Pass) -> Result<Stream, String> {
         let mut out = Stream::default();
         let started = Instant::now();
@@ -909,7 +871,7 @@ impl Run<'_> {
             let seconds = started.elapsed().as_secs();
             if seconds > reported {
                 reported = seconds;
-                (self.report)(Progress::Writing { pass, seconds });
+                (self.report)(Progress::Asking { pass, seconds });
             }
         }
         Ok(out)
@@ -917,7 +879,7 @@ impl Run<'_> {
 
     fn ask_service(&self, pass: Pass, system: &str, user: &str) -> Result<Stream, String> {
         const SERVICE: &str = "The transcript and summary service";
-        (self.report)(Progress::Writing { pass, seconds: 0 });
+        (self.report)(Progress::Asking { pass, seconds: 0 });
         let config = &self.request.config;
         let model = config.llm_model.trim();
         let anthropic = config.provider == Provider::Anthropic;
@@ -955,8 +917,7 @@ impl Run<'_> {
         })
     }
 
-    /// `codex exec` runs in an empty folder with a read-only sandbox, so it can change nothing,
-    /// and the words go in on stdin, so a long transcript fits.
+    /// An empty folder and a read-only sandbox: it can change nothing. The words go in on stdin.
     fn ask_codex(&self, pass: Pass, system: &str, user: &str) -> Result<Stream, String> {
         const ERRORS: &str = "a temporary file for Codex";
         let folder = tempfile::tempdir()
@@ -1020,7 +981,6 @@ impl Run<'_> {
         })
     }
 
-    /// One pass over the transcript, and a warning if the model stopped at its length limit.
     fn ask(
         &self,
         pass: Pass,
@@ -1085,7 +1045,6 @@ impl Run<'_> {
         warning = warning.or(cut_off);
 
         let reviewed = split_reply(&reply);
-        // Only the summary reads as prose someone could rely on. The Reader marks the rest.
         let summary = format!(
             "> This is a draft from an LLM. Check it against your own memory.\n\n{}",
             reviewed.summary
@@ -1098,7 +1057,6 @@ impl Run<'_> {
             &cleaned
         });
         results.put(marked_path, Some(&page("marked", marked)));
-        // A cut says that the result stops, and this says where.
         let warnings: Vec<String> = warning
             .into_iter()
             .chain(coverage_problem(raw, marked))
@@ -1123,13 +1081,11 @@ enum Message {
     Done(Result<Option<String>, String>),
 }
 
-/// One recording in processing. Dropping this asks it to stop.
 pub struct Job {
     pub recording: PathBuf,
     pub progress: Progress,
     cancel: Arc<AtomicBool>,
     messages: mpsc::Receiver<Message>,
-    /// A test job that stays in progress.
     #[cfg(any(test, feature = "test-support"))]
     held: Option<mpsc::Sender<Message>>,
 }
@@ -1162,7 +1118,6 @@ impl Job {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    /// The newest progress, then the result once there is one.
     pub fn poll(&mut self) -> Option<Result<Option<String>, String>> {
         loop {
             match self.messages.try_recv() {
@@ -1211,7 +1166,6 @@ pub fn start(
 #[cfg(any(test, feature = "test-support"))]
 pub use simulated::take_context as take_simulated_context;
 
-/// No service in a test build: fixed words, written where the real ones go.
 #[cfg(any(test, feature = "test-support"))]
 mod simulated {
     use super::*;
@@ -1221,7 +1175,6 @@ mod simulated {
             const { std::cell::RefCell::new(None) };
     }
 
-    /// The context of the last request, even if it could not write its results.
     pub fn take_context() -> Option<String> {
         LAST_CONTEXT.take()
     }
@@ -1550,9 +1503,6 @@ mod tests {
             if matches!(
                 progress,
                 Progress::Asking {
-                    pass: Pass::Review,
-                    ..
-                } | Progress::Writing {
                     pass: Pass::Review,
                     ..
                 }

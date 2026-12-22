@@ -18,7 +18,6 @@ use zeroize::Zeroizing;
 
 const FILE: &str = "session-processing.json";
 const SLOTS: [KeySlot; 2] = [KeySlot::Speech, KeySlot::Llm];
-/// Common services: the name and the address. The last row is a service of the DM's own.
 const SPEECH_SERVICES: &[(&str, &str)] = &[
     ("OpenAI", OPENAI_URL),
     ("Groq", "https://api.groq.com/openai/v1"),
@@ -38,7 +37,6 @@ const LLM_SERVICES: &[(&str, &str)] = &[
     ("Another service", ""),
 ];
 
-/// One row of a task's service menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ServiceChoice {
     slot: KeySlot,
@@ -58,7 +56,6 @@ impl ServiceChoice {
         }
     }
 
-    /// The row of a service, else the last one.
     fn of(slot: KeySlot, (provider, address): (Provider, &str)) -> Self {
         let last = Self::table(slot).len() - 1;
         let rows = (0..last).map(|at| Self { slot, at });
@@ -96,13 +93,11 @@ impl ServiceChoice {
     }
 }
 
-/// An address without credentials, a query or a fragment.
 fn shown_address(address: &str) -> &str {
     let address = address.split(['?', '#']).next().unwrap_or_default();
     address.rsplit('@').next().unwrap_or_default()
 }
 
-/// A service's short name, else its address.
 fn service_name(slot: KeySlot, provider: Provider, address: &str) -> &str {
     let address = address.trim().trim_end_matches('/');
     let row = ServiceChoice::of(slot, (provider, address));
@@ -115,7 +110,6 @@ fn service_name(slot: KeySlot, provider: Provider, address: &str) -> &str {
     }
 }
 
-/// `speech key (OpenAI)`.
 fn key_name(slot: KeySlot, provider: Provider, address: &str) -> String {
     let task = match slot {
         KeySlot::Speech => "speech",
@@ -129,7 +123,6 @@ fn capital(words: &str) -> String {
     first.to_uppercase() + rest
 }
 
-/// A text of the form that a service needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     SpeechUrl,
@@ -153,20 +146,16 @@ impl Config {
     }
 }
 
-/// The settings file against what Splat last read or wrote. A repair is the DM's choice only.
 #[derive(Clone, Debug, Default, PartialEq)]
 enum FileState {
     #[default]
     InStep,
-    /// It does not read or parse, and why.
     Unreadable(String),
-    /// The file that Splat read or wrote is gone.
     Gone,
     /// It changed outside Splat under the form's own changes: `saved` against `draft`.
     Conflict,
 }
 
-/// The DM's choice about the settings file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     ReadAgain,
@@ -177,7 +166,6 @@ pub enum Press {
     UseFile,
 }
 
-/// A line under the form: its tone, its words, and the choices it offers.
 pub type Note = (Tone, String, &'static [(&'static str, Press)]);
 
 /// The form's changes in a local draft. No key goes into it.
@@ -203,11 +191,9 @@ enum Errand {
     Remove(KeyService),
 }
 
-/// The keys of one task. The keyring runs one errand at a time, and answers with its list. It
-/// can wait on a locked wallet, so no errand runs on the UI thread.
+/// The keyring can wait on a locked wallet, so no errand runs on the UI thread.
 #[derive(Default)]
 struct Keys {
-    /// The key in the field, for the service that the form shows.
     typing: Secret,
     /// The field starts anew with each service, so that its history holds no other key.
     revision: u64,
@@ -281,7 +267,6 @@ impl Keys {
         self.has(service) && running != Some(&removal) && failed != Some(&removal)
     }
 
-    /// The words of an errand for the whole list, or for this key.
     fn doing(&self, key: Option<&KeyService>) -> Option<&'static str> {
         match &self.errand.as_ref()?.0 {
             Errand::List => Some("Checking saved keys…"),
@@ -307,22 +292,17 @@ impl Keys {
 const WAIT: &str = "Wait for the previous key change to finish.";
 const HELD: &str = "Splat keeps this key until it closes. An older key may still be saved.";
 
-/// A key's row: what it is for, and what the DM can do with it.
 #[derive(Clone)]
 pub struct KeyRow {
     service: KeyService,
-    /// `Speech key (OpenAI)`.
     pub name: String,
-    /// `Remove speech key (OpenAI)`.
     pub remove: String,
     pub detail: String,
-    /// Only Splat holds it: the keyring did not take it.
     pub temporary: bool,
     pub pending: Option<&'static str>,
     pub error: Option<String>,
 }
 
-/// The key field of the service that the form shows.
 pub struct KeyView {
     pub typing: String,
     pub revision: u64,
@@ -331,13 +311,10 @@ pub struct KeyView {
     pub remove: Option<KeyRow>,
     pub retry: bool,
     pub pending: Option<&'static str>,
-    /// The key saved for another service, in words.
     pub for_another: Option<String>,
-    /// Why the keyring did not list, keep or remove the key.
     pub fault: Option<String>,
 }
 
-/// The saved keys that a Save would replace. Nothing is written before the DM agrees.
 pub struct KeyReplacement {
     pub keys: Vec<KeyRow>,
     repair: bool,
@@ -348,7 +325,6 @@ pub enum ServiceEdit {
     Text(Setting, String),
 }
 
-/// What a recording needs from Settings, and the saved service that needs a key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SettingsLink {
     words: String,
@@ -383,20 +359,15 @@ const FORM: &str = "form";
 pub struct ProcessingSettings {
     started: bool,
     path: Option<PathBuf>,
-    /// The file's bytes as Splat last read or wrote them. `None`: no file.
     seen: Option<Vec<u8>>,
     file: FileState,
-    /// What recording and processing use.
     saved: Config,
-    /// The form. `set_draft` is its one change, and `commit` its one write.
     draft: Config,
     recovery: recovery::Editor,
     just_saved: bool,
     save_error: Option<String>,
-    /// Undo of Discard and of each instruction's Reset.
     pub acts: Acts<Self>,
     focus: Option<RecordingDestination>,
-    /// A recording is live, so a new input cannot apply to it.
     pub recording_now: bool,
     probe: Option<Probe>,
     probing: Option<mpsc::Receiver<Probe>>,
@@ -462,7 +433,6 @@ impl ProcessingSettings {
     }
 }
 
-/// The recorder and its input.
 impl ProcessingSettings {
     pub fn look_again(&mut self) {
         #[cfg(any(test, feature = "test-support"))]
@@ -483,7 +453,6 @@ impl ProcessingSettings {
         self.probe.as_ref()?.tool
     }
 
-    /// The inputs that the recorder can choose from.
     fn inputs(&self) -> &[recording::Input] {
         let choose = self.tool().is_some_and(recording::Tool::can_choose_input);
         let probe = self.probe.as_ref().filter(|_| choose);
@@ -494,7 +463,7 @@ impl ProcessingSettings {
         chosen.is_some_and(|name| self.inputs().iter().all(|input| input.name != name))
     }
 
-    /// The saved input is gone. Recording waits for it, and never moves to another microphone.
+    /// A recording waits for its input, and never moves to another microphone.
     pub fn input_missing(&self) -> bool {
         self.missing(self.saved.input.as_deref())
     }
@@ -510,7 +479,6 @@ impl ProcessingSettings {
         Ok(tool)
     }
 
-    /// The device that a recording will use, whatever the form shows.
     pub fn recording_input_label(&self) -> &str {
         let Some(name) = self.saved.input.as_deref() else {
             return "System default";
@@ -521,7 +489,6 @@ impl ProcessingSettings {
             .map_or(name, |input| &input.description)
     }
 
-    /// The words about the recorder, and the menu of inputs where the DM has a choice.
     pub fn recorder(&self) -> (String, Option<Vec<(Option<String>, String)>>) {
         let Some(probe) = &self.probe else {
             return ("Looking for a recorder…".into(), None);
@@ -587,10 +554,8 @@ impl ProcessingSettings {
     }
 }
 
-/// The form and its file.
 impl ProcessingSettings {
-    /// The one change of the form. What was said about the old form ends here, and a pasted key
-    /// never stays for another service.
+    /// A pasted key never stays for another service.
     fn set_draft(&mut self, draft: Config) {
         if draft == self.draft {
             return;
@@ -650,7 +615,6 @@ impl ProcessingSettings {
         });
     }
 
-    /// Splat's own instructions come back in the form, with Undo of the DM's words.
     pub fn reset_prompt(&mut self, prompt: Prompt) {
         let words = self.prompt(prompt).to_owned();
         let pass = ["first", "second"][prompt as usize];
@@ -666,7 +630,6 @@ impl ProcessingSettings {
         );
     }
 
-    /// The form's changes, but not a pasted key, come back with Undo.
     pub fn discard_settings(&mut self) {
         let draft = self.draft.clone();
         self.set_draft(self.saved.clone());
@@ -714,7 +677,6 @@ impl ProcessingSettings {
         None
     }
 
-    /// The saved service comes back with its own address and model.
     pub fn apply_service(&mut self, change: ServiceEdit) {
         let saved = self.saved.clone();
         match change {
@@ -780,7 +742,6 @@ impl ProcessingSettings {
         }
     }
 
-    /// One Save for the whole form and its pasted keys.
     pub fn save_settings(&mut self) {
         if self.save_state().can_save() {
             self.save_form(false);
@@ -833,8 +794,7 @@ impl ProcessingSettings {
         }
     }
 
-    /// Writes only over the bytes that Splat read. An outside edit that changed nothing of the
-    /// form gets one more try.
+    /// An outside edit that changed nothing of the form gets one more try.
     fn write_file(&mut self, repair: bool) -> bool {
         let Some(path) = self.path.clone() else {
             return true;
@@ -871,8 +831,6 @@ impl ProcessingSettings {
         false
     }
 
-    /// The form follows a file that changed, unless it has changes of its own. Then the DM
-    /// chooses a version.
     fn read_file(&mut self) {
         let Some(path) = &self.path else { return };
         let bytes = match fs::read(path) {
@@ -910,7 +868,6 @@ impl ProcessingSettings {
         }
     }
 
-    /// Keeps the form's changes through a close or a crash.
     pub fn recover(&mut self, drafts: &mut recovery::Drafts) {
         if !self.started {
             return;
@@ -949,7 +906,6 @@ impl ProcessingSettings {
         }
     }
 
-    /// Both versions of the settings that differ: a title, the form's words, the file's words.
     pub fn comparison(&self) -> Option<(String, [String; 2])> {
         if self.file != FileState::Conflict {
             return None;
@@ -970,7 +926,6 @@ impl ProcessingSettings {
         Some(("Recording settings".into(), sides))
     }
 
-    /// The lines under the form.
     pub fn notes(&self) -> Vec<Note> {
         let file: Option<Note> = match &self.file {
             FileState::InStep => None,
@@ -1034,7 +989,6 @@ impl ProcessingSettings {
     }
 }
 
-/// The keys, each for one service only.
 impl ProcessingSettings {
     fn run_errand(&mut self, slot: KeySlot, errand: Errand) {
         self.keys[slot as usize].run(&self.ctx, &self.vault, slot, errand);
@@ -1053,7 +1007,6 @@ impl ProcessingSettings {
         self.usable_key(slot).is_some()
     }
 
-    /// The form's service, when Splat has a key for it.
     fn shown_key(&self, slot: KeySlot) -> Option<KeyService> {
         let service = self.draft.key_service(slot)?;
         self.keys[slot as usize].has(&service).then_some(service)
@@ -1067,7 +1020,6 @@ impl ProcessingSettings {
         self.run_errand(slot, Errand::Save(service));
     }
 
-    /// Why a pasted key cannot be saved now.
     fn key_wait(&self) -> Option<&'static str> {
         let mut pasted = SLOTS.into_iter().filter(|slot| self.pasted_key(*slot));
         pasted.find_map(|slot| {
@@ -1109,7 +1061,6 @@ impl ProcessingSettings {
         }
     }
 
-    /// The keys that the form's own fields do not show.
     pub fn other_keys(&self) -> Vec<KeyRow> {
         let shown = SLOTS.map(|slot| self.draft.key_service(slot));
         let mut rows = Vec::new();
@@ -1127,7 +1078,6 @@ impl ProcessingSettings {
         rows
     }
 
-    /// The list of saved keys: `Some(Ok)` while Splat checks it, `Some(Err)` when it failed.
     pub fn listing(&self, slot: KeySlot) -> Option<Result<&'static str, &str>> {
         let keys = &self.keys[slot as usize];
         match (&keys.errand, &keys.fault) {
@@ -1183,7 +1133,6 @@ impl ProcessingSettings {
         true
     }
 
-    /// Checks the list again, or saves the held key of the form's service again.
     pub fn retry_key(&mut self, slot: KeySlot) {
         if matches!(self.listing(slot), Some(Err(_))) {
             self.check_keys(slot);
@@ -1200,7 +1149,6 @@ impl ProcessingSettings {
         }
     }
 
-    /// Forgets a held key and shows the saved one under it, else removes the saved key.
     pub fn remove_key(&mut self, row: &KeyRow) {
         let keys = &mut self.keys[row.service.slot as usize];
         if keys.errand.is_some() {
@@ -1214,7 +1162,6 @@ impl ProcessingSettings {
         }
     }
 
-    /// A key that only this window holds: the DM must know before the window closes.
     pub fn key_close_warning(&self) -> Option<String> {
         let changing = |keys: &Keys| !matches!(keys.errand, None | Some((Errand::List, _)));
         if self.keys.iter().any(changing) {
@@ -1237,7 +1184,6 @@ impl ProcessingSettings {
         (!names.is_empty()).then(|| format!("{} will be lost on close.", names.join(", ")))
     }
 
-    /// The first thing that a job needs, and the service that needs a key.
     pub fn problem(&self, plan: AudioPlan) -> Option<SettingsLink> {
         let words = |words: String| Some(SettingsLink { words, key: None });
         if let Some(reason) = self.saved.problem(plan) {
@@ -1306,7 +1252,6 @@ impl ProcessingSettings {
         self.focus.take_if(input).is_some()
     }
 
-    /// The key that the DM came to paste, and whether the form shows its service.
     fn wanted_key(&self, slot: KeySlot) -> Option<(&KeyService, bool)> {
         let Some(RecordingDestination::Processing(SettingsLink { key: Some(key), .. })) =
             &self.focus
@@ -1379,7 +1324,6 @@ impl ProcessingSettings {
         keys.fault = Some((Errand::Save(service), "Locked.".into()));
     }
 
-    /// Both keys saved for the services in use.
     pub fn simulate_keys(&mut self) {
         for slot in SLOTS {
             if let Some(service) = self.saved.key_service(slot) {

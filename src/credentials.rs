@@ -15,7 +15,6 @@ const DIRECTORY: &str = "splat-services-v1\n";
 
 pub(crate) type Secret = Zeroizing<String>;
 
-/// An API key for processing a recording, one for each task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Hash)]
 pub enum KeySlot {
     Speech,
@@ -102,8 +101,7 @@ fn owner(service: &KeyService) -> String {
     format!("splat-key-v1\n{owner}\n")
 }
 
-/// The keys of services. A list of them, also in the keyring, names each one: the name goes in
-/// before the key and out after it, so an interruption cannot leave a key that nothing lists.
+/// The list names a key before it goes in and until it is out, so no key stays that nothing lists.
 impl Keyring {
     fn list_account(slot: KeySlot) -> &'static str {
         match slot {
@@ -169,8 +167,7 @@ pub enum Action {
         cookie: Secret,
         remember: bool,
     },
-    /// Only after Settings accepted the matching sign-in reply, so that a cancelled Connect
-    /// never changes the keyring.
+    /// Only after the matching sign-in reply, so that a cancelled Connect changes nothing.
     Store {
         cookie: Secret,
         remember: bool,
@@ -233,8 +230,7 @@ impl Worker {
         (Self { tx, rx }, commands, results)
     }
 
-    /// One worker does the keyring's writes in their order, also those still queued when the
-    /// window closes.
+    /// One worker writes in order, also what is queued when the window closes.
     pub fn new(ctx: Waker) -> Self {
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();

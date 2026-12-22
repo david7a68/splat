@@ -3,8 +3,7 @@ use super::*;
 use ledger::{Delta, ValueChange};
 use splat_content::dice::Random;
 
-/// A quick action by what it is, never by its place. A DM screen tile keeps it in its file. An
-/// edit of the house rule note that removes or changes the action leaves it naming nothing.
+/// A quick action by what it is, never by its place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRef {
@@ -42,7 +41,7 @@ pub fn find_quick<'d>(def: &'d Definition, action: &ActionRef) -> Option<&'d Qui
     quick.find(|quick| quick.label == action.label && quick.does == action.does)
 }
 
-/// A tracker act. `drawn` is the notice as the row that offered the act showed it.
+/// `drawn` is the notice as the row that offered the act showed it.
 pub enum Act<'a> {
     Press {
         action: &'a ActionRef,
@@ -63,7 +62,6 @@ pub enum Act<'a> {
     DismissAll {
         drawn: &'a Notice,
     },
-    /// The DM typed the value of one line.
     Set {
         key: &'a str,
         instance: Option<&'a str>,
@@ -80,13 +78,11 @@ fn when<T>(held: Option<T>, else_words: &str) -> Result<T, String> {
 struct Record<'a> {
     rules: &'a Rules,
     state: State,
-    /// The values that the act's changes left so far.
     values: HashMap<Line, i64>,
     new_id: fn() -> Uuid,
 }
 
 impl Act<'_> {
-    /// Build the operation from the rules and ledger as they stand now.
     pub fn build(
         self,
         rules: &Rules,
@@ -113,7 +109,6 @@ impl Act<'_> {
     }
 }
 
-/// The total and faces of `dice`; `None` when Splat cannot roll them.
 fn roll_dice(dice: &str, new_id: fn() -> Uuid) -> Option<(i64, String)> {
     let mut random = Random::seeded(new_id().as_u128() as u64);
     let roll = Dice::parse(dice).ok()?.roll(&mut random, false).ok()?;
@@ -198,7 +193,6 @@ impl<'a> Record<'a> {
                 if mark.changes.len() != ticked.len() {
                     return Err(RULES_CHANGED.into());
                 }
-                // The name of the notice's end, as `label` gives it.
                 let why = format!("{} done", open.name(rules));
                 let mut done = Vec::new();
                 for (change, _) in mark.changes.iter().zip(ticked).filter(|(_, on)| **on) {
@@ -231,7 +225,6 @@ impl<'a> Record<'a> {
         when(held.then_some(def), RULES_CHANGED)
     }
 
-    /// The notice as it is now, while it is still the one that the DM saw.
     fn open(&self, drawn: &Notice) -> Result<Notice, String> {
         if drawn.id.change().is_none() && self.state.clock_not_read.is_some() {
             return Err("The Timeline cannot be read, so the campaign day is not known.".into());
@@ -242,7 +235,6 @@ impl<'a> Record<'a> {
         when(self.state.due.iter().find(same).cloned(), LEDGER_CHANGED)
     }
 
-    /// A roll on a marked table: its dice as rolled, the total, and the row's words.
     fn table(&self, key: &str, typed: Option<i64>) -> Result<(String, i64, String), String> {
         let cannot = || format!("The roll table “{key}” cannot be rolled. {NOTE}");
         let table = self.rules.tables.as_ref().and_then(|t| t.table(key));
@@ -261,8 +253,7 @@ impl<'a> Record<'a> {
         Ok((dice, total, row.text.clone()))
     }
 
-    /// One change's entry. It uses the pressed line unless it names another one, and counts from
-    /// the value that the changes before it left. A change that would pass `min` is refused.
+    /// It uses the pressed line unless it names another, and counts from the value left so far.
     fn change(
         &mut self,
         key: &str,

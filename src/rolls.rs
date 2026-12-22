@@ -4,7 +4,6 @@ use crate::design::{self, signed};
 use crate::library::reader::SpellDisplay;
 use crate::library::spells::SpellTile;
 use crate::lookup::{Folder, NoteFile};
-/// The other name of this module in its views.
 pub use crate::rolls as plain;
 use crate::state_context::{Slot, StateContext};
 use splat::content::dice_text::{self, D20, DamagePart, RollLink};
@@ -18,29 +17,16 @@ pub enum Mode {
     Normal,
     Advantage,
     Disadvantage,
-    /// Damage dice twice over.
     Critical,
 }
 
-impl Mode {
-    /// Shift rolls a d20 with advantage, Ctrl with disadvantage.
-    pub fn from_held(link: &RollLink, shift: bool, command: bool) -> Self {
-        match link {
-            RollLink::D20 { .. } if shift => Self::Advantage,
-            RollLink::D20 { .. } if command => Self::Disadvantage,
-            _ => Self::Normal,
-        }
-    }
-}
-
-/// A number rolls by itself. An action title starts targeting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intent {
     Number,
     Action,
 }
 
-/// The entry or character that a number is in. The owner of a preview is never found by its name.
+/// The owner of a preview is never found by its name.
 #[derive(Clone, Debug)]
 pub struct RollSource {
     name: Arc<str>,
@@ -69,7 +55,6 @@ impl RollSource {
         }
     }
 
-    /// Text without a file rolls only for its row of a run, or in the rail.
     pub fn text(name: &str) -> Self {
         let (name, owner) = (name.into(), None);
         Self { name, owner }
@@ -87,7 +72,6 @@ impl RollSource {
         Some(Slot::new("roll_preview_outcome").with(owner))
     }
 
-    /// The last preview, under the owner's current name.
     fn last_outcome(&self, ctx: &StateContext) -> Option<Outcome> {
         let mut outcome = ctx.get(self.outcome_slot(ctx)?)?;
         for rolled in outcome.first.iter_mut().chain(&mut outcome.damage) {
@@ -119,31 +103,22 @@ impl RollSource {
     }
 }
 
-/// A press on a rollable number, waiting for whoever owns the dice.
 #[derive(Clone, Debug)]
 pub struct Ask {
     pub intent: Intent,
     pub link: RollLink,
     pub occurrence: Option<SpellOccurrence>,
     pub mode: Mode,
-    /// The run row whose stat block or sheet was drawn, if any.
     pub roller: Option<usize>,
     pub entry: RollSource,
-    /// The roller expends inspiration for advantage.
     pub inspired: bool,
 }
 
 const ASK: Slot<Ask> = Slot::new("roll_ask");
-/// The run row whose stat block or sheet is drawn now, with its attack and damage changes, whether
-/// it has inspiration, and the run's armed action.
-const ROLLER: Slot<usize> = Slot::new("roll_roller");
-const CHANGES: Slot<(usize, (i64, i64))> = Slot::new("roll_changes");
-const INSPIRED: Slot<bool> = Slot::new("roll_inspired");
-const ARMED: Slot<ArmedView> = Slot::new("roll_armed");
+const RUN_ROW: Slot<RunRow> = Slot::new("roll_run_row");
 const ARMED_ACTION: Slot<ArmedAction> = Slot::new("roll_armed_action");
 const CAST: Slot<(usize, String)> = Slot::new("roll_cast");
 const PREVIEW: Slot<Random> = Slot::new("roll_preview_random");
-/// One package can be read in two campaigns in this window.
 const CAMPAIGN: Slot<Uuid> = Slot::new("roll_preview_campaign");
 
 /// The press of this frame. A press left by the previous campaign does not roll here.
@@ -154,7 +129,6 @@ pub fn take_ask(ctx: &StateContext, campaign: Option<Uuid>) -> Option<Ask> {
     ask.filter(|_| same)
 }
 
-/// A Cast press on a spell tile with no roll, by the run row drawn now.
 pub fn ask_cast(ctx: &StateContext, spell: &str) {
     ctx.put(CAST, roller(ctx).map(|row| (row, spell.to_owned())));
 }
@@ -163,29 +137,24 @@ pub fn take_cast(ctx: &StateContext) -> Option<(usize, String)> {
     ctx.take(CAST)
 }
 
-pub fn set_roller(ctx: &StateContext, roller: Option<usize>) {
-    ctx.put(ROLLER, roller);
+#[derive(Clone, Debug, Default)]
+pub struct RunRow {
+    pub row: usize,
+    pub changes: (i64, i64),
+    pub inspired: bool,
+    pub armed: Option<ArmedView>,
+}
+
+pub fn set_run_row(ctx: &StateContext, row: Option<RunRow>) {
+    ctx.put(RUN_ROW, row);
 }
 
 pub fn roller(ctx: &StateContext) -> Option<usize> {
-    ctx.get(ROLLER)
-}
-
-pub fn set_inspired(ctx: &StateContext, inspired: bool) {
-    ctx.set(INSPIRED, inspired);
+    Some(ctx.get(RUN_ROW)?.row)
 }
 
 pub fn inspired(ctx: &StateContext) -> bool {
-    ctx.get(INSPIRED).unwrap_or_default()
-}
-
-/// The attack and damage changes of `row` in a run, for the numbers its tiles show.
-pub fn set_changes(ctx: &StateContext, row: usize, changes: (i64, i64)) {
-    ctx.set(CHANGES, (row, changes));
-}
-
-pub fn set_armed(ctx: &StateContext, view: Option<ArmedView>) {
-    ctx.put(ARMED, view);
+    ctx.get(RUN_ROW).is_some_and(|row| row.inspired)
 }
 
 pub fn send_armed_action(ctx: &StateContext, action: ArmedAction) {
@@ -198,7 +167,6 @@ pub fn take_armed_action(ctx: &StateContext) -> Option<ArmedAction> {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many rolls were asked for.
     pub static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -220,6 +188,14 @@ impl Ask {
         }
     }
 
+    pub fn hold(&mut self, shift: bool, command: bool) {
+        self.mode = match self.link {
+            RollLink::D20 { .. } if shift => Mode::Advantage,
+            RollLink::D20 { .. } if command => Mode::Disadvantage,
+            _ => Mode::Normal,
+        };
+    }
+
     pub fn send(self, ctx: &StateContext) {
         #[cfg(any(test, feature = "test-support"))]
         ASKS.with(|asks| asks.set(asks.get() + 1));
@@ -227,39 +203,6 @@ impl Ask {
     }
 }
 
-/// A press on a number in the text, with the keys held.
-pub fn ask_pressed(
-    ctx: &StateContext,
-    entry: &RollSource,
-    link: &RollLink,
-    shift: bool,
-    command: bool,
-) {
-    let ask = Ask {
-        mode: Mode::from_held(link, shift, command),
-        intent: Intent::Number,
-        ..Ask::action(Some(ctx), entry, link.clone(), None)
-    };
-    ask.send(ctx);
-}
-
-/// A press on an action, with the keys held.
-pub fn ask_pressed_at(
-    ctx: &StateContext,
-    entry: &RollSource,
-    link: &RollLink,
-    occurrence: Option<SpellOccurrence>,
-    shift: bool,
-    command: bool,
-) {
-    let ask = Ask {
-        mode: Mode::from_held(link, shift, command),
-        ..Ask::action(Some(ctx), entry, link.clone(), occurrence)
-    };
-    ask.send(ctx);
-}
-
-/// How the menu of a d20 can roll it: the words, the mode, and whether inspiration pays for it.
 pub fn mode_choices(verb: &str, inspired: bool) -> Vec<(String, Mode, bool)> {
     let mut choices = vec![
         (verb.to_owned(), Mode::Normal, false),
@@ -286,12 +229,10 @@ pub fn link_label(link: &RollLink) -> &str {
     }
 }
 
-/// What a press on this number does, for its hover.
 pub fn hint(link: &RollLink) -> String {
     with_mode_hint(link, inline_hint(link))
 }
 
-/// `words`, and the way to the menu of a d20.
 pub fn with_mode_hint(link: &RollLink, mut words: String) -> String {
     if matches!(link, RollLink::D20 { .. }) {
         if !words.is_empty() {
@@ -302,7 +243,6 @@ pub fn with_mode_hint(link: &RollLink, mut words: String) -> String {
     words
 }
 
-/// What a press on a number without a menu does.
 pub fn inline_hint(link: &RollLink) -> String {
     match link {
         RollLink::D20 {
@@ -355,7 +295,6 @@ fn d20_words(what: D20, label: &str) -> String {
     }
 }
 
-/// `2d6+2 bludgeoning`.
 fn part_text(part: &DamagePart) -> String {
     match &part.kind {
         Some(kind) => format!("{} {}", part.dice, kind.to_lowercase()),
@@ -363,8 +302,6 @@ fn part_text(part: &DamagePart) -> String {
     }
 }
 
-/// `2d6+2 bludgeoning, 1d6 fire`. A part with a condition follows as `or 4d6+4 piercing` or
-/// `plus 1d4 slashing`.
 pub fn parts_text(parts: &[DamagePart]) -> String {
     let text = |(at, part): (usize, &DamagePart)| {
         let join = match &part.when {
@@ -378,16 +315,13 @@ pub fn parts_text(parts: &[DamagePart]) -> String {
     parts.join(", ")
 }
 
-/// One group of dice in a result: each face, and whether a keep dropped it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
     pub label: String,
     pub faces: Vec<(i64, bool)>,
-    /// The dice rolled, such as `2d20kh1`, so that one die can roll again.
     pub dice: String,
 }
 
-/// One die of an outcome, by its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Die {
     pub damage: bool,
@@ -395,23 +329,18 @@ pub struct Die {
     pub face: usize,
 }
 
-/// A made roll, with what the action line and the Log say about it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rolled {
     pub who: String,
     pub link: RollLink,
     pub mode: Mode,
     pub pieces: Vec<Piece>,
-    /// The part without dice: a bonus and a run's change.
     pub flat: i64,
     pub total: i64,
-    /// The damage by type, when there is a type.
     pub by_kind: Vec<(i64, Option<String>)>,
-    /// The printed bonus, when a run changed it.
     pub changed_from: Option<i64>,
     /// The d20 that counted, on an attack or a death save, where a 20 or a 1 matters.
     pub natural: Option<i64>,
-    /// The expression the Log names.
     pub expression: String,
 }
 
@@ -425,7 +354,6 @@ impl Rolled {
         }
     }
 
-    /// `17 to hit`, `14 damage: 7 piercing, 7 fire`.
     pub fn headline(&self) -> String {
         let of = |(amount, kind): &(i64, Option<String>)| match kind {
             Some(kind) => format!("{amount} {}", kind.to_lowercase()),
@@ -450,8 +378,7 @@ impl Rolled {
         }
     }
 
-    /// The dice as they fell, then the flat part: `2d20kh1 (6), 13 + 4`. A die that did not count
-    /// is in brackets.
+    /// A die that did not count is in brackets.
     pub fn parts_words(&self) -> String {
         let face = |(face, dropped): &(i64, bool)| match dropped {
             true => format!("({face})"),
@@ -468,13 +395,11 @@ impl Rolled {
         words
     }
 
-    /// `+5 (changed from +4)`.
     pub fn changed_words(&self) -> Option<String> {
         let printed = signed(self.changed_from?);
         Some(format!("{} (changed from {printed})", signed(self.flat)))
     }
 
-    /// The Log line.
     pub fn line(&self) -> String {
         let faces = self.pieces.iter().flat_map(|piece| &piece.faces);
         let faces: Vec<i64> = faces.map(|(face, _)| *face).collect();
@@ -504,7 +429,6 @@ impl Rolled {
         format!("{who}{comma}{feature}: {what}{expression}{mode}: {faces:?} = {total}.{natural}")
     }
 
-    /// Roll `dice` as one more piece, and return what it adds.
     fn add(
         &mut self,
         label: String,
@@ -522,7 +446,6 @@ impl Rolled {
         Ok(rolled.total)
     }
 
-    /// A situational bonus on the total: a number, or dice of its own.
     fn add_bonus(&mut self, bonus: &str, random: &mut Random) -> Result<(), String> {
         let added = self.add(format!("{bonus} bonus"), bonus, false, random)?;
         if self.pieces.pop_if(|piece| piece.faces.is_empty()).is_some() {
@@ -534,7 +457,6 @@ impl Rolled {
         Ok(())
     }
 
-    /// The first die that counts: on a d20 roll, the d20.
     fn counted(&self) -> Option<i64> {
         let mut faces = self.pieces.first()?.faces.iter();
         Some(faces.find(|(_, dropped)| !dropped)?.0)
@@ -547,7 +469,6 @@ fn faces(rolled: &Roll) -> Vec<(i64, bool)> {
     faces.collect()
 }
 
-/// Make a roll. `change` is a run's change of the attack or the damage.
 pub fn roll(
     who: &str,
     link: &RollLink,
@@ -617,23 +538,17 @@ pub struct SpellOccurrence {
     pub item: usize,
 }
 
-/// One action of a creature or a character: a feature with an attack, a save or damage.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chip {
-    /// `Bite +4`, `Ember Burst DC 12`, `Claw 2d6`.
     pub label: String,
     pub link: RollLink,
-    /// The rules text, for hover.
     pub text: String,
-    /// A tile's last line, when it does not come from the rules text.
     pub facts: Option<String>,
     pub spell_occurrence: Option<SpellOccurrence>,
-    /// Its tile marks the caster concentrating.
     pub concentration: bool,
 }
 
 impl Chip {
-    /// A save without damage has no dice to preview.
     pub fn can_preview(&self) -> bool {
         !matches!(&self.link, RollLink::SaveDc { damage, .. } if damage.is_empty())
     }
@@ -660,21 +575,17 @@ impl Chip {
     }
 }
 
-/// A creature's actions, in the order printed: a tile's Ctrl number is its place here.
 pub(crate) fn chips(text: &str) -> Vec<Chip> {
     let actions = actions_of(text);
     actions.iter().map(|(_, chip)| chip.clone()).collect()
 }
 
-/// The actions in `text`, each with the place of its paragraph. A frame that draws the same text
-/// parses nothing.
 pub fn actions_of(text: &str) -> Arc<Vec<(usize, Chip)>> {
     static ACTIONS: Memo<Arc<Vec<(usize, Chip)>>> = Memo::new(128);
     ACTIONS.get_or(&[text.as_bytes()], || Arc::new(parse_actions(text)))
 }
 
-/// Each named paragraph with an attack, a save DC or damage. Quotes, tables and headings are not
-/// rules, and the lists of spells are tiles of their own.
+/// Quotes, tables and headings are not rules, and the lists of spells are tiles of their own.
 fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
     let mut chips: Vec<(usize, Chip)> = Vec::new();
     for (at, paragraph) in text.split("\n\n").map(str::trim).enumerate() {
@@ -713,17 +624,14 @@ fn parse_actions(text: &str) -> Vec<(usize, Chip)> {
     chips
 }
 
-/// The place of an action in an entry's whole list, by which Ctrl+number arms it.
 pub fn place_of(all: &[(usize, Chip)], chip: &Chip) -> Option<usize> {
     let mut all = all.iter();
     all.position(|(_, known)| known.label == chip.label && known.link == chip.link)
 }
 
-/// One press of an action and what it rolled.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome {
     pub link: RollLink,
-    /// The d20, or plain dice.
     pub first: Option<Rolled>,
     pub damage: Option<Rolled>,
 }
@@ -733,12 +641,10 @@ impl Outcome {
         self.first.iter().chain(&self.damage)
     }
 
-    /// The Log lines, in the order rolled.
     pub fn lines(&self) -> Vec<String> {
         self.rolls().map(Rolled::line).collect()
     }
 
-    /// The dice that inspiration can roll again, in words: `3 on the d20`, `1 on 2d6+2 slashing`.
     /// Equal faces of one piece are one choice, lowest first.
     pub fn dice(&self) -> Vec<(String, Die)> {
         let mut all = Vec::new();
@@ -764,9 +670,7 @@ impl Outcome {
     }
 }
 
-/// Roll an action. An attack rolls its damage too, as a critical hit on a natural 20; a save DC
-/// rolls its damage once. `changes` are a run's attack and damage changes; `extra` is a bonus for
-/// the d20.
+/// An attack rolls its damage too, as a critical hit on a natural 20; a save DC rolls it once.
 pub fn make(
     who: &str,
     link: &RollLink,
@@ -841,8 +745,7 @@ fn damage_roll(
     roll(who, &link, mode, change, random).map(Some)
 }
 
-/// Roll one die of an outcome again; the new die stands. When an attack's d20 begins or ends a
-/// critical hit, its damage rolls again too. Returns the outcome, the old face and the new.
+/// When an attack's d20 begins or ends a critical hit, its damage rolls again too.
 pub fn reroll(
     who: &str,
     outcome: &Outcome,
@@ -889,7 +792,6 @@ pub fn reroll(
     Ok((outcome, face(&old), face(&new)))
 }
 
-/// What the rail shows for a press outside a run. A linked sheet shows its rolls in its header.
 pub enum RailPreview {
     SelectedSheet,
     Number(NumberPreview),
@@ -910,7 +812,6 @@ fn preview_dice() -> Random {
     Random::seeded(seed)
 }
 
-/// Roll a press outside a run, and keep the result with its entry.
 pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<RailPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(preview_dice);
     let entry = &ask.entry;
@@ -928,12 +829,10 @@ pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<RailPreview> {
     preview
 }
 
-/// The run's armed action, for the tiles to mark it and say what can follow.
 #[derive(Clone, Debug)]
 pub struct ArmedView {
     pub link: RollLink,
     pub occurrence: Option<SpellOccurrence>,
-    /// What to do next, such as `Click a target. Escape stops.`
     pub status: String,
     pub actions: Vec<(&'static str, ArmedAction)>,
 }
@@ -946,29 +845,22 @@ impl ArmedView {
     }
 }
 
-/// What the line under an armed tile can ask the run to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArmedAction {
-    /// Roll a player's attack for them.
     RollForThem,
-    /// Roll a save's damage once, into Amount.
     RollDamage,
-    /// Mark the targets at or above the DC to take half.
     HalfMade,
     Stop,
 }
 
 impl ArmedAction {
-    /// The step that continues the armed task has a border.
     pub fn continues(self) -> bool {
         self == Self::RollDamage
     }
 }
 
-/// The armed action, when one of these tiles is armed.
-pub fn armed_under(ctx: &StateContext, chips: &[&Chip]) -> Option<ArmedView> {
-    roller(ctx)?;
-    let armed = ctx.get(ARMED)?;
+pub fn armed_under(ctx: &StateContext, chips: &[Chip]) -> Option<ArmedView> {
+    let armed = ctx.get(RUN_ROW)?.armed?;
     chips.iter().any(|chip| armed.marks(chip)).then_some(armed)
 }
 
@@ -980,7 +872,6 @@ pub fn icon(link: &RollLink) -> &'static str {
     }
 }
 
-/// `1d6+2` with `change` added to its flat part: `1d6+3`.
 fn add_flat(dice: &str, change: i64) -> String {
     let dice = dice.trim();
     let number = |text: &str| text.trim().parse::<i64>().ok();
@@ -1000,8 +891,6 @@ fn add_flat(dice: &str, change: i64) -> String {
     }
 }
 
-/// `link` with a run's changes in its bonus and in its first damage part, or the part that takes
-/// its place, as `make` rolls it.
 fn with_changes(link: &RollLink, (attack, change): (i64, i64)) -> RollLink {
     let mut link = link.clone();
     let parts = match &mut link {
@@ -1026,20 +915,13 @@ fn with_changes(link: &RollLink, (attack, change): (i64, i64)) -> RollLink {
     link
 }
 
-/// The numbers of an inline roll for the row drawn now, with its changes in the run.
 pub fn adjusted(ctx: &StateContext, link: &RollLink) -> RollLink {
-    match (ctx.get(CHANGES), roller(ctx)) {
-        (Some((row, changes)), Some(roller)) if row == roller => with_changes(link, changes),
-        _ => link.clone(),
+    match ctx.get(RUN_ROW) {
+        Some(run) => with_changes(link, run.changes),
+        None => link.clone(),
     }
 }
 
-/// A tile's numbers and its facts.
-pub fn tile_words(chip: &Chip) -> (String, Option<String>) {
-    (tile_detail(&chip.link), tile_facts(chip))
-}
-
-/// `+4 · 2d4+2 piercing, 1d6 fire` or `DC 12 Dexterity · 2d6 fire`.
 pub fn tile_detail(link: &RollLink) -> String {
     let (head, parts) = match link {
         RollLink::D20 { bonus, damage, .. } => (signed(*bonus), damage),
@@ -1065,7 +947,6 @@ fn keep_together(text: &str) -> String {
         .replace(",\u{a0}", ", ")
 }
 
-/// `80/320` in `range 80/320 ft.`.
 fn feet_after<'t>(text: &'t str, key: &str) -> Option<&'t str> {
     let mut words = text.split_once(key)?.1.split_whitespace();
     let feet = words.next()?;
@@ -1074,8 +955,6 @@ fn feet_after<'t>(text: &'t str, key: &str) -> Option<&'t str> {
     (number && (unit.starts_with("ft") || unit.starts_with("feet"))).then_some(feet)
 }
 
-/// An area in lower-case rules text, `10-foot emanation` or `20-foot-radius sphere`, as
-/// `10-ft emanation`.
 pub(crate) fn area(text: &str) -> Option<String> {
     const SHAPES: &str = "cone cube cylinder emanation line sphere square";
     let words = text.split(|c: char| c == '-' || c.is_whitespace());
@@ -1107,8 +986,7 @@ pub(crate) fn area(text: &str) -> Option<String> {
     })
 }
 
-/// Where and how an action lands: `Reach 5 ft`, `10-ft emanation · half on a success`.
-fn tile_facts(chip: &Chip) -> Option<String> {
+pub fn tile_facts(chip: &Chip) -> Option<String> {
     if chip.facts.is_some() {
         return chip.facts.clone();
     }
@@ -1125,16 +1003,12 @@ fn tile_facts(chip: &Chip) -> Option<String> {
     Some(facts)
 }
 
-/// The width of an action tile, when two fit on a line.
 pub const TILE_WIDTH: f32 = 208.0;
 
-/// The height of a line of buttons above the dock.
 pub const BAR_BUTTONS: f32 = 28.0;
 
-/// The rules that a tile's hover shows.
 #[derive(Clone, Debug)]
 pub enum Rules {
-    /// The full spell is open beside the tile.
     Instructions,
     Text(String),
     Spell {
@@ -1143,21 +1017,16 @@ pub enum Rules {
     },
 }
 
-/// The words of one tile and its state.
 #[derive(Clone, Debug)]
 pub struct TileView {
     pub icon: &'static str,
     pub name: String,
-    /// `Ctrl+1`, in a run.
     pub keys: Option<String>,
-    /// Its numbers, with a run's changes, or an open tile's facts.
     pub detail: String,
     pub facts: Option<String>,
     pub armed: bool,
     pub rules: Rules,
-    /// What a press does.
     pub tip: Vec<String>,
-    /// Its accessible name.
     pub label: String,
 }
 
@@ -1177,15 +1046,14 @@ impl TileView {
     }
 }
 
-/// The tiles of an entry's actions, each with its place in the whole list.
 pub fn roll_tiles(ctx: &StateContext, chips: &[(Option<usize>, Chip)]) -> Vec<TileView> {
-    let in_run = roller(ctx).is_some();
-    let armed = ctx.get(ARMED).filter(|_| in_run);
+    let run = ctx.get(RUN_ROW);
+    let armed = run.as_ref().and_then(|run| run.armed.as_ref());
     let tile = |(place, chip): &(Option<usize>, Chip)| {
         let shown = adjusted(ctx, &chip.link);
         let detail = tile_detail(&shown);
-        let armed = armed.as_ref().is_some_and(|view| view.marks(chip));
-        let keys = place.filter(|place| in_run && *place < 9);
+        let armed = armed.is_some_and(|view| view.marks(chip));
+        let keys = place.filter(|place| run.is_some() && *place < 9);
         let keys = keys.map(|place| format!("Ctrl+{}", place + 1));
         let press = keys.as_ref().map(|keys| format!(" {keys}."));
         let press = press.unwrap_or_default();
@@ -1213,7 +1081,6 @@ pub fn roll_tiles(ctx: &StateContext, chips: &[(Option<usize>, Chip)]) -> Vec<Ti
     chips.iter().map(tile).collect()
 }
 
-/// A spell's numbers, with the save that follows its attack even if it misses.
 pub fn spell_numbers(ctx: Option<&StateContext>, spell: &SpellTile) -> Option<String> {
     let detail = |chip: &Chip| match ctx {
         Some(ctx) => tile_detail(&adjusted(ctx, &chip.link)),
@@ -1226,7 +1093,6 @@ pub fn spell_numbers(ctx: Option<&StateContext>, spell: &SpellTile) -> Option<St
     })
 }
 
-/// A tile that opens its spell. It still gives the save DC when there is no damage to roll.
 pub fn open_tile(spell: &SpellTile) -> TileView {
     let mut view = spell_tile(&spell.name, &spell.facts, spell.display.clone());
     if let Some(chip) = &spell.chip {
@@ -1256,7 +1122,6 @@ pub fn spell_tile(name: &str, facts: &str, display: Arc<SpellDisplay>) -> TileVi
     }
 }
 
-/// One part of a result line. A total has the Log's words as its name, and its dice in its hover.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewPart {
     pub words: String,
@@ -1264,7 +1129,6 @@ pub struct PreviewPart {
     pub hover: Option<String>,
 }
 
-/// Outside a run, the last preview's result under the tiles that rolled it.
 pub fn preview_parts(
     ctx: &StateContext,
     entry: &RollSource,
@@ -1372,7 +1236,7 @@ mod tests {
         let file = NoteFile::new(member, "Characters/Ash.md");
         let ash = RollSource::file("Ash", Folder::Campaign, file.clone());
         let link = attack();
-        plain::ask_pressed_at(&ctx, &ash, &link, None, false, false);
+        Ask::action(Some(&ctx), &ash, link.clone(), None).send(&ctx);
         preview(&ctx, &take_ask(&ctx, None).unwrap());
         let shown = |source: &RollSource| plain::preview_parts(&ctx, source, &[&link]);
         let original = shown(&ash).expect("the member rolled");
@@ -1400,13 +1264,16 @@ mod tests {
             RollSource::text("Ash"),
         ] {
             assert_eq!(shown(&other), None, "{other:?} owns no roll");
-            ask_pressed(
-                &ctx,
-                &other,
-                &RollLink::d20(D20::Check, 2, "Strength"),
-                false,
-                false,
-            );
+            Ask {
+                intent: Intent::Number,
+                ..Ask::action(
+                    Some(&ctx),
+                    &other,
+                    RollLink::d20(D20::Check, 2, "Strength"),
+                    None,
+                )
+            }
+            .send(&ctx);
             let ask = take_ask(&ctx, None).unwrap();
             let Some(RailPreview::Number(number)) = preview(&ctx, &ask) else {
                 panic!("the reader's number has a rail result");

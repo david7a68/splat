@@ -816,7 +816,7 @@ fn tile_list(
         }
     }
     for (at, chip) in chips.into_iter().enumerate() {
-        let (detail, facts) = rolls::tile_words(&chip);
+        let (detail, facts) = (rolls::tile_detail(&chip.link), rolls::tile_facts(&chip));
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
         let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
         let style = kit::action_tile::appearance(marked);

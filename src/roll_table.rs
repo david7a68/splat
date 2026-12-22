@@ -3,7 +3,6 @@ use crate::state_context::{Key, Slot, StateContext};
 use splat::execution::dice::Random;
 pub use splat_campaign::roll_table::*;
 
-/// A table's last roll. Only one that found its row offers Copy and Add to Log.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RollResult {
     pub words: String,
@@ -11,8 +10,7 @@ pub struct RollResult {
     pub row: Option<usize>,
 }
 
-/// One table in one reader's document: World and Lookup keep their own rolls of the same table,
-/// and two notes from one template share none.
+/// World and Lookup keep their own rolls of one table, and two notes from one template share none.
 pub type TableKey = Key;
 
 fn result_slot(table: TableKey) -> Slot<RollResult> {
@@ -37,11 +35,9 @@ pub fn set_typed_in(ctx: &StateContext, table: TableKey, typed: String) {
 
 const REQUEST: Slot<PendingRoll> = Slot::new("roll_table_request");
 
-/// A press, until whoever owns the dice rolls it.
 pub struct PendingRoll {
     table: TableKey,
     roll: TableRoll,
-    /// The place of each of its rows in the table as written.
     source_rows: Vec<usize>,
 }
 
@@ -64,7 +60,6 @@ impl PendingRoll {
     }
 }
 
-/// Ask for a roll: `typed` is the DM's own, and none rolls the dice.
 pub fn ask_in(
     ctx: &StateContext,
     table: TableKey,
@@ -92,16 +87,12 @@ pub fn typed_not_a_number_in(ctx: &StateContext, table: TableKey) {
     ctx.set(result_slot(table), RollResult { words, row });
 }
 
-/// A press under a table that its reader's host acts on (`Markdown::on_table`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum TableAct {
-    /// Write the marker of a table that has none.
     Mark(MarkTable),
-    /// These words go to the note's Log.
     Log(String),
 }
 
-/// A table to mark, by its place in the words that its reader drew.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkTable {
     start: usize,
@@ -126,8 +117,7 @@ pub fn mark_choice(words: &str, start: usize, marker: Marker) -> MarkTable {
 
 pub const MARK_STALE: &str = "The note changed after its table was drawn. Nothing was written. Press Add to roll tables again.";
 
-/// `words` with the marker on the line above its table, only while they are the words that the
-/// reader drew.
+/// Only while they are the words that the reader drew.
 pub fn mark_table(words: &str, choice: &MarkTable) -> Result<String, String> {
     if words_revision(words) != choice.revision {
         return Err(MARK_STALE.to_owned());
@@ -147,7 +137,6 @@ pub fn mark_table(words: &str, choice: &MarkTable) -> Result<String, String> {
     Ok(format!("{before}{gap}{marker}\n\n{table}"))
 }
 
-/// With no run open, a table rolls dice of its own.
 pub fn roll_alone(roll: &TableRoll) -> Result<ResolvedRoll, String> {
     let seed = crate::hermetic::new_uuid().as_u128() as u64;
     roll.resolve(&mut Random::seeded(seed))

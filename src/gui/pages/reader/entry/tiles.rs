@@ -63,9 +63,8 @@ pub(super) fn with_result(
 ) -> AnyElement {
     let c = colors();
     let mut block = kit::v_flex().pt(XS).child(row).child(kit::gap(XS));
-    let refs: Vec<&Chip> = chips.iter().collect();
     if let Some(ctx) = ctx {
-        if let Some(view) = plain::armed_under(ctx, &refs) {
+        if let Some(view) = plain::armed_under(ctx, chips) {
             block = block.child(kit::roll_link::armed_line(
                 &view,
                 |at| super::parts::child(id, format!("armed-{at}")),

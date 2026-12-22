@@ -880,15 +880,10 @@ fn spell_rolls(out: &mut Out<'_>, id: &str, spell: &SpellTile, secondary: bool) 
                 .density(Density::Read)
                 .hint(rolls::inline_hint(&adjusted))
                 .on_click(move |_, window, _| {
+                    let mut ask = rolls::Ask::action(Some(&ctx), &entry, link.clone(), occurrence);
                     let keys = window.modifiers();
-                    plain::ask_pressed_at(
-                        &ctx,
-                        &entry,
-                        &link,
-                        occurrence,
-                        keys.shift,
-                        keys.control || keys.platform,
-                    );
+                    ask.hold(keys.shift, keys.control || keys.platform);
+                    ask.send(&ctx);
                     window.refresh();
                 }),
         )

@@ -22,7 +22,6 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 /// A table goes quiet often. Only this long a silence means the input can be wrong.
 const SILENT_AFTER: Duration = Duration::from_secs(60);
 const HEARD_FOR: Duration = Duration::from_secs(5);
-/// How far back from a part's limit to look for a quiet place to cut.
 const CUT_SEARCH_SECONDS: u64 = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,7 +29,6 @@ pub enum Tool {
     PwRecord,
     Parecord,
     Arecord,
-    /// A fixed file, and no process.
     #[cfg(any(test, feature = "test-support"))]
     Simulated,
 }
@@ -51,7 +49,6 @@ impl Tool {
         self != Self::Arecord
     }
 
-    /// Record to a WAV file, or raw PCM to stdout for the level check.
     fn capture_command(self, input: Option<&str>, path: Option<&Path>) -> Command {
         let wav = path.is_some();
         let args = match self {
@@ -83,8 +80,7 @@ impl Tool {
         command
     }
 
-    /// Listen for two seconds, and say whether there was sound. A device can open and never
-    /// supply samples, so it stops after three.
+    /// A device can open and never supply samples, so this stops after three seconds.
     #[cfg(not(any(test, feature = "test-support")))]
     pub fn check_input(self, input: Option<&str>) -> Option<bool> {
         let mut command = self.capture_command(input, None);
@@ -129,7 +125,6 @@ pub struct Input {
     pub description: String,
 }
 
-/// `pactl list sources`, without anything that only captures what the computer plays.
 #[cfg(any(test, not(feature = "test-support")))]
 fn parse_sources(text: &str) -> Vec<Input> {
     let mut inputs: Vec<Input> = Vec::new();
@@ -147,7 +142,6 @@ fn parse_sources(text: &str) -> Vec<Input> {
     inputs
 }
 
-/// What this computer can record with.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Probe {
     pub tool: Option<Tool>,
@@ -155,31 +149,17 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// Inputs that share a description also show the part of the name that tells them apart.
     pub(crate) fn label_inputs(&mut self) {
-        let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let all = self.inputs.clone();
         for input in &mut self.inputs {
-            let group = groups.entry(input.description.clone()).or_default();
-            group.push(input);
-        }
-        for group in groups.into_values().filter(|group| group.len() > 1) {
-            let first = group[0].name.clone();
-            let shared = |name: &str| {
-                let same = first.bytes().zip(name.bytes()).take_while(|(a, b)| a == b);
-                same.count()
-            };
-            let shared = group.iter().map(|input| shared(&input.name)).min();
-            let shared = &first.as_bytes()[..shared.unwrap_or(0)];
-            let start = shared.iter().rposition(|byte| b".-_".contains(byte));
-            let start = start.map_or(0, |at| at + 1);
-            for input in group {
-                input.description = format!("{} · {}", &input.name[start..], input.description);
+            let same = |other: &&Input| other.description == input.description;
+            if all.iter().filter(same).count() > 1 {
+                input.description = format!("{} · {}", input.name, input.description);
             }
         }
     }
 }
 
-/// Look for a recorder and its inputs on a thread of its own, because it can block.
 #[cfg(not(any(test, feature = "test-support")))]
 pub fn probe() -> mpsc::Receiver<Probe> {
     let (tx, rx) = mpsc::channel();
@@ -214,17 +194,12 @@ pub fn probe() -> mpsc::Receiver<Probe> {
     rx
 }
 
-/// How the recording looks right now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Health {
-    /// Nothing says yet whether sound arrives.
     Starting,
     Hearing,
-    /// Only silence for a while. The input can be muted.
     Silent,
-    /// The file has not grown for some seconds.
     Stalled,
-    /// The recorder stopped by itself, with its own words if it gave any.
     Stopped(String),
 }
 
@@ -238,7 +213,6 @@ enum Capture {
         worker: std::thread::JoinHandle<()>,
         restart: Option<Restart>,
     },
-    /// The WAV has left the recorder.
     Done,
     #[cfg(any(test, feature = "test-support"))]
     Simulated,
@@ -246,7 +220,6 @@ enum Capture {
     Delayed(mpsc::Receiver<()>),
 }
 
-/// The files of one recording, by what follows its name. A result without audio still owns it.
 pub(crate) const EXTENSIONS: &[&str] = &[
     ".wav",
     ".transcript.md",
@@ -276,8 +249,7 @@ fn vacant_names(base: &Path) -> impl Iterator<Item = io::Result<PathBuf>> {
     })
 }
 
-/// Only the private file reaches a recorder or the header repair. After a crash it is still on
-/// the recording list. Its final name is a request, not a reservation.
+/// Only the private file reaches a recorder or the header repair. Its final name is a request.
 struct RecordingFile {
     base: PathBuf,
     private: tempfile::TempPath,
@@ -320,7 +292,6 @@ impl RecordingFile {
     }
 }
 
-/// The input chosen when Record again was pressed, until the recorder before it has finished.
 pub(crate) struct Restart {
     pub tool: Tool,
     pub input: Option<String>,
@@ -340,7 +311,6 @@ pub struct Recorder {
     size: u64,
     grew: Instant,
     heard: Instant,
-    /// The last sound on the frame clock, until `Hearing sound` ends.
     hearing: Option<f64>,
     checked: Instant,
 }
@@ -361,7 +331,6 @@ fn stop_with_parent(command: &mut Command) {
 }
 
 impl Recorder {
-    /// Start a private capture beside the proposed path.
     pub fn start(tool: Tool, input: Option<&str>, path: PathBuf) -> Result<Self, String> {
         let file = RecordingFile::new(path)?;
         #[cfg(any(test, feature = "test-support"))]
@@ -415,7 +384,6 @@ impl Recorder {
         &self.file.destination
     }
 
-    /// How much audio is in the file, so that a clock on screen stops during a stall.
     pub fn seconds(&self) -> u64 {
         self.size.saturating_sub(WAV_HEADER) / BYTES_PER_SECOND
     }
@@ -424,8 +392,6 @@ impl Recorder {
         self.hearing.is_some()
     }
 
-    /// End `Hearing sound` some seconds after the last sound, on every frame. While it stands,
-    /// the time left.
     pub fn expire(&mut self) -> Option<Duration> {
         let left = HEARD_FOR.as_secs_f64() - (crate::frame_clock::now() - self.hearing?);
         if left <= 0.0 {
@@ -451,7 +417,6 @@ impl Recorder {
         self.health = Health::Hearing;
     }
 
-    /// Look at the child and the file, about once a second.
     pub fn poll(&mut self) {
         let now = Instant::now();
         if now.duration_since(self.checked) < CHECK_EVERY {
@@ -521,13 +486,11 @@ impl Recorder {
         tx
     }
 
-    /// Ask for a stop. A slow child keeps its live row until it has finished its file: nothing
-    /// can process, remove or repair a file that it still writes.
+    /// A slow child keeps its live row: nothing can process or remove a file that it still writes.
     pub(crate) fn try_stop(&mut self) -> Option<Finished> {
         self.finish(false)
     }
 
-    /// Wait for the child, for a caller that leaves the app.
     pub fn stop(mut self) -> PathBuf {
         self.finish(true).expect("a live recording").path
     }
@@ -597,7 +560,6 @@ fn last_second_peak(path: &Path, size: u64) -> Option<u16> {
     amplitudes(&bytes).max()
 }
 
-/// Magnitudes of the whole 16-bit PCM samples. A live recording can end mid-sample.
 fn amplitudes(bytes: &[u8]) -> impl Iterator<Item = u16> {
     let samples = bytes.as_chunks::<2>().0.iter();
     samples.map(|&sample| i16::from_le_bytes(sample).unsigned_abs())
@@ -630,7 +592,6 @@ pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
     bytes
 }
 
-/// Where a WAV file's sound is, whatever else its recorder put in the file.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     pub data_start: u64,
@@ -638,11 +599,9 @@ pub struct Layout {
     pub rate: u32,
     pub channels: u16,
     pub bits: u16,
-    /// The header gave the length as zero or past the file's end.
     pub header_wrong: bool,
 }
 
-/// The sound starts within these first bytes. A larger file is not read as empty.
 const HEAD: u64 = 64 * 1024;
 
 impl Layout {
@@ -660,7 +619,6 @@ impl Layout {
         Self::parse(&head, size)
     }
 
-    /// The layout of a file of `size` bytes that starts with `head`.
     fn parse(head: &[u8], size: u64) -> Result<Self, String> {
         let number = |at: usize, width: usize| {
             let bytes = head.get(at..at + width)?.iter().rev();
@@ -712,15 +670,11 @@ impl Layout {
         self.data_length / self.byte_rate()
     }
 
-    /// The bytes of one frame: a sample of each channel.
     fn block(&self) -> u64 {
         (u64::from(self.channels) * u64::from(self.bits / 8)).max(1)
     }
 
-    /// Divide the sound into parts, each at most `seconds` long and `max_bytes` as a file. Each
-    /// cut goes to the quietest moment shortly before the limit, so that it parts no word. A
-    /// saved transcript counts these parts: the same file must always give the same ones, also
-    /// the empty one for a piece of a frame at the end.
+    /// A saved transcript counts these parts: the same file must always give the same ones.
     pub fn parts(&self, path: &Path, seconds: u64, max_bytes: u64) -> Result<Vec<Part>, String> {
         let block = self.block();
         let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER));
@@ -744,7 +698,7 @@ impl Layout {
         Ok(parts)
     }
 
-    /// How far before the limit to cut. Every number of `Part` and this one are in frames.
+    /// Every number of `Part` and this one are in frames.
     fn quiet_offset(
         &self,
         file: &mut fs::File,
@@ -756,7 +710,6 @@ impl Layout {
         let block = self.block();
         let reach = u64::from(self.rate) * CUT_SEARCH_SECONDS;
         let reach = reach.min(limit / 2);
-        // A tenth of a second.
         let step = (u64::from(self.rate) / 10).max(1);
         if self.bits != 16 || reach < step {
             return Ok(0);
@@ -775,7 +728,6 @@ impl Layout {
         Ok(reach - quietest * step - step / 2)
     }
 
-    /// One part, as a complete WAV file of its own.
     pub fn read_part(&self, path: &Path, part: Part) -> Result<Vec<u8>, String> {
         let fault = file_fault::on_read(path);
         let mut file = fs::File::open(path).map_err(&fault)?;
@@ -787,23 +739,15 @@ impl Layout {
         Ok(bytes)
     }
 
-    /// When a part starts in the recording.
     pub fn seconds_at(&self, part: Part) -> u64 {
         (part.start * self.block() + self.byte_rate() / 2) / self.byte_rate()
     }
 }
 
-/// A stretch of a recording's sound, in whole frames from the start of the sound.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
     start: u64,
     length: u64,
-}
-
-impl Part {
-    pub fn frames(self) -> u64 {
-        self.length
-    }
 }
 
 /// Write the true lengths into a header that a recorder left wrong, only in the file that they
@@ -822,15 +766,13 @@ fn repair_header(path: &Path) -> Result<(), String> {
     })
 }
 
-/// A recording file with no audio in it, as one check read it.
 pub struct Empty {
     path: PathBuf,
     bytes: Vec<u8>,
 }
 
 impl Empty {
-    /// A file with no byte at all, or a WAV with no whole frame. A file that does not parse is not
-    /// empty.
+    /// A file that does not parse is not empty.
     pub fn check(path: &Path) -> Option<Self> {
         let mut bytes = Vec::new();
         let file = fs::File::open(path).ok()?;
@@ -1048,11 +990,11 @@ mod tests {
                     }
                     let mut joined = Vec::new();
                     for &part in &parts {
-                        let samples = part.frames() as usize * frame;
+                        let samples = part.length as usize * frame;
                         let clip = layout.read_part(&path, part).unwrap();
                         assert_eq!(clip.len(), 44 + samples, "{case:?}");
                         assert!(clip.len() <= bytes, "{case:?}");
-                        assert!(part.frames() <= time_frames as u64, "{case:?}");
+                        assert!(part.length <= time_frames as u64, "{case:?}");
                         assert_eq!(
                             &clip[..44],
                             pcm16_header(rate, channels, samples).as_slice(),
@@ -1082,7 +1024,7 @@ mod tests {
         // Two complete stereo frames fit. The partial frame still made a second part
         // in a saved transcript's count. Its own WAV has no audio.
         let parts = layout.parts(&path, 1, 52).unwrap();
-        let frames: Vec<_> = parts.iter().copied().map(Part::frames).collect();
+        let frames: Vec<_> = parts.iter().copied().map(|part| part.length).collect();
         assert_eq!(frames, [2, 0]);
         assert_eq!(
             layout.read_part(&path, parts[1]).unwrap(),
@@ -1101,7 +1043,7 @@ mod tests {
         let parts = layout.parts(&path, 60, 24_000_000).unwrap();
         assert_eq!(parts.len(), 2);
         // One channel: a frame is a sample.
-        let cut = parts[0].frames();
+        let cut = parts[0].length;
         assert!(
             (16_000 * 50..16_000 * 51).contains(&cut),
             "cut at sample {cut}"
@@ -1118,7 +1060,7 @@ mod tests {
         let parts = layout.parts(&path, 60, 24_000_000).unwrap();
         // Within one 100 ms frame of the limit.
         let second = u64::from(SAMPLE_RATE);
-        assert!(parts[0].frames() >= 60 * second - second / 10);
+        assert!(parts[0].length >= 60 * second - second / 10);
     }
 
     #[test]

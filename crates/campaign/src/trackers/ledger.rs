@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// The ledger's file name, in the campaign's root folder.
 pub const FILE: &str = "Trackers.md";
 
 fn version() -> u32 {
@@ -38,7 +37,6 @@ impl Default for Ledger {
     }
 }
 
-/// One change or one notice action. The entries of one press share its `use`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Fields")]
 pub struct Entry {
@@ -122,7 +120,6 @@ impl Serialize for NoticeAct {
     }
 }
 
-/// An entry as the file holds it. A partial or a conflicting one is refused.
 #[derive(Deserialize)]
 struct Fields {
     id: String,
@@ -152,61 +149,47 @@ impl TryFrom<Fields> for Entry {
     type Error = String;
 
     fn try_from(f: Fields) -> Result<Self, String> {
-        let id = f.id;
         let change_only = f.instance.is_some()
             || f.why.is_some()
             || f.row.is_some()
             || f.add.is_some()
             || f.set.is_some()
             || f.was.is_some();
+        let wrong = || {
+            let act =
+                "one tracker change (add or set), or one notice action (roll, done or dismissed)";
+            format!("Entry {} needs {act}.", f.id)
+        };
         let action = match (f.tracker, f.notice) {
-            (Some(tracker), None) if !f.done && !f.dismissed => {
-                let amount = match (f.add, f.set, f.was) {
+            (Some(tracker), None) if !f.done && !f.dismissed => Action::Change(ValueChange {
+                tracker,
+                instance: f.instance,
+                amount: match (f.add, f.set, f.was) {
                     (Some(add), None, None) => Delta::Add { add },
                     (None, Some(set), was) => Delta::Set { set, was },
-                    _ => {
-                        return Err(format!(
-                            "Entry {id} needs either add or set. Only set can have was."
-                        ));
-                    }
-                };
-                let roll = match f.roll {
-                    Some(Roll::Dice(text)) => Some(text),
+                    _ => return Err(wrong()),
+                },
+                why: f.why,
+                roll: match f.roll {
                     None => None,
-                    Some(Roll::Table(_)) => {
-                        return Err(format!("Entry {id} needs a notice for a table roll."));
-                    }
-                };
-                Action::Change(ValueChange {
-                    tracker,
-                    instance: f.instance,
-                    amount,
-                    why: f.why,
-                    roll,
-                    row: f.row,
-                })
-            }
+                    Some(Roll::Dice(text)) => Some(text),
+                    Some(Roll::Table(_)) => return Err(wrong()),
+                },
+                row: f.row,
+            }),
             (None, Some(notice)) if !change_only => {
                 let act = match (f.roll, f.done, f.dismissed) {
                     (Some(Roll::Table(roll)), false, false) => NoticeAct::Roll(roll),
                     (None, true, false) => NoticeAct::Done,
                     (None, false, true) => NoticeAct::Dismissed,
-                    _ => {
-                        return Err(format!(
-                            "Entry {id} needs one notice action. Choose roll, done or dismissed."
-                        ));
-                    }
+                    _ => return Err(wrong()),
                 };
                 Action::Notice { notice, act }
             }
-            _ => {
-                return Err(format!(
-                    "Entry {id} must be a tracker change or a notice action."
-                ));
-            }
+            _ => return Err(wrong()),
         };
         Ok(Entry {
-            id,
+            id: f.id,
             action,
             press: f.press,
             session: f.session,
@@ -226,7 +209,6 @@ pub enum NoticeRef {
 }
 
 impl NoticeRef {
-    /// The change that raised a notice at a value.
     pub fn change(&self) -> Option<&str> {
         match self {
             Self::Value { change, .. } => Some(change),
@@ -235,7 +217,6 @@ impl NoticeRef {
     }
 }
 
-/// A quick action's dice (`"1d6: [4]"`), or a notice's roll on a table.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Roll {
@@ -306,10 +287,7 @@ impl Entry {
     }
 
     pub fn dismissed(&self) -> bool {
-        let Action::Notice { act, .. } = &self.action else {
-            return false;
-        };
-        *act == NoticeAct::Dismissed
+        matches!(&self.action, Action::Notice { act, .. } if *act == NoticeAct::Dismissed)
     }
 
     pub fn same_press(&self, other: &Entry) -> bool {
@@ -330,12 +308,10 @@ impl From<Action> for Entry {
     }
 }
 
-/// One act, as a change of the list on disk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    /// New entries at the end. An entry whose ID is already in the file is not added again.
+    /// An entry whose ID is already in the file is not added again.
     Append(Vec<Entry>),
-    /// These entries, exactly as they were read, leave the list.
     Remove(Vec<Entry>),
     /// Removed entries go back, each after the entry it followed then (`None`: at the top), in
     /// the list's order.
@@ -359,14 +335,12 @@ impl Ledger {
         }
     }
 
-    /// The text to write, with the body of `old` kept below the properties.
     pub fn render(&self, old: &str) -> Result<String, String> {
         let body = crate::note::split_note(old).map_or("", |(_, body)| body);
         let yaml = serde_yaml_ng::to_string(self).map_err(|error| error.to_string())?;
         Ok(format!("---\n{yaml}---\n{body}"))
     }
 
-    /// The list after `op`, or why this list does not take it.
     pub fn apply(&self, op: &Op) -> Result<Self, String> {
         let changed = || Err(LEDGER_CHANGED.to_owned());
         let mut next = self.clone();
@@ -388,36 +362,26 @@ impl Ledger {
                 next.changes.retain(|entry| held.contains_key(&entry.id));
             }
             Op::Restore(placed) => {
-                // The entry that follows each one, in time that does not grow with their product.
-                let mut follows = HashMap::new();
-                let mut previous = None;
-                for old in &self.changes {
-                    follows.insert(previous, old);
-                    previous = Some(&old.id);
-                }
+                let mut missing = Vec::new();
                 for (after, entry) in placed {
-                    if let Some(&old) = held.get(&entry.id) {
-                        if old != entry {
-                            return changed();
-                        }
-                        continue;
-                    }
-                    if let Some(after) = after
-                        && held.get(&after.id) != Some(&after)
-                    {
-                        return changed();
-                    }
-                    held.insert(&entry.id, entry);
-                    let after = after.as_ref().map(|after| &after.id);
-                    if let Some(following) = follows.insert(after, entry) {
-                        follows.insert(Some(&entry.id), following);
+                    match held.get(&entry.id) {
+                        Some(old) if *old != entry => return changed(),
+                        Some(_) => {}
+                        None => missing.push((after.as_ref(), entry)),
                     }
                 }
+                let mut missing = missing.into_iter().peekable();
                 next.changes.clear();
-                let mut previous = None;
-                while let Some(&entry) = follows.get(&previous) {
-                    next.changes.push(entry.clone());
-                    previous = Some(&entry.id);
+                for old in std::iter::once(None).chain(self.changes.iter().map(Some)) {
+                    next.changes.extend(old.cloned());
+                    let mut last = old;
+                    while let Some((_, entry)) = missing.next_if(|(after, _)| *after == last) {
+                        next.changes.push(entry.clone());
+                        last = Some(entry);
+                    }
+                }
+                if missing.next().is_some() {
+                    return changed();
                 }
             }
         }
@@ -440,7 +404,6 @@ fn properties(front: &str) -> Result<Value, String> {
     }
 }
 
-/// Is this file in a campaign's root the ledger?
 pub fn is_ledger(file_name: &str, front: Option<&str>) -> bool {
     file_name.eq_ignore_ascii_case(FILE) && front.is_some_and(|front| properties(front).is_ok())
 }
@@ -449,7 +412,6 @@ pub fn path(campaign_root: &Path) -> PathBuf {
     campaign_root.join(FILE)
 }
 
-/// The file as it is on disk now: its bytes, or none when it does not exist.
 pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),

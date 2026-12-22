@@ -85,9 +85,13 @@ pub(super) fn follow(
         }
         (LinkTarget::Lookup(words), _) => markdown_view::send_lookup_link(ctx, words.clone()),
         (LinkTarget::Roll(link), _) => {
+            let mut ask = rolls::Ask {
+                intent: rolls::Intent::Number,
+                ..rolls::Ask::action(Some(ctx), &roll_source(doc), link.clone(), None)
+            };
             let keys = window.modifiers();
-            let control = keys.control || keys.platform;
-            rolls::ask_pressed(ctx, &roll_source(doc), link, keys.shift, control);
+            ask.hold(keys.shift, keys.control || keys.platform);
+            ask.send(ctx);
         }
         (LinkTarget::Missing(_) | LinkTarget::Url(_), _) => {}
     }
