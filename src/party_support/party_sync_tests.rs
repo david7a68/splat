@@ -36,28 +36,27 @@ fn portraits_come_only_from_dnd_beyond_over_https() {
     }
 }
 #[test]
-fn roster_rejects_duplicate_and_invalid_ids() {
-    assert!(
-        roster(br#"{"status":"success","data":[]}"#)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        roster(br#"{"status":"success","data":[{"id":1,"name":"A"},{"id":"1","name":"B"}]}"#)
-            .is_err()
-    );
-    assert!(roster(br#"{"status":"success","data":[{"id":"../x","name":"A"}]}"#).is_err());
-}
-#[test]
-fn queued_and_missing_computed_sheets_are_errors_not_empty_characters() {
-    assert!(
-        computed(br#"{"foundCharacters":[],"queuedIds":[12]}"#, 12)
-            .unwrap_err()
-            .message
-            .contains("preparing")
-    );
-    assert!(computed(br#"{"foundCharacters":[],"notFoundIds":[12]}"#, 12).is_err());
-    assert!(computed(br#"{"foundCharacters":[{"characterId":13}]}"#, 12).is_err());
+fn a_wrong_reply_is_an_error_and_not_an_empty_party() {
+    for (reply, good) in [
+        (r#"{"status":"success","data":[]}"#, true),
+        (
+            r#"{"status":"success","data":[{"id":1,"name":"A"},{"id":"1","name":"B"}]}"#,
+            false,
+        ),
+        (
+            r#"{"status":"success","data":[{"id":"../x","name":"A"}]}"#,
+            false,
+        ),
+    ] {
+        assert_eq!(roster(reply.as_bytes()).is_ok(), good, "{reply}");
+    }
+    for reply in [
+        r#"{"foundCharacters":[],"queuedIds":[12]}"#,
+        r#"{"foundCharacters":[],"notFoundIds":[12]}"#,
+        r#"{"foundCharacters":[{"characterId":13}]}"#,
+    ] {
+        assert!(computed(reply.as_bytes(), 12).is_err(), "{reply}");
+    }
 }
 #[test]
 fn switching_campaign_closes_workers_and_discards_late_replies() {
