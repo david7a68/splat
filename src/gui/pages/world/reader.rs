@@ -767,7 +767,7 @@ pub(crate) fn render_reader(
         let fault = host.reader(root).fault_entry(item);
         let links = match root.app.lookup.index() {
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
-            None => std::rc::Rc::new(crate::library::view::NoLinks),
+            None => std::sync::Arc::new(crate::library::view::NoLinks),
         };
         column = column.children(shared.map(|shown| {
             entry_text(
@@ -799,7 +799,7 @@ fn entry_text(
     host: Host,
     (index, at): (std::sync::Arc<ContentIndex>, usize),
     fault: Option<std::sync::Arc<crate::design::memo::Revised<splat::content::Entry>>>,
-    links: std::rc::Rc<dyn crate::library::view::Links>,
+    links: std::sync::Arc<dyn crate::library::view::Links>,
     (empty_value_block, text): (bool, Option<AnyElement>),
     related: impl IntoElement,
     (scroll, landing, find): (

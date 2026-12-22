@@ -69,37 +69,8 @@ impl Source {
     }
 }
 
-pub fn index_links(index: Arc<ContentIndex>) -> Rc<dyn Links> {
-    Rc::new(IndexLinks(index))
-}
-
-struct IndexLinks(Arc<ContentIndex>);
-
-impl Links for IndexLinks {
-    fn find(&self, reference: &Reference) -> Option<(usize, String)> {
-        self.0.find(reference)
-    }
-    fn find_spell(&self, reference: &Reference) -> Result<(usize, String), &'static str> {
-        self.0.find_spell(reference)
-    }
-    fn spells_named_in(&self, text: &str) -> Vec<(usize, String)> {
-        self.0.spells_named_in(text)
-    }
-    fn spell_named(&self, name: &str) -> Option<(usize, String)> {
-        self.0.spell_named(name)
-    }
-    fn entry(&self, index: usize) -> Option<&Entry> {
-        self.0.entry(index)
-    }
-    fn is_builtin(&self, index: usize) -> bool {
-        self.0.is_builtin(index)
-    }
-    fn spell_cache(&self) -> Option<&crate::library::spells::SpellCache> {
-        self.0.spell_cache()
-    }
-    fn revision(&self) -> Revision {
-        self.0.revision()
-    }
+pub fn index_links(index: Arc<ContentIndex>) -> Arc<dyn Links> {
+    index
 }
 
 #[derive(IntoElement)]
@@ -107,7 +78,7 @@ pub struct EntryView {
     id: ElementId,
     words: (Revision, Revision),
     make: Option<Box<dyn FnOnce() -> EntryText>>,
-    links: Rc<dyn Links>,
+    links: Arc<dyn Links>,
     empty_value_block: bool,
     values: Option<RunValues>,
     combat: Option<combat::Card>,
@@ -191,7 +162,7 @@ impl EntryView {
         id: impl Into<ElementId>,
         words: (Revision, Revision),
         make: impl FnOnce() -> EntryText + 'static,
-        links: Rc<dyn Links>,
+        links: Arc<dyn Links>,
     ) -> Self {
         Self {
             id: id.into(),
@@ -220,7 +191,7 @@ impl EntryView {
         id: impl Into<ElementId>,
         index: Arc<ContentIndex>,
         at: usize,
-        links: Rc<dyn Links>,
+        links: Arc<dyn Links>,
     ) -> Self {
         let revision = index.items[at].revision();
         let make = move || {
@@ -238,7 +209,7 @@ impl EntryView {
         words: Revision,
         (name, entry, body): (&str, Option<&Entry>, &str),
         source: Source,
-        links: Rc<dyn Links>,
+        links: Arc<dyn Links>,
     ) -> Self {
         let (name, entry, body) = (name.to_owned(), entry.cloned(), body.to_owned());
         let make = move || EntryText::new(&name, entry.as_ref(), &body, source);

@@ -304,9 +304,9 @@ pub struct ContentIndex {
     inside: imbl::HashMap<Uuid, Vec<usize>>,
     residents: imbl::HashMap<Uuid, Vec<usize>>,
     pub(crate) relationships: world::related::Relationships,
-    history: imbl::HashMap<Uuid, Vec<usize>>,
     place_loop: HashMap<Uuid, (Arc<Vec<usize>>, usize)>,
-    files_seen: load::FilesSeen,
+    /// Each file and its stamp before it was read.
+    files_seen: imbl::HashMap<PathBuf, world::Stamp>,
     pub errors: Vec<String>,
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
     link_problems: std::sync::OnceLock<imbl::HashMap<usize, String>>,
@@ -882,18 +882,14 @@ fn from_folder(from: Option<&NoteFile>) -> &str {
 }
 
 impl ContentIndex {
-    pub(crate) fn campaign_stamps(
-        &self,
-        root: &std::path::Path,
-    ) -> Option<HashMap<PathBuf, world::Stamp>> {
-        self.files_seen
-            .0
+    pub(crate) fn campaign_stamps(&self, root: &std::path::Path) -> HashMap<PathBuf, world::Stamp> {
+        let seen = self
+            .files_seen
             .iter()
-            .filter(|(path, _)| path.starts_with(root) && splat::content::is_note_file(path))
-            .map(|(path, stamp)| stamp.map(|stamp| (path.clone(), stamp)))
+            .map(|(path, stamp)| (path.clone(), *stamp));
+        seen.filter(|(path, _)| path.starts_with(root) && splat::content::is_note_file(path))
             .collect()
     }
-
     pub(crate) fn read_as_seen(&self, path: &str) -> Result<Option<String>, String> {
         let campaign = self
             .campaign
@@ -903,8 +899,7 @@ impl ContentIndex {
         let before = world::Stamp::of(&file);
         let text = world::file_fault::read_note(&campaign.path, path)?;
         let same = before.is_some_and(|before| {
-            world::Stamp::of(&file) == Some(before)
-                && self.files_seen.0.get(&file) == Some(&Some(before))
+            world::Stamp::of(&file) == Some(before) && self.files_seen.get(&file) == Some(&before)
         });
         Ok(same.then_some(text))
     }
@@ -1074,11 +1069,8 @@ impl ContentIndex {
         self.members.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    pub fn history_of(&self, id: Uuid) -> &[usize] {
-        self.history.get(&id).map_or(&[], Vec::as_slice)
-    }
-
-    fn find_history(&self, id: Uuid) -> Vec<usize> {
+    /// The dated notes about a note, the latest first.
+    pub fn history_of(&self, id: Uuid) -> Vec<usize> {
         let Some(here) = self.position(id) else {
             return Vec::new();
         };

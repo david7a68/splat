@@ -15,7 +15,6 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
 };
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// The measure for a read-only source or a lone draft after its file is deleted.
@@ -993,7 +992,7 @@ fn read_body(
             // The draft's parse read the reading once; the title above reads the same.
             EntryText::read(&name, entry, parsed.reading.clone(), body, source)
         },
-        Rc::new(NoLinks),
+        std::sync::Arc::new(NoLinks),
     )
     .library()
     // The Library draws no value block above the entry.

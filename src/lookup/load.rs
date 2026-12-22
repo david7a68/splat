@@ -135,19 +135,12 @@ impl Item {
 }
 
 /// One changed file, read again.
-enum Read {
-    Gone(usize),
-    Note(Box<Note>),
-}
-
-struct Note {
+struct Read {
     at: Option<usize>,
-    item: Item,
+    /// Empty when the file is gone.
+    item: Option<Item>,
     errors: Vec<String>,
-    file: PathBuf,
-    stamp: Option<world::Stamp>,
 }
-
 fn has_link_mapping(value: &serde_yaml_ng::Value) -> bool {
     match value {
         serde_yaml_ng::Value::Mapping(mapping) => {
@@ -202,39 +195,6 @@ pub(super) fn walk_stamps(
     stamps
 }
 
-/// Each file and its stamp at the read. `None` when it changed during the read.
-#[derive(Clone, Debug, Default)]
-pub(super) struct FilesSeen(pub imbl::HashMap<PathBuf, Option<world::Stamp>>);
-
-impl FilesSeen {
-    pub(super) fn around(
-        before: &HashMap<PathBuf, world::Stamp>,
-        after: &HashMap<PathBuf, world::Stamp>,
-    ) -> Self {
-        let paths = before.keys().chain(after.keys());
-        Self(
-            paths
-                .map(|path| {
-                    let stamp = before.get(path).filter(|&at| after.get(path) == Some(at));
-                    (path.clone(), stamp.copied())
-                })
-                .collect(),
-        )
-    }
-
-    pub(super) fn changed(&self, now: &HashMap<PathBuf, world::Stamp>) -> Vec<PathBuf> {
-        let gone = self
-            .0
-            .iter()
-            .filter(|(path, stamp)| stamp.is_none() || now.get(*path) != stamp.as_ref())
-            .map(|(path, _)| path);
-        let new = now.keys().filter(|path| !self.0.contains_key(*path));
-        let mut changed: Vec<PathBuf> = gone.chain(new).cloned().collect();
-        changed.sort();
-        changed
-    }
-}
-
 impl ContentIndex {
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
         Self::load_after(modules, campaign, None)
@@ -245,7 +205,8 @@ impl ContentIndex {
         campaign: Option<&Campaign>,
         before: Option<&Self>,
     ) -> Result<Self, String> {
-        let stamps_before = walk_stamps(modules, campaign);
+        // A file that changes during the load has another stamp later, so it is followed.
+        let stamps = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
         let document =
             campaign.and_then(|c| crate::content_workspace::CampaignDocument::load(c).ok());
@@ -409,7 +370,7 @@ impl ContentIndex {
         ));
         index.index_words();
         index.connect(before, None);
-        index.files_seen = FilesSeen::around(&stamps_before, &walk_stamps(modules, campaign));
+        index.files_seen = stamps.into_iter().collect();
         Ok(index)
     }
 
@@ -464,7 +425,7 @@ impl ContentIndex {
         self.members.clear();
         self.groups.clear();
         self.residents.clear();
-        self.history.clear();
+
         let mut world: Vec<usize> = self.tables.world.iter().copied().collect();
         self.sort_positions(&mut world);
         let mut parents = HashMap::new();
@@ -495,9 +456,6 @@ impl ContentIndex {
             }
         }
         self.relationships = world::related::Relationships::load(self);
-        for &at in &world {
-            self.read_history(self.items[at].entry.id);
-        }
         self.find_place_loops(&parents);
         let checks = kept.map(|(before, pages)| (&*before.world_checks, pages));
         self.world_checks = Arc::new(world::checks::run(self, checks));
@@ -542,15 +500,6 @@ impl ContentIndex {
         }
     }
 
-    fn read_history(&mut self, id: Uuid) {
-        let events = self.find_history(id);
-        if events.is_empty() {
-            self.history.remove(&id);
-        } else {
-            self.history.insert(id, events);
-        }
-    }
-
     pub fn checked(self: &Arc<Self>) -> Result<Arc<Self>, String> {
         match self.changed_on_disk() {
             Changed::Nothing => Ok(Arc::clone(self)),
@@ -562,16 +511,22 @@ impl ContentIndex {
     }
 
     pub(crate) fn notes_moved(&self) -> bool {
-        self.files_seen
-            .changed(&walk_stamps(&self.modules, self.campaign.as_ref()))
-            .iter()
-            .any(|file| splat::content::is_note_file(file))
+        let moved = self.moved_files();
+        moved.iter().any(|file| splat::content::is_note_file(file))
     }
 
+    fn moved_files(&self) -> Vec<PathBuf> {
+        let now = walk_stamps(&self.modules, self.campaign.as_ref());
+        let seen = self.files_seen.iter();
+        let gone = seen.filter(|(path, stamp)| now.get(*path) != Some(stamp));
+        let new = now
+            .keys()
+            .filter(|path| !self.files_seen.contains_key(*path));
+        gone.map(|(path, _)| path).chain(new).cloned().collect()
+    }
     pub(super) fn changed_on_disk(&self) -> Changed {
         let mut changed = Changed::Nothing;
-        let now = walk_stamps(&self.modules, self.campaign.as_ref());
-        for file in self.files_seen.changed(&now) {
+        for file in self.moved_files() {
             let own = self.campaign.iter();
             let modules = self.modules.iter();
             let mut roots = own
@@ -628,21 +583,18 @@ impl ContentIndex {
                 }
                 continue;
             }
-            match self.read_changed(*owner, path)? {
-                Read::Gone(at) if gone.replace(at).is_none() => {}
-                Read::Gone(_) => return None,
-                Read::Note(note) => notes.push(note),
+            let read = self.read_changed(*owner, path, &mut next.files_seen)?;
+            match read.item {
+                Some(item) => notes.push((read.at, item, read.errors)),
+                None if gone.is_none() => gone = read.at,
+                None => return None,
             }
         }
-        if gone.is_some() && notes.iter().filter(|note| note.at.is_none()).count() != 1 {
+        if gone.is_some() && notes.iter().filter(|(at, ..)| at.is_none()).count() != 1 {
             return None;
         }
         let (mut changed, mut moved) = (BTreeSet::new(), Vec::new());
-        for note in notes {
-            let Note { at, item, .. } = *note;
-            if std::path::Path::new(&item.entry.path).is_relative() {
-                next.files_seen.0.insert(note.file, note.stamp);
-            }
+        for (at, item, errors) in notes {
             let old = at.or(gone).map(|at| &self.items[at]);
             if let Some(at) = at
                 && same_identity(&self.items[at], &item)
@@ -650,7 +602,7 @@ impl ContentIndex {
                 if item.in_world() {
                     changed.insert(at);
                 }
-                next.patch(at, item, note.errors);
+                next.patch(at, item, errors);
                 continue;
             }
             let builtin = |item: &Item| {
@@ -660,7 +612,7 @@ impl ContentIndex {
             let known = self.position(item.entry.id);
             if !item.in_world()
                 || builtin(&item)
-                || !note.errors.is_empty()
+                || !errors.is_empty()
                 || known.is_some_and(|known| Some(known) != at.or(gone))
                 || (known.is_none() && self.package_owners.contains_key(&item.entry.id))
                 || old.is_some_and(|old| {
@@ -675,19 +627,13 @@ impl ContentIndex {
             let at = at.or(gone).unwrap_or(next.items.len());
             if let Some(old) = old {
                 next.package_owners.remove(&old.entry.id);
-                if let Some(campaign) = &self.campaign {
-                    let file = campaign.path.join(&old.entry.path);
-                    if old.entry.path != item.entry.path {
-                        next.files_seen.0.remove(&file);
-                    }
-                }
             }
             if !item.is_note() {
                 let campaign = self.campaign.as_ref()?.id;
                 next.package_owners.insert(item.entry.id, campaign);
                 next.usable.as_mut()?.insert(item.entry.id);
             }
-            next.put(at, item, note.errors);
+            next.put(at, item, errors);
             moved.push(at);
         }
         if moved.is_empty() {
@@ -739,7 +685,12 @@ impl ContentIndex {
         (!pages.iter().any(resolved)).then_some(pages)
     }
 
-    fn read_changed(&self, owner: OwnerKey, path: &str) -> Option<Read> {
+    fn read_changed(
+        &self,
+        owner: OwnerKey,
+        path: &str,
+        seen: &mut imbl::HashMap<PathBuf, world::Stamp>,
+    ) -> Option<Read> {
         let own = matches!(owner, OwnerKey::Campaign(_));
         let root = match owner {
             OwnerKey::Campaign(id) => &self.campaign.as_ref().filter(|c| c.id == id)?.path,
@@ -782,11 +733,17 @@ impl ContentIndex {
         {
             return None;
         }
-        let before = world::Stamp::of(&file);
-        if before.is_none()
-            && let Some(at) = at
-        {
-            return (own && old?.in_world()).then_some(Read::Gone(at));
+        let stamp = world::Stamp::of(&file).filter(|_| !external);
+        match stamp {
+            Some(stamp) => seen.insert(file.clone(), stamp),
+            None => seen.remove(&file),
+        };
+        if at.is_some() && !file.exists() {
+            return (own && old?.in_world()).then_some(Read {
+                at,
+                item: None,
+                errors: Vec::new(),
+            });
         }
         if old.is_none() {
             let [stem, _] = file_keys(path);
@@ -805,7 +762,6 @@ impl ContentIndex {
             }
         }
         let text = std::fs::read_to_string(&file).ok()?;
-        let stamp = before.filter(|before| world::Stamp::of(&file) == Some(*before));
         let (splat_note, problems) = splat::content::file_reading(path, &text);
         if !problems.is_empty() || old.is_some_and(|old| splat_note == old.is_note()) {
             return None;
@@ -850,13 +806,11 @@ impl ContentIndex {
             }
             item
         };
-        Some(Read::Note(Box::new(Note {
+        Some(Read {
             at,
-            item,
+            item: Some(item),
             errors,
-            file,
-            stamp,
-        })))
+        })
     }
 
     /// Put the item at its position with its words. The connections follow after.
@@ -907,7 +861,6 @@ impl ContentIndex {
 
     /// A change that no other note's words can depend on.
     fn patch(&mut self, at: usize, item: Item, errors: Vec<String>) {
-        let event = world::when(&item.entry).is_some();
         let before = self.sources_named(at, &self.items[at]);
         let mut targets: Vec<usize> = before.into_keys().collect();
         let ids = targets.iter().map(|&at| self.items[at].entry.id).collect();
@@ -933,11 +886,6 @@ impl ContentIndex {
         let mut stories = std::mem::take(&mut self.stories);
         stories.changed(self, at);
         self.stories = stories;
-        for target in targets.into_iter().filter(|_| event) {
-            if self.items[target].in_world() {
-                self.read_history(self.items[target].entry.id);
-            }
-        }
         if let Some(mut found) = self.link_problems.take() {
             found.remove(&at);
             found.extend(self.link_problem(at));
