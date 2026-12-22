@@ -1,42 +1,26 @@
-use super::{Chord::Plain, KeyRow};
+use super::Chord::Plain;
 use gpui::Keystroke;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
-#[action(namespace = list, no_json)]
-pub enum ListCommand {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    First,
-    Last,
-    Open,
-}
+super::key_table::actions!(
+    #[derive(gpui::Action)]
+    #[action(namespace = list, no_json)]
+    pub ListCommand, LIST_KEYS {
+        Up [Plain("up")] => "The entry above",
+        Down [Plain("down")] => "The entry below",
+        PageUp [Plain("pageup")] => "A page of entries up",
+        PageDown [Plain("pagedown")] => "A page of entries down",
+        First [Plain("home")] => "The first entry",
+        Last [Plain("end")] => "The last entry",
+        Open [Plain("enter"), Plain("space")] => "Open the entry",
+    }
+);
 
 impl ListCommand {
-    pub const ROWS: &[KeyRow<Self>] = &[
-        KeyRow::new(Self::Up, &[Plain("up")], "The entry above"),
-        KeyRow::new(Self::Down, &[Plain("down")], "The entry below"),
-        KeyRow::new(Self::PageUp, &[Plain("pageup")], "A page of entries up"),
-        KeyRow::new(
-            Self::PageDown,
-            &[Plain("pagedown")],
-            "A page of entries down",
-        ),
-        KeyRow::new(Self::First, &[Plain("home")], "The first entry"),
-        KeyRow::new(Self::Last, &[Plain("end")], "The last entry"),
-        KeyRow::new(
-            Self::Open,
-            &[Plain("enter"), Plain("space")],
-            "Open the entry",
-        ),
-    ];
-
     pub fn from_key(key: &Keystroke, in_field: bool) -> Option<Self> {
         if in_field && matches!(key.key.as_str(), "home" | "end" | "space") {
             return None;
         }
-        super::key_table::find(Self::ROWS, &key.key, key.modifiers, false)
+        super::key_table::find(LIST_KEYS, &key.key, key.modifiers, false)
     }
 
     pub fn is_step(self) -> bool {

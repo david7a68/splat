@@ -115,11 +115,12 @@ fn keys(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
-    let sideways = area == Area::Table;
-    let overflows = move |handle: &ScrollHandle| {
-        let most = handle.max_offset();
-        (if sideways { most.x } else { most.y }) > px(0.5)
+    use gpui::{Along as _, Axis};
+    let axis = match area {
+        Area::Table => Axis::Horizontal,
+        Area::Reading | Area::Results => Axis::Vertical,
     };
+    let overflows = move |handle: &ScrollHandle| handle.max_offset().along(axis) > px(0.5);
     let needed = overflows(handle);
     let check = handle.clone();
     let frame = frame.child(super::on_paint(move |_, window, _| {
@@ -141,24 +142,13 @@ fn keys(
         .role(gpui::Role::Group)
         .aria_label(name)
         .on_key_down(move |event, window, cx| {
-            if !focus.is_focused(window) || event.keystroke.modifiers.modified() {
-                return;
+            let modified = event.keystroke.modifiers.modified();
+            if focus.is_focused(window)
+                && !modified
+                && key_step(&handle, axis, &event.keystroke.key, window)
+            {
+                cx.stop_propagation();
             }
-            let key = event.keystroke.key.as_str();
-            if sideways {
-                let line = crate::gui::theme::Type::Body.line_px();
-                let by = match key {
-                    "left" => line,
-                    "right" => -line,
-                    "home" => handle.max_offset().x,
-                    "end" => -handle.max_offset().x,
-                    _ => return,
-                };
-                pan_by(&handle, gpui::point(by, px(0.)), window);
-            } else if !key_step(&handle, key, window) {
-                return;
-            }
-            cx.stop_propagation();
         });
     super::target(frame, name)
 }
@@ -320,6 +310,7 @@ fn takes_asks_with_margin(
     let handle = handle.clone();
     let after = super::on_prepaint(move |_, window, cx| {
         use super::reveal::Align;
+        use gpui::Along as _;
         let target = window.take_autoscroll();
         if let Some(outside) = aside.take() {
             window.request_autoscroll(outside);
@@ -330,10 +321,20 @@ fn takes_asks_with_margin(
             return;
         }
         let align = page.unwrap_or(Align::Least);
-        let moved = show(&handle, target.dilate(margin), align, axis, window);
+        let (offset, most) = (handle.offset(), handle.max_offset().along(axis));
+        let shown = target.dilate(margin);
+        let next = offset.apply_along(axis, |old| {
+            super::reveal::along(shown, handle.bounds(), old, most, align, axis)
+        });
+        pan_by(&handle, next - offset, window);
+        let moved = handle.offset() - offset;
+        let still = moved == gpui::Point::default();
+        if !still {
+            // A refresh while drawing is lost.
+            super::refresh_next_frame(window);
+        }
         let target = Bounds::new(target.origin + moved, target.size);
         if page.is_some() {
-            let still = moved == gpui::Point::default();
             let align = if still { align } else { Align::Least };
             super::reveal::ask(target, align, window, cx)
         } else {
@@ -343,62 +344,37 @@ fn takes_asks_with_margin(
     (before, after)
 }
 
-pub(crate) fn taking_asks(handle: &ScrollHandle, scroll: impl IntoElement) -> impl IntoElement {
-    let (before, after) = takes_asks(handle, gpui::Axis::Vertical);
-    div()
-        .relative()
-        .h_full()
-        .child(before)
-        .child(scroll)
-        .child(after)
-}
-
-fn show(
+pub(crate) fn key_step(
     handle: &ScrollHandle,
-    target: Bounds<Pixels>,
-    align: super::reveal::Align,
     axis: gpui::Axis,
+    key: &str,
     window: &mut Window,
-) -> gpui::Point<Pixels> {
-    let view = handle.bounds();
-    let offset = handle.offset();
-    let most = handle.max_offset();
-    use gpui::Along;
-    let moved = offset.apply_along(axis, |old| {
-        super::reveal::along(target, view, old, most.along(axis), align, axis)
-    });
-    if moved != offset {
-        #[cfg(test)]
-        super::probe::note_scroll_move();
-        handle.set_offset(moved);
-        window.refresh();
-    }
-    moved - offset
-}
-
-pub(crate) fn key_step(handle: &ScrollHandle, key: &str, window: &mut Window) -> bool {
-    let most = handle.max_offset().y;
+) -> bool {
+    use gpui::Along as _;
+    let most = handle.max_offset().along(axis);
     if most <= px(0.0) {
         return false;
     }
     let line = crate::gui::theme::Type::Body.line_px();
-    let page = (handle.bounds().size.height - line).max(line);
+    let page = (handle.bounds().size.along(axis) - line).max(line);
+    let down = axis == gpui::Axis::Vertical;
     // GPUI's offset is the content's move: 0 at the top, `-most` at the end.
-    let offset = handle.offset();
-    let y = match key {
-        "down" => offset.y - line,
-        "up" => offset.y + line,
-        "pagedown" => offset.y - page,
-        "pageup" => offset.y + page,
-        "home" => px(0.0),
+    let by = match key {
+        "down" if down => -line,
+        "up" if down => line,
+        "right" if !down => -line,
+        "left" if !down => line,
+        "pagedown" if down => -page,
+        "pageup" if down => page,
+        "home" => most,
         "end" => -most,
         _ => return false,
     };
-    let y = y.min(px(0.0)).max(-most);
-    if y != offset.y {
-        handle.set_offset(gpui::point(offset.x, y));
-        window.refresh();
-    }
+    pan_by(
+        handle,
+        gpui::Point::default().apply_along(axis, |_| by),
+        window,
+    );
     true
 }
 
