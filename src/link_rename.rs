@@ -412,7 +412,7 @@ mod tests {
         // A later rename in one of the files: the Undo of the first leaves that file.
         put("X.md", "X: [[Old]] by [[Cave]].\n");
         put("Y.md", "Y: [[Old]].\n");
-        let mut first = rename(read(&["X.md", "Y.md"]), "Old", "New");
+        let first = rename(read(&["X.md", "Y.md"]), "Old", "New");
         rename(read(&["X.md"]), "Cave", "Den");
         assert_eq!(kept(&first.undo().unwrap().1), ["X.md"]);
         assert_eq!(on_disk("X.md"), "X: [[New]] by [[Den]].\n");
