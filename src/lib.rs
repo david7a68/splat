@@ -1043,6 +1043,10 @@ impl Splat {
         ticket: &design::results::Ticket,
     ) -> Result<(), String> {
         let book = &mut self.timeline;
+        book.read_if_changed();
+        if let Some(why) = book.unreadable() {
+            return Err(why.to_owned());
+        }
         if book.position(event).is_some() && book.undo(ticket).is_none() {
             let why = book.added_by(ticket).flatten();
             return Err(why.map_or_else(
