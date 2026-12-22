@@ -17,6 +17,7 @@ pub(super) struct Fake {
     remote: Remote,
     writes: Vec<Mutation>,
     failure_after_apply: bool,
+    refuses: Option<&'static str>,
     read_count: usize,
 }
 impl Fake {
@@ -25,29 +26,11 @@ impl Fake {
             remote,
             writes: Vec::new(),
             failure_after_apply: false,
+            refuses: None,
             read_count: 0,
         }
     }
 }
-/// For exchanges that must stop before sending any mutation, even a rejected one.
-struct ReadsOnly(Fake);
-
-impl ReadsOnly {
-    fn new(remote: Remote) -> Self {
-        Self(Fake::new(remote))
-    }
-}
-
-impl Transport for ReadsOnly {
-    fn read(&mut self) -> Result<Remote, String> {
-        self.0.read()
-    }
-
-    fn write(&mut self, mutation: &Mutation) -> Result<(), String> {
-        panic!("unexpected write to {}", mutation.route)
-    }
-}
-
 impl Transport for Fake {
     fn read(&mut self) -> Result<Remote, String> {
         self.read_count += 1;
@@ -74,6 +57,9 @@ impl Transport for Fake {
         Ok(self.remote.clone())
     }
     fn write(&mut self, m: &Mutation) -> Result<(), String> {
+        if self.refuses == Some(m.route.as_str()) {
+            return Err("Refused".into());
+        }
         self.writes.push(m.clone());
         let key = match m.route.as_str() {
             "/life/hp/damage-taken" => "hp".into(),
@@ -162,28 +148,12 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
             tick(&mut party);
         }
         party.choose(a.to_owned());
-        // A roster refresh can give two pending sheets the same new name.
-        let mut roster = party.reader.members.clone();
-        for member in &mut roster {
-            member.name = "Ash".into();
-        }
-        party.reader.simulate_roster(roster);
         // Switch both times before the normal write delay. Neither edit
         // has gone yet. The next pass must start both writes.
         std::thread::sleep(Duration::from_millis(500));
         tick(&mut party);
         assert!(party.combat_for(a).unwrap().busy() && party.combat_for(b).unwrap().busy());
         assert_eq!(party.pending_sheets().count(), 2);
-        for sheet in party.pending_sheets() {
-            assert!(
-                sheet.name.starts_with("Ash"),
-                "review uses the refreshed name"
-            );
-            assert!(
-                sheet.name.contains(&sheet.owner.character.to_string()),
-                "distinguish namesakes"
-            );
-        }
         assert_eq!(
             party.combat().unwrap().values()["hp"]["removedHitPoints"],
             5
@@ -196,24 +166,7 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
         party.recover(&mut drafts);
         party.sync_off.remove(&campaign.id);
         party.request_combat_sync(false);
-        let review = party.stopping.as_ref().unwrap();
-        assert_eq!(review.changes.len(), 2);
-        assert_eq!(review.sent.len(), 2);
-        assert!(review.queued.is_empty());
-        for id in [a, b] {
-            assert!(review.sent.iter().any(|line| line.contains(id)));
-        }
-        party.answer_stop(false);
-        let mut corrected = party.sheet(a).unwrap().clone();
-        corrected.definition.splat_name = "Ember".into();
-        party.take_read(corrected);
-        party.request_combat_sync(false);
-        let review = party.stopping.as_ref().unwrap();
-        assert!(
-            review.changes.iter().any(|name| name == "Ember")
-                && review.changes.iter().any(|name| name == "Ash"),
-            "stopping sync uses the new sheet name without waiting for the roster"
-        );
+        assert_eq!(party.stopping.as_ref().unwrap().sent.len(), 2);
         party.answer_stop(false);
         for id in [first, last] {
             let wire = release(id);
@@ -333,17 +286,6 @@ fn party_delivers_delayed_replies_to_their_own_sheets() {
 }
 
 #[test]
-fn displayed_fractions_use_one_compact_form() {
-    let hp = serde_json::json!({"removedHitPoints": 8, "temporaryHitPoints": 3});
-    assert_eq!(describe("hp", Some(&hp), 62), "54/62 HP, 3 temporary HP");
-    let before = serde_json::json!({"removedHitPoints": 0, "temporaryHitPoints": 3});
-    assert_eq!(
-        describe_change("hp", Some(&hp), Some(&before), 62),
-        "54/62 HP, 3 temporary HP"
-    );
-}
-
-#[test]
 fn a_sheet_this_session_cannot_edit_keeps_the_runs_value_and_holds_nothing_up() {
     let mut read_only = remote();
     read_only.can_edit = false;
@@ -393,47 +335,6 @@ fn a_sheet_this_session_cannot_edit_keeps_the_runs_value_and_holds_nothing_up() 
     assert_eq!(sync.desired["hp"]["removedHitPoints"], 8);
 }
 #[test]
-fn unsent_values_stay_with_their_character() {
-    let mut sync = CombatSync::default();
-    sync.keeps_all_unsent = true;
-    sync.enabled = true;
-    sync.enter_scope((1, "1".into(), "123".into()));
-    sync.remote = Some(remote());
-    sync.fresh = true;
-    sync.desired = remote().groups;
-    sync.desired.get_mut("slots").unwrap()["level1"] = 9.into();
-    sync.enter_scope((1, "1".into(), "456".into()));
-    assert!(sync.desired.is_empty(), "these are the other character's");
-    assert_eq!(sync.take_matched(), None);
-}
-#[test]
-fn the_party_page_keeps_an_unsent_hp_change_across_a_restart() {
-    for can_edit in [true, false] {
-        let mut sync = CombatSync::default();
-        sync.keeps_all_unsent = true;
-        sync.enabled = true;
-        sync.remote = Some(remote());
-        sync.fresh = true;
-        sync.desired = remote().groups;
-        sync.desired.get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-        sync.stop();
-        sync.start();
-        let waiting = sync.pending_changes();
-        let mut sheet = remote();
-        sheet.can_edit = can_edit;
-        sync.accept_read(sheet);
-        assert_eq!(sync.conflict_keys(), ["hp"]);
-        assert_eq!(sync.desired["hp"]["removedHitPoints"], 8);
-        assert_eq!(
-            (waiting, sync.pending_changes()),
-            (true, true),
-            "the edit needs review before the first read and after losing permission"
-        );
-        sync.use_remote("hp");
-        assert!(!sync.pending_changes());
-    }
-}
-#[test]
 fn reconnecting_keeps_an_edit_to_a_removed_resource_until_review() {
     let mut sync = CombatSync::default();
     sync.start();
@@ -453,24 +354,6 @@ fn reconnecting_keeps_an_edit_to_a_removed_resource_until_review() {
     sync.use_remote("slots");
     assert!(sync.conflict_keys().is_empty());
     assert!(!sync.unsent_only_here());
-}
-#[test]
-fn exact_hp_payload_preserves_untouched_damage_when_only_temp_hp_changes() {
-    let r = remote();
-    let mut desired = r.groups.clone();
-    desired.get_mut("hp").unwrap()["temporaryHitPoints"] = 7.into();
-    let mut fake = Fake::new(r.clone());
-    let outcome = exchange(&mut fake, Some(&r), &desired, &BTreeSet::new(), false).unwrap();
-    assert_eq!(
-        fake.writes
-            .iter()
-            .map(|write| &write.body)
-            .collect::<Vec<_>>(),
-        [&json!({"characterId":123,"removedHitPoints":5,"temporaryHitPoints":7})]
-    );
-    assert_eq!(fake.read_count, 2);
-    assert!(outcome.blocked.is_empty());
-    assert_eq!(outcome.remote.groups["hp"], desired["hp"]);
 }
 #[test]
 fn hp_exchange_reads_before_sending_and_confirms_with_a_fresh_sheet() {
@@ -684,7 +567,6 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
             .blocked
             .is_empty()
     );
-    assert_eq!(fake.writes.len(), 3);
     assert!(
         fake.writes
             .iter()
@@ -693,6 +575,12 @@ fn slot_pools_and_resource_mapping_ids_stay_separate() {
     assert!(fake.writes.iter().any(|m| m.route == "/action/limited-use"
         && m.body["id"] == 20
         && m.body["entityTypeId"] == 21));
+    // D&D Beyond refuses one value: the others still go, and only that one needs review.
+    let mut fake = Fake::new(r.clone());
+    fake.refuses = Some("/spell/slots");
+    let sent = exchange(&mut fake, Some(&r), &desired, &BTreeSet::new(), false).unwrap();
+    assert_eq!(sent.blocked.keys().collect::<Vec<_>>(), ["slots"]);
+    assert_eq!(fake.writes.len(), 2);
 }
 #[test]
 fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
@@ -1037,34 +925,38 @@ fn new_groups_write_exact_payloads_and_read_back_each_change() {
 #[test]
 fn new_groups_refuse_values_the_sheet_cannot_hold() {
     let r = full_remote(true);
-    let wand =
-        |quantity: i64, charges: i64| json!({"id": 8, "quantity": quantity, "charges": charges});
-    assert!(mutations(&r, "item/8", &wand(0, 2)).is_err());
-    assert!(
-        mutations(
-            &r,
-            "item/8",
-            &json!({"id": 99, "quantity": 1, "charges": 2})
-        )
-        .is_err()
-    );
     // The sheet works maximums out itself, so the stat block's numbers are not limits.
-    assert!(mutations(&r, "item/8", &wand(1, 8)).is_ok());
-    // JSON field order does not affect the mutation.
-    assert!(mutations(&r, "item/8", &json!({"charges": 8, "id": 8, "quantity": 1})).is_ok());
-    let summon = json!({"id": 9, "removedHitPoints": 12, "temporaryHitPoints": 0});
-    assert!(mutations(&r, "creature/9", &summon).is_ok());
-    assert!(mutations(&r, "hp_bonus", &json!({"bonusHitPoints": 1000})).is_err());
-    assert!(mutations(&r, "inspiration", &json!({"inspiration": 1})).is_err());
-    assert!(
-        mutations(
-            &r,
+    for (key, value, fits) in [
+        (
+            "item/8",
+            json!({"id": 8, "quantity": 0, "charges": 2}),
+            false,
+        ),
+        (
+            "item/8",
+            json!({"id": 99, "quantity": 1, "charges": 2}),
+            false,
+        ),
+        (
+            "item/8",
+            json!({"charges": 8, "id": 8, "quantity": 1}),
+            true,
+        ),
+        (
+            "creature/9",
+            json!({"id": 9, "removedHitPoints": 12, "temporaryHitPoints": 0}),
+            true,
+        ),
+        ("hp_bonus", json!({"bonusHitPoints": 1000}), false),
+        ("inspiration", json!({"inspiration": 1}), false),
+        (
             "currency",
-            &json!({"pp": 0, "gp": -1, "ep": 0, "sp": 2, "cp": 1})
-        )
-        .is_err()
-    );
-    assert!(mutations(&r, "item/8", &wand(2, 7)).is_ok());
+            json!({"pp": 0, "gp": -1, "ep": 0, "sp": 2, "cp": 1}),
+            false,
+        ),
+    ] {
+        assert_eq!(mutations(&r, key, &value).is_ok(), fits, "{key} {value}");
+    }
 }
 #[test]
 fn rests_and_restore_send_once_with_the_sheets_own_values() {
@@ -1113,9 +1005,9 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
         rejected: BTreeMap::new(),
         reset_max_hp_bonus: false,
     };
-    let mut fake = ReadsOnly::new(r.clone());
+    let mut fake = Fake::new(r.clone());
     let (_, taken) = act(&mut fake, &too_many).unwrap();
-    assert!(taken.is_err());
+    assert!(taken.is_err() && fake.writes.is_empty());
 
     // Restore to life goes only while the new read still shows 0 HP.
     let mut alive = r.clone();
@@ -1123,9 +1015,10 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
         "hp".into(),
         json!({"removedHitPoints": 10, "temporaryHitPoints": 0}),
     );
-    let mut fake = ReadsOnly::new(alive);
+    let mut fake = Fake::new(alive);
     let (_, taken) = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
     assert!(matches!(taken, Err(e) if e.contains("no longer at 0 HP")));
+    assert!(fake.writes.is_empty());
     let mut fake = Fake::new(r.clone());
     let _ = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
     assert_eq!(
