@@ -17,6 +17,7 @@ use crate::{
     state_context::StateContext,
     world::file_fault::FileFault,
 };
+use entry::CampaignLink;
 pub use entry::{DiskChange, OPEN_NEEDS_ONE_FILE, Parsed};
 pub use forms::{NewEntry, NewPackage, PackageFocus, Packages};
 pub use list::{EntryRow, LinkChoices, Place, Query, Reveal, Rows, View};
@@ -29,6 +30,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     fs,
+    mem::take,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -106,11 +108,15 @@ pub struct Reading {
     pub file: FileId,
 }
 
+type Left = HashMap<String, Option<Vec<u8>>>;
+
 #[derive(Default)]
 pub struct Library {
     pub acts: Acts<World>,
     /// What the acts left in their files.
-    left: HashMap<String, Option<Vec<u8>>>,
+    left: Left,
+    /// The results of the other campaigns, for when the DM comes back.
+    parked: HashMap<Option<Uuid>, (Acts<World>, Left)>,
     pub loaded: Option<Loaded>,
     pending: Option<mpsc::Receiver<Result<Loaded, String>>>,
     load_key: Option<LoadKey>,
@@ -139,6 +145,9 @@ pub struct Library {
     just_saved: bool,
     repairs: Option<(usize, Revision, Arc<Vec<Repair>>)>,
     broken_lines: Option<((Revision, u64), Vec<usize>)>,
+    campaign_links: Option<((FileId, Revision, u64), Vec<CampaignLink>)>,
+    /// Obsidian can open the entry.
+    pub obsidian: bool,
     missing_link: Option<(PathBuf, Reference, String)>,
     pub link_choices: Option<LinkChoices>,
     /// The editor takes the focus: at a line, at the body, or where it was.
@@ -305,8 +314,10 @@ impl Library {
         let key = load_key(campaigns);
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
         if self.campaign != key.0 {
+            let shown = (take(&mut self.acts), take(&mut self.left));
+            self.parked.insert(self.campaign, shown);
             self.campaign = key.0;
-            self.acts.clear();
+            (self.acts, self.left) = self.parked.remove(&key.0).unwrap_or_default();
             if !self.dirty() {
                 self.set_loaded(None);
             }
@@ -461,11 +472,17 @@ impl Library {
     }
 
     fn show(&mut self, at: usize, by: OpenedBy) {
-        let Some(note) = self.note(at) else { return };
+        let Some(note) = self.note(at).cloned() else {
+            return;
+        };
         if *note.text != *self.draft.as_str() {
-            let text = note.text.to_string();
-            self.draft.replace(text);
+            self.draft.replace(note.text.to_string());
         }
+        self.obsidian = match (&note.owner, note.owner.root()) {
+            (Owner::Campaign(_), _) => true,
+            (_, Some(root)) => root.ancestors().any(|up| up.join(".obsidian").is_dir()),
+            _ => false,
+        };
         self.open = Some(at);
         self.opened_by = by;
         self.source = false;

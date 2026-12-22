@@ -1138,6 +1138,9 @@ fn library_scope() {
     splat_campaign::file_batch::outside::write(&linking, linking_text).unwrap();
     let broken = campaign_root.join("Torn Page.md");
     splat_campaign::file_batch::outside::write(&broken, "---\nsplat_id: [\n---\n").unwrap();
+    let gate = campaign_root.join("Sluice Gate.md");
+    let gate_text = crate::library::note_text("Sluice Gate", "rule", None);
+    splat_campaign::file_batch::outside::write(&gate, &gate_text).unwrap();
     reload(&mut shell);
     assert_eq!(
         shell.read_app(|app| app.library.open_file()).as_ref(),
@@ -1196,6 +1199,26 @@ fn library_scope() {
     );
     shell.expect_library_entry("Fireball");
     splat_campaign::file_batch::outside::write(&file, &bytes).unwrap();
+    search(&mut shell, "Sluice Gate");
+    open_row(&mut shell, "Sluice Gate · ");
+    reader_action(&mut shell, "Delete entry");
+    loaded(&mut shell);
+    assert!(!gate.exists());
+    let here = shell.campaign().id;
+    let other = second_campaign(&mut shell, "Far Keep", "far-keep").id;
+    for campaign in [other, here] {
+        shell.update_and_notify(|root| root.app.campaigns.choose(Some(campaign)));
+        library(&mut shell);
+        assert_eq!(
+            shell.has_target("Undo delete Sluice Gate"),
+            campaign == here,
+            "another campaign neither shows nor ends the only copy of the entry"
+        );
+    }
+    shell.click("Undo delete Sluice Gate");
+    loaded(&mut shell);
+    assert_eq!(std::fs::read_to_string(&gate).unwrap(), gate_text);
+    search(&mut shell, "fireball");
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     scope(&mut shell, "Ashen Marches");
     shell.click("About Ashen Marches");

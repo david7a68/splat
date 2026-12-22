@@ -498,21 +498,24 @@ type Kept = Vec<(Entry, Arc<Resolved>)>;
 
 /// The spells of the last entries that were read, until the notes change.
 #[derive(Default)]
-pub struct SpellCache(crate::design::memo::Revised<std::sync::Mutex<Kept>>);
+pub struct SpellCache {
+    kept: std::sync::Mutex<Kept>,
+    cleared: crate::design::memo::Revised<()>,
+}
 
 impl SpellCache {
     const KEEP: usize = 64;
 
     pub(crate) fn clear(&mut self) {
-        self.0 = Default::default();
+        *self = Self::default();
     }
 
     pub fn revision(&self) -> crate::design::memo::Revision {
-        self.0.revision()
+        self.cleared.revision()
     }
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
-        self.0
+        self.kept
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }

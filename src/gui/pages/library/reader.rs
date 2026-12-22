@@ -338,8 +338,8 @@ fn toolbar(
         item,
     }));
     let mut last = Vec::new();
-    for (at, (label, act, blocked)) in acts(root).into_iter().enumerate() {
-        let button = kit::Button::quiet(named(format!("library-act-{at}")), label);
+    for (label, act, blocked) in acts(root) {
+        let button = kit::Button::quiet(named(format!("library-act-{label}")), label);
         let item = kit::MenuItem::new(label);
         let blocked = blocked.map(str::to_owned);
         if label == DELETE {
@@ -406,8 +406,10 @@ fn file_line(root: &SplatRoot, width: f32, window: &Window) -> Option<AnyElement
     let (icon, words, color) = library.status(&root.app.campaigns);
     let link = |text| kit::text::width(window, Type::Body, text) + S;
     let gone = matches!(library.disk, Some(DiskChange::Missing)) || note.manifest_gone;
-    let obsidian =
-        library.obsidian() && !gone && !matches!(library.disk, Some(DiskChange::Unreadable(_)));
+    let obsidian = library.obsidian
+        && note.fault.is_none()
+        && !gone
+        && !matches!(library.disk, Some(DiskChange::Unreadable(_)));
     let mut needed = kit::text::width(window, Type::Small, &words) + Density::Read.control() + L;
     needed += link("Show file");
     if obsidian {
@@ -566,7 +568,7 @@ fn duplicates(
             let app = &mut root.app;
             app.library.separate(&all[at].copy, &app.campaigns);
         };
-        let id = format!("library-separate-{at}");
+        let id = format!("library-separate-{}", repair.label);
         let button = quiet_choice(id, repair.label.clone(), locked, press, cx);
         section = section
             .child(kit::button::line([button]))
@@ -583,9 +585,12 @@ fn link_choices(
 ) -> Option<impl IntoElement + use<>> {
     let choices = library.link_choices.as_ref()?;
     let mut line = kit::flex_row().flex_wrap().gap(S);
-    for (at, (words, target)) in choices.rows.iter().enumerate() {
+    for (words, target) in &choices.rows {
         let to = index.map(|index| index.entry_link(target.id, &target.file.1));
-        let (id, target) = (named(format!("library-link-choice-{at}")), target.clone());
+        let (id, target) = (
+            named(format!("library-link-choice-{words}")),
+            target.clone(),
+        );
         let press = kit::clicked(cx, move |root| {
             if let Some((id, heading)) = root.app.library.choose_link(&target) {
                 land_link(root, id, heading);
