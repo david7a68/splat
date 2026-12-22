@@ -825,6 +825,7 @@ fn escape_in_the_field_closes() {
             event.title = title.to_owned();
             event.place = "Mill".to_owned();
         }
+        timeline.touch();
     });
     let place_shown = |shell: &mut Shell, place: &str| {
         shell.has_text(|text| text.starts_with(" · ") && text.contains(place))
@@ -882,6 +883,7 @@ fn escape_in_the_field_closes() {
             .find(|event| event.title == "Watchfire crossing")
             .expect("the second event");
         event.place = "Ford".to_owned();
+        app.timeline.touch();
     });
     shell.press("ctrl-k");
     assert_eq!(shell.lookup_query(), "Watchfire");

@@ -316,7 +316,7 @@ fn a_second_timeline_file_has_links_that_refuse_when_it_is_gone() {
     fs::remove_file(&copy).unwrap();
     shell.click(edit);
     assert_eq!(shell.read(|root| root.opened_files.len()), 2);
-    shell.expect_contains("A & B.md is gone");
+    shell.expect_contains("Timeline & B.md is gone");
     shell.expect_no_target(show, "the copy is gone");
 }
 
@@ -578,7 +578,7 @@ fn a_journeys_checks() {
     dismiss(&mut shell);
     shell.scroll_into_view(&table);
     shell.choose_menu(&table, "On the road");
-    shell.type_in("Enter a roll for Day 2", "16");
+    shell.replace_in("Enter a roll for Day 2", "16");
     shell.press("enter");
     shell.scroll_into_view("Session of this event");
     shell.click_through(&["Session of this event", "No session"]);

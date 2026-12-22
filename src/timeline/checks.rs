@@ -191,7 +191,7 @@ pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<b
         }
         Act::Choose(Some(key)) => {
             table = Some(key.clone());
-            said("Changed the encounter table.", "change table")
+            said("Changed the encounter table.", "change to table")
         }
         Act::Choose(None) if !event.checks.is_empty() => {
             return Err("Clear the results first.".to_owned());
