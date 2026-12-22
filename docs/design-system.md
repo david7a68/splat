@@ -1540,7 +1540,7 @@ one row names it with `Show`. Name and places scroll above Save, reroll and Disc
 held, or closes the panel when Ctrl+T opened it. Ctrl+K and `Lookup` go to the search with its words
 selected; Ctrl+K inside Lookup closes the panel. A tile stays open. Ctrl+K in a note edits a link ([Links in
 a note](#links-in-a-note)). Ctrl+T restores its position and the last tracker control. Focus the search when
-that control is gone.
+that control is gone, and the setup action when no tracker is in play.
 
 `Find a tracker…` filters trackers, lines, actions, day marks and notices. A match of the tracker or of an
 action shows all its lines, else only the lines that match. The order is `Due`, `Pinned`, `More trackers`,
@@ -1575,8 +1575,9 @@ each name, `L` under its heading. Actions stand below the line. An action that a
 effects of an action that changes more than its own line. Enter applies the number and Escape cancels. A
 wrong number stays in the field with a warning. Leaving the field closes it only when nothing was typed.
 
-When a quick action in Trackers or its Undo changes the notices above the list, measure how far the start of
-the list moved. Adjust the scroll by that distance so the action stays under a still pointer.
+When a press on a value or an action in Trackers, or its Undo, changes the notices above the list, the list
+keeps its place under a still pointer. Where the scroll cannot do this, leave blank room above the notices or
+below the list. The room ends as the DM scrolls, searches or presses Ctrl+T.
 
 An act's result says what changed (`Bell for Party changed to 1. First bell is due.`) and has its Undo. It
 offers `Show notice` when it raised one, and `Add to Timeline`, then `Show event` and `Undo add` while the
