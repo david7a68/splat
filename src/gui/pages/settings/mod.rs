@@ -134,7 +134,7 @@ pub(crate) fn footer(
                 session_action(root),
             )
             .on_click(cx.listener(move |r, _, _, cx| {
-                if !r.app.campaigns.take_added(id) {
+                if !r.app.campaigns.follow_added(id) {
                     return;
                 }
                 r.app.sessions.gv_show_notes();
@@ -145,7 +145,7 @@ pub(crate) fn footer(
             }));
             let build = kit::Button::secondary("campaign-build", "Build an encounter").on_click(
                 kit::clicked(cx, move |r| {
-                    if r.app.campaigns.take_added(id) {
+                    if r.app.campaigns.follow_added(id) {
                         r.app.campaigns.wants_encounters = true;
                     }
                 }),
