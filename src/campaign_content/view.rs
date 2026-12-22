@@ -48,6 +48,7 @@ pub enum Review {
     List {
         rows: Arc<ReviewRows>,
         apply: String,
+        selected: usize,
         refusal: Option<&'static str>,
     },
 }
@@ -234,6 +235,9 @@ impl CampaignContent {
                 FileState::read(&file, baseline.as_deref().map(str::as_bytes))
                     .verify(FileAction::Write)?;
                 let s = page.current()?;
+                if s.document.changed() || s.document.campaign.path.join(&s.document.path) != file {
+                    return Err("Package selections changed. Review them here.".into());
+                }
                 s.document.replace(&s.catalogue, choices.clone());
                 s.conflicting_choices.clone_from(&conflict);
                 Ok(())
@@ -447,6 +451,7 @@ impl CampaignContent {
         if before.as_ref().map(|s| &s.selection) == new.as_ref() {
             return;
         }
+        let after = new.clone();
         if let Some(selection) = new {
             let mut choice = before
                 .clone()
@@ -457,6 +462,9 @@ impl CampaignContent {
         s.document.replace(c, choices);
         self.acts.done(id, words, label, move |page| {
             let s = page.current()?;
+            if s.document.choices.chosen(id).map(|item| &item.selection) != after.as_ref() {
+                return Err("Package selections changed. Review them here.".into());
+            }
             let mut choices = s.document.ordered();
             choices.retain(|item| s.catalogue.resolve_ref(&item.package).ok() != Some(id));
             if let Some(old) = &before {
@@ -671,6 +679,9 @@ impl CampaignContent {
                     .iter_mut()
                     .find(|r| r.path == path)
                     .ok_or_else(|| format!("Reload {path} before undoing."))?;
+                if r.dirty() || r.baseline.as_str() != baseline {
+                    return Err(format!("{path} changed. Check the current draft."));
+                }
                 r.draft.replace(text.clone());
                 r.check(active);
                 Ok(())
@@ -682,10 +693,8 @@ impl CampaignContent {
         let Some(active) = &self.active else {
             return;
         };
-        if campaigns
-            .original_campaign(active.id, &active.path)
-            .is_err()
-        {
+        if let Err(reason) = campaigns.original_campaign(active.id, &active.path) {
+            self.answer = Some(reason.into());
             return;
         }
         let Some(repair) = Self::current_repair(&mut self.repairs, key) else {
@@ -708,7 +717,7 @@ impl CampaignContent {
             return Some(Review::Applying);
         }
         let rows = self.reconcile.review.clone()?;
-        let count = rows.rows.iter().filter(|p| self.chosen(p)).count();
+        let count = rows.available.saturating_sub(self.reconcile.declined.len());
         let refusal = if self.reconcile.pending.is_some() {
             Some("Checking the campaign package…")
         } else if rows.available == 0 {
@@ -722,6 +731,7 @@ impl CampaignContent {
         };
         Some(Review::List {
             rows,
+            selected: count,
             apply: if count == 0 {
                 "Apply changes".to_owned()
             } else {
@@ -778,7 +788,6 @@ impl CampaignContent {
             .filter(|p| self.chosen(p))
             .cloned()
             .collect();
-        self.acts.changed("apply");
         self.answer = None;
         self.start_check(ctx, campaigns, active, Some(super::Act::Apply(reviewed)));
     }

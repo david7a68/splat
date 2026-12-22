@@ -103,6 +103,7 @@ impl Usage {
 pub struct Snapshot {
     document: recovery::Document,
     moved: HashMap<Uuid, Module>,
+    manifest_bytes: HashMap<PathBuf, Vec<u8>>,
     conflicting_choices: Option<Arc<Vec<PackageSelection>>>,
     catalogue: Arc<Catalogue>,
     closure: Closure,
@@ -176,6 +177,7 @@ impl Snapshot {
         let mut snapshot = Self {
             conflicting_choices: None,
             moved: Default::default(),
+            manifest_bytes: Default::default(),
             members,
             closure: Closure::default(),
             dependencies: crate::content_workspace::Dependencies::new(&catalogue),
@@ -694,8 +696,10 @@ impl CampaignContent {
             FinishedAct::Applied(applied) => {
                 let clean =
                     applied.not_known().is_none() && applied.done() == applied.lines().len();
+                if clean || applied.wrote() {
+                    self.refresh_pending = !self.dirty();
+                }
                 self.show_applied(applied);
-                self.refresh_pending = !self.dirty();
                 clean
             }
             FinishedAct::Undone(report, undone) => {
@@ -733,7 +737,9 @@ impl CampaignContent {
                         self.answer = Some(format!(
                             "Undo did not work: {words} Check the file and try Undo again."
                         ));
-                        self.show_applied(report);
+                        if self.acts.of("apply").is_none() {
+                            self.show_applied(report);
+                        }
                         return false;
                     }
                 };
@@ -797,8 +803,10 @@ impl CampaignContent {
                 page.undo_apply = Some(applied.clone());
                 Ok(())
             });
-        } else {
+        } else if applied.wrote() {
             self.acts.say("apply", words);
+        } else {
+            self.answer = Some(words);
         }
     }
 
@@ -1058,6 +1066,23 @@ impl CampaignContent {
         exists: bool,
     ) {
         if !self.dirty() {
+            let file = module.path.join(path);
+            let Some(snapshot) = &self.snapshot else {
+                return;
+            };
+            let before = snapshot.manifest_bytes.get(&file).map(Vec::as_slice);
+            if campaigns.registered_module(module.id) != Some(module)
+                || before.is_some() != exists
+                || FileState::read(&file, before)
+                    .verify(FileAction::Manifest(path))
+                    .is_err()
+            {
+                self.answer = Some(format!(
+                    "{} changed or cannot be read. Reload before replacing it.",
+                    file.display()
+                ));
+                return;
+            }
             self.written(
                 campaigns,
                 module.id,
@@ -1256,7 +1281,21 @@ pub fn load_snapshot(campaign: &Campaign, modules: &[Module]) -> Loaded {
         .unwrap_or_default();
     let result = CampaignDocument::load_with_modules(campaign, modules).and_then(|document| {
         let catalogue = Catalogue::load(modules, Some(campaign))?;
-        Ok(Snapshot::new(document, catalogue))
+        let mut snapshot = Snapshot::new(document, catalogue);
+        for module in modules {
+            if snapshot
+                .catalogue
+                .manifest_problems
+                .contains_key(&module.id)
+                && let Some(entry) = snapshot.catalogue.entries.get(&module.id)
+            {
+                let path = module.path.join(&entry.entry.path);
+                if let Ok(bytes) = fs::read(&path) {
+                    snapshot.manifest_bytes.insert(path, bytes);
+                }
+            }
+        }
+        Ok(snapshot)
     });
     (repairs, result)
 }

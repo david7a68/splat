@@ -127,12 +127,16 @@ pub(crate) fn footer(
         if let Some((id, words)) = &c.added
             && c.active_id() == Some(*id)
         {
+            let id = *id;
             let session = kit::Button::primary_when(
                 c.all().len() == 1 && !c.form_open(),
                 "campaign-session",
                 session_action(root),
             )
-            .on_click(cx.listener(|r, _, _, cx| {
+            .on_click(cx.listener(move |r, _, _, cx| {
+                if !r.app.campaigns.take_added(id) {
+                    return;
+                }
                 r.app.sessions.gv_show_notes();
                 if start_session(r) {
                     super::sessions::new_item(r);
@@ -140,8 +144,10 @@ pub(crate) fn footer(
                 r.show_page(crate::Page::Sessions, cx);
             }));
             let build = kit::Button::secondary("campaign-build", "Build an encounter").on_click(
-                kit::clicked(cx, |r| {
-                    r.app.campaigns.wants_encounters = true;
+                kit::clicked(cx, move |r| {
+                    if r.app.campaigns.take_added(id) {
+                        r.app.campaigns.wants_encounters = true;
+                    }
                 }),
             );
             lines.push(

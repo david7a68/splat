@@ -235,6 +235,9 @@ fn folder(
         }));
     let field = kit::v_flex().gap(XS).child(input).child(kit::help(help));
     kit::v_flex()
+        .id(gpui::ElementId::Name(
+            format!("folder-{}-{}", active.id, form.id()).into(),
+        ))
         .key_context(super::super::save::scope(form))
         .gap(S)
         .child(block.field(field).save_row(save).end())

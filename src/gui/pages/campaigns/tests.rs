@@ -164,7 +164,13 @@ fn packages_choose_and_discard() {
     assert!(shell.has_text(|s| s.starts_with("1 of ") && s.ends_with(" match")));
     shell.click("Choose whole package");
     shell.expect_words("Whole package, including future additions");
-    shell.click_through(&["Use Ash Wraith", "Undo change to Ashen Marches"]);
+    let previous = shell.read_app(|a| a.campaign_content.acts.of(rows[marches].id).unwrap().id);
+    shell.click("Use Ash Wraith");
+    shell.update_app(|a| {
+        crate::design::acts::undo(&mut a.campaign_content, |page| &mut page.acts, previous)
+    });
+    shell.expect_words("Current choices only");
+    shell.click("Undo change to Ashen Marches");
     shell.expect_words("Whole package, including future additions");
     shell.click_through(&["id:content-discard", "Choose whole package"]);
     let other = format!("id:content-use-{}", rows[builtin_row].id);
@@ -487,6 +493,18 @@ fn packages_repair_an_invalid_note() {
     shell.click("Try again");
     shell.expect_campaign_content();
     shell.expect_unclipped("Reload from disk");
+    let package = shell.read_app(|app| app.campaigns.modules()[0].path.join("Package.md"));
+    let original = std::fs::read_to_string(&package).unwrap();
+    let broken = original.replace("splat_kind: package", "splat_kind: [");
+    std::fs::write(&package, &broken).unwrap();
+    shell.click("Reload from disk");
+    shell.expect_campaign_content();
+    let outside = format!("{broken}\nNew words from the other editor.");
+    std::fs::write(&package, &outside).unwrap();
+    shell.click("Replace with a basic Package.md");
+    shell.expect_campaign_content();
+    assert_eq!(std::fs::read_to_string(&package).unwrap(), outside);
+    std::fs::write(&package, original).unwrap();
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
     std::fs::write(
         active.path.join(BROKEN),

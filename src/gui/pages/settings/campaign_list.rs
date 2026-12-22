@@ -285,7 +285,14 @@ pub(crate) fn campaign_form(
             r.app.campaigns.set_form_path(w)
         }));
     let reason = locked.or(c.form_reason_words());
-    let mut form = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(XS);
+    let form_owner = c.import_id().unwrap_or(&owner);
+    let mut form = kit::v_flex()
+        .id(ElementId::Name(
+            format!("campaign-form-{form_owner}").into(),
+        ))
+        .w_full()
+        .max_w(FORM_WIDTH)
+        .pt(XS);
     if editing.is_some() {
         let state = crate::design::Save {
             changed: !c.form_unchanged(),

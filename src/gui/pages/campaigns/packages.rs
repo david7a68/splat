@@ -466,7 +466,7 @@ fn repairs(
         };
         let owns_save = target.as_ref() == Some(&form);
         let editor = kit::TextEditor::new(
-            ElementId::Name(format!("content-repair-editor-{path}").into()),
+            ElementId::Name(format!("content-repair-editor-{campaign}-{path}").into()),
             row.draft.shared(),
         )
         .handle(handle)
@@ -572,6 +572,7 @@ fn review(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Opt
     let Review::List {
         rows,
         apply,
+        selected,
         refusal,
     } = root.app.campaign_content.review()?
     else {
@@ -606,12 +607,11 @@ fn review(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Opt
         );
     }
     if rows.available > 1 {
-        let other = rows
-            .rows
+        let here = rows.rows[start..end]
             .iter()
-            .enumerate()
-            .filter(|(i, p)| !(start..end).contains(i) && root.app.campaign_content.chosen(p))
+            .filter(|p| root.app.campaign_content.chosen(p))
             .count();
+        let other = selected.saturating_sub(here);
         let actions = [(true, "Select all"), (false, "Clear all")].map(|(selected, label)| {
             let shown = rows.clone();
             Button::quiet(("content-review-all", usize::from(selected)), label)

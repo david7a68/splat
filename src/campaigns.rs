@@ -1189,6 +1189,14 @@ impl Campaigns {
         self.import_id() == Some(remote)
     }
 
+    pub fn take_added(&mut self, id: Uuid) -> bool {
+        if self.active_id() != Some(id) || self.added.as_ref().map(|a| a.0) != Some(id) {
+            return false;
+        }
+        self.added = None;
+        true
+    }
+
     pub fn focus_add(&mut self) {
         if !matches!(self.owner, FormOwner::Local) {
             self.hold_form();
