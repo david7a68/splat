@@ -653,16 +653,16 @@ impl State {
         let total = |i: &usize| std::cmp::Reverse(rows[*i].initiative);
         self.order.sort_by_key(total);
     }
-    /// Stand by the totals, and by `ties` where they are equal. The row that waits for the end of
-    /// its turn stays after the rows that it stood after.
-    pub fn stand(&mut self, ties: Vec<usize>, waits: Option<usize>) {
+    /// Stand by the totals, and where they are equal by the roster or by `ties`. The row that waits
+    /// for the end of its turn stays after the rows that it stood after.
+    pub fn stand(&mut self, ties: Vec<usize>, roster_ties: bool, waits: Option<usize>) {
         let rows = 0..self.participants.len();
         self.order = ties;
         self.order.retain(|row| rows.contains(row));
         let new: Vec<_> = rows.filter(|row| !self.order.contains(row)).collect();
         self.order.extend(new);
         let above = self.order.clone();
-        self.sort_initiative(false);
+        self.sort_initiative(roster_ties);
         if let Some(row) = waits {
             let above = above.split(|other| *other == row).next().unwrap_or(&[]);
             self.order.retain(|other| *other != row);

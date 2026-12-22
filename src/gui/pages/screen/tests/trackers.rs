@@ -84,8 +84,13 @@ fn a_quick_action_is_the_trackers_own_act() {
     shell.press("ctrl-t");
     shell.click(Query::under("trackers-scroll", "Enter room"));
     assert_eq!(newest(&mut shell), from_tile, "one change from both places");
-    shell.press("ctrl-t alt-1 1");
+    // An amount that waits in Trackers goes when Trackers does, and the digits act again.
+    shell.click(Query::under("trackers-scroll", "Fight minute…"));
+    shell.type_text("7");
+    assert_eq!(asking(&mut shell).as_deref(), Some("7"));
+    shell.press("ctrl-k ctrl-k alt-1 1");
     assert_eq!(clock(&mut shell), 20, "a digit presses its action");
+    assert_eq!(asking(&mut shell), None);
 
     // The amount: its digits are the field's, and the field belongs to this tile.
     let fourth = shell.expect_unclipped(SEAL);

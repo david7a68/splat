@@ -219,9 +219,9 @@ impl Sessions {
             ));
             return self.acts.owned_by(event_key(event));
         }
-        let (mut written, mut failed) = (Vec::<(Uuid, NoteUndo)>::new(), None);
+        let (mut written, mut failed) = (Vec::<(Uuid, String, NoteUndo)>::new(), None);
         for id in linked {
-            let mut count = 0;
+            let (file, mut count) = (self.file_name_of(id), 0);
             let result = self.with_note(id, |draft| {
                 draft.apply(id, |body| {
                     let (body, found) = links_for_event(body, book, event);
@@ -230,11 +230,10 @@ impl Sessions {
                 })
             });
             match result {
-                Ok(undo) => written.push((id, undo)),
+                Ok(undo) => written.push((id, file, undo)),
                 Err(ActFault::LineChanged) if count == 0 => {}
                 Err(fault) => {
-                    let (file, why) = (self.file_name_of(id), fault.words());
-                    failed = Some(format!("{file} was not written. {why}"));
+                    failed = Some(format!("{file} was not written. {}", fault.words()));
                     break;
                 }
             }
@@ -249,10 +248,7 @@ impl Sessions {
         }
         let mut words = format!("Links now say “{title}”.");
         if let Some(failed) = failed {
-            let names: Vec<_> = written
-                .iter()
-                .map(|(id, _)| self.file_name_of(*id))
-                .collect();
+            let names: Vec<_> = written.iter().map(|(_, file, _)| file.as_str()).collect();
             words = format!("Links changed only in {}. {failed}", names.join(", "));
         }
         let left = RefCell::new(written);
@@ -262,11 +258,10 @@ impl Sessions {
             "Undo link update",
             move |sessions| {
                 let mut refused = None;
-                left.borrow_mut().retain(|(id, act)| {
+                left.borrow_mut().retain(|(id, file, act)| {
                     let Err(fault) = sessions.with_note(*id, |draft| act.undo(draft)) else {
                         return false;
                     };
-                    let file = sessions.file_name_of(*id);
                     refused.get_or_insert(format!("Its links stay in {file}. {}", fault.words()));
                     true
                 });

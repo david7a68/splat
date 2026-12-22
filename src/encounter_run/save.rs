@@ -299,7 +299,7 @@ impl Run {
             return Ok(());
         };
         let mut state = self.state.clone();
-        step.travel(&mut state, forward);
+        step.travel(&mut state, self.initiative.roster_ties, forward);
         let file = self.file_now();
         let act = if forward { "redone" } else { "undone" };
         self.write_state(&state, step.file.clone())
