@@ -1,6 +1,6 @@
 //! The panel beside the list: a participant's card, Conditions and Correct, or the fight's Log,
 //! Prep and arrivals. In a fight, the amount and the actions stay above it.
-use super::{arrivals, correct, on_run, on_value};
+use super::{arrivals, correct, named, on_run, on_value};
 use crate::encounter_run::{Panel, Phase, RowFocus, Run, view};
 use crate::gui::kit::WithTooltip;
 use crate::gui::pages::party::sheet::{self as party_sheet, RunRow, page_body};
@@ -8,8 +8,8 @@ use crate::gui::pages::party::sync_editor;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::rolls::{self, Ask, Mode};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
-    Window, div, prelude::*, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
+    div, prelude::*, px,
 };
 use splat_party::combat_sync::SyncState;
 use theme::{Density, Type, TypeFace, colors};
@@ -19,7 +19,7 @@ pub(super) const MADE_UP: &str = "Made up in this fight";
 pub(super) fn body_id(run: &Run, panel: Panel, index: usize) -> String {
     let owner = match panel {
         Panel::Log | Panel::Encounter | Panel::Groups => run.id().to_string(),
-        _ => run.state().participants[index].key.clone(),
+        _ => run.rows()[index].key.clone(),
     };
     format!("run-panel-body-{panel:?}-{owner}")
 }
@@ -51,7 +51,7 @@ pub(super) fn render(
         Panel::Record => run.page.record.unwrap_or(run.page.selected),
         _ => run.page.selected,
     };
-    let Some(p) = run.state().participants.get(index) else {
+    let Some(p) = run.rows().get(index) else {
         return div().into_any_element();
     };
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
@@ -79,7 +79,7 @@ pub(super) fn render(
                 let links = links.map(crate::library::view::Links::revision);
                 actions = reading.has_actions(links, chips);
                 top = top.children(reading.shortcuts(&scroll, |name| {
-                    kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
+                    kit::Button::quiet(named(format!("run-jump-{name}")), name)
                 }));
             }
             top = top.child(action_status(run, actions, cx));
@@ -167,16 +167,13 @@ pub(super) fn render(
     let body = if panel == Panel::Log {
         log(&root.pages.run, run, cx)
     } else {
-        let id = ElementId::Name(id.clone().into());
+        let id = named(id.clone());
         kit::scroll::scroll_column_with(id, &scroll, body).into_any_element()
     };
     frame(row, width)
         .child(top)
         .child(div().flex_1().min_h_0().pt(theme::S).child(body))
-        .children(kit::panes::message_footer(
-            ElementId::Name(id.into()),
-            footer,
-        ))
+        .children(kit::panes::message_footer(named(id), footer))
         .when(live && panel != Panel::Groups, |panel| {
             panel.child(super::dock::dice(run, cx))
         })
@@ -192,7 +189,7 @@ fn setup_top(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Div {
     let c = colors();
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let fight = matches!(panel, Panel::Log | Panel::Encounter | Panel::Groups);
     let (title, color) = if fight {
         (fight_title(panel).to_owned(), c.text)
@@ -303,7 +300,7 @@ pub(super) fn sync_block(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyEl
         .child(kit::group_heading("D&D Beyond sync", 0, false))
         .children(stop);
     for &(&index, sync) in &open {
-        let name = run.state().participants.get(index)?.shown_name();
+        let name = run.rows().get(index)?.shown_name();
         let (host, state) = (sync_editor::Host::Run(index), sync.state());
         block = block.child(kit::gap(theme::S));
         if state == SyncState::Conflict {
@@ -335,7 +332,7 @@ fn reference(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let column = kit::v_flex()
         .gap(theme::XS)
         .w_full()
@@ -364,7 +361,7 @@ fn linked_sheet(
     record: &splat::character::EntitySnapshot,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let live = splat_party::party::LiveValues {
         hp: p.hp(),
         max_hp: p.max_hp,
@@ -449,7 +446,7 @@ fn tile_list(
     let chips = run.chips(index);
     let count = chips.len();
     let armed = run.armed_view().filter(|_| run.panel_row() == index);
-    let name = run.state().participants[index].name.clone();
+    let name = run.rows()[index].name.clone();
     let spell = |at: usize| {
         spells.iter().find_map(|entry| match &entry.body {
             splat_party::party::SheetBody::Spell(display) if entry.attack == Some(at) => {
@@ -462,7 +459,7 @@ fn tile_list(
     for (at, chip) in chips.into_iter().enumerate() {
         let (detail, facts) = (rolls::tile_detail(&chip.link), rolls::tile_facts(&chip));
         let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
-        let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at)).into());
+        let id = named(format!("run-tile-{}", chip_key(run, index, at)));
         let style = kit::action_tile::appearance(marked);
         let ask = chip_ask(&chip, index, &name);
         let icon = if marked {
@@ -517,7 +514,7 @@ fn tile_list(
 }
 
 fn chip_key(run: &Run, row: usize, at: usize) -> String {
-    format!("{}-{at}", run.state().participants[row].key)
+    format!("{}-{at}", run.rows()[row].key)
 }
 
 fn chip_ask(chip: &rolls::Chip, row: usize, entry: &str) -> Ask {
@@ -561,7 +558,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
                 .hint("Choose who gets this damage. Enter applies it.");
             let mut menu = kit::MenuButton::new("run-transfer-menu", button);
             for &index in &run.state().order {
-                let p = &run.state().participants[index];
+                let p = &run.rows()[index];
                 let (key, name) = (p.key.clone(), p.shown_name());
                 let item = kit::MenuItem::keyed(key.clone(), name.clone())
                     .accessible_name(format!("Put {total} in Amount for {name}"))
@@ -582,7 +579,7 @@ fn action_status(run: &Run, actions: bool, cx: &mut Context<SplatRoot>) -> impl 
 fn armed_controls(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::roll_link::armed_actions(
         view,
-        |at| ElementId::Name(format!("run-armed-{at}").into()),
+        |at| named(format!("run-armed-{at}")),
         |button, action| button.on_click(on_run(cx, move |run| run.armed_action(action))),
     )
     .flex_none()
@@ -595,7 +592,7 @@ pub(super) fn compact_actions(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let row = run.panel_row();
-    let actor = &run.state().participants[row];
+    let actor = &run.rows()[row];
     if let Some(armed) = run.armed_view() {
         let mode = match run.target_mode() {
             Some(Mode::Advantage) => " · Advantage",
@@ -626,7 +623,7 @@ pub(super) fn compact_actions(
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
         .flex_none();
-    if run.state().participants[run.page.selected].shows_death_saves() {
+    if run.rows()[run.page.selected].shows_death_saves() {
         let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
             .density(Density::Read)
             .on_click(on_run(cx, |run| run.page.wants_side_closed = true));
@@ -644,7 +641,7 @@ pub(super) fn compact_actions(
     for (at, chip) in chips.iter().enumerate() {
         let id = chip_key(run, row, at);
         let ask = chip_ask(chip, row, &actor.name);
-        let button = ElementId::Name(format!("run-compact-{id}").into());
+        let button = named(format!("run-compact-{id}"));
         let button = kit::Button::secondary(button, chip.label.clone())
             .icon(rolls::icon(&chip.link))
             .density(Density::Read)
@@ -708,7 +705,7 @@ pub(super) fn reading_column(
             .children(lines.map(|line| log_line(line)))
             .into_any_element()
     };
-    let pane = kit::Pane::new(ElementId::Name(id.into()))
+    let pane = kit::Pane::new(named(id))
         .flush()
         .scroll(&scroll)
         .header(top.pb(theme::S))
@@ -746,7 +743,7 @@ pub(super) fn log(page: &super::State, run: &Run, cx: &mut Context<SplatRoot>) -
                 .into_any_element(),
         )
     });
-    let id = ElementId::Name(body_id(run, Panel::Log, 0).into());
+    let id = named(body_id(run, Panel::Log, 0));
     let list = page.log_list(run);
     kit::measured_column(id, &list, move |at, window, cx| {
         let row = rows(at..at + 1, window, cx).pop();

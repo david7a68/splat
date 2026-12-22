@@ -299,6 +299,31 @@ fn with_panel(
         .into_any_element()
 }
 
+fn named(words: impl Into<gpui::SharedString>) -> gpui::ElementId {
+    gpui::ElementId::Name(words.into())
+}
+
+/// A press on a row acts on that participant, wherever it stands by then.
+fn on_row(
+    cx: &Context<SplatRoot>,
+    p: &crate::encounter_run::Participant,
+    act: impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) + 'static,
+) -> OnClick {
+    let key = p.key.clone();
+    Box::new(cx.listener(move |root: &mut SplatRoot, _, window, cx| {
+        cx.notify();
+        if let Some(index) = root.app.encounters.run().and_then(|run| run.row_of(&key)) {
+            act(root, index, window, cx);
+        }
+    }))
+}
+
+fn in_row(
+    act: impl Fn(&mut Run, usize) + 'static,
+) -> impl Fn(&mut SplatRoot, usize, &mut Window, &mut Context<SplatRoot>) {
+    move |root, index, _, _| in_run(|run| act(run, index))(root)
+}
+
 fn in_run(act: impl Fn(&mut Run)) -> impl Fn(&mut SplatRoot) {
     move |root| {
         if let Some(run) = root.app.encounters.run_mut() {

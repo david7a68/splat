@@ -1,6 +1,6 @@
 //! Setup: each participant's initiative and presence, then round 1.
 use super::{
-    Side, arrivals, header, on_command, on_run, on_run_plain, on_value, roster, run_field,
+    Side, arrivals, header, named, on_command, on_run, on_run_plain, on_value, roster, run_field,
 };
 use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run, start, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -9,6 +9,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _};
+use splat_party::party_bar::known as number;
 use theme::{Density, Type, TypeFace as _, colors};
 
 const ROLL: Pixels = px(64.0);
@@ -18,7 +19,7 @@ const PLACE: Pixels = px(40.0);
 pub(super) const ROW_KEY: &str = "RunSetupRow";
 
 pub(super) fn row_menu_id(key: &str) -> ElementId {
-    ElementId::Name(format!("run-setup-menu-{key}").into())
+    named(format!("run-setup-menu-{key}"))
 }
 
 pub(super) fn render(
@@ -30,7 +31,7 @@ pub(super) fn render(
 ) -> AnyElement {
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_roster_faults();
-        let mut people = run.state().participants.iter();
+        let mut people = run.rows().iter();
         if run.page.focus == Some(FocusTarget::FirstMissing)
             && !run.page.lookup_open
             && let Some(index) = people.position(|p| p.initiative.is_none() && p.present)
@@ -124,7 +125,7 @@ fn top(
 
     let ready = blocked.is_none();
     let words = blocked.unwrap_or_else(|| {
-        let people = &run.state().participants;
+        let people = run.rows();
         let mut order = run.state().order.iter().map(|index| &people[*index]);
         let first = order.find(|p| p.present);
         let first = first.map(|p| format!(" · {} goes first", p.shown_name()));
@@ -156,7 +157,7 @@ fn top(
 }
 
 fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let people = &run.state().participants;
+    let people = run.rows();
     let slots = roster::INITIATIVE_FIELD + kit::IconButton::SIZE * 3.0 + PLACE + HERE;
     let name = div()
         .flex_1()
@@ -204,8 +205,8 @@ fn row(
     shared_roll: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let p = &run.state().participants[index];
-    let id = |part: &str| ElementId::Name(format!("run-setup-{part}-{}", p.key).into());
+    let p = &run.rows()[index];
+    let id = |part: &str| named(format!("run-setup-{part}-{}", p.key));
     let card = matches!(
         run.page.panel,
         Panel::Reference | Panel::Conditions | Panel::Record
@@ -259,10 +260,9 @@ fn row(
             .on_click(on_command(cx, Command::RollInitiative(index)))
     });
     let slot = |width: Pixels| div().w(width).flex_none();
-    let present = p.present;
-    let here = kit::Checkbox::new(id("absent"), "Here", present)
+    let here = kit::Checkbox::new(id("absent"), "Here", p.present)
         .name(format!("Here: {name}"))
-        .on_click(on_command(cx, Command::Presence(index, !present)));
+        .on_click(on_run(cx, move |run| run.toggle_presence(index)));
     let place_words = rank.map(view::ordinal).unwrap_or_default();
     let place_name = format!("Place of {name}: {place_words}");
     let line = kit::h_flex()
@@ -311,8 +311,8 @@ fn row(
 }
 
 fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
-    let p = &run.state().participants[index];
-    let more = ElementId::Name(format!("run-setup-more-{}", p.key).into());
+    let p = &run.rows()[index];
+    let more = named(format!("run-setup-more-{}", p.key));
     let more = kit::IconButton::more(more, &p.name).row_shortcut();
     let correct = |field: Option<RowFocus>, cx: &Context<SplatRoot>| {
         on_run(cx, move |run| {
@@ -386,8 +386,7 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
 
 fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
     let c = colors();
-    let p = &run.state().participants[index];
-    let number = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
+    let p = &run.rows()[index];
     let mut parts = Vec::new();
     let mut also = |on: bool, words: String| parts.extend(on.then_some((words, c.muted)));
     also(!p.tag.is_empty(), format!("Tag: {}", p.tag));
@@ -409,8 +408,8 @@ fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
 }
 
 fn initiative(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::TextField {
-    let p = &run.state().participants[index];
-    let id = ElementId::Name(format!("run-setup-initiative-{}", p.key).into());
+    let p = &run.rows()[index];
+    let id = named(format!("run-setup-initiative-{}", p.key));
     kit::TextField::new(id, run.total_text(index))
         .name(format!("Initiative for {}", p.name))
         .tight()
@@ -444,7 +443,7 @@ fn ties_of(
             return blank.into_any_element();
         };
         let other = &state.participants[state.order[to]].name;
-        let id = ElementId::Name(format!("run-tie-{relation}-{}", p.key).into());
+        let id = named(format!("run-tie-{relation}-{}", p.key));
         kit::IconButton::new(id, icon, format!("Move {} {relation} {other}", p.name))
             .on_click(on_command(cx, Command::Move(position, to)))
             .into_any_element()

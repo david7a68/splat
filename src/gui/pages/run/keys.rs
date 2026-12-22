@@ -164,12 +164,9 @@ fn take_key(
 fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> bool {
     let ended = matches!(run.state().phase, Phase::Ended { .. });
     let setup = run.state().phase == Phase::Setup;
-    match action {
-        RunKey::RollNpcs if setup => {
-            run.roll_npcs(run.initiative().grouping);
-            return true;
-        }
-        _ => {}
+    if setup && action == RunKey::RollNpcs {
+        run.roll_npcs(run.initiative().grouping);
+        return true;
     }
     if place == Place::FieldOrSide {
         return false;
@@ -254,21 +251,9 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> b
         RunKey::Conditions => run.conditions_for(run.key_row()),
         RunKey::Effect => run.effect_for(run.key_row()),
         RunKey::TempHp => run.use_amount(Some(Act::TempHp)),
-        RunKey::Concentration => {
-            let row = run.key_row();
-            let on = run.state().participants[row].concentrates();
-            run.run_command(crate::encounter_run::Command::Concentration(row, !on));
-        }
-        RunKey::Cast => {
-            if !run.cast_next() {
-                return false;
-            }
-        }
-        RunKey::Absent => {
-            let row = run.key_row();
-            let present = run.state().participants[row].present;
-            run.run_command(crate::encounter_run::Command::Presence(row, !present));
-        }
+        RunKey::Concentration => run.toggle_concentration(run.key_row()),
+        RunKey::Cast => return run.cast_next(),
+        RunKey::Absent => run.toggle_presence(run.key_row()),
         RunKey::HitOffer if run.hit_offer().is_some() => run.take_hit_offer(),
         _ => return false,
     }

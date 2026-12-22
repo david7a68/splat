@@ -1,5 +1,5 @@
 //! Add to fight: a creature to find or make up, the party that is not here, and the groups.
-use super::{on_run, on_run_plain, on_value, run_field};
+use super::{named, on_run, on_run_plain, on_value, run_field};
 use crate::design::memo::Revision;
 use crate::encounter_run::ad_hoc::{AdHoc, ArrivalFocus};
 use crate::encounter_run::{Field, FocusTarget, Run, RunGroup};
@@ -173,21 +173,21 @@ fn party_to_join(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         let absent = join.absent.is_some();
         let missing = join
             .absent
-            .is_none_or(|index| run.state().participants[index].initiative.is_none());
+            .is_none_or(|index| run.rows()[index].initiative.is_none());
         let (status, action) = if absent {
-            let id = ElementId::Name(format!("run-member-present-{id}").into());
+            let id = named(format!("run-member-present-{id}"));
             let button = kit::Button::quiet(id, "Mark present")
                 .name(format!("Mark {name} present"))
                 .density(Density::Read);
             ("Absent in this fight", button)
         } else {
-            let id = ElementId::Name(format!("run-member-add-{id}").into());
+            let id = named(format!("run-member-add-{id}"));
             let name = format!("Add {name} to the initiative list");
             ("Not in this fight", kit::Button::row_add(id).name(name))
         };
         let total = missing.then(|| {
             let key = id.to_string();
-            let field = ElementId::Name(format!("run-member-total-{id}").into());
+            let field = named(format!("run-member-total-{id}"));
             let field = total_field(run, field, key, cx)
                 .placeholder(if absent { "Last" } else { "Roll" })
                 .name(format!("Initiative total for {name}"))
@@ -238,7 +238,7 @@ fn group_row(
 ) -> impl IntoElement {
     let c = colors();
     let id = group.id;
-    let part = |part: &str| ElementId::Name(format!("run-arrival-{part}-{id}").into());
+    let part = |part: &str| named(format!("run-arrival-{part}-{id}"));
     let name = run.arrival_offer.label(group);
     let blocked = run.group_waits(group);
     let blank = run.group_blank_initiative(group);

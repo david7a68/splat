@@ -836,10 +836,7 @@ impl Run {
                 return self.follow_with_keyboard();
             }
             RowChoice::Counter(press, shown) => {
-                let conditions = &self.rows()[row].conditions;
-                if let Some(at) = conditions.iter().position(|c| *c == shown) {
-                    self.run_command(Command::Counter(row, at, press));
-                }
+                self.on_condition(row, &shown, |row, at| Command::Counter(row, at, press));
                 return self.follow_with_keyboard();
             }
             RowChoice::Damage(index) => match self.dock.asking.take() {

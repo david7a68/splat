@@ -212,10 +212,7 @@ pub(super) fn live(
         - next.width(window)
         - measure::width_at(window, Type::Round, size, &round)
         - theme::L * 2.0;
-    let turn = match run
-        .current()
-        .and_then(|at| run.state().participants.get(at))
-    {
+    let turn = match run.current().and_then(|at| run.rows().get(at)) {
         Some(p) => {
             let name = p.shown_name();
             let whole = format!("{name}\u{2019}s turn");

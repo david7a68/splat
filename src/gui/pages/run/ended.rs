@@ -1,5 +1,5 @@
 //! A fight that ended: its final state and the loot, with sync, Prep and the Log beside them.
-use super::{header, on_run, panel, roster};
+use super::{header, named, on_run, panel, roster};
 use crate::encounter_run::loot::{Holder, LootLine, found_values, plain_roll};
 use crate::encounter_run::{Panel, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -163,7 +163,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
     let c = colors();
     let mut column = kit::v_flex().gap(theme::XS);
     for (at, line) in run.loot_lines(holder).enumerate() {
-        let id = |n: usize| ElementId::Name(format!("run-loot-{}-{at}-{n}", holder.key).into());
+        let id = |n: usize| named(format!("run-loot-{}-{at}-{n}", holder.key));
         match line {
             LootLine::Text(words) => {
                 column = column.child(loot_line(id(0), "•", words, None, cx));
@@ -191,7 +191,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
                 let plain = pick.words();
                 let table = pick.dice().filter(|_| problem.is_none()).map(str::to_owned);
                 let cannot = kit::Status::new(icons::WARN, "Cannot roll", c.result.warning);
-                let id = ElementId::Name(format!("run-loot-roll-{}-{at}", holder.key).into());
+                let id = named(format!("run-loot-roll-{}-{at}", holder.key));
                 let roll = kit::Button::secondary(id, "Roll")
                     .icon(icons::DICE)
                     .name(format!("Roll {plain} for {}", holder.name))
@@ -217,7 +217,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> gpui::D
 }
 
 pub(super) fn card_loot(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
-    let p = &run.state().participants[index];
+    let p = &run.rows()[index];
     let holder = Holder {
         key: p.key.clone(),
         name: p.shown_name(),

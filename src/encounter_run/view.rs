@@ -345,6 +345,29 @@ impl Run {
         }
     }
 
+    pub fn on_condition(
+        &mut self,
+        row: usize,
+        shown: &super::Condition,
+        command: impl FnOnce(usize, usize) -> Command,
+    ) {
+        let conditions = &self.rows()[row].conditions;
+        if let Some(at) = conditions.iter().position(|c| c == shown) {
+            self.run_command(command(row, at));
+        }
+    }
+
+    pub fn toggle_presence(&mut self, index: usize) {
+        self.run_command(Command::Presence(index, !self.rows()[index].present));
+    }
+
+    pub fn toggle_concentration(&mut self, index: usize) {
+        self.run_command(Command::Concentration(
+            index,
+            !self.rows()[index].concentrates(),
+        ));
+    }
+
     pub fn toggle_half(&mut self, index: usize) {
         if !self.can_toggle_half(index) {
             return;
