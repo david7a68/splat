@@ -111,7 +111,14 @@ pub(super) fn values(
         let change = |cx: &mut Context<SplatRoot>| {
             on_note::<gpui::ClickEvent>(cx, host, id, move |reader, _| reader.press_change(key))
         };
-        if writable && unset && !(creating && picking == Some(key)) {
+        let menu = field.filter(|field| match field {
+            InlineField::Status => stories::is_story(item),
+            field => *field == InlineField::Visibility,
+        });
+        // A value from Add field has its row while its menu is open.
+        let opened = |field| kit::menu::is_open(&usual_id(host, field), window, cx);
+        let opened = menu.is_some_and(opened);
+        if writable && unset && !opened && !(creating && picking == Some(key)) {
             picker_last |= picking == Some(key);
             let here = match key {
                 "status" | "when" | "until" | "creature" => true,
@@ -129,16 +136,17 @@ pub(super) fn values(
                 quick.push(button.on_click(change(cx)).into_any_element());
             } else {
                 let item = kit::MenuItem::new(label).blocked(blocked);
-                fields.push(item.on_click(change(cx)));
+                fields.push(match menu {
+                    Some(field) => item.on_click(move |_, window, cx| {
+                        kit::menu::open_popup(usual_id(host, field), window, cx);
+                    }),
+                    None => item.on_click(change(cx)),
+                });
             }
             continue;
         }
         let button =
             kit::Button::quiet(change_id(host, key), "Change").name(format!("Change {label}"));
-        let menu = field.filter(|field| match field {
-            InlineField::Status => stories::is_story(item),
-            field => *field == InlineField::Visibility,
-        });
         let button = writable.then(|| match menu.filter(|_| blocked.is_none()) {
             Some(field) => usual_words(host, item, field, button, cx).into_any_element(),
             None => button
@@ -193,6 +201,10 @@ pub(super) fn values(
     column.into_any_element()
 }
 
+fn usual_id(host: Host, field: InlineField) -> gpui::ElementId {
+    host.id(("world-usual", field as u64))
+}
+
 /// The usual words of a field in a menu, with the field itself for others.
 fn usual_words(
     host: Host,
@@ -203,7 +215,7 @@ fn usual_words(
 ) -> kit::MenuButton {
     let (id, now) = (item.entry.id, field.read(&item.entry));
     let button = button.icon(icons::DOWN);
-    let mut menu = kit::MenuButton::new(host.id(("world-usual", field as u64)), button);
+    let mut menu = kit::MenuButton::new(usual_id(host, field), button);
     let story = field == InlineField::Status;
     let words = match story {
         true => &stories::STAGES[..],

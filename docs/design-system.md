@@ -2242,8 +2242,8 @@ its icon and bar.
 Keep Previous and Next in the same places while paging through Connections, Questions
 or Things to check. Each section of Things to check has its own controls. In Notes to write,
 the missing name comes before **New note…**. Show the source sentence and **Repair in**
-with the file path. Include Session notes. Page through the files when several notes link
-to the same missing name. Open the link picker in the selected source. Under **Nothing points here**, explain that
+with the file path. Include Session notes. Show the first six files that link to the same
+missing name, and **Show N more** for the rest. Open the link picker in the selected source. Under **Nothing points here**, explain that
 the notes have no links, place or group. When two notes have the same name, show the
 shortest distinct folder beside it in the checks and the header menu. Use the full path
 if the folder alone does not identify the note.
@@ -2360,7 +2360,8 @@ For Relationships, enter a role and use **Link a note** to choose a target by na
 and path. Keep direct entry of roles and links. A storyline calls its field `Party status` and keeps its menu of stages.
 Below the set values, keep the common actions on a wrapping line of quiet plus
 buttons. Put the other unset fields in **Add field** on that line. Hide the menu
-when it has no choices. A note's type determines which fields to offer. Keep
+when it has no choices. **Add field → Visibility** opens the field's menu in its own row; the row goes
+when the menu closes without a choice. A note's type determines which fields to offer. Keep
 values the DM supplied on other types. Use the inline editor for words, the
 three visibility choices for Visibility and a searchable note picker for links.
 Offer Remove for each link in a list. **Create by type** keeps the proposed name, type and

@@ -788,6 +788,20 @@ fn world_missing_link_repair() {
         before.replace("Places/Gate|", "Places/Gate#Guards|"),
         "keep the new heading and the original label"
     );
+    for n in 1..=8 {
+        shell.flat_note(
+            &format!("Crew {n}.md"),
+            "splat_type: lore",
+            "Meet at [[Bell Pier]].\n",
+        );
+    }
+    shell.reload_index(None);
+    shell.click_starting("Things to check · ");
+    let last = "Repair Bell Pier in Crew 8.md";
+    shell.expect_no_target(last, "a missing link shows six of its notes");
+    shell.click("Show 2 more notes with a link to Bell Pier");
+    shell.click(last);
+    shell.expect_unclipped("Choose existing");
 }
 
 #[test]
@@ -1093,10 +1107,18 @@ fn world_fields_are_written_in_place() {
         let root = shell.campaign().path;
         let file = root.join("NPCs/Reed.md");
         open(shell, reed);
-        shell.choose_menu("Add field", "Visibility");
-        shell.type_text("known to party");
-        shell.press("enter");
+        // The arrow up goes from the first value to Other….
+        shell.click("Add field");
+        shell.press("v enter up enter");
+        shell.expect_unclipped("Visibility");
+        shell.press("escape");
+        shell.expect_no_target("Change Visibility", "Escape leaves the value unset");
+        shell.click("Add field");
+        shell.press("v enter escape enter v enter");
+        shell.expect_unclipped(Query::menu("Partially revealed"));
+        shell.press("down enter");
         shell.reload_index(None);
+        assert!(read_note(&file).contains("splat_visibility: Known to party"));
         shell.expect_words("Known to party");
         shell.choose_menu("Add field", "Edit text fields");
         shell.type_text("Boatman");
