@@ -61,7 +61,8 @@ fn tabs(
     if state.names.len() <= 6 {
         let chosen = state.names.iter().position(|name| *name == current);
         let names = state.names.clone();
-        let tabs = kit::Segmented::new(TABS, names.clone(), chosen.unwrap_or(0))
+        let choices = names.clone().into_iter().map(|name| (name.clone(), name));
+        let tabs = kit::Segmented::keyed(TABS, choices, chosen.unwrap_or(0))
             .small()
             .on_select(cx.listener(move |root, at: &usize, _, cx| {
                 root.pages.canvas.load(names[*at].clone());

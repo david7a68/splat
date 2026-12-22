@@ -335,7 +335,7 @@ fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool)
         None => wrapped(parts, layout.lines > 2.0, &target, conditions),
     };
     let tip = tip.then(|| {
-        let id = format!("party-conditions-{}-{at}", key.tile.tile);
+        let id = format!("party-conditions-{}-{}", key.tile.tile, glance.id);
         let id = ElementId::Name(id.into());
         kit::tooltip::anchored_named(id, hover.clone(), "Party conditions")
     });
