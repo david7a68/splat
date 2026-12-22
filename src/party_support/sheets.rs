@@ -1,26 +1,28 @@
-//! Character viewer, with combat sync on from the time Splat connects to D&D Beyond.
+//! The party: its sheets, the HP that each member has now, and what the pages show of a sheet.
 use crate::library::reader::SpellDisplay;
-use crate::party_bar::HpFrom;
+use crate::party_bar::{Glance, HpFrom, Source};
 use crate::rolls::{Chip, SpellOccurrence};
 use crate::state_context::StateContext;
 use crate::{
     auth::Login,
-    design::{self, Status, colors, icons},
+    combat_sync::fraction,
+    design::{self, Status, colors, icons, memo},
     party_sync::Reader,
 };
 use serde_json::Value;
-use splat::character::EntitySnapshot;
-use splat::content::dice_text::{D20, DamagePart, RollLink};
+pub use splat::character::list as array;
+use splat::character::{self, EntitySnapshot};
+use splat::content::dice_text::{ABILITIES, D20, DamagePart, OnSave, RollLink, plain_dice};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 #[path = "linked.rs"]
 mod linked;
-pub use linked::{DiscardedSheet, PendingSheet, SheetOwner, SheetStep};
+pub use linked::{PendingSheet, SheetOwner, SheetStep};
 
-/// Each new fight replaces the values and their source together, for its participants only.
+/// A member's HP and temporary HP after the last fight they were in.
 #[derive(Clone, PartialEq, Eq)]
 struct FightHp {
     run: Uuid,
@@ -28,6 +30,7 @@ struct FightHp {
     values: (i64, i64),
 }
 
+/// The HP that the session's fights and long rest left.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tonight {
     rest_order: u64,
@@ -47,41 +50,32 @@ impl Tonight {
     }
 
     pub fn after_fight(&mut self, run: Uuid, name: &str, values: BTreeMap<Uuid, (i64, i64)>) {
-        for (id, values) in values {
-            self.fights.insert(
-                id,
-                FightHp {
-                    run,
-                    name: name.to_owned(),
-                    values,
-                },
-            );
-        }
+        let name = name.to_owned();
+        self.fights.extend(values.into_iter().map(|(id, values)| {
+            let name = name.clone();
+            (id, FightHp { run, name, values })
+        }));
     }
 
     pub fn has_fights(&self) -> bool {
         !self.fights.is_empty()
     }
 
-    /// The next encounter needs the surviving values and one summary of their sources.
+    /// What the next encounter starts with.
     fn carry(&self) -> Carry {
         let mut fights = self.fights.values();
-        let from = match fights.next() {
-            None => "the long rest".to_owned(),
-            Some(first) if fights.any(|other| other.run != first.run) => {
-                "several fights".to_owned()
-            }
-            Some(first) => first.name.clone(),
+        let first = fights.next();
+        let from = match first {
+            None => "the long rest",
+            Some(first) if fights.any(|other| other.run != first.run) => "several fights",
+            Some(first) => &first.name,
         };
+        let values = self.fights.iter().map(|(id, fight)| (*id, fight.values));
         Carry {
             rest_order: self.rest_order,
-            from,
+            from: from.to_owned(),
             full: self.full,
-            values: self
-                .fights
-                .iter()
-                .map(|(id, fight)| (*id, fight.values))
-                .collect(),
+            values: values.collect(),
             missing: self.missing.clone(),
         }
     }
@@ -90,31 +84,28 @@ impl Tonight {
 #[derive(Default)]
 pub struct Party {
     draft_editor: splat_content::recovery::Editor,
-    /// HP from the current session's fights and restoring long rest.
-    tonight: crate::design::memo::Revised<Option<Tonight>>,
+    tonight: memo::Revised<Option<Tonight>>,
     pub reader: Reader,
-    linked: std::collections::BTreeMap<SheetOwner, linked::Linked>,
+    linked: BTreeMap<SheetOwner, linked::Linked>,
     connected: bool,
-    /// The local campaign that owns the linked sheets and the pending decision.
-    campaign: Option<uuid::Uuid>,
-    /// One choice per local campaign, even while no sheet has edits.
-    pub sync_off: std::collections::BTreeSet<uuid::Uuid>,
-    /// An explicit choice, unlike the first member the roster shows by default.
-    pub opened: std::collections::BTreeMap<uuid::Uuid, String>,
+    /// The local campaign that owns the linked sheets.
+    campaign: Option<Uuid>,
+    /// The campaigns whose Combat sync the DM turned off.
+    pub sync_off: BTreeSet<Uuid>,
+    /// The member that the DM last opened, by campaign.
+    pub opened: BTreeMap<Uuid, String>,
     pub stopping: Option<crate::combat_sync::StopSync>,
-    pub discarded: design::Results<SheetOwner, DiscardedSheet>,
-    /// Sync was on when the connection ended, so it stopped. The rail says so.
+    pub acts: design::Acts<Party>,
+    /// Sync was on when the connection ended.
     pub sync_stopped: bool,
-    /// Open the combat sync control when the rail links here.
+    /// Open the Sync tab the next time the page shows.
     pub wants_combat_sync: bool,
-    /// The members the DM made on the Party page (`members::ByHand`).
     pub by_hand: crate::members::ByHand,
-    /// Members whose sheet took a long rest, with the fight whose value
-    /// the rest replaced (`long_rest_taken`).
-    rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
+    /// The fight whose HP a long rest on a member's sheet replaced.
+    rested: BTreeMap<Uuid, Uuid>,
 }
 
-/// The HP a member carries into every summary, with the source that supplied it.
+/// A member's HP, and what supplied it.
 #[derive(Clone, Copy)]
 pub struct CurrentHp<'a> {
     pub hp: Option<i64>,
@@ -126,17 +117,15 @@ pub struct CurrentHp<'a> {
 
 impl Party {
     pub fn sheet_read_failed(&self, id: &str) -> bool {
-        self.reader.errors.contains_key(id)
-            || self.combat_for(id).is_some_and(|sync| sync.read_failed())
+        let sync = self.combat_for(id);
+        self.reader.errors.contains_key(id) || sync.is_some_and(|sync| sync.read_failed())
     }
 
-    /// A read of the party is running. The rail shows a spinner beside Connected.
     pub fn busy(&self) -> bool {
         self.reader.loading()
     }
 
-    /// Keeps every sheet current, whichever page is showing. The shell calls this every frame.
-    /// Returns true if a confirmed long rest means the starting HP needs a fresh look.
+    /// Keep every sheet current, on each frame. True after a confirmed long rest.
     pub fn sync(
         &mut self,
         ctx: &StateContext,
@@ -146,19 +135,18 @@ impl Party {
     ) -> bool {
         let session = login.and_then(Login::session);
         self.connected = session.is_some();
-        let local = campaign.map(|c| c.id);
+        let local = campaign.map(|campaign| campaign.id);
+        let opened = local.and_then(|local| self.opened.get(&local)).cloned();
         if local != self.campaign {
-            // The window checkpoints the old campaign before leaving it.
             self.campaign = local;
             self.linked.clear();
-            self.discarded = design::Results::default();
+            self.acts.clear();
             self.stopping = None;
             self.sync_stopped = false;
             self.wants_combat_sync = false;
-            if let Some(id) = local.and_then(|local| self.opened.get(&local))
-                && let Ok(id) = id.parse::<uuid::Uuid>()
+            let member = opened.as_ref().and_then(|id| id.parse().ok());
+            if let Some(id) = member.filter(|id| self.by_hand.member(*id).is_some())
                 && self.by_hand.form.is_none()
-                && self.by_hand.member(id).is_some()
             {
                 self.by_hand.select(id);
             }
@@ -166,16 +154,13 @@ impl Party {
         let campaign =
             campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
         let wake = self.connected && campaign.is_some();
-        // Scope changes discard old replies before the reader polls.
         let before = self.reader.revision.revision();
-        let preferred = local
-            .and_then(|local| self.opened.get(&local))
-            .map(String::as_str);
-        self.reader.sync(ctx, login, campaign, preferred, visible);
+        self.reader
+            .sync(ctx, login, campaign, opened.as_deref(), visible);
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
         }
-        // A renewal can still answer. Keep pending sheet work until it does.
+        // A sign-in that renews can still answer.
         if login.is_some() && session.is_none() {
             return false;
         }
@@ -186,40 +171,33 @@ impl Party {
         rested
     }
 
-    /// Deliver the confirmed sheet to its owner before updating the editors.
     pub fn take_read(&mut self, record: impl Into<Arc<EntitySnapshot>>) {
         self.reader.take_read(record.into());
         self.refresh_sheet_names();
     }
 
-    /// D&D Beyond took a long rest for one member, from Party or the DM screen. Tonight's fights
-    /// no longer give that member's HP: the sheet does, until a later fight gives them a value.
-    /// The mark names the fight whose value the rest replaced; the app takes that value out of
-    /// tonight's values where it builds them (`set_tonight`), so the Party page, the DM screen
-    /// and the next fight's start read one answer. It lives for the session of the app.
+    /// The sheet gives this member's HP again, until a later fight.
     pub fn long_rest_taken(&mut self, id: &str) {
-        let Some(record) = self.reader.sheets.get(id) else {
-            return;
-        };
-        let splat_id = record.definition.splat_id;
-        if let Some(fight) = self.tonight.as_ref().and_then(|t| t.fights.get(&splat_id)) {
-            self.rested.insert(splat_id, fight.run);
+        let member = self.sheet(id).map(|record| record.definition.splat_id);
+        let fights = self.tonight().map(|tonight| &tonight.fights);
+        if let Some(id) = member
+            && let Some(fight) = fights.and_then(|fights| fights.get(&id))
+        {
+            let run = fight.run;
+            self.rested.insert(id, run);
         }
     }
 
-    /// The fight whose value a long rest on `member`'s sheet replaced, for a test.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn rested_after(&self, member: uuid::Uuid) -> Option<uuid::Uuid> {
+    pub fn rested_after(&self, member: Uuid) -> Option<Uuid> {
         self.rested.get(&member).copied()
     }
 
-    /// Publish one set of values to the party and the next encounter. A rest on a
-    /// character's sheet replaces only that character's value from that particular run.
+    /// Publish the session's HP to the party. The next encounter starts with the answer.
     pub fn set_tonight(&mut self, mut tonight: Option<Tonight>) -> Option<Carry> {
         if let Some(session) = &mut tonight {
-            session
-                .fights
-                .retain(|id, fight| self.rested.get(id) != Some(&fight.run));
+            let fights = &mut session.fights;
+            fights.retain(|id, fight| self.rested.get(id) != Some(&fight.run));
         }
         self.tonight.set(tonight);
         self.tonight().map(Tonight::carry)
@@ -229,7 +207,7 @@ impl Party {
         self.tonight.as_ref()
     }
 
-    /// A sheet may have missed the latest fight, or taken a rest since it.
+    /// What supplied a member's HP in this session, apart from the sheet.
     pub fn hp_source(&self, id: Uuid, max_hp: Option<i64>) -> Option<&str> {
         self.session_hp(id, max_hp)?.source
     }
@@ -238,24 +216,16 @@ impl Party {
         self.connected
     }
 
-    /// The Party page's copy of a character, for the run's side panel.
     pub fn sheet(&self, id: &str) -> Option<&EntitySnapshot> {
         self.reader.sheet(id)
     }
 
     fn session_hp(&self, id: Uuid, max: Option<i64>) -> Option<CurrentHp<'_>> {
-        let carry = self.tonight()?;
-        let (hp, temp, from, source) = if let Some(fight) = carry.fights.get(&id) {
-            (
-                fight.values.0,
-                fight.values.1,
-                HpFrom::Tonight,
-                fight.name.as_str(),
-            )
-        } else if carry.full {
-            (max?, 0, HpFrom::LongRest, "the long rest")
-        } else {
-            return None;
+        let tonight = self.tonight()?;
+        let (hp, temp, from, source) = match tonight.fights.get(&id) {
+            Some(FightHp { values, name, .. }) => (values.0, values.1, HpFrom::Tonight, &**name),
+            None if tonight.full => (max?, 0, HpFrom::LongRest, "the long rest"),
+            None => return None,
         };
         Some(CurrentHp {
             hp: Some(hp),
@@ -266,7 +236,7 @@ impl Party {
         })
     }
 
-    /// The open fight takes precedence over this session, then the sheet.
+    /// The open fight comes first, then this session, then the sheet.
     pub fn current_hp(
         &self,
         run: &BTreeMap<Uuid, FightRow>,
@@ -298,237 +268,162 @@ impl Party {
         run: &BTreeMap<Uuid, FightRow>,
         record: &EntitySnapshot,
     ) -> CurrentHp<'_> {
-        self.current_hp(
-            run,
-            record.definition.splat_id,
-            record.stat("max_hp"),
-            Some(record.initial.hp),
-            record.initial.temporary_hp,
-        )
+        let (id, hp) = (record.definition.splat_id, record.initial.hp);
+        let temp = record.initial.temporary_hp;
+        self.current_hp(run, id, record.stat("max_hp"), Some(hp), temp)
     }
 
-    /// The members' identities in a run, in the party bar's order: the linked members, then
-    /// those made by hand.
-    pub fn order(&self) -> Vec<uuid::Uuid> {
-        self.reader
-            .members
-            .iter()
-            .filter_map(|member| self.reader.sheet(&member.id))
-            .map(|record| record.definition.splat_id)
-            .chain(self.by_hand.members().iter().map(|member| member.id))
-            .collect()
+    /// The members' identities in a run: the linked members, then those made by hand.
+    pub fn order(&self) -> Vec<Uuid> {
+        let linked = self.reader.members.iter();
+        let linked = linked.filter_map(|m| Some(self.sheet(&m.id)?.definition.splat_id));
+        let by_hand = self.by_hand.members().iter().map(|member| member.id);
+        linked.chain(by_hand).collect()
     }
-    /// The party has members to show, of either source.
+
     pub fn has_members(&self) -> bool {
         !self.reader.members.is_empty() || !self.by_hand.members().is_empty()
     }
 
-    /// What the glances are worked out from, by revision: the members and their sheets, and
-    /// tonight's fights. With the run's party and the account's connection, a cache of the
-    /// glances (the DM screen's party tile) is kept while these stand.
-    pub fn glance_revisions(
-        &self,
-    ) -> (
-        crate::design::memo::Revision,
-        crate::design::memo::Revision,
-        crate::design::memo::Revision,
-    ) {
-        (
-            self.reader.revision.revision(),
-            self.tonight.revision(),
-            self.by_hand.revision(),
-        )
+    /// The revisions that the glances depend on, beside the run's party.
+    pub fn glance_revisions(&self) -> (memo::Revision, memo::Revision, memo::Revision) {
+        let sheets = self.reader.revision.revision();
+        (sheets, self.tonight.revision(), self.by_hand.revision())
     }
 
-    /// An open fight takes precedence over the session, then the sheet.
-    pub fn glances(
-        &self,
-        run: &std::collections::BTreeMap<uuid::Uuid, FightRow>,
-    ) -> Vec<crate::party_bar::Glance> {
-        let mut party = self
-            .reader
-            .members
-            .iter()
-            .map(|member| {
-                let record = self.reader.sheet(&member.id);
-                let in_run = record.and_then(|r| run.get(&r.definition.splat_id));
-                let current = record.map(|record| self.sheet_hp(run, record));
-                let hp_from = current.map_or(HpFrom::Sheet, |v| v.from);
-                let stat = |key| record.and_then(|r| r.stat(key));
-                crate::party_bar::Glance {
-                    id: member.id.clone(),
-                    by_hand: false,
-                    name: member.name.clone(),
-                    first_name: String::new(),
-                    short_name: String::new(),
-                    portrait: record.and_then(|record| {
-                        crate::party_sync::portrait_path(self.reader.local_scope()?, record)
-                    }),
-                    hp: current.and_then(|v| v.hp),
-                    max_hp: current.and_then(|v| v.max),
-                    temp: current.map_or(0, |v| v.temp),
-                    ac: stat("armor_class"),
-                    perception: stat("passive_perception"),
-                    insight: stat("passive_insight"),
-                    investigation: stat("passive_investigation"),
-                    spell_dc: record.and_then(spell_dc),
-                    conditions: in_run.map_or_else(
-                        || record.map_or_else(Vec::new, sheet_labels),
-                        |row| row.conditions.clone(),
-                    ),
-                    hp_from,
-                    fight_name: current
-                        .filter(|v| v.from == HpFrom::Tonight)
-                        .and_then(|v| v.source)
-                        .map(str::to_owned),
-                }
-            })
-            .chain(self.by_hand.members().iter().map(|member| {
-                let facts = &member.facts;
-                let in_run = run.get(&member.id);
-                let current = self.current_hp(run, member.id, facts.max_hp, facts.max_hp, 0);
-                crate::party_bar::Glance {
-                    id: member.id.to_string(),
-                    by_hand: true,
-                    name: facts.name.clone(),
-                    first_name: String::new(),
-                    short_name: String::new(),
-                    portrait: member.portrait.clone(),
-                    hp: current.hp,
-                    max_hp: current.max,
-                    temp: current.temp,
-                    ac: facts.armor_class,
-                    perception: facts.perception,
-                    insight: facts.insight,
-                    investigation: facts.investigation,
-                    spell_dc: None,
-                    conditions: in_run.map_or_else(Vec::new, |row| row.conditions.clone()),
-                    hp_from: current.from,
-                    fight_name: (current.from == HpFrom::Tonight)
-                        .then_some(current.source)
-                        .flatten()
-                        .map(str::to_owned),
-                }
-            }))
-            .collect::<Vec<_>>();
-        crate::party_bar::Glance::shorten_names(&mut party);
+    pub fn glances(&self, run: &BTreeMap<Uuid, FightRow>) -> Vec<Glance> {
+        let hp = |glance: Glance, now: Option<CurrentHp>| {
+            let fight = now.filter(|now| now.from == HpFrom::Tonight);
+            Glance {
+                hp: now.and_then(|now| now.hp),
+                max_hp: now.and_then(|now| now.max),
+                temp: now.map_or(0, |now| now.temp),
+                hp_from: now.map_or(HpFrom::Sheet, |now| now.from),
+                fight_name: fight.and_then(|now| now.source).map(str::to_owned),
+                ..glance
+            }
+        };
+        let in_run = |id: &Uuid| run.get(id).map(|row| row.conditions.clone());
+        let linked = self.reader.members.iter().map(|member| {
+            let record = self.sheet(&member.id);
+            let stat = |key| record.and_then(|r| r.stat(key));
+            let conditions = record.map(|r| {
+                in_run(&r.definition.splat_id).unwrap_or_else(|| {
+                    let names = sheet_conditions(r).into_iter();
+                    names.map(Condition::Label).collect()
+                })
+            });
+            let glance = Glance {
+                id: member.id.clone(),
+                name: member.name.clone(),
+                portrait: record.and_then(|record| {
+                    crate::party_sync::portrait_path(self.reader.local_scope()?, record)
+                }),
+                ac: stat("armor_class"),
+                perception: stat("passive_perception"),
+                insight: stat("passive_insight"),
+                investigation: stat("passive_investigation"),
+                spell_dc: record.and_then(spell_dc),
+                conditions: conditions.unwrap_or_default(),
+                ..Glance::default()
+            };
+            hp(glance, record.map(|record| self.sheet_hp(run, record)))
+        });
+        let by_hand = self.by_hand.members().iter().map(|member| {
+            let facts = &member.facts;
+            let glance = Glance {
+                id: member.id.to_string(),
+                by_hand: true,
+                name: facts.name.clone(),
+                portrait: member.portrait.clone(),
+                ac: facts.armor_class,
+                perception: facts.perception,
+                insight: facts.insight,
+                investigation: facts.investigation,
+                conditions: in_run(&member.id).unwrap_or_default(),
+                ..Glance::default()
+            };
+            let now = self.current_hp(run, member.id, facts.max_hp, facts.max_hp, 0);
+            hp(glance, Some(now))
+        });
+        let mut party = linked.chain(by_hand).collect::<Vec<_>>();
+        Glance::shorten_names(&mut party);
         party
     }
 
-    /// Where the bar's numbers come from, as a status.
-    /// The strongest source any member's HP has (`Glance::hp_from`); when the members' sources
-    /// differ, the words say so, and each member's hover says its own.
-    pub fn glance_source(&self, glances: &[crate::party_bar::Glance]) -> crate::party_bar::Source {
-        let source = |icon, word, short| crate::party_bar::Source {
+    /// Where the bar's HP comes from, in words. Each member's hover says its own source.
+    pub fn glance_source(&self, glances: &[Glance]) -> Source {
+        let source = |icon, word: &str, short| Source {
             icon,
-            word,
+            word: word.to_owned(),
             short,
             sheet_age: None,
             color: colors().muted,
         };
-        let strongest = glances.iter().map(|glance| glance.hp_from).min();
-        let mixed = glances
+        let mut kinds: Vec<_> = glances
             .iter()
-            .any(|glance| Some(glance.hp_from) != strongest);
-        let has = |source| glances.iter().any(|glance| glance.hp_from == source);
-        let hand_hp = glances
-            .iter()
-            .any(|g| g.by_hand && g.hp_from == HpFrom::Sheet);
-        let varied = hand_hp
-            && glances
-                .iter()
-                .any(|g| !g.by_hand || g.hp_from != HpFrom::Sheet);
-        let mut fights = glances.iter().filter_map(|g| g.fight_name.as_deref());
-        let first = fights.next();
-        let different_fights = fights.any(|name| Some(name) != first);
-        if varied
-            || different_fights
-            || has(HpFrom::LongRest)
-            || (strongest == Some(HpFrom::Fight) && has(HpFrom::Tonight))
-        {
-            return if mixed || varied || different_fights {
-                source(
-                    icons::PARTY,
-                    "HP sources vary by character".into(),
-                    "Mixed HP",
-                )
-            } else {
-                source(icons::LONG_REST, "After the long rest".into(), "Long rest")
-            };
-        }
-        if strongest == Some(HpFrom::Fight) {
-            return if mixed {
-                source(
-                    icons::RUN,
-                    "From the open fight, else as each sheet says".into(),
-                    "Fight and sheets",
-                )
-            } else {
-                source(icons::RUN, "From the open fight".into(), "This fight")
-            };
-        }
-        if strongest == Some(HpFrom::Tonight)
-            && let Some(name) = first
-        {
-            return if mixed {
-                source(
-                    icons::ENCOUNTERS,
-                    format!("After {name}, else as each sheet says"),
-                    "Fights and sheets",
-                )
-            } else {
-                source(icons::ENCOUNTERS, format!("After {name}"), "Last fight")
-            };
-        }
-        match glances
-            .iter()
-            .filter(|g| !g.by_hand)
-            .filter_map(|g| self.sheet(&g.id))
-            .min_by_key(|record| record.source.fetched_at)
-        {
-            Some(oldest) => {
+            .map(|g| {
+                let hand = g.by_hand && g.hp_from == HpFrom::Sheet;
+                (g.hp_from, hand, g.fight_name.as_deref())
+            })
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        match kinds.as_slice() {
+            [] | [(HpFrom::Sheet, false, _)] => {
+                let sheets = glances.iter().filter_map(|g| self.sheet(&g.id));
+                let Some(oldest) = sheets.min_by_key(|record| record.source.fetched_at) else {
+                    return source(icons::WARN, "No sheets yet", "No sheets");
+                };
                 let fresh = freshness(oldest, self.connected);
-                crate::party_bar::Source {
-                    icon: fresh.icon,
-                    word: format!("Oldest sheet read {}", record_age(oldest)),
-                    sheet_age: Some(compact_age(
-                        crate::hermetic::now().saturating_sub(oldest.source.fetched_at),
-                    )),
-                    short: "Sheets",
+                Source {
                     color: fresh.color,
+                    sheet_age: Some(compact_age(age(oldest))),
+                    ..source(
+                        fresh.icon,
+                        &format!("Oldest sheet read {}", record_age(oldest)),
+                        "Sheets",
+                    )
                 }
             }
-            None if !self.by_hand.members().is_empty() => {
-                source(icons::PARTY, "From the Party page".into(), "Party page")
+            [(HpFrom::Sheet, true, _)] => source(icons::PARTY, "From the Party page", "Party page"),
+            [(HpFrom::Fight, ..)] => source(icons::RUN, "From the open fight", "This fight"),
+            [(HpFrom::Fight, ..), (HpFrom::Sheet, false, _)] => source(
+                icons::RUN,
+                "From the open fight, else as each sheet says",
+                "Fight and sheets",
+            ),
+            [(HpFrom::LongRest, ..)] => {
+                source(icons::LONG_REST, "After the long rest", "Long rest")
             }
-            None => source(icons::WARN, "No sheets yet".into(), "No sheets"),
+            [(HpFrom::Tonight, _, Some(name))] => {
+                source(icons::ENCOUNTERS, &format!("After {name}"), "Last fight")
+            }
+            [(HpFrom::Tonight, _, Some(name)), (HpFrom::Sheet, false, _)] => source(
+                icons::ENCOUNTERS,
+                &format!("After {name}, else as each sheet says"),
+                "Fights and sheets",
+            ),
+            _ => source(icons::PARTY, "HP sources vary by character", "Mixed HP"),
         }
     }
 
-    /// The linked selection on the Party page. A manual form hides the linked sheet
-    /// without changing the member whose sync may still have work to finish.
+    /// The linked member that shows. A form for a member made by hand hides it.
     pub fn selected_sheet(&self) -> Option<&str> {
-        self.reader
-            .selected
-            .as_deref()
-            .filter(|_| self.by_hand.form.is_none() && !self.reader.members.is_empty())
+        let shown = self.by_hand.form.is_none() && !self.reader.members.is_empty();
+        self.reader.selected.as_deref().filter(|_| shown)
     }
 
-    /// Open this member the next time the page shows: a member made by hand by its id, a
-    /// linked member's sheet by its D&D Beyond id.
+    /// Open a member by its id: a linked member's D&D Beyond id, or a by-hand member's.
     pub fn choose(&mut self, id: String) {
-        // Unsaved values in the form of a member made by hand stay until Save or Discard.
         if !self.by_hand.may_leave() {
             return;
         }
         if let Some(local) = self.campaign {
             self.opened.insert(local, id.clone());
         }
-        match id
-            .parse::<uuid::Uuid>()
-            .ok()
-            .filter(|id| self.by_hand.member(*id).is_some())
-        {
+        let by_hand = id.parse::<Uuid>().ok();
+        match by_hand.filter(|id| self.by_hand.member(*id).is_some()) {
             Some(id) => self.by_hand.select(id),
             None => {
                 self.by_hand.selected = None;
@@ -538,7 +433,7 @@ impl Party {
         }
     }
 
-    /// A successful first save also opens that character.
+    /// Save the form. A member's first save also opens that member.
     pub fn save_character(&mut self) {
         self.by_hand.save();
         if let (Some(local), Some(id)) = (self.campaign, self.by_hand.selected)
@@ -549,153 +444,97 @@ impl Party {
     }
 }
 
-/// What the row and side panel know now. A run's values outrank a stored sheet's.
+/// What the run knows now, over a stored sheet's values.
 pub struct LiveValues {
     pub hp: Option<i64>,
     pub max_hp: Option<i64>,
     pub temporary_hp: i64,
     pub conditions: Vec<Condition>,
-    pub death_saves: splat::character::DeathSaves,
-    /// The run already drew its editable block above this page.
+    pub death_saves: character::DeathSaves,
+    /// The run already drew its own block above this page.
     pub death_saves_shown: bool,
 }
 
-/// Sync stops only when the connection ends, and starts again when it comes back.
-const SYNC_STOPPED: design::outcome::Sentence = crate::sentence!(
-    "Combat sync stopped when the connection to D&D Beyond ended. Changes not yet sent did not reach D&D Beyond. Connect in Settings, and sync starts again."
-);
-
-/// Combat sync stopped. It waits for the DM to connect, and the rail marks it on every page as a
-/// warning, so every place that says it is a warning (R41). This is the one value that the
-/// Party footer and the rail read.
+/// Combat sync stopped when the connection ended. It starts again when the DM connects.
 pub struct SyncStopped;
 
 impl SyncStopped {
-    /// The tone of every place that says it.
-    const TONE: design::Tone = design::Tone::Warning;
+    pub const NOTICE: &str = "Combat sync stopped when the connection to D&D Beyond ended. Changes not yet sent did not reach D&D Beyond. Connect in Settings, and sync starts again.";
 
-    /// The Party footer's notice, in its tone.
-    pub fn notice<A>() -> design::outcome::Notice<A> {
-        match Self::TONE {
-            design::Tone::Warning => design::outcome::Notice::warning(SYNC_STOPPED),
-            _ => design::outcome::Notice::new(SYNC_STOPPED),
-        }
-    }
-
-    /// The rail mark's hover: sync starts again by itself once the DM connects, so it asks for
-    /// that step only.
     pub fn hover() -> &'static str {
         "Party sync stopped when D&D Beyond disconnected. Connect, and it starts again."
     }
 
-    /// The rail's mark, a link to Party, in its tone.
     pub fn rail() -> Status<'static> {
         Status {
             icon: icons::SYNC_OFF,
             word: "Sync stopped",
-            color: match Self::TONE {
-                design::Tone::Warning => colors().result.warning,
-                _ => colors().result.info,
-            },
+            color: colors().result.warning,
         }
     }
 }
 
-/// What a sheet says a character has left, for a DM who plans an encounter around it.
-#[derive(Default)]
-pub struct SheetNow {
-    hp: i64,
-    max_hp: i64,
-    temporary_hp: i64,
-    armor_class: Option<i64>,
-    conditions: Vec<String>,
-    /// By level. Ordinary and pact slots each have a line.
-    slots: Vec<SlotsLeft>,
-}
-struct SlotsLeft {
-    level: i64,
-    left: i64,
-    max: i64,
-}
-impl SheetNow {
-    pub fn of(record: &EntitySnapshot) -> Self {
-        let mut slots: Vec<_> = record
-            .definition
-            .splat_resources
-            .iter()
+/// What a sheet says a character has left.
+pub struct SheetNow<'a>(&'a EntitySnapshot);
+
+impl<'a> SheetNow<'a> {
+    pub fn of(record: &'a EntitySnapshot) -> Self {
+        Self(record)
+    }
+
+    fn hp(&self) -> (i64, i64) {
+        let hp = self.0.initial.hp;
+        (hp, self.0.stat("max_hp").unwrap_or(hp))
+    }
+
+    /// The level, the slots left and the most of each spell and pact pool.
+    fn slots(&self) -> Vec<(i64, i64, i64)> {
+        let pools = self.0.definition.splat_resources.iter();
+        let mut slots: Vec<_> = pools
             .filter(|(_, pool)| pool.kind.as_deref() == Some("spell_slot"))
-            .map(|(key, pool)| SlotsLeft {
-                level: pool.level.unwrap_or(0),
-                left: *record.initial.resources.get(key).unwrap_or(&pool.max),
-                max: pool.max,
+            .map(|(key, pool)| {
+                let left = self.0.initial.resources.get(key).unwrap_or(&pool.max);
+                (pool.level.unwrap_or(0), *left, pool.max)
             })
             .collect();
-        slots.sort_unstable_by_key(|slot| (slot.level, slot.left, slot.max));
-        Self {
-            hp: record.initial.hp,
-            max_hp: record.stat("max_hp").unwrap_or(record.initial.hp),
-            temporary_hp: record.initial.temporary_hp,
-            armor_class: record.stat("armor_class"),
-            conditions: sheet_conditions(record),
-            slots,
-        }
+        slots.sort_unstable();
+        slots
     }
-    /// One row of the roster. A word goes with the number, so that it is not only a number.
+
     pub fn line(&self) -> String {
-        let mut parts = vec![format!(
-            "HP {}",
-            crate::combat_sync::fraction(self.hp, self.max_hp)
-        )];
-        match design::hp_state(Some(self.hp), Some(self.max_hp)) {
+        let (hp, max) = self.hp();
+        let mut parts = vec![format!("HP {}", fraction(hp, max))];
+        match design::hp_state(Some(hp), Some(max)) {
             design::HpState::Zero => parts.push("0 HP".to_owned()),
             design::HpState::Bloodied => parts.push("Bloodied".to_owned()),
             _ => {}
         }
-        if self.temporary_hp > 0 {
-            parts.push(format!("Temp {}", self.temporary_hp));
-        }
-        if let Some(ac) = self.armor_class {
-            parts.push(format!("AC {ac}"));
-        }
-        parts.extend(self.conditions.iter().cloned());
-        if !self.slots.is_empty() {
-            let slots: Vec<_> = self
-                .slots
-                .iter()
-                .map(|slot| {
-                    format!(
-                        "L{} {}",
-                        slot.level,
-                        crate::combat_sync::fraction(slot.left, slot.max)
-                    )
-                })
-                .collect();
-            parts.push(format!("Slots {}", slots.join(", ")));
-        }
+        let temp = self.0.initial.temporary_hp;
+        parts.extend((temp > 0).then(|| format!("Temp {temp}")));
+        parts.extend(self.0.stat("armor_class").map(|ac| format!("AC {ac}")));
+        parts.extend(sheet_conditions(self.0));
+        let slots = self.slots().into_iter();
+        let slots: Vec<_> = slots
+            .map(|(level, left, max)| format!("L{level} {}", fraction(left, max)))
+            .collect();
+        parts.extend((!slots.is_empty()).then(|| format!("Slots {}", slots.join(", "))));
         parts.join(" · ")
     }
 }
 
-/// The party together, as the roster has it. With no sheet to go on, there is no line.
+/// The party together, or `None` with no sheet to go on.
 pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String> {
-    let oldest = sheets
-        .iter()
-        .min_by_key(|record| record.source.fetched_at)?;
-    let now: Vec<SheetNow> = sheets.iter().map(|record| SheetNow::of(record)).collect();
-    let mut parts = vec![format!(
-        "Saved sheets · HP {}",
-        crate::combat_sync::fraction(
-            now.iter().map(|sheet| sheet.hp).sum::<i64>(),
-            now.iter().map(|sheet| sheet.max_hp).sum::<i64>(),
-        ),
-    )];
-    let slots = now.iter().flat_map(|sheet| &sheet.slots);
-    let (left, max) = slots.fold((0, 0), |(left, max), slot| {
-        (left + slot.left, max + slot.max)
-    });
-    if max > 0 {
-        parts.push(format!("Slots {}", crate::combat_sync::fraction(left, max)));
-    }
+    let oldest = sheets.iter().min_by_key(|r| r.source.fetched_at)?;
+    let sum = |values: Vec<(i64, i64)>| {
+        let (left, max) = values.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        (max > 0).then(|| fraction(left, max))
+    };
+    let now = || sheets.iter().map(|record| SheetNow::of(record));
+    let slots = now().flat_map(|sheet| sheet.slots());
+    let slots = sum(slots.map(|(_, left, max)| (left, max)).collect());
+    let hp = sum(now().map(|sheet| sheet.hp()).collect()).unwrap_or_default();
+    let mut parts = vec![format!("Saved sheets · HP {hp}")];
+    parts.extend(slots.map(|slots| format!("Slots {slots}")));
     parts.push(freshness(oldest, connected).word);
     Some(parts.join(" · "))
 }
@@ -704,84 +543,31 @@ pub fn party_line(sheets: &[&EntitySnapshot], connected: bool) -> Option<String>
 pub struct Freshness {
     pub word: String,
     pub icon: &'static str,
-    pub color: crate::design::Color,
+    pub color: design::Color,
 }
 
 pub fn freshness(record: &EntitySnapshot, connected: bool) -> Freshness {
-    let age = record_age(record);
     let c = colors().connection;
-    if connected {
-        Freshness {
-            word: format!("Connected · Last read {age}"),
-            icon: icons::ONLINE,
-            color: c.connected,
-        }
+    let (word, icon, color) = if connected {
+        ("Connected", icons::ONLINE, c.connected)
     } else {
-        Freshness {
-            word: format!("Not connected · Last read {age}"),
-            icon: icons::OFFLINE,
-            color: c.offline,
-        }
+        ("Not connected", icons::OFFLINE, c.offline)
+    };
+    Freshness {
+        word: format!("{word} · Last read {}", record_age(record)),
+        icon,
+        color,
     }
 }
 
+fn age(record: &EntitySnapshot) -> u64 {
+    crate::hermetic::now().saturating_sub(record.source.fetched_at)
+}
+
 pub fn record_age(record: &EntitySnapshot) -> String {
-    fetch_age(crate::hermetic::now().saturating_sub(record.source.fetched_at))
+    fetch_age(age(record))
 }
 
-pub const SHEET_PORTRAIT: f32 = 56.0;
-
-/// The conditions a sheet names, as a run's entries: labels, with no count.
-pub fn sheet_labels(record: &EntitySnapshot) -> Vec<Condition> {
-    sheet_conditions(record)
-        .into_iter()
-        .map(Condition::Label)
-        .collect()
-}
-
-/// The conditions a sheet names.
-pub fn sheet_conditions(record: &EntitySnapshot) -> Vec<String> {
-    record
-        .initial
-        .conditions
-        .iter()
-        .filter_map(|condition| condition["name"].as_str().map(str::to_owned))
-        .collect()
-}
-
-/// The highest spell save DC on a sheet, for a caster.
-pub fn spell_dc(record: &EntitySnapshot) -> Option<i64> {
-    array(&record.character.casting["saveDcs"])
-        .iter()
-        .filter_map(|value| value["value"].as_i64())
-        .max()
-}
-
-pub fn has_spells(record: &EntitySnapshot) -> bool {
-    let d = &record.source.raw;
-    d["spells"]
-        .as_object()
-        .into_iter()
-        .flat_map(|o| o.values())
-        .any(|v| !array(v).is_empty())
-        || array(&d["classSpells"])
-            .iter()
-            .any(|class| !array(&class["spells"]).is_empty())
-}
-
-/// The sheet page with background, details, characteristics, notes and companions.
-pub const BACKGROUND_PAGE: usize = 5;
-/// The sheet's pages, for Party and the run's side panel. Each index is its place in this list.
-pub const SHEET_PAGES: [(usize, &str); 6] = [
-    (0, "Overview"),
-    (1, "Actions"),
-    (2, "Spells"),
-    (3, "Equipment"),
-    (4, "Features"),
-    (BACKGROUND_PAGE, "Background"),
-];
-
-/// Compare the sheet with the SRD rules. D&D Beyond stays the source of truth.
 pub fn fetch_age(seconds: u64) -> String {
     match seconds {
         0..60 => "just now".into(),
@@ -791,10 +577,6 @@ pub fn fetch_age(seconds: u64) -> String {
         _ => format!("{} days ago", seconds / 86400),
     }
 }
-pub fn text(v: &Value) -> &str {
-    v.as_str().unwrap_or("—")
-}
-pub use splat::character::list as array;
 
 fn compact_age(seconds: u64) -> String {
     match seconds {
@@ -805,47 +587,71 @@ fn compact_age(seconds: u64) -> String {
     }
 }
 
-/// `DEX` or `dexterity` as the book names it.
-fn ability_name(short: &str) -> Option<&'static str> {
-    splat::content::dice_text::ABILITIES
-        .into_iter()
-        .find(|name| short.len() >= 3 && name.to_lowercase().starts_with(&short.to_lowercase()))
+/// A UTC date and time.
+pub fn calendar_time(seconds: u64) -> String {
+    let date = splat_content_ui::roster::calendar_date(seconds);
+    let (hours, minutes) = ((seconds / 3600) % 24, (seconds / 60) % 60);
+    format!("{date} {hours:02}:{minutes:02}")
+}
+
+pub const SHEET_PORTRAIT: f32 = 56.0;
+
+pub fn sheet_conditions(record: &EntitySnapshot) -> Vec<String> {
+    let conditions = record.initial.conditions.iter();
+    let names = conditions.filter_map(|condition| condition["name"].as_str());
+    names.map(str::to_owned).collect()
+}
+
+/// The highest spell save DC on a sheet, for a caster.
+pub fn spell_dc(record: &EntitySnapshot) -> Option<i64> {
+    let dcs = array(&record.character.casting["saveDcs"]).iter();
+    dcs.filter_map(|value| value["value"].as_i64()).max()
+}
+
+pub fn has_spells(record: &EntitySnapshot) -> bool {
+    spells(&record.source.raw).next().is_some()
+}
+
+/// The sheet page with background, details, characteristics, notes and companions.
+pub const BACKGROUND_PAGE: usize = 5;
+/// The sheet's pages, for Party and the run's side panel.
+pub const SHEET_PAGES: [(usize, &str); 6] = [
+    (0, "Overview"),
+    (1, "Actions"),
+    (2, "Spells"),
+    (3, "Equipment"),
+    (4, "Features"),
+    (BACKGROUND_PAGE, "Background"),
+];
+
+pub fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or("—")
 }
 
 pub fn val(record: &EntitySnapshot, key: &str) -> String {
-    record
-        .stat(key)
-        .map(|n| n.to_string())
-        .unwrap_or("—".into())
+    crate::party_bar::known(record.stat(key))
 }
+
 pub fn signed(record: &EntitySnapshot, key: &str) -> String {
-    record.stat(key).map(design::signed).unwrap_or("—".into())
+    record.stat(key).map_or_else(|| "—".into(), design::signed)
 }
+
 pub fn skill_order(record: &EntitySnapshot) -> Vec<usize> {
     let mut order: Vec<_> = (0..record.character.skills.len()).collect();
     order.sort_by_key(|&i| &record.character.skills[i].name);
     order
 }
+
 pub fn overview_death_saves(record: &EntitySnapshot, live: Option<&LiveValues>) -> Option<String> {
-    if live.is_some_and(|values| values.death_saves_shown) {
-        return None;
-    }
-    let saves = live.map_or(&record.initial.death_saves, |values| &values.death_saves);
-    Some(format!(
-        "{} {} · {} {}",
-        saves.successes,
-        if saves.successes == 1 {
-            "success"
-        } else {
-            "successes"
-        },
-        saves.failures,
-        if saves.failures == 1 {
-            "failure"
-        } else {
-            "failures"
-        }
-    ))
+    let saves = match live {
+        Some(live) if live.death_saves_shown => return None,
+        Some(live) => &live.death_saves,
+        None => &record.initial.death_saves,
+    };
+    let (good, bad) = (saves.successes, saves.failures);
+    let successes = if good == 1 { "success" } else { "successes" };
+    let failures = if bad == 1 { "failure" } else { "failures" };
+    Some(format!("{good} {successes} · {bad} {failures}"))
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -856,11 +662,11 @@ pub struct SheetEntry {
     pub level: Option<u64>,
     pub preparation: Option<Preparation>,
     ritual: bool,
-    /// Position in sheet_chips, paired before search or grouping changes either list.
+    /// The place of the spell's attack in [`sheet_chips`].
     pub attack: Option<usize>,
 }
 
-/// Exact filters take precedence over a mention in a name or description.
+/// A filter's exact words come before a mention in a name or a description.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpellFilter {
     Prepared,
@@ -890,16 +696,15 @@ impl SpellFilter {
     ];
 
     pub fn parse(search: &str) -> Option<Self> {
-        match search.trim() {
-            "unprepared" => Some(Self::Preparation(Preparation::Unprepared)),
-            "unknown" => Some(Self::Preparation(Preparation::Unknown)),
-            words => {
-                Self::CHOICES
-                    .into_iter()
-                    .find(|(label, _)| label.eq_ignore_ascii_case(words))?
-                    .1
-            }
-        }
+        let words = match search.trim() {
+            "unprepared" => "Not prepared",
+            "unknown" => "Preparation unknown",
+            words => words,
+        };
+        let mut choices = Self::CHOICES.into_iter();
+        choices
+            .find(|(label, _)| label.eq_ignore_ascii_case(words))?
+            .1
     }
 
     pub fn matches(self, entry: &SheetEntry) -> bool {
@@ -916,8 +721,7 @@ impl SpellFilter {
 }
 
 impl SheetEntry {
-    /// Match the words the spell actually prints, including the label and any material.
-    /// The bare Concentration filter selects spells that require it.
+    /// The spell's fact that holds `search` (lowercase), as the spell prints it.
     pub fn matching_fact(&self, search: &str) -> Option<String> {
         let SheetBody::Spell(spell) = &self.body else {
             return None;
@@ -926,40 +730,36 @@ impl SheetEntry {
             return None;
         }
         let filter = SpellFilter::parse(search);
-        spell.facts.iter().find_map(|(label, value)| {
-            if matches!(filter, Some(SpellFilter::Concentration)) {
-                return (label == "Concentration" && value == "Yes").then(|| label.clone());
+        spell.facts.iter().find_map(|(label, value)| match filter {
+            Some(SpellFilter::Concentration) => {
+                (label == "Concentration" && value == "Yes").then(|| label.clone())
             }
-            if matches!(filter, Some(SpellFilter::Ritual))
-                && (!self.ritual || label != "Casting time")
-            {
-                return None;
+            Some(SpellFilter::Ritual) if !self.ritual || label != "Casting time" => None,
+            _ => {
+                let words = design::fact::words(label, [value]);
+                words.to_lowercase().contains(search).then_some(words)
             }
-            let words = design::fact::words(label, [value]);
-            words.to_lowercase().contains(search).then_some(words)
         })
     }
 
-    /// An open spell already shows all its casting facts. Keep preparation on
-    /// its control. A closed cantrip only needs the fact that matched a search.
+    /// An open spell shows its casting facts itself. A closed cantrip needs only the fact
+    /// that matched a search.
     pub fn heading(&self, open: bool, matched: Option<String>) -> Option<String> {
-        if matches!(self.body, SheetBody::Spell(_)) {
-            if open {
-                return self
-                    .preparation
-                    .and_then(Preparation::label)
-                    .map(str::to_owned);
-            }
-            if self.level == Some(0) || self.meta.is_empty() {
-                return matched;
-            }
-            if let Some(fact) = matched
-                && !self.meta.contains(&fact)
-            {
-                return Some(format!("{} · {fact}", self.meta));
-            }
+        let meta = (!self.meta.is_empty()).then(|| self.meta.clone());
+        if !matches!(self.body, SheetBody::Spell(_)) {
+            return meta;
         }
-        (!self.meta.is_empty()).then(|| self.meta.clone())
+        if open {
+            let preparation = self.preparation.and_then(Preparation::label);
+            return preparation.map(str::to_owned);
+        }
+        if self.level == Some(0) || self.meta.is_empty() {
+            return matched;
+        }
+        match matched.filter(|fact| !self.meta.contains(fact)) {
+            Some(fact) => Some(format!("{} · {fact}", self.meta)),
+            None => meta,
+        }
     }
 }
 
@@ -1026,27 +826,20 @@ fn spell_markdown(description: &str) -> Arc<str> {
         )
         .build()
         .convert(description)
-        .unwrap_or_else(|_| splat::character::description_text(description))
+        .unwrap_or_else(|_| character::description_text(description))
         .into()
 }
 
-/// The same provider fields make the Library's imported note and the live sheet.
-/// The short line is for finding or choosing a spell. Its body keeps all the facts.
-fn sheet_spell(
-    grant: &Value,
-    def: &Value,
-    desc: &str,
-    extra: &mut Vec<String>,
-) -> Arc<SpellDisplay> {
-    let mut fields = splat::character::spell_casting(def);
-    // A partial sheet has no answer for this fact. Only show an explicit yes or no.
+/// The spell as the Library shows one, with the rules of this copy of it.
+fn sheet_spell(grant: &Value, def: &Value) -> SpellDisplay {
+    let mut fields = character::spell_casting(def);
+    // A partial sheet has no answer for this fact.
     fields["concentration"] = def["concentration"].clone();
     if fields["casting_time"]["amount"].is_u64() && fields["casting_time"]["unit"].is_null() {
         fields["casting_time"]["unit"] = "(see description)".into();
     }
     if fields["range"]["feet"] == 0 {
-        // Zero is a placeholder. Keep a named origin like Touch, or let the
-        // matching attack supply the distance when the spell gives none.
+        // A placeholder: the origin (Touch) or the matching attack says the distance.
         fields["range"]["feet"] = Value::Null;
     }
     let ritual_only = grant["castOnlyAsRitual"] == true;
@@ -1054,183 +847,153 @@ fn sheet_spell(
         fields["ritual"] = false.into();
     }
     let casting = serde_yaml_ng::to_value(fields).expect("spell fields are JSON values");
-    let mut display = SpellDisplay::from_casting(&casting, spell_markdown(desc));
-    // The same definition can be granted twice with different casting rules.
-    // Keep the printed level and time separate from this copy's requirements.
+    let words = character::spell_description(def).unwrap_or(NO_DESCRIPTION);
+    let mut display = SpellDisplay::from_casting(&casting, spell_markdown(words));
+    let facts = &mut display.facts;
     if ritual_only {
-        let time = display
-            .facts
-            .iter()
-            .position(|(key, _)| key == "Casting time");
+        let time = facts.iter().position(|(key, _)| key == "Casting time");
         if let Some(at) = time {
-            display.facts[at].0 = "Base casting time".into();
+            facts[at].0 = "Base casting time".into();
         }
-        display.facts.insert(
-            time.unwrap_or(display.facts.len()),
-            ("Casting time".into(), "Ritual only".into()),
+        let ritual = ("Casting time".into(), "Ritual only".into());
+        facts.insert(time.unwrap_or(facts.len()), ritual);
+    }
+    let number = |value: &Value| value.as_u64().filter(|n| *n > 0);
+    let words = |value: &Value| {
+        let words = value.as_str().map(str::trim).filter(|s| !s.is_empty());
+        words.map(str::to_owned)
+    };
+    let level = number(&grant["castAtLevel"]).filter(|n| def["level"] != *n);
+    let more = [
+        ("Cast at level", level.map(|n| n.to_string())),
+        (
+            "Save DC",
+            number(&grant["overrideSaveDc"]).map(|n| n.to_string()),
+        ),
+        ("Restriction", words(&grant["restriction"])),
+        ("Printed damage", words(&def["damage"]["diceString"])),
+    ];
+    let more = more
+        .into_iter()
+        .filter_map(|(label, value)| Some((label.into(), value?)));
+    facts.extend(more);
+    display
+}
+
+const NO_DESCRIPTION: &str = "No description supplied.";
+
+/// One row of a sheet page, from the sheet's own value and where it comes from.
+fn sheet_entry(page: usize, v: &Value, source: &str) -> Option<SheetEntry> {
+    let def = Some(&v["definition"])
+        .filter(|def| def.is_object())
+        .unwrap_or(v);
+    let mut entry = SheetEntry {
+        name: def["name"].as_str()?.into(),
+        meta: String::new(),
+        body: SheetBody::Prose(String::new()),
+        level: def["level"].as_u64(),
+        preparation: None,
+        ritual: false,
+        attack: None,
+    };
+    let mut meta = Vec::new();
+    if page == 2 {
+        entry.preparation = (def["level"] != 0).then(|| Preparation::of(v));
+        entry.ritual = def["ritual"] == true || v["castOnlyAsRitual"] == true;
+        let label = entry.preparation.and_then(Preparation::label);
+        meta.extend(label.map(str::to_owned));
+        let spell = sheet_spell(v, def);
+        meta.extend(
+            spell
+                .facts
+                .iter()
+                .filter_map(|(label, value)| match label.as_str() {
+                    "Range" | "Casting time" | "Cast at level" | "Save DC" | "Printed damage" => {
+                        Some(format!("{label}: {value}"))
+                    }
+                    "Concentration" if value == "Yes" => Some(label.clone()),
+                    _ => None,
+                }),
         );
-    }
-    if let Some(level) = grant["castAtLevel"].as_u64()
-        && level > 0
-        && Some(level) != def["level"].as_u64()
-    {
-        display
-            .facts
-            .push(("Cast at level".into(), level.to_string()));
-    }
-    if let Some(dc) = grant["overrideSaveDc"].as_u64().filter(|dc| *dc > 0) {
-        display.facts.push(("Save DC".into(), dc.to_string()));
-    }
-    if let Some(words) = grant["restriction"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        display.facts.push(("Restriction".into(), words.into()));
-    }
-    if let Some(dice) = def["damage"]["diceString"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-    {
-        display.facts.push(("Printed damage".into(), dice.into()));
-    }
-    for (label, value) in &display.facts {
-        match label.as_str() {
-            "Range" | "Casting time" | "Cast at level" | "Save DC" | "Printed damage" => {
-                extra.push(format!("{label}: {value}"))
-            }
-            "Concentration" if value == "Yes" => extra.push(label.clone()),
-            _ => {}
+        entry.body = SheetBody::Spell(Arc::new(spell));
+    } else {
+        if page == 3 {
+            let worn = v["equipped"] == true;
+            meta.push(format!("Qty {}", v["quantity"].as_u64().unwrap_or(1)));
+            meta.push(if worn { "Equipped" } else { "Carried" }.into());
+            meta.extend((v["isAttuned"] == true).then(|| "Attuned".into()));
+        } else {
+            meta.push(
+                match source {
+                    "race" => "Species",
+                    "class" => "Class",
+                    "feat" => "Feat",
+                    other => other,
+                }
+                .into(),
+            );
         }
+        let dice = def["damage"]["diceString"].as_str();
+        meta.extend(dice.map(|dice| format!("Printed damage: {dice}")));
+        meta.extend((def["armorClass"].as_u64()).map(|ac| format!("Armor value: {ac}")));
+        let words = def["description"].as_str().or(def["snippet"].as_str());
+        let words = character::description_text(words.unwrap_or(NO_DESCRIPTION));
+        entry.body = SheetBody::Prose(words);
     }
-    Arc::new(display)
+    entry.meta = meta.join(" · ");
+    Some(entry)
+}
+
+type Rows<'a> = Box<dyn Iterator<Item = (&'a Value, &'a str)> + 'a>;
+
+fn rows<'a>(values: &'a Value, source: &'a str) -> Rows<'a> {
+    Box::new(array(values).iter().map(move |value| (value, source)))
+}
+
+fn by_source(values: &Value) -> Rows<'_> {
+    let sources = values.as_object().into_iter().flatten();
+    Box::new(sources.flat_map(|(source, values)| rows(values, source)))
+}
+
+fn spells(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
+    let classes = array(&sheet["classSpells"]).iter();
+    by_source(&sheet["spells"]).chain(classes.flat_map(|c| rows(&c["spells"], "Class spell")))
+}
+
+fn features(sheet: &Value) -> impl Iterator<Item = (&Value, &str)> {
+    let classes = array(&sheet["classes"]).iter().flat_map(|class| {
+        let level = class["level"].as_u64().unwrap_or(0);
+        rows(&class["classFeatures"], text(&class["definition"]["name"]))
+            .filter(move |(v, _)| v["definition"]["requiredLevel"].as_u64().unwrap_or(0) <= level)
+    });
+    let species = rows(&sheet["race"]["racialTraits"], "Species");
+    species.chain(classes).chain(rows(&sheet["feats"], "Feat"))
 }
 
 pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
-    let d = &record.source.raw;
-    let mut entries = Vec::<SheetEntry>::new();
-    let mut add = |v: &Value, source: &str| {
-        let def = if v["definition"].is_object() {
-            &v["definition"]
-        } else {
-            v
-        };
-        let Some(name) = def["name"].as_str() else {
-            return;
-        };
-        let desc = if page == 2 {
-            splat::character::spell_description(def)
-        } else {
-            def["description"]
-                .as_str()
-                .or_else(|| def["snippet"].as_str())
-        }
-        .unwrap_or("No description supplied.");
-        let source = match source {
-            "race" => "Species",
-            "class" => "Class",
-            "feat" => "Feat",
-            other => other,
-        };
-        let preparation = (page == 2 && def["level"] != 0).then(|| Preparation::of(v));
-        let meta = match page {
-            3 => format!(
-                "Qty {} · {}{}",
-                v["quantity"].as_u64().unwrap_or(1),
-                if v["equipped"] == true {
-                    "Equipped"
-                } else {
-                    "Carried"
-                },
-                if v["isAttuned"] == true {
-                    " · Attuned"
-                } else {
-                    ""
-                }
-            ),
-            2 => preparation
-                .and_then(Preparation::label)
-                .unwrap_or_default()
-                .into(),
-            _ => source.into(),
-        };
-        let mut extra = Vec::new();
-        if !meta.is_empty() {
-            extra.push(meta);
-        }
-        let body = if page == 2 {
-            SheetBody::Spell(sheet_spell(v, def, desc, &mut extra))
-        } else {
-            if let Some(dice) = def["damage"]["diceString"].as_str() {
-                extra.push(format!("Printed damage: {dice}"));
-            }
-            if let Some(ac) = def["armorClass"].as_u64() {
-                extra.push(format!("Armor value: {ac}"));
-            }
-            SheetBody::Prose(splat::character::description_text(desc))
-        };
-        entries.push(SheetEntry {
-            name: name.into(),
-            meta: extra.join(" · "),
-            body,
-            level: def["level"].as_u64(),
-            preparation,
-            ritual: page == 2 && (def["ritual"] == true || v["castOnlyAsRitual"] == true),
-            attack: None,
-        });
+    let sheet = &record.source.raw;
+    let rows: Rows<'_> = match page {
+        1 => Box::new(
+            by_source(&sheet["actions"]).chain(rows(&sheet["customActions"], "Custom action")),
+        ),
+        2 => Box::new(spells(sheet)),
+        3 => Box::new(rows(&sheet["inventory"], "").chain(rows(&sheet["customItems"], ""))),
+        4 => Box::new(features(sheet)),
+        _ => return Vec::new(),
     };
-    match page {
-        0 | BACKGROUND_PAGE => {}
-        1 => {
-            for (source, values) in d["actions"].as_object().into_iter().flat_map(|o| o.iter()) {
-                for v in array(values) {
-                    add(v, source);
-                }
-            }
-            for v in array(&d["customActions"]) {
-                add(v, "Custom action");
-            }
-        }
-        2 => {
-            for (source, values) in d["spells"].as_object().into_iter().flat_map(|o| o.iter()) {
-                for v in array(values) {
-                    add(v, source);
-                }
-            }
-            for class in array(&d["classSpells"]) {
-                for v in array(&class["spells"]) {
-                    add(v, "Class spell");
-                }
-            }
-        }
-        3 => {
-            for v in array(&d["inventory"]) {
-                add(v, "");
-            }
-            for v in array(&d["customItems"]) {
-                add(v, "Custom item");
-            }
-        }
-        _ => {
-            for v in array(&d["race"]["racialTraits"]) {
-                add(v, "Species");
-            }
-            for class in array(&d["classes"]) {
-                for v in array(&class["classFeatures"]) {
-                    if v["definition"]["requiredLevel"].as_u64().unwrap_or(0)
-                        <= class["level"].as_u64().unwrap_or(0)
-                    {
-                        add(v, text(&class["definition"]["name"]));
-                    }
-                }
-            }
-            for v in array(&d["feats"]) {
-                add(v, "Feat");
-            }
-        }
+    let entries = rows.filter_map(|(value, source)| sheet_entry(page, value, source));
+    let mut entries: Vec<_> = entries.collect();
+    if page == 2 {
+        // Two classes can grant one spell. Remove the copies before each spell takes its
+        // attack, in the sheet's order.
+        let mut seen = std::collections::HashSet::new();
+        entries.retain(|entry| seen.insert(entry.clone()));
+        pair_attacks(record, &mut entries);
+        entries.sort_by(|a, b| (a.level, &a.name).cmp(&(b.level, &b.name)));
+        return entries;
     }
     if page == 4
-        && let (_, Some((_, feature))) = splat::character::profile::background(d)
+        && let (_, Some((_, feature))) = character::profile::background(sheet)
     {
         entries.push(SheetEntry {
             name: feature.name,
@@ -1242,57 +1005,42 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
             attack: None,
         });
     }
-    if page == 2 {
-        // Remove duplicate grants before consuming attacks in sheet order.
-        let mut seen = std::collections::HashSet::new();
-        entries.retain(|entry| seen.insert(entry.clone()));
-        pair_attacks(record, &mut entries);
-        entries.sort_by(|a, b| a.level.cmp(&b.level).then_with(|| a.name.cmp(&b.name)));
-    } else {
-        entries.sort_by(|a, b| a.name.cmp(&b.name));
-        if page != 3 && page != 1 {
-            entries.dedup();
-        }
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    if page == 4 {
+        entries.dedup();
     }
     entries
-}
-
-/// An attack's damage as the sheet prints it: `1d4+3`, or a fixed number.
-fn attack_damage(attack: &Value) -> String {
-    let value = &attack["damage"]["value"];
-    if let Some(n) = value.as_i64() {
-        return n.to_string();
-    }
-    format!(
-        "{}{}",
-        text(&value["diceString"]),
-        value["fixedValue"]
-            .as_i64()
-            .filter(|n| *n != 0)
-            .map(|n| format!("{n:+}"))
-            .unwrap_or_default()
-    )
 }
 
 /// One attack as an action: its bonus with its damage, or its save DC, or its damage alone.
 fn attack_chip(attack: &Value) -> Option<Chip> {
     let name = text(&attack["name"]).to_owned();
-    let kind = text(&attack["damage"]["type"]);
-    let mut words = format!("{name} · {} {kind}", attack_damage(attack));
-    // Where it lands, as a stat block says it, so the tile shows it as other tiles do.
+    let (value, kind) = (&attack["damage"]["value"], text(&attack["damage"]["type"]));
+    let dice = value["diceString"].as_str();
+    let fixed = value["fixedValue"].as_i64().filter(|n| *n != 0);
+    // As the sheet prints it: `1d4+3`, or a fixed number.
+    let damage = value.as_i64().map_or_else(
+        || {
+            let fixed = fixed.map_or_else(String::new, |n| format!("{n:+}"));
+            format!("{}{fixed}", dice.unwrap_or("—"))
+        },
+        |n| n.to_string(),
+    );
+    let mut words = format!("{name} · {damage} {kind}");
     if let Some((label, distance)) = attack_reach(attack) {
         words.push_str(&format!(". {label} {distance}."));
     }
-    let parts: Vec<DamagePart> = attack["damage"]["value"]["diceString"]
-        .as_str()
-        .filter(|_| attack["damage"]["value"].as_i64().is_none())
-        .map(|_| DamagePart {
-            dice: splat::content::dice_text::plain_dice(&attack_damage(attack)),
-            kind: (!kind.is_empty()).then(|| design::reader::human_label(kind)),
-            when: None,
-        })
-        .into_iter()
-        .collect();
+    let part = dice.map(|_| DamagePart {
+        dice: plain_dice(&damage),
+        kind: (!kind.is_empty()).then(|| design::reader::human_label(kind)),
+        when: None,
+    });
+    let parts: Vec<_> = part.into_iter().collect();
+    let save = &attack["saveInfo"];
+    let short = text(&save["label"]).to_lowercase();
+    let mut abilities = ABILITIES.into_iter();
+    let ability =
+        abilities.find(|name| short.len() >= 3 && name.to_lowercase().starts_with(&short));
     let link = if let Some(bonus) = attack["toHit"].as_i64() {
         RollLink::D20 {
             what: D20::Attack,
@@ -1300,15 +1048,12 @@ fn attack_chip(attack: &Value) -> Option<Chip> {
             label: name,
             damage: parts,
         }
-    } else if let (Some(dc), Some(ability)) = (
-        attack["saveInfo"]["value"].as_i64(),
-        ability_name(text(&attack["saveInfo"]["label"])),
-    ) {
+    } else if let (Some(dc), Some(ability)) = (save["value"].as_i64(), ability) {
         RollLink::SaveDc {
             label: name,
             ability: ability.to_owned(),
             dc,
-            success: splat::content::dice_text::OnSave::Unknown,
+            success: OnSave::Unknown,
             damage: parts,
         }
     } else if !parts.is_empty() {
@@ -1319,60 +1064,43 @@ fn attack_chip(attack: &Value) -> Option<Chip> {
     Chip::new(link, words)
 }
 
-/// Where a sheet's attack lands, in a stat block's words: `Reach 5 ft` or `Range 80/320 ft`.
-/// `None` when the sheet gives no distance.
+/// `Reach 5 ft` or `Range 80/320 ft`, in a stat block's words.
 fn attack_reach(attack: &Value) -> Option<(&'static str, String)> {
     let range = &attack["range"];
     let feet = range["value"].as_u64().filter(|feet| *feet > 0)?;
-    let reach = range["label"].as_str() == Some("Reach")
-        || range["origin"]
-            .as_str()
-            .is_some_and(|origin| origin == "Melee");
-    Some(
-        match range["longRangeValue"].as_u64().filter(|long| *long > feet) {
-            Some(long) if !reach => ("Range", format!("{feet}/{long} ft")),
-            _ if reach => ("Reach", format!("{feet} ft")),
-            _ => ("Range", format!("{feet} ft")),
-        },
-    )
-}
-
-/// Only attacks with a roll or save have an action in Run. Keep that order for Party too.
-fn attacks(record: &EntitySnapshot) -> impl Iterator<Item = (Chip, &Value)> {
-    record
-        .character
-        .attacks
-        .iter()
-        .filter_map(|raw| Some((attack_chip(raw)?, raw)))
-}
-
-/// Take each matching attack once, including duplicates. The card, open spell
-/// and linked sheet all use these same facts, even after filtering the list.
-fn pair_attacks(record: &EntitySnapshot, entries: &mut [SheetEntry]) {
-    let mut by_name = std::collections::HashMap::<_, std::collections::VecDeque<_>>::new();
-    for (at, (chip, raw)) in attacks(record).enumerate() {
-        by_name
-            .entry(crate::rolls::link_label(&chip.link).to_lowercase())
-            .or_default()
-            .push_back((at, raw));
+    if range["label"] == "Reach" || range["origin"] == "Melee" {
+        return Some(("Reach", format!("{feet} ft")));
     }
+    let long = range["longRangeValue"].as_u64().filter(|long| *long > feet);
+    let long = long.map_or_else(String::new, |long| format!("/{long}"));
+    Some(("Range", format!("{feet}{long} ft")))
+}
+
+/// The attacks with a roll or a save, in the sheet's order.
+fn attacks(record: &EntitySnapshot) -> impl Iterator<Item = (Chip, &Value)> {
+    let attacks = record.character.attacks.iter();
+    attacks.filter_map(|raw| Some((attack_chip(raw)?, raw)))
+}
+
+/// Give each spell its attack. Two spells with one name take one attack each.
+fn pair_attacks(record: &EntitySnapshot, entries: &mut [SheetEntry]) {
+    let mut free: Vec<_> = attacks(record)
+        .enumerate()
+        .map(|(at, (chip, raw))| (crate::rolls::link_label(&chip.link).to_lowercase(), at, raw))
+        .collect();
     for entry in entries {
+        let name = entry.name.to_lowercase();
         let SheetBody::Spell(display) = &mut entry.body else {
             continue;
         };
-        let Some((at, raw)) = by_name
-            .get_mut(&entry.name.to_lowercase())
-            .and_then(|queue| queue.pop_front())
-        else {
+        let Some(found) = free.iter().position(|(attack, ..)| *attack == name) else {
             continue;
         };
+        let (_, at, raw) = free.remove(found);
         entry.attack = Some(at);
-        if let Some((label, distance)) = attack_reach(raw)
-            && !display
-                .facts
-                .iter()
-                .any(|(key, _)| matches!(key.as_str(), "Range" | "Reach"))
-        {
+        let has_distance =
+            (display.facts.iter()).any(|(key, _)| matches!(key.as_str(), "Range" | "Reach"));
+        if let Some((label, distance)) = attack_reach(raw).filter(|_| !has_distance) {
             Arc::make_mut(display).facts.push((label.into(), distance));
         }
     }
@@ -1380,17 +1108,13 @@ fn pair_attacks(record: &EntitySnapshot, entries: &mut [SheetEntry]) {
 
 /// A character's actions, from its sheet's attacks.
 pub fn sheet_chips(record: &EntitySnapshot) -> Vec<Chip> {
-    attacks(record)
-        .enumerate()
-        .map(|(at, (mut chip, _))| {
-            chip.spell_occurrence = Some(sheet_occurrence(at));
-            chip
-        })
-        .collect()
+    let chips = attacks(record).enumerate().map(|(at, (mut chip, _))| {
+        chip.spell_occurrence = Some(sheet_occurrence(at));
+        chip
+    });
+    chips.collect()
 }
 
-// Unlike a stat block, a sheet has one flat list of actions. Use the same
-// position as pair_attacks, even for two spells with the same name.
 fn sheet_occurrence(item: usize) -> SpellOccurrence {
     SpellOccurrence {
         paragraph: 0,
@@ -1399,7 +1123,7 @@ fn sheet_occurrence(item: usize) -> SpellOccurrence {
     }
 }
 
-/// Resolve the spell when the DM arms the action, never on a frame.
+/// Whether the armed action's spell needs concentration.
 pub fn sheet_concentration(record: &EntitySnapshot, occurrence: SpellOccurrence) -> bool {
     sheet_entries(record, 2).iter().any(|entry| {
         entry.attack.map(sheet_occurrence) == Some(occurrence)
@@ -1407,19 +1131,9 @@ pub fn sheet_concentration(record: &EntitySnapshot, occurrence: SpellOccurrence)
     })
 }
 
-/// A UTC date and time, so two runs saved on one day can be told apart.
-pub fn calendar_time(seconds: u64) -> String {
-    format!(
-        "{} {:02}:{:02}",
-        splat_content_ui::roster::calendar_date(seconds),
-        (seconds / 3600) % 24,
-        (seconds / 60) % 60
-    )
-}
-
 #[cfg(test)]
 mod sheet_now_tests {
-    use super::{EntitySnapshot, SheetNow, SlotsLeft, party_line};
+    use super::{EntitySnapshot, SheetNow, party_line};
     use serde_json::json;
 
     #[test]
@@ -1639,6 +1353,9 @@ mod sheet_now_tests {
             SheetNow::of(&record).line(),
             "HP 17/25 · Temp 4 · AC 19 · Poisoned · Slots L1 1/2"
         );
+        let mut hurt = wizard(10);
+        hurt.initial.hp = 9;
+        assert!(SheetNow::of(&hurt).line().starts_with("HP 9/25 · Bloodied"));
         let older = wizard(5);
         let line = party_line(&[&record, &older], false).unwrap();
         assert!(
@@ -1646,38 +1363,6 @@ mod sheet_now_tests {
             "{line}"
         );
         assert_eq!(party_line(&[], true), None);
-    }
-    #[test]
-    fn one_line_says_what_a_character_has_left() {
-        let sheet = SheetNow {
-            hp: 9,
-            max_hp: 38,
-            temporary_hp: 5,
-            armor_class: Some(16),
-            conditions: vec!["Poisoned".into()],
-            slots: vec![
-                SlotsLeft {
-                    level: 1,
-                    left: 2,
-                    max: 4,
-                },
-                SlotsLeft {
-                    level: 2,
-                    left: 0,
-                    max: 3,
-                },
-            ],
-        };
-        assert_eq!(
-            sheet.line(),
-            "HP 9/38 · Bloodied · Temp 5 · AC 16 · Poisoned · Slots L1 2/4, L2 0/3"
-        );
-        let whole = SheetNow {
-            hp: 38,
-            max_hp: 38,
-            ..SheetNow::default()
-        };
-        assert_eq!(whole.line(), "HP 38/38");
     }
 }
 

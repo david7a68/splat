@@ -1115,7 +1115,7 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
     let (_, taken) = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
     assert!(matches!(taken, Err(e) if e.contains("no longer at 0 HP")));
     let mut fake = Fake::new(r.clone());
-    act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
+    let _ = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
     assert_eq!(
         (
             fake.writes[0].method.clone(),

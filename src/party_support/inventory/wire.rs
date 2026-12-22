@@ -1,5 +1,5 @@
-//! A party read belongs to the campaign. The character service also needs an editable
-//! character for a write. On an add, omitting the container would give that character the item.
+//! The character service's routes for a campaign's inventory. An add without a container would
+//! give the item to the character that the write needs.
 use super::{Bag, Change, Definition, Item, Service};
 use crate::{auth::Session, library::natural_key};
 use reqwest::{
@@ -18,6 +18,9 @@ const CAMPAIGN: u64 = 618115330;
 const CONTAINER: u64 = 1439493548;
 const CUSTOM: u64 = 988229960;
 const INVALID: &str = "D&D Beyond returned an incomplete inventory. Refresh to try again.";
+const PAGE_SIZE: usize = 1000;
+/// The item list has a full definition for every book shared with the campaign.
+const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Envelope<T> {
@@ -47,98 +50,77 @@ impl Live {
     }
 
     fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<Envelope<T>, String> {
-        let response =
-            self.session.authorize(request)?.send().map_err(
-                |_| "No reply from D&D Beyond. Check the inventory before trying again.",
-            )?;
-        match response.status().as_u16() {
-            200..=299 => {}
+        let reply = self.session.authorize(request)?.send();
+        let reply = reply
+            .map_err(|_| "No reply from D&D Beyond. Check the inventory before trying again.")?;
+        let refused = match reply.status().as_u16() {
+            200..=299 => None,
             401 | 403 => {
-                return Err(
-                    "D&D Beyond denied access. Check your sign-in and campaign permissions.".into(),
-                );
+                Some("D&D Beyond denied access. Check your sign-in and campaign permissions.")
             }
-            429 => return Err("D&D Beyond is limiting requests. Wait before trying again.".into()),
-            _ => return Err("D&D Beyond could not complete the inventory request.".into()),
+            429 => Some("D&D Beyond is limiting requests. Wait before trying again."),
+            _ => Some("D&D Beyond could not complete the inventory request."),
+        };
+        if let Some(refused) = refused {
+            return Err(refused.into());
         }
-        // The item list includes complete definitions for every book shared with the campaign.
-        const MAX_BYTES: u64 = 64 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        response
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| INVALID)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err("The D&D Beyond reply is too large.".into());
-        }
-        let reply: Envelope<T> = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-        if !reply.success {
+        let envelope: Envelope<T> =
+            serde_json::from_reader(std::io::BufReader::new(reply.take(MAX_BYTES)))
+                .map_err(|_| INVALID)?;
+        if !envelope.success {
             return Err("D&D Beyond rejected the inventory request.".into());
         }
-        Ok(reply)
+        Ok(envelope)
     }
 
-    fn get<T: DeserializeOwned>(&self, path: String) -> Result<T, String> {
-        self.send(self.client.get(format!("{BASE}/{path}")))?
-            .data
-            .ok_or_else(|| INVALID.into())
+    fn get<T: DeserializeOwned>(&self, path: String) -> Result<Envelope<T>, String> {
+        self.send(self.client.get(format!("{BASE}/{path}")))
     }
 }
 
 impl Service for Live {
     fn read(&mut self) -> Result<Vec<Item>, String> {
-        let data = self.get(format!("v5/party/inventory/{}", self.campaign))?;
-        inventory(data, self.campaign)
+        let reply = self.get(format!("v5/party/inventory/{}", self.campaign))?;
+        inventory(reply.data.ok_or(INVALID)?, self.campaign)
     }
 
     fn catalog(&mut self) -> Result<Vec<Definition>, String> {
+        let campaign = self.campaign;
         catalog(|page| {
-            self.send(self.client.get(format!(
-                "{BASE}/v5.1/game-data/items?campaignId={}&sharingSetting=2&page={page}&pageSize={PAGE_SIZE}",
-                self.campaign
-            )))
+            self.get(format!(
+                "v5.1/game-data/items?campaignId={campaign}&sharingSetting=2&page={page}&pageSize={PAGE_SIZE}"
+            ))
         })
     }
 
     fn check_character(&mut self, id: u64) -> Result<(), String> {
-        let raw: Value = self.get(format!("v5/character/{id}"))?;
-        if number(&raw["id"]) != Some(id)
-            || number(&raw["campaign"]["id"]) != Some(self.campaign)
-            || raw["canEdit"] != true
-        {
-            return Err(
-                "You need an editable character in this campaign. Refresh the party.".into(),
-            );
-        }
-        Ok(())
+        let raw: Value = self
+            .get(format!("v5/character/{id}"))?
+            .data
+            .ok_or(INVALID)?;
+        let ours = number(&raw["id"]) == Some(id)
+            && number(&raw["campaign"]["id"]) == Some(self.campaign)
+            && raw["canEdit"] == true;
+        let refused = "You need an editable character in this campaign. Refresh the party.";
+        ours.then_some(()).ok_or_else(|| refused.into())
     }
 
     fn write(&mut self, character: u64, change: &Change) -> Result<Vec<u64>, String> {
         let (method, path, body) = mutation(self.campaign, character, change)?;
-        let reply = self.send::<Value>(
-            self.client
-                .request(method, format!("{BASE}/{path}"))
-                .json(&body),
-        )?;
-        let data = reply.data.unwrap_or_default();
-        Ok(data["addItems"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|i| number(&i["id"]))
-            .collect())
+        let request = self.client.request(method, format!("{BASE}/{path}"));
+        let data = self.send::<Value>(request.json(&body))?.data;
+        let data = data.unwrap_or_default();
+        let added = data["addItems"].as_array().into_iter().flatten();
+        Ok(added.filter_map(|item| number(&item["id"])).collect())
     }
 }
 
 fn number(value: &Value) -> Option<u64> {
-    value
-        .as_u64()
-        .or_else(|| value.as_str()?.parse().ok())
-        .filter(|n| *n != 0)
+    let number = value.as_u64().or_else(|| value.as_str()?.parse().ok());
+    number.filter(|number| *number != 0)
 }
 
-// Decode just the fields we display. Keeping the full catalogue in memory also keeps
-// descriptions, action data and modifiers for thousands of items.
+/// Only the fields that show: a full catalogue also has thousands of descriptions.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
@@ -158,16 +140,12 @@ struct Entry {
 impl Entry {
     fn definition(self) -> Definition {
         let detail = [
-            self.filter_type.as_deref(),
-            self.rarity.as_deref(),
-            (self.is_legacy == Some(true)).then_some("Legacy"),
-            (self.is_homebrew == Some(true)).then_some("Homebrew"),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
+            self.filter_type,
+            self.rarity,
+            (self.is_legacy == Some(true)).then(|| "Legacy".into()),
+            (self.is_homebrew == Some(true)).then(|| "Homebrew".into()),
+        ];
+        let detail = detail.into_iter().flatten().filter(|s| !s.is_empty());
         Definition {
             id: self.id,
             kind: self.entity_type_id,
@@ -175,12 +153,10 @@ impl Entry {
             pack: self.is_pack == Some(true),
             container: self.is_container == Some(true),
             name: self.name,
-            detail,
+            detail: detail.collect::<Vec<_>>().join(" · "),
         }
     }
 }
-
-const PAGE_SIZE: usize = 1000;
 
 fn catalog(
     mut load: impl FnMut(usize) -> Result<Envelope<Vec<Entry>>, String>,
@@ -189,23 +165,19 @@ fn catalog(
     let pages = first.pagination.map_or(1, |p| p.total.div_ceil(PAGE_SIZE));
     let mut entries = first.data.ok_or(INVALID)?;
     for page in 1..pages {
-        let more = load(page)?.data.ok_or(INVALID)?;
-        if more.is_empty() {
-            return Err(INVALID.into());
-        }
-        entries.extend(more);
+        entries.extend(
+            load(page)?
+                .data
+                .filter(|more| !more.is_empty())
+                .ok_or(INVALID)?,
+        );
     }
-    let mut definitions = entries
-        .into_iter()
-        .filter(|e| {
-            e.can_be_added_to_inventory == Some(true)
-                && e.entity_type_id != CUSTOM
-                && e.id > 0
-                && e.entity_type_id > 0
-                && !e.name.trim().is_empty()
-        })
-        .map(Entry::definition)
-        .collect::<Vec<_>>();
+    entries.retain(|entry| {
+        entry.can_be_added_to_inventory == Some(true)
+            && entry.entity_type_id != CUSTOM
+            && !entry.name.trim().is_empty()
+    });
+    let mut definitions: Vec<_> = entries.into_iter().map(Entry::definition).collect();
     definitions.sort_by_cached_key(|d| (natural_key(&d.name), d.kind, d.id));
     Ok(definitions)
 }
@@ -225,135 +197,117 @@ pub(super) fn inventory(data: Inventory, campaign: u64) -> Result<Vec<Item>, Str
         let key = (number(&value["valueId"]), number(&value["valueTypeId"]));
         values.entry(key).or_default().push(value);
     }
-    let mut restricted = HashSet::new();
-    for row in data
+    let uses = data
         .party_restrictions
         .into_iter()
-        .chain(data.party_infusions)
-        .flatten()
-    {
-        restricted.insert(number(&row["inventoryMappingId"]).ok_or(INVALID)?);
-    }
-    // Index once. Names and even definitions can repeat, including two bags of the same kind.
+        .chain(data.party_infusions);
+    let in_use: Option<HashSet<_>> =
+        (uses.flatten().map(|row| number(&row["inventoryMappingId"]))).collect();
+    let in_use = in_use.ok_or(INVALID)?;
     let mut ids = HashSet::new();
-    let mut bag_names = HashMap::<String, usize>::new();
-    let mut bags = Vec::new();
+    let mut names = HashMap::<String, usize>::new();
+    let (mut rows, mut bags) = (Vec::new(), Vec::new());
     let mut children = HashMap::<u64, Vec<Item>>::new();
-    let mut rows = Vec::with_capacity(data.party_items.len());
     for raw in data.party_items {
         let id = number(&raw["id"]).ok_or(INVALID)?;
-        let quantity = raw["quantity"]
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or(INVALID)?;
-        let entry = serde_json::from_value::<Entry>(raw["definition"].clone()).ok();
-        let definition = entry.map(Entry::definition);
-        let attributes = values
-            .remove(&(Some(id), number(&raw["entityTypeId"])))
-            .unwrap_or_default();
-        let name = attribute(&attributes, 8)
-            .or_else(|| definition.as_ref().map(|d| d.name.as_str()))
-            .unwrap_or("Unknown item")
-            .to_owned();
-        if !ids.insert(id) {
+        let key = (Some(id), number(&raw["entityTypeId"]));
+        let attributes = values.remove(&key).unwrap_or_default();
+        let (item, bag) = item(id, raw, attributes, in_use.contains(&id))?;
+        let raw = &item.raw[0];
+        let parent = number(&raw["containerEntityId"]).ok_or(INVALID)?;
+        let kind = number(&raw["containerEntityTypeId"]);
+        let loose = kind == Some(CAMPAIGN) && parent == campaign;
+        if !ids.insert(id) || !(loose || (kind == Some(CONTAINER) && !bag)) {
             return Err(INVALID.into());
         }
-        let bag = definition.as_ref().is_some_and(|d| d.container);
-        let parent = number(&raw["containerEntityId"]).ok_or(INVALID)?;
-        let in_bag = match number(&raw["containerEntityTypeId"]) {
-            Some(CAMPAIGN) if parent == campaign => false,
-            Some(CONTAINER) if !bag => true,
-            _ => return Err(INVALID.into()),
-        };
-        let invalid = quantity == 0
-            || definition
-                .as_ref()
-                .is_none_or(|d| d.id == 0 || d.kind == 0 || d.name.trim().is_empty())
-            || (bag && number(&raw["entityTypeId"]) != Some(CONTAINER));
-        let in_use =
-            restricted.contains(&id) || raw["equipped"] == true || raw["isAttuned"] == true;
-        let blocked = if invalid {
-            Some("Check this item on D&D Beyond.")
-        } else if in_use {
-            Some("This item is in use. Release it on D&D Beyond first.")
-        } else if !raw["currency"].is_null()
-            && raw["currency"]
-                .as_object()
-                .is_none_or(|coins| coins.values().any(|v| v != 0 && !v.is_null()))
-        {
-            Some("Move the coins out of this container on D&D Beyond first.")
-        } else {
-            None
-        };
-        let charges = raw["limitedUse"]["maxUses"].as_u64().map(|max| {
-            let spent = raw["limitedUse"]["numberUsed"].as_u64().unwrap_or_default();
-            format!("{} of {max} charges left", max.saturating_sub(spent))
-        });
-        let detail = [charges.as_deref(), attribute(&attributes, 9)]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let item = Item {
-            detail,
-            id,
-            name,
-            quantity,
-            location: None,
-            contents: None,
-            // Contents and coins prevent removal but do not prevent adding another item.
-            can_store: bag && !invalid && !in_use,
-            blocked: blocked.map(str::to_owned),
-            definition,
-            raw: Value::Array(vec![raw, Value::Array(attributes)]).into(),
-        };
         if bag {
-            *bag_names.entry(item.name.to_lowercase()).or_default() += 1;
+            *names.entry(item.name.to_lowercase()).or_default() += 1;
             bags.push(item);
-        } else if in_bag {
-            children.entry(parent).or_default().push(item);
-        } else {
+        } else if loose {
             rows.push(item);
+        } else {
+            children.entry(parent).or_default().push(item);
         }
     }
     let order = |item: &Item| (natural_key(&item.name), item.id);
     rows.sort_by_cached_key(order);
     bags.sort_by_cached_key(order);
     for mut bag in bags {
-        if bag_names[&bag.name.to_lowercase()] > 1
-            || bag.name.eq_ignore_ascii_case("Party inventory")
-            || bag.name.eq_ignore_ascii_case("Loose items")
-        {
+        let name = bag.name.to_lowercase();
+        if names[&name] > 1 || name == "party inventory" || name == "loose items" {
             bag.name = format!("{} #{}", bag.name, bag.id);
         }
-        let mut stacks = children.remove(&bag.id).unwrap_or_default();
+        let (id, name) = (bag.id, bag.name.clone());
+        let mut stacks = children.remove(&id).unwrap_or_default();
+        for stack in &mut stacks {
+            let name = name.clone();
+            stack.location = Some(Bag { id, name });
+        }
+        stacks.sort_by_cached_key(order);
         bag.contents = Some(stacks.len());
         if !stacks.is_empty() && bag.blocked.is_none() {
-            bag.blocked = Some(
-                "To remove this container, empty it first. Move items you want to keep on D&D Beyond.".into(),
-            );
-        }
-        for stack in &mut stacks {
-            stack.location = Some(Bag {
-                id: bag.id,
-                name: bag.name.clone(),
-            });
+            bag.blocked = Some("To remove this container, empty it first. Move items you want to keep on D&D Beyond.".into());
         }
         rows.push(bag);
-        stacks.sort_by_cached_key(order);
         rows.extend(stacks);
     }
-    // A child may arrive before its bag, but never without it.
-    if !children.is_empty() {
-        return Err(INVALID.into());
-    }
-    Ok(rows)
+    // A stack may arrive before its bag, but never without it.
+    children
+        .is_empty()
+        .then_some(rows)
+        .ok_or_else(|| INVALID.into())
 }
 
-fn attribute(values: &[Value], kind: u64) -> Option<&str> {
-    values.iter().find(|v| v["typeId"] == kind)?["value"]
-        .as_str()
-        .filter(|s| !s.is_empty())
+/// One stack, and whether it is a container.
+fn item(id: u64, raw: Value, attributes: Vec<Value>, in_use: bool) -> Result<(Item, bool), String> {
+    let attribute = |kind: u64| {
+        let value = attributes.iter().find(|value| value["typeId"] == kind)?;
+        value["value"].as_str().filter(|words| !words.is_empty())
+    };
+    let quantity = raw["quantity"].as_u64().and_then(|n| n.try_into().ok());
+    let quantity = quantity.ok_or(INVALID)?;
+    let entry = serde_json::from_value::<Entry>(raw["definition"].clone());
+    let definition = entry.ok().map(Entry::definition);
+    let bag = definition.as_ref().is_some_and(|d| d.container);
+    let known = |d: &Definition| d.id > 0 && d.kind > 0 && !d.name.trim().is_empty();
+    let invalid = quantity == 0
+        || !definition.as_ref().is_some_and(known)
+        || (bag && number(&raw["entityTypeId"]) != Some(CONTAINER));
+    let in_use = in_use || raw["equipped"] == true || raw["isAttuned"] == true;
+    let coins = raw["currency"].as_object().into_iter().flatten();
+    let blocked = if invalid {
+        Some("Check this item on D&D Beyond.")
+    } else if in_use {
+        Some("This item is in use. Release it on D&D Beyond first.")
+    } else if coins
+        .into_iter()
+        .any(|(_, coins)| *coins != 0 && !coins.is_null())
+    {
+        Some("Move the coins out of this container on D&D Beyond first.")
+    } else {
+        None
+    };
+    let uses = &raw["limitedUse"];
+    let charges = uses["maxUses"].as_u64().map(|max| {
+        let left = max.saturating_sub(uses["numberUsed"].as_u64().unwrap_or(0));
+        format!("{left} of {max} charges left")
+    });
+    let detail = charges.into_iter().chain(attribute(9).map(str::to_owned));
+    let name = attribute(8).or(definition.as_ref().map(|d| &*d.name));
+    let item = Item {
+        id,
+        name: name.unwrap_or("Unknown item").to_owned(),
+        quantity,
+        location: None,
+        contents: None,
+        // Contents and coins stop a removal, but not an add.
+        can_store: bag && !invalid && !in_use,
+        detail: detail.collect::<Vec<_>>().join(" · "),
+        blocked: blocked.map(str::to_owned),
+        definition,
+        raw: Value::Array(vec![raw, Value::Array(attributes)]).into(),
+    };
+    Ok((item, bag))
 }
 
 impl Item {
@@ -361,7 +315,7 @@ impl Item {
         self.blocked.is_none() && self.contents.is_none() && !self.whole_only()
     }
 
-    /// Editing a custom quantity also replaces the notes and description on D&D Beyond.
+    /// A new count of a custom item would replace its notes and description on D&D Beyond.
     pub fn whole_only(&self) -> bool {
         self.definition.as_ref().is_some_and(|d| d.kind == CUSTOM)
     }
@@ -373,48 +327,34 @@ fn mutation(
     change: &Change,
 ) -> Result<(Method, &'static str, Value), String> {
     let (method, path, mut body) = match change {
-        Change::Add(d, count, bag) if *count > 0 && d.kind != CUSTOM => {
+        Change::Add(d, count, bag) => {
             let (parent, kind) = match bag {
+                Some(_) if d.loose_only() => {
+                    return Err("Add containers and packs to the party inventory.".into());
+                }
+                Some(bag) => (bag.id, CONTAINER),
                 None => (campaign, CAMPAIGN),
-                Some(bag) if bag.id != 0 && !d.loose_only() => (bag.id, CONTAINER),
-                Some(_) => return Err("Add containers and packs to the party inventory.".into()),
             };
-            (
-                Method::POST,
-                "v5/inventory/item",
-                json!({"equipment":[{
-                    "containerEntityId":parent,"containerEntityTypeId":kind,
-                    "entityId":d.id,"entityTypeId":d.kind,"quantity":count
-                }]}),
-            )
+            let body = json!({"equipment": [{
+                "containerEntityId": parent, "containerEntityTypeId": kind,
+                "entityId": d.id, "entityTypeId": d.kind, "quantity": count,
+            }]});
+            (Method::POST, "v5/inventory/item", body)
         }
-        Change::Remove(..) | Change::Set(..) => {
-            let (item, remaining) = change
-                .stack_target()
-                .ok_or("Check the item and quantity before trying again.")?;
-            let id = item.id;
-            let definition = item.definition.as_ref().ok_or(INVALID)?;
-            if item.whole_only() {
-                (
-                    Method::DELETE,
-                    "v5.1/custom/item",
-                    json!({"id":definition.id,"mappingId":id,"partyId":campaign}),
-                )
-            } else if remaining == 0 {
-                (
-                    Method::DELETE,
-                    "v5/inventory/item",
-                    json!({"id":id, "removeContainerContents":false}),
-                )
-            } else {
-                (
-                    Method::PUT,
-                    "v5/inventory/item/quantity",
-                    json!({"id":id,"quantity":remaining}),
-                )
-            }
+        Change::Leave(item, 0) if item.whole_only() => {
+            let id = item.definition.as_ref().map(|d| d.id);
+            let body = json!({"id": id, "mappingId": item.id, "partyId": campaign});
+            (Method::DELETE, "v5.1/custom/item", body)
         }
-        _ => return Err("Check the item and quantity before trying again.".into()),
+        Change::Leave(item, 0) => {
+            let body = json!({"id": item.id, "removeContainerContents": false});
+            (Method::DELETE, "v5/inventory/item", body)
+        }
+        Change::Leave(item, _) if item.whole_only() => return Err(super::CHANGED.into()),
+        Change::Leave(item, left) => {
+            let body = json!({"id": item.id, "quantity": left});
+            (Method::PUT, "v5/inventory/item/quantity", body)
+        }
     };
     body["characterId"] = character.into();
     Ok((method, path, body))
@@ -499,7 +439,7 @@ mod tests {
         let mut pack = definitions[0].clone();
         pack.pack = true;
         assert!(into_bag(pack).is_err());
-        let remove = |n| mutation(45, 63, &Change::Remove(rows[1].clone(), n));
+        let remove = |n: u32| mutation(45, 63, &Change::Leave(rows[1].clone(), 5 - n));
         assert_eq!(
             remove(2).unwrap(),
             (
@@ -516,9 +456,7 @@ mod tests {
                 json!({"characterId":63,"id":72,"removeContainerContents":false})
             )
         );
-        assert!(remove(6).is_err());
-        let set = |n| mutation(45, 63, &Change::Set(rows[1].clone(), n));
-        assert_eq!(set(3).unwrap(), remove(2).unwrap());
+        let set = |n| mutation(45, 63, &Change::Leave(rows[1].clone(), n));
         assert_eq!(
             set(17).unwrap(),
             (
@@ -527,7 +465,6 @@ mod tests {
                 json!({"characterId":63,"id":72,"quantity":17})
             )
         );
-        assert!(set(0).is_err() && set(5).is_err());
     }
 
     #[test]
@@ -535,9 +472,8 @@ mod tests {
         let mut data = entries();
         data["partyItems"][1]["definition"]["entityTypeId"] = json!(988229960);
         let rows = inventory(serde_json::from_value(data).unwrap(), 45).unwrap();
-        let remove = |n| mutation(45, 63, &Change::Remove(rows[1].clone(), n));
+        let remove = |n: u32| mutation(45, 63, &Change::Leave(rows[1].clone(), 5 - n));
         assert!(!rows[1].can_adjust());
-        assert!(mutation(45, 63, &Change::Set(rows[1].clone(), 4)).is_err());
         assert!(remove(1).is_err());
         assert_eq!(
             remove(5).unwrap(),

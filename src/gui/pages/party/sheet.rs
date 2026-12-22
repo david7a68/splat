@@ -243,19 +243,13 @@ pub(super) fn view(
     let editing = root.pages.party.page == SYNC_PAGE;
     if !editing {
         root.pages.party.choose_dice = None;
-    } else if let Some((owner, state)) = root.pages.party.choose_dice
+    } else if let Some((owner, held)) = root.pages.party.choose_dice
         && let Some(sync) = root.app.party.editor_mut(owner)
     {
-        use super::RestOpen;
-        // A conflicting draft is already on screen. Finishing or cancelling
-        // it ends the explanation without starting another rest.
-        let next = match state {
-            RestOpen::Waiting => sync.open_rest(false),
-            RestOpen::OtherForm if sync.recovery_open() => state,
-            RestOpen::Blocked(reason) if sync.action_blocker() == Some(reason) => state,
-            _ => RestOpen::Showing,
-        };
-        root.pages.party.choose_dice = (next != RestOpen::Showing).then_some((owner, next));
+        // The end of the form that held this request also ends the request.
+        let open = sync.recovery_open();
+        let ended = (held && !open) || sync.open_rest(false);
+        root.pages.party.choose_dice = (!ended).then_some((owner, open));
     }
     let tech = format!("party-tech-{selected}");
     if root.pages.party.page == 0
@@ -578,7 +572,7 @@ fn sync_heading(root: &SplatRoot, record: Option<&EntitySnapshot>, window: &Wind
     );
     let permission = sync
         .filter(|s| s.ready())
-        .and_then(|s| s.remote_writable())
+        .map(|s| !s.read_only())
         .or_else(|| record?.source.raw["canEdit"].as_bool());
     let access = match permission {
         Some(true) => "Can edit",

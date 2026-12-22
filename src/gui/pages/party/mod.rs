@@ -15,7 +15,6 @@ use crate::gui::kit::{self, Button, Link};
 use crate::gui::theme::{L, LIST_MEASURE, READER_MEASURE, S, Type, TypeFace, colors};
 use crate::gui::{SplatRoot, icons};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
-use splat_party::combat_sync::view::RestOpen;
 use splat_party_page::PartyHeader;
 
 pub(crate) use by_hand::save_key;
@@ -46,9 +45,8 @@ pub struct State {
     reveal_sync: std::cell::Cell<Option<&'static str>>,
     /// The linked member whose filter and editor are on screen.
     reading: Option<splat_party::party::SheetOwner>,
-    /// A DM screen request follows only this sheet, through a pending read
-    /// or until the DM closes the form which prevented opening the short rest.
-    choose_dice: Option<(splat_party::party::SheetOwner, RestOpen)>,
+    /// The DM screen asked for this sheet's short rest, and whether another open form holds it.
+    choose_dice: Option<(splat_party::party::SheetOwner, bool)>,
     /// Actual room for the shared overview, after its host and scroll bar take their space.
     sheet_width: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// The open caret sections and entries of the sheet, by key.
@@ -154,9 +152,7 @@ pub(crate) fn press_rest(
     open_member(root, id.clone(), cx);
     let party = &mut root.app.party;
     if party.selected_sheet() == Some(id.as_str()) {
-        root.pages.party.choose_dice = party
-            .selected_owner()
-            .map(|owner| (owner, RestOpen::Waiting));
+        root.pages.party.choose_dice = party.selected_owner().map(|owner| (owner, false));
         party.wants_combat_sync = true;
     }
 }

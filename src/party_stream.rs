@@ -4,6 +4,7 @@ use crate::state_context::StateContext;
 use serde_json::Value;
 use std::{
     collections::VecDeque,
+    io::ErrorKind,
     net::{TcpStream, ToSocketAddrs},
     sync::{
         Arc,
@@ -55,94 +56,84 @@ impl Stream {
         let stop = cancel.clone();
         let ctx = ctx.waker();
         thread::spawn(move || {
-            let run = (|| -> Result<Event, ()> {
-                let addr = ("game-log-api-live.dndbeyond.com", 443)
-                    .to_socket_addrs()
-                    .map_err(|_| ())?
-                    .next()
-                    .ok_or(())?;
-                let tcp =
-                    TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|_| ())?;
-                tcp.set_read_timeout(Some(Duration::from_secs(10)))
-                    .map_err(|_| ())?;
-                tcp.set_write_timeout(Some(Duration::from_secs(10)))
-                    .map_err(|_| ())?;
-                let config = tungstenite::protocol::WebSocketConfig::default()
-                    .max_message_size(Some(256 * 1024))
-                    .max_frame_size(Some(256 * 1024));
-                let (request, user) =
-                    crate::auth::stream_request(&session, &campaign).map_err(|_| ())?;
-                let (mut socket, _) =
-                    tungstenite::client_tls_with_config(request, tcp, Some(config), None)
-                        .map_err(|_| ())?;
-                let tcp = match socket.get_mut() {
-                    MaybeTlsStream::Plain(s) => s,
-                    MaybeTlsStream::Rustls(s) => &mut s.sock,
-                    _ => return Err(()),
-                };
-                tcp.set_read_timeout(Some(Duration::from_secs(1)))
-                    .map_err(|_| ())?;
-                if stop.load(Ordering::Relaxed) {
-                    let _ = socket.close(None);
-                    return Ok(Event::Closed);
-                }
-                tx.send(Event::Open).map_err(|_| ())?;
+            let end = listen(&session, &campaign, &stop, |event| {
+                let sent = tx.send(event).map_err(|_| "The reader is gone.")?;
                 ctx.request_repaint();
-                let mut heartbeat = Instant::now();
-                let mut received = Instant::now();
-                let mut seen = VecDeque::new();
-                while !stop.load(Ordering::Relaxed) {
-                    if session.needs_refresh() {
-                        let _ = socket.close(None);
-                        return Ok(Event::Refresh);
-                    }
-                    if heartbeat.elapsed() >= Duration::from_secs(300) {
-                        socket
-                            .send(Message::Text("{\"data\":\"ping\"}".into()))
-                            .map_err(|_| ())?;
-                        heartbeat = Instant::now();
-                    }
-                    if received.elapsed() > Duration::from_secs(345) {
-                        break;
-                    }
-                    match socket.read() {
-                        Ok(Message::Text(text)) => {
-                            received = Instant::now();
-                            if text == "pong" {
-                                continue;
-                            }
-                            let events = decode(&text, &campaign, &user, &mut seen);
-                            if !events.is_empty() {
-                                for event in events {
-                                    tx.send(event).map_err(|_| ())?;
-                                }
-                                ctx.request_repaint();
-                            }
-                        }
-                        Ok(Message::Ping(_)) => {
-                            received = Instant::now();
-                            socket.flush().map_err(|_| ())?;
-                        }
-                        Ok(Message::Pong(_)) => received = Instant::now(),
-                        Ok(Message::Close(_)) => break,
-                        Ok(_) => {}
-                        Err(tungstenite::Error::Io(e))
-                            if matches!(
-                                e.kind(),
-                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                            ) => {}
-                        Err(_) => break,
-                    }
-                }
-                let _ = socket.close(None);
-                Ok(Event::Closed)
-            })();
-            let _ = tx.send(run.unwrap_or(Event::Closed));
+                Ok(sent)
+            });
+            let _ = tx.send(end.unwrap_or(Event::Closed));
             ctx.request_repaint();
         });
         Self { rx, cancel }
     }
 }
+
+type Failed = Box<dyn std::error::Error>;
+
+/// Receive until the stream ends or the reader stops it. It answers with the last event.
+fn listen(
+    session: &Session,
+    campaign: &str,
+    stop: &AtomicBool,
+    tell: impl Fn(Event) -> Result<(), Failed>,
+) -> Result<Event, Failed> {
+    let server = ("game-log-api-live.dndbeyond.com", 443);
+    let address = server.to_socket_addrs()?.next().ok_or("No address.")?;
+    let wait = Duration::from_secs(10);
+    let tcp = TcpStream::connect_timeout(&address, wait)?;
+    tcp.set_read_timeout(Some(wait))?;
+    tcp.set_write_timeout(Some(wait))?;
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(256 * 1024))
+        .max_frame_size(Some(256 * 1024));
+    let (request, user) = crate::auth::stream_request(session, campaign)?;
+    let (mut socket, _) = tungstenite::client_tls_with_config(request, tcp, Some(config), None)
+        .map_err(|error| error.to_string())?;
+    let tcp = match socket.get_mut() {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::Rustls(tls) => &mut tls.sock,
+        _ => return Err("Not a stream that Splat can read.".into()),
+    };
+    tcp.set_read_timeout(Some(Duration::from_secs(1)))?;
+    if !stop.load(Ordering::Relaxed) {
+        tell(Event::Open)?;
+    }
+    let mut heartbeat = Instant::now();
+    let mut received = Instant::now();
+    let mut seen = VecDeque::new();
+    let mut end = Event::Closed;
+    while !stop.load(Ordering::Relaxed) && received.elapsed() <= Duration::from_secs(345) {
+        if session.needs_refresh() {
+            end = Event::Refresh;
+            break;
+        }
+        if heartbeat.elapsed() >= Duration::from_secs(300) {
+            socket.send(Message::Text("{\"data\":\"ping\"}".into()))?;
+            heartbeat = Instant::now();
+        }
+        match socket.read() {
+            Ok(Message::Close(_)) => break,
+            Ok(message) => {
+                received = Instant::now();
+                match message {
+                    Message::Text(text) => {
+                        for event in decode(&text, campaign, &user, &mut seen) {
+                            tell(event)?;
+                        }
+                    }
+                    Message::Ping(_) => socket.flush()?,
+                    _ => {}
+                }
+            }
+            Err(tungstenite::Error::Io(error))
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = socket.close(None);
+    Ok(end)
+}
+
 fn identifier(v: &Value) -> Option<String> {
     v.as_str()
         .map(str::to_owned)
@@ -161,20 +152,23 @@ fn decode(text: &str, campaign: &str, user: &str, seen: &mut VecDeque<String>) -
     if identifier(&v["gameId"]).as_deref() != Some(campaign) {
         return vec![];
     }
-    if v["eventType"] == "dice/roll/fulfilled" {
-        // The history owns roll IDs across socket refreshes. A roll never asks for a sheet.
-        return rolls(&v, campaign, user);
-    }
-    let Some((event, id)) = change(&v) else {
-        return vec![];
+    let changed = match v["eventType"].as_str() {
+        // The history owns the replay guard of rolls. A roll never asks for a sheet.
+        Some("dice/roll/fulfilled") => return rolls(&v, campaign, user),
+        Some("character-sheet/item-shared/fulfilled") => Some("*".to_owned()),
+        Some("character-sheet/character-update/fulfilled") => {
+            let id = identifier(&v["data"]["characterId"]);
+            id.filter(|id| id.parse::<u64>().is_ok_and(|n| n > 0))
+        }
+        _ => None,
     };
-    if duplicate(seen, event) {
-        return vec![];
+    match (identifier(&v["id"]), changed) {
+        (Some(event), Some(id)) if !duplicate(seen, event.clone()) => vec![Event::Changed(id)],
+        _ => vec![],
     }
-    vec![Event::Changed(id)]
 }
 
-/// Sheet changes and dice have different lifetimes but use the same bounded replay guard.
+/// Whether `id` came before. It remembers the last 256.
 pub(crate) fn duplicate(seen: &mut VecDeque<String>, id: String) -> bool {
     if seen.contains(&id) {
         return true;
@@ -186,25 +180,12 @@ pub(crate) fn duplicate(seen: &mut VecDeque<String>, id: String) -> bool {
     false
 }
 
-fn change(v: &Value) -> Option<(String, String)> {
-    let event = identifier(&v["id"])?;
-    if v["eventType"] == "character-sheet/item-shared/fulfilled" {
-        return Some((event, "*".into()));
-    }
-    if v["eventType"] != "character-sheet/character-update/fulfilled" {
-        return None;
-    }
-    let id = identifier(&v["data"]["characterId"])?;
-    id.parse::<u64>().ok().filter(|n| *n > 0)?;
-    Some((event, id))
-}
-
 fn words(value: &Value) -> Option<&str> {
     value.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
-/// The envelope and the roll context can both name a recipient. The sender's
-/// userId never grants access. Reject a conflicting or incomplete address.
+/// The envelope and the roll context can both name a recipient. A roll with a conflicting or
+/// incomplete address does not show. The sender's userId never grants access.
 fn rolls(v: &Value, campaign: &str, user: &str) -> Vec<Event> {
     let data = &v["data"];
     let mut private = false;
@@ -248,74 +229,53 @@ fn rolls(v: &Value, campaign: &str, user: &str) -> Vec<Event> {
         .collect()
 }
 
-/// The notation lists all the dice. The result's values may contain only those kept.
-/// Never deduce advantage from the dice, choose a face, or recompute the total.
+/// The dice and the total are D&D Beyond's words: Splat computes nothing from them.
 fn detail(roll: &Value, private: bool) -> String {
-    let mut parts = Vec::new();
-    if private {
-        parts.push("Private".to_owned());
-    }
-    if let Some(kind) = words(&roll["rollKind"]) {
-        parts.push(kind.to_owned());
-    }
-    let formula = words(&roll["diceNotationStr"]);
-    if let Some(value) = formula {
-        // Keep both faces and the modifier. The service names advantage
-        // explicitly, so the keep code adds no information for these rolls.
-        let shorthand = match words(&roll["rollKind"]) {
-            Some("advantage") => Some("2d20kh1"),
-            Some("disadvantage") => Some("2d20kl1"),
-            _ => None,
-        };
-        let label = shorthand
-            .and_then(|prefix| value.strip_prefix(prefix))
-            .filter(|tail| tail.is_empty() || tail.starts_with(['+', '-']))
-            .map_or_else(|| value.to_owned(), |tail| format!("2d20{tail}"));
-        parts.push(label);
-    }
+    let numbers = |values: &Value| {
+        let numbers = values.as_array().into_iter().flatten();
+        let numbers = numbers.filter_map(|v| v["dieValue"].as_i64().or_else(|| v.as_i64()));
+        numbers
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let kind = words(&roll["rollKind"]);
+    // The kind already says which die counts, so the notation needs no `kh1`.
+    let shorthand = match kind {
+        Some("advantage") => "2d20kh1",
+        Some("disadvantage") => "2d20kl1",
+        _ => "",
+    };
+    let formula = words(&roll["diceNotationStr"]).map(|formula| {
+        let tail = formula
+            .strip_prefix(shorthand)
+            .filter(|_| !shorthand.is_empty());
+        let tail = tail.filter(|tail| tail.is_empty() || tail.starts_with(['+', '-']));
+        tail.map_or_else(|| formula.to_owned(), |tail| format!("2d20{tail}"))
+    });
     let notation = &roll["diceNotation"];
-    let mut dice = Vec::new();
-    for set in notation["set"].as_array().into_iter().flatten() {
-        let values: Vec<_> = set["dice"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|d| d["dieValue"].as_i64().map(|n| n.to_string()))
-            .collect();
-        if !values.is_empty() {
-            let faces = values.join(", ");
-            dice.push(match words(&set["dieType"]) {
-                Some(t) if formula.is_none() => format!("{t} ({faces})"),
-                _ => faces,
-            });
-        }
-    }
+    let sets = notation["set"].as_array().into_iter().flatten();
+    let sets = sets.filter_map(|set| {
+        let faces = Some(numbers(&set["dice"])).filter(|faces| !faces.is_empty())?;
+        let die = words(&set["dieType"]).filter(|_| formula.is_none());
+        Some(die.map_or(faces.clone(), |die| format!("{die} ({faces})")))
+    });
+    let mut dice = sets.collect::<Vec<_>>().join(", ");
     if dice.is_empty() {
-        dice.extend(
-            roll["result"]["values"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_i64().map(|n| n.to_string())),
-        );
+        dice = numbers(&roll["result"]["values"]);
     }
-    if !dice.is_empty() {
-        let faces = dice.join(", ");
-        parts.push(if formula.is_some() {
-            format!("rolled {faces}")
-        } else {
-            faces
-        });
-    }
-    if formula.is_none()
-        && let Some(n) = notation["constant"]
-            .as_i64()
-            .or_else(|| roll["result"]["constant"].as_i64())
-        && n != 0
-    {
-        parts.push(format!("{n:+}"));
-    }
-    parts.join(" · ")
+    let constant = notation["constant"].as_i64();
+    let constant = constant.or_else(|| roll["result"]["constant"].as_i64());
+    let constant = constant.filter(|n| *n != 0 && formula.is_none());
+    let rolled = if formula.is_some() { "rolled " } else { "" };
+    let parts = [
+        private.then(|| "Private".to_owned()),
+        kind.map(str::to_owned),
+        formula,
+        (!dice.is_empty()).then(|| format!("{rolled}{dice}")),
+        constant.map(|n| format!("{n:+}")),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 #[cfg(test)]

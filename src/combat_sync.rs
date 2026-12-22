@@ -2,7 +2,7 @@
 //! value that also changed on D&D Beyond waits as a conflict for the DM's choice.
 use crate::auth::Session;
 use crate::state_context::StateContext;
-use serde_json::{Value, json};
+use serde_json::Value;
 use splat::character::EntitySnapshot;
 use splat_content::recovery;
 use std::{
@@ -847,7 +847,7 @@ impl CombatSync {
 /// Test builds cannot read a live sheet.
 #[cfg(any(test, feature = "test-support"))]
 fn simulated_sheet(character: u64, max_hp: i64, damage: i64, can_edit: bool) -> Remote {
-    let raw = json!({"id":character,"canEdit":can_edit,"removedHitPoints":damage,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[]});
+    let raw = serde_json::json!({"id":character,"canEdit":can_edit,"removedHitPoints":damage,"temporaryHitPoints":0,"deathSaves":{"successCount":0,"failCount":0},"conditions":[]});
     Remote::from_raw(character, max_hp, &raw).expect("simulated sheet")
 }
 
