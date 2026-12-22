@@ -10759,7 +10759,7 @@ mod tests {
                 stated: None,
             })
         };
-        let snapshot = Uuid::new_v4();
+        let snapshot = crate::design::memo::Revised::new(()).revision();
         let level_four = scale(4);
         run.set_reads(snapshot, &groups, &level_four);
         // Counting the CR 5 ally would make the fight Above High. Using the old level-3
@@ -10781,13 +10781,21 @@ mod tests {
             run.arrival_counts.1, work,
             "an unchanged snapshot reuses its result"
         );
-        run.set_reads(Uuid::new_v4(), &groups, &scale(1));
+        run.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &groups,
+            &scale(1),
+        );
         assert_eq!(
             rating(&mut run).0.budgets[0],
             250,
             "a new revision uses the latest levels"
         );
-        run.set_reads(Uuid::new_v4(), &groups, &level_four);
+        run.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &groups,
+            &level_four,
+        );
 
         for (absent, characters, xp) in [(0, 4, 800), (5, 4, 600)] {
             run.fixture_row(absent).present = false;
@@ -10897,13 +10905,21 @@ mod tests {
         Arc::make_mut(&mut watch).sides.set("watch", true);
         Arc::make_mut(&mut watch).sides.set("rivals", false);
         let edited = Arc::new(vec![watch.clone()]);
-        reopened.set_reads(Uuid::new_v4(), &edited, &level_four);
+        reopened.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &edited,
+            &level_four,
+        );
         assert_eq!(
             preview(&mut reopened, &watch),
             (1000, 200),
             "the saved run keeps both sides"
         );
-        run.set_reads(Uuid::new_v4(), &edited, &level_four);
+        run.set_reads(
+            crate::design::memo::Revised::new(()).revision(),
+            &edited,
+            &level_four,
+        );
         run.undo();
         assert_eq!(
             preview(&mut run, &watch),

@@ -514,7 +514,7 @@ impl Snapshot {
             by_id: by_id.collect(),
         };
         let open = runs.open();
-        let is_open = |run: &SavedRunInfo| open.is_some_and(|open| open.id == run.id);
+        let is_open = |run: &SavedRunInfo| open.is_some_and(|open| open.covers(run));
         let on_disk = runs
             .rows()
             .filter(|run| open.is_none_or(|open| !open.covers(run)));

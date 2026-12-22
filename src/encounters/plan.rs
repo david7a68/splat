@@ -401,7 +401,8 @@ impl Encounters {
     /// The discarded group of the plan can come back.
     pub fn group_discard_in_plan(&self) -> Option<&design::acts::Act<Self>> {
         let open = self.group_in_plan && self.group.is_none();
-        self.acts.of(GROUP_DRAFT).filter(|_| open)
+        let mut acts = self.acts.newest_first().filter(|_| open);
+        acts.find(|act| act.object.starts_with(GROUP_DRAFT))
     }
 
     pub fn new_from_plan(&mut self, session: Option<Uuid>) -> PlanOpen {

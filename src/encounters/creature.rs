@@ -224,6 +224,14 @@ impl CreatureDraft {
         if changes.is_empty() {
             return Ok(text);
         }
+        if new {
+            // Here the changes are the whole note: stats, name and creature.
+            changes.rotate_left(1);
+            let owned = ["splat_id", "splat_kind"].map(|key| (key, entry.fields.get(key).cloned()));
+            let all = owned.into_iter().chain(changes);
+            let fields = all.filter_map(|(key, value)| Some((key.into(), value?)));
+            return content::formats::write("new.md", &fields.collect(), now.body.as_str());
+        }
         content::formats::patch_model(&text, &changes)
     }
 
@@ -485,7 +493,8 @@ impl Encounters {
         };
         let home = open(self);
         let (words, undo) = save::discarded(form.title(), false);
-        self.acts.done(CREATURE_DRAFT, words, undo, move |world| {
+        let object = format!("{CREATURE_DRAFT} {:?}", form.id());
+        self.acts.done(object, words, undo, move |world| {
             if world.creature_dirty() {
                 return Err(BLOCKED_BY_CREATURE.into());
             }

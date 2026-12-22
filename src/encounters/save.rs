@@ -377,7 +377,8 @@ impl Encounters {
         }
         let (words, undo) = discarded(&draft.name, gone);
         self.row_acts.clear();
-        self.acts.done(ENCOUNTER_DRAFT, words, undo, move |world| {
+        let object = format!("{ENCOUNTER_DRAFT} {}", draft.id);
+        self.acts.done(object, words, undo, move |world| {
             if world.draft_dirty() {
                 return Err(BLOCKED_BY_DRAFT.into());
             }
@@ -406,7 +407,8 @@ impl Encounters {
         }
         let (words, undo) = discarded(&group.name, gone);
         self.row_acts.clear();
-        self.acts.done(GROUP_DRAFT, words, undo, move |world| {
+        let object = format!("{GROUP_DRAFT} {}", group.id);
+        self.acts.done(object, words, undo, move |world| {
             if world.draft_dirty() {
                 return Err(BLOCKED_BY_DRAFT.into());
             }

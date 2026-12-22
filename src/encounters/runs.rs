@@ -419,7 +419,10 @@ impl Encounters {
             Some(run) if self.open_run_is(&run) => self.go_to_run = Some(RunEntry::Return),
             Some(run) => self.open_saved_run(&run.path, active),
             None => {
-                if let Err(error) = self.open_run(active) {
+                // A fault of the draft is on screen already.
+                if let Err(error) = self.open_run(active)
+                    && self.fault().is_none()
+                {
                     self.fail(error);
                 }
             }

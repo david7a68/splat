@@ -764,7 +764,8 @@ fn accept(root: &mut SplatRoot, list: &List, later: bool) {
         let (times, key) = (roll.times, roll.table.clone());
         vec![Loot::Roll { times, key }.line()]
     } else {
-        roll.results.iter().map(|(_, line)| line.clone()).collect()
+        let rolled = roll.results.iter().take(roll.times as usize);
+        rolled.map(|(_, line)| line.clone()).collect()
     };
     let bad =
         |line: &String| line.trim().is_empty() || matches!(Loot::parse(line), Loot::Roll { .. });
@@ -798,7 +799,8 @@ fn tables(
         return find_table(root, list, catalogue, cx);
     };
     let (key, times, page) = (roll.table.clone(), roll.times, state.page);
-    let (results, replaces) = (roll.results.clone(), roll.replace.is_some());
+    let results = roll.results.iter().take(times as usize).cloned();
+    let (results, replaces) = (results.collect::<Vec<_>>(), roll.replace.is_some());
     let wrong = state.wrong.clone();
     let table = catalogue.table(&key);
     let title = table.map_or_else(|| key.clone(), |table| format!("{key} · {}", table.dice));
@@ -836,9 +838,8 @@ fn tables(
             return;
         };
         roll.times = *number as u32;
-        let more = roll.times as usize;
-        roll.results.truncate(more);
-        let missing = more - roll.results.len();
+        // A count that is typed passes through smaller ones: the results past it stay for it.
+        let missing = (roll.times as usize).saturating_sub(roll.results.len());
         let catalogue = loot_editor::catalogue(&ctx);
         let table = catalogue
             .as_ref()

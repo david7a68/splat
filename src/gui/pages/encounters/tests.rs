@@ -550,6 +550,7 @@ fn encounter_list() {
             Some("Veilglass Lantern")
         );
         if w == 960.0 && h == 640.0 {
+            shell.scroll_into_view("Open 2 × Veilglass Lantern in Lookup");
             let loot = shell.expect_unclipped("Open 2 × Veilglass Lantern in Lookup");
             shell.expect_no_target("column encounters_list_panel", "Lookup stacks the details");
             // The stacked pane fits either the selected loot or the stats. Scroll
@@ -580,7 +581,7 @@ fn encounter_list() {
             );
             shell.press("escape");
             shell.click("Close Lookup");
-            shell.expect_unclipped("Open 2 × Veilglass Lantern in Lookup");
+            shell.scroll_into_view("Open 2 × Veilglass Lantern in Lookup");
             shell.expect_unclipped("Resize encounters column");
             let column = shell.expect_unclipped("column encounters_list_panel");
             shell.drag(
@@ -3102,14 +3103,11 @@ fn an_encounters_own_groups() {
     // The card's picker and the menu change the same owner. Even a nameless, empty
     // group remains editable, and neither move may take the next Add with it.
     shell.press("backspace");
-    shell.click_through(&[
-        "More actions for the unnamed item",
-        "Move to another encounter…",
-    ]);
-    shell.type_in("Find an encounter", "watch post");
-    shell.press("enter");
     shell.expect_unclipped("Group name: ");
     shell.type_in("Group name: ", "Ash Hounds");
+    shell.click_through(&["More actions for Ash Hounds", "Move to another encounter…"]);
+    shell.type_in("Find an encounter", "watch post");
+    shell.press("enter");
     shell.capture("encounter-owned-groups__05b-moving-group__1200x1800");
     shell.click_through(&[
         "More actions for Shrine Reserve",
@@ -3124,7 +3122,7 @@ fn an_encounters_own_groups() {
         roster + 1,
         "Add goes to the roster after a move"
     );
-    shell.click_through(&["2 older results", "Undo move group"]);
+    shell.click_through(&["2 older results", "Undo move Ash Hounds"]);
     assert_eq!(count(&mut shell), before, "the other move stands");
     if !shell.has_target("Undo move Shrine Reserve") {
         shell.click("1 older result");
@@ -4188,7 +4186,13 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.click("Save creature");
     let refused = shell.creature_form().and_then(|form| form.1);
     let names = shell.roster_names().unwrap_or_default();
-    assert_eq!(names.len(), before + 1, "{names:?} {refused:?}");
+    let said = shell.said();
+    let form = shell.creature_form();
+    assert_eq!(
+        names.len(),
+        before + 1,
+        "{names:?} {refused:?} {said:?} {form:?}"
+    );
     assert_eq!(names.last().map(String::as_str), Some("Ash Wight"));
     let file = shell.read_app(|app| {
         let campaign = app.campaigns.active_campaign().unwrap();

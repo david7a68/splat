@@ -224,7 +224,7 @@ fn parts(text: &str) -> (BTreeMap<String, String>, Lines, Vec<(String, Lines)>) 
     (properties, notes, tables)
 }
 
-fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
+pub(super) fn differences(draft: &str, disk: &str) -> Vec<(String, String)> {
     let row_key = row_keys([draft, disk]);
     let ((mine, my_notes, my_tables), (theirs, their_notes, their_tables)) =
         (parts(draft), parts(disk));
@@ -279,7 +279,7 @@ fn note_changes(mine: &[String], theirs: &[String]) -> Vec<String> {
     let only = |lines: &[String], other: &[String], who: &str| -> Vec<String> {
         lines
             .iter()
-            .filter(|line| !other.contains(line))
+            .filter(|line| !other.iter().any(|long| long.starts_with(line.as_str())))
             .map(|line| {
                 let start = other.iter().find(|short| line.starts_with(short.as_str()));
                 let added = start.map_or(line.as_str(), |short| line[short.len()..].trim());

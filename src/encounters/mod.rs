@@ -51,6 +51,8 @@ mod settings;
 mod snapshot;
 #[cfg(any(test, feature = "test-support"))]
 mod testing;
+#[cfg(test)]
+mod tests;
 mod view;
 
 use check::{NameIndex, matching_name, member_problem, shown_as, unread_member_name};
