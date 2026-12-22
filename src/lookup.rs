@@ -27,15 +27,12 @@ pub mod card;
 pub mod embed;
 #[path = "lookup/filters.rs"]
 pub mod filters;
-#[path = "lookup/held.rs"]
-mod held;
 #[path = "lookup/load.rs"]
 mod load;
 #[path = "lookup/panel_view.rs"]
 pub mod panel_view;
 #[path = "lookup/search.rs"]
 mod search;
-pub use held::{HeldEnd, HeldNpc};
 pub use panel_view::*;
 
 pub const SEARCH_NAME: &str = "Search everything";

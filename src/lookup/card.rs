@@ -30,35 +30,24 @@ pub enum Destination {
     Timeline(String),
 }
 
+/// A link that waits for the index. A `relative` one is a path, not a note's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PendingLink {
-    Note {
-        target: String,
-        from: Option<super::NoteFile>,
-    },
-    Relative {
-        path: String,
-        from: Option<super::NoteFile>,
-    },
+pub struct PendingLink {
+    pub target: String,
+    pub relative: bool,
+    pub from: Option<super::NoteFile>,
 }
 
 impl PendingLink {
     pub(crate) fn resolve(&self, index: &ContentIndex) -> Destination {
-        match self {
-            Self::Note { target, from } => index.note_link(target, from.as_ref()),
-            Self::Relative { path, from } => {
-                let from = from.as_ref();
-                match index
-                    .relative_link(path, from)
-                    .map(|link| link.target(index))
-                {
-                    Some(Ok(note)) => index.note_link(&note, from),
-                    Some(Err(words)) => Destination::Nothing { words },
-                    None => Destination::Nothing {
-                        words: path.clone(),
-                    },
-                }
-            }
+        let (words, from) = (self.target.clone(), self.from.as_ref());
+        if !self.relative {
+            return index.note_link(&words, from);
+        }
+        let link = index.relative_link(&words, from);
+        match link.map_or(Err(words), |link| link.target(index)) {
+            Ok(note) => index.note_link(&note, from),
+            Err(words) => Destination::Nothing { words },
         }
     }
 }
@@ -78,8 +67,9 @@ impl Destination {
             None if let Some(event) = splat::content::links::LinkText::of(target).event() => {
                 Self::Timeline(event.to_owned())
             }
-            None => Self::Pending(PendingLink::Note {
+            None => Self::Pending(PendingLink {
                 target: target.to_owned(),
+                relative: false,
                 from: from.cloned(),
             }),
         }
@@ -170,8 +160,8 @@ impl ContentIndex {
         Some(self.object_at(self.position(id)?, None))
     }
 
-    pub fn result_destination(&self, position: usize) -> Destination {
-        self.object_at(position, None)
+    pub fn result_destination(&self, at: usize) -> Destination {
+        self.object_at(at, None)
     }
 
     pub fn entry_link(&self, id: Uuid, path: &str) -> Destination {

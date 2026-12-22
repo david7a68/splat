@@ -2,10 +2,10 @@
 use super::search::{Hit, Matches, Snapshot, WrittenNotes};
 use super::*;
 use crate::history::{Step, Trail};
-use crate::npc_generator::{Generated, OpenCard, Reroll, TableProblem};
-use crate::world::{Nav, Passage, Reader, WorldType, creation::Creations};
+use crate::npc_generator::{Card, Generated, OpenCard, Reroll, TableProblem, Tables};
+use crate::world::{Nav, Passage, Reader, WorldType, creation};
 use splat_content::recovery::Kind;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, TryRecvError};
 
 const RESULTS_SHOWN: usize = 5;
 const RECENT_SHOWN: usize = 5;
@@ -29,38 +29,23 @@ pub enum Shown {
 }
 
 /// What the reader shows, as positions in the index and the written notes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Showing {
     Generated,
     Written(usize),
     Entry(usize),
     Choice,
+    #[default]
     Nothing,
 }
 
+/// `query` is the search that opened the place, empty for a link.
 struct Visit {
     shown: Shown,
-    selected: Option<Selection>,
+    query: String,
+    results_open: bool,
     passage: u64,
     target: Option<Passage>,
-}
-
-/// The result that opened the entry, to find it again in the same search.
-#[derive(Clone)]
-struct Selection {
-    section: Option<usize>,
-    query: String,
-    result: Shown,
-    expanded: bool,
-    open: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RecentRow {
-    pub recent: Shown,
-    pub title: String,
-    pub detail: String,
-    pub shared: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,8 +75,7 @@ pub enum Host {
 /// What the next index or search answer opens.
 enum WaitingFor {
     Id(Uuid),
-    Search,
-    AcceptSearch,
+    Search { accept: bool },
     Link(card::PendingLink, LinkVisit),
 }
 
@@ -104,12 +88,13 @@ enum View {
     TrackersFromClosed,
 }
 
+/// The visit that a link led to, once the link has opened.
 #[derive(Clone, Default)]
 pub struct LinkVisit(Arc<std::sync::OnceLock<(Uuid, u64)>>);
 
 impl LinkVisit {
     pub fn is_current(&self, lookup: &Lookup) -> bool {
-        let here = lookup.current_id().zip(Some(lookup.passage));
+        let here = lookup.current_id().zip(Some(lookup.here.passage));
         here.is_some() && self.0.get().copied() == here
     }
 }
@@ -124,13 +109,26 @@ pub struct GeneratedCard {
     pub sources: Vec<String>,
 }
 
+impl Card for GeneratedCard {
+    fn npc_mut(&mut self) -> &mut Generated {
+        &mut self.npc
+    }
+
+    fn set_tables(&mut self, tables: Tables) {
+        self.sources = tables.sources;
+        self.problems = tables.problems;
+    }
+}
+
+/// `file` is what the row's acts use. A heading that two sections share has none.
 pub struct ResultRow {
     pub title: String,
     pub detail: String,
     pub line: Option<String>,
     pub terms: Vec<String>,
     pub selected: bool,
-    pub to: Option<card::Destination>,
+    pub file: Option<EntryFile>,
+    pub event: Option<String>,
 }
 
 /// The list as drawn. A press on an older list does nothing.
@@ -139,31 +137,6 @@ pub struct Results {
     pub made: u64,
     pub count: usize,
 }
-
-impl Results {
-    pub fn open(self, lookup: &mut Lookup, row: usize) -> bool {
-        let opened = row < self.count && self.preview(lookup, row);
-        if opened {
-            lookup.close_results();
-        }
-        opened
-    }
-
-    pub fn preview(self, lookup: &mut Lookup, row: usize) -> bool {
-        if self != lookup.results() || !lookup.preview_row(row) {
-            return false;
-        }
-        if row >= self.count {
-            lookup.show_all_results();
-            lookup.requested = true;
-        }
-        lookup.remember_result(row);
-        true
-    }
-}
-
-#[derive(PartialEq)]
-pub struct ReaderTarget(Option<Uuid>, Shown);
 
 #[derive(Debug, PartialEq)]
 pub struct Excerpt {
@@ -189,8 +162,47 @@ pub struct OpenEntry {
 enum Search {
     #[default]
     Idle,
-    Pending(Snapshot, mpsc::Receiver<Matches>),
+    Pending(mpsc::Receiver<Matches>),
     Ready(Matches),
+}
+
+/// How the index follows the files.
+#[derive(Default)]
+struct Load {
+    answer: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
+    next: Changed,
+    scope: Option<(Option<Uuid>, Vec<Uuid>)>,
+    checking: Option<mpsc::Receiver<Changed>>,
+    checked: bool,
+    background: Option<StateContext>,
+}
+
+/// The search and what is open. Another campaign starts it again.
+#[derive(Default)]
+pub struct Here {
+    query: String,
+    search: Search,
+    pub place: Option<world::SuggestedPlace>,
+    pub create_error: Option<String>,
+    /// An act of the DM changed the results, so the list shows the open row.
+    pub requested: bool,
+    results_open: bool,
+    pub show_all: bool,
+    highlight: Option<usize>,
+    written: Arc<design::memo::Revised<WrittenNotes>>,
+    open: Showing,
+    npc_shown: bool,
+    /// The search that opened it.
+    found_by: String,
+    /// The reader goes to the first match in the written note.
+    pub jump_written: bool,
+    passage: u64,
+    target: Option<Passage>,
+    trail: Trail<Visit>,
+    /// The search opened this, so its next answer takes the same step in the history.
+    typed: bool,
+    waiting_for: Option<WaitingFor>,
+    tracker_focus: Option<(Uuid, String)>,
 }
 
 pub struct Lookup {
@@ -198,47 +210,18 @@ pub struct Lookup {
     pub open: bool,
     host: Host,
     view: View,
-    pub reader: Reader,
-    held: HeldNpc,
-    generated_shown: bool,
-    pub create_error: Option<String>,
-    // The index, and the files that it follows.
-    index: Option<Arc<ContentIndex>>,
-    pending: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
-    next: Changed,
-    pub error: Option<String>,
-    scope: Option<(Option<Uuid>, Vec<Uuid>)>,
-    campaign: Option<Campaign>,
-    pub files_changed: bool,
-    checking: Option<mpsc::Receiver<Changed>>,
-    files_checked: bool,
-    written: Arc<design::memo::Revised<WrittenNotes>>,
-    // The search.
-    query: String,
-    search: Search,
-    background: Option<StateContext>,
-    pub search_place: Option<world::SuggestedPlace>,
-    /// The results changed by an act of the DM, so the list shows the open row.
-    pub requested: bool,
     pub focus_search: SearchFocus,
-    results_open: bool,
-    show_all: bool,
-    selected: Option<Selection>,
-    highlight: Option<usize>,
-    // What is open.
-    current: Option<usize>,
-    reading_written: Option<usize>,
-    /// The reader goes to the first match in the written note.
-    pub jump_written: bool,
-    trail: Trail<Visit>,
-    passage: u64,
+    pub reader: Reader,
+    pub npc: Option<OpenCard<GeneratedCard>>,
+    discarded: Option<GeneratedCard>,
+    index: Option<Arc<ContentIndex>>,
+    pub error: Option<String>,
+    campaign: Option<Campaign>,
+    load: Load,
+    pub here: Here,
     visits: world::passage::Visits,
-    target: Option<Passage>,
-    /// The search opened this entry, so its next answer takes the same step in the history.
-    typed_shown: bool,
-    waiting_for: Option<WaitingFor>,
-    tracker_focus: Option<(Uuid, String)>,
-    // What the app opens elsewhere.
+    // What the app does next.
+    pub files_changed: bool,
     pub open_in_library: Option<OpenEntry>,
     pub open_written: Option<(WrittenIn, Option<Excerpt>)>,
     pub library_draft: bool,
@@ -253,6 +236,35 @@ impl Default for Lookup {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl Lookup {
+    pub fn busy(&self) -> bool {
+        !self.load.checked || self.updating_index() || self.read_in_flight()
+    }
+
+    fn read_in_flight(&self) -> bool {
+        self.load.answer.is_some() || self.load.checking.is_some() || self.search_pending()
+    }
+
+    pub fn wait_for_load(&mut self) -> bool {
+        if let Search::Pending(answer) = &mut self.here.search {
+            crate::state_context::wait_for_answer(answer);
+        }
+        if let Some(checking) = &mut self.load.checking {
+            crate::state_context::wait_for_answer(checking);
+        }
+        if let Some(pending) = &mut self.load.answer {
+            crate::state_context::wait_for_answer(pending);
+        }
+        self.read_in_flight()
+    }
+
+    pub fn stop_reading(&mut self) {
+        self.load.answer = Some(mpsc::channel().1);
+        self.index = None;
+    }
+}
+
 /// The index: read in the background, and again when a file changed.
 impl Lookup {
     pub fn with_world_notes(notes: &world::texts::WorldNotes) -> Self {
@@ -261,40 +273,17 @@ impl Lookup {
             open: false,
             host: Default::default(),
             view: Default::default(),
-            reader: notes.reader(),
-            held: Default::default(),
-            generated_shown: false,
-            create_error: None,
-            index: None,
-            pending: None,
-            next: Default::default(),
-            error: None,
-            scope: None,
-            campaign: None,
-            files_changed: false,
-            checking: None,
-            files_checked: false,
-            written: Default::default(),
-            query: String::new(),
-            search: Default::default(),
-            background: None,
-            search_place: None,
-            requested: false,
             focus_search: Default::default(),
-            results_open: false,
-            show_all: false,
-            selected: None,
-            highlight: None,
-            current: None,
-            reading_written: None,
-            jump_written: false,
-            trail: Default::default(),
-            passage: 0,
+            reader: notes.reader(),
+            npc: None,
+            discarded: None,
+            index: None,
+            error: None,
+            campaign: None,
+            load: Default::default(),
+            here: Default::default(),
             visits: Default::default(),
-            target: None,
-            typed_shown: false,
-            waiting_for: None,
-            tracker_focus: None,
+            files_changed: false,
             open_in_library: None,
             open_written: None,
             library_draft: false,
@@ -304,37 +293,7 @@ impl Lookup {
     }
 
     pub fn updating_index(&self) -> bool {
-        self.pending.is_some() || self.next != Changed::Nothing
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn busy(&self) -> bool {
-        !self.files_checked || self.updating_index() || self.read_in_flight()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn read_in_flight(&self) -> bool {
-        self.pending.is_some() || self.checking.is_some() || self.search_pending()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn wait_for_load(&mut self) -> bool {
-        if let Search::Pending(_, answer) = &mut self.search {
-            crate::state_context::wait_for_answer(answer);
-        }
-        if let Some(checking) = &mut self.checking {
-            crate::state_context::wait_for_answer(checking);
-        }
-        if let Some(pending) = &mut self.pending {
-            crate::state_context::wait_for_answer(pending);
-        }
-        self.read_in_flight()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn stop_reading(&mut self) {
-        self.pending = Some(mpsc::channel().1);
-        self.index = None;
+        self.load.answer.is_some() || self.load.next != Changed::Nothing
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
@@ -351,68 +310,59 @@ impl Lookup {
     }
 
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
-        self.background = Some(ctx.clone());
-        let active = campaigns.active_campaign();
-        if !self.files_checked {
+        self.load.background = Some(ctx.clone());
+        if !std::mem::replace(&mut self.load.checked, true) {
             let index = self.index.clone();
-            self.checking = index.map(|index| ctx.background(move || index.changed_on_disk()));
+            self.load.checking = index.map(|index| ctx.background(move || index.changed_on_disk()));
         }
-        self.files_checked = true;
-        if let Some(changed) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.checking = None;
+        let changed = self.load.checking.as_ref().map(mpsc::Receiver::try_recv);
+        if let Some(Ok(changed)) = changed {
+            self.load.checking = None;
             self.files_changed |= changed != Changed::Nothing;
-            self.next.add(changed);
+            self.load.next.add(changed);
         }
-        let id = active.as_ref().map(|c| c.id);
-        if self.campaign.as_ref().map(|c| c.id) != id {
+        let active = campaigns.active_campaign();
+        let id = active.as_ref().map(|campaign| campaign.id);
+        if self.campaign.as_ref().map(|campaign| campaign.id) != id {
             self.leave_campaign(id);
         }
         self.campaign = active;
-        let scope = (id, campaigns.modules().iter().map(|m| m.id).collect());
-        if self.scope.as_ref() != Some(&scope) {
-            self.scope = Some(scope);
-            self.next = Changed::Nothing;
+        let scope = Some((id, campaigns.modules().iter().map(|m| m.id).collect()));
+        if self.load.scope != scope {
+            self.load.scope = scope;
+            self.load.next = Changed::Nothing;
             self.start_load(ctx, campaigns);
         }
-        match self.pending.as_ref().map(mpsc::Receiver::try_recv) {
-            Some(Ok(Ok(index))) => {
-                self.pending = None;
-                let file = self.current_file();
-                self.current = file.and_then(|file| file.position_in(&index));
-                self.reader.drop_choice();
-                self.index = Some(Arc::new(index));
-                self.check_passage();
-                self.restart_search();
-                self.error = None;
-                if self.next == Changed::Nothing {
-                    self.finish_waiting();
-                }
-            }
-            Some(Ok(Err(error))) => {
-                self.pending = None;
-                self.error = Some(error);
-            }
-            Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                self.pending = None;
-                self.error = Some("Reading stopped.".into());
-            }
-            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
+        let answer = self.load.answer.as_ref().map(mpsc::Receiver::try_recv);
+        if let Some(Ok(_) | Err(TryRecvError::Disconnected)) = answer {
+            self.load.answer = None;
         }
-        match std::mem::take(&mut self.next) {
+        match answer {
+            Some(Ok(Ok(index))) => self.take_index(index),
+            Some(Ok(Err(error))) => self.error = Some(error),
+            Some(Err(TryRecvError::Disconnected)) => self.error = Some("Reading stopped.".into()),
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+        match std::mem::take(&mut self.load.next) {
             Changed::Nothing => {}
-            Changed::Everything => self.start_load(ctx, campaigns),
-            Changed::Notes(files) if self.pending.is_some() => self.next = Changed::Notes(files),
-            Changed::Notes(files) => match &self.index {
+            Changed::Notes(files) if self.load.answer.is_some() => {
+                self.load.next = Changed::Notes(files);
+            }
+            Changed::Notes(files) => match self.index.clone() {
                 Some(index)
                     if index.modules == campaigns.modules() && index.campaign == self.campaign =>
                 {
-                    let index = Arc::clone(index);
-                    self.pending = Some(ctx.background(move || index.follow_files(&files)));
+                    self.load.answer = Some(ctx.background(move || index.follow_files(&files)));
                 }
                 _ => self.start_load(ctx, campaigns),
             },
+            Changed::Everything => self.start_load(ctx, campaigns),
         }
-        self.finish_search();
+        if let Search::Pending(answer) = &self.here.search
+            && let Ok(found) = answer.try_recv()
+        {
+            self.keep_matches(found);
+        }
     }
 
     fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
@@ -420,54 +370,60 @@ impl Lookup {
         let id = |campaign: &Option<Campaign>| campaign.as_ref().map(|c| c.id);
         let before = self.index.clone();
         let before = before.filter(|index| id(&index.campaign) == id(&campaign));
-        self.pending = Some(ctx.background(move || {
+        self.load.answer = Some(ctx.background(move || {
             ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())
         }));
     }
 
+    fn take_index(&mut self, index: ContentIndex) {
+        if let Showing::Entry(at) = self.here.open {
+            let file = self.index.as_ref().and_then(|index| index.entry_file(at));
+            let at = file.and_then(|file| file.position_in(&index));
+            self.here.open = at.map_or(Showing::Nothing, Showing::Entry);
+        }
+        self.reader.drop_choice();
+        self.index = Some(Arc::new(index));
+        self.error = None;
+        self.check_target();
+        self.restart_search();
+        if self.load.next == Changed::Nothing {
+            self.finish_waiting();
+        }
+    }
+
     pub fn files_written(&mut self, changed: Changed) {
-        self.next.add(changed);
+        self.load.next.add(changed);
     }
 
     pub fn check_files(&mut self) {
-        self.files_checked = false;
+        self.load.checked = false;
     }
 
     pub fn refresh(&mut self) {
-        self.next.add(Changed::Everything);
+        self.files_written(Changed::Everything);
     }
 
     fn leave_campaign(&mut self, to: Option<Uuid>) {
-        self.tracker_focus = None;
-        self.held.campaign_changed(to);
-        if self.scope.is_some() {
+        self.discarded.take_if(|card| Some(card.campaign) != to);
+        if self.load.scope.is_some() {
             self.index = None;
             self.error = None;
-            self.waiting_for = None;
-            self.replace_query("");
-            self.trail = Trail::default();
-            self.current = None;
-            self.reading_written = None;
-            self.written = Default::default();
-            self.selected = None;
-            self.highlight = None;
-            self.typed_shown = false;
-            self.open_written = None;
-            self.open_in_library = None;
-            self.open_world_repair = None;
+            self.here = Here::default();
         }
         self.reader.keep_log_lines();
     }
 
     pub fn set_written(&mut self, written: Vec<Written>) {
-        let place = self.reading_written.and_then(|at| self.written_at(at));
-        let place = place.map(|note| note.place.clone());
-        self.written = Arc::new(design::memo::Revised::new(WrittenNotes::new(written)));
-        self.reading_written = place.and_then(|place| self.written.at.get(&place).copied());
-        if let Some(ctx) = &self.background
-            && self.written.notes.len() > crate::body_search::INLINE_LIMIT
+        let place = self.place_of(self.here.open);
+        let written = Arc::new(design::memo::Revised::new(WrittenNotes::new(written)));
+        self.here.written = written.clone();
+        if let Showing::Written(_) = self.here.open {
+            let to = place.and_then(|place| self.find(&place));
+            self.here.open = to.unwrap_or_default();
+        }
+        if let Some(ctx) = &self.load.background
+            && written.notes.len() > crate::body_search::INLINE_LIMIT
         {
-            let written = self.written.clone();
             ctx.background(move || written.prepare());
         }
         self.restart_search();
@@ -475,54 +431,49 @@ impl Lookup {
 
     /// `false` when a note is new, so the caller sends the whole list.
     pub fn replace_written(&mut self, changes: Vec<Written>) -> bool {
-        let places = &self.written.at;
-        let at: Option<Vec<usize>> = changes
-            .iter()
-            .map(|note| places.get(&note.place).copied())
-            .collect();
-        let Some(at) = at else {
+        let places = changes.iter().map(|note| &note.place);
+        let places = places.map(|place| self.here.written.at.get(place).copied());
+        let Some(places) = places.collect::<Option<Vec<usize>>>() else {
             return false;
         };
-        let before = self.written.revision();
-        Arc::make_mut(&mut self.written).revise(|written| {
+        let before = self.written_revision();
+        Arc::make_mut(&mut self.here.written).revise(|written| {
             let mut changed = false;
-            for (at, note) in at.into_iter().zip(changes) {
+            for (at, note) in places.into_iter().zip(changes) {
                 changed |= written.replace(at, note);
             }
             changed.into()
         });
-        if self.written.revision() != before {
+        if self.written_revision() != before {
             self.restart_search();
         }
         true
     }
 
     pub fn written_at(&self, at: usize) -> Option<&Written> {
-        self.written.notes.get(at)
+        self.here.written.notes.get(at)
     }
 
     pub fn written_revision(&self) -> design::memo::Revision {
-        self.written.revision()
+        self.here.written.revision()
     }
 
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        let Some(active) = self.campaign.as_ref() else {
+        let Some(campaign) = &self.campaign else {
             return;
         };
-        if drafts.campaign() != Some(active.id) {
+        if drafts.campaign() != Some(campaign.id) {
             return;
         }
         let index = self.index.as_deref();
         self.reader
-            .recover(drafts, Kind::LOOKUP_READER, active, index);
-        let campaign = active.id;
+            .recover(drafts, Kind::LOOKUP_READER, campaign, index);
+        let id = campaign.id;
         let (draft, work) = drafts.claim::<GeneratedCard>(&self.draft_editor, Kind::LOOKUP_NPC);
-        if let Some(card) = work.filter(|card| card.campaign == campaign)
-            && !self.held.is_held()
-        {
+        if let Some(card) = work.filter(|card| card.campaign == id && self.npc.is_none()) {
             self.keep_generated(card);
         }
-        draft.changes(drafts, self.held.is_held(), || self.held.card());
+        draft.changes(drafts, self.npc.is_some(), || self.generated_card());
     }
 }
 
@@ -556,7 +507,7 @@ impl Lookup {
         if resume {
             return;
         }
-        if self.current.is_none() || !self.query.is_empty() {
+        if self.here.open == Showing::Nothing || !self.here.query.is_empty() {
             self.open_results();
         } else {
             self.close_results();
@@ -576,9 +527,7 @@ impl Lookup {
         match (self.place(), self.view) {
             (Place::Arranged, _) => return,
             (Place::Panel, View::TrackersFromClosed) => return self.close(),
-            (_, View::TrackersOverLookup | View::TrackersFromClosed) if self.drawn() => {
-                return self.back_from_trackers();
-            }
+            _ if self.on_trackers() => return self.back_from_trackers(),
             (Place::Closed, _) => {
                 self.open = true;
                 self.view = View::TrackersFromClosed;
@@ -586,8 +535,8 @@ impl Lookup {
             _ => self.view = View::TrackersOverLookup,
         }
         self.focus_search = SearchFocus::Keep;
-        self.tracker_focus = None;
-        self.waiting_for = None;
+        self.here.tracker_focus = None;
+        self.here.waiting_for = None;
     }
 
     pub fn show_trackers(&mut self) {
@@ -615,9 +564,9 @@ impl Lookup {
     }
 
     pub fn close(&mut self) {
-        self.waiting_for = None;
+        self.here.waiting_for = None;
+        self.here.typed = false;
         self.focus_search = SearchFocus::Keep;
-        self.typed_shown = false;
         if self.place() != Place::Tile {
             self.view = View::Lookup;
         }
@@ -625,13 +574,13 @@ impl Lookup {
     }
 
     pub fn trackers_hold_something(&self) -> bool {
-        self.showing() != Showing::Nothing || !self.query.is_empty()
+        self.showing() != Showing::Nothing || !self.here.query.is_empty()
     }
 
     pub fn back_from_trackers(&mut self) {
         self.view = View::Lookup;
         self.focus_search = SearchFocus::Selected;
-        self.typed_shown = false;
+        self.here.typed = false;
     }
 
     pub fn open_tracker_history(&mut self, note: Uuid, key: String) {
@@ -639,17 +588,18 @@ impl Lookup {
             return;
         };
         self.open_position(at);
-        self.trail.leave(Some(Visit {
+        self.here.trail.leave(Some(Visit {
             shown: Shown::Tracker(note, key.clone()),
-            selected: None,
+            query: String::new(),
+            results_open: false,
             passage: 0,
             target: None,
         }));
-        self.tracker_focus = Some((note, key));
+        self.here.tracker_focus = Some((note, key));
     }
 
     pub fn take_tracker_focus(&mut self) -> Option<(Uuid, String)> {
-        self.tracker_focus.take()
+        self.here.tracker_focus.take()
     }
 }
 
@@ -658,17 +608,11 @@ impl Lookup {
     pub fn showing(&self) -> Showing {
         if !self.reader.link_choices().is_empty() {
             Showing::Choice
-        } else if self.generated_shown && self.held.is_held() {
+        } else if self.here.npc_shown && self.npc.is_some() {
             Showing::Generated
-        } else if let Some(at) = self.reading_written {
-            Showing::Written(at)
         } else {
-            self.current.map_or(Showing::Nothing, Showing::Entry)
+            self.here.open
         }
-    }
-
-    fn reads(&self) -> bool {
-        matches!(self.showing(), Showing::Entry(_) | Showing::Written(_))
     }
 
     fn place_of(&self, showing: Showing) -> Option<Shown> {
@@ -684,86 +628,69 @@ impl Lookup {
         match place {
             Shown::Tracker(..) => None,
             Shown::Entry(file) => file.position_in(self.index.as_ref()?).map(Showing::Entry),
-            Shown::Written(place) => self.written.at.get(place).copied().map(Showing::Written),
-            Shown::Card => self.held.is_held().then_some(Showing::Generated),
+            Shown::Written(place) => {
+                let at = self.here.written.at.get(place).copied();
+                at.map(Showing::Written)
+            }
+            Shown::Card => self.npc.is_some().then_some(Showing::Generated),
         }
     }
 
     fn visit(&self) -> Option<Visit> {
+        let here = &self.here;
         Some(Visit {
             shown: self.place_of(self.showing())?,
-            selected: self.selected.clone(),
-            passage: self.passage,
-            target: self.target.clone(),
+            query: here.found_by.clone(),
+            results_open: here.results_open && !here.found_by.is_empty(),
+            passage: here.passage,
+            target: here.target.clone(),
         })
     }
 
     fn land(&mut self, to: Showing) {
-        self.passage = 0;
-        self.target = None;
-        self.selected = None;
-        self.highlight = None;
-        self.jump_written = false;
-        self.waiting_for = None;
+        let here = &mut self.here;
+        here.passage = 0;
+        here.target = None;
+        here.found_by.clear();
+        here.highlight = None;
+        here.jump_written = false;
+        here.waiting_for = None;
+        here.npc_shown = to == Showing::Generated;
         self.reader.drop_choice();
-        self.generated_shown = to == Showing::Generated;
-        if to != Showing::Generated {
-            self.tracker_focus = None;
-            self.reading_written = None;
+        if !here.npc_shown {
+            here.tracker_focus = None;
+            here.open = to;
         }
-        match to {
-            Showing::Entry(at) => {
-                self.current = Some(at);
-                if let Some(id) = self.current_id() {
-                    self.passage = self.visits.resume(self.index_campaign(), id);
-                }
-            }
-            Showing::Written(at) => self.reading_written = Some(at),
-            _ => {}
+        if let Some(id) = self.current_id() {
+            self.here.passage = self.visits.resume(self.index_campaign(), id);
         }
     }
 
-    fn show_now(&mut self, to: Showing) -> bool {
-        self.typed_shown = false;
-        let here = self.visit();
-        let changed = here.as_ref().map(|visit| &visit.shown) != self.place_of(to).as_ref();
-        if changed {
-            self.trail.leave(here);
-        }
-        self.land(to);
-        changed
+    fn show_now(&mut self, to: Showing, again: bool) {
+        self.here.typed = false;
+        self.show_typed(to, again);
+        self.here.typed = false;
     }
 
     /// `again` takes a step in the history also when the same note is open.
     fn show_typed(&mut self, to: Showing, again: bool) {
-        if !self.typed_shown && !(again && self.showing() == to) {
-            self.typed_shown = self.show_now(to);
-            return;
+        if !self.here.typed {
+            let from = self.visit();
+            let place = from.as_ref().map(|visit| &visit.shown);
+            if again || place != self.place_of(to).as_ref() {
+                self.here.typed = true;
+                self.here.trail.leave(from);
+            }
         }
-        if !self.typed_shown {
-            self.trail.leave(self.visit());
-        }
-        self.typed_shown = true;
         self.land(to);
     }
 
-    fn show_nothing_typed(&mut self) {
-        if !self.reads() {
-            return;
-        }
-        if !self.typed_shown {
-            self.trail.leave(self.visit());
-            self.typed_shown = true;
-        }
-        self.show_nothing();
-    }
-
+    /// Clears what was read. The generated NPC stays.
     fn show_nothing(&mut self) {
-        self.current = None;
-        self.reading_written = None;
-        self.selected = None;
-        self.highlight = None;
-        self.reader.clear();
+        if let Showing::Entry(_) | Showing::Written(_) = self.showing() {
+            self.show_typed(Showing::Nothing, false);
+            self.reader.clear();
+        }
     }
 
     pub fn can_return_to_tab(&self) -> bool {
@@ -776,7 +703,7 @@ impl Lookup {
         } else if self.showing() == Showing::Choice {
             step == Step::Back
         } else {
-            self.trail.peek(step).is_some()
+            self.here.trail.peek(step).is_some()
         }
     }
 
@@ -790,65 +717,55 @@ impl Lookup {
         if self.showing() == Showing::Choice {
             return self.reader.drop_choice();
         }
-        let next = self.trail.peek(step).map(|visit| &visit.shown);
-        if let Some(Shown::Tracker(note, key)) = next {
-            self.tracker_focus = Some((*note, key.clone()));
-            let _ = self.trail.go(step, None, |_| Some(()));
-            self.waiting_for = None;
+        let mut trail = std::mem::take(&mut self.here.trail);
+        if let Some(Shown::Tracker(note, key)) = trail.peek(step).map(|visit| &visit.shown) {
+            self.here.tracker_focus = Some((*note, key.clone()));
+            trail.go(step, None, |_| Some(()));
+            self.here.trail = trail;
+            self.here.waiting_for = None;
             self.view = View::TrackersOverLookup;
             return;
         }
-        let here = self.visit();
-        let mut trail = std::mem::take(&mut self.trail);
-        let landed = trail.go(step, here, |visit| self.find(&visit.shown));
-        self.trail = trail;
+        let landed = trail.go(step, self.visit(), |visit| self.find(&visit.shown));
+        self.here.trail = trail;
         let Some((visit, to)) = landed else {
             return;
         };
-        self.typed_shown = false;
+        self.here.typed = false;
         self.land(to);
-        self.passage = visit.passage;
-        if let (Showing::Entry(_), Some(id)) = (to, self.current_id()) {
+        if let Some(id) = self.current_id() {
             let campaign = self.index_campaign();
-            self.visits.restore(campaign, id, self.passage);
+            self.visits.restore(campaign, id, visit.passage);
         }
-        self.target = visit.target;
-        self.check_passage();
-        self.selected = visit.selected;
-        self.results_open = self.selected.as_ref().is_some_and(|row| row.open);
-        let query = self.selected.as_ref().map(|row| row.query.clone());
-        self.replace_query(&query.unwrap_or_default());
+        self.here.passage = visit.passage;
+        self.here.target = visit.target;
+        self.check_target();
+        self.replace_query(&visit.query);
+        self.here.found_by = visit.query;
+        self.here.results_open = visit.results_open;
     }
 
-    pub fn recent(&self) -> Vec<RecentRow> {
+    /// The entries and notes opened last, with a title and a detail.
+    pub fn recent(&self) -> Vec<(Shown, String, String)> {
         let here = self.place_of(self.showing());
-        let mut found: Vec<RecentRow> = Vec::new();
-        for visit in self.trail.ahead(Step::Back).take(RECENT_LOOKS) {
+        let mut found: Vec<(Shown, String, String)> = Vec::new();
+        for visit in self.here.trail.ahead(Step::Back).take(RECENT_LOOKS) {
             let place = &visit.shown;
-            if Some(place) == here.as_ref() || found.iter().any(|row| row.recent == *place) {
+            if Some(place) == here.as_ref() || found.iter().any(|(other, ..)| other == place) {
                 continue;
             }
             let (title, detail) = match (self.find(place), &self.index) {
-                (Some(Showing::Entry(at)), Some(index)) => (
-                    index.name_of(&index.items[at]).to_owned(),
-                    index.result_detail(at),
-                ),
+                (Some(Showing::Entry(at)), Some(index)) => {
+                    let title = index.name_of(&index.items[at]).to_owned();
+                    (title, index.result_detail(at))
+                }
                 (Some(Showing::Written(at)), _) => {
-                    let note = &self.written.notes[at];
+                    let note = &self.here.written.notes[at];
                     (note.title.clone(), note.detail.clone())
                 }
                 _ => continue,
             };
-            let mut shared = false;
-            for row in found.iter_mut().filter(|row| row.title == title) {
-                (row.shared, shared) = (true, true);
-            }
-            found.push(RecentRow {
-                recent: place.clone(),
-                title,
-                detail,
-                shared,
-            });
+            found.push((place.clone(), title, detail));
             if found.len() == RECENT_SHOWN {
                 break;
             }
@@ -857,23 +774,26 @@ impl Lookup {
     }
 
     pub fn open_recent(&mut self, recent: &Shown) {
-        let last = self.trail.peek(Step::Back).map(|visit| &visit.shown);
-        if last == Some(recent) && self.place_of(self.showing()).is_none() {
+        let last = self.here.trail.peek(Step::Back).map(|visit| &visit.shown);
+        if last == Some(recent) && self.showing() == Showing::Nothing {
             self.go(Step::Back);
             self.replace_query("");
-            self.selected = None;
+            self.here.found_by.clear();
         } else if let Some(to) = self.find(recent) {
-            self.show_now(to);
+            self.show_now(to, false);
         }
-        self.results_open = false;
+        self.here.results_open = false;
+    }
+
+    fn open_item(&self) -> Option<&Arc<Item>> {
+        match self.here.open {
+            Showing::Entry(at) => self.index.as_ref()?.items.get(at),
+            _ => None,
+        }
     }
 
     pub fn current_id(&self) -> Option<Uuid> {
-        Some(self.index.as_ref()?.items.get(self.current?)?.entry.id)
-    }
-
-    fn current_file(&self) -> Option<EntryFile> {
-        self.index.as_ref()?.entry_file(self.current?)
+        Some(self.open_item()?.entry.id)
     }
 
     fn index_campaign(&self) -> Option<Uuid> {
@@ -881,78 +801,56 @@ impl Lookup {
     }
 
     pub fn passage(&self) -> u64 {
-        self.passage
+        self.here.passage
     }
 
-    fn jump_passage(&mut self) {
-        if let Some(id) = self.current_id() {
+    fn jump_to(&mut self, target: Option<Passage>) {
+        self.here.target = target;
+        if self.here.target.is_some()
+            && let Some(id) = self.current_id()
+        {
             let campaign = self.index_campaign();
-            self.passage = self.visits.jump(campaign, id, std::convert::identity);
-            self.check_passage();
+            self.here.passage = self.visits.jump(campaign, id, std::convert::identity);
+            self.check_target();
         }
     }
 
-    fn check_passage(&mut self) {
-        use crate::note_draft::headings::LinkHeading;
-        let heading = self.target.as_ref().and_then(Passage::heading);
-        let Some(heading) = heading.filter(|words| !words.starts_with('^')) else {
-            return;
-        };
-        let found = || {
-            let (index, at) = (self.index.as_ref()?, self.current?);
-            let (item, mut file) = (index.items.get(at)?, index.entry_file(at)?);
-            file.heading = Some(heading.to_owned());
-            if index.at_entry_file(&file).is_ok() {
-                return self.target.clone();
-            }
-            let key = LinkHeading::of_link(heading);
-            let headings = world::headings(&item.entry.body).into_iter();
-            let words = headings
-                .filter(|_| item.in_world())
-                .find(|words| LinkHeading::heading(words) == key)?;
-            file.heading = Some(words.clone());
-            index.at_entry_file(&file).ok()?;
-            Some(Passage::Heading(words))
-        };
-        self.target = found();
+    /// A link's words become the one heading that they name.
+    fn check_target(&mut self) {
+        if let Some(Passage::Heading(words)) = &self.here.target
+            && !words.starts_with('^')
+        {
+            let found = self.open_item().and_then(|item| item.heading_named(words));
+            self.here.target = found.map(|words| Passage::Heading(words.to_owned()));
+        }
     }
 
-    /// The open note, with the one heading that it was opened at.
+    /// The open entry, with the one heading that it was opened at.
     fn reading_file(&self) -> Option<EntryFile> {
-        let mut file = self.current_file()?;
-        let item = &self.index.as_ref()?.items[self.current?];
-        file.heading = match self.target.as_ref() {
-            Some(Passage::Heading(words)) => Some(words),
-            Some(Passage::Section { index, words })
-                if item
-                    .headings()
-                    .get(*index)
-                    .is_some_and(|(own, _)| own == words) =>
-            {
-                Some(words)
-            }
-            _ => None,
-        }
-        .filter(|words| !words.starts_with('^') && item.unique_heading(words))
-        .cloned();
-        Some(file)
-    }
-
-    pub fn reading_section(&self) -> Option<EntryFile> {
-        self.reading_file().filter(|file| {
-            file.heading.is_some()
-                && file.folder == Folder::Campaign
-                && matches!(self.showing(), Showing::Entry(_))
+        let Showing::Entry(at) = self.showing() else {
+            return None;
+        };
+        let index = self.index.as_ref()?;
+        let heading = self.here.target.as_ref().and_then(Passage::heading);
+        Some(EntryFile {
+            heading: heading
+                .filter(|words| index.items[at].unique_heading(words))
+                .map(str::to_owned),
+            ..index.entry_file(at)?
         })
     }
 
+    pub fn reading_section(&self) -> Option<EntryFile> {
+        self.reading_file().filter(|file| file.heading.is_some())
+    }
+
     pub fn link_visit(&self) -> LinkVisit {
-        if let Some(WaitingFor::Link(_, visit)) = &self.waiting_for {
+        if let Some(WaitingFor::Link(_, visit)) = &self.here.waiting_for {
             return visit.clone();
         }
         let visit = LinkVisit::default();
         if let Some(id) = self.current_id() {
-            let _ = visit.0.set((id, self.passage));
+            let _ = visit.0.set((id, self.here.passage));
         }
         visit
     }
@@ -993,7 +891,7 @@ impl Lookup {
                     return false;
                 };
                 self.show();
-                self.waiting_for = None;
+                self.here.waiting_for = None;
                 self.reader
                     .offer_files(&index, files, words, heading.clone());
             }
@@ -1005,35 +903,37 @@ impl Lookup {
 
     fn follow_pending(&mut self, link: &card::PendingLink, visit: LinkVisit) {
         let Some(index) = &self.index else {
-            self.show();
-            self.replace_query("");
-            self.results_open = false;
-            self.waiting_for = Some(WaitingFor::Link(link.clone(), visit));
-            return;
+            return self.wait_for(WaitingFor::Link(link.clone(), visit));
         };
         let to = link.resolve(index);
         if let card::Destination::Nothing { words } = &to {
-            self.waiting_for = None;
             self.replace_query(words);
-            self.results_open = true;
+            self.here.results_open = true;
         } else if self.open_destination(&to)
             && let Some(id) = to.object()
         {
-            let _ = visit.0.set((id, self.passage));
+            let _ = visit.0.set((id, self.here.passage));
         }
     }
 
+    fn wait_for(&mut self, what: WaitingFor) {
+        self.show();
+        self.replace_query("");
+        self.here.results_open = false;
+        self.here.waiting_for = Some(what);
+    }
+
     fn finish_waiting(&mut self) {
-        match self.waiting_for.take() {
+        match self.here.waiting_for.take() {
             Some(WaitingFor::Id(id)) => {
                 if let Some(at) = self.index.as_ref().and_then(|index| index.position(id))
                     && self.showing() != Showing::Entry(at)
                 {
-                    self.show_now(Showing::Entry(at));
+                    self.show_now(Showing::Entry(at), false);
                 }
             }
-            Some(search @ (WaitingFor::Search | WaitingFor::AcceptSearch)) if self.drawn() => {
-                self.waiting_for = Some(search);
+            Some(search @ WaitingFor::Search { .. }) if self.drawn() => {
+                self.here.waiting_for = Some(search);
                 self.refresh_matches();
             }
             Some(WaitingFor::Link(link, visit)) if self.drawn() => {
@@ -1046,59 +946,42 @@ impl Lookup {
     pub fn open_position(&mut self, position: usize) {
         self.show();
         self.navigate(position);
-        self.results_open = false;
-        self.replace_query("");
     }
 
     fn navigate(&mut self, position: usize) {
         let target = self.reader.requested_passage().cloned();
-        if target.is_some() && self.showing() == Showing::Entry(position) {
-            self.trail.leave(self.visit());
-        }
-        self.show_now(Showing::Entry(position));
-        self.target = target;
-        if self.target.is_some() {
-            self.jump_passage();
-        }
+        self.show_now(Showing::Entry(position), target.is_some());
+        self.jump_to(target);
+        self.here.results_open = false;
+        self.replace_query("");
     }
 
     pub fn open_id(&mut self, id: Uuid) {
         match self.index.as_ref().and_then(|index| index.position(id)) {
             Some(position) => self.open_position(position),
-            None => {
-                self.show();
-                self.results_open = false;
-                self.replace_query("");
-                self.waiting_for = Some(WaitingFor::Id(id));
-            }
+            None => self.wait_for(WaitingFor::Id(id)),
         }
     }
 
     pub fn open_creature_result(&mut self, id: Uuid) {
         self.open_id(id);
-        let index = self.index.as_ref();
-        let name =
-            index.and_then(|index| Some(index.items[index.position(id)?].entry.name.clone()));
+        let name = self.open_item().map(|item| item.entry.name.clone());
         if let Some(name) = name {
             self.replace_query(&name);
         }
     }
 
     pub fn follow_nav(&mut self, nav: Nav) {
+        let index = self.index.clone();
         let changed = |id: Uuid| {
-            let index = self.index.as_ref();
+            let index = index.as_ref();
             index.map_or(Changed::Everything, |index| index.changed_note(id))
         };
         let (change, id) = match nav {
-            Nav::Item(position) => {
-                self.navigate(position);
-                self.results_open = false;
-                self.replace_query("");
-                return;
-            }
+            Nav::Item(position) => return self.navigate(position),
             Nav::Missing(words) => return self.search_for(&words),
             Nav::Return { changed: id, show } => {
-                let index = self.index.as_ref();
+                let index = index.as_ref();
                 let there = index.is_some_and(|index| index.position(show).is_some());
                 (changed(id), if there { show } else { id })
             }
@@ -1106,38 +989,25 @@ impl Lookup {
             Nav::Reload(id) => (changed(id), id),
         };
         self.files_written(change);
-        self.waiting_for = Some(WaitingFor::Id(id));
-    }
-
-    pub fn reader_target(&self) -> Option<ReaderTarget> {
-        let place = match self.showing() {
-            Showing::Entry(_) => Shown::Entry(self.reading_file()?),
-            written @ Showing::Written(_) => self.place_of(written)?,
-            _ => return None,
-        };
-        Some(ReaderTarget(self.campaign.as_ref().map(|c| c.id), place))
-    }
-
-    fn open_target(&self) -> Option<&Item> {
-        let (Showing::Entry(at), Some(index)) = (self.showing(), &self.index) else {
-            return None;
-        };
-        let item = index.items.get(at)?;
-        (!item.is_note() || item.is_world_note()).then_some(item)
+        self.here.waiting_for = Some(WaitingFor::Id(id));
     }
 
     pub fn open_action_label(&self) -> Option<&'static str> {
-        if let Showing::Written(at) = self.showing() {
-            return Some(match self.written_at(at)?.place {
+        match self.showing() {
+            Showing::Written(at) => Some(match self.written_at(at)?.place {
                 WrittenIn::Session(_) => "Open this session",
                 WrittenIn::Event(_) => "Open on the timeline",
-            });
+            }),
+            Showing::Entry(_) => {
+                let item = self.open_item()?;
+                match item.note_role() {
+                    _ if item.in_world() => Some("Open in World"),
+                    None => Some("Open in Library"),
+                    Some(_) => None,
+                }
+            }
+            _ => None,
         }
-        Some(if self.open_target()?.in_world() {
-            "Open in World"
-        } else {
-            "Open in Library"
-        })
     }
 
     pub fn open_reason(&self) -> Option<String> {
@@ -1146,28 +1016,19 @@ impl Lookup {
     }
 
     /// `source` is the byte of the match that the reader shows.
-    pub fn press_open(&mut self, shown: &ReaderTarget, source: Option<usize>) {
-        if self.reader_target().as_ref() != Some(shown) {
-            return;
-        }
-        match &shown.1 {
-            Shown::Written(place) => {
-                let note = self.reading_written.and_then(|at| self.written_at(at));
-                let excerpt = source.zip(note).map(|(at, note)| Excerpt {
-                    text: note.text.clone(),
-                    at,
-                });
-                self.open_written = Some((place.clone(), excerpt));
-            }
-            Shown::Entry(file) => {
-                self.open_in_library = self.open_target().map(|item| OpenEntry {
-                    entry: item.entry.clone(),
-                    file: file.clone(),
-                    passage: self.target.clone(),
-                    find: self.automatic_match(item),
-                });
-            }
-            Shown::Tracker(..) | Shown::Card => {}
+    pub fn press_open(&mut self, source: Option<usize>) {
+        if let Showing::Written(at) = self.showing() {
+            self.open_written = self.written_at(at).map(|note| {
+                let text = note.text.clone();
+                (note.place.clone(), source.map(|at| Excerpt { text, at }))
+            });
+        } else if let Some((file, item)) = self.reading_file().zip(self.open_item()) {
+            self.open_in_library = Some(OpenEntry {
+                entry: item.entry.clone(),
+                file,
+                passage: self.here.target.clone(),
+                find: self.automatic_match(item),
+            });
         }
     }
 
@@ -1177,7 +1038,7 @@ impl Lookup {
         if item.in_world() || item.lower.contains(&matches.query) {
             return None;
         }
-        let line = matches.excerpt(self.highlight?)?.0;
+        let line = matches.excerpt(self.here.highlight?)?.0;
         let hit = matching::first_found(&line, &matches.terms)?;
         Some(ReaderMatch {
             words: line[hit].to_owned(),
@@ -1191,39 +1052,39 @@ impl Lookup {
 /// The search and its results.
 impl Lookup {
     pub fn query(&self) -> &str {
-        &self.query
+        &self.here.query
     }
 
     fn replace_query(&mut self, words: &str) {
-        self.create_error = None;
-        self.search_place = None;
-        self.search = Search::Idle;
-        self.requested = !words.trim().is_empty();
-        words.clone_into(&mut self.query);
+        let here = &mut self.here;
+        here.create_error = None;
+        here.place = None;
+        here.search = Search::Idle;
+        here.show_all = false;
+        here.requested = !words.trim().is_empty();
+        words.clone_into(&mut here.query);
     }
 
     pub fn set_query(&mut self, words: &str) {
-        if self.on_trackers() {
-            if words.is_empty() {
-                return;
-            }
+        let same = self.here.query == words;
+        if self.on_trackers() && !words.is_empty() {
             self.view = View::Lookup;
-            if self.query == words {
+            if same {
                 self.open_results();
             }
         }
-        if self.query == words {
+        if same || self.on_trackers() {
             return;
         }
-        self.waiting_for = None;
         self.reader.drop_choice();
         self.replace_query(words);
+        self.here.waiting_for = None;
         if words.trim().is_empty() {
-            self.typed_shown = false;
-            self.selected = None;
-            self.highlight = None;
+            self.here.typed = false;
+            self.here.found_by.clear();
+            self.here.highlight = None;
         } else {
-            self.waiting_for = Some(WaitingFor::Search);
+            self.here.waiting_for = Some(WaitingFor::Search { accept: false });
         }
         self.refresh_matches();
     }
@@ -1236,33 +1097,29 @@ impl Lookup {
     }
 
     pub fn clear_search(&mut self) {
-        self.waiting_for = None;
-        if self.reads() {
-            self.trail.leave(self.visit());
-        }
-        self.replace_query("");
+        self.here.waiting_for = None;
+        self.here.typed = false;
         self.show_nothing();
-        self.typed_shown = false;
+        self.here.typed = false;
+        self.replace_query("");
     }
 
+    /// Asks the index when the search is new. Returns the words that it asks for.
     pub fn refresh_matches(&mut self) -> String {
-        let query = self.query.trim().to_lowercase();
-        if let Some(index) = &self.index
-            && matches!(self.search, Search::Idle)
-        {
+        let query = self.here.query.trim().to_lowercase();
+        if let (Some(index), Search::Idle) = (&self.index, &self.here.search) {
             let source = Snapshot {
                 index: index.clone(),
-                written: self.written.clone(),
+                written: self.here.written.clone(),
             };
-            let (asked, words) = (source.clone(), query.clone());
-            match &self.background {
-                Some(ctx)
-                    if !query.is_empty() && source.len() > crate::body_search::INLINE_LIMIT =>
-                {
+            let words = query.clone();
+            let inline = query.is_empty() || source.len() <= crate::body_search::INLINE_LIMIT;
+            match self.load.background.as_ref().filter(|_| !inline) {
+                Some(ctx) => {
                     let answer = ctx.background(move || source.find(words));
-                    self.search = Search::Pending(asked, answer);
+                    self.here.search = Search::Pending(answer);
                 }
-                _ => self.keep_matches(source.find(words)),
+                None => self.keep_matches(source.find(words)),
             }
         }
         query
@@ -1270,27 +1127,14 @@ impl Lookup {
 
     fn restart_search(&mut self) {
         let pending = self.search_pending();
-        self.search = Search::Idle;
+        self.here.search = Search::Idle;
         if pending {
             self.refresh_matches();
         }
     }
 
-    fn finish_search(&mut self) {
-        if let Search::Pending(source, answer) = &self.search {
-            match answer.try_recv() {
-                Ok(found) => self.keep_matches(found),
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    let nothing = source.clone().find(String::new());
-                    self.keep_matches(nothing);
-                }
-            }
-        }
-    }
-
     fn matches(&self) -> Option<&Matches> {
-        match &self.search {
+        match &self.here.search {
             Search::Ready(found) => Some(found),
             _ => None,
         }
@@ -1302,55 +1146,45 @@ impl Lookup {
     }
 
     fn keep_matches(&mut self, found: Matches) {
-        let selected = self.selected.as_ref().filter(|row| row.query == self.query);
-        self.highlight = selected.and_then(|row| {
-            let hit = match self.find(&row.result)? {
-                Showing::Written(at) if self.reading_written == Some(at) => Hit::Written(at),
-                Showing::Entry(at) if self.reading_written.is_none() => {
-                    let index = self.index.as_ref()?;
-                    let Shown::Entry(file) = &row.result else {
-                        return None;
-                    };
-                    let headings = index.items[at].headings();
-                    match row.section {
-                        _ if self.current != Some(at) => return None,
-                        Some(n)
-                            if headings.get(n).map(|(words, _)| words) == file.heading.as_ref() =>
-                        {
-                            Hit::Heading(at, n)
-                        }
-                        None if file.heading.is_none() => Hit::Entry(at),
-                        _ => return None,
+        let row = |hit: Hit| found.hits.iter().position(|other| *other == hit);
+        let highlight = match self.here.open {
+            _ if self.here.found_by != self.here.query => None,
+            Showing::Written(at) => row(Hit::Written(at)),
+            Showing::Entry(at) => {
+                let headings = found.source.index.items[at].headings();
+                let heading = match &self.here.target {
+                    Some(Passage::Section { index, .. }) => Some(*index),
+                    Some(Passage::Heading(words)) => {
+                        headings.iter().position(|(other, _)| other == words)
                     }
-                }
-                _ => return None,
-            };
-            found.hits.iter().position(|&other| other == hit)
-        });
-        let shown = rows_shown(found.hits.len(), false);
-        self.show_all = selected.is_some_and(|row| row.expanded)
-            || self.highlight.is_some_and(|row| row >= shown);
-        self.search = Search::Ready(found);
+                    _ => None,
+                };
+                let heading = heading.and_then(|n| row(Hit::Heading(at, n)));
+                heading.or_else(|| row(Hit::Entry(at)))
+            }
+            _ => None,
+        };
+        self.here.show_all |= highlight >= Some(rows_shown(found.hits.len(), false));
+        self.here.highlight = highlight;
+        self.here.search = Search::Ready(found);
         self.open_requested_match();
     }
 
     fn open_requested_match(&mut self) {
-        let accept = match self.waiting_for {
-            Some(WaitingFor::Search) => false,
-            Some(WaitingFor::AcceptSearch) => true,
-            _ => return,
+        let Some(WaitingFor::Search { accept }) = self.here.waiting_for else {
+            return;
         };
-        self.waiting_for = None;
+        self.here.waiting_for = None;
         if self.showing() == Showing::Choice {
             return;
         }
-        self.results_open = self.match_count() != 1;
-        if self.matches().is_some_and(|found| found.ambiguous) || !self.preview_row(0) {
-            self.show_nothing_typed();
-            return;
+        let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
+        let opened = !ambiguous && self.preview_row(0);
+        if !opened {
+            self.show_nothing();
         }
-        self.remember_result(0);
-        if accept {
+        self.here.results_open = self.match_count() != 1;
+        if opened && accept {
             self.close_results();
             self.focus_search = SearchFocus::Reader;
         }
@@ -1362,53 +1196,56 @@ impl Lookup {
         };
         let index = found.source.index.clone();
         let (at, target) = match hit {
-            Hit::Written(at) => {
-                self.show_typed(Showing::Written(at), true);
-                self.passage = next_made();
-                self.jump_written = true;
-                return true;
-            }
+            Hit::Written(at) => (at, None),
             Hit::Entry(at) => {
                 let excerpt = index.items[at].in_world().then(|| found.excerpt(row));
-                let passage = excerpt.flatten().and_then(|(_, passage)| passage);
-                (at, passage)
+                (at, excerpt.flatten().and_then(|(_, passage)| passage))
             }
             Hit::Heading(at, n) => {
                 let (words, unique) = index.items[at].headings()[n].clone();
-                let target = if unique {
-                    Passage::Heading(words)
-                } else {
-                    Passage::Section { index: n, words }
-                };
-                (at, Some(target))
+                (
+                    at,
+                    Some(if unique {
+                        Passage::Heading(words)
+                    } else {
+                        Passage::Section { index: n, words }
+                    }),
+                )
             }
         };
-        self.show_typed(Showing::Entry(at), target.is_some());
-        let id = index.items[at].entry.id;
-        self.reader.show_passage(Some(id), target.clone());
-        self.target = target;
-        if self.target.is_some() {
-            self.jump_passage();
+        if let Hit::Written(_) = hit {
+            self.show_typed(Showing::Written(at), true);
+            self.here.passage = next_made();
+            self.here.jump_written = true;
+        } else {
+            self.show_typed(Showing::Entry(at), target.is_some());
+            let id = index.items[at].entry.id;
+            self.reader.show_passage(Some(id), target.clone());
+            self.jump_to(target);
+        }
+        self.here.highlight = Some(row);
+        self.here.found_by = self.here.query.clone();
+        true
+    }
+
+    /// `false` when the list is not the one that `drawn` names.
+    pub fn preview_result(&mut self, drawn: Results, row: usize) -> bool {
+        if drawn != self.results() || !self.preview_row(row) {
+            return false;
+        }
+        if row >= drawn.count {
+            self.here.show_all = true;
+            self.here.requested = true;
         }
         true
     }
 
-    fn remember_result(&mut self, row: usize) {
-        let result = self.hit(row).and_then(|(_, hit)| match hit {
-            Hit::Written(at) => Some((self.place_of(Showing::Written(at))?, None)),
-            Hit::Entry(_) => Some((Shown::Entry(self.row_file(row)?), None)),
-            Hit::Heading(_, n) => Some((Shown::Entry(self.row_file(row)?), Some(n))),
-        });
-        if let Some((result, section)) = result {
-            self.highlight = Some(row);
-            self.selected = Some(Selection {
-                section,
-                query: self.query.clone(),
-                result,
-                expanded: self.show_all,
-                open: self.results_open,
-            });
+    pub fn open_result(&mut self, drawn: Results, row: usize) -> bool {
+        let opened = row < drawn.count && self.preview_result(drawn, row);
+        if opened {
+            self.close_results();
         }
+        opened
     }
 
     pub fn match_count(&self) -> usize {
@@ -1416,52 +1253,39 @@ impl Lookup {
     }
 
     pub fn search_pending(&self) -> bool {
-        matches!(self.search, Search::Pending(..))
+        matches!(self.here.search, Search::Pending(_))
     }
 
     pub fn results_shown(&self) -> bool {
-        self.results_open && !self.query.trim().is_empty() && !self.search_pending()
+        self.here.results_open && !self.here.query.trim().is_empty() && !self.search_pending()
     }
 
-    /// A session's row has no act of its own, so one that is open needs no list.
     pub fn offers_results(&self) -> bool {
-        let open_session = self.match_count() == 1
-            && matches!(self.showing(), Showing::Written(at)
-                if matches!(self.written.notes[at].place, WrittenIn::Session(_))
-                    && self.hit(0).is_some_and(|(_, hit)| hit == Hit::Written(at)));
         self.match_count() != 0
-            && !self.query.trim().is_empty()
-            && !open_session
-            && !self.results_open
-            && (self.current.is_some() || self.reading_written.is_some())
+            && !self.here.query.trim().is_empty()
+            && !self.here.results_open
+            && self.here.open != Showing::Nothing
     }
 
     pub fn open_results(&mut self) {
-        self.results_open = true;
-        self.requested = true;
-        if let Some(row) = &mut self.selected {
-            row.open = true;
-        }
+        self.here.results_open = true;
+        self.here.requested = true;
     }
 
     pub fn close_results(&mut self) {
         let ambiguous = self.matches().is_some_and(|found| found.ambiguous);
-        if self.match_count() == 0 || self.highlight.is_none() && ambiguous {
-            return;
-        }
-        self.typed_shown = false;
-        self.results_open = false;
-        if let Some(row) = &mut self.selected {
-            row.open = false;
+        if self.match_count() != 0 && (self.here.highlight.is_some() || !ambiguous) {
+            self.here.typed = false;
+            self.here.results_open = false;
         }
     }
 
     /// Enter in the search field. `false` when the answer is not there yet.
     pub fn accept_search(&mut self) -> bool {
-        if matches!(self.waiting_for, Some(WaitingFor::Search)) {
-            self.waiting_for = Some(WaitingFor::AcceptSearch);
+        if let Some(WaitingFor::Search { accept }) = &mut self.here.waiting_for {
+            *accept = true;
         }
-        if self.search_pending() || self.waiting_for.is_some() {
+        if self.search_pending() || self.here.waiting_for.is_some() {
             return false;
         }
         self.close_results();
@@ -1469,34 +1293,18 @@ impl Lookup {
     }
 
     pub fn cancel_accept(&mut self) -> bool {
-        let waits = matches!(self.waiting_for, Some(WaitingFor::AcceptSearch));
-        if waits {
-            self.waiting_for = Some(WaitingFor::Search);
+        match &mut self.here.waiting_for {
+            Some(WaitingFor::Search { accept }) => std::mem::take(accept),
+            _ => false,
         }
-        waits
     }
 
     pub fn result_count(&self) -> usize {
-        rows_shown(self.match_count(), self.show_all)
-    }
-
-    pub fn all_results(&self) -> bool {
-        self.show_all
-    }
-
-    pub fn more_results(&self) -> bool {
-        self.result_count() < self.match_count()
-    }
-
-    pub fn show_all_results(&mut self) {
-        self.show_all = true;
-        if let Some(row) = &mut self.selected {
-            row.expanded = true;
-        }
+        rows_shown(self.match_count(), self.here.show_all)
     }
 
     pub fn highlighted(&self) -> Option<usize> {
-        self.highlight
+        self.here.highlight
     }
 
     pub fn results(&self) -> Results {
@@ -1506,92 +1314,59 @@ impl Lookup {
         }
     }
 
-    pub fn result_rows(&self) -> Vec<ResultRow> {
-        let rows = 0..self.result_count();
-        rows.filter_map(|row| self.result_row(row)).collect()
-    }
-
     pub fn result_row(&self, row: usize) -> Option<ResultRow> {
         let (found, hit) = self.hit(row).filter(|_| row < self.result_count())?;
         let index = &found.source.index;
-        let mut line = found.excerpt(row).map(|(words, _)| words);
-        let (title, detail, to) = match hit {
+        let mut shown = ResultRow {
+            title: String::new(),
+            detail: String::new(),
+            line: found.excerpt(row).map(|(words, _)| words),
+            terms: found.terms.clone(),
+            selected: Some(row) == self.here.highlight,
+            file: None,
+            event: None,
+        };
+        match hit {
             Hit::Entry(at) => {
                 let item = &index.items[at];
-                let shared = index.shared_world_names.get(&at);
-                line = shared.cloned().or(line);
-                let mut detail = index.result_detail(at);
+                shown.title = index.name_of(item).to_owned();
+                shown.detail = index.result_detail(at);
+                shown.file = index.entry_file(at);
+                if let Some(folder) = index.shared_world_names.get(&at) {
+                    shown.line = Some(folder.clone());
+                }
                 if found.ambiguous && item.in_world() && !item.duplicate_identity {
-                    detail = format!("{} · {detail}", item.entry.path);
+                    shown.detail = format!("{} · {}", item.entry.path, shown.detail);
                 }
-                if line.is_some()
-                    && !item.summary().is_empty()
-                    && let Some(rest) = detail.strip_suffix(item.summary())
+                let summary = item.summary();
+                if shown.line.is_some()
+                    && !summary.is_empty()
+                    && let Some(rest) = shown.detail.strip_suffix(summary)
                 {
-                    detail = rest.trim_end_matches(" · ").to_owned();
+                    shown.detail = rest.trim_end_matches(" · ").to_owned();
                 }
-                let title = index.name_of(item).to_owned();
-                (title, detail, Some(index.result_destination(at)))
             }
             Hit::Heading(at, n) => {
-                let item = &index.items[at];
-                let (title, unique) = item.headings().get(n)?.clone();
-                let path = &item.entry.path;
+                let (heading, unique) = index.items[at].headings().get(n)?.clone();
+                let path = &index.items[at].entry.path;
+                shown.title = heading.clone();
+                shown.detail = format!("Section {} · {path}", n + 1);
                 if unique {
-                    let to = index.object_at(at, Some(title.clone()));
-                    (title, format!("Heading in {path}"), Some(to))
-                } else {
-                    (title, format!("Section {} · {path}", n + 1), None)
+                    shown.detail = format!("Heading in {path}");
+                    shown.file = index.entry_file(at);
+                    shown.file.as_mut()?.heading = Some(heading);
                 }
             }
             Hit::Written(at) => {
                 let note = &found.source.written.notes[at];
-                (note.title.clone(), note.detail.clone(), None)
+                shown.title = note.title.clone();
+                shown.detail = note.detail.clone();
+                if let WrittenIn::Event(id) = &note.place {
+                    shown.event = Some(id.clone());
+                }
             }
-        };
-        Some(ResultRow {
-            title,
-            detail,
-            line,
-            terms: found.terms.clone(),
-            selected: Some(row) == self.highlight,
-            to,
-        })
-    }
-
-    pub fn result_id(&self, row: usize) -> Option<String> {
-        let (_, hit) = self.hit(row).filter(|_| row < self.result_count())?;
-        Some(format!("{hit:?}"))
-    }
-
-    pub fn result_event(&self, row: usize) -> Option<&str> {
-        match self.hit(row)? {
-            (found, Hit::Written(at)) => match &found.source.written.notes[at].place {
-                WrittenIn::Event(id) => Some(id),
-                WrittenIn::Session(_) => None,
-            },
-            _ => None,
         }
-    }
-
-    /// The file that a row's acts use: none for a heading that two sections share.
-    pub fn result_file(&self, row: usize) -> Option<EntryFile> {
-        let shared = matches!(self.hit(row)?, (found, Hit::Heading(at, n))
-            if !found.source.index.items[at].headings()[n].1);
-        self.row_file(row).filter(|_| !shared)
-    }
-
-    fn row_file(&self, row: usize) -> Option<EntryFile> {
-        let (found, hit) = self.hit(row).filter(|_| row < self.result_count())?;
-        let index = &found.source.index;
-        match hit {
-            Hit::Entry(at) => index.entry_file(at),
-            Hit::Heading(at, n) => Some(EntryFile {
-                heading: Some(index.items[at].headings().get(n)?.0.clone()),
-                ..index.entry_file(at)?
-            }),
-            Hit::Written(_) => None,
-        }
+        Some(shown)
     }
 }
 
@@ -1600,76 +1375,91 @@ impl Lookup {
     pub fn new_name(&self) -> Option<String> {
         self.campaign.as_ref()?;
         let found = self.matches().filter(|found| found.new_name)?;
-        (found.query == self.query.trim().to_lowercase()).then(|| typed_name(&self.query))
+        let query = &self.here.query;
+        (found.query == query.trim().to_lowercase()).then(|| typed_name(query))
     }
 
-    pub fn create_named(&mut self, kind: &WorldType, creations: &mut Creations) {
-        let (Some(campaign), Some(name)) = (self.campaign.clone(), self.new_name()) else {
-            return;
-        };
-        let (index, place) = (self.index.as_deref(), self.search_place.as_ref());
-        match world::create_placed(&campaign, index, place, &name, kind, "") {
-            Ok(made) => {
-                let change = Changed::note(campaign.id, &made.relative);
-                self.made(creations.record(&campaign, made, None), change);
-            }
-            Err(error) => self.create_error = Some(error),
+    pub fn create_named(&mut self, kind: &WorldType, creations: &mut creation::Creations) {
+        if let Some(name) = self.new_name() {
+            let place = self.here.place.clone();
+            self.create((&name, kind, ""), place.as_ref(), false, creations);
         }
     }
 
-    fn made(&mut self, id: Uuid, change: Changed) {
-        self.replace_query("");
-        self.results_open = false;
-        self.files_written(change);
-        self.waiting_for = Some(WaitingFor::Id(id));
-        self.reader.focus_new_text(id);
+    pub fn save_generated(&mut self, creations: &mut creation::Creations) {
+        if let Some(card) = self.generated_card().cloned() {
+            let (npc, place) = (card.npc, card.place.as_deref());
+            let words = (npc.name.as_str(), &WorldType::NPC, npc.details());
+            self.create((words.0, words.1, &words.2), place, true, creations);
+        }
+    }
+
+    fn create(
+        &mut self,
+        (name, kind, details): (&str, &WorldType, &str),
+        place: Option<&world::SuggestedPlace>,
+        npc: bool,
+        creations: &mut creation::Creations,
+    ) {
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
+        let index = self.index.as_deref();
+        match world::create_placed(campaign, index, place, name, kind, details) {
+            Ok(made) => {
+                let change = Changed::note(campaign.id, &made.relative);
+                let card = self.npc.take_if(|_| npc).map(OpenCard::into_current);
+                let card = card.map(creation::SavedCard::Lookup);
+                let id = creations.record(campaign, made, card);
+                self.replace_query("");
+                self.here.results_open = false;
+                self.files_written(change);
+                self.here.waiting_for = Some(WaitingFor::Id(id));
+                self.reader.focus_new_text(id);
+            }
+            Err(error) => self.here.create_error = Some(error),
+        }
     }
 
     pub fn offers_generate(&self) -> bool {
         self.campaign.is_some()
             && self.index.is_some()
-            && self.query.trim().is_empty()
+            && self.here.query.trim().is_empty()
             && self.showing() != Showing::Choice
-            && !self.held.is_held()
+            && self.npc.is_none()
     }
 
     pub fn generate(&mut self) {
-        let (true, Some(index), Some(campaign)) =
-            (self.offers_generate(), &self.index, &self.campaign)
-        else {
-            return;
-        };
-        let tables = index.npc_tables();
-        match crate::npc_generator::roll(&tables) {
-            Ok(npc) => {
-                let card = GeneratedCard {
-                    campaign: campaign.id,
+        if let (Some(index), Some(campaign)) = (&self.index, &self.campaign) {
+            let tables = index.npc_tables();
+            let campaign = campaign.id;
+            match crate::npc_generator::roll(&tables) {
+                Ok(npc) => self.keep_generated(GeneratedCard {
+                    campaign,
                     place: None,
                     npc,
                     sources: tables.sources,
                     problems: tables.problems,
-                };
-                self.keep_generated(card);
-                self.create_error = None;
+                }),
+                Err(error) => self.here.create_error = Some(error),
             }
-            Err(error) => self.create_error = Some(error),
         }
     }
 
     pub fn generated(&self) -> Option<&Generated> {
-        self.held.get()
+        self.generated_card().map(|card| &card.npc)
     }
 
     pub fn generated_card(&self) -> Option<&GeneratedCard> {
-        self.held.card()
+        self.npc.as_ref().map(OpenCard::current)
     }
 
     pub fn generated_name(&self) -> Option<&str> {
-        self.held.get().map(|npc| npc.name.as_str())
+        self.generated().map(|npc| npc.name.as_str())
     }
 
     pub fn generated_place(&self) -> Option<&world::SuggestedPlace> {
-        self.held.card()?.place.as_deref()
+        self.generated_card()?.place.as_deref()
     }
 
     pub fn generated_on_screen(&self) -> bool {
@@ -1677,117 +1467,74 @@ impl Lookup {
     }
 
     pub fn show_generated(&mut self) {
-        if self.held.is_held() {
+        if self.npc.is_some() {
             self.show();
             self.show_card();
-            self.reading_written = None;
         }
     }
 
     pub fn show_card(&mut self) {
-        self.show_now(Showing::Generated);
+        self.show_now(Showing::Generated, false);
     }
 
     pub fn take_generated(&mut self) -> Option<OpenCard<GeneratedCard>> {
-        self.held.take_card()
+        self.npc.take()
+    }
+
+    fn hold(&mut self, card: GeneratedCard) {
+        self.npc = Some(OpenCard::new(card));
+        self.discarded = None;
+        self.here.create_error = None;
     }
 
     pub fn keep_generated(&mut self, card: GeneratedCard) {
-        self.held.hold(card);
+        self.hold(card);
         self.show_card();
     }
 
-    pub fn set_generated_name(&mut self, words: &str) {
-        self.held.rename(words);
-        let error = self.create_error.as_deref();
-        if error.is_some_and(world::entry_name_error) {
-            self.create_error = None;
-        }
-    }
-
-    pub fn set_generated_attribute(&mut self, at: usize, words: &str) {
-        self.held.edit_attribute(at, words);
-    }
-
-    pub fn set_generated_place(&mut self, place: Option<world::SuggestedPlace>) {
-        if self.generated_on_screen() {
-            self.create_error = None;
-            self.held.set_place(place);
+    pub fn edit_generated(&mut self, edit: impl FnOnce(&mut GeneratedCard)) {
+        self.here.create_error = None;
+        if let Some(card) = &mut self.npc {
+            edit(card.edit());
         }
     }
 
     pub fn reroll_generated(&mut self, action: Reroll) {
-        if self.generated_on_screen()
-            && let Some(index) = &self.index
-        {
-            self.create_error = self.held.reroll(action, index.npc_tables()).err();
+        if let (Some(card), Some(index)) = (&mut self.npc, &self.index) {
+            self.here.create_error = card.reroll(action, index.npc_tables()).err();
         }
-    }
-
-    pub fn can_undo_reroll(&self) -> bool {
-        self.generated_on_screen() && self.held.can_undo_reroll()
     }
 
     pub fn undo_reroll_generated(&mut self) {
-        self.held.undo_reroll();
-        self.create_error = None;
-    }
-
-    pub fn save_generated(&mut self, creations: &mut Creations) {
-        let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get()) else {
-            return;
-        };
-        let (index, place) = (self.index.as_deref(), self.generated_place());
-        let details = npc.details();
-        match world::create_placed(
-            &campaign,
-            index,
-            place,
-            &npc.name,
-            &WorldType::NPC,
-            &details,
-        ) {
-            Ok(made) => {
-                let card = self.held.end(HeldEnd::Saved);
-                let change = Changed::note(campaign.id, &made.relative);
-                let card = card.map(world::creation::SavedCard::Lookup);
-                self.made(creations.record(&campaign, made, card), change);
-            }
-            Err(error) => self.create_error = Some(error),
-        }
+        self.here.create_error = None;
+        self.npc.as_mut().map(OpenCard::undo);
     }
 
     pub fn creation_undone(&mut self, id: Uuid, card: Option<GeneratedCard>) {
         let open = self.current_id() == Some(id);
         if open {
-            self.current = None;
+            self.here.open = Showing::Nothing;
         }
         if let Some(card) = card {
-            self.held.hold(card);
-            self.generated_shown = open;
+            self.hold(card);
+            self.here.npc_shown = open;
         }
         self.refresh();
     }
 
     pub fn discard_generated(&mut self) {
-        self.held.end(HeldEnd::Discarded);
-        self.create_error = None;
+        self.here.create_error = None;
+        self.discarded = self.npc.take().map(OpenCard::into_current);
     }
 
     pub fn discarded_name(&self) -> Option<&str> {
-        self.held.discarded().map(|npc| npc.name.as_str())
+        self.discarded.as_ref().map(|card| card.npc.name.as_str())
     }
 
     pub fn undo_discard_generated(&mut self) {
-        if self.held.undo_discard() {
-            self.show_card();
-            self.create_error = None;
+        if let Some(card) = self.discarded.take() {
+            self.keep_generated(card);
         }
-    }
-
-    pub fn generated_to_world(&mut self) {
-        self.open_world_names = self.held.is_held();
-        self.create_error = None;
     }
 }
 

@@ -87,7 +87,11 @@ pub fn send_relative_link(ctx: &StateContext, path: String, from: Option<crate::
     use crate::lookup::card::{Destination, PendingLink};
     send_destination(
         ctx,
-        Destination::Pending(PendingLink::Relative { path, from }),
+        Destination::Pending(PendingLink {
+            target: path,
+            relative: true,
+            from,
+        }),
     );
 }
 
