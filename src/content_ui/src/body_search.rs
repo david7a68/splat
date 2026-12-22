@@ -80,35 +80,38 @@ fn digest(entry: &Entry) -> [u8; 32] {
     Sha256::digest(format!("{kind}\0{shown}\0{name}\0{body}")).into()
 }
 
-type Root = Option<PathBuf>;
+/// A folder, and whether these are its World notes. Lookup searches them in its own index, so its
+/// first snapshot must not discard the rows that Library needs.
+type Root = (Option<PathBuf>, bool);
 type Slot = Mutex<Option<Store>>;
 type Shared = Arc<Slot>;
 type Documents<'a> = Vec<(usize, &'a Entry)>;
 
 #[cfg(not(any(test, feature = "test-support")))]
-fn cache_path(root: Option<&Path>) -> Option<PathBuf> {
+fn cache_path((root, world): &Root) -> Option<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "splat")?;
     let dir = dirs.cache_dir().join("search-v2");
-    if root.is_some_and(|p| dir.starts_with(p)) {
+    if root.as_ref().is_some_and(|p| dir.starts_with(p)) {
         return None;
     }
     std::fs::create_dir_all(&dir).ok()?;
-    let name = root.map_or_else(
+    let name = root.as_ref().map_or_else(
         || "books".to_owned(),
         |path| format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes())),
     );
-    Some(dir.join(name).with_extension("sqlite"))
+    let kind = if *world { "world.sqlite" } else { "sqlite" };
+    Some(dir.join(name).with_extension(kind))
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn cache_path(_: Option<&Path>) -> Option<PathBuf> {
+fn cache_path(_: &Root) -> Option<PathBuf> {
     None
 }
 
 fn shared(root: &Root) -> Shared {
     static STORES: LazyLock<Mutex<HashMap<Root, Weak<Slot>>>> = LazyLock::new(Default::default);
     static BOOKS: LazyLock<Shared> = LazyLock::new(Default::default);
-    if root.is_none() {
+    if root.0.is_none() {
         return BOOKS.clone();
     }
     let mut stores = STORES.lock().unwrap();
@@ -198,7 +201,8 @@ impl Store {
         // Only the first snapshot after close can discard old versions safely.
         if first {
             let live: BTreeSet<i64> = positions.iter().map(|&(id, _, _)| id).collect();
-            let mut all = tx.prepare("SELECT id FROM docs")?;
+            // In another order, a large removal takes ten times as long.
+            let mut all = tx.prepare("SELECT id FROM docs ORDER BY id")?;
             let ids = all.query_map([], |row| row.get(0))?;
             for id in ids.collect::<Result<Vec<i64>>>()? {
                 if !live.contains(&id) {
@@ -247,7 +251,7 @@ impl Source {
         let positions = if let Some(existing) = guard.as_mut() {
             existing.attach(docs, false)?
         } else {
-            let path = cache_path(root.as_deref());
+            let path = cache_path(root);
             let (new, positions) = Store::open(path.as_deref(), docs)?;
             *guard = Some(new);
             positions
@@ -278,10 +282,9 @@ impl Bodies {
         let mut folders = HashMap::<Root, Documents>::new();
         for (at, root, entry) in entries {
             if searchable(entry) {
-                folders
-                    .entry(root.map(Path::to_owned))
-                    .or_default()
-                    .push((at, entry));
+                let world = root.is_some() && entry.kind == "world";
+                let folder = folders.entry((root.map(Path::to_owned), world));
+                folder.or_default().push((at, entry));
             }
         }
         Self {
@@ -395,7 +398,11 @@ mod tests {
         );
         let dir = tempfile::tempdir().unwrap();
         let mut bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
-        let cache = shared(&Some(dir.path().to_owned()));
+        let cache = shared(&(Some(dir.path().to_owned()), false));
+        let mut place = entry("A place.");
+        place.kind = "world".into();
+        let both = [&note, &place].map(|note| (0, Some(dir.path()), note));
+        assert_eq!(Bodies::new(both.into_iter()).sources.len(), 2);
         let _ = bodies.search(&Typed::new(""));
         assert!(cache.lock().unwrap().is_none(), "no query needs a store");
         let text = prose(&note).to_lowercase();
