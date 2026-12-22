@@ -1224,7 +1224,6 @@ impl Splat {
         if self.file_writes.changed() {
             self.library.end_superseded();
             self.campaigns.end_superseded();
-            self.campaign_content.end_superseded();
             self.sessions.end_superseded();
             self.encounters.end_superseded();
             self.world_page.reader.end_superseded();
