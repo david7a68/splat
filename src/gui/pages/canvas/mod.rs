@@ -30,12 +30,10 @@ use uuid::Uuid;
 
 type Owner = (Uuid, PathBuf);
 
-/// What stays with a campaign while another one is open.
 #[derive(Default)]
 struct Workspace {
     open: HashMap<String, Tab>,
     current: Option<String>,
-    /// One result for each canvas, under the key of its tab.
     acts: Acts<State>,
     editors: super::world::reader::visits::Visits<(Revision, String, Uuid)>,
     properties: properties::State,
@@ -56,7 +54,6 @@ pub(crate) struct State {
     error: Option<String>,
     mode: Mode,
     reconnect: actions::State,
-    /// The view while no canvas is open.
     blank: viewport::State,
 }
 
@@ -89,7 +86,6 @@ impl Tab {
         format!("{:?}", self.opened)
     }
 
-    /// Read the file when it can have changed. The answer is the fault of the read.
     fn refresh(&mut self, outside: bool) -> Option<String> {
         let read = if outside {
             self.board.refresh()
@@ -132,18 +128,15 @@ enum Placement {
     Reconnect(String),
 }
 
-/// One short value on the open canvas. It ends with the form.
 struct Form {
     field: Field,
     words: String,
-    /// The value on disk that the DM saw.
     was: String,
     focus: bool,
 }
 
 #[derive(Clone)]
 enum Field {
-    /// A new canvas, and the note that it starts with.
     Name(Option<Box<Note>>),
     Rename,
     Arrow {
@@ -154,7 +147,6 @@ enum Field {
 }
 
 impl State {
-    /// The view on screen.
     fn viewport(&mut self) -> &mut viewport::State {
         if !matches!(self.mode, Mode::Search(..) | Mode::Overview(_)) {
             return self.reading();
@@ -165,14 +157,9 @@ impl State {
         }
     }
 
-    /// The view that a card is read in.
     fn reading(&mut self) -> &mut viewport::State {
-        match self
-            .active
-            .current
-            .as_ref()
-            .and_then(|name| self.active.open.get_mut(name))
-        {
+        let name = self.active.current.as_ref();
+        match name.and_then(|name| self.active.open.get_mut(name)) {
             Some(tab) => &mut tab.view,
             None => &mut self.blank,
         }
@@ -182,7 +169,6 @@ impl State {
         matches!(self.mode, Mode::Search(Placement::Add(_), _))
     }
 
-    /// Each canvas keeps the words of its Add search.
     fn search(&mut self) -> &mut actions::State {
         if self.adding()
             && let Some(name) = &self.active.current
@@ -212,10 +198,8 @@ impl State {
         if let Some(previous) = self.owner.take() {
             parked.insert(previous, std::mem::take(&mut self.active));
         }
-        let active = owner
-            .as_ref()
-            .and_then(|owner| parked.remove(owner))
-            .unwrap_or_default();
+        let active = owner.as_ref().and_then(|owner| parked.remove(owner));
+        let active = active.unwrap_or_default();
         *self = Self {
             active,
             owner,
@@ -282,18 +266,14 @@ impl State {
         }
         let names = &self.names;
         self.active.open.retain(|name, _| names.contains(name));
-        let current = self
-            .active
-            .current
-            .clone()
-            .filter(|name| names.contains(name));
+        let current = self.active.current.clone();
+        let current = current.filter(|name| names.contains(name));
         match current.or_else(|| names.first().cloned()) {
             Some(name) => self.load(name),
             None => self.switch(None),
         }
     }
 
-    /// The tab keeps its view and its selection under the new name of its file.
     fn renamed(&mut self, old: &str) {
         let Some(tab) = self.active.open.remove(old) else {
             return;
@@ -309,10 +289,12 @@ impl State {
 
     #[cfg(test)]
     fn finding(&self) -> &str {
-        self.tab().map_or("", |tab| tab.search.words())
+        match self.tab().filter(|_| self.adding()) {
+            Some(tab) => tab.search.words(),
+            None => self.reconnect.words(),
+        }
     }
 
-    /// Show what the last write did, with its Undo.
     fn wrote(&mut self) {
         let Some(tab) = self.tab_mut() else { return };
         let Some(wrote) = tab.board.wrote.take() else {
@@ -320,11 +302,8 @@ impl State {
         };
         tab.acted = Some(tab.board.revision());
         let (key, opened) = (tab.key(), tab.opened);
-        self.active
-            .acts
-            .done(key, wrote.words, wrote.undo, move |state| {
-                state.undo(opened, &wrote.act)
-            });
+        let undo = move |state: &mut Self| state.undo(opened, &wrote.act);
+        self.active.acts.done(key, wrote.words, wrote.undo, undo);
     }
 
     /// Change the canvas on screen. A file that changed outside refuses, and is read again.
@@ -344,14 +323,9 @@ impl State {
     }
 
     fn undo(&mut self, opened: Revision, act: &FileAct) -> Result<(), String> {
-        let tab = self
-            .active
-            .open
-            .iter()
-            .find(|(_, tab)| tab.opened == opened);
-        let name = tab
-            .map(|(name, _)| name.clone())
-            .ok_or("The canvas is not open.")?;
+        let mut open = self.active.open.iter();
+        let tab = open.find(|(_, tab)| tab.opened == opened);
+        let name = tab.ok_or("The canvas is not open.")?.0.clone();
         act.undo()?;
         let Some(path) = act.files().iter().find(|file| file.before.is_some()) else {
             self.reload();
@@ -365,9 +339,8 @@ impl State {
             return Ok(());
         };
         let selected = tab.selection.clone();
-        let next = selected
-            .as_ref()
-            .and_then(|id| viewport::neighbour(&tab.board, id, None));
+        let next = selected.as_ref();
+        let next = next.and_then(|id| viewport::neighbour(&tab.board, id, None));
         let fault = tab.board.put_back(&path).err();
         let gone = selected.is_some_and(|id| tab.board.card(&id).is_none());
         if tab.board.name() != name {
@@ -381,7 +354,6 @@ impl State {
         Ok(())
     }
 
-    /// The selected card went away: the next one takes the keyboard.
     fn select(&mut self, next: Option<String>) {
         self.reset();
         let Some(tab) = self.tab_mut() else { return };
@@ -404,23 +376,21 @@ impl State {
         {
             let key = tab.key();
             let kept = Cell::new(Some(tab));
-            self.active
-                .acts
-                .done(key, wrote.words, wrote.undo, move |state| {
-                    wrote.act.undo()?;
-                    if let Some(tab) = kept.take() {
-                        state.active.open.insert(name.clone(), tab);
-                    }
-                    state.switch(Some(name.clone()));
-                    state.reload();
-                    Ok(())
-                });
+            let undo = move |state: &mut Self| {
+                wrote.act.undo()?;
+                if let Some(tab) = kept.take() {
+                    state.active.open.insert(name.clone(), tab);
+                }
+                state.switch(Some(name.clone()));
+                state.reload();
+                Ok(())
+            };
+            self.active.acts.done(key, wrote.words, wrote.undo, undo);
         }
         self.reload();
         Ok(())
     }
 
-    /// Save the open form. A refusal keeps it open with the DM's words.
     fn submit(&mut self) -> Result<Option<Box<Note>>, String> {
         let Mode::Form(form) = &mut self.mode else {
             return Ok(None);
@@ -459,9 +429,8 @@ impl State {
                     let now = &edge.ok_or("The arrow is no longer on this canvas.")?.label;
                     if *now != form.was && *now != words {
                         form.was.clone_from(now);
-                        return Err(format!(
-                            "The label changed to “{now}”. Save again to use your words."
-                        ));
+                        let why = "Save again to use your words.";
+                        return Err(format!("The label changed to “{now}”. {why}"));
                     }
                     tab.board.label(id, &words)?;
                 } else {
@@ -532,7 +501,6 @@ fn title(root: &SplatRoot, id: &str) -> String {
     card.map_or_else(|| "Missing card".into(), |card| card_title(&root.app, card))
 }
 
-/// A card and the file that it showed when it was drawn.
 #[derive(Clone, PartialEq)]
 struct Subject {
     board: String,
@@ -564,10 +532,8 @@ impl Subject {
         if Self::current(root, &self.card).as_ref() != Some(self)
             || at != resolved(root, &self.card)
         {
-            root.pages.canvas.error = Some(format!(
-                "Check {}. The note changed or shares its ID with another file.",
-                self.file.path()
-            ));
+            let why = "The note changed or shares its ID with another file.";
+            error(root, format!("Check {}. {why}", self.file.path()));
         } else {
             go_to(root, &self.card);
             history(root, false);
@@ -583,7 +549,6 @@ fn error(root: &mut SplatRoot, reason: String) {
     root.pages.canvas.error = Some(reason);
 }
 
-/// Escape and Cancel end the mode, write nothing and give the keyboard back.
 fn cancel(root: &mut SplatRoot) {
     let state = &mut root.pages.canvas;
     let temporary = matches!(state.mode, Mode::Search(..) | Mode::Overview(_));
@@ -638,7 +603,6 @@ fn choose_card(root: &mut SplatRoot, id: &str) {
     }
 }
 
-/// Select the card, show it and give it the keyboard.
 fn go_to(root: &mut SplatRoot, id: &str) {
     choose_card(root, id);
     if matches!(root.pages.canvas.mode, Mode::Browse) && selected(root) == Some(id) {
@@ -658,16 +622,13 @@ fn card_visit(root: &SplatRoot, tab: &Tab, id: Option<&str>) -> CardVisit {
     }
 }
 
-/// `go_to`, and Alt+Left goes back.
 fn jump(root: &mut SplatRoot, from: Option<&str>, to: &str) {
     let from = from.or_else(|| selected(root));
     if !connect_mode(root)
         && from != Some(to)
         && let Some(tab) = root.pages.canvas.tab()
-        && from
-            .into_iter()
-            .chain([to])
-            .all(|id| tab.board.card(id).is_some())
+        && from.is_none_or(|from| tab.board.card(from).is_some())
+        && tab.board.card(to).is_some()
     {
         let source = card_visit(root, tab, from);
         let destination = card_visit(root, tab, Some(to));
@@ -705,7 +666,6 @@ fn edit_card(root: &mut SplatRoot, id: &str, at: Option<usize>) {
     }
 }
 
-/// Ctrl+N on World and the Add note button.
 pub(super) fn add_note(root: &mut SplatRoot) {
     visit(root);
     let state = &mut root.pages.canvas;
@@ -751,13 +711,10 @@ fn reconnect(root: &mut SplatRoot, id: &str) {
         .then(|| item.entry.name.clone())
     });
     search(root, Placement::Reconnect(id.to_owned()));
-    root.pages
-        .canvas
-        .search()
-        .set(suggestion.unwrap_or_default());
+    let search = root.pages.canvas.search();
+    search.set(suggestion.unwrap_or_default());
 }
 
-/// The menu command that puts a World note on the canvas that it named.
 #[derive(Clone)]
 pub(super) struct Add {
     campaign: Uuid,
@@ -817,9 +774,8 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     let Some((campaign, index)) = super::world::world(root) else {
         return;
     };
-    let item = index
-        .campaign_file(campaign.id, &note.path)
-        .map(|at| &index.items[at]);
+    let at = index.campaign_file(campaign.id, &note.path);
+    let item = at.map(|at| &index.items[at]);
     match item.filter(|item| item.entry.id == note.id && crate::world::is_world(item)) {
         Some(item) => place_note(root, item, Placement::Add(None)),
         None => {
@@ -829,7 +785,6 @@ fn from_world(root: &mut SplatRoot, note: &Note) {
     }
 }
 
-/// Add a note, or show the card that it already has. Reconnect always changes its own card.
 fn place_note(root: &mut SplatRoot, item: &Item, placement: Placement) {
     let entry = &item.entry;
     let typed = (entry.kind == "world").then_some(entry.id);
@@ -847,7 +802,6 @@ fn place_note(root: &mut SplatRoot, item: &Item, placement: Placement) {
     }
 }
 
-/// Write the card for a note.
 fn put(
     root: &mut SplatRoot,
     file: &str,
@@ -861,14 +815,8 @@ fn put(
         Placement::Reconnect(id) => tab.board.reconnect(&id, file, note).map(|()| id),
         Placement::Add(at) => {
             let (x, y) = at.unwrap_or_else(|| viewport::next_position(&tab.board, room));
-            tab.board.add(
-                file,
-                note,
-                x,
-                y,
-                viewport::CARD_WIDTH,
-                viewport::CARD_HEIGHT,
-            )
+            let (width, height) = (viewport::CARD_WIDTH, viewport::CARD_HEIGHT);
+            tab.board.add(file, note, x, y, width, height)
         }
     };
     let undo = tab.board.placement_undo();
@@ -906,7 +854,6 @@ pub(super) fn visit(root: &mut SplatRoot) {
     state.refresh(false);
 }
 
-/// Check the file of the canvas on screen. An open form ends when its canvas leaves the screen.
 pub(crate) fn poll(root: &mut SplatRoot, activated: bool) {
     let visible = shown(root);
     let state = &mut root.pages.canvas;
@@ -935,16 +882,14 @@ pub(crate) fn history(root: &mut SplatRoot, navigating: bool) {
         state.refresh(true);
     }
     let generation = root.app.lookup.index().map(|index| index.generation());
-    let key = state
-        .tab()
-        .map(|tab| (tab.board.revision(), generation, tab.unreadable));
+    let key = state.tab();
+    let key = key.map(|tab| (tab.board.revision(), generation, tab.unreadable));
     if navigating || key != state.history || state.history.is_none() && visible {
         state.history = key;
-        let current = state
-            .tab()
-            .map(|tab| (tab.opened, tab.board.name().to_owned()));
-        let mut checked: HashSet<_> =
-            HashSet::from_iter(current.as_ref().map(|(opened, _)| *opened));
+        let current = state.tab();
+        let current = current.map(|tab| (tab.opened, tab.board.name().to_owned()));
+        let mut checked = HashSet::new();
+        checked.extend(current.as_ref().map(|(opened, _)| *opened));
         root.places.refresh_cards(campaign, |visit| {
             if let Some((_, name)) = current.as_ref().filter(|(at, _)| *at == visit.opened) {
                 visit.board.clone_from(name);
@@ -980,10 +925,8 @@ pub(super) fn render(
 ) -> AnyElement {
     visit(root);
     let scope = kit::UndoScope::new("campaign-canvas");
-    let mut panel = kit::v_flex()
-        .size_full()
-        .gap(theme::XS)
-        .child(controls::render(root, width, window, cx));
+    let controls = controls::render(root, width, window, cx);
+    let mut panel = kit::v_flex().size_full().gap(theme::XS).child(controls);
     if board(root).is_some() {
         panel = panel.child(viewport::render(root, window, cx));
     } else if root.pages.canvas.names.is_empty() {

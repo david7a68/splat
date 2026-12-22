@@ -10,7 +10,6 @@ pub(super) const TABS: &str = "campaign-canvas-tabs";
 const CARDS: &str = "canvas-cards";
 const REMOVE: &str = "Remove from canvas";
 
-/// The cards by name, type and file, worked out once for each change of the canvas.
 #[derive(Default)]
 pub(super) struct Cards {
     source: Option<(Revision, Option<u64>)>,
@@ -59,7 +58,6 @@ fn tabs(
     let Some(current) = state.active.current.clone() else {
         return div().into_any_element();
     };
-    // More canvases than this are chosen by name.
     if state.names.len() <= 6 {
         let chosen = state.names.iter().position(|name| *name == current);
         let names = state.names.clone();
@@ -90,9 +88,36 @@ fn tabs(
 }
 
 fn new_canvas(root: &mut SplatRoot) {
-    root.pages
-        .canvas
-        .open_form(Field::Name(None), String::new());
+    let form = Field::Name(None);
+    root.pages.canvas.open_form(form, String::new());
+}
+
+fn cancel(id: &'static str, cx: &Context<SplatRoot>) -> kit::Button {
+    let button = kit::Button::quiet(id, "Cancel").compact();
+    button.on_click(kit::clicked(cx, super::cancel))
+}
+
+/// A button, or its icon alone where the row is `narrow`.
+fn small_button(
+    (id, icon, words): (&'static str, &'static str, &'static str),
+    hint: impl Into<gpui::SharedString>,
+    (narrow, on): (bool, Option<bool>),
+    act: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    if narrow {
+        let button = kit::IconButton::new(id, icon, words);
+        let button = match on {
+            Some(on) => button.toggled(on),
+            None => button,
+        };
+        return button.hint(hint).on_click(act).into_any_element();
+    }
+    let button = kit::Button::quiet(id, words).compact().hint(hint);
+    let button = match on {
+        Some(on) => button.icon(icon).selected(on),
+        None => button,
+    };
+    button.on_click(act).into_any_element()
 }
 
 fn submit(root: &mut SplatRoot) {
@@ -114,27 +139,25 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         return None;
     };
     let (field, words, focus) = (field.clone(), words.clone(), std::mem::take(focus));
-    let (heading, label, commit) = match &field {
-        Field::Name(None) => ("New canvas".to_owned(), "Canvas name", "Create canvas"),
-        Field::Name(Some(note)) => (
-            format!("New canvas for {}", note.name),
-            "Canvas name",
-            "Create canvas",
-        ),
-        Field::Rename => (
-            format!("Rename {}", board(root)?.name()),
-            "Canvas name",
-            "Rename",
-        ),
-        Field::Arrow { from, to, edge } => (
-            format!("{} → {}", title(root, from), title(root, to)),
-            "Arrow label (optional)",
-            if edge.is_some() {
-                "Save label"
-            } else {
-                "Add arrow"
-            },
-        ),
+    let (heading, commit) = match &field {
+        Field::Name(None) => ("New canvas".to_owned(), "Create canvas"),
+        Field::Name(Some(note)) => (format!("New canvas for {}", note.name), "Create canvas"),
+        Field::Rename => (format!("Rename {}", board(root)?.name()), "Rename"),
+        Field::Arrow { from, to, edge } => {
+            let heading = format!("{} → {}", title(root, from), title(root, to));
+            (
+                heading,
+                if edge.is_some() {
+                    "Save label"
+                } else {
+                    "Add arrow"
+                },
+            )
+        }
+    };
+    let label = match field {
+        Field::Arrow { .. } => "Arrow label (optional)",
+        _ => "Canvas name",
     };
     let input = kit::TextField::new("canvas-input", words)
         .name(label)
@@ -149,12 +172,9 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         }))
         .on_enter(kit::on_act(cx, submit))
         .on_escape(kit::on_act(cx, super::cancel));
-    let back = kit::Button::quiet("canvas-cancel", "Cancel")
-        .compact()
-        .on_click(kit::clicked(cx, super::cancel));
-    let ok = kit::Button::primary("canvas-submit", commit)
-        .compact()
-        .on_click(kit::clicked(cx, submit));
+    let back = cancel("canvas-cancel", cx);
+    let ok = kit::Button::primary("canvas-submit", commit).compact();
+    let ok = ok.on_click(kit::clicked(cx, submit));
     let form = kit::v_flex()
         .gap(XS)
         .flex_none()
@@ -164,7 +184,6 @@ fn form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
     Some(form.into_any_element())
 }
 
-/// The label's form floats on the canvas, beside the cards that it names.
 pub(super) fn arrow_form(
     root: &mut SplatRoot,
     cx: &mut Context<SplatRoot>,
@@ -185,7 +204,6 @@ pub(super) fn remove(root: &mut SplatRoot, id: &str, revision: Revision) {
         return;
     }
     let state = &mut root.pages.canvas;
-    // The menu of a card can remove one that is not selected. Only work on that card ends.
     let mut ends = match &state.mode {
         Mode::Form(Form {
             field: Field::Arrow { from, to, .. },
@@ -237,11 +255,8 @@ fn copy(
             return kit::Copied::file(owner.clone(), path, window, cx);
         }
         CopyNote::Words => {
-            let held = root
-                .app
-                .world_notes
-                .texts()
-                .held_view(&campaign, &owner.file);
+            let texts = root.app.world_notes.texts();
+            let held = texts.held_view(&campaign, &owner.file);
             super::note::card_words(item, held.as_ref()).to_owned()
         }
         CopyNote::Link => {
@@ -281,12 +296,8 @@ pub(super) fn card_menu(
     }
     let id = id.to_owned();
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
-    layer.item(
-        kit::MenuItem::new(REMOVE)
-            .removal()
-            .rule_before()
-            .on_click(click),
-    )
+    let remove = kit::MenuItem::new(REMOVE).removal().rule_before();
+    layer.item(remove.on_click(click))
 }
 
 pub(super) fn draw_arrow(
@@ -325,10 +336,9 @@ fn card_picker(root: &SplatRoot, picking: bool, cx: &mut Context<SplatRoot>) -> 
     if picking && let Some(id) = selected(root) {
         choices = choices.excluding(id.to_owned());
     }
-    let (label, value) = if picking {
-        ("Choose target", "Target")
-    } else {
-        ("Cards", "Cards")
+    let (label, value) = match picking {
+        true => ("Choose target", "Target"),
+        false => ("Cards", "Cards"),
     };
     kit::Picker::new(CARDS, label, choices, cx)
         .one_line()
@@ -374,12 +384,8 @@ fn card_controls(
     };
     let mut row = kit::wrapping_row().gap_x(S).gap_y(XS).flex_none();
     row = row.child(add.compact());
-    let Some(tab) = root
-        .pages
-        .canvas
-        .tab()
-        .filter(|tab| !tab.board.cards().is_empty())
-    else {
+    let tab = root.pages.canvas.tab();
+    let Some(tab) = tab.filter(|tab| !tab.board.cards().is_empty()) else {
         return row.into_any_element();
     };
     let toggle = kit::clicked(cx, |root: &mut SplatRoot| {
@@ -391,33 +397,16 @@ fn card_controls(
         }
     });
     let hint = "See the layout. Choose a card to read it.";
-    let overview_control = match width < px(320.) {
-        true => kit::IconButton::new("canvas-overview", icons::SCREEN, "Overview")
-            .toggled(overview)
-            .hint(hint)
-            .on_click(toggle)
-            .into_any_element(),
-        false => kit::Button::quiet("canvas-overview", "Overview")
-            .compact()
-            .icon(icons::SCREEN)
-            .selected(overview)
-            .hint(hint)
-            .on_click(toggle)
-            .into_any_element(),
-    };
-    row = row
-        .child(card_picker(root, picking, cx))
-        .child(overview_control);
+    let words = ("canvas-overview", icons::SCREEN, "Overview");
+    let toggle = small_button(words, hint, (width < px(320.), Some(overview)), toggle);
+    row = row.child(card_picker(root, picking, cx)).child(toggle);
     let id = tab.selection.clone().filter(|_| !overview && !searching);
     let Some(id) = id else {
         return row.into_any_element();
     };
     let name = title(root, &id);
-    if tab
-        .board
-        .card(&id)
-        .is_some_and(|card| !tab.view.title_visible(card))
-    {
+    let hidden = |card| !tab.view.title_visible(card);
+    if tab.board.card(&id).is_some_and(hidden) {
         let shown = id.clone();
         let link = kit::Link::new("canvas-reveal-source", name.clone())
             .name(format!("Show selected card · {name}"))
@@ -436,36 +425,25 @@ fn card_controls(
             .on_click(kit::clicked(cx, super::cancel))
     } else {
         let from = id.clone();
+        let draw = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
+            let keyboard = matches!(event, gpui::ClickEvent::Keyboard(_));
+            draw_arrow(root, &from, keyboard, window, cx);
+            cx.notify();
+        });
         kit::Button::quiet("canvas-arrow", "Draw arrow")
             .reserve_label("Cancel")
             .blocked((tab.board.cards().len() < 2).then_some("Add a second note first."))
-            .on_click(
-                cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
-                    let keyboard = matches!(event, gpui::ClickEvent::Keyboard(_));
-                    draw_arrow(root, &from, keyboard, window, cx);
-                    cx.notify();
-                }),
-            )
+            .on_click(draw)
     };
     row = row.child(arrow.compact());
     let revision = tab.board.revision();
     let hint = format!("Remove {name} and its arrows. Keep the note.");
     let click = kit::clicked(cx, move |root| remove(root, &id, revision));
-    let remove = match width < px(600.) {
-        true => kit::IconButton::new("canvas-remove", icons::REMOVE, REMOVE)
-            .hint(hint)
-            .on_click(click)
-            .into_any_element(),
-        false => kit::Button::quiet("canvas-remove", REMOVE)
-            .compact()
-            .hint(hint)
-            .on_click(click)
-            .into_any_element(),
-    };
+    let words = ("canvas-remove", icons::REMOVE, REMOVE);
+    let remove = small_button(words, hint, (width < px(600.), None), click);
     row.child(remove).into_any_element()
 }
 
-/// Choose the canvas for a note that World sent.
 fn destination(
     root: &mut SplatRoot,
     width: Pixels,
@@ -505,12 +483,9 @@ fn destination(
             cx.notify();
             kit::Answer::Took
         });
-    let cancel = kit::Button::quiet("canvas-destination-cancel", "Cancel")
-        .compact()
-        .on_click(kit::clicked(cx, super::cancel));
-    let row = kit::wrapping_row()
-        .gap(S)
-        .child(kit::secondary_text(words).truncate());
+    let cancel = cancel("canvas-destination-cancel", cx);
+    let row = kit::wrapping_row().gap(S);
+    let row = row.child(kit::secondary_text(words).truncate());
     Some(row.child(picker).child(cancel).into_any_element())
 }
 
@@ -563,16 +538,11 @@ pub(super) fn render(
             root.pages.canvas.error = root.pages.canvas.remove_board().err();
         }
     });
+    let removal = kit::MenuItem::new("Remove canvas").detail("Keep all World notes");
     let menu = menu
         .item(kit::MenuItem::new("Rename canvas…").on_click(rename))
         .item(kit::MenuItem::new("Reload canvases").on_click(reload))
-        .item(
-            kit::MenuItem::new("Remove canvas")
-                .detail("Keep all World notes")
-                .removal()
-                .rule_before()
-                .on_click(remove),
-        );
+        .item(removal.removal().rule_before().on_click(remove));
     if kit::menu::is_open(&CARDS.into(), window, cx) {
         index_cards(root);
     }
@@ -581,7 +551,6 @@ pub(super) fn render(
     controls.child(cards).into_any_element()
 }
 
-/// What went wrong, the results of this canvas and of removed ones, and those of the selected note.
 pub(super) fn footer(
     root: &mut SplatRoot,
     scope: &kit::UndoScope,
@@ -594,16 +563,12 @@ pub(super) fn footer(
     let warning = warning.map(|words| (kit::Tone::Warning, words.to_owned()));
     let line = |(tone, words)| kit::Message::new(tone, words).small().into_any_element();
     let mut lines: Vec<_> = faults.chain(warning).map(line).collect();
-    let here = state
-        .tab()
-        .filter(|tab| tab.acted == Some(tab.board.revision()));
+    let here = state.tab();
+    let here = here.filter(|tab| tab.acted == Some(tab.board.revision()));
     let here = here.map(super::Tab::key);
     let open: Vec<_> = state.active.open.values().map(super::Tab::key).collect();
-    let acts = state
-        .active
-        .acts
-        .newest_first()
-        .filter(|act| Some(&act.object) == here.as_ref() || !open.contains(&act.object));
+    let acts = state.active.acts.newest_first();
+    let acts = acts.filter(|act| Some(&act.object) == here.as_ref() || !open.contains(&act.object));
     lines.extend(kit::acts(
         "canvas-acts",
         scope,

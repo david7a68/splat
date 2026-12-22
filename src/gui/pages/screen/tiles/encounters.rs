@@ -1,45 +1,48 @@
 //! The plan's fights and groups that are still to come.
-use super::super::tile::{self, MenuChoice, Room, RowAct, RowButton, RowContent, View};
+use super::super::tile::{Control, Room, RowAct, RowContent, RowControls, View};
 use crate::design::outcome::{KeptLine, PaneFrame, Said, UndoStep};
 use crate::encounter_run::{JoinRefused, RunGroup, RunTarget};
 use crate::gui::pages::sessions::{plan_act, with_plan};
 use crate::gui::theme::{Density, MIN_TARGET, S, Type, TypeExt as _, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::TabKey;
-use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, PlayedFault, SecondLine};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use crate::sessions::page::gpui_facade::{ComingRow, PlanAct, PlayedFault, SecondLine};
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use std::{rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 pub(crate) const NOTHING_LEFT: &str = "No upcoming fights or groups.";
-/// The least width of a name beside its button.
 pub(crate) const NAME_LEAST: f32 = 96.0;
 
-pub(super) fn view(
-    root: &mut SplatRoot,
-    room: &Room,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    let key = &room.key;
-    let Some(played) = root.app.sessions.gv_played() else {
-        return View::body(super::section::no_session(key, cx));
-    };
-    let index = root.app.lookup.index();
-    let found = with_plan(root, |sessions, _, book, plan| {
-        let coming = sessions.gv_coming(played, book, plan, index.as_deref());
-        (coming, plan.blocked.map(str::to_owned))
+pub(super) fn view(room: &mut Room) -> View {
+    let index = room.root.app.lookup.index();
+    let played = room.root.app.sessions.gv_played();
+    let found = played.and_then(|played| {
+        with_plan(room.root, |sessions, _, book, plan| {
+            let coming = sessions.gv_coming(played, book, plan, index.as_deref());
+            (coming, plan.blocked.map(str::to_owned))
+        })
     });
     let Some((coming, blocked)) = found else {
-        return View::body(super::section::no_session(key, cx));
+        return super::section::no_session(room);
     };
-    if coming.rows.is_empty() {
-        return empty(&coming, key, cx);
+    if let (Some(fault), true) = (&coming.fault, coming.rows.is_empty()) {
+        let next = match fault {
+            PlayedFault::TwoFiles(_) => "Merge the notes and keep one copy in the campaign.",
+            _ => "Check the file, then open it in Session.",
+        };
+        return View::missing(fault.words(), Some(next));
     }
-    let run = root.app.encounters.run();
+    if coming.rows.is_empty() {
+        let open = room.link("plan", "Open Session", |root, _, cx| {
+            open_plan(root);
+            root.show_page(crate::Page::Sessions, cx);
+        });
+        return View::empty(NOTHING_LEFT, Some(open.into_any_element()));
+    }
+    let run = room.root.app.encounters.run();
     let run = run.map(|run| (run.id(), crate::gui::pages::run::back_label(run)));
     let button = kit::Button::quiet("measure", "Continue fight").density(Density::Read);
-    let beside = px(NAME_LEAST) + S * 3.0 + button.width(window);
+    let beside = px(NAME_LEAST) + S * 3.0 + button.width(room.window);
     let below = room.narrow() || room.content_width() < beside;
     let under = if below {
         Density::Read.control()
@@ -47,53 +50,27 @@ pub(super) fn view(
         px(0.)
     };
     let height = MIN_TARGET + Type::Small.line_px() + XS * 2.0 + under;
-    let items = coming
-        .rows
-        .iter()
-        .map(|item| (item.key.clone(), height))
-        .collect();
-    let row = |_: &mut SplatRoot,
-               at: usize,
-               controls: &tile::RowControls,
-               _: &mut Window,
-               cx: &mut Context<SplatRoot>| {
-        row(
-            &coming.rows[at].row,
-            blocked.as_deref(),
-            run,
+    let items = coming.rows.iter().map(|item| (item.key.clone(), height));
+    View::body(
+        room.rows(items.collect(), None, |room, at, controls| RowContent {
             below,
-            controls,
-            cx,
-        )
-    };
-    View::body(tile::rows(root, room, items, None, row, window, cx))
+            ..row(
+                room,
+                &coming.rows[at].row,
+                blocked.as_deref(),
+                run,
+                controls,
+            )
+        }),
+    )
 }
 
-fn empty(plan: &Coming, key: &TabKey, cx: &mut Context<SplatRoot>) -> View {
-    if let Some(fault) = &plan.fault {
-        let next = match fault {
-            PlayedFault::TwoFiles(_) => "Merge the notes and keep one copy in the campaign.",
-            _ => "Check the file, then open it in Session.",
-        };
-        return View::missing(fault.words(), Some(next));
-    }
-    let id = gpui::ElementId::Name(format!("screen-plan-{}", key.element_name()).into());
-    let open = tile::on(key, cx, |root, _, _, cx| {
-        open_plan(root);
-        root.show_page(crate::Page::Sessions, cx);
-    });
-    let open = kit::Link::new(id, "Open Session").on_click(open);
-    View::empty(NOTHING_LEFT, Some(open.into_any_element()))
-}
-
-/// What the button of a row does.
 #[derive(Clone)]
 enum Act {
     Continue(RunTarget),
     Resume(RunTarget),
     Start(String),
     Back(&'static str),
-    /// Add the group to the fight with this id.
     Join(Uuid, Arc<RunGroup>),
     Group(String),
     Session,
@@ -185,7 +162,6 @@ fn edit_group(root: &mut SplatRoot, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Read the encounter or group in Lookup, or open the plan.
 fn read(root: &mut SplatRoot, id: Option<Uuid>) {
     if let Some(id) = id {
         root.app.lookup.open_id(id);
@@ -204,12 +180,11 @@ fn open_plan(root: &mut SplatRoot) {
 }
 
 fn row(
+    room: &Room,
     row: &ComingRow,
     blocked: Option<&str>,
     run: Option<(Uuid, &'static str)>,
-    below: bool,
-    controls: &tile::RowControls,
-    cx: &mut Context<SplatRoot>,
+    controls: &RowControls,
 ) -> RowContent {
     let c = colors();
     let small = |ink, words: String| kit::text::one_line(Type::Small, ink, words);
@@ -249,9 +224,9 @@ fn row(
     };
     let open: RowAct = Rc::new(move |root, _, _| read(root, link));
     let title = link.and_then(|id| {
-        let index = kit::markdown::link_index_of(cx);
+        let index = kit::markdown::link_index_of(room.cx);
         let to = index.and_then(|index| index.destination_of(id));
-        controls.link(name.clone(), to, open.clone(), cx)
+        controls.link(name.clone(), to, open.clone(), room)
     });
     let title = title.unwrap_or_else(|| {
         kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element()
@@ -275,36 +250,18 @@ fn row(
     let menu = match row {
         ComingRow::Group(row, _) if row.joins_fight => {
             let edit = Act::Group(row.path.clone());
-            let (label, act) = (edit.word().to_owned(), press(edit, None));
-            vec![MenuChoice {
-                label,
-                blocked: None,
-                rule_before: false,
-                act,
-            }]
+            vec![Control::new(edit.word(), "", press(edit, None))]
         }
         _ => Vec::new(),
     };
     let hover = match row {
-        ComingRow::Many(row) => {
-            let paths = row.paths.iter().cloned();
-            Some(
-                std::iter::once(row.words())
-                    .chain(paths)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        }
+        ComingRow::Many(row) => Some(format!("{}\n{}", row.words(), row.paths.join("\n"))),
         _ => None,
     };
-    let button = RowButton {
-        below,
-        link: None,
-        label: word.to_owned(),
+    let button = Control {
         icon: held.as_ref().map(|_| icons::READ_ONLY),
         hint: held.as_ref().map(|why| format!("{word} · {why}")),
-        name: format!("{word} for {name}"),
-        act: press(act, held),
+        ..Control::new(word, format!("{word} for {name}"), press(act, held))
     };
     RowContent {
         hover,
@@ -314,7 +271,6 @@ fn row(
     }
 }
 
-/// A line whose `strong` parts stand out.
 fn strong_line(words: String, strong: Vec<std::ops::Range<usize>>) -> AnyElement {
     let style = gpui::HighlightStyle {
         color: Some(colors().text),
@@ -333,7 +289,6 @@ fn strong_line(words: String, strong: Vec<std::ops::Range<usize>>) -> AnyElement
         .into_any_element()
 }
 
-/// A group that joined the open fight, with the run's own Undo.
 pub(in crate::gui::pages::screen) fn result<'f>(
     root: &SplatRoot,
     frame: &'f PaneFrame,

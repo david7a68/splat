@@ -17,7 +17,6 @@ const TAB_MOST: Pixels = px(160.0);
 pub(crate) struct State {
     scroll: ScrollHandle,
     width: Rc<Cell<Pixels>>,
-    /// The shown tab, the count and the width when the strip last scrolled to that tab.
     revealed: Option<(String, usize, Pixels)>,
     pub(crate) search: Option<entries::Search>,
 }
@@ -26,7 +25,6 @@ fn id(key: &TileKey, suffix: &str) -> ElementId {
     ElementId::Name(format!("screen-{}-{}-tabs-{suffix}", key.grid, key.tile).into())
 }
 
-/// Show a tab and give its tile the keyboard.
 pub(super) fn choose(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -46,7 +44,7 @@ pub(super) fn choose(
     true
 }
 
-fn focus(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut gpui::App) {
+pub(super) fn focus(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut gpui::App) {
     let focus = root.pages.screen.tile(key, cx).focus.clone();
     window.focus(&focus, cx);
 }
@@ -130,7 +128,6 @@ pub(super) fn remove_item(
     kit::MenuItem::new("Remove tab").removal().on_click(act)
 }
 
-/// The menu of the shown tab in Play, and whether tabs hide behind it.
 pub(super) fn tab_actions(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -138,18 +135,15 @@ pub(super) fn tab_actions(
     compact: bool,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, bool) {
-    let kind = tile
-        .tab(&key.tab)
-        .map_or(Kind::Party, |tab| tab.kind.clone());
+    let kind = tile.tab(&key.tab).map(|tab| tab.kind.clone());
+    let kind = kind.unwrap_or(Kind::Party);
     let name = super::live_title(root, &kind).to_string();
     let label = format!("Tab actions for {name}");
     let state = root.pages.screen.tile_if(&key.tile);
     let whole = state.map(|state| whole_tabs(&state.tabs.scroll, tile.tabs.len()));
     let hidden = whole.into_iter().flatten().filter(|whole| !whole).count();
-    let (menu_id, trigger) = (
-        id(&key.tile, "tab-actions"),
-        id(&key.tile, "tab-actions-button"),
-    );
+    let menu_id = id(&key.tile, "tab-actions");
+    let trigger = id(&key.tile, "tab-actions-button");
     let mut menu = if hidden > 0 {
         let words = match compact {
             true => hidden.to_string(),
@@ -219,16 +213,12 @@ pub(super) fn add_menu(
     catalog(menu, dest, Some(tile), has_lookup, cx).into_any_element()
 }
 
-/// Where a kind from the catalog goes.
 #[derive(Clone)]
 pub(super) enum Destination {
-    /// A tab in a tile, in Arrange or in Play.
     Tile(TileKey, bool),
-    /// A tile in a grid in Arrange.
     NewTile(String),
 }
 
-/// Add an item for each kind of tile.
 pub(super) fn catalog(
     mut menu: kit::MenuButton,
     dest: Destination,
@@ -272,7 +262,6 @@ pub(super) fn catalog(
     menu.item(item.blocked(small).on_click(find))
 }
 
-/// Why the tile has no room for a tab whose body needs `body`.
 pub(super) fn too_small(tile: &Tile, body: Span) -> Option<String> {
     let (least, span) = (tile.least_with(body), tile.place.span);
     (span.cols < least.cols || span.rows < least.rows).then(|| {
@@ -281,7 +270,6 @@ pub(super) fn too_small(tile: &Tile, body: Span) -> Option<String> {
     })
 }
 
-/// Show the tab `by` places from the shown one, round the ends.
 fn step(
     root: &mut SplatRoot,
     key: &TileKey,
@@ -318,13 +306,11 @@ pub(super) fn minimum_width() -> Pixels {
     kit::IconButton::SIZE * 3.0 + MIN_TARGET + S + XS
 }
 
-/// The width of the unread marks in the strip.
 pub(super) fn marks_width(tile: &Tile) -> Pixels {
     let marks = tile.tabs.iter().filter(|tab| tab.kind == Kind::Rolls);
     (theme::ICON_SLOT + XS) * marks.count() as f32
 }
 
-/// The tabs on one line. Up to four share the width. More scroll, with an arrow at a cut end.
 pub(super) fn strip(
     root: &mut SplatRoot,
     key: &TileKey,
@@ -334,17 +320,14 @@ pub(super) fn strip(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let names = super::tab_names(root, &tile.tabs);
-    let shown = super::selected(root, key, tile)
-        .map(|tab| tab.id.clone())
-        .unwrap_or_default();
+    let shown = super::selected(root, key, tile).map(|tab| tab.id.clone());
+    let shown = shown.unwrap_or_default();
     let count = tile.tabs.len();
     let state = &mut root.pages.screen.tile(key, cx).tabs;
     let (handle, measured) = (state.scroll.clone(), state.width.clone());
-    let width = if measured.get() > px(0.) {
-        measured.get()
-    } else {
-        width
-    };
+    let width = Some(measured.get())
+        .filter(|now| *now > px(0.))
+        .unwrap_or(width);
     let control = kit::IconButton::SIZE;
     let share = (width - marks_width(tile)) / count.max(1) as f32;
     let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
@@ -364,15 +347,8 @@ pub(super) fn strip(
     }
     let whole = whole_tabs(&handle, count);
     let most = if arrows { width - control * 2. } else { width };
-    let mut row = div()
-        .id(id(key, "tabs"))
-        .flex()
-        .flex_row()
-        .items_center()
-        .flex_1()
-        .min_w_0()
-        .overflow_x_scroll()
-        .track_scroll(&handle);
+    let row = kit::h_flex().id(id(key, "tabs")).flex_1().min_w_0();
+    let mut row = row.overflow_x_scroll().track_scroll(&handle);
     for (at, (tab, names)) in tile.tabs.iter().zip(names).enumerate() {
         let chosen = tab.id == shown;
         let padding = if fits && share < TAB_MOST { XS } else { S };
@@ -404,13 +380,8 @@ pub(super) fn strip(
             }
         });
         let drawn = drawn.on_key_down(keys);
-        row = row.child(kit::focus::tab_stop(
-            drawn,
-            &focus,
-            kit::focus::Ring::Border,
-            window,
-            cx,
-        ));
+        let ring = kit::focus::Ring::Border;
+        row = row.child(kit::focus::tab_stop(drawn, &focus, ring, window, cx));
     }
     let edges = [false, true].map(|after| arrows && cut_tab(&handle, count, after).is_some());
     let arrow = |after: bool| {
@@ -447,22 +418,17 @@ pub(super) fn strip(
         })
     };
     let asks = kit::scroll::takes_asks(&handle, gpui::Axis::Horizontal);
-    let view = div().flex().flex_1().min_w_0().h_full().items_center();
+    let view = kit::h_flex().flex_1().min_w_0().h_full();
     let view = view.child(asks.0).child(row).child(asks.1);
-    let after = match edges[1] {
-        true => arrow(true).into_any_element(),
-        false => div()
-            .flex_none()
-            .when(arrows, |gap| gap.size(control))
-            .into_any_element(),
-    };
+    let room = (arrows && !edges[1]).then(|| div().flex_none().size(control));
     kit::h_flex()
         .relative()
         .ml(-XS)
         .h(Density::Read.row())
         .children(edges[0].then(|| arrow(false)))
         .child(kit::target(view, format!("tabs {}", key.tile)))
-        .child(after)
+        .children(edges[1].then(|| arrow(true)))
+        .children(room)
         .child(settle)
         .into_any_element()
 }
@@ -478,11 +444,8 @@ fn one_tab(
 ) -> gpui::Stateful<gpui::Div> {
     let c = colors();
     let rolls = !arranging && tab.kind == Kind::Rolls;
-    let unread = if rolls {
-        root.app.party.reader.rolls.unread()
-    } else {
-        0
-    };
+    let unread = rolls.then(|| root.app.party.reader.rolls.unread());
+    let unread = unread.unwrap_or(0);
     let ink = match (unread, chosen) {
         (1.., _) => c.accent,
         (_, true) => c.text,
@@ -494,18 +457,12 @@ fn one_tab(
             0 => kit::icon(icons::DICE, Type::Small, ink),
             count => kit::text(Type::Numeral, ink, count.to_string()),
         };
-        kit::h_flex()
-            .flex_none()
-            .w(theme::ICON_SLOT)
-            .justify_center()
-            .child(mark)
+        let slot = kit::h_flex().flex_none().w(theme::ICON_SLOT);
+        slot.justify_center().child(mark)
     });
-    let drawn = div()
+    let drawn = kit::h_flex()
         .id(id(key, &tab.id))
         .relative()
-        .flex()
-        .flex_row()
-        .items_center()
         .gap(XS)
         .h(Density::Read.control())
         .role(gpui::Role::Tab)
@@ -526,24 +483,16 @@ fn one_tab(
         return drawn.child(line.h(UNDERLINE_WIDTH).bg(c.accent));
     }
     let target = key.with(&tab.id);
-    drawn
-        .cursor_pointer()
-        .rounded(theme::RADIUS_CONTROL)
-        .hover(|style| style.bg(c.hover))
-        .on_click(on_grid(
-            cx,
-            &key.grid,
-            arranging,
-            move |root, window, cx| {
-                choose(root, &target, window, cx);
-            },
-        ))
+    let show = on_grid(cx, &key.grid, arranging, move |root, window, cx| {
+        choose(root, &target, window, cx);
+    });
+    let drawn = drawn.cursor_pointer().rounded(theme::RADIUS_CONTROL);
+    drawn.hover(|style| style.bg(c.hover)).on_click(show)
 }
 
 fn whole_tabs(handle: &ScrollHandle, count: usize) -> Vec<bool> {
-    (0..count)
-        .map(|at| !is_cut(handle, at, false) && !is_cut(handle, at, true))
-        .collect()
+    let whole = |at| !is_cut(handle, at, false) && !is_cut(handle, at, true);
+    (0..count).map(whole).collect()
 }
 
 fn is_cut(handle: &ScrollHandle, at: usize, after: bool) -> bool {
@@ -557,7 +506,6 @@ fn is_cut(handle: &ScrollHandle, at: usize, after: bool) -> bool {
     })
 }
 
-/// The nearest tab cut at one end of the strip.
 fn cut_tab(handle: &ScrollHandle, count: usize, after: bool) -> Option<usize> {
     match after {
         true => (0..count).find(|at| is_cut(handle, *at, true)),

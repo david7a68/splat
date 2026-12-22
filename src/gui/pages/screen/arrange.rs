@@ -11,7 +11,6 @@ use gpui::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The kinds that `Add tile` and `Add tab` offer.
 pub(super) fn addable() -> [Kind; 9] {
     [
         Kind::Party,
@@ -29,25 +28,20 @@ pub(super) fn addable() -> [Kind; 9] {
     ]
 }
 
-/// A tile that the pointer moves or resizes: where it was, and where it would go.
 pub(super) struct Drag {
     pub(super) key: TileKey,
     from: Place,
     to: Place,
     resize: bool,
-    /// The cell of the tile that the pointer took.
     grabbed: (i64, i64),
 }
 
 impl Drag {
-    /// The one tile that a move would change places with.
     fn swaps<'a>(&self, grid: &'a Grid) -> Option<&'a Tile> {
         let tile = grid.tile(&self.key.tile)?;
-        let mut others = in_the_way(grid, &self.key.tile, self.to);
-        let other = others
-            .next()
-            .filter(|_| !self.resize && others.next().is_none())?;
-        (tile.fits(other.place) && other.fits(self.from)).then_some(other)
+        let others: Vec<_> = in_the_way(grid, &self.key.tile, self.to).collect();
+        let [other] = others[..] else { return None };
+        (!self.resize && tile.fits(other.place) && other.fits(self.from)).then_some(other)
     }
 }
 
@@ -67,7 +61,6 @@ pub(crate) struct State {
     pub(super) drag: Option<Drag>,
     pub(super) hint: Option<Hint>,
     pub(super) gauge: Option<Gauge>,
-    /// Where the last frame drew the grid, and its scroll offset then.
     drawn: Rc<Cell<(Point<Pixels>, Point<Pixels>)>>,
     pub(super) scroll: gpui::ScrollHandle,
 }
@@ -83,7 +76,6 @@ impl State {
     }
 }
 
-/// Lookup and Trackers wait while the DM arranges: the guidance offers to end Arrange.
 pub(crate) fn request_trackers(
     root: &mut SplatRoot,
     notice: Option<crate::trackers::ledger::NoticeRef>,
@@ -98,18 +90,16 @@ pub(crate) fn request_trackers(
 }
 
 pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let (words, action) = match root.pages.screen.arrange.hint.as_ref() {
-        Some(Hint::Layout(words)) => (words.as_str(), None),
-        Some(Hint::Lookup) => (
-            "Finish arranging to open Lookup.",
-            Some("Done and open Lookup"),
-        ),
-        Some(Hint::Trackers(_)) => (
-            "Finish arranging to open Trackers.",
-            Some("Done and open Trackers"),
-        ),
+    let opens = |page| {
+        let words = format!("Finish arranging to open {page}.");
+        (words, Some(format!("Done and open {page}")))
+    };
+    let (words, action) = match &root.pages.screen.arrange.hint {
+        Some(Hint::Layout(words)) => (words.clone(), None),
+        Some(Hint::Lookup) => opens("Lookup"),
+        Some(Hint::Trackers(_)) => opens("Trackers"),
         None => (
-            "Drag a tile or use the arrows. Shift+arrows resize it.",
+            "Drag a tile or use the arrows. Shift+arrows resize it.".into(),
             None,
         ),
     };
@@ -126,7 +116,7 @@ pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
                 }
             }))
     });
-    let words = kit::text::one_line(Type::Small, colors().muted, words.to_owned());
+    let words = kit::text::one_line(Type::Small, colors().muted, words);
     let line = kit::h_flex().gap(S).min_h(Density::Read.control());
     let bar = kit::v_flex()
         .flex_none()
@@ -137,7 +127,6 @@ pub(super) fn guidance(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     Some(bar.into_any_element())
 }
 
-/// Begin or end Arrange.
 pub(super) fn set(root: &mut SplatRoot, on: bool, window: &Window, cx: &mut Context<SplatRoot>) {
     let state = &mut root.pages.screen;
     if state.arranging == on || (on && root.app.screen.screen().is_err()) {
@@ -158,7 +147,6 @@ pub(super) fn arrange_button(temporary: bool, cx: &mut Context<SplatRoot>) -> An
         .into_any_element()
 }
 
-/// The band's left and right ends, and whether each needs a row of its own.
 pub(super) fn band(
     root: &mut SplatRoot,
     shown: &ShownGrid,
@@ -188,27 +176,19 @@ pub(super) fn band(
             }
         }));
     let (renamed, removed) = (grid.clone(), grid.clone());
-    let last = shown.grids.len() == 1;
+    let rename = on_grid(cx, grid, true, move |root, window, cx| {
+        settings::open(root, Field::Name(renamed.clone()), false, window, cx);
+    });
+    let last = (shown.grids.len() == 1).then_some("A DM screen has at least one grid.");
+    let remove = kit::MenuItem::new("Remove grid").removal().blocked(last);
     let about = format!("grid “{}”", shown.label());
     let more = kit::MenuButton::more("screen-grid-more", "screen-grid-more-button", &about)
         .undo_in(super::page_scope())
-        .item(kit::MenuItem::new("Rename…").on_click(on_grid(
-            cx,
-            grid,
-            true,
-            move |root, window, cx| {
-                settings::open(root, Field::Name(renamed.clone()), false, window, cx);
-            },
-        )))
-        .item(
-            kit::MenuItem::new("Remove grid")
-                .removal()
-                .blocked(last.then_some("A DM screen has at least one grid."))
-                .on_click(on_grid(cx, grid, true, move |root, _, _| {
-                    let result = root.app.screen.remove_grid(&removed);
-                    super::taken(root, result);
-                })),
-        );
+        .item(kit::MenuItem::new("Rename…").on_click(rename))
+        .item(remove.on_click(on_grid(cx, grid, true, move |root, _, _| {
+            let result = root.app.screen.remove_grid(&removed);
+            super::taken(root, result);
+        })));
     let trigger = kit::Button::secondary("screen-add-tile-button", "Add tile")
         .icon(icons::ADD)
         .density(Density::Read);
@@ -216,29 +196,26 @@ pub(super) fn band(
     let add_tile = kit::MenuButton::new("screen-add-tile", trigger)
         .match_width()
         .undo_in(super::page_scope());
-    let empty = grid.clone();
+    let on = grid.clone();
+    let empty = on_grid(cx, grid, true, move |root, window, cx| {
+        add(root, &on, None, window, cx);
+    });
+    let empty = kit::MenuItem::new(Tile::EMPTY_TITLE)
+        .detail(Tile::EMPTY_ABOUT)
+        .on_click(empty);
     let new_tile = tabs::Destination::NewTile(grid.clone());
-    let add_tile = tabs::catalog(add_tile, new_tile, None, shown.grid.has_lookup(), cx).item(
-        kit::MenuItem::new(Tile::EMPTY_TITLE)
-            .detail(Tile::EMPTY_ABOUT)
-            .on_click(on_grid(cx, grid, true, move |root, window, cx| {
-                add(root, &empty, None, window, cx);
-            })),
-    );
+    let add_tile = tabs::catalog(add_tile, new_tile, None, shown.grid.has_lookup(), cx);
+    let add_tile = add_tile.item(empty);
     let height = super::fit_rows(root, Some(&shown.grid), window);
     let well = kit::stepper::well_for(window, 3);
     let range = i64::from(screen::RowHeight::LEAST)..=i64::from(screen::RowHeight::MOST);
-    let row_height = kit::Stepper::new(
-        "screen-row-height",
-        "Row height",
-        height.get().into(),
-        range,
-    )
-    .well(well)
-    .step(i64::from(screen::RowHeight::STEP))
-    .on_enter_or_leave(kit::on_edit(cx, |root, value: &i64| {
-        root.app.screen_kept.row_height = Some(screen::RowHeight::new(*value).get());
-    }));
+    let height = height.get().into();
+    let row_height = kit::Stepper::new("screen-row-height", "Row height", height, range)
+        .well(well)
+        .step(i64::from(screen::RowHeight::STEP))
+        .on_enter_or_leave(kit::on_edit(cx, |root, value: &i64| {
+            root.app.screen_kept.row_height = Some(screen::RowHeight::new(*value).get());
+        }));
     let narrow = grid_width < theme::LIST_MEASURE;
     let automatic = if narrow { "Auto" } else { "Automatic" };
     let automatic = kit::Button::quiet("screen-row-auto", automatic)
@@ -254,7 +231,6 @@ pub(super) fn band(
         done = done.key("Enter");
     }
     let done = done.on_click(cx.listener(|root, _, window, cx| set(root, false, window, cx)));
-    // Everything in the band but the names.
     let fixed = add_grid.width(window)
         + add_width
         + automatic.width(window)
@@ -278,27 +254,22 @@ pub(super) fn band(
         super::band::grid_name(shown, true, cx)
     };
     let row = || kit::h_flex().h(Density::Read.row()).gap(S);
+    let names = div().min_w_0().child(names);
     let left = row()
         .w_full()
         .min_w_0()
-        .child(div().min_w_0().child(names))
+        .child(names)
         .child(add_grid)
         .child(more);
-    let row_height = kit::h_flex()
+    let unit = kit::h_flex()
         .gap(XS)
-        .child(kit::secondary_text("Row height"))
-        .child(row_height)
-        .child(kit::secondary_text("px"));
-    let right = row()
-        .flex_none()
-        .child(add_tile)
-        .child(row_height)
-        .child(automatic)
-        .child(done);
+        .child(kit::secondary_text("Row height"));
+    let row_height = unit.child(row_height).child(kit::secondary_text("px"));
+    let right = row().flex_none().child(add_tile).child(row_height);
+    let right = right.child(automatic).child(done);
     (left.into_any_element(), right.into_any_element(), split)
 }
 
-/// Add a tile of this kind, or an empty one. A kind with settings asks for them first.
 pub(super) fn add(
     root: &mut SplatRoot,
     grid: &str,
@@ -306,13 +277,13 @@ pub(super) fn add(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    match kind.as_ref().and_then(SettingsKind::of) {
-        Some(SettingsKind::Section) => {
-            settings::open(root, Field::NewSection(grid.to_owned()), true, window, cx);
-        }
-        Some(SettingsKind::QuickActions) => {
-            settings::open(root, Field::NewQuick(grid.to_owned()), false, window, cx);
-        }
+    let asks = match kind.as_ref().and_then(SettingsKind::of) {
+        Some(SettingsKind::Section) => Some((Field::NewSection(grid.to_owned()), true)),
+        Some(SettingsKind::QuickActions) => Some((Field::NewQuick(grid.to_owned()), false)),
+        None => None,
+    };
+    match asks {
+        Some((field, pick)) => settings::open(root, field, pick, window, cx),
         None => match add_to_free_space(root, grid, kind) {
             Ok(key) => focus(root, &key, window, cx),
             Err(why) => root.app.screen.acts.refuse(why),
@@ -326,9 +297,8 @@ pub(super) fn add_to_free_space(
     grid: &str,
     kind: Option<Kind>,
 ) -> Result<TileKey, String> {
-    let span = kind
-        .as_ref()
-        .map_or(Span { cols: 4, rows: 6 }, |kind| kind.spec().default);
+    let usual = Span { cols: 4, rows: 6 };
+    let span = kind.as_ref().map_or(usual, |kind| kind.spec().default);
     let screen = root.app.screen.screen().map_err(|why| why.headline())?;
     let held = screen
         .grid(grid)
@@ -343,10 +313,8 @@ pub(super) fn add_to_free_space(
     Ok(key)
 }
 
-/// Give a tile the keyboard, and bring it into view.
 pub(super) fn focus(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut gpui::App) {
-    let focus = root.pages.screen.tile(key, cx).focus.clone();
-    window.focus(&focus, cx);
+    tabs::focus(root, key, window, cx);
     root.pages.screen.arrange.hint = None;
     root.pages.screen.grid(&key.grid).reveal = Some(key.tile.clone());
 }
@@ -357,7 +325,6 @@ fn minimum_size(subject: &str, least: Span) -> String {
     format!("{subject} needs at least {columns} and {rows}.")
 }
 
-/// Move or resize a tile to `to`, or say why it cannot go there.
 fn place(
     root: &mut SplatRoot,
     key: &TileKey,
@@ -395,10 +362,8 @@ fn place(
 fn swap(root: &mut SplatRoot, shown: &ShownGrid, a: &str, b: &str) {
     let titles = super::destinations(root, &shown.grid);
     let words = format!("“{}” and “{}”", titles[a], titles[b]);
-    let result = root
-        .app
-        .screen
-        .swap_tiles(&shown.key(a), &shown.key(b), words);
+    let screen = &mut root.app.screen;
+    let result = screen.swap_tiles(&shown.key(a), &shown.key(b), words);
     if super::taken(root, result).is_some() {
         root.pages.screen.grid(&shown.grid.id).reveal = Some(a.to_owned());
     }
@@ -421,7 +386,6 @@ fn remove(root: &mut SplatRoot, key: &TileKey, window: &mut Window, cx: &mut Con
     cx.notify();
 }
 
-/// The cells in Arrange: the tiles, a dot where a free cell meets a gap, and the drag's outline.
 pub(super) fn board(
     root: &mut SplatRoot,
     shown: &ShownGrid,
@@ -494,19 +458,17 @@ fn free_cells(gauge: Gauge, places: Vec<Place>) -> impl IntoElement {
     })
 }
 
-/// A box `XS` outside `rect`, so that the words inside keep the tile's text edge.
 fn framed(rect: Rect) -> gpui::Div {
     let out = f32::from(XS);
-    div()
-        .absolute()
-        .left(px(rect.x - out))
-        .top(px(rect.y - out))
-        .w(px(rect.width + out * 2.0))
-        .h(px(rect.height + out * 2.0))
-        .rounded(theme::RADIUS_CONTROL)
+    let rect = Rect {
+        x: rect.x - out,
+        y: rect.y - out,
+        width: rect.width + out * 2.0,
+        height: rect.height + out * 2.0,
+    };
+    super::boxed(rect).rounded(theme::RADIUS_CONTROL)
 }
 
-/// Where the dragged tile would go, and the tile that is there now.
 fn outline(
     root: &SplatRoot,
     shown: &ShownGrid,
@@ -515,22 +477,23 @@ fn outline(
 ) -> Option<AnyElement> {
     let drag = root.pages.screen.arrange.drag.as_ref()?;
     let c = colors();
-    let swaps = drag.swaps(&shown.grid);
-    let mut others = in_the_way(&shown.grid, &drag.key.tile, drag.to);
-    let (words, name) = match (others.next(), others.next()) {
-        (Some(one), None) if swaps.is_some() => (
-            Some(format!("Swap with “{}”", titles[&one.id])),
-            "drag outline swap",
-        ),
-        (Some(one), None) => (
-            Some(format!("Taken by “{}”", titles[&one.id])),
+    let others: Vec<_> = in_the_way(&shown.grid, &drag.key.tile, drag.to).collect();
+    let (words, name, color) = match (&others[..], drag.swaps(&shown.grid)) {
+        ([], _) => (None, "drag outline", c.accent),
+        (_, Some(one)) => {
+            let words = format!("Swap with “{}”", titles[&one.id]);
+            (Some(words), "drag outline swap", c.accent)
+        }
+        ([one], None) => {
+            let words = format!("Taken by “{}”", titles[&one.id]);
+            (Some(words), "drag outline taken", c.result.warning)
+        }
+        _ => (
+            Some("Taken".to_owned()),
             "drag outline taken",
+            c.result.warning,
         ),
-        (Some(_), Some(_)) => (Some("Taken".to_owned()), "drag outline taken"),
-        (None, _) => (None, "drag outline"),
     };
-    let taken = words.is_some() && swaps.is_none();
-    let color = if taken { c.result.warning } else { c.accent };
     let mut rect = gauge.rect(drag.to);
     rect.height = super::tile::height(rect.height, true);
     let title = titles.get(&drag.key.tile);
@@ -552,7 +515,6 @@ fn outline(
     Some(kit::target(outline, name).into_any_element())
 }
 
-/// A new read can move or remove the dragged tile: then the drag ends.
 pub(super) fn drop_stale_drag(root: &mut SplatRoot) {
     let screen = &root.app.screen;
     let drag = &mut root.pages.screen.arrange.drag;
@@ -575,15 +537,12 @@ fn drag_to(root: &mut SplatRoot, at: Point<Pixels>, cx: &mut Context<SplatRoot>)
     let Some((grid, tile)) = grid.and_then(|grid| Some((grid, grid.tile(&drag.key.tile)?))) else {
         return;
     };
-    let Place {
-        col: left,
-        row: top,
-        span,
-    } = drag.from;
+    let from = drag.from;
     drag.to = if drag.resize {
-        grid.reach(tile, col - i64::from(left) + 1, row - i64::from(top) + 1)
+        let (left, top) = (i64::from(from.col), i64::from(from.row));
+        grid.reach(tile, col - left + 1, row - top + 1)
     } else {
-        let (col, row) = (col - drag.grabbed.0, row - drag.grabbed.1);
+        let (span, col, row) = (from.span, col - drag.grabbed.0, row - drag.grabbed.1);
         Place::inside(col, row, span.cols.into(), span.rows.into(), tile.least())
     };
     cx.notify();
@@ -615,7 +574,6 @@ fn release(
     }
 }
 
-/// Follow the pointer wherever it is in the window. A pointer held at an edge pans the grid.
 fn follow_pointer(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let entity = cx.entity().downgrade();
     let dragging = root.pages.screen.arrange.drag.is_some();
@@ -681,8 +639,7 @@ fn grab(
             && let Some(from) = root.app.screen.tile(&key).map(|tile| tile.place)
             && let Some((col, row)) = root.pages.screen.arrange.cell(event.position)
         {
-            let focus = root.pages.screen.tile(&key, cx).focus.clone();
-            window.focus(&focus, cx);
+            tabs::focus(root, &key, window, cx);
             root.pages.screen.arrange.hint = None;
             root.pages.screen.arrange.drag = Some(Drag {
                 key: key.clone(),
@@ -712,7 +669,6 @@ fn element(what: &str, key: &TileKey) -> SharedString {
     format!("screen-{what}-{}-{}", key.grid, key.tile).into()
 }
 
-/// The tile's body: the pointer takes the tile there, and nothing in it acts.
 pub(super) fn movable(
     key: &TileKey,
     title: &Title,
@@ -729,17 +685,15 @@ pub(super) fn movable(
         .occlude()
         .cursor_grab()
         .on_mouse_down(MouseButton::Left, grab(key, false, cx));
-    div()
+    let tile = div()
         .relative()
         .size_full()
         .overflow_hidden()
-        .pr(theme::MIN_TARGET)
-        .child(content)
-        .child(kit::target(body, format!("move {title}")))
-        .into_any_element()
+        .pr(theme::MIN_TARGET);
+    let body = kit::target(body, format!("move {title}"));
+    tile.child(content).child(body).into_any_element()
 }
 
-/// The tile's frame, and the handle at its corner that resizes it.
 pub(super) fn tile_layer(
     key: &TileKey,
     title: &Title,
@@ -774,7 +728,6 @@ pub(super) fn tile_layer(
     [frame.into_any_element(), handle.into_any_element()]
 }
 
-/// The controls at the end of a tile's title line.
 pub(super) fn tile_actions(
     shown: &Rc<ShownGrid>,
     titles: &Rc<Titles>,
@@ -820,24 +773,19 @@ pub(super) fn tile_actions(
             SettingsKind::QuickActions => kind.action().to_owned(),
         };
         let button = kit::IconButton::new(element("settings", key), icons::SETTINGS, name);
-        actions.push(
-            button
-                .on_click(on_settings(tab, kind, cx))
-                .into_any_element(),
-        );
+        let button = button.on_click(on_settings(tab, kind, cx));
+        actions.push(button.into_any_element());
     }
     let removed = key.clone();
     let name = format!("Remove tile “{title}”");
-    let button = kit::IconButton::new(element("remove", key), icons::REMOVE, name).on_click(
-        on_grid(cx, &key.grid, true, move |root, window, cx| {
-            remove(root, &removed, window, cx);
-        }),
-    );
-    actions.push(button.into_any_element());
+    let remove = on_grid(cx, &key.grid, true, move |root, window, cx| {
+        remove(root, &removed, window, cx);
+    });
+    let button = kit::IconButton::new(element("remove", key), icons::REMOVE, name);
+    actions.push(button.on_click(remove).into_any_element());
     actions
 }
 
-/// The tiles that can change places with `source`.
 fn swaps(
     shown: &Rc<ShownGrid>,
     titles: &Titles,
@@ -867,13 +815,10 @@ fn swaps(
                 });
             })
     };
-    others
-        .filter(|other| other.id != source)
-        .map(item)
-        .collect()
+    let others = others.filter(|other| other.id != source);
+    others.map(item).collect()
 }
 
-/// A key in Arrange, with the tile that holds the keyboard.
 pub(super) fn key(
     root: &mut SplatRoot,
     held: Option<(&TileKey, &Tile)>,

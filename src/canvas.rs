@@ -63,7 +63,6 @@ impl Document {
     }
 }
 
-/// The write that placed a new note.
 pub struct Placement(Arc<FileAct>);
 
 impl Placement {
@@ -200,13 +199,11 @@ fn note_path(file: &str) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
-/// The items that Splat shows, by their place in the file, and the document they came from.
 #[derive(Default)]
 struct Layout {
     document: Document,
     cards: Vec<Card>,
     positions: HashMap<String, usize>,
-    /// The cards of each file.
     placements: HashMap<String, Vec<usize>>,
     edges: Vec<Edge>,
 }
@@ -264,7 +261,6 @@ impl Layout {
     }
 }
 
-/// What a write did, for its result, and the files that its Undo puts back.
 pub struct Wrote {
     pub act: Arc<FileAct>,
     pub words: String,
@@ -277,7 +273,6 @@ pub struct Board {
     bytes: Vec<u8>,
     receipt: Arc<Receipt>,
     layout: Revised<Layout>,
-    /// The last write, until the page takes it.
     pub wrote: Option<Wrote>,
 }
 
@@ -341,7 +336,6 @@ impl Board {
         }
     }
 
-    /// An Undo put the file back at `path`.
     pub fn put_back(&mut self, path: &Path) -> Result<bool, String> {
         path.clone_into(&mut self.path);
         self.name = path
@@ -356,7 +350,6 @@ impl Board {
         &self.name
     }
 
-    /// The write that `add` just made.
     pub fn placement_undo(&self) -> Option<Placement> {
         Some(Placement(self.wrote.as_ref()?.act.clone()))
     }

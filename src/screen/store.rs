@@ -18,7 +18,6 @@ const CHANGED: &str = "DM screen.json changed outside Splat. Your last change wa
 #[cfg(test)]
 pub(crate) const ASKS_FOR_ITS_WAKE: &str = file!();
 
-/// When a page looks at its files again: each second while it is shown.
 #[derive(Default)]
 pub struct Follow(Option<Instant>);
 
@@ -106,13 +105,11 @@ pub enum View {
     Grid(ShownGrid),
 }
 
-/// The grid that the page shows, and the names of all grids.
 #[derive(Clone)]
 pub struct ShownGrid {
     pub campaign: Uuid,
     pub at: usize,
     pub grid: Arc<Grid>,
-    /// Each grid's id and label.
     pub grids: Vec<(String, String)>,
     pub revision: Revision,
 }
@@ -129,7 +126,6 @@ impl ShownGrid {
         }
     }
 
-    /// The tiles in reading order.
     pub fn tiles(&self) -> Vec<(TileKey, &Tile)> {
         let tiles = self.grid.reading_order().into_iter();
         tiles.map(|tile| (self.key(&tile.id), tile)).collect()
@@ -152,7 +148,6 @@ impl Screen {
         self.grids.iter().find(|grid| grid.id == id)
     }
 
-    /// Each grid with its label: all have a number when two share a name.
     pub(crate) fn named_grids(&self) -> impl Iterator<Item = (&Grid, String)> {
         let mut names = std::collections::HashSet::new();
         let number = !self.grids.iter().all(|grid| names.insert(&grid.name));
@@ -171,14 +166,10 @@ impl Screen {
     }
 
     fn tile_mut(&mut self, key: &TileKey) -> Result<&mut Tile, String> {
-        let tiles = &mut self.grid_mut(&key.grid)?.tiles;
-        tiles
-            .iter_mut()
-            .find(|tile| tile.id == key.tile)
-            .ok_or_else(gone)
+        let mut tiles = self.grid_mut(&key.grid)?.tiles.iter_mut();
+        tiles.find(|tile| tile.id == key.tile).ok_or_else(gone)
     }
 
-    /// The tile of a tab, and the tab's place in it.
     fn tab_mut(&mut self, key: &TabKey) -> Result<(&mut Tile, usize), String> {
         let tile = self.tile_mut(&key.tile)?;
         let at = tile.tabs.iter().position(|tab| tab.id == key.tab);
@@ -202,7 +193,6 @@ impl Screen {
         .to_owned())
     }
 
-    /// Equal but for the order of the tiles.
     fn same_as(&self, other: &Self) -> bool {
         let sorted = |screen: &Self| {
             let mut screen = screen.clone();
@@ -215,35 +205,33 @@ impl Screen {
     }
 }
 
+fn read_or_built_in(bytes: Option<&[u8]>) -> Result<Screen, Unreadable> {
+    bytes.map_or_else(|| Ok(file::built_in()), file::read)
+}
+
 fn gone() -> String {
     "It is no longer in DM screen.json.".to_owned()
 }
 
-/// What an act changed on one grid, to put back.
 enum Was {
     Name(String),
-    /// Each tile changed, by id, with its place in the file and itself before the act.
     Tiles(Vec<(String, Option<(usize, Tile)>)>),
     Removed(usize, Arc<Grid>),
     Added,
 }
 
-/// The tab that a tile shows, if any was chosen.
 pub type Selection = (TileKey, Option<String>);
 
 pub struct DmScreen {
     root: Option<PathBuf>,
     read: Result<Screen, Unreadable>,
-    /// The built-in screen in place of a file that cannot be read.
     temporary: Option<Screen>,
-    /// The file's bytes as read or written last; none when there is no file.
     bytes: Option<Vec<u8>>,
     /// The bytes before the first act, which the last Undo writes back as they were.
     original: Option<Option<Vec<u8>>>,
     follow: Follow,
     revision: Revised<u64>,
     pub acts: Acts<DmScreen>,
-    /// The tab that an Undo shows again, and whether the Undo put it back. The page takes it.
     pub select: Option<(TileKey, Option<String>, bool)>,
 }
 
@@ -301,10 +289,7 @@ impl DmScreen {
     }
 
     fn take(&mut self, bytes: Option<Vec<u8>>) {
-        let read = match &bytes {
-            Some(bytes) => file::read(bytes),
-            None => Ok(file::built_in()),
-        };
+        let read = read_or_built_in(bytes.as_deref());
         if read.is_ok() {
             self.temporary = None;
         }
@@ -395,11 +380,11 @@ impl DmScreen {
 
     /// Read the file at the click. Fails when it is not as the DM saw it.
     fn fresh(&mut self) -> Result<(), String> {
-        let seen = self.revision();
+        let seen = self.bytes.clone();
         self.read_file();
         match &self.read {
+            _ if self.bytes != seen => Err(CHANGED.to_owned()),
             Err(why) => Err(format!("{} {}", why.headline(), why.reason)),
-            Ok(_) if self.revision() != seen => Err(CHANGED.to_owned()),
             Ok(_) => Ok(()),
         }
     }
@@ -414,7 +399,7 @@ impl DmScreen {
         };
         let error = written.words(&path);
         let changed = matches!(
-            &written,
+            written,
             Written::Refused(Refusal::Changed | Refusal::Exists)
         );
         let Some(error) = error else {
@@ -511,12 +496,10 @@ impl DmScreen {
             }
         }
         next.check(true)?;
-        let original = self.original.clone().filter(|bytes| {
-            let was = bytes
-                .as_ref()
-                .map_or_else(|| Ok(file::built_in()), |b| file::read(b));
-            was.is_ok_and(|was| was.same_as(&next))
-        });
+        let original = self
+            .original
+            .clone()
+            .filter(|bytes| read_or_built_in(bytes.as_deref()).is_ok_and(|was| was.same_as(&next)));
         let bytes = original.unwrap_or_else(|| Some(file::write(&next)));
         match self.save(bytes) {
             Err(why) if why == CHANGED => nothing(self),
@@ -579,7 +562,6 @@ impl DmScreen {
         })
     }
 
-    /// Move or resize a tile.
     pub fn place_tile(&mut self, key: &TileKey, to: Place) -> Result<(), String> {
         self.act(None, |screen| {
             let tile = screen.tile_mut(key)?;
@@ -590,7 +572,6 @@ impl DmScreen {
         })
     }
 
-    /// Change the places of two tiles. `titles` are theirs as the page shows them.
     pub fn swap_tiles(&mut self, a: &TileKey, b: &TileKey, titles: String) -> Result<(), String> {
         self.act(None, |screen| {
             let first = screen.tile_mut(a)?.place;
@@ -600,7 +581,6 @@ impl DmScreen {
         })
     }
 
-    /// Give a part of a tile's place to a new tile.
     pub fn split_tile(&mut self, key: &TileKey, keep: Place, new: Tile) -> Result<(), String> {
         self.act(None, |screen| {
             let object = quoted(new.title());
@@ -610,7 +590,6 @@ impl DmScreen {
         })
     }
 
-    /// A new last tab, and its key. `shown` is the tab that the tile shows now.
     pub fn add_tab(
         &mut self,
         key: &TileKey,
@@ -632,18 +611,14 @@ impl DmScreen {
         Ok(key.with(&id))
     }
 
-    /// Remove a tab. The answer is the tab to show in its place.
     pub fn remove_tab(&mut self, key: &TabKey) -> Result<Option<String>, String> {
         let mut next = None;
         let shows = (key.tile.clone(), Some(key.tab.clone()));
         self.act(Some(shows), |screen| {
             let (tile, at) = screen.tab_mut(key)?;
             let closed = tile.tabs.remove(at);
-            next = tile
-                .tabs
-                .get(at)
-                .or(tile.tabs.last())
-                .map(|tab| tab.id.clone());
+            let beside = tile.tabs.get(at).or(tile.tabs.last());
+            next = beside.map(|tab| tab.id.clone());
             Ok(("remove", format!("tab {}", quoted(closed.kind.title()))))
         })?;
         Ok(next)
@@ -661,7 +636,6 @@ impl DmScreen {
         })
     }
 
-    /// Change a tab's settings, or the entry that it pins. `was` is what the DM saw.
     pub fn set_kind(&mut self, key: &TabKey, was: &Kind, mut to: Kind) -> Result<(), String> {
         self.act(None, |screen| {
             let (tile, at) = screen.tab_mut(key)?;
@@ -716,7 +690,6 @@ fn overlap(a: &str, b: &str) -> bool {
     same_grid && (b.contains(&"*") || a.any(|part| part == "*" || b.contains(&part)))
 }
 
-/// The grid that an act changed, what was there before, and where it is, for the DM.
 fn between(before: &Screen, after: &Screen) -> (String, Was, String) {
     let place = |at: usize, grid: &Grid| format!("{} · {}", at + 1, grid.name);
     if after.grids.len() > before.grids.len() {

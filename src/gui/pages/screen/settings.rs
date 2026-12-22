@@ -72,26 +72,25 @@ impl Field {
     }
 
     fn tab_key(&self) -> Option<TabKey> {
-        let Self::Tab(_, _, tab, _) = self else {
-            return None;
-        };
-        Some(self.tile()?.with(tab))
+        match self {
+            Self::Tab(_, _, tab, _) => Some(self.tile()?.with(tab)),
+            _ => None,
+        }
     }
 
-    /// The value in the file now. None when its object is gone.
     fn value(&self, screen: &crate::screen::DmScreen) -> Option<Value> {
         let held = screen.screen().ok()?.grid(self.grid())?;
         match self {
             Self::Name(_) => Some(Value::Name(held.name.clone())),
             Self::NewQuick(_) => Some(Value::Quick(Vec::new())),
-            Self::NewSection(_) => Some(Value::Section(Settings::this_session())),
+            Self::NewSection(_) => Some(Value::Section(Settings::default())),
             Self::AddSection(_, tile) => {
-                held.tile(tile)?;
-                Some(Value::Section(Settings::this_session()))
+                let there = held.tile(tile).is_some();
+                there.then(|| Value::Section(Settings::default()))
             }
             Self::Tab(_, tile, tab, kind) => match (&held.tile(tile)?.tab(tab)?.kind, kind) {
-                (Kind::Section(section), SettingsKind::Section) => {
-                    Some(Value::Section(Settings::of(section)))
+                (Kind::Section(at), SettingsKind::Section) => {
+                    Some(Value::Section(Settings::of(at)))
                 }
                 (Kind::QuickActions(actions), SettingsKind::QuickActions) => {
                     Some(Value::Quick(actions.clone()))
@@ -109,14 +108,7 @@ pub(super) enum Value {
     Quick(Vec<ActionRef>),
 }
 
-/// Unsaved forms: the value when opened, and the DM's.
 pub(super) type Edits = std::collections::BTreeMap<Field, (Value, Value)>;
-
-/// The headings to choose from: in place of the form, or under its heading field.
-enum Pick {
-    Whole(kit::KeyList),
-    Under(kit::KeyList),
-}
 
 enum Refused {
     Changed,
@@ -129,10 +121,10 @@ pub(crate) struct Form {
     title: String,
     was: Value,
     pub(super) draft: Value,
-    pick: Option<Pick>,
+    pick: Option<kit::KeyList>,
+    under: bool,
     refused: Option<Refused>,
     focus: bool,
-    /// The grid is new: Cancel keeps its first name.
     pub(super) added: bool,
 }
 
@@ -140,15 +132,8 @@ impl Form {
     fn stopped(&self) -> bool {
         matches!(self.refused, Some(Refused::Changed | Refused::Gone))
     }
-
-    fn list(&mut self) -> Option<&mut kit::KeyList> {
-        match self.pick.as_mut()? {
-            Pick::Whole(list) | Pick::Under(list) => Some(list),
-        }
-    }
 }
 
-/// Open a form, with the words that an earlier one kept. `pick` starts at the headings.
 pub(super) fn open(
     root: &mut SplatRoot,
     field: Field,
@@ -176,6 +161,7 @@ pub(super) fn open(
         draft: was.clone(),
         was,
         pick: None,
+        under: false,
         refused: None,
         focus: true,
         added: false,
@@ -198,14 +184,13 @@ pub(super) fn open(
         && let Value::Section(section) = &form.draft
         && section.unresolved(root).is_none()
     {
-        form.pick = Some(Pick::Whole(kit::KeyList::default()));
+        form.pick = Some(kit::KeyList::default());
     }
     root.pages.screen.arrange.drag = None;
     root.pages.screen.form = Some(form);
     cx.notify();
 }
 
-/// Close the form. Its words go with it.
 fn close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     if let Some(form) = root.pages.screen.form.take() {
         root.pages.screen.loaded().edits.remove(&form.field);
@@ -215,7 +200,7 @@ fn close(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 
 fn escape(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     match &mut root.pages.screen.form {
-        Some(form) if matches!(form.pick, Some(Pick::Under(_))) => form.pick = None,
+        Some(form) if form.under => (form.pick, form.under) = (None, false),
         // A refused edit stays for the next time that the form opens.
         Some(form) if form.refused.is_some() => root.pages.screen.form = None,
         _ => close(root, cx),
@@ -236,19 +221,13 @@ fn edited(root: &mut SplatRoot) {
     }
 }
 
-/// A handler that changes the draft of the open form.
 pub(super) fn on_draft<E: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
     change: impl Fn(&mut Value, &E) + 'static,
 ) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
     kit::on_edit(cx, move |root, event: &E| {
-        if let Some(form) = root
-            .pages
-            .screen
-            .form
-            .as_mut()
-            .filter(|form| !form.stopped())
-        {
+        let form = root.pages.screen.form.as_mut();
+        if let Some(form) = form.filter(|form| !form.stopped()) {
             form.refused = None;
             change(&mut form.draft, event);
             edited(root);
@@ -256,7 +235,6 @@ pub(super) fn on_draft<E: ?Sized + 'static>(
     })
 }
 
-/// A press that opens the settings of a tab in Play.
 pub(super) fn on_settings(
     tab: &TabKey,
     kind: SettingsKind,
@@ -277,32 +255,22 @@ pub(super) fn section_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> AnyEl
 
 pub(super) fn quick_button(tab: &TabKey, cx: &mut Context<SplatRoot>) -> kit::Link {
     let id = format!("screen-choose-actions-{}", tab.element_name());
-    kit::Link::new(id, SettingsKind::QuickActions.action()).on_click(on_settings(
-        tab,
-        SettingsKind::QuickActions,
-        cx,
-    ))
+    let kind = SettingsKind::QuickActions;
+    kit::Link::new(id, kind.action()).on_click(on_settings(tab, kind, cx))
 }
 
-fn section(root: &SplatRoot) -> Option<Settings> {
-    match &root.pages.screen.form.as_ref()?.draft {
-        Value::Section(section) => Some(section.clone()),
+fn unresolved(root: &mut SplatRoot) -> Option<String> {
+    match root.pages.screen.form.as_ref()?.draft.clone() {
+        Value::Section(section) => section.unresolved(root),
         _ => None,
     }
-}
-
-/// The path of the draft's note when no note is there.
-fn unresolved(root: &mut SplatRoot) -> Option<String> {
-    section(root)?.unresolved(root)
 }
 
 fn refusal(refused: &Refused, thing: &str, cx: &mut Context<SplatRoot>) -> kit::Message {
     let words = match refused {
         Refused::Words(words) => return kit::Message::new(kit::Tone::Error, words.clone()),
         Refused::Gone => format!("This {thing} is no longer in DM screen.json."),
-        Refused::Changed => {
-            format!("This {thing} changed in DM screen.json since you opened it.")
-        }
+        Refused::Changed => format!("This {thing} changed in DM screen.json since you opened it."),
     };
     let mut message = kit::Message::new(kit::Tone::Warning, words).actions_under();
     if matches!(refused, Refused::Changed) {
@@ -319,11 +287,9 @@ fn refusal(refused: &Refused, thing: &str, cx: &mut Context<SplatRoot>) -> kit::
         let button = kit::Button::secondary("screen-settings-keep", "Keep editing");
         message = message.action(button.density(Density::Read).on_click(keep));
     }
-    message.action(
-        kit::Button::destructive("screen-settings-discard", "Discard")
-            .density(Density::Read)
-            .on_click(cx.listener(|root, _, _, cx| close(root, cx))),
-    )
+    let discard = kit::Button::destructive("screen-settings-discard", "Discard");
+    let discard = discard.on_click(cx.listener(|root, _, _, cx| close(root, cx)));
+    message.action(discard.density(Density::Read))
 }
 
 pub(super) fn dialog(
@@ -334,9 +300,12 @@ pub(super) fn dialog(
     let form = root.pages.screen.form.as_mut()?;
     let focus = std::mem::take(&mut form.focus);
     let (field, draft) = (form.field.clone(), form.draft.clone());
-    let picking = matches!(form.pick, Some(Pick::Whole(_)));
-    let under = matches!(form.pick, Some(Pick::Under(_)));
+    let (picking, under) = (form.pick.is_some() && !form.under, form.under);
     let stopped = form.stopped();
+    let rest = match &form.was {
+        Value::Quick(was) => was.len().saturating_sub(crate::screen::QUICK_MOST),
+        _ => 0,
+    };
     let (mut cancel, mut waits, mut missing) = ("Cancel".to_owned(), None, None);
     let mut dialog = match &draft {
         Value::Name(words) => {
@@ -364,22 +333,19 @@ pub(super) fn dialog(
             };
             kit::Dialog::new("screen-settings", title)
                 .wide(crate::gui::theme::FORM_WIDTH * 2.0)
-                .child(tiles::quick::form(root, actions, window, cx))
+                .child(tiles::quick::form(root, (actions, rest), window, cx))
         }
         Value::Section(settings) if picking => {
             let title = match field {
                 Field::Tab(..) => "Change section",
                 _ => "Add section",
             };
-            let mut dialog = kit::Dialog::new("screen-section-picker", title);
-            if !stopped {
-                let (choices, focus) = headings(root, settings, cx);
-                dialog = dialog.child(choices);
-                if let Some(focus) = focus {
-                    dialog = dialog.initial_focus(focus);
-                }
+            let dialog = kit::Dialog::new("screen-section-picker", title);
+            match (!stopped).then(|| headings(root, settings, cx)) {
+                Some((choices, Some(focus))) => dialog.child(choices).initial_focus(focus),
+                Some((choices, None)) => dialog.child(choices),
+                None => dialog,
             }
-            dialog
         }
         Value::Section(settings) => {
             let title = format!("Change section · {}", form.title);
@@ -443,7 +409,6 @@ pub(super) fn dialog(
     Some(dialog.on_escape(escape).present(window, cx))
 }
 
-/// The button in the heading field that shows the note's headings under it.
 pub(super) fn headings_button(unresolved: bool, cx: &mut Context<SplatRoot>) -> kit::Button {
     kit::Button::quiet("screen-section-headings", "")
         .icon(icons::DOWN)
@@ -452,20 +417,21 @@ pub(super) fn headings_button(unresolved: bool, cx: &mut Context<SplatRoot>) -> 
         .blocked(unresolved.then_some("Choose a note first."))
         .on_click(cx.listener(|root, _, window, cx| {
             if let Some(form) = &mut root.pages.screen.form {
-                form.pick = match form.pick {
-                    Some(_) => None,
-                    None => {
-                        let mut list = kit::KeyList::default();
-                        window.focus(&list.focus_handle(cx, true), cx);
-                        Some(Pick::Under(list))
-                    }
-                };
+                form.under = !form.under;
+                form.pick = form.under.then(|| {
+                    let mut list = kit::KeyList::default();
+                    window.focus(&list.focus_handle(cx, true), cx);
+                    list
+                });
             }
             cx.notify();
         }))
 }
 
-/// The headings of the draft's note, one of which the DM picks.
+fn picker(root: &mut SplatRoot) -> Option<&mut kit::KeyList> {
+    root.pages.screen.form.as_mut()?.pick.as_mut()
+}
+
 fn headings(
     root: &mut SplatRoot,
     settings: &Settings,
@@ -480,11 +446,13 @@ fn headings(
         return (caption.into_any_element(), None);
     };
     let count = headings.names.len();
-    let form = root.pages.screen.form.as_mut();
-    let under = form
+    let under = root
+        .pages
+        .screen
+        .form
         .as_ref()
-        .is_some_and(|form| matches!(form.pick, Some(Pick::Under(_))));
-    let Some(list) = form.and_then(Form::list).filter(|_| count > 0) else {
+        .is_some_and(|form| form.under);
+    let Some(list) = picker(root).filter(|_| count > 0) else {
         let words = kit::body_text("The note has no headings yet.");
         return (div().child(caption).child(words).into_any_element(), None);
     };
@@ -498,8 +466,7 @@ fn headings(
     let focus = list.focus_handle(cx, true);
     let keys = headings.clone();
     let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
-        let list = root.pages.screen.form.as_mut().and_then(Form::list);
-        match list.and_then(|list| list.key(&event.keystroke, count, rows, false)) {
+        match picker(root).and_then(|list| list.key(&event.keystroke, count, rows, false)) {
             None => return,
             Some(kit::ListEffect::Select(_)) => {}
             Some(kit::ListEffect::Open(at)) => save(root, Some(&keys.names[at]), window, cx),
@@ -523,8 +490,8 @@ fn headings(
             true => format!("screen-section-headings-menu-{heading}"),
             false => format!("screen-section-heading-choice-{at}"),
         };
-        let mark =
-            (Some(at) == selected).then(|| kit::text::icon(icons::OK, Type::Body, colors().text));
+        let mark = || kit::text::icon(icons::OK, Type::Body, colors().text);
+        let mark = (Some(at) == selected).then(mark);
         let words = kit::text::one_line(Type::Body, color, label.clone()).id("heading-words");
         let row = kit::Row::new(id, label)
             .height(Density::Read.control())
@@ -540,8 +507,7 @@ fn headings(
             let _ = entity.update(cx, |root, cx| save(root, Some(&heading), window, cx));
         })
     };
-    let list = root.pages.screen.form.as_mut().and_then(Form::list);
-    let list = list.map(|list| {
+    let list = picker(root).map(|list| {
         list.draw(
             "screen-section-heading-choices",
             "Headings",
@@ -558,7 +524,6 @@ fn headings(
     (body.into_any_element(), Some(focus))
 }
 
-/// Write the draft, or the picked heading. A refusal keeps the form with its reason.
 pub(super) fn save(
     root: &mut SplatRoot,
     heading: Option<&str>,
@@ -566,17 +531,11 @@ pub(super) fn save(
     cx: &mut Context<SplatRoot>,
 ) {
     cx.notify();
-    let Some(form) = root
-        .pages
-        .screen
-        .form
-        .as_mut()
-        .filter(|form| !form.stopped())
-    else {
+    let form = root.pages.screen.form.as_ref();
+    let Some(form) = form.filter(|form| !form.stopped()) else {
         return;
     };
     let (field, was, draft) = (form.field.clone(), form.was.clone(), form.draft.clone());
-    let under = matches!(form.pick, Some(Pick::Under(_)));
     let kind = match &draft {
         Value::Name(_) => None,
         Value::Quick(actions) => Some(Kind::QuickActions(actions.clone())),
@@ -588,9 +547,11 @@ pub(super) fn save(
     let Some(form) = &mut root.pages.screen.form else {
         return;
     };
-    if under && let (Some(heading), Value::Section(section)) = (heading, &mut form.draft) {
+    if form.under
+        && let (Some(heading), Value::Section(section)) = (heading, &mut form.draft)
+    {
         section.choose(heading);
-        form.pick = None;
+        (form.pick, form.under) = (None, false);
         return edited(root);
     }
     let now = field.value(&root.app.screen);
@@ -625,16 +586,16 @@ pub(super) fn save(
     }
 }
 
-/// The write of each field. The answer is a tab that it made.
 fn write(
     root: &mut SplatRoot,
     field: &Field,
     draft: &Value,
     kind: Option<Kind>,
 ) -> Result<Option<TabKey>, String> {
-    let shown = field
-        .tile()
-        .and_then(|tile| super::current_tab(root, &tile));
+    let tile = field.tile();
+    let shown = tile
+        .as_ref()
+        .and_then(|tile| super::current_tab(root, tile));
     let screen = &mut root.app.screen;
     match (field, kind) {
         (Field::Name(grid), _) => {
@@ -647,9 +608,9 @@ fn write(
             return Ok(Some(tile.with(Tile::FIRST_TAB)));
         }
         (Field::AddSection(..), Some(kind)) => {
-            let tile = field.tile().ok_or("No tile.")?;
+            let shown = shown.map(|tab| tab.tab);
             return screen
-                .add_tab(&tile, kind, shown.map(|tab| tab.tab))
+                .add_tab(&tile.ok_or("No tile.")?, kind, shown)
                 .map(Some);
         }
         (Field::Tab(..), Some(kind)) => {

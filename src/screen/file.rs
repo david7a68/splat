@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 const VERSION: u32 = 2;
 
-/// All grids, at least one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
     pub grids: Vec<Arc<Grid>>,
@@ -57,7 +56,6 @@ const BOTTOM_ROWS: u32 = 4;
 pub const STARTER_ROWS: u32 = TOP_ROWS + BOTTOM_ROWS;
 
 impl Grid {
-    /// Whether the tiles have the built-in places, whatever they show.
     pub(crate) fn has_starter_layout(&self) -> bool {
         let starter = built_in();
         let starter = &starter.grids[0].tiles;
@@ -200,7 +198,6 @@ struct OutFile<'a> {
 struct OutGrid<'a> {
     id: &'a str,
     name: &'a str,
-    /// One line for each tile.
     tiles: Vec<Box<RawValue>>,
     #[serde(flatten)]
     extra: &'a Map<String, Value>,

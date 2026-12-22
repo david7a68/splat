@@ -20,7 +20,6 @@ pub(super) fn card_type(root: &SplatRoot, id: &str) -> Option<String> {
     type_name(&index.items[super::resolved(root, id)?])
 }
 
-/// The words of a note, with edits that are not saved yet.
 pub(super) fn card_words<'a>(item: &'a Item, held: Option<&'a TextView>) -> &'a str {
     held.map_or_else(
         || crate::world::edit::editor_body(&item.entry.body, &item.entry.name),
@@ -29,7 +28,6 @@ pub(super) fn card_words<'a>(item: &'a Item, held: Option<&'a TextView>) -> &'a 
 }
 
 pub(super) enum State {
-    /// A press chose this byte. Enter goes back to the card's own caret.
     Existing(Option<usize>),
     New,
     Open(Editor),
@@ -85,7 +83,6 @@ fn preview(
         .into_any_element()
 }
 
-/// Why the words of the open editor are not in their file.
 fn warning(
     campaign: Uuid,
     file: &NoteFile,
@@ -206,7 +203,6 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// The open editor, or a new one with its caret where the DM asked for it.
 #[allow(
     clippy::too_many_arguments,
     reason = "the window and context of a draw"

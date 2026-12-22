@@ -6,6 +6,8 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
+pub(super) mod rows;
+
 use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::pointer;
@@ -10037,8 +10039,8 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
 }
 
 /// The test tile's rows from now, drawn and settled.
-fn set_rows(shell: &mut Shell, rows: &[(&str, super::tiles::test_rows::Parts)]) {
-    super::tiles::test_rows::set(rows);
+fn set_rows(shell: &mut Shell, rows: &[(&str, rows::Parts)]) {
+    rows::set(rows);
     shell.update(|_, _, cx| cx.notify());
 }
 
@@ -10062,12 +10064,12 @@ const ROWS_SCREEN: &str = r#"{
 /// its Undo works there.
 #[test]
 fn rows_follow_their_items_in_a_tile() {
-    use super::tiles::test_rows::{Parts, pressed};
+    use rows::{Parts, pressed};
     let parts = |act: bool, link: bool, aside: bool| Parts { act, link, aside };
     let window = SIZES[0];
     let mut shell = at(&sized("screen-rows", window), window);
     playing(&mut shell);
-    super::tiles::test_rows::set(&[
+    rows::set(&[
         ("a", parts(true, true, false)),
         ("b", parts(false, true, true)),
         ("c", parts(true, false, false)),

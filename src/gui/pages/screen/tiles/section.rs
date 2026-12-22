@@ -6,15 +6,13 @@ use super::super::{lookup_for_link, tabs};
 use crate::gui::pages::sessions::{self, planner};
 use crate::gui::pages::world::reader::{text_edited, text_stepped};
 use crate::gui::theme::Type;
-use crate::gui::{SplatRoot, kit, theme};
+use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::NoteFile;
 use crate::lookup::card::Destination;
 use crate::screen::{Kind, Section, TabKey, Target, Tile, TileKey};
 use crate::sessions::{HeadingKey, Headings};
 use crate::world::texts::{Place, TextState};
-use gpui::{
-    AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Exact, Snapshot};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -22,7 +20,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The one draft that holds a note's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoteDraft {
     Session(Uuid),
@@ -30,7 +27,6 @@ pub(crate) enum NoteDraft {
 }
 
 impl NoteDraft {
-    /// Sessions has one draft: that of the note open there.
     fn open(self, root: &SplatRoot) -> bool {
         !matches!(self, Self::Session(id) if root.app.sessions.gv_selected() != Some(id))
     }
@@ -77,7 +73,6 @@ impl NoteDraft {
         }
     }
 
-    /// Splat's own write of the whole words: one step of the note's history.
     fn own(self, root: &mut SplatRoot, words: String, caret: usize) {
         let texts = root.app.world_notes.texts();
         match self {
@@ -110,7 +105,6 @@ enum Reading {
     Live(planner::Scene),
 }
 
-/// The words of a draft, or of one load of the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Revision {
     Draft(BodyRevision),
@@ -121,9 +115,7 @@ type Of = (NoteId, Revision, String);
 
 #[derive(Default)]
 pub(crate) struct Kept {
-    /// The editor of one draft under one heading.
     editor: Option<((NoteDraft, String), kit::NoteHandle)>,
-    /// What the heading finds, read once for each revision of the words.
     found: Option<(Of, Found, SharedString)>,
     copied: Option<kit::Copied<BodyRevision>>,
     scroll: Option<Reading>,
@@ -171,7 +163,7 @@ fn kept_editor<'a>(
     root.pages.screen.tab_if(key)?.kind.section.editor.as_ref()
 }
 
-pub(in crate::gui::pages::screen) fn composing_in(
+pub(crate) fn composing_in(
     root: &SplatRoot,
     key: &TabKey,
     window: &mut Window,
@@ -191,15 +183,13 @@ pub(crate) fn editor_of(
     (*of == (draft, section.heading.clone())).then(|| handle.clone())
 }
 
-/// The note a target names now.
 struct Source {
     note: NoteId,
-    /// Whether the tile can edit the draft.
     editable: bool,
-    /// The note's name, for a tile on a note by its path.
     name: Option<String>,
     words: Words,
-    notice: Option<Notice>,
+    notice: Option<(kit::Tone, String)>,
+    conflict: Option<Stop>,
 }
 
 enum Words {
@@ -207,13 +197,18 @@ enum Words {
     Indexed(Arc<crate::lookup::ContentIndex>, usize),
 }
 
-enum Notice {
-    Failed(String),
-    ReadOnly(&'static str),
-    Conflict(NoteFile, String),
-}
-
 impl Source {
+    fn of(draft: NoteDraft, name: Option<String>, words: Snapshot) -> Self {
+        Self {
+            note: NoteId::Draft(draft),
+            editable: true,
+            name,
+            words: Words::Live(words),
+            notice: None,
+            conflict: None,
+        }
+    }
+
     fn draft(&self) -> Option<NoteDraft> {
         match self.note {
             NoteId::Draft(draft) if self.editable => Some(draft),
@@ -245,7 +240,6 @@ impl Source {
     }
 }
 
-/// Why a target names no note to show.
 #[derive(Clone, PartialEq)]
 enum Stop {
     NoNote,
@@ -256,7 +250,19 @@ enum Stop {
     Unreadable(String),
 }
 
-/// The draft the DM writes in this tile now.
+impl Stop {
+    fn words(&self) -> String {
+        match self {
+            Self::NoNote => "No session note is being played.".to_owned(),
+            Self::Blocked => "The note open in Session has unsaved changes.".to_owned(),
+            Self::NotOpened(label, _) => format!("“{label}” could not be opened."),
+            Self::WorldConflict(_, name) => format!("“{name}” changed on disk."),
+            Self::NoFile(path) => format!("No note at “{path}”."),
+            Self::Unreadable(error) => error.clone(),
+        }
+    }
+}
+
 fn writing(
     root: &SplatRoot,
     key: &TabKey,
@@ -283,13 +289,11 @@ fn source(
             if root.app.sessions.gv_selected() == Some(session) {
                 return session_source(root, session, None);
             }
-            let snapshot = root.app.sessions.gv_played_snapshot(session);
+            let words = root.app.sessions.gv_played_snapshot(session);
+            let words = words.ok_or_else(|| not_opened(root, session))?;
             return Ok(Source {
-                note: NoteId::Draft(NoteDraft::Session(session)),
                 editable: false,
-                name: None,
-                words: Words::Live(snapshot.ok_or_else(|| not_opened(root, session))?),
-                notice: None,
+                ..Source::of(NoteDraft::Session(session), None, words)
             });
         }
         Target::ThisSession => {
@@ -345,6 +349,7 @@ fn source(
         name: Some(name.clone()),
         words: Words::Indexed(index, at),
         notice: None,
+        conflict: None,
     };
     let Some(view) = view else {
         return Ok(source);
@@ -355,18 +360,27 @@ fn source(
             id: file.id(),
         });
     }
-    source.notice = match view.state {
-        TextState::Conflict { .. }
-            if editable && writing.is_some_and(|w| Some(w) == source.draft()) =>
-        {
-            Some(Notice::Conflict(file, name))
+    let held = writing.is_some() && writing == source.draft();
+    match view.state {
+        TextState::Conflict { .. } if held => {
+            source.conflict = Some(Stop::WorldConflict(file, name));
         }
         TextState::Conflict { .. } => return Err(Stop::WorldConflict(file, name)),
         TextState::Missing => return Err(Stop::NoFile(file.path().to_owned())),
-        TextState::Failed(reason) => Some(Notice::Failed(reason)),
-        TextState::Writing if editable => view.read_only.map(Notice::ReadOnly),
-        TextState::Writing => None,
-    };
+        TextState::Failed(reason) => {
+            let place = if editable {
+                "the note"
+            } else {
+                "World or Lookup"
+            };
+            let words = format!("{reason} Retry with Ctrl+S in {place}.");
+            source.notice = Some((kit::Tone::Error, words));
+        }
+        TextState::Writing => {
+            let read_only = view.read_only.filter(|_| editable);
+            source.notice = read_only.map(|words| (kit::Tone::Warning, words.to_owned()));
+        }
+    }
     source.words = Words::Live(view.snapshot);
     Ok(source)
 }
@@ -384,25 +398,17 @@ fn session_source(
     name: Option<String>,
 ) -> Result<Source, Stop> {
     let words = root.app.sessions.gv_note_snapshot();
-    Ok(Source {
-        note: NoteId::Draft(NoteDraft::Session(session)),
-        editable: true,
-        name,
-        words: Words::Live(words.ok_or_else(|| not_opened(root, session))?),
-        notice: None,
-    })
+    let words = words.ok_or_else(|| not_opened(root, session))?;
+    Ok(Source::of(NoteDraft::Session(session), name, words))
 }
 
-/// What a heading finds in a note's words.
 #[derive(Clone, Debug, PartialEq)]
 enum Found {
-    /// No one of several matching sections is safe to edit.
     Repeated,
     /// `add`: the note's own reading would find the heading at its end.
     Missing {
         add: bool,
     },
-    /// `line` is false when a line break must come first.
     Empty {
         at: usize,
         line: bool,
@@ -475,7 +481,6 @@ fn window_of(heading: String) -> splat_content_ui::note_editor::PartRule {
     }))
 }
 
-/// A section less the blank lines under its heading.
 fn shown(words: &str, section: Range<usize>) -> Range<usize> {
     let text = &words[section.clone()];
     let start = section.start + text.len() - text.trim_start_matches('\n').len();
@@ -503,7 +508,6 @@ fn found(
     (found.clone(), text.clone())
 }
 
-/// The draft a tile's target names, its words, and what the heading finds in them.
 fn draft_found(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -519,14 +523,8 @@ fn draft_found(
     Some((draft, snapshot, found))
 }
 
-/// The body's scroll place. Another note or heading starts at the top.
-fn scroll_for(
-    root: &mut SplatRoot,
-    key: &TabKey,
-    now: Reading,
-    cx: &mut gpui::App,
-) -> gpui::ScrollHandle {
-    let state = root.pages.screen.tab(key, cx);
+fn scroll_for(room: &mut Room, now: Reading) -> gpui::ScrollHandle {
+    let state = room.state();
     if state.kind.section.scroll.as_ref() != Some(&now) {
         state.body.set_offset(gpui::Point::default());
         state.kind.section.scroll = Some(now);
@@ -534,19 +532,16 @@ fn scroll_for(
     state.body.clone()
 }
 
-/// Read words, with the session's own Timeline links and unresolved names for a live scene.
 fn reader(
-    root: &mut SplatRoot,
-    key: &TabKey,
+    room: &mut Room,
     reading: Reading,
     text: kit::TileProse,
     body: Range<usize>,
-    cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let live = matches!(reading, Reading::Live(_));
-    let scroll = scroll_for(root, key, reading, cx);
-    let origin = key.clone();
-    let open = tile::on(key, cx, move |root, to: &Destination, window, cx| {
+    let scroll = scroll_for(room, reading);
+    let origin = room.key.clone();
+    let open = room.on(move |root, to: &Destination, window, cx| {
         if live && matches!(to, Destination::Timeline(_) | Destination::Nothing { .. }) {
             root.app.sessions.gv_open_destination(to);
         } else {
@@ -555,10 +550,8 @@ fn reader(
                 root.ctx.request_repaint();
             });
         }
-        cx.notify();
     });
-    text.find(&root.pages.screen.tab(key, cx).find)
-        .section(body, &scroll, open)
+    text.find(&room.state().find).section(body, &scroll, open)
 }
 
 fn tick_scene(
@@ -570,10 +563,8 @@ fn tick_scene(
 ) -> Option<()> {
     let sessions = &mut root.app.sessions;
     let seen = sessions.gv_played_snapshot(session)?;
-    if seen.revision != revision
-        || sessions.gv_open_played() != Some(session)
-        || sessions.gv_conflict()
-    {
+    let open = sessions.gv_open_played() == Some(session) && !sessions.gv_conflict();
+    if seen.revision != revision || !open {
         return None;
     }
     // Opening the note for this edit makes a new revision of the same words.
@@ -592,53 +583,38 @@ fn tick_scene(
     Some(())
 }
 
-/// The Current section tile follows the live draft.
-pub(super) fn current_scene(
-    root: &mut SplatRoot,
-    room: &Room,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    let section = match planner::live_section(root, cx) {
+pub(super) fn current_scene(room: &mut Room) -> View {
+    let section = match planner::live_section(room.root, room.cx) {
         Ok(section) => section,
-        Err(planner::LiveIssue::NoSession) => return stopped(root, &room.key, Stop::NoNote, cx),
-        Err(planner::LiveIssue::Note(words)) => {
-            return View::empty(words, Some(open_session(&room.key, cx)));
-        }
+        Err(planner::LiveIssue::NoSession) => return no_session(room),
+        Err(planner::LiveIssue::Note(words)) => return View::empty(words, open_session(room)),
         Err(planner::LiveIssue::Choice(words)) => return View::empty(words, None),
     };
     if room.arranging {
         return View::body(Body::Content(room.preview(&section.words[section.body])));
     }
     let (session, revision) = (section.scene.session, section.revision);
-    // A new session can start from the same template: its rolls and folds are its own.
-    let id = element(&room.key, &format!("scene-{session}"));
-    let mut prose = kit::TileProse::new(id, section.words);
-    if let Some(note) = root.app.sessions.gv_note_of(session)
-        && let Some(file) = sessions::note::document(&root.app.campaigns, &note.path)
+    let mut prose = kit::TileProse::new(room.id(&format!("scene-{session}")), section.words);
+    if let Some(note) = room.root.app.sessions.gv_note_of(session)
+        && let Some(file) = sessions::note::document(&room.root.app.campaigns, &note.path)
     {
         prose = prose.note(note.label(), file);
     }
-    let tick = tile::on(
-        &room.key,
-        cx,
-        move |root, act: &kit::markdown::TaskAct, _, cx| {
-            tick_scene(root, session, revision, *act, cx);
-        },
-    );
+    let tick = room.on(move |root, act: &kit::markdown::TaskAct, _, cx| {
+        tick_scene(root, session, revision, *act, cx);
+    });
     let prose = prose.on_task_press(move |act, window, cx| tick(&act, window, cx));
-    let reading = Reading::Live(section.scene);
-    let text = reader(root, &room.key, reading, prose, section.body, cx);
+    let text = reader(room, Reading::Live(section.scene), prose, section.body);
     let title = kit::text::one_line(Type::Strong, theme::colors().text, section.label.clone());
-    let mut header = kit::h_flex().gap(theme::S).child(kit::target(
-        title.min_w_0().flex_1(),
-        format!("Current scene · {}", section.label),
-    ));
-    let loaded = root.pages.screen.loaded.as_ref();
+    let name = format!("Current scene · {}", section.label);
+    let header = kit::h_flex().gap(theme::S);
+    let mut header = header.child(kit::target(title.min_w_0().flex_1(), name));
+    let loaded = room.root.pages.screen.loaded.as_ref();
     if loaded.and_then(|loaded| loaded.task) == Some(revision) {
-        let button = kit::Button::quiet(element(&room.key, "undo-task"), "Undo")
+        let button = kit::Button::quiet(room.id("undo-task"), "Undo")
             .name("Undo task")
             .density(theme::Density::Read);
-        let undo = tile::on_act(&room.key, cx, move |root, _, cx| {
+        let undo = tile::on_act(&room.key, room.cx, move |root, _, cx| {
             let now = root.app.sessions.gv_played_snapshot(session);
             if now.is_some_and(|now| now.revision == revision) {
                 NoteDraft::Session(session).stepped(root, true, cx);
@@ -654,254 +630,166 @@ pub(super) fn current_scene(
     View::body(Body::Content(column.into_any_element()))
 }
 
-fn in_column(first: impl IntoElement, body: Body) -> Body {
-    let column = kit::v_flex().child(first).child(tile::body(body));
-    Body::Content(column.into_any_element())
-}
-
-pub(super) fn view(
-    root: &mut SplatRoot,
-    section: &Section,
-    room: &Room,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    let key = &room.key;
-    let active = writing(root, key, section, window, cx);
-    let mut now = source(root, &section.target, active);
+pub(super) fn view(room: &mut Room, section: &Section) -> View {
+    let active = writing(room.root, &room.key, section, room.window, room.cx);
+    let mut now = source(room.root, &section.target, active);
     let mut heading = section.heading.clone();
-    if let Some(held) = root.pages.screen.composing.clone()
-        && held.key == *key
-        && let Some(words) = held.draft.words(root)
+    if let Some(held) = room.root.pages.screen.composing.clone()
+        && held.key == room.key
+        && let Some(words) = held.draft.words(room.root)
     {
-        let same = matches!(&now, Ok(now) if now.draft() == Some(held.draft));
-        if !same {
-            now = Ok(Source {
-                note: NoteId::Draft(held.draft),
-                editable: true,
-                name: None,
-                words: Words::Live(words),
-                notice: None,
-            });
+        if !matches!(&now, Ok(now) if now.draft() == Some(held.draft)) {
+            now = Ok(Source::of(held.draft, None, words));
         }
         heading = held.heading;
     }
-    let mut source = match now {
+    let source = match now {
         Ok(source) => source,
         Err(stop) => {
-            if !room.arranging {
-                keyboard_to_tile(root, key, window, cx);
-            }
-            return stopped(root, key, stop, cx);
+            keyboard_to_tile(room);
+            return stopped(room, stop);
         }
     };
-    let (found, text) = found(root, key, &heading, &source, cx);
+    let (found, text) = found(room.root, &room.key, &heading, &source, room.cx);
     let draft = source.draft();
     let of = draft.map(|draft| (draft, heading.clone()));
-    let editor = kept_editor(root, key)
+    let editor = kept_editor(room.root, &room.key)
         .filter(|(now, _)| Some(now) == of.as_ref())
         .map(|(_, handle)| handle.clone());
     // An editor given the keyboard before its first frame is not in the tile's focus tree yet.
     let writes = editor.as_ref().is_some_and(|handle| {
-        handle.focused(window, cx)
-            || root.pages.screen.tab_if(key).is_some_and(|state| {
-                state.focus.contains_focused(window, cx) && !state.focus.is_focused(window)
-            })
+        let focus = room.state().focus.clone();
+        handle.focused(room.window, room.cx)
+            || focus.contains_focused(room.window, room.cx) && !focus.is_focused(room.window)
     });
-    let composes = writes && editor.is_some_and(|handle| handle.composing(window, cx));
-    let editing = draft.filter(|_| match found {
+    let composes = writes && editor.is_some_and(|handle| handle.composing(room.window, room.cx));
+    let editing = of.filter(|_| match found {
         Found::Words(_) => true,
         Found::Empty { .. } => writes,
         Found::Repeated | Found::Missing { .. } => composes,
     });
-    if room.arranging && (editing.is_some() || matches!(found, Found::Words(_))) {
+    let populated = editing.is_some() || matches!(found, Found::Words(_));
+    if room.arranging && populated {
         let words = match found {
             Found::Words(range) => &text[range],
             _ => "",
         };
         return View::body(Body::Content(room.preview(words)));
     }
-    if !room.arranging && editing.is_none() {
-        keyboard_to_tile(root, key, window, cx);
+    if editing.is_none() {
+        keyboard_to_tile(room);
     }
-    let notice = source.notice.take();
-    let populated = editing.is_some() || matches!(found, Found::Words(_));
-    let mut view = match found {
-        _ if editing.is_some() => {
-            let Words::Live(snapshot) = source.words else {
-                unreachable!("a draft has live words")
-            };
-            let of = (editing.expect("checked"), heading);
-            View::body(self::editing(
-                root,
-                key,
-                of,
-                snapshot,
-                source.name,
-                window,
-                cx,
-            ))
+    let mut view = match (found, editing, source.words) {
+        (_, Some(of), Words::Live(snapshot)) => {
+            View::body(self::editing(room, of, snapshot, source.name))
         }
-        Found::Words(range) => {
-            let mut prose = kit::TileProse::new(element(key, "text"), text);
+        (Found::Words(range), ..) => {
+            let mut prose = kit::TileProse::new(room.id("text"), text);
             if let (NoteId::Read(file), Some(name)) = (&source.note, &source.name) {
                 prose = prose.note(name.clone(), file.clone());
             }
             let reading = Reading::Pin(source.note, heading);
-            View::body(Body::Content(reader(root, key, reading, prose, range, cx)))
+            View::body(Body::Content(reader(room, reading, prose, range)))
         }
-        Found::Repeated => {
+        (Found::Repeated, ..) => {
             let action = match draft {
-                Some(NoteDraft::Session(_)) => Some(open_session(key, cx)),
-                _ => show_file(root, key, &section.target),
+                Some(NoteDraft::Session(_)) => open_session(room),
+                _ => show_file(room, &section.target),
             };
             View::empty(REPEATED, action).warned(REPEATED)
         }
-        Found::Missing { add } => missing(root, key, section, draft.map(|_| add), source.name, cx),
-        Found::Empty { .. } if draft.is_some() => View::empty(
+        (Found::Missing { add }, ..) => missing(room, section, draft.map(|_| add), source.name),
+        (Found::Empty { .. }, ..) if draft.is_some() => View::empty(
             format!("Nothing under “{}” yet.", section.heading),
-            Some(open_link(key, section, "write-here", "Write here", cx)),
+            open_link(room, section, "write-here", "Write here"),
         ),
-        Found::Empty { .. } => View::empty(
+        (Found::Empty { .. }, ..) => View::empty(
             format!("Nothing under “{}”. Read-only.", section.heading),
-            change_section(root, key, cx),
+            change_section(room),
         ),
     };
     if room.arranging {
         return view;
     }
-    if populated && !matches!(notice, Some(Notice::Conflict(..))) {
-        view.actions.insert(0, open_note(key, section, draft, cx));
+    if populated && source.conflict.is_none() {
+        view.actions.insert(0, open_note(room, section, draft));
     }
-    let message = |tone, words: SharedString| kit::Message::new(tone, words).small();
-    match notice {
-        None => {}
-        Some(Notice::Conflict(file, name)) => {
-            view.warning = Some(format!("“{name}” changed on disk."));
-            let review = stopped(root, key, Stop::WorldConflict(file, name), cx);
-            view.body = in_column(tile::body(review.body), view.body);
-        }
-        Some(Notice::ReadOnly(words)) => {
-            view.warning = Some(words.into());
-            view.body = in_column(message(kit::Tone::Warning, words.into()), view.body);
-        }
-        Some(Notice::Failed(reason)) => {
-            let place = if editing.is_some() {
-                "the note"
-            } else {
-                "World or Lookup"
-            };
-            let words: SharedString = format!("{reason} Retry with Ctrl+S in {place}.").into();
-            view.warning = Some(words.to_string());
-            view.body = in_column(message(kit::Tone::Error, words), view.body);
-        }
+    if let Some(stop) = source.conflict {
+        let words = stop.words();
+        let review = tile::body(stopped(room, stop).body);
+        view = view.under(words, review);
+    }
+    if let Some((tone, words)) = source.notice {
+        let message = kit::Message::new(tone, words.clone()).small();
+        view = view.under(words, message);
     }
     if let Some(NoteDraft::Session(session)) = draft
-        && root.app.sessions.gv_conflict()
-        && let Some(note) = root.app.sessions.gv_note_of(session)
+        && room.root.app.sessions.gv_conflict()
+        && let Some(note) = room.root.app.sessions.gv_note_of(session)
     {
-        let words: SharedString = format!("“{}” changed on disk.", note.label()).into();
-        view.warning.get_or_insert_with(|| words.to_string());
-        // The Notes panel beside the page shows the session note's comparison.
-        let panel = root.app.sessions.notes_open && !root.app.lookup.open;
-        let place = if panel {
-            "Choose in Notes"
-        } else {
-            "Choose in Session"
+        let words = format!("“{}” changed on disk.", note.label());
+        let panel = room.root.app.sessions.notes_open && !room.root.app.lookup.open;
+        let place = match panel {
+            true => "Choose in Notes",
+            false => "Choose in Session",
         };
-        let choose = kit::Link::new(element(key, "choose"), place)
-            .small()
-            .wrap()
-            .on_click(tile::on(key, cx, move |root, _, _, cx| {
-                if panel {
-                    root.app.lookup.open = false;
-                    root.app.sessions.notes_open = true;
-                    cx.notify();
-                } else {
-                    root.show_page(crate::Page::Sessions, cx);
-                }
-            }));
-        let words = kit::text(Type::Small, theme::colors().result.warning, words).min_w_0();
-        let line = kit::wrapping_row()
-            .gap_x(theme::S)
-            .child(words)
-            .child(choose);
-        view.body = in_column(line, view.body);
+        let choose = room.link("choose", place, move |root, _, cx| {
+            if panel {
+                root.app.lookup.open = false;
+                root.app.sessions.notes_open = true;
+            } else {
+                root.show_page(crate::Page::Sessions, cx);
+            }
+        });
+        let color = theme::colors().result.warning;
+        let line = kit::wrapping_row().gap_x(theme::S);
+        let line = line.child(kit::text(Type::Small, color, words.clone()).min_w_0());
+        view = view.under(words, line.child(choose.small().wrap()));
     }
     view
 }
 
-/// The note is there and the heading is not. `add` is none for a note the tile only reads.
-fn missing(
-    root: &SplatRoot,
-    key: &TabKey,
-    section: &Section,
-    add: Option<bool>,
-    name: Option<String>,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    let place = name.map_or("this session’s note".to_owned(), |name| {
-        format!("“{name}”")
-    });
+fn missing(room: &Room, section: &Section, add: Option<bool>, name: Option<String>) -> View {
+    let place = name.map(|name| format!("“{name}”"));
+    let place = place.unwrap_or_else(|| "this session’s note".to_owned());
     let words = format!("No “{}” heading in {place}.", section.heading);
-    let action = match add {
-        Some(true) => Some(open_link(
-            key,
-            section,
-            "add-heading",
-            "Add the heading",
-            cx,
-        )),
-        Some(false) => Some(
-            kit::text(
-                Type::Body,
-                theme::colors().muted,
-                "Splat cannot add it at the note’s end. Add it in the note by hand.",
-            )
-            .into_any_element(),
-        ),
-        None => change_section(root, key, cx),
+    let first = match add {
+        None => return View::empty(words.clone(), change_section(room)).warned(words),
+        Some(true) => open_link(room, section, "add-heading", "Add the heading"),
+        Some(false) => {
+            let words = "Splat cannot add it at the note’s end. Add it in the note by hand.";
+            Some(kit::text(Type::Body, theme::colors().muted, words).into_any_element())
+        }
     };
-    let action = if add.is_some() && !root.app.screen.temporary() {
-        let choose = kit::Link::new(element(key, "choose-heading"), "Choose heading…")
-            .on_click(settings::on_settings(key, SettingsKind::Section, cx));
-        let row = kit::wrapping_row().gap_x(theme::L).children(action);
-        Some(row.child(choose).into_any_element())
-    } else {
-        action
-    };
-    View::empty(words.clone(), action).warned(words)
+    let choose = kit::Link::new(room.id("choose-heading"), "Choose heading…").on_click(
+        settings::on_settings(&room.key, SettingsKind::Section, room.cx),
+    );
+    let choose = (!room.root.app.screen.temporary()).then_some(choose);
+    let row = kit::wrapping_row().gap_x(theme::L).children(first);
+    View::empty(words.clone(), Some(row.children(choose).into_any_element())).warned(words)
 }
 
 fn open_link(
-    key: &TabKey,
+    room: &Room,
     section: &Section,
-    id: &str,
-    label: &'static str,
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
-    let (tab, section) = (key.clone(), section.clone());
-    kit::Link::new(element(key, id), label)
-        .on_click(tile::on(key, cx, move |root, _, window, cx| {
-            open(root, &tab, &section, window, cx);
-            cx.notify();
-        }))
-        .into_any_element()
+    part: &str,
+    words: &'static str,
+) -> Option<AnyElement> {
+    let (key, section) = (room.key.clone(), section.clone());
+    let link = room.link(part, words, move |root, window, cx| {
+        open(root, &key, &section, window, cx);
+    });
+    Some(link.into_any_element())
 }
 
-fn open_note(
-    key: &TabKey,
-    section: &Section,
-    draft: Option<NoteDraft>,
-    cx: &Context<SplatRoot>,
-) -> AnyElement {
+fn open_note(room: &Room, section: &Section, draft: Option<NoteDraft>) -> AnyElement {
     let tip = match draft {
         None => "Read-only section. Open the note in Lookup.",
         Some(NoteDraft::Session(_)) => "Open the note in Session",
         Some(_) => "Open the note in Lookup",
     };
-    let (from, section) = (key.clone(), section.clone());
-    let press = tile::on(key, cx, move |root, _, window, cx| {
+    let (from, section) = (room.key.clone(), section.clone());
+    let press = room.on(move |root, _, window, cx| {
         if let Some((NoteDraft::Session(_), _, found)) = draft_found(root, &from, &section, cx) {
             if let Found::Words(range) = found {
                 root.app.sessions.gv_show_in_note(range.start);
@@ -911,87 +799,68 @@ fn open_note(
             && let Some(index) = root.app.lookup.index()
             && let Some(at) = index.at_path(path)
         {
+            let entry = &index.items[at].entry;
             let to = Destination::Object {
-                id: index.items[at].entry.id,
-                path: index.items[at].entry.path.clone(),
+                id: entry.id,
+                path: entry.path.clone(),
                 heading: Some(section.heading.clone()),
             };
             lookup_for_link(root, &from, window, cx, |root| {
                 root.app.lookup.open_destination(&to);
             });
         }
-        cx.notify();
     });
-    kit::IconButton::new(
-        element(key, "open-note"),
-        crate::gui::icons::OPEN_OUT,
-        "Open note",
-    )
-    .hint(tip)
-    .on_click(press)
-    .into_any_element()
+    kit::IconButton::new(room.id("open-note"), icons::OPEN_OUT, "Open note")
+        .hint(tip)
+        .on_click(press)
+        .into_any_element()
 }
 
 fn editing(
-    root: &mut SplatRoot,
-    key: &TabKey,
+    room: &mut Room,
     (draft, heading): (NoteDraft, String),
     snapshot: Snapshot,
     name: Option<String>,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
 ) -> Body {
     use crate::gui::links::{Host, note_links};
-    let handle = editor(root, key, draft, &heading, window, cx);
-    handle.follow(&snapshot, window, cx);
+    let handle = editor(room.root, &room.key, draft, &heading, room.window, room.cx);
+    handle.follow(&snapshot, room.window, room.cx);
     let reading = Reading::Pin(NoteId::Draft(draft), heading.clone());
-    let scroll = scroll_for(root, key, reading, cx);
-    let links = match draft {
-        NoteDraft::World { id, .. } => note_links(root, cx, Host::World(id)),
-        NoteDraft::Session(id) => note_links(root, cx, Host::Session(Some(id))),
-    };
-    // Relative links and pasted images start from the note's file.
-    let (document, file) = match draft {
+    let scroll = scroll_for(room, reading);
+    let app = &mut room.root.app;
+    let (host, document, file) = match draft {
         NoteDraft::World { campaign, id } => {
-            if handle.focused(window, cx) {
-                root.app.world_notes.texts().writing(campaign, id);
+            if handle.focused(room.window, room.cx) {
+                app.world_notes.texts().writing(campaign, id);
             }
-            let document = root.app.lookup.index().and_then(|index| {
+            let index = app.lookup.index();
+            let document = index.and_then(|index| {
                 let at = index.position(id)?;
                 Some(NoteFile::of(&index.items[at].entry))
             });
             let file = document.as_ref().map(|file| file.path().into());
-            (document, file)
+            (Host::World(id), document, file)
         }
         NoteDraft::Session(id) => {
-            let path = root
-                .app
-                .sessions
-                .gv_note_of(id)
-                .map(|note| note.path.clone());
-            let document = path
-                .as_ref()
-                .and_then(|path| sessions::note::document(&root.app.campaigns, path));
-            (document, path)
+            let path = app.sessions.gv_note_of(id).map(|note| note.path.clone());
+            let document = path.as_ref();
+            let document = document.and_then(|path| sessions::note::document(&app.campaigns, path));
+            (Host::Session(Some(id)), document, path)
         }
     };
-    let (from, origin) = (document.clone(), key.clone());
-    let on_link = tile::on(
-        key,
-        cx,
-        move |root: &mut SplatRoot, note: &str, window, cx| {
-            lookup_for_link(root, &origin, window, cx, |root| {
-                let lookup = &mut root.app.lookup;
-                lookup.open_note_link(note, from.as_ref(), &root.ctx);
-            });
-            cx.notify();
-        },
-    );
-    let (on_edit, edits) = (cx.weak_entity(), key.clone());
-    let (on_step, steps) = (cx.weak_entity(), key.clone());
-    let mut editor = kit::TileProse::editor(element(key, "note"), snapshot, links)
+    let links = note_links(room.root, room.cx, host);
+    let (from, origin) = (document.clone(), room.key.clone());
+    let on_link = room.on(move |root, note: &str, window, cx| {
+        lookup_for_link(root, &origin, window, cx, |root| {
+            let lookup = &mut root.app.lookup;
+            lookup.open_note_link(note, from.as_ref(), &root.ctx);
+        });
+    });
+    let (on_edit, edits) = (room.cx.weak_entity(), room.key.clone());
+    let (on_step, steps) = (on_edit.clone(), edits.clone());
+    let mut editor = kit::TileProse::editor(room.id("note"), snapshot, links)
         .handle(&handle)
-        .find(&root.pages.screen.tab(key, cx).find)
+        .find(&room.state().find)
         .document(document)
         .name(heading)
         .scroll_in(&scroll)
@@ -1001,11 +870,8 @@ fn editing(
                 let composed = root.pages.screen.composing.as_ref();
                 let composed =
                     composed.is_some_and(|held| held.key == edits && held.draft == draft);
-                if composed || tile::plays(root, &edits) {
-                    draft.edited(root, base, edit, cx)
-                } else {
-                    None
-                }
+                let takes = composed || tile::plays(root, &edits);
+                takes.then(|| draft.edited(root, base, edit, cx)).flatten()
             });
             answer.ok().flatten()
         })
@@ -1031,11 +897,6 @@ fn editing(
     Body::Content(div().relative().child(editor).into_any_element())
 }
 
-/// The id of a part of a tile: the Reader keeps a roll's result by it.
-fn element(key: &TabKey, what: &str) -> ElementId {
-    ElementId::Name(format!("screen-{}-{what}", key.element_name()).into())
-}
-
 fn editor(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -1054,146 +915,105 @@ fn editor(
     handle
 }
 
-/// A keyboard in an editor that is no longer drawn goes to the tile.
-fn keyboard_to_tile(
-    root: &mut SplatRoot,
-    key: &TabKey,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    let state = root.pages.screen.tab(key, cx);
-    if state.kind.section.editor.take().is_some()
-        && state.focus.contains_focused(window, cx)
-        && !state.focus.is_focused(window)
-    {
-        let focus = state.focus.clone();
+fn keyboard_to_tile(room: &mut Room) {
+    if room.arranging {
+        return;
+    }
+    let state = room.state();
+    let (had, focus) = (state.kind.section.editor.take(), state.focus.clone());
+    let (window, cx) = (&mut *room.window, &mut *room.cx);
+    if had.is_some() && focus.contains_focused(window, cx) && !focus.is_focused(window) {
         window.focus(&focus, cx);
     }
 }
 
-const NO_NOTE: &str = "No session note is being played";
-const UNSAVED_NOTE: &str = "The note open in Session has unsaved changes.";
-
-pub(super) fn no_session(key: &TabKey, cx: &mut Context<SplatRoot>) -> Body {
-    Body::Empty {
-        words: NO_NOTE.into(),
-        action: Some(open_session(key, cx)),
-    }
+pub(super) fn no_session(room: &Room) -> View {
+    View::empty(Stop::NoNote.words(), open_session(room))
 }
 
-pub(super) fn open_session(key: &TabKey, cx: &mut Context<SplatRoot>) -> AnyElement {
-    kit::Link::new(element(key, "open-sessions"), "Open Session")
-        .on_click(tile::on(key, cx, |root, _, _, cx| {
-            root.show_page(crate::Page::Sessions, cx);
-        }))
-        .into_any_element()
+pub(super) fn open_session(room: &Room) -> Option<AnyElement> {
+    room.page_link("Open Session", crate::Page::Sessions)
 }
 
 /// A saved path can differ in case or extension, so the link uses the file the index found.
-fn show_file(root: &SplatRoot, key: &TabKey, target: &Target) -> Option<AnyElement> {
+fn show_file(room: &Room, target: &Target) -> Option<AnyElement> {
     let Target::Note(path) = target else {
         return None;
     };
-    let index = root.app.lookup.index()?;
+    let app = &room.root.app;
+    let index = app.lookup.index()?;
     let file = &index.items[index.at_path(path)?].entry.path;
-    let path = root.app.campaigns.active_campaign()?.path.join(file);
-    let link = kit::OpenFile::Show(path).footer_link(element(key, "show-file"), file);
+    let path = app.campaigns.active_campaign()?.path.join(file);
+    let link = kit::OpenFile::Show(path).footer_link(room.id("show-file"), file);
     Some(link.into_any_element())
 }
 
-fn change_section(root: &SplatRoot, key: &TabKey, cx: &Context<SplatRoot>) -> Option<AnyElement> {
-    if root.app.screen.temporary() {
-        return None;
-    }
-    let tab = key.clone();
-    let link = kit::Link::new(element(key, "change-section"), "Change section…");
-    let link = link.on_click(tile::on(key, cx, move |root, _, window, cx| {
-        let field = settings::Field::tab(&tab, SettingsKind::Section);
-        settings::open(root, field, true, window, cx);
-    }));
-    Some(link.into_any_element())
+fn change_section(room: &Room) -> Option<AnyElement> {
+    let field = settings::Field::tab(&room.key, SettingsKind::Section);
+    let link = room.link(
+        "change-section",
+        "Change section…",
+        move |root, window, cx| {
+            settings::open(root, field.clone(), true, window, cx);
+        },
+    );
+    (!room.root.app.screen.temporary()).then(|| link.into_any_element())
 }
 
-fn stopped(root: &SplatRoot, key: &TabKey, stop: Stop, cx: &mut Context<SplatRoot>) -> View {
-    match stop {
-        Stop::NoNote => View::body(no_session(key, cx)),
-        Stop::Blocked => View::empty(UNSAVED_NOTE, Some(open_session(key, cx))),
-        Stop::WorldConflict(file, name) => {
-            let from = key.clone();
+fn stopped(room: &mut Room, stop: Stop) -> View {
+    let words = stop.words();
+    let column = kit::v_flex().items_start();
+    let action = match stop {
+        Stop::NoNote | Stop::Blocked => return View::empty(words, open_session(room)),
+        Stop::Unreadable(_) => return View::missing(words, None),
+        Stop::WorldConflict(file, _) => {
+            let from = room.key.clone();
             let to = Destination::Object {
                 id: file.id(),
                 path: file.path().to_owned(),
                 heading: None,
             };
-            let choose = kit::Link::new(element(key, "choose"), "Choose in Lookup").on_click(
-                tile::on(key, cx, move |root, _, window, cx| {
-                    lookup_for_link(root, &from, window, cx, |root| {
-                        root.app.lookup.open_destination(&to);
-                    });
-                    cx.notify();
-                }),
-            );
-            let words = format!("“{name}” changed on disk.");
-            View::empty(words, Some(choose.into_any_element()))
+            let choose = room.link("choose", "Choose in Lookup", move |root, window, cx| {
+                lookup_for_link(root, &from, window, cx, |root| {
+                    root.app.lookup.open_destination(&to);
+                });
+            });
+            return View::empty(words, Some(choose.into_any_element()));
         }
-        Stop::NoFile(path) => {
-            let words = format!("No note at “{path}”.");
-            let change = change_section(root, key, cx);
-            let action = match copy_draft(root, key, path, cx) {
-                Some(copy) => {
-                    let column = kit::v_flex().items_start().child(copy).children(change);
-                    Some(column.into_any_element())
-                }
-                None => change,
-            };
-            View::empty(words.clone(), action).warned(words)
-        }
-        Stop::NotOpened(label, path) => {
+        Stop::NoFile(path) => column
+            .children(copy_draft(room, path))
+            .children(change_section(room)),
+        Stop::NotOpened(_, path) => {
             let file = path.file_name().unwrap_or_default();
             let file = file.to_string_lossy().into_owned();
-            let words = format!("“{label}” could not be opened.");
-            let link = kit::OpenFile::Show(path).footer_link(element(key, "show-file"), &file);
-            let action = kit::v_flex()
-                .items_start()
-                .child(kit::secondary_text(file))
-                .child(link);
-            View::empty(words.clone(), Some(action.into_any_element())).warned(words)
+            let link = kit::OpenFile::Show(path).footer_link(room.id("show-file"), &file);
+            column.child(kit::secondary_text(file)).child(link)
         }
-        Stop::Unreadable(error) => View::missing(error, None),
-    }
+    };
+    View::empty(words.clone(), Some(action.into_any_element())).warned(words)
 }
 
-/// The unsaved words of a note whose file is gone.
-fn copy_draft(
-    root: &SplatRoot,
-    key: &TabKey,
-    path: String,
-    cx: &Context<SplatRoot>,
-) -> Option<gpui::Div> {
-    let campaign = root.app.campaigns.active_id()?;
-    let revision = (root.app.world_notes.texts().waiting_at(campaign, &path)?).revision;
-    let tab = root.pages.screen.tab_if(key)?;
-    let copied = tab
-        .kind
-        .section
-        .copied
-        .as_ref()
-        .and_then(|copied| copied.owner());
-    let button = kit::Button::quiet(element(key, "copy-draft"), "Copy draft text")
-        .copied(copied == Some(&revision));
-    let tab = key.clone();
-    let copy = button.on_click(tile::on(key, cx, move |root, _, window, cx| {
+fn copy_draft(room: &mut Room, path: String) -> Option<gpui::Div> {
+    let app = &room.root.app;
+    let campaign = app.campaigns.active_id()?;
+    let revision = app
+        .world_notes
+        .texts()
+        .waiting_at(campaign, &path)?
+        .revision;
+    let copied = room.state().kind.section.copied.as_ref();
+    let copied = copied.and_then(kit::Copied::owner) == Some(&revision);
+    let button = kit::Button::quiet(room.id("copy-draft"), "Copy draft text").copied(copied);
+    let tab = room.key.clone();
+    let copy = button.on_click(room.on(move |root, _, window, cx| {
         if let Some(held) = root.app.world_notes.texts().waiting_at(campaign, &path) {
             let copied = kit::Copied::write(held.revision, held.words.to_string(), window, cx);
             root.pages.screen.tab(&tab, cx).kind.section.copied = Some(copied);
-            cx.notify();
         }
     }));
     Some(kit::button::flush_line([copy]))
 }
 
-/// The tile's way into its words. A missing heading or first line is a step of the note's own
-/// history.
 fn open(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -1205,29 +1025,26 @@ fn open(
         return;
     };
     let words = &snapshot.words;
-    let caret = match found {
+    let (added, caret) = match found {
         Found::Repeated => return,
-        Found::Missing { .. } => {
-            let Some((added, caret)) = with_heading(words, &section.heading) else {
-                return;
-            };
-            draft.own(root, added, caret);
-            Some(caret)
-        }
-        Found::Empty { at, line: true } => Some(at),
+        Found::Words(_) => (None, None),
+        Found::Empty { at, line: true } => (None, Some(at)),
         Found::Empty { at, line: false } => {
             let mut added = words.to_string();
             added.insert(at, '\n');
-            let caret = if at == words.len() { at + 1 } else { at };
-            draft.own(root, added, caret);
-            Some(caret)
+            (Some(added), Some(at + usize::from(at == words.len())))
         }
-        Found::Words(_) => None,
+        Found::Missing { .. } => match with_heading(words, &section.heading) {
+            Some((added, caret)) => (Some(added), Some(caret)),
+            None => return,
+        },
     };
+    if let (Some(added), Some(caret)) = (added, caret) {
+        draft.own(root, added, caret);
+    }
     write_at(root, key, section, caret, window, cx);
 }
 
-/// Give the keyboard to the tile's editor, at `caret`, else where the caret was, else at the end.
 fn write_at(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -1235,11 +1052,11 @@ fn write_at(
     caret: Option<usize>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> bool {
+) {
     let Some((draft, snapshot, Found::Words(_) | Found::Empty { line: true, .. })) =
         draft_found(root, key, section, cx)
     else {
-        return false;
+        return;
     };
     super::super::end_refusal(root);
     let handle = editor(root, key, draft, &section.heading, window, cx);
@@ -1250,11 +1067,9 @@ fn write_at(
         None => {}
     }
     handle.focus(window, cx);
-    true
 }
 
-/// Ctrl+Shift+J: the end of the session log. It changes tabs only for one hidden log.
-pub(in crate::gui::pages::screen) fn write_notes(
+pub(crate) fn write_notes(
     root: &mut SplatRoot,
     grid: &crate::screen::ShownGrid,
     window: &mut Window,
@@ -1280,28 +1095,25 @@ pub(in crate::gui::pages::screen) fn write_notes(
     }
     let switch = visible.is_empty() && hidden.len() == 1;
     for (key, section) in if switch { hidden } else { visible } {
-        let Some((_, _, found)) = draft_found(root, &key, section, cx) else {
+        let found = draft_found(root, &key, section, cx).map(|(.., found)| found);
+        let (Some(Found::Words(_)) | Some(Found::Empty { .. })) = found else {
             continue;
-        };
-        let to = match found {
-            Found::Words(range) => Some(range.end),
-            Found::Empty { .. } => None,
-            Found::Missing { .. } | Found::Repeated => continue,
         };
         if switch && !tabs::choose(root, &key, window, cx) {
             return false;
         }
-        if to.is_some() {
-            return write_at(root, &key, section, to, window, cx);
+        match found {
+            Some(Found::Words(range)) => {
+                write_at(root, &key, section, Some(range.end), window, cx);
+            }
+            _ => open(root, &key, section, window, cx),
         }
-        open(root, &key, section, window, cx);
         return true;
     }
     false
 }
 
-/// Ctrl+S in a section tile's editor saves its note.
-pub(in crate::gui::pages::screen) fn save_key(
+pub(crate) fn save_key(
     root: &mut SplatRoot,
     tiles: &[(TileKey, &Tile)],
     window: &Window,
@@ -1320,7 +1132,6 @@ pub(in crate::gui::pages::screen) fn save_key(
     false
 }
 
-/// Enter on the tile itself opens its words.
 pub(super) fn key(
     root: &mut SplatRoot,
     held: &TabKey,
@@ -1344,40 +1155,28 @@ pub(super) fn key(
     true
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum On {
-    ThisSession,
-    Note,
-}
-
-/// The settings form of a section tile, also kept as a draft on disk.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Settings {
-    on: On,
-    /// Kept while `This session` is chosen.
+    note: bool,
     path: String,
     heading: String,
 }
 
-/// The note the settings form names, read once for each revision of it.
 #[derive(Default)]
 pub(crate) struct Offered(Option<(OfTarget, NoteHeadings)>);
 
 type OfTarget = (Target, Result<(NoteId, Revision), Stop>, Option<u64>);
 
 #[derive(Clone)]
-pub(in crate::gui::pages::screen) struct NoteHeadings {
-    /// The note found, or why there is none.
-    pub(in crate::gui::pages::screen) found: SharedString,
-    pub(in crate::gui::pages::screen) headings: Option<Rc<Choices>>,
+pub(crate) struct NoteHeadings {
+    pub(crate) found: SharedString,
+    pub(crate) headings: Option<Rc<Choices>>,
     paths: Vec<String>,
 }
 
-/// One row for each heading name, in the order of the note.
 #[derive(Default)]
-pub(in crate::gui::pages::screen) struct Choices {
-    pub(in crate::gui::pages::screen) names: Vec<String>,
-    /// The row, and whether several headings have its name.
+pub(crate) struct Choices {
+    pub(crate) names: Vec<String>,
     rows: HashMap<HeadingKey, (usize, bool)>,
 }
 
@@ -1385,27 +1184,25 @@ impl Choices {
     fn of(headings: &Headings<'_>) -> Self {
         let mut choices = Self::default();
         for heading in headings.iter() {
-            let row = choices.rows.entry(heading.key.clone());
-            row.and_modify(|(_, repeated)| *repeated = true)
-                .or_insert_with(|| {
-                    choices.names.push(heading.words.clone());
-                    (choices.names.len() - 1, false)
-                });
+            if let Some((_, repeated)) = choices.rows.get_mut(&heading.key) {
+                *repeated = true;
+                continue;
+            }
+            let row = (choices.names.len(), false);
+            choices.rows.insert(heading.key.clone(), row);
+            choices.names.push(heading.words.clone());
         }
         choices
     }
 
-    pub(in crate::gui::pages::screen) fn blocked(&self, name: &str) -> Option<&'static str> {
+    pub(crate) fn blocked(&self, name: &str) -> Option<&'static str> {
         let (_, repeated) = self.rows.get(&HeadingKey::of(name))?;
         repeated.then_some(REPEATED)
     }
 }
 
 /// A pin, unlike a new section in settings, must name one heading that exists.
-pub(in crate::gui::pages::screen) fn pin_issue(
-    root: &mut SplatRoot,
-    section: &Section,
-) -> Option<&'static str> {
+pub(crate) fn pin_issue(root: &mut SplatRoot, section: &Section) -> Option<&'static str> {
     let Some(choices) = offered(root, section.target.clone()).headings else {
         return Some("Open the note again before pinning this section.");
     };
@@ -1416,10 +1213,7 @@ pub(in crate::gui::pages::screen) fn pin_issue(
 }
 
 /// At the click the file, or the unsaved words over it, must still hold the heading.
-pub(in crate::gui::pages::screen) fn check_pin(
-    root: &mut SplatRoot,
-    section: &Section,
-) -> Result<(), String> {
+pub(crate) fn check_pin(root: &mut SplatRoot, section: &Section) -> Result<(), String> {
     // A tile on this session's note can be made before the session has the heading.
     let Target::Note(path) = &section.target else {
         return Ok(());
@@ -1448,63 +1242,49 @@ pub(in crate::gui::pages::screen) fn check_pin(
 }
 
 impl Settings {
-    pub(in crate::gui::pages::screen) fn draft_words(&self) -> String {
+    pub(crate) fn draft_words(&self) -> String {
         format!("{}\n{}", self.path, self.heading).trim().to_owned()
     }
 
-    pub(in crate::gui::pages::screen) fn this_session() -> Self {
-        Self {
-            on: On::ThisSession,
-            path: String::new(),
-            heading: String::new(),
-        }
-    }
-
-    pub(in crate::gui::pages::screen) fn of(section: &Section) -> Self {
-        let (on, path) = match &section.target {
-            Target::ThisSession => (On::ThisSession, String::new()),
-            Target::Note(path) => (On::Note, path.clone()),
+    pub(crate) fn of(section: &Section) -> Self {
+        let path = match &section.target {
+            Target::ThisSession => None,
+            Target::Note(path) => Some(path.clone()),
         };
         Self {
-            on,
-            path,
+            note: path.is_some(),
+            path: path.unwrap_or_default(),
             heading: section.heading.clone(),
         }
     }
 
     fn target(&self) -> Option<Target> {
         let path = self.path.trim();
-        match self.on {
-            On::ThisSession => Some(Target::ThisSession),
-            On::Note => (!path.is_empty()).then(|| Target::Note(path.to_owned())),
+        match self.note {
+            false => Some(Target::ThisSession),
+            true => (!path.is_empty()).then(|| Target::Note(path.to_owned())),
         }
     }
 
-    pub(in crate::gui::pages::screen) fn offered(
-        &self,
-        root: &mut SplatRoot,
-    ) -> Option<NoteHeadings> {
+    pub(crate) fn offered(&self, root: &mut SplatRoot) -> Option<NoteHeadings> {
         Some(offered(root, self.target()?))
     }
 
-    /// The path of a note that is not there (yet): the ordinary Save does not keep it.
-    pub(in crate::gui::pages::screen) fn unresolved(&self, root: &mut SplatRoot) -> Option<String> {
-        let missing = self.on == On::Note && self.offered(root)?.headings.is_none();
+    pub(crate) fn unresolved(&self, root: &mut SplatRoot) -> Option<String> {
+        let missing = self.note && self.offered(root)?.headings.is_none();
         missing.then(|| self.path.clone())
     }
 
-    pub(in crate::gui::pages::screen) fn choose(&mut self, name: &str) {
+    pub(crate) fn choose(&mut self, name: &str) {
         name.clone_into(&mut self.heading);
     }
 
-    pub(in crate::gui::pages::screen) fn selected_heading(&self, all: &Choices) -> Option<usize> {
-        all.rows
-            .get(&HeadingKey::of(&self.heading))
-            .map(|(row, _)| *row)
+    pub(crate) fn selected_heading(&self, all: &Choices) -> Option<usize> {
+        let row = all.rows.get(&HeadingKey::of(&self.heading))?;
+        Some(row.0)
     }
 
-    /// The settings to write, with the picked heading or the form's words.
-    pub(in crate::gui::pages::screen) fn for_heading(
+    pub(crate) fn for_heading(
         &self,
         root: &mut SplatRoot,
         picked: Option<&str>,
@@ -1525,7 +1305,6 @@ impl Settings {
     }
 }
 
-/// Up to four notes whose names match the typed words, by paths that open that exact file.
 fn matching_notes(root: &SplatRoot, target: &Target) -> Vec<String> {
     let (Target::Note(query), Some(index)) = (target, root.app.lookup.index()) else {
         return Vec::new();
@@ -1561,14 +1340,7 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
             || "This session’s note.".to_owned(),
             |name| format!("Finds “{name}”."),
         ),
-        Err(Stop::WorldConflict(_, name)) => {
-            format!("“{name}” changed on disk. Choose in Lookup.")
-        }
-        Err(Stop::NoFile(_)) => "No note at this path.".into(),
-        Err(Stop::Unreadable(error)) => error.clone(),
-        Err(Stop::NoNote) => NO_NOTE.into(),
-        Err(Stop::Blocked) => UNSAVED_NOTE.into(),
-        Err(Stop::NotOpened(label, _)) => format!("“{label}” could not be opened."),
+        Err(stop) => stop.words(),
     };
     let headings = source
         .ok()
@@ -1582,7 +1354,6 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
     found
 }
 
-/// A handler that changes the section settings of the open form.
 fn on_section<E: ?Sized + 'static>(
     cx: &mut Context<SplatRoot>,
     set: impl Fn(&mut Settings, &E) + 'static,
@@ -1594,12 +1365,12 @@ fn on_section<E: ?Sized + 'static>(
     })
 }
 
-pub(in crate::gui::pages::screen) fn settings_form(
+pub(crate) fn settings_form(
     root: &mut SplatRoot,
     settings: &Settings,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let note = settings.on == On::Note;
+    let note = settings.note;
     let found = settings.offered(root);
     let target = kit::Segmented::new(
         "screen-section-on",
@@ -1607,7 +1378,7 @@ pub(in crate::gui::pages::screen) fn settings_form(
         usize::from(note),
     )
     .on_select(on_section(cx, |settings, at: &usize| {
-        settings.on = if *at == 1 { On::Note } else { On::ThisSession };
+        settings.note = *at == 1;
     }));
     let mut form = kit::v_flex().child(kit::field("Heading of", None, None, target));
     if note {

@@ -1,7 +1,7 @@
 //! The band under the grid: the grids' names, and the page's own buttons.
 use crate::gui::theme::{self, Density, S, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{self, Kind, ShownGrid};
+use crate::screen::{self, Kind, Rect, ShownGrid};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
@@ -46,11 +46,9 @@ pub(super) fn render(
     });
     let names = names.fold(px(0.), |all, width| all + width);
     let name = if shown.grids.len() > 1 && names <= grid_width / 3.0 {
-        while root.pages.screen.dots.len() < shown.grids.len() {
-            root.pages
-                .screen
-                .dots
-                .push(cx.focus_handle().tab_stop(true));
+        let dots = &mut root.pages.screen.dots;
+        while dots.len() < shown.grids.len() {
+            dots.push(cx.focus_handle().tab_stop(true));
         }
         let mut dots = kit::h_flex().flex_none();
         for at in 0..shown.grids.len() {
@@ -62,16 +60,12 @@ pub(super) fn render(
     };
     let rolls = (!compact && !root.app.encounters.has_run())
         .then(|| crate::gui::live_rolls::latest(&root.app.party.reader, cx));
-    let actions = kit::h_flex()
-        .gap(S)
-        .justify_end()
-        .map(|end| {
-            if compact {
-                end.flex_none()
-            } else {
-                end.flex_1().min_w_0()
-            }
-        })
+    let actions = kit::h_flex().gap(S).justify_end();
+    let actions = match compact {
+        true => actions.flex_none(),
+        false => actions.flex_1().min_w_0(),
+    };
+    let actions = actions
         .children(rolls.flatten())
         .children(current_section(root, shown, cx))
         .child(super::arrange::arrange_button(
@@ -90,15 +84,10 @@ pub(super) fn render(
         _ => "→",
     };
     let words = format!("{direction}  Alt+Shift+wheel · Alt+Page Up / Page Down");
-    let hint = kit::secondary_text(words);
-    kit::v_flex()
-        .flex_none()
-        .child(hint)
-        .child(band)
-        .into_any_element()
+    let column = kit::v_flex().flex_none().child(kit::secondary_text(words));
+    column.child(band).into_any_element()
 }
 
-/// Show or add the tile of the current section when the grid hides it.
 fn current_section(
     root: &mut SplatRoot,
     shown: &ShownGrid,
@@ -116,30 +105,23 @@ fn current_section(
         Some(_) => "Show current section",
         None => "Add Current section tile",
     };
-    let act = super::on_grid(
-        cx,
-        &shown.grid.id,
-        false,
-        move |root, window, cx| match &tab {
-            Some(tab) => {
-                if super::tabs::choose(root, tab, window, cx) {
-                    root.pages.screen.grid(&grid).reveal = Some(tab.tile.tile.clone());
-                }
+    let act = super::on_grid(cx, &shown.grid.id, false, move |root, window, cx| {
+        if let Some(tab) = &tab {
+            if super::tabs::choose(root, tab, window, cx) {
+                root.pages.screen.grid(&grid).reveal = Some(tab.tile.tile.clone());
             }
-            None => {
-                let kind = Some(Kind::CurrentScene);
-                let added = super::arrange::add_to_free_space(root, &grid, kind);
-                if let Some(key) = super::taken(root, added) {
-                    super::arrange::focus(root, &key, window, cx);
-                }
-            }
-        },
-    );
+            return;
+        }
+        let kind = Some(Kind::CurrentScene);
+        let added = super::arrange::add_to_free_space(root, &grid, kind);
+        if let Some(key) = super::taken(root, added) {
+            super::arrange::focus(root, &key, window, cx);
+        }
+    });
     let button = kit::Button::quiet("screen-show-scene", label);
     Some(button.density(Density::Read).on_click(act))
 }
 
-/// The menu of the grids, or the name of the only one.
 pub(super) fn grid_name(
     shown: &ShownGrid,
     arranging: bool,
@@ -167,7 +149,6 @@ pub(super) fn grid_name(
     kit::button::toolbar(menu).min_w_0().into_any_element()
 }
 
-/// One grid's name, with a small picture of the grid while the DM points at it.
 fn dot(
     root: &SplatRoot,
     shown: &ShownGrid,
@@ -195,12 +176,8 @@ fn dot(
             super::show_grid(root, campaign, &grid)
         }));
     let button = kit::focus::tab_stop(button, focus, kit::focus::Ring::Border, window, cx);
-    let button = div()
-        .min_w(theme::MIN_TARGET)
-        .h(Density::Read.control())
-        .flex_none()
-        .child(button.h_full());
-    let button = kit::target(button, name);
+    let slot = div().min_w(theme::MIN_TARGET).h(Density::Read.control());
+    let button = kit::target(slot.flex_none().child(button.h_full()), name);
     let pointed = match window.last_input_was_keyboard() {
         true => focus.is_focused(window),
         false => root.pages.screen.hovered_dot == Some(at),
@@ -222,10 +199,8 @@ fn preview(
     window: &Window,
 ) -> impl FnOnce(Pixels, Pixels) -> AnyElement + use<> {
     let titles = super::destinations(root, grid);
-    let tiles = grid
-        .reading_order()
-        .into_iter()
-        .map(|tile| (tile.id.clone(), tile.place));
+    let tiles = grid.reading_order().into_iter();
+    let tiles = tiles.map(|tile| (tile.id.clone(), tile.place));
     let rows = super::fit_rows(root, Some(grid), window).px();
     let (tiles, height) = super::tile_layout(tiles.collect(), grid_width, rows, false);
     let line = Type::Small.line_px() + theme::HAIRLINE_WIDTH * 2.0;
@@ -241,15 +216,16 @@ fn preview(
             .max(0.0);
         let width = grid_width * scale;
         let boxes = tiles.into_iter().map(|(id, rect)| {
-            let (w, h) = (px(rect.width * scale), px(rect.height * scale));
-            let title = (h >= line && w >= line).then(|| titles[&id].to_string());
+            let least = px(rect.width.min(rect.height) * scale);
+            let title = (least >= line).then(|| titles[&id].to_string());
             let title = title.map(|title| kit::text::one_line(Type::Small, c.muted, title));
-            let tile = div()
-                .absolute()
-                .left(px(rect.x * scale))
-                .top(px(rect.y * scale))
-                .w(w)
-                .h(h)
+            let place = Rect {
+                x: rect.x * scale,
+                y: rect.y * scale,
+                width: rect.width * scale,
+                height: rect.height * scale,
+            };
+            let tile = super::boxed(place)
                 .border(theme::HAIRLINE_WIDTH)
                 .border_color(c.muted)
                 .overflow_hidden()

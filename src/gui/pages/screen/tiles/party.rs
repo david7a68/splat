@@ -1,5 +1,5 @@
 //! The party: a table while the first names fit, else two or three lines for each player.
-use super::super::tile::{self, Aside, MenuChoice, Room, RowAct, RowContent, View};
+use super::super::tile::{self, Control, Room, RowAct, RowContent, View};
 use crate::gui::pages::party::{self, bar};
 use crate::gui::theme::{self, Density, S, Type, XS};
 use crate::gui::{SplatRoot, icons, kit};
@@ -12,12 +12,10 @@ use splat_party::party_bar::{Glance, Measured, Names, Source, Step, steps};
 use std::rc::Rc;
 
 const PORTRAIT: f32 = 24.0;
-/// The least width that shows the names of conditions and not their count.
 const CONDITIONS_LEAST: f32 = 64.0;
 const XS_F: f32 = crate::design::XS;
 const S_F: f32 = crate::design::S;
 
-/// The widths of the table's columns: each is as wide as its widest value.
 #[derive(Default)]
 struct Columns {
     name: f32,
@@ -59,15 +57,11 @@ fn state_width(row: &Measured, words: bool) -> f32 {
     row.temp.map_or(0.0, |width| XS_F + width) + word.map_or(0.0, |width| S_F + width)
 }
 
-/// How every row is drawn.
 struct Layout {
     step: Step,
-    /// None wraps the rows.
     table: Option<Columns>,
-    /// The lines of a wrapped row. The third holds the numbers and conditions.
     lines: f32,
     names_fit: bool,
-    /// The width of a row whose rest buttons show on hover.
     rests: Option<Pixels>,
 }
 
@@ -78,37 +72,26 @@ impl Layout {
         rests: Option<f32>,
         window: &Window,
     ) -> Self {
-        let mut rows: Vec<_> = glances
-            .iter()
-            .map(|glance| bar::measure(window, glance))
-            .collect();
+        let rows = glances.iter().map(|glance| bar::measure(window, glance));
+        let mut rows: Vec<_> = rows.collect();
         let small = |words: &str| f32::from(kit::measure::width(window, Type::Small, words));
         let most = rows.iter().map(|row| row.stats.len()).max().unwrap_or(0);
-        let conditions = glances
-            .iter()
-            .map(|glance| glance.conditions.len())
-            .max()
-            .unwrap_or(0);
+        let conditions = glances.iter().map(|glance| glance.conditions.len());
+        let conditions = conditions.max().unwrap_or(0);
         let reserve = match conditions {
             0 => 0.0,
             count => S_F + small(&count_words(count)),
         };
         let mut steps = steps(most);
-        // AC stays beside the count when the state can use its icon alone.
-        if let Some(at) = steps
-            .iter()
-            .position(|step| step.shown == 0 && conditions > 0)
-        {
-            let (portrait, names, state_word) = (false, Names::First, false);
-            steps.insert(
-                at,
-                Step {
-                    shown: 1,
-                    portrait,
-                    names,
-                    state_word,
-                },
-            );
+        let bare = steps.iter().position(|step| step.shown == 0);
+        if let Some(at) = bare.filter(|_| conditions > 0) {
+            let step = Step {
+                shown: 1,
+                portrait: false,
+                names: Names::First,
+                state_word: false,
+            };
+            steps.insert(at, step);
         }
         let whole = f32::from(width) - S_F * 2.0 + XS_F * 2.0;
         let least = if conditions > 0 {
@@ -153,18 +136,9 @@ impl Layout {
         }
         let detail = most > 0 && lines(3.0);
         let used = |row: &Measured, shown: usize| {
-            let name = if detail {
-                0.0
-            } else {
-                row.first.unwrap_or_default()
-            };
-            name + row
-                .stats
-                .iter()
-                .take(shown)
-                .map(|width| width + S_F)
-                .sum::<f32>()
-                + reserve
+            let name = row.first.filter(|_| !detail).unwrap_or_default();
+            let stats = row.stats.iter().take(shown).map(|width| width + S_F);
+            name + stats.sum::<f32>() + reserve
         };
         let fits = |shown: &usize| rows.iter().all(|row| used(row, *shown) <= line);
         let shown = (1..=most).rev().find(fits).unwrap_or(0);
@@ -187,38 +161,27 @@ impl Layout {
     }
 }
 
-pub(super) fn view(
-    root: &mut SplatRoot,
-    room: &Room,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    let key = &room.key;
-    let run = party::open_fight(&root.app);
-    let mut glances = root.app.party.glances(&run);
-    let source = root.app.party.glance_source(&glances);
-    let actions: Vec<_> = source_status(&source, room.actions - S, window)
-        .into_iter()
-        .collect();
+pub(super) fn view(room: &mut Room) -> View {
+    let run = party::open_fight(&room.root.app);
+    let app = &mut room.root.app;
+    let mut glances = app.party.glances(&run);
+    let source = app.party.glance_source(&glances);
+    let window = &*room.window;
+    let actions = Vec::from_iter(source_status(&source, room.actions - S, window));
     if glances.is_empty() {
-        let open = tile::on(key, cx, |root, _, _, cx| {
-            root.show_page(crate::Page::Party, cx)
-        });
-        let open = kit::Link::new(id(key, "open-party"), "Open Party").on_click(open);
+        let open = room.page_link("Open Party", crate::Page::Party);
         let words = "No players in this campaign’s party yet.";
         return View {
             actions,
-            ..View::empty(words, Some(open.into_any_element()))
+            ..View::empty(words, open)
         };
     }
-    let app = &root.app;
+    let app = &room.root.app;
     let on_sheets = app.rest_on_sheets(&Who::Party);
-    let button = |rest: Rest| {
-        kit::Button::quiet("rest", "")
-            .icon(rest.icon())
-            .density(Density::Read)
-    };
-    let buttons = Rest::BOTH.map(|rest| f32::from(button(rest).width(window)) + XS_F);
+    let buttons = Rest::BOTH.map(|rest| {
+        let button = kit::Button::quiet("rest", "").icon(rest.icon());
+        f32::from(button.density(Density::Read).width(window)) + XS_F
+    });
     let buttons = buttons.iter().sum::<f32>();
     let labels: &[&str] = match on_sheets {
         true => &["Rest party"],
@@ -227,11 +190,7 @@ pub(super) fn view(
     let label = labels.iter().copied().find(|label| {
         kit::measure::width(window, Type::Small, label) + XS + px(buttons) <= room.width
     });
-    let foot_height = if label.is_some() {
-        Density::Read.control() + S
-    } else {
-        px(0.)
-    };
+    let foot_height = label.map_or(px(0.), |_| Density::Read.control() + S);
     let size = (room.content_width(), room.body_height - foot_height);
     let rests = on_sheets && !app.encounters.has_run() && !app.rests.waiting();
     let layout = Layout::new(&mut glances, size, rests.then_some(buttons), window);
@@ -239,30 +198,19 @@ pub(super) fn view(
     let all = height * glances.len() as f32;
     // Without the foot, every player can show.
     let label = label.filter(|_| all <= size.1 || all > room.body_height);
-    let foot = label.map(|label| foot(root, key, label, cx));
+    let foot = label.map(|label| foot(room, label));
     let items = glances
         .iter()
         .map(|glance| (glance.id.clone(), height))
         .collect();
-    let row = |root: &mut SplatRoot,
-               at: usize,
-               controls: &tile::RowControls,
-               window: &mut Window,
-               cx: &mut Context<SplatRoot>| {
-        let keyboard = window.last_input_was_keyboard() && !kit::menu::any_open(window, cx);
-        item(
-            root,
-            &glances[at],
-            &layout,
-            key,
-            at,
-            controls.focused && keyboard,
-            window,
-        )
-    };
+    let rows = room.rows(items, foot, |room, at, controls| {
+        let keyboard = room.window.last_input_was_keyboard();
+        let tip = controls.focused && keyboard && !kit::menu::any_open(room.window, room.cx);
+        item(room, &glances[at], &layout, at, tip)
+    });
     View {
         actions,
-        ..View::body(tile::rows(root, room, items, foot, row, window, cx))
+        ..View::body(rows)
     }
 }
 
@@ -283,8 +231,7 @@ fn party_label(root: &SplatRoot, rest: Rest) -> String {
         .to_owned()
 }
 
-/// Both rests of the party, for the tab's menu.
-pub(in crate::gui::pages::screen) fn rest_menu(
+pub(crate) fn rest_menu(
     mut menu: kit::MenuButton,
     root: &mut SplatRoot,
     key: &TabKey,
@@ -300,40 +247,29 @@ pub(in crate::gui::pages::screen) fn rest_menu(
     menu
 }
 
-fn foot(
-    root: &mut SplatRoot,
-    key: &TabKey,
-    label: &'static str,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let blocked = root.app.tile_rest_blocker(&Who::Party);
+fn foot(room: &mut Room, label: &'static str) -> AnyElement {
+    let blocked = room.root.app.tile_rest_blocker(&Who::Party);
     let buttons = Rest::BOTH.map(|rest| {
-        let act = ask(rest, Who::Party, key);
+        let act = ask(rest, Who::Party, &room.key);
         let part = match rest {
             Rest::Short => "party-short",
             Rest::Long => "party-long",
         };
-        let name = party_label(root, rest);
-        kit::Button::quiet(id(key, part), "")
+        let name = party_label(room.root, rest);
+        kit::Button::quiet(room.id(part), "")
             .icon(rest.icon())
             .name(name.clone())
             .hint(name)
             .density(Density::Read)
             .blocked(blocked.clone())
-            .on_click(tile::on(key, cx, move |root, _, window, cx| {
-                act(root, window, cx)
-            }))
+            .on_click(room.on(move |root, _, window, cx| act(root, window, cx)))
     });
     let label = kit::text(Type::Small, theme::colors().muted, label);
     let line = kit::h_flex().gap(XS).child(div().mr(XS).child(label));
     line.children(buttons).into_any_element()
 }
 
-/// The question and the results of rests, in the page's footer while a party tab shows.
-pub(in crate::gui::pages::screen) fn results(
-    root: &mut SplatRoot,
-    cx: &mut Context<SplatRoot>,
-) -> Vec<AnyElement> {
+pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     use crate::design::outcome::{Messages, PaneFrame};
     let playing = !root.pages.screen.arranging && !super::super::rehearsing(root);
     let Some(shown) = super::super::shown(root).filter(|_| playing) else {
@@ -360,7 +296,6 @@ pub(in crate::gui::pages::screen) fn results(
             .app
             .rests
             .lines(&frame, campaign, &asked_in, |press| press, |_| None);
-        // Every party tab shows one result. A question shows only for the tab that asked.
         let known = lines.len();
         for line in rests.kept {
             messages.kept(line);
@@ -381,16 +316,9 @@ pub(in crate::gui::pages::screen) fn results(
     lines
 }
 
-fn item(
-    root: &mut SplatRoot,
-    glance: &Glance,
-    layout: &Layout,
-    key: &TabKey,
-    at: usize,
-    focused: bool,
-    window: &mut Window,
-) -> RowContent {
-    let parts = bar::parts(glance, layout.step, &root.app.party, window);
+fn item(room: &mut Room, glance: &Glance, layout: &Layout, at: usize, tip: bool) -> RowContent {
+    let (root, key) = (&mut *room.root, &room.key);
+    let parts = bar::parts(glance, layout.step, &root.app.party, room.window);
     let (name, hover) = (parts.label.clone(), parts.hover.clone());
     let conditions = (!glance.conditions.is_empty()).then(|| {
         let words = condition_words(glance);
@@ -406,7 +334,7 @@ fn item(
         Some(columns) => table_row(parts, columns, layout.step.portrait, &target, conditions),
         None => wrapped(parts, layout.lines > 2.0, &target, conditions),
     };
-    let tip = focused.then(|| {
+    let tip = tip.then(|| {
         let id = format!("party-conditions-{}-{at}", key.tile.tile);
         let id = ElementId::Name(id.into());
         kit::tooltip::anchored_named(id, hover.clone(), "Party conditions")
@@ -418,48 +346,41 @@ fn item(
     let for_party = root.app.tile_rest_blocker(&Who::Party);
     let hover_width = layout.rests.filter(|_| !glance.by_hand);
     let titled = |rest: Rest| format!("{} for {}", rest.title(), glance.name);
-    let asides = Rest::BOTH
-        .into_iter()
-        .filter(|_| hover_width.is_some())
-        .map(|rest| Aside {
-            icon: Some(rest.icon()),
-            label: "",
-            name: titled(rest),
-            key: None,
-            blocked: blocked.clone(),
-            act: ask(rest, one.clone(), key),
-        });
-    let alone = Rest::BOTH.map(|rest| MenuChoice {
-        label: format!("{}…", titled(rest)),
+    let asides = Rest::BOTH.map(|rest| Control {
+        icon: Some(rest.icon()),
+        hint: Some(titled(rest)),
         blocked: blocked.clone(),
-        rule_before: false,
-        act: ask(rest, one.clone(), key),
+        ..Control::new("", titled(rest), ask(rest, one.clone(), key))
     });
-    let together = Rest::BOTH.map(|rest| MenuChoice {
-        label: party_label(root, rest),
+    let asides = hover_width.map(|_| Vec::from(asides));
+    let alone = Rest::BOTH.map(|rest| Control {
+        blocked: blocked.clone(),
+        ..Control::new(
+            format!("{}…", titled(rest)),
+            "",
+            ask(rest, one.clone(), key),
+        )
+    });
+    let together = Rest::BOTH.map(|rest| Control {
         blocked: for_party.clone(),
-        rule_before: rest == Rest::BOTH[0],
-        act: ask(rest, Who::Party, key),
+        ruled: rest == Rest::BOTH[0],
+        ..Control::new(party_label(root, rest), "", ask(rest, Who::Party, key))
     });
     let open: RowAct = Rc::new(move |root, _, cx| party::open_member(root, member.clone(), cx));
     RowContent {
         hover: Some(hover),
-        asides: asides.collect(),
+        asides: asides.unwrap_or_default(),
         menu: alone.into_iter().chain(together).collect(),
         hover_width,
         ..RowContent::new(name, content, open)
     }
 }
 
-/// The temporary HP and the state after the HP.
 fn state(parts: &mut bar::Parts) -> [Option<gpui::Div>; 2] {
-    let temp = parts.temp.take().map(|temp| div().ml(XS).child(temp));
+    let state = parts.state.take();
     [
-        temp,
-        parts
-            .state
-            .take()
-            .map(|state| div().ml(S).flex_none().child(state)),
+        parts.temp.take().map(|temp| div().ml(XS).child(temp)),
+        state.map(|state| div().ml(S).flex_none().child(state)),
     ]
 }
 
@@ -491,7 +412,6 @@ fn table_row(
         .into_any_element()
 }
 
-/// The name above the HP. The numbers and conditions follow the name, or have the third line.
 fn wrapped(
     mut parts: bar::Parts,
     detail: bool,
@@ -523,7 +443,6 @@ fn wrapped(
             .children(third)
             .into_any_element();
     }
-    // A count that has no room beside the name takes the padding for a line of its own.
     let column = match conditions.is_some() && parts.stats.is_empty() {
         true => column,
         false => column.py(XS).gap(XS),
@@ -541,44 +460,26 @@ fn condition_words(glance: &Glance) -> String {
     words.join(" · ")
 }
 
-/// Where the HP comes from, as long as `room` lets it be.
 fn source_status(source: &Source, room: Pixels, window: &Window) -> Option<AnyElement> {
     let color = theme::colors().muted;
-    let width = |words: &str| kit::measure::width(window, Type::Small, words);
+    let fits = |words: &str| kit::measure::width(window, Type::Small, words) <= room;
     let icon = kit::measure::icon_width(window, Type::Small, icons::DOCUMENT) + XS;
-    let sheets = source
-        .sheet_age
-        .as_ref()
-        .map(|age| format!("Sheets · {age}"));
+    let age = source.sheet_age.as_ref();
+    let sheets = age.map(|age| format!("Sheets · {age}"));
     let words = [Some(source.word.clone()), sheets].into_iter().flatten();
-    let words = words.into_iter().find(|words| width(words) <= room);
-    let age = source
-        .sheet_age
-        .as_ref()
-        .filter(|age| icon + width(age) <= room);
+    let words = words.into_iter().find(|words| fits(words));
+    let age = age.filter(|age| icon + kit::measure::width(window, Type::Small, age) <= room);
+    let plain = |words: String| kit::text::one_line(Type::Small, color, words);
     let (words, label) = match (words, age) {
-        (Some(words), _) => (
-            words.clone(),
-            kit::text::one_line(Type::Small, color, words),
-        ),
+        (Some(words), _) => (words.clone(), plain(words)),
         (None, Some(age)) => {
             let status = kit::Status::new(icons::DOCUMENT, age.clone(), color);
             (source.word.clone(), kit::status(&status))
         }
-        (None, None) => {
-            let words = Some(source.short).filter(|words| width(words) <= room)?;
-            (
-                words.to_owned(),
-                kit::text::one_line(Type::Small, color, words),
-            )
-        }
+        (None, None) if fits(source.short) => (source.short.to_owned(), plain(source.short.into())),
+        _ => return None,
     };
     let status = div().id("screen-party-source").ml(S).child(label);
     let status = status.with_tooltip(source.word.clone());
     Some(kit::target(status, words).into_any_element())
-}
-
-fn id(key: &TabKey, part: &str) -> ElementId {
-    let tile = &key.tile;
-    ElementId::Name(format!("screen-{}-{}-{part}", tile.grid, tile.tile).into())
 }

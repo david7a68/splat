@@ -41,7 +41,6 @@ fn editing(root: &SplatRoot, id: Uuid, campaign: &Campaign) -> bool {
     root.app.world_page.reader.reviewing(id, campaign)
 }
 
-/// Do `apply` if the card still shows the note that the DM saw.
 fn act(
     root: &mut SplatRoot,
     owner: &Subject,
@@ -102,7 +101,6 @@ pub(super) fn result(
     kit::messages::lines("canvas-place-result", scope, lines, press)
 }
 
-/// The words of a value, and the place that its picker marks.
 fn shown_value(value: ValueShown, index: &ContentIndex) -> (String, Option<Uuid>) {
     let words = match value {
         ValueShown::Link(at, name) => return (name, Some(index.items[at].entry.id)),
@@ -163,8 +161,6 @@ fn place_picker(
         .into_any_element()
 }
 
-/// The fields above the words of a card, and their height. The height of a card's fields is the
-/// same with and without the picker, so the words stay still when the card is selected.
 pub(super) fn render(
     root: &mut SplatRoot,
     card: &str,

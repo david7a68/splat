@@ -17,37 +17,31 @@ fn more_line(chosen: usize) -> Option<String> {
     Some(format!("This tile shows nine. {more} more {verb} chosen."))
 }
 
-/// The action in play that a chosen one names.
 fn resolve<'a>(root: &'a SplatRoot, chosen: &ActionRef) -> Option<&'a QuickAction> {
     let mut actions = root.app.trackers.quick_actions.iter();
     actions.find(|action| action.reference == *chosen)
 }
 
-pub(super) fn view(
-    root: &mut SplatRoot,
-    chosen: &[ActionRef],
-    room: &Room,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    let key = &room.key;
+pub(super) fn view(room: &mut Room, chosen: &[ActionRef]) -> View {
     if chosen.is_empty() {
-        let choose = (!room.arranging).then(|| settings::quick_button(key, cx).into_any_element());
-        return View::empty(NONE_CHOSEN, choose);
+        let choose = settings::quick_button(&room.key, room.cx).into_any_element();
+        return View::empty(NONE_CHOSEN, (!room.arranging).then_some(choose));
     }
-    if let Some(fault) = super::trackers_fault(root) {
+    if let Some(fault) = super::trackers_fault(room.root) {
         return fault;
     }
     let shown = &chosen[..chosen.len().min(QUICK_MOST)];
-    let from = super::asked_in(key);
-    let focus = !room.arranging && root.app.trackers.take_focus_asking(&from);
-    let slots: Vec<_> = shown
-        .iter()
-        .map(|chosen| (chosen, resolve(root, chosen)))
-        .collect();
+    let from = super::asked_in(&room.key);
+    let focus = !room.arranging && room.root.app.trackers.take_focus_asking(&from);
+    let holds = room
+        .state()
+        .focus
+        .clone()
+        .contains_focused(room.window, room.cx);
+    let (root, window) = (&*room.root, &*room.window);
+    let slots = shown.iter().map(|chosen| (chosen, resolve(root, chosen)));
     let words = |chosen: &ActionRef, action: Option<&QuickAction>| {
         let words = chosen.button_words(action.is_some_and(|action| action.asks));
-        // Two trackers can name an action alike.
         let twin =
             |other: &ActionRef| other.tracker != chosen.tracker && other.label == chosen.label;
         match action.filter(|_| shown.iter().any(twin)) {
@@ -56,38 +50,36 @@ pub(super) fn view(
         }
     };
     if room.arranging {
-        let labels = slots.into_iter().map(|(chosen, action)| {
+        let labels = slots.map(|(chosen, action)| {
             kit::text::one_line(Type::Body, colors().text, words(chosen, action))
         });
         let labels = kit::wrapping_row().gap(S).w_full().children(labels);
         return View::body(Body::Content(labels.into_any_element()));
     }
-    let digits = root.pages.screen.tab_if(key);
-    let digits = digits.is_some_and(|tab| tab.focus.contains_focused(window, cx));
     let asking = root.app.trackers.asking(&from);
     let mut wrong = Vec::new();
     let mut buttons: Vec<AnyElement> = Vec::new();
-    for (n, (chosen, action)) in slots.into_iter().enumerate() {
+    for (n, (chosen, action)) in slots.enumerate() {
         let words = words(chosen, action);
-        let id = ElementId::Name(format!("screen-quick-{}-{n}", key.element_name()).into());
+        let id = room.id(&format!("quick-{n}"));
         let asked = asking.as_ref();
         let asked = asked.filter(|ask| matches!(&ask.asked, Asked::Amount(of) if of == chosen));
         if let Some(ask) = asked {
             let end = |keep: bool| {
                 let from = from.clone();
-                tile::on_act(key, cx, move |root, _, _| {
+                tile::on_act(&room.key, room.cx, move |root, _, _| {
                     root.app.trackers.end_asking(&from, keep)
                 })
             };
             let (typed, blurred) = (from.clone(), from.clone());
             let field = kit::TextField::new(id, ask.typed.to_owned())
                 .focus(focus)
-                .on_change(tile::on(key, cx, move |root, words: &str, _, _| {
+                .on_change(room.on(move |root, words: &str, _, _| {
                     root.app.trackers.set_typed(&typed, words);
                 }))
                 .on_enter(end(true))
                 .on_escape(end(false))
-                .on_blur(tile::on_act(key, cx, move |root, _, _| {
+                .on_blur(tile::on_act(&room.key, room.cx, move |root, _, _| {
                     root.app.trackers.blur_asking(&blurred);
                 }));
             let width = measure::amount_slot(window, &words).min(room.content_width());
@@ -110,27 +102,20 @@ pub(super) fn view(
             hint = format!("{hint} · {effect}");
         }
         let button = kit::Button::secondary(id, words)
-            .key_before(Some((n + 1).to_string()), digits)
+            .key_before(Some((n + 1).to_string()), holds)
             .density(Density::Read);
         let button = match room.content_width() < button.width(window) {
             true => button.compact(),
             false => button,
         };
         let (pressed, by) = (chosen.clone(), from.clone());
-        let press = tile::on(key, cx, move |root, _, _, _| {
-            root.app.trackers.press_quick(&pressed, &by);
-        });
-        buttons.push(trackers::quick_button(
-            button.hint(hint).on_click(press),
-            reserved,
-        ));
+        let press = room.on(move |root, _, _, _| root.app.trackers.press_quick(&pressed, &by));
+        let button = button.hint(hint).on_click(press);
+        buttons.push(trackers::quick_button(button, reserved));
     }
     let more = more_line(chosen.len()).map(|words| {
-        let words = kit::secondary_text(words);
-        kit::wrapping_row()
-            .gap(S)
-            .child(words)
-            .child(settings::quick_button(key, cx))
+        let row = kit::wrapping_row().gap(S).child(kit::secondary_text(words));
+        row.child(settings::quick_button(&room.key, room.cx))
     });
     let buttons = kit::wrapping_row()
         .items_start()
@@ -151,19 +136,14 @@ pub(super) fn view(
     }
 }
 
-/// A digit presses its action.
 pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key: &str) -> bool {
-    let Some(n) = key
-        .parse::<usize>()
-        .ok()
-        .filter(|n| (1..=QUICK_MOST).contains(n))
-    else {
+    let Some(n) = key.parse().ok().filter(|n| (1..=QUICK_MOST).contains(n)) else {
         return false;
     };
-    if let Some(chosen) = chosen
+    let chosen = chosen
         .get(n - 1)
-        .filter(|chosen| resolve(root, chosen).is_some())
-    {
+        .filter(|chosen| resolve(root, chosen).is_some());
+    if let Some(chosen) = chosen {
         root.app
             .trackers
             .press_quick(chosen, &super::asked_in(held));
@@ -171,30 +151,30 @@ pub(super) fn key(root: &mut SplatRoot, held: &TabKey, chosen: &[ActionRef], key
     true
 }
 
-/// The actions in play as boxes, and the chosen ones in the order of their keys.
-pub(in crate::gui::pages::screen) fn form(
+pub(crate) fn form(
     root: &SplatRoot,
-    chosen: &[ActionRef],
+    (chosen, rest): (&[ActionRef], usize),
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let actions = &root.app.trackers.quick_actions;
-    let mut boxes: Vec<(ActionRef, String, Option<String>)> = Vec::new();
-    for action in actions.iter() {
+    // The `rest` of a long list in the file stays after the actions with a key.
+    let shown = chosen.len().saturating_sub(rest).min(QUICK_MOST);
+    let boxes = root.app.trackers.quick_actions.iter().map(|action| {
         let words = action.reference.button_words(action.asks);
         let words = format!("{words} · {}", action.tracker);
-        boxes.push((action.reference.clone(), words, action.effects.clone()));
-    }
-    for gone in chosen
+        (action.reference.clone(), words, action.effects.clone())
+    });
+    let gone = chosen
         .iter()
-        .filter(|chosen| resolve(root, chosen).is_none())
-    {
-        boxes.push((
+        .filter(|chosen| resolve(root, chosen).is_none());
+    let gone = gone.map(|gone| {
+        (
             gone.clone(),
             format!("{} (not in play)", gone.words()),
             None,
-        ));
-    }
+        )
+    });
+    let boxes: Vec<(ActionRef, String, Option<String>)> = boxes.chain(gone).collect();
     let change = |act: Box<dyn Fn(&mut Vec<ActionRef>)>| {
         settings::on_draft(cx, move |value, _: &gpui::ClickEvent| {
             if let Value::Quick(chosen) = value {
@@ -211,10 +191,10 @@ pub(in crate::gui::pages::screen) fn form(
         let toggle = change(Box::new(move |chosen| {
             match chosen.iter().position(|chosen| *chosen == toggled) {
                 Some(at) => drop(chosen.remove(at)),
-                None => chosen.push(toggled.clone()),
+                None => chosen.insert(chosen.len().saturating_sub(rest), toggled.clone()),
             }
         }));
-        let full = at.is_none() && chosen.len() >= QUICK_MOST;
+        let full = at.is_none() && shown >= QUICK_MOST;
         let id = ElementId::Name(format!("screen-settings-quick-{slot}").into());
         let choice = kit::Checkbox::new(id, words.clone(), at.is_some())
             .blocked(full.then_some(QUICK_FULL))
@@ -223,11 +203,11 @@ pub(in crate::gui::pages::screen) fn form(
             .child(choice)
             .children(effect.clone().map(kit::secondary_text));
     }
-    for (at, action) in chosen.iter().take(QUICK_MOST).enumerate() {
+    for (at, action) in chosen.iter().take(shown).enumerate() {
         let Some(slot) = boxes.iter().position(|(other, ..)| other == action) else {
             continue;
         };
-        let last = at + 1 == chosen.len().min(QUICK_MOST);
+        let last = at + 1 == shown;
         let moves = [
             ("up", icons::MOVE_UP, at.checked_sub(1), "Already first."),
             (
@@ -270,16 +250,15 @@ pub(in crate::gui::pages::screen) fn form(
         let rows = kit::scroll_column(id, rows).fit();
         kit::v_flex().min_w_0().flex_1().max_h(height).child(rows)
     };
+    let lists = [list("quick-choices", choices), list("quick-order", keys)];
     let lists = kit::flex_row()
         .w_full()
         .items_start()
         .gap(L)
-        .child(list("quick-choices", choices))
-        .child(list("quick-order", keys));
-    let column = kit::v_flex()
-        .gap(XS)
-        .child(kit::help(help))
-        .children(more)
-        .children(none);
-    column.child(div().child(lists)).into_any_element()
+        .children(lists);
+    let column = kit::v_flex().gap(XS).child(kit::help(help)).children(more);
+    column
+        .children(none)
+        .child(div().child(lists))
+        .into_any_element()
 }

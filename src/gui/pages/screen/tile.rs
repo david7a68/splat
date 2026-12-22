@@ -12,26 +12,23 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 pub(crate) use crate::screen::TabKey;
 
-/// What a kind shows in its tile.
 pub(super) struct View {
-    /// Controls at the end of the title line.
     pub actions: Vec<AnyElement>,
-    /// The words of the warning mark in the title line.
     pub warning: Option<String>,
     pub body: Body,
 }
 
 pub(super) enum Body {
-    /// Content in the tile's own scroll.
     Content(AnyElement),
-    /// Content that fills the body and scrolls itself.
     Fills(AnyElement),
     Empty {
         words: String,
         action: Option<AnyElement>,
     },
-    /// What the tile shows cannot be read or found.
-    Missing { words: String, next: Option<String> },
+    Missing {
+        words: String,
+        next: Option<String>,
+    },
 }
 
 impl View {
@@ -48,9 +45,15 @@ impl View {
         Self::body(Body::Empty { words, action })
     }
 
-    /// The title line shows a mark with these words.
     pub fn warned(mut self, words: impl Into<String>) -> Self {
         self.warning = Some(words.into());
+        self
+    }
+
+    pub fn under(mut self, words: String, first: impl IntoElement) -> Self {
+        self.warning = Some(words);
+        let column = kit::v_flex().child(first).child(body(self.body));
+        self.body = Body::Content(column.into_any_element());
         self
     }
 
@@ -60,21 +63,20 @@ impl View {
     }
 }
 
-/// The tab a view is for, and its room.
-pub(super) struct Room {
+pub(super) struct Room<'a, 'b> {
+    pub root: &'a mut SplatRoot,
+    pub window: &'a mut Window,
+    pub cx: &'a mut Context<'b, SplatRoot>,
     pub key: TabKey,
     pub arranging: bool,
     pub width: Pixels,
     pub height: Pixels,
     pub body_height: Pixels,
-    /// The width for `View::actions`.
     pub actions: Pixels,
-    /// The entry's actions are in the tab menu.
     pub compact_entry: bool,
 }
 
-impl Room {
-    /// The first lines of a note, for Arrange.
+impl Room<'_, '_> {
     pub fn preview(&self, words: &str) -> AnyElement {
         kit::TileProse::preview(words, self.content_width(), self.height)
     }
@@ -83,19 +85,49 @@ impl Room {
         self.width - theme::SCROLL_BAR_WIDTH
     }
 
-    /// The controls of a row go under its words.
     pub fn narrow(&self) -> bool {
         self.content_width() < px(320.0)
     }
+
+    pub fn state(&mut self) -> &mut super::TabState {
+        self.root.pages.screen.tab(&self.key, self.cx)
+    }
+
+    /// The id of a part of the tab. The Reader keeps a roll's result by it.
+    pub fn id(&self, part: &str) -> ElementId {
+        ElementId::Name(format!("screen-{}-{part}", self.key.element_name()).into())
+    }
+
+    pub fn on<E: ?Sized + 'static>(
+        &self,
+        act: impl Fn(&mut SplatRoot, &E, &mut Window, &mut Context<SplatRoot>) + 'static,
+    ) -> impl Fn(&E, &mut Window, &mut gpui::App) + 'static {
+        on(&self.key, self.cx, act)
+    }
+
+    pub fn link(
+        &self,
+        part: &str,
+        words: &'static str,
+        act: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
+    ) -> kit::Link {
+        let press = self.on(move |root, _, window, cx| act(root, window, cx));
+        kit::Link::new(self.id(part), words).on_click(press)
+    }
+
+    pub fn page_link(&self, words: &'static str, page: crate::Page) -> Option<AnyElement> {
+        let open = self.link("open-page", words, move |root, _, cx| {
+            root.show_page(page, cx)
+        });
+        (!self.arranging).then(|| open.into_any_element())
+    }
 }
 
-/// Whether a tab shows in Play, so that its controls act.
 pub(super) fn plays(root: &mut SplatRoot, key: &TabKey) -> bool {
     acts_on(root, &key.tile.grid, false)
         && super::current_tab(root, &key.tile).as_ref() == Some(key)
 }
 
-/// A handler of a control in a tab.
 pub(super) fn on<E: ?Sized + 'static>(
     key: &TabKey,
     cx: &Context<SplatRoot>,
@@ -115,25 +147,20 @@ pub(super) fn on_act(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) + 'static,
 ) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
-    let handler = on(key, cx, move |root, (): &(), window, cx| {
+    let act = on(key, cx, move |root, (): &(), window, cx| {
         act(root, window, cx)
     });
-    move |window, cx| handler(&(), window, cx)
+    move |window, cx| act(&(), window, cx)
 }
 
-/// One tile of the grid shown.
 pub(super) struct Slot<'a> {
     pub shown: &'a Rc<ShownGrid>,
     pub key: &'a TileKey,
     pub tile: &'a Tile,
-    /// Its place in reading order, from 1.
     pub number: usize,
     pub rect: Rect,
-    /// The part of `rect` where its lines fit the view.
     pub reading: Rect,
-    /// How many tiles show each heading.
     pub headings: &'a HashMap<&'a str, usize>,
-    /// Every tile's title, in Arrange only.
     pub titles: Option<&'a Rc<super::Titles>>,
 }
 
@@ -146,7 +173,6 @@ fn body_least(arranging: bool) -> Pixels {
 
 const TITLE_LINE: Pixels = Density::Read.row();
 
-/// The height of a tile that its rows make `saved` high.
 pub(super) fn height(saved: f32, arranging: bool) -> f32 {
     let least = TITLE_LINE + theme::UNDERLINE_WIDTH + body_least(arranging);
     saved.max(f32::from(least))
@@ -160,7 +186,6 @@ fn title_width(window: &Window, title: &Title) -> Pixels {
     kit::measure::width(window, Type::Label, &words)
 }
 
-/// The width of a control in the title line, with its gap.
 const CONTROL: Pixels = px(28.0 + crate::design::S);
 
 pub(super) fn render(
@@ -211,7 +236,6 @@ pub(super) fn render(
 
     let actions = (line - title_width - CONTROL * 2. - settings_room - S).max(px(0.));
     let above = TITLE_LINE + theme::UNDERLINE_WIDTH;
-    // The party's source goes under a title that leaves no room for it.
     let second_line = !arranging
         && !searching
         && kind == Some(&Kind::Party)
@@ -226,7 +250,7 @@ pub(super) fn render(
     let gap = (height - above - body_least(arranging)).clamp(px(0.0), S);
     let mut view = match &active {
         Some((tab, kind)) => {
-            let room = Room {
+            let mut room = Room {
                 key: tab.clone(),
                 arranging,
                 width: px(reading.width),
@@ -237,9 +261,12 @@ pub(super) fn render(
                 body_height: height - above - gap,
                 actions: if second_line { line } else { actions },
                 compact_entry: compact && has_strip && !arranging && matches!(kind, Kind::Entry(_)),
+                root: &mut *root,
+                window: &mut *window,
+                cx: &mut *cx,
             };
-            root.pages.screen.tab(tab, cx).row_focus.drawn = false;
-            let view = tiles::view(root, kind, &room, window, cx);
+            room.state().row_focus.drawn = false;
+            let view = tiles::view(&mut room, kind);
             if !arranging && root.pages.screen.tab(tab, cx).row_focus.ended(window, cx) {
                 window.focus(&focus, cx);
             }
@@ -254,7 +281,6 @@ pub(super) fn render(
     };
     let name = format!("screen-tile-{}-{}", key.grid, key.tile);
     let part = |part: &str| ElementId::Name(format!("{name}-{part}").into());
-    // The controls that show only while the tile is in use.
     let mut quiet = Vec::new();
     let mut controls = Vec::new();
     if let Some(titles) = slot.titles {
@@ -469,7 +495,6 @@ pub(super) fn render(
         }
         None => {
             let key = key.clone();
-            // A key that acts brings its tile into view first.
             let reveal = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
                 let acts = match stroke.key.as_str() {
@@ -496,7 +521,6 @@ pub(super) fn render(
     kit::target(tile_box, kit::button::element_name(&part("box"))).into_any_element()
 }
 
-/// The title that fits `room` and tells the tile from the others.
 fn shown_title(
     root: &SplatRoot,
     kind: Option<&Kind>,
@@ -563,23 +587,59 @@ fn scope_of(key: &TileKey) -> kit::UndoScope {
     kit::UndoScope::new(ElementId::Name(name.into()))
 }
 
-/// Where Ctrl+Z finds what a tile did.
 pub(crate) fn scope(key: &TabKey) -> kit::UndoScope {
     scope_of(&key.tile)
 }
 
 pub(super) type RowAct = Rc<dyn Fn(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>)>;
 
-/// One row of a tile. A press on it runs `act`.
+pub(super) struct Control {
+    pub label: String,
+    pub name: String,
+    pub icon: Option<&'static str>,
+    pub hint: Option<String>,
+    pub key: Option<&'static str>,
+    pub blocked: Option<String>,
+    pub ruled: bool,
+    pub act: RowAct,
+}
+
+impl Control {
+    pub fn new(label: impl Into<String>, name: impl Into<String>, act: RowAct) -> Self {
+        Self {
+            label: label.into(),
+            name: name.into(),
+            icon: None,
+            hint: None,
+            key: None,
+            blocked: None,
+            ruled: false,
+            act,
+        }
+    }
+
+    fn draw(self, id: ElementId, focus: &FocusHandle, room: &Room) -> kit::Button {
+        let button = kit::Button::quiet(id, self.label)
+            .name(self.name)
+            .focus_handle(focus)
+            .blocked(self.blocked)
+            .density(Density::Read)
+            .on_click(press(self.act, room));
+        let button = self.icon.into_iter().fold(button, kit::Button::icon);
+        self.hint.into_iter().fold(button, kit::Button::hint)
+    }
+}
+
 pub(super) struct RowContent {
     pub name: String,
     pub hover: Option<String>,
     pub content: AnyElement,
     pub act: RowAct,
-    pub button: Option<RowButton>,
-    pub asides: Vec<Aside>,
-    pub menu: Vec<MenuChoice>,
-    /// The asides show on hover in a row of this width.
+    pub button: Option<Control>,
+    pub below: bool,
+    pub under: Option<AnyElement>,
+    pub asides: Vec<Control>,
+    pub menu: Vec<Control>,
     pub hover_width: Option<Pixels>,
 }
 
@@ -591,6 +651,8 @@ impl RowContent {
             content: content.into_any_element(),
             act,
             button: None,
+            below: false,
+            under: None,
             asides: Vec::new(),
             menu: Vec::new(),
             hover_width: None,
@@ -598,44 +660,10 @@ impl RowContent {
     }
 }
 
-/// The main act of a row's item.
-pub(super) struct RowButton {
-    /// Under the words, after this link.
-    pub below: bool,
-    pub link: Option<AnyElement>,
-    pub label: String,
-    pub icon: Option<&'static str>,
-    pub hint: Option<String>,
-    pub name: String,
-    pub act: RowAct,
-}
-
-/// A small control at the end of a row.
-pub(super) struct Aside {
-    /// None draws the button of the row's menu.
-    pub icon: Option<&'static str>,
-    pub label: &'static str,
-    pub name: String,
-    /// The key that presses it from the row.
-    pub key: Option<&'static str>,
-    pub blocked: Option<String>,
-    pub act: RowAct,
-}
-
-pub(super) struct MenuChoice {
-    pub label: String,
-    pub blocked: Option<String>,
-    pub rule_before: bool,
-    pub act: RowAct,
-}
-
-/// The parts of a row that take the keyboard: the row, its button, its link and two asides.
 type Handles = [FocusHandle; 5];
 
-/// The keyboard's place in the rows of a tab. It follows an item that moves.
 #[derive(Default)]
 pub(crate) struct RowFocus {
-    /// Each item's key, with a number when several have it.
     pub(crate) ids: Vec<String>,
     pub(super) handles: Vec<Handles>,
     spans: Vec<(f32, f32)>,
@@ -649,7 +677,6 @@ impl RowFocus {
         self.handles.iter().position(|row| row.contains(&focused))
     }
 
-    /// The rows are gone, and the keyboard was in them.
     fn ended(&mut self, window: &Window, cx: &gpui::App) -> bool {
         !self.drawn && self.held(window, cx).is_some() && {
             *self = Self::default();
@@ -665,31 +692,26 @@ impl RowFocus {
     }
 }
 
-/// What a row needs to draw its own link.
+#[derive(Default)]
 pub(super) struct RowControls {
     pub focused: bool,
-    key: TabKey,
     name: String,
     link: Option<FocusHandle>,
     linked: Cell<bool>,
 }
 
 impl RowControls {
-    /// The item's name as a link. None in Arrange, where nothing acts.
     pub fn link(
         &self,
         words: impl Into<SharedString>,
         to: Option<crate::lookup::card::Destination>,
         act: RowAct,
-        cx: &mut Context<SplatRoot>,
+        room: &Room,
     ) -> Option<AnyElement> {
         let focus = self.link.clone()?;
         self.linked.set(true);
-        let link = kit::Link::object(row_id("link", &self.name), words, to);
-        let link = link
-            .cut()
-            .keyboard(focus, None, None)
-            .on_click(press(&self.key, act, cx));
+        let link = kit::Link::object(row_id("link", &self.name), words, to).cut();
+        let link = link.keyboard(focus, None, None).on_click(press(act, room));
         Some(in_row(link).into_any_element())
     }
 }
@@ -699,11 +721,10 @@ fn row_id(part: &str, name: &str) -> ElementId {
 }
 
 fn press(
-    key: &TabKey,
     act: RowAct,
-    cx: &Context<SplatRoot>,
+    room: &Room,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    let act = on(key, cx, move |root, _, window, cx| act(root, window, cx));
+    let act = room.on(move |root, _, window, cx| act(root, window, cx));
     move |event, window, cx| {
         cx.stop_propagation();
         act(event, window, cx);
@@ -714,115 +735,229 @@ fn in_row(control: impl IntoElement) -> gpui::Div {
     kit::row_control(div().flex().min_w_0()).child(control)
 }
 
-/// The rows of `items`, each a key and a height, and `foot` under them when one row still fits.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the window and context of a draw"
-)]
-pub(super) fn rows(
-    root: &mut SplatRoot,
-    room: &Room,
-    items: Vec<(String, Pixels)>,
-    foot: Option<AnyElement>,
-    row: impl Fn(
-        &mut SplatRoot,
-        usize,
-        &RowControls,
-        &mut Window,
-        &mut Context<SplatRoot>,
-    ) -> RowContent,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Body {
-    let key = &room.key;
-    let mut top = 0.0;
-    let mut spans = Vec::with_capacity(items.len());
-    for (_, height) in &items {
-        spans.push((top, top + f32::from(*height)));
-        top += f32::from(*height);
-    }
-    if room.arranging {
-        let mut column = kit::v_flex().w_full();
-        for (at, (_, height)) in items.iter().enumerate() {
-            if px(spans[at].0) >= room.height {
-                break;
+impl Room<'_, '_> {
+    pub fn rows(
+        &mut self,
+        items: Vec<(String, Pixels)>,
+        foot: Option<AnyElement>,
+        row: impl Fn(&mut Self, usize, &RowControls) -> RowContent,
+    ) -> Body {
+        let mut top = 0.0;
+        let mut spans = Vec::with_capacity(items.len());
+        for (_, height) in &items {
+            spans.push((top, top + f32::from(*height)));
+            top += f32::from(*height);
+        }
+        if self.arranging {
+            let mut column = kit::v_flex().w_full();
+            for (at, (_, height)) in items.iter().enumerate() {
+                if px(spans[at].0) >= self.height {
+                    break;
+                }
+                let content = row(self, at, &RowControls::default()).content;
+                let line = kit::v_flex().h(*height).flex_none().justify_center();
+                column = column.child(line.child(content));
             }
+            return Body::Content(column.into_any_element());
+        }
+        let foot_height = Density::Read.control() + S;
+        let first = spans.first().map_or(0.0, |span| span.1);
+        let foot = foot.filter(|_| self.body_height >= px(first) + foot_height);
+        let view = self.body_height - if foot.is_some() { foot_height } else { px(0.) };
+        let scroll = self.follow(numbered(items), spans, view);
+        let rows = &self.state().row_focus;
+        let (spans, ids, handles) = (rows.spans.clone(), rows.ids.clone(), rows.handles.clone());
+        let element = self.key.element_name();
+        let drawn = kit::placed_rows(&spans, &scroll, f32::from(view), |at| {
             let controls = RowControls {
-                focused: false,
-                key: key.clone(),
-                name: String::new(),
-                link: None,
+                focused: handles[at][0].is_focused(self.window),
+                name: format!("{element}-{}", ids[at]),
+                link: Some(handles[at][2].clone()),
                 linked: Cell::default(),
             };
-            let content = row(root, at, &controls, window, cx).content;
-            let line = kit::v_flex().h(*height).flex_none().justify_center();
-            column = column.child(line.child(content));
-        }
-        return Body::Content(column.into_any_element());
+            let given = row(self, at, &controls);
+            let height = px(spans[at].1 - spans[at].0);
+            self.row(&controls, given, &handles[at], height)
+        });
+        let id = ElementId::Name(format!("screen-rows-{element}").into());
+        let column = kit::scroll::scroll_column_with(id, &scroll, drawn);
+        // The rows' own inset is outside the tile's text edge.
+        let column = div().absolute().inset_0().left(-XS).child(column);
+        let rows = div().relative().flex_1().min_h_0().child(column);
+        let rows = rows.child(kit::scroll::foot_rule(&scroll));
+        let foot = foot.map(|foot| {
+            let TileKey { grid, tile } = &self.key.tile;
+            let id = ElementId::Name(format!("screen-tile-{grid}-{tile}-foot").into());
+            let foot = div().id(id).pt(S).flex().items_start().child(foot);
+            foot.flex_none().h(foot_height)
+        });
+        let column = kit::v_flex().size_full().child(rows).children(foot);
+        Body::Fills(column.into_any_element())
     }
-    let foot_height = Density::Read.control() + S;
-    let first = spans.first().map_or(0.0, |span| span.1);
-    let foot = foot.filter(|_| room.body_height >= px(first) + foot_height);
-    let view = room.body_height - if foot.is_some() { foot_height } else { px(0.) };
-    let scroll = follow(root, key, numbered(items), spans, view, window, cx);
-    let state = &root.pages.screen.tab(key, cx).row_focus;
-    let (spans, ids, handles) = (
-        state.spans.clone(),
-        state.ids.clone(),
-        state.handles.clone(),
-    );
-    let element = key.element_name();
-    let drawn = kit::placed_rows(&spans, &scroll, f32::from(view), |at| {
-        let handles = &handles[at];
-        let controls = RowControls {
-            focused: handles[0].is_focused(window),
-            key: key.clone(),
-            name: format!("{element}-{}", ids[at]),
-            link: Some(handles[2].clone()),
-            linked: Cell::default(),
-        };
-        let given = row(root, at, &controls, window, cx);
-        row_element(
-            &controls,
-            given,
-            handles,
-            px(spans[at].1 - spans[at].0),
-            window,
-            cx,
-        )
-    });
-    let id = ElementId::Name(format!("screen-rows-{element}").into());
-    let column = kit::scroll::scroll_column_with(id, &scroll, drawn);
-    // The rows' own inset is outside the tile's text edge.
-    let column = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(-XS)
-        .right_0()
-        .child(column);
-    let rows = div()
-        .relative()
-        .size_full()
-        .child(column)
-        .child(kit::scroll::foot_rule(&scroll));
-    Body::Fills(match foot {
-        Some(foot) => {
-            let id = format!("screen-tile-{}-{}-foot", key.tile.grid, key.tile.tile);
-            let foot = div()
-                .id(ElementId::Name(id.into()))
-                .pt(S)
-                .flex()
-                .items_start()
-                .child(foot);
-            let rows = div().flex_1().min_h_0().child(rows);
-            let column = kit::v_flex().size_full().child(rows);
-            column
-                .child(foot.flex_none().h(foot_height))
-                .into_any_element()
+
+    fn follow(
+        &mut self,
+        ids: Vec<String>,
+        spans: Vec<(f32, f32)>,
+        view: Pixels,
+    ) -> gpui::ScrollHandle {
+        let state = self.root.pages.screen.tab(&self.key, self.cx);
+        let (scroll, tile) = (state.body.clone(), state.focus.clone());
+        let rows = &mut state.row_focus;
+        let held = rows.held(self.window, self.cx);
+        let gone = held.map(|at| rows.ids[at].clone());
+        let moved = rows.spans != spans || rows.view != view;
+        if rows.ids != ids {
+            let mut kept: HashMap<_, _> = rows.ids.drain(..).zip(rows.handles.drain(..)).collect();
+            let new = |_| self.cx.focus_handle().tab_stop(true);
+            let mut handles = |id| kept.remove(id).unwrap_or_else(|| std::array::from_fn(new));
+            rows.handles = ids.iter().map(|id| handles(id)).collect();
+            rows.ids = ids;
         }
-        None => rows.into_any_element(),
-    })
+        (rows.spans, rows.view, rows.drawn) = (spans, view, true);
+        if let Some(id) = gone {
+            match rows.ids.iter().position(|now| *now == id) {
+                Some(at) if moved || held != Some(at) => rows.reveal(&scroll, at),
+                Some(_) => {}
+                None => self.window.focus(&tile, self.cx),
+            }
+        }
+        scroll
+    }
+
+    fn row(
+        &mut self,
+        controls: &RowControls,
+        given: RowContent,
+        handles: &Handles,
+        height: Pixels,
+    ) -> AnyElement {
+        let name = controls.name.as_str();
+        let menu = row_id("menu", name);
+        // The keyboard leaves a control that the row no longer draws.
+        let drawn = [
+            true,
+            given.button.is_some(),
+            controls.linked.get(),
+            !given.asides.is_empty(),
+            given.asides.len() > 1,
+        ];
+        if (0..5).any(|part| !drawn[part] && handles[part].is_focused(self.window)) {
+            self.window.focus(&handles[0], self.cx);
+        }
+        let mut keyed = Vec::new();
+        let mut gap = theme::L;
+        let mut asides = Vec::new();
+        for (at, (aside, focus)) in given.asides.into_iter().zip(&handles[3..]).enumerate() {
+            let id = match at {
+                0 => row_id("aside", name),
+                _ => row_id("aside", &format!("{name}-{at}")),
+            };
+            keyed.extend(aside.key.map(|key| (key, aside.act.clone())));
+            if aside.label.is_empty() {
+                gap = XS;
+            }
+            asides.push(if aside.label.is_empty() && aside.icon.is_none() {
+                let open = menu.clone();
+                let more = kit::IconButton::more(id, &aside.name)
+                    .row_menu(&menu, self.window, self.cx)
+                    .track(focus)
+                    .blocked(aside.blocked);
+                in_row(more.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    kit::menu::open_popup(open.clone(), window, cx);
+                }))
+            } else {
+                in_row(aside.draw(id, focus, self))
+            });
+        }
+        let group = SharedString::from(format!("shortcuts-{name}"));
+        let mut parts = handles.iter();
+        let fades = given.hover_width.is_some() && !parts.any(|part| part.is_focused(self.window));
+        let asides = (!asides.is_empty()).then(|| {
+            let asides = kit::h_flex().ml(gap).flex_none().children(asides);
+            asides.when(fades, |asides| {
+                let shown = asides.opacity(0.);
+                shown.group_hover(group.clone(), |style| style.opacity(1.))
+            })
+        });
+        let content = kit::h_flex()
+            .id(row_id("words", name))
+            .flex_1()
+            .min_w_0()
+            .child(given.content)
+            .when_some(given.hover, |content, hover| {
+                content.tooltip(kit::tooltip::tip(hover.into()))
+            });
+        let act = given.act;
+        let row = kit::Row::new(row_id("press", name), given.name)
+            .steady()
+            .focus_handle(&handles[0])
+            .selected(controls.focused)
+            .height(height)
+            .on_click(self.on(move |root, _, window, cx| act(root, window, cx)));
+        let button = given.button;
+        let button = button.map(|button| button.draw(row_id("act", name), &handles[1], self));
+        let row = if given.below {
+            let button = button.map(|button| match given.under.is_some() {
+                true => in_row(button),
+                false => in_row(kit::button::inset_toolbar(button)).ml(-XS),
+            });
+            let line = kit::h_flex().flex_none().gap(XS).children(given.under);
+            let line = line.children(button).children(asides);
+            let column = kit::v_flex().size_full().items_start();
+            row.child(column.child(content.w_full()).child(line))
+        } else {
+            let row = row.child(content.h_full());
+            row.children(button.map(in_row)).children(asides)
+        };
+        let keys = self.on(move |root, event: &gpui::KeyDownEvent, window, cx| {
+            let stroke = &event.keystroke;
+            let act = keyed.iter().find(|(key, _)| stroke.key == *key);
+            if let Some((_, act)) = act.filter(|_| !stroke.modifiers.modified()) {
+                cx.stop_propagation();
+                act(root, window, cx);
+            }
+        });
+        let line = div().relative().w_full().h(height).pr(XS);
+        let line = line
+            .on_key_down(keys)
+            .child(row)
+            .when_some(given.hover_width, |line, width| {
+                line.max_w(width).group(group)
+            });
+        if given.menu.is_empty() {
+            return line.into_any_element();
+        }
+        let open = kit::menu::is_open(&menu, self.window, self.cx).then(|| {
+            let mut layer = kit::LayerMenu::new(menu.clone());
+            for choice in given.menu {
+                let item = kit::MenuItem::new(choice.label).blocked(choice.blocked);
+                let item = if choice.ruled {
+                    item.rule_before()
+                } else {
+                    item
+                };
+                let act = choice.act;
+                let press = self.on(move |root, _, window, cx| act(root, window, cx));
+                layer = layer.item(item.on_click(press));
+            }
+            layer.on_row()
+        });
+        let keyed = menu.clone();
+        line.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+            kit::menu::open_popup(menu.clone(), window, cx);
+        })
+        .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+            let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+            if (key == "f10" && m == gpui::Modifiers::shift()) || (key == "menu" && !m.modified()) {
+                cx.stop_propagation();
+                kit::menu::open_popup(keyed.clone(), window, cx);
+            }
+        })
+        .children(open)
+        .into_any_element()
+    }
 }
 
 fn numbered(items: Vec<(String, Pixels)>) -> Vec<String> {
@@ -838,43 +973,6 @@ fn numbered(items: Vec<(String, Pixels)>) -> Vec<String> {
     ids.collect()
 }
 
-/// Match the keyboard to the items now. The held row stays in view when it or the room moves.
-fn follow(
-    root: &mut SplatRoot,
-    key: &TabKey,
-    ids: Vec<String>,
-    spans: Vec<(f32, f32)>,
-    view: Pixels,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::ScrollHandle {
-    let state = root.pages.screen.tab(key, cx);
-    let (scroll, tile) = (state.body.clone(), state.focus.clone());
-    let rows = &mut state.row_focus;
-    let held = rows.held(window, cx);
-    let gone = held.map(|at| rows.ids[at].clone());
-    let moved = rows.spans != spans || rows.view != view;
-    if rows.ids != ids {
-        let mut kept: HashMap<_, _> = rows.ids.drain(..).zip(rows.handles.drain(..)).collect();
-        let new = |_| cx.focus_handle().tab_stop(true);
-        let handles = ids
-            .iter()
-            .map(|id| kept.remove(id).unwrap_or_else(|| std::array::from_fn(new)));
-        rows.handles = handles.collect();
-        rows.ids = ids;
-    }
-    (rows.spans, rows.view, rows.drawn) = (spans, view, true);
-    if let Some(id) = gone {
-        match rows.ids.iter().position(|now| *now == id) {
-            Some(at) if moved || held != Some(at) => rows.reveal(&scroll, at),
-            Some(_) => {}
-            None => window.focus(&tile, cx),
-        }
-    }
-    scroll
-}
-
-/// Move the keyboard to the next or the previous row.
 pub(super) fn step_rows(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -892,184 +990,4 @@ pub(super) fn step_rows(
     let focus = rows.handles[next][0].clone();
     window.focus(&focus, cx);
     true
-}
-
-fn row_element(
-    controls: &RowControls,
-    given: RowContent,
-    handles: &Handles,
-    height: Pixels,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let (key, name) = (&controls.key, controls.name.as_str());
-    let menu = row_id("menu", name);
-    // The keyboard leaves a control that the row no longer draws.
-    let drawn = [
-        true,
-        given.button.is_some(),
-        controls.linked.get(),
-        !given.asides.is_empty(),
-        given.asides.len() > 1,
-    ];
-    if (0..5).any(|part| !drawn[part] && handles[part].is_focused(window)) {
-        window.focus(&handles[0], cx);
-    }
-    let mut keyed = Vec::new();
-    let mut gap = theme::L;
-    let mut asides = Vec::new();
-    for (at, (aside, focus)) in given.asides.into_iter().zip(&handles[3..]).enumerate() {
-        let id = match at {
-            0 => row_id("aside", name),
-            _ => row_id("aside", &format!("{name}-{at}")),
-        };
-        keyed.extend(aside.key.map(|key| (key, aside.act.clone())));
-        let act = press(key, aside.act, cx);
-        let button = match aside.icon {
-            None if aside.label.is_empty() => {
-                let menu = menu.clone();
-                kit::IconButton::more(id, &aside.name)
-                    .row_menu(&menu, window, cx)
-                    .track(focus)
-                    .blocked(aside.blocked)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        kit::menu::open_popup(menu.clone(), window, cx);
-                    })
-                    .into_any_element()
-            }
-            icon => {
-                let button = kit::Button::quiet(id, aside.label)
-                    .name(aside.name.clone())
-                    .hint(aside.name)
-                    .focus_handle(focus)
-                    .blocked(aside.blocked)
-                    .density(Density::Read);
-                let button = icon.into_iter().fold(button, kit::Button::icon);
-                button.on_click(act).into_any_element()
-            }
-        };
-        if aside.label.is_empty() {
-            gap = XS;
-        }
-        asides.push(in_row(button));
-    }
-    let group = SharedString::from(format!("shortcuts-{name}"));
-    let fades = given.hover_width.is_some() && !handles.iter().any(|part| part.is_focused(window));
-    let asides = (!asides.is_empty()).then(|| {
-        let asides = kit::h_flex().ml(gap).flex_none().children(asides);
-        asides.when(fades, |asides| {
-            asides
-                .opacity(0.)
-                .group_hover(group.clone(), |style| style.opacity(1.))
-        })
-    });
-    let content = div()
-        .id(ElementId::Name(format!("screen-row-{name}").into()))
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .child(given.content)
-        .when_some(given.hover, |content, hover| {
-            content.tooltip(kit::tooltip::tip(hover.into()))
-        });
-    let act = given.act;
-    let row = kit::Row::new(row_id("press", name), given.name)
-        .steady()
-        .focus_handle(&handles[0])
-        .selected(controls.focused)
-        .height(height)
-        .on_click(on(key, cx, move |root, _, window, cx| {
-            act(root, window, cx)
-        }));
-    let row = match given.button {
-        Some(button) => {
-            let mut action = kit::Button::quiet(row_id("act", name), button.label)
-                .name(button.name)
-                .focus_handle(&handles[1])
-                .density(Density::Read)
-                .on_click(press(key, button.act, cx));
-            action = button.icon.into_iter().fold(action, kit::Button::icon);
-            action = button.hint.into_iter().fold(action, kit::Button::hint);
-            if button.below {
-                let line = match button.link {
-                    Some(link) => kit::h_flex().child(link).child(in_row(action)),
-                    None => {
-                        let action = kit::button::inset_toolbar(action);
-                        kit::h_flex().child(in_row(action).ml(-XS))
-                    }
-                };
-                let line = line.flex_none().items_center().gap(XS).children(asides);
-                let words = content.w_full();
-                row.child(
-                    kit::v_flex()
-                        .size_full()
-                        .items_start()
-                        .child(words)
-                        .child(line),
-                )
-            } else {
-                row.child(content.h_full())
-                    .child(in_row(action))
-                    .children(asides)
-            }
-        }
-        None => row.child(content.h_full()).children(asides),
-    };
-    let keys = on(
-        key,
-        cx,
-        move |root, event: &gpui::KeyDownEvent, window, cx| {
-            let stroke = &event.keystroke;
-            let act = keyed.iter().find(|(key, _)| stroke.key == *key);
-            if let Some((_, act)) = act.filter(|_| !stroke.modifiers.modified()) {
-                cx.stop_propagation();
-                act(root, window, cx);
-            }
-        },
-    );
-    let line = div()
-        .relative()
-        .w_full()
-        .h(height)
-        .pr(XS)
-        .on_key_down(keys)
-        .child(row);
-    let line = line.when_some(given.hover_width, |line, width| {
-        line.max_w(width).group(group)
-    });
-    if given.menu.is_empty() {
-        return line.into_any_element();
-    }
-    let open = kit::menu::is_open(&menu, window, cx).then(|| {
-        let mut layer = kit::LayerMenu::new(menu.clone());
-        for choice in given.menu {
-            let act = choice.act;
-            let item = kit::MenuItem::new(choice.label)
-                .blocked(choice.blocked)
-                .on_click(on(key, cx, move |root, _, window, cx| {
-                    act(root, window, cx)
-                }));
-            layer = layer.item(if choice.rule_before {
-                item.rule_before()
-            } else {
-                item
-            });
-        }
-        layer.on_row()
-    });
-    let keyed = menu.clone();
-    line.on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-        kit::menu::open_popup(menu.clone(), window, cx);
-    })
-    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-        let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
-        if (key == "f10" && m == gpui::Modifiers::shift()) || (key == "menu" && !m.modified()) {
-            cx.stop_propagation();
-            kit::menu::open_popup(keyed.clone(), window, cx);
-        }
-    })
-    .children(open)
-    .into_any_element()
 }

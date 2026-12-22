@@ -7,7 +7,6 @@ use crate::unsaved::CloseWork;
 use splat_content::recovery;
 use uuid::Uuid;
 
-/// Where the field's object is now, for the DM, and why its form cannot open.
 fn locate(field: &Field, screen: &DmScreen) -> (String, Option<&'static str>) {
     let read = screen.screen().ok();
     let mut named = read.into_iter().flat_map(|screen| screen.named_grids());
@@ -78,7 +77,6 @@ impl State {
         (self.loaded.as_mut()).filter(|loaded| loaded.campaign == Some(campaign))
     }
 
-    /// The unsaved forms, for the menu of saved drafts.
     pub(crate) fn draft_fields(
         &self,
         campaign: Uuid,
@@ -129,7 +127,6 @@ impl State {
     }
 }
 
-/// Open the draft that a menu asked for, once the menu let go of the keyboard.
 pub(in crate::gui::pages::screen) fn open_draft(
     root: &mut SplatRoot,
     window: &mut gpui::Window,
@@ -154,7 +151,6 @@ pub(in crate::gui::pages::screen) fn open_draft(
     }
 }
 
-/// Show the words of a draft whose object is gone, to copy or to discard.
 fn review(root: &mut SplatRoot, campaign: Uuid, field: &Field, label: String, why: &str) {
     let loaded = root.pages.screen.loaded_for(campaign);
     let Some(edit) = loaded.and_then(|loaded| loaded.edits.get(field).cloned()) else {

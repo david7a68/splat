@@ -3,9 +3,7 @@ use super::{Pinned, tabs};
 use crate::design::memo::Revision;
 use crate::gui::theme::{self, Density, MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::screen::{
-    self, Grid, Kind, Pin, Place, Rect, ShownGrid, Span, Tile, resolved::Resolved,
-};
+use crate::screen::{self, Grid, Kind, Pin, Place, ShownGrid, Span, Tile, resolved::Resolved};
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Styled, Window, div, prelude::*, px, relative,
@@ -26,7 +24,6 @@ enum Side {
 }
 
 impl Side {
-    /// The words on the map, and before the tile's name.
     fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Tab => ("Add tab", "New tab in"),
@@ -39,13 +36,11 @@ impl Side {
     }
 }
 
-/// A place that the pin can take: a tab in a tile, a part of a tile, or free cells.
 #[derive(Clone)]
 struct Zone {
     tile: Option<String>,
     side: Side,
     place: Place,
-    /// What stays of a tile that the pin splits.
     keep: Option<Place>,
 }
 
@@ -54,7 +49,6 @@ impl Zone {
         grid.tile(self.tile.as_ref()?)
     }
 
-    /// The tab of this tile that shows `kind` now.
     fn existing(&self, root: &SplatRoot, grid: &Grid, kind: &Kind) -> Option<String> {
         use crate::sessions::HeadingKey;
         let tile = self.tile(grid).filter(|_| self.side == Side::Tab)?;
@@ -89,8 +83,9 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
         let Place { col, row, span } = tile.place;
         let Span { cols, rows } = span;
         let mut add = |side, place, keep| {
+            let tile = Some(tile.id.clone());
             out.push(Zone {
-                tile: Some(tile.id.clone()),
+                tile,
                 side,
                 place,
                 keep,
@@ -111,30 +106,18 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
         if rows >= least.rows && cols >= least.cols + kept.cols {
             let new = (cols / 2).clamp(least.cols, cols - kept.cols);
             let old = cols - new;
-            add(
-                Side::Left,
-                part(0, 0, new, rows),
-                Some(part(new, 0, old, rows)),
-            );
-            add(
-                Side::Right,
-                part(old, 0, new, rows),
-                Some(part(0, 0, old, rows)),
-            );
+            for (side, at, rest) in [(Side::Left, 0, new), (Side::Right, old, 0)] {
+                let keep = part(rest, 0, old, rows);
+                add(side, part(at, 0, new, rows), Some(keep));
+            }
         }
         if cols >= least.cols && rows >= least.rows + kept.rows {
             let new = (rows / 2).clamp(least.rows, rows - kept.rows);
             let old = rows - new;
-            add(
-                Side::Top,
-                part(0, 0, cols, new),
-                Some(part(0, new, cols, old)),
-            );
-            add(
-                Side::Bottom,
-                part(0, old, cols, new),
-                Some(part(0, 0, cols, old)),
-            );
+            for (side, at, rest) in [(Side::Top, 0, new), (Side::Bottom, old, 0)] {
+                let keep = part(0, rest, cols, old);
+                add(side, part(0, at, cols, new), Some(keep));
+            }
         }
     }
     let bottom = grid.end_row();
@@ -178,9 +161,8 @@ fn zones(grid: &Grid, kind: &Kind, arranging: bool) -> Vec<Zone> {
     out
 }
 
-/// The row of the map for each row of the grid. A long gap takes one row.
+#[derive(Default)]
 struct Rows {
-    /// The first row after each long gap, and how many rows the map left out before it.
     gaps: Vec<(u32, u32)>,
     height: u32,
 }
@@ -253,7 +235,6 @@ impl Picker {
             .ok_or("Choose a grid with room for this tab.")
     }
 
-    /// The nearest place in the direction of an arrow.
     fn step(&mut self, dx: i64, dy: i64) {
         let centre = |zone: &Zone| {
             let Place { col, row, span } = zone.place;
@@ -274,7 +255,6 @@ impl Picker {
         }
     }
 
-    /// Where free cells are in the grid.
     fn free_place(&self, place: Place) -> String {
         let across = match (place.col * 2 + place.span.cols) * 3 {
             twice if twice < screen::COLUMNS * 2 => "left",
@@ -310,10 +290,7 @@ pub(crate) fn open(
         shown: shown.clone(),
         kind,
         zones: Vec::new(),
-        rows: Rows {
-            gaps: Vec::new(),
-            height: 1,
-        },
+        rows: Rows::default(),
         at: 0,
         origin: window.focused(cx),
         focus: kit::KeyList::default().focus_handle(cx, true),
@@ -348,7 +325,6 @@ pub(crate) fn pin_button(
     Some(pin_controls(root, id, element, cx)?.0)
 }
 
-/// Pin the section that Lookup reads, or its whole note.
 pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<gpui::Div> {
     let file = root.app.lookup.reading_section()?;
     let Kind::Section(section) = dragged(root, &file)? else {
@@ -369,7 +345,6 @@ pub(crate) fn section_pins(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
     Some(kit::wrapping_row().gap(XS).child(section).child(whole))
 }
 
-/// The pin control of an entry, which is also a handle to drag it, and its menu item.
 pub(crate) fn pin_controls(
     root: &SplatRoot,
     id: uuid::Uuid,
@@ -409,13 +384,8 @@ pub(crate) fn pin_controls(
 }
 
 fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if let Some(origin) = root
-        .pages
-        .screen
-        .placement
-        .take()
-        .and_then(|picker| picker.origin)
-    {
+    let picker = root.pages.screen.placement.take();
+    if let Some(origin) = picker.and_then(|picker| picker.origin) {
         window.focus(&origin, cx);
     }
     cx.notify();
@@ -541,56 +511,39 @@ fn map(
         let tile = zone.tile(grid);
         let chosen = at == picker.at;
         let edge = MIN_TARGET;
-        let mut target = kit::h_flex()
-            .id(("pin-zone", at))
-            .absolute()
+        let inset = |side| match tile {
+            Some(tile) if splits(&tile.id, side) => edge,
+            _ => px(0.),
+        };
+        let target = kit::h_flex().id(("pin-zone", at)).absolute();
+        let (target, icon) = match zone.side {
+            Side::Left => (target.left_0().top_0().bottom_0().w(edge), icons::PREVIOUS),
+            Side::Right => (target.right_0().top_0().bottom_0().w(edge), icons::NEXT),
+            Side::Top => (target.top_0().left(edge).right(edge).h(edge), icons::UP),
+            Side::Bottom => (
+                target.bottom_0().left(edge).right(edge).h(edge),
+                icons::DOWN,
+            ),
+            Side::Tab | Side::Free => {
+                let target = target.left(inset(Side::Left)).right(inset(Side::Right));
+                (target.top(inset(Side::Top)).bottom(inset(Side::Bottom)), "")
+            }
+        };
+        let mark = if icon.is_empty() {
+            let label = tile.map(|tile| titles[&tile.id].to_string());
+            let label = label.unwrap_or_else(|| picker.free_place(zone.place));
+            kit::text::one_line(Type::Small, c.text, label).into_any_element()
+        } else {
+            kit::icon(icon, Type::Body, c.text).into_any_element()
+        };
+        let target = target
             .justify_center()
             .overflow_hidden()
             .cursor_pointer()
             .border(theme::HAIRLINE_WIDTH)
             .border_color(if chosen { c.accent } else { c.rule })
-            .bg(if chosen { c.hover } else { c.raised });
-        let mark = |icon| kit::icon(icon, Type::Body, c.text);
-        target = match zone.side {
-            Side::Left => target
-                .left_0()
-                .top_0()
-                .bottom_0()
-                .w(edge)
-                .child(mark(icons::PREVIOUS)),
-            Side::Right => target
-                .right_0()
-                .top_0()
-                .bottom_0()
-                .w(edge)
-                .child(mark(icons::NEXT)),
-            Side::Top => target
-                .top_0()
-                .left(edge)
-                .right(edge)
-                .h(edge)
-                .child(mark(icons::UP)),
-            Side::Bottom => target
-                .bottom_0()
-                .left(edge)
-                .right(edge)
-                .h(edge)
-                .child(mark(icons::DOWN)),
-            Side::Tab | Side::Free => {
-                let inset = |side| match tile {
-                    Some(tile) if splits(&tile.id, side) => edge,
-                    _ => px(0.),
-                };
-                let label = tile.map(|tile| titles[&tile.id].to_string());
-                let label = label.unwrap_or_else(|| picker.free_place(zone.place));
-                target
-                    .left(inset(Side::Left))
-                    .right(inset(Side::Right))
-                    .top(inset(Side::Top))
-                    .bottom(inset(Side::Bottom))
-                    .child(kit::text::one_line(Type::Small, c.text, label))
-            }
-        };
+            .bg(if chosen { c.hover } else { c.raised })
+            .child(mark);
         let press = cx.listener(move |root, event: &gpui::ClickEvent, window, cx| {
             if let Some(picker) = &mut root.pages.screen.placement {
                 let twice = event.click_count() == 2 && picker.at == at;
@@ -626,14 +579,11 @@ fn map(
             .role(gpui::Role::Button)
             .aria_label(label.clone());
         let place = rect(tile.map_or(zone.place, |tile| tile.place));
-        map = map.child(
-            place.child(
-                div()
-                    .relative()
-                    .size_full()
-                    .child(kit::target(target, label)),
-            ),
-        );
+        let target = div()
+            .relative()
+            .size_full()
+            .child(kit::target(target, label));
+        map = map.child(place.child(target));
     }
     if let Some(zone) = picker.zones.get(picker.at) {
         map = map.child(rect(zone.place).child(div().size_full().bg(c.accent).opacity(0.12)));
@@ -746,7 +696,6 @@ pub(crate) fn dialog(
     Some(dialog.present(window, cx))
 }
 
-/// A note dragged from Lookup over the grid.
 pub(super) struct Drag {
     file: kit::drag::Entry,
     grid: String,
@@ -754,7 +703,6 @@ pub(super) struct Drag {
     zone: Option<Zone>,
 }
 
-/// What a dragged note pins: the section under its heading, else the entry.
 fn dragged(root: &SplatRoot, file: &kit::drag::Entry) -> Option<Kind> {
     let index = root.app.lookup.index()?;
     let at = index.at_entry_file(file).ok()?;
@@ -763,11 +711,8 @@ fn dragged(root: &SplatRoot, file: &kit::drag::Entry) -> Option<Kind> {
     };
     Some(match &file.heading {
         Some(heading) if file.folder == crate::lookup::Folder::Campaign => {
-            let target = screen::Target::Note(file.path.clone());
-            Kind::Section(screen::Section {
-                target,
-                heading: heading.clone(),
-            })
+            let (target, heading) = (screen::Target::Note(file.path.clone()), heading.clone());
+            Kind::Section(screen::Section { target, heading })
         }
         _ => Kind::Entry(Pin::of(&index, found)),
     })
@@ -812,11 +757,7 @@ pub(super) fn drop_area(
         },
     );
     let drag = root.pages.screen.drag.as_ref();
-    let extra = if drag.is_some() {
-        gauge.row + super::GAP
-    } else {
-        0.
-    };
+    let extra = drag.map_or(0., |_| gauge.row + super::GAP);
     let body = div()
         .id("pin-drop-area")
         .relative()
@@ -831,30 +772,15 @@ pub(super) fn drop_area(
     let existing = kind.and_then(|kind| zone.existing(root, &shown.grid, &kind));
     let words = existing.map_or(zone.side.words().0, |_| SELECT_EXISTING);
     let words = kit::text(Type::Strong, colors().accent, words);
-    let Rect {
-        x,
-        y,
-        width,
-        height,
-    } = gauge.rect(zone.place);
-    let preview = kit::h_flex()
+    let preview = super::boxed(gauge.rect(zone.place))
         .id("pin-drop-preview")
-        .absolute()
-        .left(px(x))
-        .top(px(y))
-        .w(px(width))
-        .h(px(height))
+        .flex()
+        .items_center()
+        .justify_center()
         .border(theme::FOCUS_WIDTH)
         .border_color(colors().accent)
-        .justify_center()
         .child(div().bg(colors().raised).p(S).child(words));
-    let layer = div()
-        .id("pin-drop")
-        .absolute()
-        .size_full()
-        .top_0()
-        .left_0()
-        .occlude();
+    let layer = div().id("pin-drop").absolute().inset_0().occlude();
     let dropped = cx.listener(|root, file: &kit::drag::Entry, window, cx| {
         if let Some(drag) = root.pages.screen.drag.take()
             && drag.file == *file

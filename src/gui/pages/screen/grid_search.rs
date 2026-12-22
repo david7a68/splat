@@ -1,14 +1,14 @@
 //! The search for an entry to pin in Arrange.
 use super::acts_on;
 use super::tabs::Destination;
-use super::tiles::entries::{self, MORE_MATCH, MORE_THAN_ONE, SEARCH_HINT, Search};
+use super::tiles::entries::{self, MORE_MATCH, MORE_THAN_ONE, Search};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{Kind, Pin, resolve_at, resolved::Resolved};
 use gpui::{AnyElement, Context, InteractiveElement, ParentElement, Window, div};
 
 pub(super) struct GridSearch {
     dest: Destination,
-    search: Search,
+    pub(super) search: Search,
     origin: Option<gpui::FocusHandle>,
 }
 
@@ -29,12 +29,8 @@ fn close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>)
 }
 
 fn choose(root: &mut SplatRoot, id: uuid::Uuid, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    if let Some(dest) = root
-        .pages
-        .screen
-        .grid_search
-        .as_ref()
-        .map(|state| state.dest.clone())
+    let state = root.pages.screen.grid_search.as_ref();
+    if let Some(dest) = state.map(|state| state.dest.clone())
         && let Some(index) = root.app.lookup.index()
         && let Some(at) = index.position(id)
         && let Resolved::One(found) = resolve_at(&index, at)
@@ -63,35 +59,9 @@ pub(super) fn dialog(
         root.pages.screen.grid_search = None;
         return None;
     }
+    let (field, step) = entries::field(root, "arrange-entry-search", None, choose, cx)?;
+    let field = div().capture_key_down(step).child(field);
     let search = &mut root.pages.screen.grid_search.as_mut()?.search;
-    let field = kit::TextField::new("arrange-entry-search", search.words.clone())
-        .search()
-        .placeholder(format!("{SEARCH_HINT}…"))
-        .name(SEARCH_HINT)
-        .focus(std::mem::take(&mut search.focus))
-        .on_change(kit::on_edit(cx, |root, words: &str| {
-            if let Some(state) = &mut root.pages.screen.grid_search {
-                state.search.typed(words);
-            }
-        }))
-        .on_enter(kit::on_window_act(cx, |root, window, cx| {
-            if let Some(state) = &mut root.pages.screen.grid_search
-                && let Some(index) = root.app.lookup.index()
-                && let Some(id) = state.search.chosen(&index)
-            {
-                choose(root, id, window, cx);
-            }
-        }));
-    let keys = cx.listener(|root, event: &gpui::KeyDownEvent, _, cx| {
-        if let Some(index) = root.app.lookup.index()
-            && let Some(state) = &mut root.pages.screen.grid_search
-            && state.search.step(&index, &event.keystroke)
-        {
-            cx.stop_propagation();
-            cx.notify();
-        }
-    });
-    let field = div().capture_key_down(keys).child(field);
     let mut dialog = kit::Dialog::new("arrange-entry", "Pin a note or entry").child(field);
     if let Some(index) = root.app.lookup.index() {
         let chosen = search.chosen(&index);
@@ -117,8 +87,7 @@ pub(super) fn dialog(
     }
     let cancel = kit::Button::secondary("arrange-entry-cancel", "Cancel")
         .on_click(cx.listener(|root, _, window, cx| close(root, window, cx)));
-    let dialog = dialog
-        .action(cancel)
-        .on_escape(kit::on_window_act(cx, close));
-    Some(dialog.present(window, cx))
+    let dialog = dialog.action(cancel);
+    let close = kit::on_window_act(cx, close);
+    Some(dialog.on_escape(close).present(window, cx))
 }

@@ -4,7 +4,6 @@ use crate::trackers::ActionRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// A kind's own name is drawn in the title's capitals, the DM's words as they wrote them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Title {
     Kind(String),
@@ -30,13 +29,11 @@ pub enum Kind {
     Party,
     Encounters,
     Run,
-    /// The tile shows the first [`QUICK_MOST`]; the file can hold more.
     QuickActions(Vec<ActionRef>),
     Due,
     Rolls,
     CurrentScene,
     Section(Section),
-    /// A grid has at most one.
     Lookup,
     Entry(Pin),
     /// A tab that this Splat cannot show keeps all its fields.
@@ -65,17 +62,14 @@ impl Why {
     }
 }
 
-/// One action for each digit key.
 pub const QUICK_MOST: usize = 9;
 pub const QUICK_FULL: &str = "A tile holds nine quick actions.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, from = "Option<String>")]
 pub enum Target {
-    /// The note of the session being played.
     #[default]
     ThisSession,
-    /// A note's path in the campaign's folder.
     Note(String),
 }
 
@@ -122,7 +116,6 @@ impl Section {
 pub struct Spec {
     pub title: &'static str,
     pub about: &'static str,
-    /// A resize stops here.
     pub least: Span,
     pub default: Span,
 }
@@ -150,7 +143,6 @@ const ENTRY_ABOUT: &str = "An entry you pin, to read in the tile.";
 pub const ENTRY: Spec = spec("Entry", ENTRY_ABOUT, (3, 2), (4, 6));
 pub const ENTRY_LEAST: Span = ENTRY.least;
 
-/// The kinds with no settings, by their words in the file.
 const PLAIN: [(&str, Kind); 7] = [
     ("party", Kind::Party),
     ("encounters", Kind::Encounters),
@@ -228,7 +220,6 @@ impl Kind {
         })
     }
 
-    /// What the settings say beside the title in Arrange.
     pub fn summary(&self) -> Option<String> {
         Some(match self {
             Self::QuickActions(actions) => match actions.len().min(QUICK_MOST) {
@@ -247,7 +238,6 @@ impl Kind {
         })
     }
 
-    /// Take the kind and its settings out of a tab's fields. The rest stays on the tab.
     pub(super) fn read(
         mut tab: Map<String, Value>,
         has_lookup: &mut bool,

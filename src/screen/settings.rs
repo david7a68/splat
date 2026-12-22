@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-/// 48 to 120 px in steps of 4.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowHeight(u16);
 
@@ -31,7 +30,6 @@ impl RowHeight {
 pub struct Kept {
     #[serde(default)]
     pub row_height: Option<u16>,
-    /// The grid shown in each campaign.
     #[serde(default)]
     pub shown: BTreeMap<Uuid, String>,
     #[serde(default)]

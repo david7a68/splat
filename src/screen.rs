@@ -17,7 +17,6 @@ pub(crate) use store::ASKS_FOR_ITS_WAKE;
 pub(crate) use store::Follow;
 pub use store::{DmScreen, FILE, ShownGrid, TabKey, TileKey, Unreadable, View};
 
-/// Below this width the page scrolls the grid sideways.
 pub const MIN_GRID_WIDTH: f32 = 720.0;
 pub const COLUMNS: u16 = 12;
 const LAST_ROW: u32 = 9_999;
@@ -38,7 +37,6 @@ impl Span {
     }
 }
 
-/// Whole cells inside the 12 columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub col: u16,
@@ -55,7 +53,6 @@ impl Place {
         inside.then_some(Self { col, row, span })
     }
 
-    /// The nearest place inside the columns, of at least `least`.
     pub fn inside(col: i64, row: i64, cols: i64, rows: i64, least: Span) -> Self {
         let cols = cols.clamp(i64::from(least.cols.max(1)), i64::from(COLUMNS)) as u16;
         let rows = rows.clamp(i64::from(least.rows.max(1)), i64::from(MOST_ROWS)) as u32;
@@ -108,11 +105,9 @@ pub struct Tile {
     extra: Map<String, Value>,
 }
 
-/// The least span of a tile that shows its tabs' names.
 const STRIP: Span = Span { cols: 3, rows: 2 };
 
 impl Tile {
-    /// The id of the tab in a new tile.
     pub const FIRST_TAB: &str = "view";
     pub const EMPTY_TITLE: &str = "Empty tile";
     pub const EMPTY_ABOUT: &str = "A tile with no tabs. Use Add tab to fill it.";
@@ -126,7 +121,6 @@ impl Tile {
         }
     }
 
-    /// A new tile with one tab, or with none.
     pub fn of(place: Place, kind: Option<Kind>) -> Self {
         let tabs = kind.map(|kind| Tab::new(Self::FIRST_TAB, kind));
         Self::new(new_id(), place, tabs.into_iter().collect())
@@ -136,7 +130,6 @@ impl Tile {
         self.tabs.iter().find(|tab| tab.id == id)
     }
 
-    /// The tab shown: the one chosen on this computer while it is there, else the first.
     pub fn selected(&self, preferred: Option<&str>) -> Option<&Tab> {
         preferred
             .and_then(|id| self.tab(id))
@@ -173,7 +166,6 @@ impl Tile {
         spans.fold(start, Span::max)
     }
 
-    /// The least span with one more tab.
     pub fn least_with(&self, body: Span) -> Span {
         let least = self.least().max(body);
         if self.tabs.is_empty() {
@@ -200,7 +192,6 @@ pub struct Grid {
     extra: Map<String, Value>,
 }
 
-/// Why a tile cannot be on its grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Clash {
     SameId,
@@ -261,7 +252,6 @@ impl Grid {
         ends.max().unwrap_or(0)
     }
 
-    /// The first free place in reading order.
     pub fn first_free(&self, span: Span) -> Place {
         let last = self.end_row();
         (0..=last)
@@ -273,8 +263,6 @@ impl Grid {
             })
     }
 
-    /// The place a tile gets when the DM wants it `cols` by `rows` from its first cell: a tile
-    /// in the way stops it, at the free span with the most cells.
     pub fn reach(&self, tile: &Tile, cols: i64, rows: i64) -> Place {
         let Place { col, row, .. } = tile.place;
         let least = tile.least();
@@ -296,7 +284,6 @@ impl Grid {
     }
 }
 
-/// A tile's box on the page, in pixels from the grid's top left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -305,7 +292,6 @@ pub struct Rect {
     pub height: f32,
 }
 
-/// The boxes of the tiles, in their order, and the height down to the last row.
 pub fn lay<T>(
     tiles: Vec<(T, Place)>,
     width: f32,
@@ -336,7 +322,6 @@ pub fn place_rect(place: Place, column: f32, row_height: f32, gap: f32) -> Rect 
     }
 }
 
-/// The column and row under a point of the grid.
 pub fn cell_at(x: f32, y: f32, column: f32, row_height: f32, gap: f32) -> (u16, u32) {
     let col = (x / (column + gap)).floor();
     let row = (y / (row_height + gap)).floor().max(0.0);

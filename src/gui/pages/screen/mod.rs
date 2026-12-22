@@ -42,7 +42,6 @@ pub(crate) struct TabState {
     pub(crate) kind: tiles::Kept,
 }
 
-/// The state of one campaign's grids, tiles and tabs, by their keys.
 #[derive(Default)]
 pub(crate) struct Loaded {
     draft_editor: splat_content::recovery::Editor,
@@ -52,18 +51,13 @@ pub(crate) struct Loaded {
     tiles: HashMap<TileKey, TileState>,
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
-    /// The grid shows before play.
     rehearsing: bool,
-    /// The note's revision after the last task ticked in a Current section tile.
     task: Option<splat_content_ui::note_editor::history::BodyRevision>,
-    /// The draft that a menu asked to open again.
     resume: Option<settings::Field>,
 }
 
-/// The result of a pin made on another page shows there until that page or the file changes.
 struct Pinned {
     from: (crate::Page, crate::design::memo::Revision),
-    /// The pin chose a tab and wrote nothing.
     chose: Option<String>,
 }
 
@@ -71,13 +65,10 @@ struct Pinned {
 pub struct State {
     placement: Option<placement::Picker>,
     pinned: Option<Pinned>,
-    /// A note dragged from Lookup.
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
-    /// The tab whose link opened Lookup in the same tile.
     lookup_return: Option<(TabKey, crate::lookup::LinkVisit)>,
     pub(crate) loaded: Option<Loaded>,
-    /// The focus of each grid name in the band.
     pub(crate) dots: Vec<FocusHandle>,
     pub(crate) hovered_dot: Option<usize>,
     /// Results of Lookup, Trackers and Encounters for this frame's footer.
@@ -129,7 +120,6 @@ impl State {
     }
 }
 
-/// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
     let composing = tiles::poll_editor(root, window, cx);
     let session = composing.as_ref().and_then(tiles::Composing::session);
@@ -145,7 +135,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     settings::open_draft(root, window, cx);
 }
 
-/// Whether the tab that the DM chose is still in the tile.
 fn shows_kept_tab(root: &SplatRoot, key: &TileKey) -> bool {
     let campaign = root.app.campaigns.active_id();
     let kept = campaign.and_then(|campaign| root.app.screen_kept.tab(campaign, key));
@@ -183,11 +172,8 @@ fn follow(root: &mut SplatRoot) {
     for tile in loaded.tiles.values_mut() {
         tile.tabs.search = None;
     }
-    let gone: Vec<_> = loaded
-        .tabs
-        .extract_if(|key, _| screen.tab(key).is_none())
-        .map(|(key, _)| key)
-        .collect();
+    let gone = loaded.tabs.extract_if(|key, _| screen.tab(key).is_none());
+    let gone: Vec<_> = gone.map(|(key, _)| key).collect();
     arrange::drop_stale_drag(root);
     for key in gone {
         tab_hidden(root, &key);
@@ -216,7 +202,6 @@ fn rehearsing(root: &SplatRoot) -> bool {
     (root.pages.screen.loaded.as_ref()).is_some_and(|loaded| loaded.rehearsing)
 }
 
-/// Whether the page shows this grid in Play or in Arrange, so that its controls act.
 fn acts_on(root: &mut SplatRoot, grid: &str, arranging: bool) -> bool {
     let state = &root.pages.screen;
     root.app.page == crate::Page::Screen
@@ -225,7 +210,6 @@ fn acts_on(root: &mut SplatRoot, grid: &str, arranging: bool) -> bool {
         && shown(root).is_some_and(|shown| shown.grid.id == grid)
 }
 
-/// A handler that acts only while `acts_on`.
 fn on_grid<E: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
     grid: &str,
@@ -241,7 +225,6 @@ fn on_grid<E: ?Sized + 'static>(
     })
 }
 
-/// The answer of an act on the file. The page shows the reason of a refusal.
 fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
     match result {
         Ok(done) => {
@@ -263,7 +246,6 @@ fn end_refusal(root: &mut SplatRoot) {
     }
 }
 
-/// Bring the Lookup tile into view.
 pub(crate) fn reveal_lookup(root: &mut SplatRoot) {
     if root.app.lookup.place() == crate::lookup::Place::Tile
         && let Some(key) = shown(root).and_then(|shown| shown.lookup_tab())
@@ -313,7 +295,6 @@ fn tab_hidden(root: &mut SplatRoot, key: &TabKey) {
     });
 }
 
-/// The tab that a tile shows in this window.
 fn selected<'a>(root: &SplatRoot, key: &TileKey, tile: &'a Tile) -> Option<&'a screen::Tab> {
     let campaign = root.app.campaigns.active_id();
     tile.selected(campaign.and_then(|campaign| root.app.screen_kept.tab(campaign, key)))
@@ -348,7 +329,6 @@ fn select_tab(
     root.place_lookup(window, cx);
 }
 
-/// The entry that a pin finds now, by its place in the index.
 fn pinned_entry(
     root: &SplatRoot,
     kind: &Kind,
@@ -369,7 +349,6 @@ fn live_title(root: &SplatRoot, kind: &Kind) -> Title {
     }
 }
 
-/// Where a tab's words come from.
 fn source_name(root: &SplatRoot, kind: &Kind) -> Option<String> {
     match kind {
         Kind::Section(section) => Some(match &section.target {
@@ -396,28 +375,23 @@ fn number_repeats(names: &mut [String]) {
     }
 }
 
-/// Each tab's name, with its source when two have one title, and its full name.
 fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
-    let titles: Vec<_> = tabs
+    let titles = tabs
         .iter()
-        .map(|tab| live_title(root, &tab.kind).to_string())
-        .collect();
-    let mut details = Vec::new();
-    let mut names = Vec::new();
-    for (tab, title) in tabs.iter().zip(&titles) {
+        .map(|tab| live_title(root, &tab.kind).to_string());
+    let titles: Vec<_> = titles.collect();
+    let named = tabs.iter().zip(&titles).map(|(tab, title)| {
         let source = source_name(root, &tab.kind);
         let detail = source.map_or_else(|| title.clone(), |source| format!("{title} · {source}"));
-        let short = pinned_entry(root, &tab.kind)
+        if titles.iter().filter(|other| *other == title).count() == 1 {
+            return (title.clone(), detail);
+        }
+        let entry = pinned_entry(root, &tab.kind);
+        let short = entry
             .and_then(|(index, at)| Some(format!("{title} · {}", index.items[at].source_label()?)));
-        names.push(
-            if titles.iter().filter(|other| *other == title).count() == 1 {
-                title.clone()
-            } else {
-                short.unwrap_or_else(|| detail.clone())
-            },
-        );
-        details.push(detail);
-    }
+        (short.unwrap_or_else(|| detail.clone()), detail)
+    });
+    let (mut names, mut details): (Vec<_>, Vec<_>) = named.unzip();
     number_repeats(&mut names);
     number_repeats(&mut details);
     names.into_iter().zip(details).collect()
@@ -425,24 +399,21 @@ fn tab_names(root: &SplatRoot, tabs: &[screen::Tab]) -> Vec<(String, String)> {
 
 type Titles = HashMap<String, Title>;
 
-/// Each tile's title in this window, numbered as Alt+number when several have it.
 fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
     let tiles = grid.reading_order();
-    let titles: Vec<_> = tiles
-        .iter()
-        .map(|tile| {
-            let key = TileKey {
-                grid: grid.id.clone(),
-                tile: tile.id.clone(),
-            };
-            match selected(root, &key, tile).map(|tab| live_title(root, &tab.kind)) {
-                Some(title) if tile.tabs.len() > 1 => {
-                    Title::Words(format!("{title} +{}", tile.tabs.len() - 1))
-                }
-                title => title.unwrap_or_else(|| tile.title()),
-            }
-        })
-        .collect();
+    let titles = tiles.iter().map(|tile| {
+        let key = TileKey {
+            grid: grid.id.clone(),
+            tile: tile.id.clone(),
+        };
+        let shown = selected(root, &key, tile).map(|tab| live_title(root, &tab.kind));
+        let title = shown.unwrap_or_else(|| tile.title());
+        match tile.tabs.len() {
+            0 | 1 => title,
+            count => Title::Words(format!("{title} +{}", count - 1)),
+        }
+    });
+    let titles: Vec<_> = titles.collect();
     let repeats = |title: &Title| titles.iter().filter(|t| t.words() == title.words()).count() > 1;
     let numbered = titles.iter().enumerate().map(|(at, title)| {
         let title = match repeats(title) {
@@ -454,12 +425,10 @@ fn destinations(root: &SplatRoot, grid: &Grid) -> Titles {
     numbered.collect()
 }
 
-/// The page less the scroll bar's lane and a gap before it.
 fn room_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
     root.page_width(window, cx) - theme::SCROLL_BAR_WIDTH - L
 }
 
-/// The DM's own row height, else rows that fit the starter layout, or at least twelve rows.
 fn fit_rows(root: &SplatRoot, grid: Option<&Grid>, window: &Window) -> RowHeight {
     let kept = &root.app.screen_kept;
     if kept.row_height.is_some() {
@@ -475,7 +444,6 @@ fn fit_rows(root: &SplatRoot, grid: Option<&Grid>, window: &Window) -> RowHeight
     }
 }
 
-/// The measures of the grid's cells.
 #[derive(Clone, Copy, PartialEq)]
 struct Gauge {
     column: f32,
@@ -484,13 +452,17 @@ struct Gauge {
 
 const GAP: f32 = 16.0;
 
+fn boxed(rect: Rect) -> gpui::Div {
+    let place = div().absolute().left(px(rect.x)).top(px(rect.y));
+    place.w(px(rect.width)).h(px(rect.height))
+}
+
 impl Gauge {
     fn rect(self, place: Place) -> Rect {
         screen::place_rect(place, self.column, self.row, GAP)
     }
 }
 
-/// A tile's search closes before the shell's Escape closes a panel.
 pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
     if root.app.page != crate::Page::Screen || root.pages.screen.arranging {
         return false;
@@ -502,7 +474,6 @@ pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gp
     tiles.any(|(key, _)| tiles::entries::take_escape(root, &key, window, cx))
 }
 
-/// The tab to which Back in Lookup returns, while its tile shows Lookup as the link left it.
 fn return_target(root: &SplatRoot) -> Option<&TabKey> {
     let (key, at) = root.pages.screen.lookup_return.as_ref()?;
     root.app.screen.tab(key)?;
@@ -525,7 +496,6 @@ pub(crate) fn return_to_tab(root: &mut SplatRoot, window: &mut Window, cx: &mut 
     tabs::choose(root, &key, window, cx)
 }
 
-/// Open a link of tab `from` in Lookup, which can be another tab of the same tile.
 fn lookup_for_link(
     root: &mut SplatRoot,
     from: &TabKey,
@@ -553,7 +523,6 @@ fn show_link(root: &mut SplatRoot) {
     }
 }
 
-/// Where the page leaves Lookup now: its tile, or the side panel.
 pub(crate) fn lookup_host(root: &mut SplatRoot, _: &Window, _: &gpui::App) -> crate::lookup::Host {
     use crate::lookup::Host;
     if root.app.page != crate::Page::Screen {
@@ -588,7 +557,6 @@ pub(crate) fn render(
     results.extend(tiles::party::results(root, cx));
     embed(root, results);
     let results = footer(root, cx);
-    // A form waits while the file cannot be read.
     let dialog = drawn.then(|| settings::dialog(root, window, cx)).flatten();
     let top = if drawn && root.pages.screen.arranging {
         arrange::guidance(root, cx)
@@ -607,14 +575,13 @@ pub(crate) fn render(
     } else {
         play_bar(root, empty, cx)
     };
-    let temporary = root.app.screen.screen().err();
-    let temporary = temporary
-        .filter(|_| root.app.screen.temporary())
-        .map(|fault| {
-            let words = "Using the built-in screen. Layout changes are off.";
-            let message = kit::Message::new(kit::Tone::Warning, words);
-            with_folder(root, message.detail(kit::secondary_text(words_of(fault))))
-        });
+    let temporary = root.app.screen.temporary();
+    let temporary = root.app.screen.screen().err().filter(|_| temporary);
+    let temporary = temporary.map(|fault| {
+        let words = "Using the built-in screen. Layout changes are off.";
+        let message = kit::Message::new(kit::Tone::Warning, words);
+        with_folder(root, message.detail(kit::secondary_text(words_of(fault))))
+    });
     page_scope()
         .surface_in(div().id("screen-page"), "DmScreen")
         .flex()
@@ -646,7 +613,6 @@ fn play_bar(root: &mut SplatRoot, empty: bool, cx: &mut Context<SplatRoot>) -> O
     empty.then(|| kit::page_header(name, None, Vec::new()).into_any_element())
 }
 
-/// Resume the one paused fight, or go to Encounters to choose one.
 pub(super) fn resume_button(
     root: &SplatRoot,
     primary: bool,
@@ -679,7 +645,6 @@ pub(super) fn resume_button(
     Some(button)
 }
 
-/// The next steps while no session is played: the prepared session, a paused fight, a new one.
 fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let fault = root.app.screen.screen().err().cloned();
     let waits = fault.is_some().then_some(ARRANGE_WAITS);
@@ -744,18 +709,14 @@ fn not_played(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let empty = super::page_empty(page, icons::SCREEN, title, Some(&rule), steps);
     let fault = fault.map(|fault| fault_message(root, &fault));
     let fault = fault.map(|fault| div().pt(L).max_w(theme::READER_MEASURE).child(fault));
-    kit::v_flex()
-        .size_full()
-        .child(empty)
-        .children(fault)
-        .into_any_element()
+    let page = kit::v_flex().size_full().child(empty);
+    page.children(fault).into_any_element()
 }
 
 const ARRANGE_WAITS: &str = "Fix DM screen.json to arrange tiles.";
 pub(crate) const NOT_PLAYED_RULE: &str =
     "Choose Play on the Session page, start round 1, resume a fight or start recording.";
 
-/// The page in place of a grid that cannot be read.
 fn unreadable(
     root: &SplatRoot,
     fault: &screen::Unreadable,
@@ -764,15 +725,10 @@ fn unreadable(
     let temporary = kit::Button::secondary("screen-temporary", "Use the built-in screen for now")
         .on_click(kit::clicked(cx, |root| root.app.screen.use_temporary()));
     let message = fault_message(root, fault).action(temporary);
-    kit::v_flex()
-        .size_full()
-        .child(kit::page_header(
-            crate::Page::Screen.name(),
-            None,
-            Vec::new(),
-        ))
-        .child(div().max_w(theme::READER_MEASURE).child(message))
-        .into_any_element()
+    let header = kit::page_header(crate::Page::Screen.name(), None, Vec::new());
+    let page = kit::v_flex().size_full().child(header);
+    let message = div().max_w(theme::READER_MEASURE).child(message);
+    page.child(message).into_any_element()
 }
 
 fn words_of(fault: &screen::Unreadable) -> String {
@@ -795,22 +751,15 @@ fn fault_message(root: &SplatRoot, fault: &screen::Unreadable) -> kit::Message {
 
 fn with_folder(root: &SplatRoot, message: kit::Message) -> kit::Message {
     let folder = root.app.screen.root();
-    match folder.and_then(crate::design::outcome::file_url) {
-        Some(url) => message.action(
-            kit::Link::new("screen-open-folder", "Open the folder")
-                .hint(
-                    folder
-                        .unwrap_or(std::path::Path::new(""))
-                        .display()
-                        .to_string(),
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url)),
-        ),
-        None => message,
-    }
+    let folder = folder.and_then(|at| Some((at, crate::design::outcome::file_url(at)?)));
+    let Some((folder, url)) = folder else {
+        return message;
+    };
+    let link = kit::Link::new("screen-open-folder", "Open the folder");
+    let link = link.hint(folder.display().to_string());
+    message.action(link.on_click(move |_, _, cx| cx.open_url(&url)))
 }
 
-/// The page outside every tile, for Ctrl+Z.
 fn page_scope() -> kit::UndoScope {
     kit::UndoScope::new("screen-page")
 }
@@ -819,12 +768,10 @@ pub(crate) fn begin_results(root: &mut SplatRoot) {
     root.pages.screen.embedded.clear();
 }
 
-/// Put drawn results in the page's footer of this frame.
 pub(crate) fn embed(root: &mut SplatRoot, results: Vec<AnyElement>) {
     root.pages.screen.embedded.extend(results);
 }
 
-/// Lines of Lookup or Trackers: in the page's footer on the DM screen, else for the caller.
 pub(crate) fn embedded_results<A: Clone + 'static>(
     root: &mut SplatRoot,
     _: &Window,
@@ -841,7 +788,6 @@ pub(crate) fn embedded_results<A: Clone + 'static>(
     lines
 }
 
-/// The result of an encounter that joined the open fight, with the run's own Undo.
 fn encounter_result(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     use crate::design::outcome::{Messages, PaneFrame};
     let frame = PaneFrame::new();
@@ -862,15 +808,10 @@ fn encounter_result(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<An
             cx.notify();
         }
     });
-    kit::messages::lines(
-        "screen-encounter-result",
-        &page_scope(),
-        messages.into_plain(),
-        press,
-    )
+    let lines = messages.into_plain();
+    kit::messages::lines("screen-encounter-result", &page_scope(), lines, press)
 }
 
-/// The trackers' results. Ctrl+Z reaches them in the tile, or the Lookup, that acted last.
 fn tracker_results(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     let from = &root.app.trackers.pressed_in;
     let mut tabs = (root.pages.screen.loaded.iter()).flat_map(|loaded| loaded.tabs.keys());
@@ -895,7 +836,6 @@ fn screen_acts(root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
     )
 }
 
-/// The result of a pin, on the page where the DM pinned.
 pub(crate) fn pin_footer(
     root: &mut SplatRoot,
     _: &mut Window,
@@ -908,15 +848,16 @@ pub(crate) fn pin_footer(
         Some(words) => vec![kit::secondary_text(words.clone()).into_any_element()],
         None => screen_acts(root, cx),
     };
-    let shown = !lines.is_empty();
-    shown.then(|| {
+    if lines.is_empty() {
+        return None;
+    }
+    Some(
         kit::status::page_notice()
             .children(lines)
-            .into_any_element()
-    })
+            .into_any_element(),
+    )
 }
 
-/// The results under the grid, in a box that scrolls and never covers half the page.
 fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let mut lines = screen_acts(root, cx);
     lines.append(&mut root.pages.screen.embedded);
@@ -924,7 +865,6 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         return None;
     }
     let row = Density::Read.control() + S;
-    // Older results open over the bottom of the grid. No tile moves.
     let over = lines.len() > 1;
     let content = kit::scroll::fitting_column_with(
         "screen-result-scroll",
@@ -953,7 +893,6 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
     Some(room.child(footer).into_any_element())
 }
 
-/// The boxes of a grid's tiles at its full size, and its height.
 fn tile_layout<T>(
     tiles: Vec<(T, Place)>,
     width: Pixels,
@@ -968,7 +907,6 @@ fn tile_layout<T>(
     (laid, height)
 }
 
-/// The grid in its scroll area, and the band under it.
 fn grid(
     root: &mut SplatRoot,
     shown: ShownGrid,
@@ -1034,14 +972,8 @@ fn grid(
             titles: titles.as_ref(),
         };
         let drawn = tile::render(root, slot, window, cx);
-        let place = div()
-            .absolute()
-            .left(px(rect.x))
-            .top(px(rect.y))
-            .w(px(rect.width))
-            .h(px(rect.height))
-            .child(drawn)
-            .children(revealed.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
+        let shows = revealed.then(|| kit::reveal::reveal(kit::reveal::Align::Least));
+        let place = boxed(rect).child(drawn).children(shows);
         tiles.push(place.into_any_element());
     }
     let content = if let Some(titles) = titles {
@@ -1077,10 +1009,8 @@ fn grid(
     // Arrange draws its frames `XS` outside each tile: the scroll must not cut them.
     let area = div().absolute().top(-XS).left(-XS).right_0().bottom_0();
     let area = area.child(plane).children(remember);
-    let area = div()
-        .size_full()
-        .pb(S)
-        .child(div().relative().size_full().child(area));
+    let area = div().relative().size_full().child(area);
+    let area = div().size_full().pb(S).child(area);
     let area = kit::target(area, "screen-grid").into_any_element();
     (area, band::render(root, &shown, width, window, cx))
 }

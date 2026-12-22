@@ -10,7 +10,6 @@ use uuid::Uuid;
 #[serde(transparent)]
 pub struct PinRef(String);
 
-/// An entry that one file gives now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Found {
     at: usize,

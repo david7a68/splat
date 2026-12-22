@@ -35,12 +35,10 @@ impl State {
         &self.query
     }
 
-    /// The field takes the keyboard in the next frame.
     pub(super) fn refocus(&mut self) {
         self.shown = false;
     }
 
-    /// The name has a card now. A filter can help to find the next one.
     pub(super) fn placed(&mut self) {
         self.place = None;
         if !Query::parse(&self.query).filtered() {
@@ -141,7 +139,6 @@ pub(super) fn render(
         },
     )
     .indexed(move |_| paths.clone());
-    // Only one good match is chosen before the DM presses Down.
     let clear = matches.rows.unique(&index);
     if changed {
         keys.suggest(root, clear.then_some(0), true);
@@ -248,7 +245,6 @@ fn found_row(
         .child(kit::list::two_lines(title, detail))
 }
 
-/// Create the note that the search names. A filter is never a name.
 fn creation_actions(
     root: &mut SplatRoot,
     index: &Arc<ContentIndex>,
@@ -365,7 +361,6 @@ fn create(
     Ok(())
 }
 
-/// The result of the selected note's creation, as World and Lookup show it.
 pub(super) fn creation(
     root: &mut SplatRoot,
     id: &str,

@@ -23,7 +23,6 @@ pub(super) struct Layout {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum View {
-    /// Cards are not wider than this.
     Reading(Pixels),
     Overview(Size<Pixels>),
 }
@@ -53,7 +52,6 @@ impl Layout {
             spread = spread.union(&rect);
             cell = cell.max(&rect.size);
         }
-        // An overview fits the canvas, but its words stay large enough to read.
         let scale = match view {
             View::Reading(_) => 1.,
             View::Overview(room) => ((room.width - S * 2.) / spread.size.width)
@@ -97,7 +95,6 @@ impl Layout {
         Rect::new(rect.origin * self.scale + self.shift, of)
     }
 
-    /// The place in the file of a point on the plane.
     pub fn position(&self, at: Point<Pixels>) -> (i32, i32) {
         let at = (at - self.shift) * (1. / self.scale);
         (
@@ -106,8 +103,6 @@ impl Layout {
         )
     }
 
-    /// The box of the note search in the view: over the new card's place, or in the top right
-    /// corner. The answer says whether it is over that place.
     pub fn picker(&self, view: Rect, position: Option<(i32, i32)>) -> (Rect, bool) {
         let room = view.inset(S);
         let card = size(px(CARD_WIDTH as f32), px(CARD_HEIGHT as f32));
@@ -121,7 +116,6 @@ impl Layout {
         (Rect::new(at - view.origin, size), place == Some(at))
     }
 
-    /// The box of the label's form in the view, beside the target or else the source.
     pub fn label(&self, view: Rect, board: &Board, from: &str, to: &str) -> Rect {
         let (mut rect, _) = self.picker(view, None);
         let room = view.inset(S);
@@ -141,8 +135,6 @@ impl Layout {
         rect
     }
 
-    /// The cards to draw, in the file's order with `front` on top, and the ends of their arrows.
-    /// `front` is drawn even outside the view, so that it can come into view.
     pub fn visible(
         &self,
         board: &Board,
@@ -197,7 +189,6 @@ impl Layout {
     }
 }
 
-/// An arrow from the middle of one card to the border of another.
 pub(super) fn arrow(path: &mut gpui::PathBuilder, from: Rect, to: Rect) {
     let delta = to.center() - from.center();
     let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));

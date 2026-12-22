@@ -9,17 +9,14 @@ use std::{cell::Cell, rc::Rc};
 pub(super) struct GridState {
     pub(super) scroll: ScrollHandle,
     pub(super) gesture: kit::scroll::Gesture,
-    /// The tile to bring into view at the next draw.
     pub(super) reveal: Option<String>,
     active: Option<String>,
-    /// The open panel's width for the grid, and the offsets before it opened and just after.
     panel: Option<(Pixels, Option<Bookmark>)>,
 }
 
 type Bookmark = (Point<Pixels>, Rc<Cell<Point<Pixels>>>);
 
 impl GridState {
-    /// The DM moved on while the panel was open.
     pub(super) fn left_origin(&self) -> bool {
         matches!(self.panel, Some((_, None)))
     }
@@ -30,7 +27,6 @@ impl GridState {
         }
     }
 
-    /// Keep the last used tile in view while a panel takes a part of the width.
     pub(super) fn follow_panel(
         &mut self,
         open: bool,
@@ -87,8 +83,6 @@ impl GridState {
     }
 }
 
-/// The part of a tile where its lines fit the view. A tile that a panel cuts at its left side
-/// keeps its controls in view while `least` of its width stays.
 pub(super) fn reading_area(
     mut tile: Rect,
     width: Pixels,

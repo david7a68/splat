@@ -1,29 +1,13 @@
 //! The open fight: its sides, whose turn it is, and who is down.
-use super::super::tile::{self, Body, Room, View};
+use super::super::tile::{Body, Room, View};
 use crate::design::{HpState, hp_state};
 use crate::gui::theme::{MIN_TARGET, Type, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
-use gpui::{
-    Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled,
-};
+use crate::gui::{icons, kit};
+use gpui::{InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled};
 
-pub(super) fn view(
-    root: &mut SplatRoot,
-    room: &Room,
-    window: &gpui::Window,
-    cx: &mut Context<SplatRoot>,
-) -> View {
-    let key = &room.key;
-    let id = |part: &str| ElementId::Name(format!("screen-{}-{part}", key.element_name()).into());
-    let Some(run) = root.app.encounters.run() else {
-        let open = (!room.arranging).then(|| {
-            let open = tile::on(key, cx, |root, _, _, cx| {
-                root.show_page(crate::Page::Encounters, cx);
-            });
-            let link = kit::Link::new(id("encounters"), "Open Encounters");
-            link.on_click(open).into_any_element()
-        });
+pub(super) fn view(room: &mut Room) -> View {
+    let Some(run) = room.root.app.encounters.run() else {
+        let open = room.page_link("Open Encounters", crate::Page::Encounters);
         return View::empty(crate::NO_FIGHT_OPEN, open);
     };
     let line = |ty, words| kit::text::one_line(ty, colors().text, words);
@@ -40,8 +24,8 @@ pub(super) fn view(
                 return line(Type::Strong, reminders.0).into_any_element();
             }
             let width = room.content_width();
-            let words =
-                crate::gui::pages::run::turn_reminder(id("reminders"), reminders, width, window);
+            let id = room.id("reminders");
+            let words = crate::gui::pages::run::turn_reminder(id, reminders, width, room.window);
             gpui::div()
                 .id("fight-reminder")
                 .on_click(|_, _, cx| cx.stop_propagation())
@@ -60,20 +44,13 @@ pub(super) fn view(
     if room.arranging {
         return View::body(Body::Content(column.into_any_element()));
     }
-    let open = || {
-        tile::on(key, cx, |root, _: &gpui::ClickEvent, _, cx| {
-            root.show_page(crate::Page::Run, cx);
-        })
-    };
+    let open = || room.on(|root, _: &gpui::ClickEvent, _, cx| root.show_page(crate::Page::Run, cx));
     let back = crate::gui::pages::run::back_label(run);
-    let button = kit::IconButton::new(id("open-fight"), icons::OPEN_OUT, back)
+    let button = kit::IconButton::new(room.id("open-fight"), icons::OPEN_OUT, back)
         .hint(format!("{back} (Enter)"))
         .on_click(open());
-    let summary = column
-        .id(id("fight-summary"))
-        .min_h(MIN_TARGET)
-        .cursor_pointer();
-    let summary = summary.on_click(open());
+    let summary = column.id(room.id("fight-summary")).min_h(MIN_TARGET);
+    let summary = summary.cursor_pointer().on_click(open());
     View {
         actions: vec![button.into_any_element()],
         ..View::body(Body::Content(summary.into_any_element()))
