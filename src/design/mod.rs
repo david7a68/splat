@@ -12,7 +12,6 @@ pub mod resolved;
 pub mod save;
 pub mod text_draft;
 pub mod tokens;
-pub mod turn_heading;
 
 #[cfg(test)]
 mod lint;

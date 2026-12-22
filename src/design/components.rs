@@ -24,28 +24,6 @@ pub fn no_matches(things: &str) -> String {
     format!(no_matches!("{}"), things)
 }
 
-/// The words that fit `width`, and `…` for the rest. The cut comes after no joining word.
-pub fn words_that_fit_by(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
-    let mut words: Vec<_> = text.split_whitespace().collect();
-    let full = words.join(" ");
-    if measure(&full) <= width || words.is_empty() {
-        return full;
-    }
-    while let Some(word) = words.last() {
-        let joining = ["to", "of", "on", "from", "and", "the", "de", "von", "·"]
-            .iter()
-            .any(|joining| word.eq_ignore_ascii_case(joining));
-        if !joining {
-            let fitted = format!("{}…", words.join(" "));
-            if words.len() == 1 || measure(&fitted) <= width {
-                return fitted;
-            }
-        }
-        words.pop();
-    }
-    "…".to_owned()
-}
-
 pub fn temp_hp_text(temp: i64) -> String {
     format!("{} +{temp}", icons::TEMP_HP)
 }

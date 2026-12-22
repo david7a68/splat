@@ -241,7 +241,6 @@ pub fn on_window_act<V: 'static>(
 pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 
 pub type OnSelect<K> = std::rc::Rc<dyn Fn(&K, &mut gpui::Window, &mut gpui::App)>;
-pub type OnIndex = OnSelect<usize>;
 
 pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(
     element: E,

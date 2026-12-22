@@ -298,8 +298,6 @@ pub fn selected_look<E: Styled + ParentElement>(row: E) -> E {
     row.bg(colors().selected).child(selected_mark())
 }
 
-pub const STEADY_INSET: Pixels = S;
-
 pub enum TreeRow {
     Plain,
     Fold(Option<FoldHeading>),
