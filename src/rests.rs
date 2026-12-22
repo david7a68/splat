@@ -109,6 +109,12 @@ impl Ask {
             Who::One(_) => and_list(&go),
             Who::Party => "the party".into(),
         };
+        if go.is_empty() {
+            let rest = self.rest.word();
+            return format!(
+                "Take a {rest} for {who}? It goes on the Timeline. No sheet is linked now."
+            );
+        }
         let mut words = format!(
             "Take a {} for {who}? It goes to {} on D&D Beyond, which cannot undo it.",
             self.rest.word(),
@@ -354,19 +360,15 @@ impl crate::Splat {
         }
     }
 
-    /// Ask before a rest goes to D&D Beyond. A rest in Splat only has an Undo and needs no
-    /// question.
-    pub(crate) fn ask_rest(&mut self, rest: Rest, who: Who, asked_in: AskedIn) {
-        let Some(campaign) = self.campaign_id() else {
-            return;
-        };
+    fn rest_now(&mut self, rest: Rest, who: Who, asked_in: AskedIn) -> Option<Ask> {
+        let campaign = self.campaign_id()?;
         if !self.can_ask_in(&asked_in) || self.tile_rest_blocker(&who).is_some() {
-            return;
+            return None;
         }
         let sends = self.rest_on_sheets(&who);
         let local = self.party.by_hand.members().iter();
         let local = local.filter(|_| who == Who::Party);
-        let ask = Ask {
+        Some(Ask {
             campaign,
             session: self.sessions.gv_played(),
             rest,
@@ -378,21 +380,26 @@ impl crate::Splat {
             },
             local: local.map(|member| member.facts.name.clone()).collect(),
             who,
-        };
-        if sends {
-            self.rests.ask = Some(ask);
-        } else {
-            self.take_rest(ask, None);
+        })
+    }
+
+    /// Ask before a rest goes to D&D Beyond. A rest in Splat only has an Undo and needs no
+    /// question.
+    pub(crate) fn ask_rest(&mut self, rest: Rest, who: Who, asked_in: AskedIn) {
+        match self.rest_now(rest, who, asked_in) {
+            Some(ask) if ask.sheets.is_empty() => self.take_rest(ask, None),
+            Some(ask) => self.rests.ask = Some(ask),
+            None => {}
         }
     }
 
     pub(crate) fn answer_rest(&mut self, choose_dice: bool, ctx: &StateContext) -> Option<String> {
         let ask = self.rests.ask.take()?;
-        self.ask_rest(ask.rest, ask.who.clone(), ask.asked_in.clone());
-        if self.rests.ask.as_ref() != Some(&ask) {
+        let now = self.rest_now(ask.rest, ask.who.clone(), ask.asked_in.clone())?;
+        if now != ask {
+            self.rests.ask = Some(now);
             return None;
         }
-        self.rests.ask = None;
         match &ask.who {
             Who::One(id) if choose_dice => return Some(id.clone()),
             _ => self.take_rest(ask, Some(ctx)),
@@ -579,6 +586,20 @@ mod tests {
         connect(&mut app, Account::Connected);
         assert!(app.rest_on_sheets(&party));
         expect(&mut app, "ready", None, None, None);
+
+        // The question holds what it asked. A roster that empties under it asks again.
+        let here = AskedIn::Plan(live);
+        app.page = crate::Page::Sessions;
+        app.ask_rest(Rest::Long, Who::Party, here.clone());
+        let asked = app.rests.asked(&here).unwrap().words();
+        let members = std::mem::take(&mut app.party.reader.members);
+        app.answer_rest(false, &ctx);
+        assert!(app.rests.done.is_none(), "nothing was taken");
+        let again = app.rests.asked(&here).unwrap().words();
+        assert_ne!(asked, again);
+        assert!(again.contains("No sheet is linked now."), "{again}");
+        app.rests.cancel();
+        app.party.reader.members = members;
 
         app.party.reader.sheets.remove(first.id).unwrap();
         let unread = Some("Brannoch Vale’s sheet: Splat has not read it yet.");

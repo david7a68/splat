@@ -78,6 +78,7 @@ pub struct Party {
     pub opened: BTreeMap<Uuid, String>,
     pub stopping: Option<crate::combat_sync::StopSync>,
     pub acts: design::Acts<Party>,
+    parked: BTreeMap<Option<Uuid>, design::Acts<Party>>,
     pub sync_stopped: bool,
     pub wants_combat_sync: bool,
     pub by_hand: crate::members::ByHand,
@@ -113,9 +114,11 @@ impl Party {
         let local = campaign.map(|campaign| campaign.id);
         let opened = local.and_then(|local| self.opened.get(&local)).cloned();
         if local != self.campaign {
+            self.parked
+                .insert(self.campaign, std::mem::take(&mut self.acts));
+            self.acts = self.parked.remove(&local).unwrap_or_default();
             self.campaign = local;
             self.linked.clear();
-            self.acts.clear();
             self.stopping = None;
             self.sync_stopped = false;
             self.wants_combat_sync = false;

@@ -2,7 +2,7 @@
 use crate::gui::theme::{self, Density, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, div, px};
-use splat_party::members::{Draft, Field, Form, SAVE_OR_DISCARD};
+use splat_party::members::{Draft, Field, Form, OnDisk, SAVE_OR_DISCARD};
 
 pub(super) fn add(root: &mut SplatRoot) {
     root.pages.party.inventory.focus = false;
@@ -41,30 +41,26 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     } else {
         bar
     };
-    let hand = &root.app.party.by_hand;
-    let disk = draft.id().filter(|_| save.conflict);
-    let disk = disk.and_then(|id| Some(&hand.member(id)?.form));
-    let conflict = save.conflict.then(|| {
-        let twice = draft.id().is_some_and(|id| hand.copies(id));
-        let (words, keep) = if twice {
-            (splat_party::members::two_notes(&draft.saved.name), false)
-        } else if disk.is_some() {
+    let mut disk = None;
+    let (words, keep, load) = match root.app.party.by_hand.on_disk(&draft) {
+        OnDisk::Same => ("", false, ""),
+        OnDisk::Changed(now) => {
+            disk = Some(now);
             let words = "The note changed. Keep your edits on the new note, or load the file.";
-            (words.to_owned(), true)
-        } else {
+            (words, true, "Load the file")
+        }
+        OnDisk::Gone => {
             let words = "The note is gone. Keep your edits to save the character again.";
-            (words.to_owned(), true)
-        };
-        let message = kit::Message::new(kit::Tone::Warning, words).actions_under();
+            (words, true, "Discard my edits")
+        }
+        OnDisk::Unreadable(why) => (why, false, "Discard my edits"),
+    };
+    let conflict = save.conflict.then(|| {
+        let message = kit::Message::new(kit::Tone::Warning, words.to_owned()).actions_under();
         let keep = keep.then(|| {
             kit::Button::secondary("party-hand-keep", "Keep my edits")
                 .on_click(kit::clicked(cx, |root| root.app.party.by_hand.keep_edits()))
         });
-        let load = if disk.is_some() {
-            "Load the file"
-        } else {
-            "Discard my edits"
-        };
         let load = kit::Button::secondary("party-hand-load", load)
             .on_click(kit::clicked(cx, |root| root.app.party.by_hand.discard()));
         keep.into_iter()

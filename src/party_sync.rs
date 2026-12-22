@@ -247,7 +247,17 @@ enum SheetRead {
     Replace,
 }
 
-type Job = (Arc<EntitySnapshot>, SheetRead);
+enum Job {
+    Sheet(Arc<EntitySnapshot>, SheetRead),
+    Roster(Vec<String>),
+}
+
+/// The DM's own edits hold a sheet's file.
+pub struct Conflict {
+    pub path: PathBuf,
+    /// The DM chose the D&D Beyond sheet, and its next read replaces the file.
+    pub replacing: bool,
+}
 
 #[derive(Clone, PartialEq)]
 struct Scope {
@@ -260,12 +270,13 @@ struct Scope {
 impl Scope {
     fn publish(
         &self,
-        (record, read): &Job,
+        record: &EntitySnapshot,
+        read: SheetRead,
         routes: &mut Option<Destinations>,
         tell: &dyn Fn(Event),
     ) {
         let id = &record.source.character_id;
-        if *read != SheetRead::Cached {
+        if read != SheetRead::Cached {
             let cache = hermetic::character_cache();
             let saved = cache.and_then(|cache| cache.save(self.local, record));
             tell(Event::Stored(Stored::Sheet(id.clone()), saved.map(drop)));
@@ -285,7 +296,7 @@ impl Scope {
             let modules = settings.map(|settings| settings.modules);
             crate::content_workspace::destinations(&self.path, &modules.unwrap_or_default())
         });
-        let saved = if *read == SheetRead::Replace {
+        let saved = if read == SheetRead::Replace {
             record.overwrite_campaign_copy_to(&self.path, routes)
         } else {
             let saved = record.save_campaign_copy_to(&self.path, routes);
@@ -317,7 +328,17 @@ impl Saver {
                         return;
                     }
                     let tell = |event| drop(tx.send(event));
-                    scope.publish(&job, &mut routes, &tell);
+                    match job {
+                        Job::Sheet(record, read) => {
+                            scope.publish(&record, read, &mut routes, &tell);
+                        }
+                        Job::Roster(ids) => {
+                            let saved = hermetic::character_cache().and_then(|cache| {
+                                cache.save_roster(scope.local, &scope.remote, &ids)
+                            });
+                            tell(Event::Stored(Stored::Roster, saved));
+                        }
+                    }
                     tell(Event::Saved);
                 }
                 wake.request_repaint();
@@ -345,9 +366,11 @@ pub struct Reader {
     pub errors: BTreeMap<String, String>,
     pub error: Option<String>,
     pub warnings: BTreeMap<Stored, String>,
-    pub conflicts: BTreeMap<String, PathBuf>,
+    pub conflicts: BTreeMap<String, Conflict>,
     pub archived: BTreeMap<String, PathBuf>,
-    force: BTreeSet<String>,
+    /// The sheets that came from combat sync or a rest since the pending read of the party
+    /// started. What that read says about them is older.
+    newer: BTreeSet<String>,
     pub selected: Option<String>,
     preferred: Option<String>,
     pub revision: crate::design::memo::Revised<u64>,
@@ -475,9 +498,9 @@ impl Reader {
         });
     }
 
-    fn save(&mut self, record: Arc<EntitySnapshot>, read: SheetRead) {
+    fn save(&mut self, job: Job) {
         if let Some(saver) = &mut self.saver
-            && saver.jobs.send((record, read)).is_ok()
+            && saver.jobs.send(job).is_ok()
         {
             saver.left += 1;
         }
@@ -485,7 +508,7 @@ impl Reader {
 
     fn save_cached(&mut self) {
         for sheet in self.sheets.values().cloned().collect::<Vec<_>>() {
-            self.save(sheet, SheetRead::Cached);
+            self.save(Job::Sheet(sheet, SheetRead::Cached));
         }
     }
 
@@ -588,14 +611,15 @@ impl Reader {
         self.last_check = Some(Instant::now());
         self.next = Some(Instant::now() + INTERVAL);
         if cfg!(any(test, feature = "test-support")) {
-            for id in std::mem::take(&mut self.force) {
+            for id in self.replacing().cloned().collect::<Vec<_>>() {
                 if let Some(record) = self.sheets.get(&id).cloned() {
-                    self.save(record, SheetRead::Replace);
+                    self.save(Job::Sheet(record, SheetRead::Replace));
                 }
             }
             return;
         }
-        let mut ids = self.force.clone();
+        self.newer.clear();
+        let mut ids: BTreeSet<_> = self.replacing().cloned().collect();
         ids.extend(self.take_changed());
         ids.extend(self.selected.clone());
         let full = full || self.selected.is_none();
@@ -612,9 +636,6 @@ impl Reader {
                     let members = fetch_roster(&client, &session, &scope.remote)?;
                     ids = members.iter().map(|member| member.id.clone()).collect();
                     send(Event::Roster(Ok(members)));
-                    let saved = hermetic::character_cache()
-                        .and_then(|cache| cache.save_roster(scope.local, &scope.remote, &ids));
-                    send(Event::Stored(Stored::Roster, saved));
                 }
                 Ok(client)
             });
@@ -706,7 +727,13 @@ impl Reader {
                     Err(error) => self.stored(Stored::SavedSheets, Err(error)),
                 }
             }
-            Event::Roster(Ok(members)) => {
+            Event::Roster(Ok(mut members)) => {
+                self.save(Job::Roster(members.iter().map(|m| m.id.clone()).collect()));
+                for member in members.iter_mut().filter(|m| self.newer.contains(&m.id)) {
+                    if let Some(sheet) = self.sheets.get(&member.id) {
+                        *member = Member::from(&**sheet);
+                    }
+                }
                 self.error = None;
                 self.glances_changed();
                 let has = |id: &String| members.iter().any(|m| m.id == *id);
@@ -729,14 +756,18 @@ impl Reader {
                 self.loaded = true;
             }
             Event::Sheet(id, result) => {
-                let read = match (self.force.remove(&id), self.by_hand) {
+                let conflict = self.conflicts.get_mut(&id);
+                let replacing = conflict.is_some_and(|c| std::mem::take(&mut c.replacing));
+                let read = match (replacing, self.by_hand) {
                     (true, _) => SheetRead::Replace,
                     (_, true) => SheetRead::Refresh,
                     _ => SheetRead::Automatic,
                 };
                 match *result {
                     Ok(record) => {
-                        self.accept(record.into(), Some(read));
+                        let newer = self.sheets.get(&id).filter(|_| self.newer.contains(&id));
+                        let record = newer.cloned().unwrap_or_else(|| record.into());
+                        self.accept(record, Some(read));
                         self.backoff = 0;
                     }
                     Err(error) => {
@@ -774,7 +805,8 @@ impl Reader {
                         Ok(())
                     }
                     Err(CampaignCopyError::Conflict(path)) => {
-                        self.conflicts.insert(id, path);
+                        let replacing = false;
+                        self.conflicts.insert(id, Conflict { path, replacing });
                         Ok(())
                     }
                     Err(CampaignCopyError::Failed(message)) => Err(message),
@@ -810,9 +842,6 @@ impl Reader {
             && let Some(now) = self.sheets.get(&id)
             && now.source.raw_fetched_at > record.source.raw_fetched_at
         {
-            if save != Some(SheetRead::Replace) {
-                return;
-            }
             record = now.clone();
         }
         self.errors.remove(&id);
@@ -822,7 +851,7 @@ impl Reader {
         self.online_ids.insert(id.clone());
         self.sheets.insert(id, record.clone());
         if let Some(read) = save {
-            self.save(record, read);
+            self.save(Job::Sheet(record, read));
         }
         self.glances_changed();
     }
@@ -837,27 +866,23 @@ impl Reader {
         {
             let now = self.sheet(&source.character_id);
             let changed = now.is_none_or(|now| !now.same_sheet(&record));
+            self.newer.insert(source.character_id.clone());
             self.accept(record, changed.then_some(SheetRead::Automatic));
         }
     }
 
     pub fn replace_conflict(&mut self, id: &str, shown: &Path) {
-        let same = self.conflicts.get(id).is_some_and(|path| path == shown);
-        if same && !self.force_waiting() {
-            self.force_read_character(id);
-        }
-    }
-
-    fn force_read_character(&mut self, id: &str) {
-        if self.conflicts.contains_key(id) {
-            self.force.insert(id.to_owned());
+        let conflict = self.conflicts.get_mut(id);
+        if let Some(conflict) = conflict.filter(|conflict| conflict.path == shown) {
+            conflict.replacing = true;
             self.refresh_requested = true;
             self.next = None;
         }
     }
 
-    pub fn force_waiting(&self) -> bool {
-        !self.force.is_empty()
+    fn replacing(&self) -> impl Iterator<Item = &String> {
+        let conflicts = self.conflicts.iter();
+        conflicts.filter_map(|(id, conflict)| conflict.replacing.then_some(id))
     }
 
     pub fn member_name<'a>(&'a self, id: &'a str) -> &'a str {

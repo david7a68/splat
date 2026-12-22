@@ -261,7 +261,7 @@ pub(super) fn view(
                     .child(technical(root, record, &selected, cx));
             }
         } else {
-            if entries(root, record, page).len() > 8 {
+            if page != BACKGROUND_PAGE {
                 let hint = format!("Find {}…", SHEET_PAGES[page].1.to_lowercase());
                 column = column.child(search_field(root, place, hint, cx));
             }
@@ -731,11 +731,11 @@ fn technical(
     cx: &Context<SplatRoot>,
 ) -> AnyElement {
     let body = || {
-        let version = record.source.content_hash.clone();
+        let source = &record.source;
+        let version = (source.content_hash.clone(), source.fetched_at);
         let make = || splat_party_page::technical(record).into();
         let checked: Arc<[String]> = kept(&root.pages.party.technical, version, make);
         let reader = &root.app.party.reader;
-        let source = &record.source;
         let copy = reader.campaign_path();
         let copy = copy.map(|root| record.campaign_path(root));
         let copy = copy.map(|path| format!("Campaign copy: {}", path.display()));

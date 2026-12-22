@@ -31,6 +31,7 @@ pub struct Section {
 
 pub struct Editor {
     pub writable: bool,
+    pub unread: Option<String>,
     pub life: Vec<Step>,
     pub inspiration: Option<bool>,
     pub conditions: Option<Vec<(u64, &'static str, bool)>>,
@@ -188,9 +189,18 @@ impl CombatSync {
             things,
         })
         .collect();
+        let unread: Vec<_> = sheet
+            .unread
+            .iter()
+            .map(|key| self.group_name(key))
+            .collect();
         let present = self.desired.get("conditions").and_then(Value::as_object);
         Some(Editor {
             writable: sheet.can_edit,
+            unread: (!unread.is_empty()).then(|| {
+                let names = unread.join(", ");
+                format!("Splat cannot read these on the D&D Beyond sheet, so you cannot change them here: {names}.")
+            }),
             life,
             inspiration: self
                 .desired

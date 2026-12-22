@@ -221,7 +221,12 @@ pub(crate) fn panel(
         .gap(XS)
         .child(kit::icon(icon, Type::Small, color))
         .child(div().flex_1().min_w_0().child(kit::help(words)));
-    column = column.child(help);
+    column = column.child(help).children(
+        editor
+            .unread
+            .clone()
+            .map(|words| kit::Message::new(kit::Tone::Warning, words)),
+    );
     if in_party {
         column = column
             .child(block_label("Hit points"))

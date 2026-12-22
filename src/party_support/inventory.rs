@@ -39,6 +39,14 @@ impl Item {
         })
     }
 
+    /// `now` is this stack after a count of `left`, in the same place.
+    fn left_as(&self, now: &Item, left: u32) -> bool {
+        now.id == self.id
+            && now.quantity == left
+            && now.location == self.location
+            && now.definition == self.definition
+    }
+
     pub fn place(&self) -> &str {
         self.location
             .as_ref()
@@ -74,6 +82,14 @@ impl Change {
         match self {
             Self::Add(definition, ..) => &definition.name,
             Self::Leave(item, _) => &item.name,
+        }
+    }
+
+    /// The stack or the new item, whose last result shows.
+    fn object(&self) -> String {
+        match self {
+            Self::Add(definition, ..) => definition.name.clone(),
+            Self::Leave(item, _) => item.id.to_string(),
         }
     }
 
@@ -118,11 +134,7 @@ impl Change {
             }
             Self::Leave(item, left) => match after.iter().find(|now| now.id == item.id) {
                 None => *left == 0,
-                Some(now) => {
-                    now.quantity == *left
-                        && now.location == item.location
-                        && now.definition == item.definition
-                }
+                Some(now) => item.left_as(now, *left),
             },
         }
     }
@@ -176,8 +188,10 @@ enum Reply {
 
 pub const MOST: u32 = 10;
 const REFRESH: &str = "Refresh the party to check the inventory.";
-const CHANGED: &str =
-    "The item or container changed on D&D Beyond. Check the inventory and try again.";
+
+fn changed(name: &str) -> String {
+    format!("{name} or its container changed on D&D Beyond. Check the inventory and try again.")
+}
 
 fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result<Reply, String> {
     let (character, change) = match request {
@@ -193,7 +207,7 @@ fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result
     service.check_character(character)?;
     let before = service.read()?;
     if !change.allowed(&before) {
-        return Ok(Reply::Items(before, Some(Err(CHANGED.into()))));
+        return Ok(Reply::Items(before, Some(Err(changed(change.name())))));
     }
     if alive.strong_count() == 0 {
         return Err("The campaign or sign-in changed.".into());
@@ -492,7 +506,7 @@ impl Inventory {
     /// A count stays while its stack is as the DM saw it, or as Splat's own change left it. A
     /// count set after that change went is the next change.
     fn settle(&mut self, items: &[Item], sent: Option<&Change>) {
-        let mut changed = Vec::new();
+        let acts = &mut self.acts;
         self.counts.retain(|id, count| {
             let now = items.iter().find(|item| item.id == *id);
             if let (Some(Change::Leave(item, left)), Some(now)) = (sent, now)
@@ -503,41 +517,40 @@ impl Inventory {
             }
             let same = now == Some(&count.from);
             if !same {
-                changed.push(count.from.name.clone());
+                acts.say(refused(id), changed(&count.from.name));
             }
             same
         });
-        if !changed.is_empty() {
-            self.acts.refuse(format!(
-                "{} changed on D&D Beyond. Check the stack and set the quantity again.",
-                changed.join(", ")
-            ));
-        }
     }
 
+    /// The last good change and its Undo stay beside the reason.
     fn refuse(&mut self, change: &Change, why: String) {
         if let Change::Leave(item, _) = change {
             self.counts.remove(&item.id);
         }
-        self.acts.refuse(why);
+        self.acts.say(refused(change.object()), why);
     }
 
     fn say(&mut self, change: &Change) {
+        self.acts.changed(refused(change.object()));
         let (item, left) = match change {
-            Change::Leave(item, left) if *left > 0 => (item, *left),
-            _ => return self.acts.say(change.name(), change.done()),
+            Change::Leave(item, left) if *left > 0 => (item.clone(), *left),
+            _ => return self.acts.say(change.object(), change.done()),
         };
-        let (id, old) = (item.id, item.quantity);
         let undo = format!("Undo set {}", item.name);
-        self.acts.done(id, change.done(), undo, move |inv| {
+        self.acts.done(item.id, change.done(), undo, move |inv| {
             let mut items = inv.items.iter().flatten();
-            let now = items.find(|item| item.id == id && item.quantity == left);
-            let now = now.filter(|_| !inv.counts.contains_key(&id)).cloned();
+            let now = items.find(|now| item.left_as(now, left));
+            let now = now.filter(|_| !inv.counts.contains_key(&item.id)).cloned();
             let now = now.ok_or("Not put back. The stack changed since then.")?;
-            inv.set_count(&now, old);
+            inv.set_count(&now, item.quantity);
             Ok(())
         });
     }
+}
+
+fn refused(object: impl std::fmt::Display) -> String {
+    format!("{object} refused")
 }
 
 impl Reader {
@@ -935,6 +948,15 @@ mod tests {
             tick(&mut reader);
         }
         assert_eq!(held(&reader), [6, 2]);
+        // The same stack in a bag is another place, so Undo leaves it.
+        let items = reader.inventory.items.as_mut().unwrap();
+        items[0].location = Some(Bag {
+            id: 201,
+            name: "Backpack".into(),
+        });
+        undo(&mut reader, oil.id);
+        assert!(reader.inventory.acts.of(oil.id).unwrap().refused.is_some());
+        reader.inventory.items.as_mut().unwrap()[0].location = None;
         undo(&mut reader, oil.id);
         while reader.inventory.writing() {
             tick(&mut reader);
@@ -965,6 +987,17 @@ mod tests {
             held(&reader),
             [9, 5],
             "the newer count stays, and Rope still goes"
+        );
+        let acts = &reader.inventory.acts;
+        let refused = acts.of(refused(oil.id)).unwrap();
+        assert!(
+            refused.words.contains("Oil or its container changed"),
+            "{}",
+            refused.words
+        );
+        assert!(
+            acts.of(rope.id).is_some(),
+            "each stack keeps its own result"
         );
         let shop = reader.inventory.fixture.as_ref().unwrap();
         assert_eq!(shop.writes, 2);
@@ -1006,7 +1039,7 @@ mod tests {
         inv.pending = Some((send.clone(), mpsc::channel().1));
         inv.accept(run(&mut shop, send, &gate));
         assert!(
-            inv.acts.newest_first().next().is_some_and(Acts::is_refusal),
+            inv.acts.of(refused("Rope")).is_some(),
             "a lost reply is not success"
         );
         assert_eq!(

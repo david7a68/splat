@@ -197,6 +197,20 @@ fn a_save_changes_only_what_the_dm_changed() {
             .replacen("name: Rogue #", "name: Ranger #", 1),
         "the class row keeps its subclass and comment"
     );
+    level.class.clear();
+    let why = edited_note(&one, &saved, &level).unwrap_err();
+    assert!(
+        why.contains("Remove it in the note"),
+        "the subclass is not on screen: {why}"
+    );
+    // A `#` inside quotes is not a comment.
+    let quoted = one.replacen("splat_name: Ana #", "splat_name: 'Ana #2' #", 1);
+    let mut name = saved.clone();
+    name.name = "Bex".into();
+    assert_eq!(
+        edited_note(&quoted, &saved, &name).unwrap(),
+        one.replacen("splat_name: Ana #", "splat_name: Bex #", 1)
+    );
 }
 
 #[test]
@@ -329,6 +343,12 @@ fn a_discard_keeps_its_values_for_undo() {
         ("5x", Some(ana))
     );
     party.discard();
+    party.edit(Field::Level, "6");
+    assert!(
+        party.acts.of(ana).is_none(),
+        "the next change of Ana ends her Undo"
+    );
+    party.discard();
     party.add();
     party.edit(Field::Name, "Cal");
     party.discard();
@@ -369,6 +389,14 @@ fn an_outside_change_stays_until_the_dm_chooses() {
         "the old edit still waits"
     );
     party.keep_edits();
+    // The note changes once more after the choice: that change shows before Save.
+    let outside = outside.replace("value: 17", "value: 19");
+    std::fs::write(&file, &outside).unwrap();
+    party.save();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    let shown = party.on_disk(party.form.as_ref().unwrap());
+    assert!(matches!(shown, OnDisk::Changed(form) if form.armor_class == "19"));
+    party.keep_edits();
     party.save();
     let after = std::fs::read_to_string(&file).unwrap();
     assert_eq!(after, outside.replace("level: 2", "level: 5"));
@@ -387,6 +415,12 @@ fn an_outside_change_stays_until_the_dm_chooses() {
         }
         party.save();
         assert!(party.dirty() && party.save_state().unwrap().conflict);
+        let now = party.on_disk(party.form.as_ref().unwrap());
+        assert_eq!(
+            matches!(now, OnDisk::Gone),
+            fault == 0,
+            "a note that is there is not gone"
+        );
         party.discard();
         assert!(party.form.is_none());
         undo(&mut party, ana);
@@ -401,8 +435,13 @@ fn an_outside_change_stays_until_the_dm_chooses() {
     assert!(!file.exists());
     party.keep_edits();
     party.save();
-    assert!(!party.dirty() && file.exists());
-    assert_eq!(party.members()[0].form.level, "6");
+    assert!(!party.dirty());
+    let back = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        back,
+        after.replace("level: 5", "level: 6"),
+        "the same note, with its words"
+    );
 }
 
 /// An unfinished form survives a restart, and a finished Save retires it. A note with `\r\n`
@@ -475,6 +514,10 @@ fn a_delete_waits_for_a_change_and_its_undo_writes_the_same_bytes() {
     assert!(undo(&mut party, ana).is_some());
     assert_eq!(std::fs::read(&file).unwrap(), b"Other words.\n");
     std::fs::remove_file(&file).unwrap();
+    // Another campaign has its own results. Ana's Undo waits for her campaign.
+    party.sync(None);
+    assert!(party.acts.is_empty());
+    party.sync(Some((Uuid::from_u128(1), root.path().to_path_buf())));
     assert_eq!(undo(&mut party, ana), None);
     assert_eq!(std::fs::read(&file).unwrap(), outside);
     assert_eq!(party.members().len(), 1, "Bex stays deleted");

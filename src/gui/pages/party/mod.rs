@@ -46,7 +46,7 @@ pub struct State {
     run_room: std::rc::Rc<std::cell::Cell<Pixels>>,
     pub(crate) open: HashSet<String>,
     spell: HashMap<Uuid, String>,
-    technical: sheet::Kept<String, String>,
+    technical: sheet::Kept<(String, u64), String>,
     spells: sheet::Kept<(Revision, Uuid, String), splat_party::party::SheetEntry>,
     hovered_bar: Option<ElementId>,
     pub(crate) members: list::Ribbon,
@@ -225,7 +225,7 @@ fn footer(
             lines.push(Message::new(Tone::Error, words));
         }
     }
-    for (id, path) in &reader.conflicts {
+    for (id, conflict) in &reader.conflicts {
         let name = reader.member_name(id);
         let next = if connected {
             "Replacing"
@@ -239,12 +239,12 @@ fn footer(
         if !connected {
             message = message.action(connect("party-connect-to-replace", cx));
         }
-        message = message.action(show("conflict-show", id, path));
+        message = message.action(show("conflict-show", id, &conflict.path));
         if connected {
-            let (key, shown) = (id.clone(), path.clone());
+            let (key, shown) = (id.clone(), conflict.path.clone());
             let button = ElementId::Name(format!("party-replace-{id}").into());
             let button = Button::destructive(button, "Replace with D&D Beyond sheet")
-                .blocked(reader.force_waiting().then_some("Waiting for D&D Beyond."));
+                .blocked(conflict.replacing.then_some("Waiting for D&D Beyond."));
             message = message.action(button.on_click(kit::clicked(cx, move |root| {
                 root.app.party.reader.replace_conflict(&key, &shown);
             })));

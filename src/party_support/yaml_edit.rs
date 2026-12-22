@@ -73,7 +73,10 @@ fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
         let after = |at: &usize| matches!(rest[at + 1..].chars().next(), None | Some(' '));
         let colon = rest.find(':').filter(after);
         let raw = &rest[colon.map_or(rest.len(), |at| at + 1)..];
-        let value = raw[..raw.find(" #").unwrap_or(raw.len())].trim();
+        // The comment starts at the first ` #` that is not inside a quoted value.
+        let mut cuts = raw.match_indices(" #").map(|(at, _)| &raw[..at]);
+        let whole = |value: &&str| serde_yaml_ng::from_str::<Value>(value).is_ok();
+        let value = cuts.find(whole).unwrap_or(raw).trim();
         let at = start + bare.len() - raw.trim_start().len();
         Some(Line {
             span: start..start + len,

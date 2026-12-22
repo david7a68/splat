@@ -709,7 +709,7 @@ impl CombatSync {
             } else if first {
                 CHANGED_WHILE_OFF
             } else if now.is_none() {
-                "This resource is no longer on the sheet."
+                "This is no longer on the sheet, or Splat cannot read it there."
             } else if editable_again {
                 "This sheet is editable again. Choose which values to keep."
             } else if before != now && before != local && went != now {
@@ -762,7 +762,7 @@ impl CombatSync {
                     busy,
                     keep_blocked: busy.or_else(|| {
                         let gone = sheet.is_none() && !read_only;
-                        gone.then_some("The sheet no longer has this.")
+                        gone.then_some("Splat cannot read this on the sheet.")
                     }),
                 }
             })

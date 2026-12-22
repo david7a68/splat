@@ -555,6 +555,59 @@ fn null_counters_are_zero_but_missing_or_invalid_values_are_not_invented() {
     let missing = Remote::from_raw(1, 20, &json!({"id": 1})).unwrap();
     assert!(!missing.groups.contains_key("hp"));
     assert!(read((-1).into()).is_err());
+
+    // One strange value stops its own group and names it. The other groups stay.
+    for (key, name, change) in [
+        (
+            "slots",
+            "Spell slots",
+            json!({"spellSlots": [{"level": 1}, {"level": 2, "used": 1}]}),
+        ),
+        (
+            "pact",
+            "Pact slots",
+            json!({"pactMagic": [{"level": 2, "used": null}]}),
+        ),
+        (
+            "conditions",
+            "Conditions",
+            json!({"conditions": [{"id": 11, "level": null}, {"id": 99, "level": null}]}),
+        ),
+        (
+            "conditions",
+            "Conditions",
+            json!({"conditions": [{"id": 4, "level": null}]}),
+        ),
+        ("inspiration", "Inspiration", json!({"inspiration": "yes"})),
+        ("currency", "Coins", json!({"currencies": {"gp": 3}})),
+        (
+            "item/8",
+            "Wand",
+            json!({"inventory": [{"id": 8, "quantity": null, "definition": {"name": "Wand"}}]}),
+        ),
+    ] {
+        let mut sync = CombatSync::default();
+        sync.start();
+        let mut sheet = full_sheet(true);
+        sheet["spellSlots"] = json!([{"level": 1, "used": 0}, {"level": 2, "used": 1}]);
+        sheet["pactMagic"] = json!([{"level": 2, "used": 1}]);
+        sheet["conditions"] = json!([]);
+        sync.simulate_sheet(123, 30, &sheet);
+        assert!(sync.values().contains_key(key) && sync.editor().unwrap().unread.is_none());
+        sheet
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        sync.simulate_sheet(123, 30, &sheet);
+        assert!(
+            !sync.values().contains_key(key) && sync.values().contains_key("hp"),
+            "{key}"
+        );
+        let words = sync.editor().unwrap().unread.unwrap();
+        assert!(words.ends_with(&format!(": {name}.")), "{words}");
+        let target = json!({"level1": 0});
+        assert!(mutations(sync.remote.as_ref().unwrap(), key, &target).is_err());
+    }
 }
 #[test]
 fn a_restarted_sheet_owns_only_its_new_reply() {
@@ -756,25 +809,23 @@ fn refresh_preserves_unsent_edits_and_blocks_external_conflicts() {
     );
 }
 fn full_remote(can_edit: bool) -> Remote {
-    Remote::from_raw(
-        123,
-        30,
-        &json!({
-            "id": 123, "canEdit": can_edit, "removedHitPoints": 30, "temporaryHitPoints": 0,
-            "inspiration": null, "bonusHitPoints": null,
-            "currencies": {"cp": 1, "sp": 2, "ep": 0, "gp": 40, "pp": null},
-            "inventory": [
-                {"id": 7, "quantity": 20, "definition": {"name": "Arrows"}},
-                {"id": 8, "quantity": 1, "limitedUse": {"maxUses": 7, "numberUsed": 2}, "definition": {"name": "Wand of Magic Missiles"}}
-            ],
-            "creatures": [{"id": 9, "name": "", "removedHitPoints": 3, "temporaryHitPoints": null, "definition": {"name": "Wolf", "averageHitPoints": 11}}],
-            "classes": [
-                {"id": 50, "level": 3, "hitDiceUsed": 1, "definition": {"name": "Fighter", "hitDice": 10}},
-                {"id": 51, "level": 2, "hitDiceUsed": null, "definition": {"name": "Wizard", "hitDice": 6}}
-            ]
-        }),
-    )
-    .unwrap()
+    Remote::from_raw(123, 30, &full_sheet(can_edit)).unwrap()
+}
+fn full_sheet(can_edit: bool) -> Value {
+    json!({
+        "id": 123, "canEdit": can_edit, "removedHitPoints": 30, "temporaryHitPoints": 0,
+        "inspiration": null, "bonusHitPoints": null,
+        "currencies": {"cp": 1, "sp": 2, "ep": 0, "gp": 40, "pp": null},
+        "inventory": [
+            {"id": 7, "quantity": 20, "definition": {"name": "Arrows"}},
+            {"id": 8, "quantity": 1, "limitedUse": {"maxUses": 7, "numberUsed": 2}, "definition": {"name": "Wand of Magic Missiles"}}
+        ],
+        "creatures": [{"id": 9, "name": "", "removedHitPoints": 3, "temporaryHitPoints": null, "definition": {"name": "Wolf", "averageHitPoints": 11}}],
+        "classes": [
+            {"id": 50, "level": 3, "hitDiceUsed": 1, "definition": {"name": "Fighter", "hitDice": 10}},
+            {"id": 51, "level": 2, "hitDiceUsed": null, "definition": {"name": "Wizard", "hitDice": 6}}
+        ]
+    })
 }
 #[test]
 fn inspiration_bonus_purse_items_companions_and_hit_dice_are_read_with_their_identities() {

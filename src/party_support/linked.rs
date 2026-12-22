@@ -23,6 +23,10 @@ impl SheetOwner {
         })
     }
 
+    fn object(self) -> String {
+        format!("{}-{}", self.campaign, self.character)
+    }
+
     fn available(self, reader: &crate::party_sync::Reader) -> bool {
         let id = self.character.to_string();
         Self::of(reader, &id) == Some(self) && reader.sheets.contains_key(&id)
@@ -125,10 +129,12 @@ impl Party {
         Some(&self.linked.get(&owner)?.sync)
     }
 
+    /// For the DM's next act on this sheet, which ends the result of the last.
     pub fn editor_mut(&mut self, owner: SheetOwner) -> Option<&mut CombatSync> {
         if self.selected_owner() != Some(owner) || self.by_hand.form.is_some() {
             return None;
         }
+        self.acts.changed(owner.object());
         Some(&mut self.linked.get_mut(&owner)?.sync)
     }
 
@@ -353,8 +359,7 @@ impl Party {
         let name = sheet.name.clone();
         let words = format!("Discarded unsent sheet changes for “{name}”.");
         let undo = format!("Undo discard {name}");
-        let object = format!("{}-{}", owner.campaign, owner.character);
-        self.acts.done(object, words, undo, move |party| {
+        self.acts.done(owner.object(), words, undo, move |party| {
             let restored = party.restore_edits(owner, name.clone(), edits.clone());
             let other = || format!("{name} has other unsent changes.");
             restored.then_some(()).ok_or_else(other)

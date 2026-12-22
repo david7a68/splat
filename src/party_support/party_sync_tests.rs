@@ -84,8 +84,8 @@ fn switching_campaign_closes_workers_and_discards_late_replies() {
     );
     assert_eq!(alive.strong_count(), 0);
     assert!(
-        tx.send(Event::Stored(Stored::Roster, Err("late".into())))
-            .is_err()
+        tx.send(Event::Roster(Ok(Vec::new()))).is_err(),
+        "only the reader stores a roster, so a late one is not stored"
     );
 }
 #[test]
@@ -170,15 +170,16 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
     let b = HEROES[1].snapshot().unwrap();
     let other = b.definition.splat_name.clone();
     party.reader.members = vec![Member::from(&a), Member::from(&b)];
+    let old_roster = party.reader.members.clone();
     let mut corrected = a.clone();
     corrected.definition.splat_name = "Corrected".into();
-    corrected.source.raw_fetched_at += 1;
     party
         .reader
         .sheets
         .insert(a.source.character_id.clone(), Arc::new(a.clone()));
     party.take_read(corrected.clone());
     let cached = a.clone();
+    tx.send(Event::Roster(Ok(old_roster))).unwrap();
     for sheet in [a, b] {
         tx.send(Event::Sheet(
             sheet.source.character_id.clone(),
@@ -193,7 +194,7 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
             party.sheet(id).unwrap().definition.splat_name.as_str()
         )),
         [("Corrected", "Corrected"), (other.as_str(), other.as_str())],
-        "a delayed batch updates only the other sheet"
+        "a read that started earlier updates only the other sheet, also in the same second"
     );
     assert!(
         party.reader.online_ids.contains(HEROES[0].id),
@@ -247,6 +248,11 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
         since: now - 120,
         until: now + 300,
     };
+    reader.simulate_roster(vec![Member::from(&*record)]);
+    reader.poll();
+    reader.wait_for_load();
+    let no_cache = "Test builds have no character cache.";
+    assert_eq!(reader.warnings.remove(&Stored::Roster).unwrap(), no_cache);
     // Another computer holds the turn. An out-of-date answer that says this computer
     // saves does not count: the save asks the note.
     crate::sheet_writer::hold(campaign.path(), &turn(7, "Desk"));
@@ -258,7 +264,8 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert!(reader.sheet(&id).unwrap().same_sheet(&record));
     // A manual refresh may publish even while Desk holds the turn.
     let scope = reader.scope.clone().unwrap();
-    reader.save(record.clone(), SheetRead::Refresh);
+    let refreshed = || Job::Sheet(record.clone(), SheetRead::Refresh);
+    reader.save(refreshed());
     reader.wait_for_load();
     assert_eq!(saved(campaign.path()), 1);
     let path = record.campaign_path(campaign.path());
@@ -303,7 +310,7 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
         splat_campaign::file_batch::write(&path, Some(published.as_bytes()), edited.as_bytes()),
         Ok(())
     ));
-    reader.save(record.clone(), SheetRead::Refresh);
+    reader.save(refreshed());
     reader.wait_for_load();
     assert!(reader.conflicts.contains_key(&id));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
@@ -327,7 +334,7 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert!(!replaced.contains("my own text"), "{replaced}");
     // A campaign that closed gets no save that still waits.
     reader.alive = Arc::default();
-    reader.save(record.clone(), SheetRead::Refresh);
+    reader.save(refreshed());
     assert!(reader.saver.take().unwrap().events.recv().is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), replaced);
 }
@@ -406,29 +413,7 @@ fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
     assert!(taken(&mut reader).is_empty());
 }
 #[test]
-fn replacing_one_characters_sheet_keeps_the_other_characters_edits() {
-    let mut reader = Reader::default();
-    reader
-        .conflicts
-        .insert("12".into(), "/campaign/12.md".into());
-    reader
-        .conflicts
-        .insert("13".into(), "/campaign/13.md".into());
-    reader.force_read_character("12");
-    reader.force_read_character("missing");
-    assert_eq!(
-        reader.force.iter().map(String::as_str).collect::<Vec<_>>(),
-        ["12"]
-    );
-    assert!(reader.conflicts.contains_key("13"));
-
-    let failed = Failure::from("Not read.");
-    reader.take(Event::Sheet("13".into(), Box::new(Err(failed))));
-    assert!(reader.force_waiting(), "another sheet does not answer it");
-}
-
-#[test]
-fn a_warning_stays_until_the_same_thing_saves_and_force_reads_at_once() {
+fn a_warning_stays_until_the_same_thing_saves_and_a_replacement_reads_at_once() {
     let mut reader = Reader::default();
     reader.connection = live_rolls::Connection::Live;
     reader.last_check = Some(Instant::now());
@@ -447,10 +432,23 @@ fn a_warning_stays_until_the_same_thing_saves_and_force_reads_at_once() {
 
     reader.next = Some(Instant::now() + Duration::from_secs(600));
     assert!(!reader.wants_refresh(Instant::now()));
-    reader.force_read_character("12");
-    assert!(reader.force_waiting());
+    reader.replace_conflict("12", &path);
     assert!(reader.wants_refresh(Instant::now()));
-    assert_eq!(reader.force.iter().collect::<Vec<_>>(), ["12"]);
+    reader.take(Event::Sheet("13".into(), Box::new(Err("Not read.".into()))));
+    assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
+
+    // Another conflict asks for itself, and its question ends with its character.
+    let conflict = || Err(CampaignCopyError::Conflict(path.clone()));
+    reader.take(Event::Copy("14".into(), conflict()));
+    assert!(!reader.conflicts["14"].replacing);
+    reader.replace_conflict("14", &path);
+    let row = |id: &str| Member {
+        id: id.into(),
+        name: id.into(),
+        level: None,
+    };
+    reader.take(Event::Roster(Ok(vec![row("12"), row("13")])));
+    assert_eq!(reader.replacing().collect::<Vec<_>>(), ["12"]);
 
     reader.take(Event::Copy("12".into(), Ok(vec![path.clone()])));
     reader.take(Event::Copy("13".into(), Ok(Vec::new())));

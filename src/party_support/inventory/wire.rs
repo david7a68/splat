@@ -271,15 +271,15 @@ fn item(id: u64, raw: Value, attributes: Vec<Value>, in_use: bool) -> Result<(It
         || !definition.as_ref().is_some_and(known)
         || (bag && number(&raw["entityTypeId"]) != Some(CONTAINER));
     let in_use = in_use || raw["equipped"] == true || raw["isAttuned"] == true;
-    let coins = raw["currency"].as_object().into_iter().flatten();
+    let empty = |coins: &Value| {
+        let amounts = coins.as_object().map(|coins| coins.values());
+        amounts.is_some_and(|mut amounts| amounts.all(|n| *n == 0 || n.is_null()))
+    };
     let blocked = if invalid {
         Some("Check this item on D&D Beyond.")
     } else if in_use {
         Some("This item is in use. Release it on D&D Beyond first.")
-    } else if coins
-        .into_iter()
-        .any(|(_, coins)| *coins != 0 && !coins.is_null())
-    {
+    } else if !raw["currency"].is_null() && !empty(&raw["currency"]) {
         Some("Move the coins out of this container on D&D Beyond first.")
     } else {
         None
@@ -346,7 +346,7 @@ fn mutation(
             let body = json!({"id": item.id, "removeContainerContents": false});
             (Method::DELETE, "v5/inventory/item", body)
         }
-        Change::Leave(item, _) if item.whole_only() => return Err(super::CHANGED.into()),
+        Change::Leave(item, _) if item.whole_only() => return Err(super::changed(change.name())),
         Change::Leave(item, left) => {
             let body = json!({"id": item.id, "quantity": left});
             (Method::PUT, "v5/inventory/item/quantity", body)
@@ -511,17 +511,20 @@ mod tests {
         let mut coins = empty.clone();
         coins["id"] = json!(74);
         coins["currency"] = json!({"gp":1});
+        let mut strange = coins.clone();
+        strange["id"] = json!(76);
+        strange["currency"] = json!([{"gp":1}]);
         let mut loose = data["partyItems"][1].clone();
         loose["id"] = json!(75);
         loose["containerEntityId"] = json!(45);
         loose["containerEntityTypeId"] = json!(CAMPAIGN);
         let mappings = data["partyItems"].as_array_mut().unwrap();
-        mappings.extend([empty, coins, loose]);
+        mappings.extend([empty, coins, strange, loose]);
         mappings.reverse();
         let rows = inventory(serde_json::from_value(data).unwrap(), 45).unwrap();
         assert_eq!(
             rows.iter().map(|i| i.id).collect::<Vec<_>>(),
-            [75, 71, 72, 73, 74]
+            [75, 71, 72, 73, 74, 76]
         );
         assert_eq!(rows[0].location, None);
         assert_eq!(rows[1].name, "Blue bag #71");
@@ -530,6 +533,8 @@ mod tests {
         assert_eq!(rows[3].contents, Some(0));
         assert!(rows[3].blocked.is_none() && rows[3].can_store);
         assert!(!rows[3].can_adjust(), "even an empty bag is a container");
-        assert!(rows[4].blocked.is_some() && rows[4].can_store);
+        for coins in &rows[4..] {
+            assert!(coins.blocked.is_some() && coins.can_store);
+        }
     }
 }

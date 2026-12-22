@@ -322,6 +322,16 @@ fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, Stri
     {
         return Err(reason);
     }
+    let more = |class: &Value| {
+        let mut keys = class.as_mapping().into_iter().flat_map(Mapping::keys);
+        keys.any(|key| key != "name" && key != "level")
+    };
+    if changed(Field::Class) && facts.class.is_empty() && classes(&original).iter().any(more) {
+        let name = &original.name;
+        return Err(format!(
+            "The class of {name} has more details. Remove it in the note."
+        ));
+    }
     let one_class = classes(&original).len() == 1;
     if changed(Field::Level) {
         changes.push((vec!["splat_character", "level"], Some(facts.level())));
@@ -453,13 +463,16 @@ fn read(root: &Path) -> Read {
     read
 }
 
-pub fn two_notes(name: &str) -> String {
+fn two_notes(name: &str) -> String {
     format!("Two notes hold {name}. Keep one and delete the other.")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Draft {
     pub of: Option<(Uuid, String, String)>,
+    /// The DM chose to save the character again after its note went away.
+    #[serde(default)]
+    gone: bool,
     pub saved: Form,
     pub form: Form,
     pub locked: Option<String>,
@@ -484,6 +497,15 @@ impl Draft {
     }
 }
 
+/// The note of a draft now, next to the note as the draft read it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OnDisk<'a> {
+    Same,
+    Changed(&'a Form),
+    Gone,
+    Unreadable(&'a str),
+}
+
 #[derive(Default)]
 pub struct ByHand {
     draft_editor: recovery::Editor,
@@ -492,6 +514,8 @@ pub struct ByHand {
     pub selected: Option<Uuid>,
     pub form: Option<Draft>,
     pub acts: Acts<ByHand>,
+    /// The results of the other campaigns: an Undo can hold the only copy of the DM's words.
+    parked: BTreeMap<Option<Uuid>, Acts<ByHand>>,
     portraits_for: Option<(Option<u64>, Revision)>,
 }
 
@@ -525,10 +549,13 @@ impl ByHand {
 
     pub fn sync(&mut self, campaign: Option<(Uuid, PathBuf)>) {
         if campaign != self.root {
+            let id = |root: &Option<(Uuid, PathBuf)>| root.as_ref().map(|(id, _)| *id);
+            let shown = std::mem::take(&mut self.acts);
+            self.parked.insert(id(&self.root), shown);
+            self.acts = self.parked.remove(&id(&campaign)).unwrap_or_default();
             self.root = campaign;
             self.selected = None;
             self.form = None;
-            self.acts.clear();
             self.reload();
         }
     }
@@ -542,7 +569,7 @@ impl ByHand {
         }
         self.read.set(read);
         if let Some(draft) = self.form.as_ref().filter(|draft| !draft.dirty()) {
-            if self.changed_on_disk(draft)
+            if self.on_disk(draft) != OnDisk::Same
                 && let Some(id) = draft.id()
             {
                 self.select(id);
@@ -576,11 +603,25 @@ impl ByHand {
         self.members().iter().find(|member| member.id == id)
     }
 
-    fn changed_on_disk(&self, draft: &Draft) -> bool {
-        draft.of.as_ref().is_some_and(|(id, path, text)| {
-            let now = self.member(*id);
-            now.is_none_or(|now| now.path != *path || now.text != *text)
-        })
+    pub fn on_disk(&self, draft: &Draft) -> OnDisk<'_> {
+        let Some((id, path, text)) = &draft.of else {
+            return OnDisk::Same;
+        };
+        if let Some(now) = self.member(*id) {
+            let same = !draft.gone && now.path == *path && now.text == *text;
+            return if same {
+                OnDisk::Same
+            } else {
+                OnDisk::Changed(&now.form)
+            };
+        }
+        let mut faults = self.faults().iter();
+        let fault = faults.find(|fault| fault.copy_of == Some(*id) || fault.path == *path);
+        match fault {
+            Some(fault) => OnDisk::Unreadable(&fault.reason),
+            None if draft.gone => OnDisk::Same,
+            None => OnDisk::Gone,
+        }
     }
 
     pub fn save_state(&self) -> Option<Save<'static>> {
@@ -588,7 +629,7 @@ impl ByHand {
         Some(Save {
             changed: draft.dirty(),
             wrong: draft.form.check().err().map(|(_, words)| words.into()),
-            conflict: self.changed_on_disk(draft),
+            conflict: self.on_disk(draft) != OnDisk::Same,
             failed: draft.error.is_some(),
             saved: draft.written,
             ..Save::default()
@@ -611,6 +652,7 @@ impl ByHand {
             };
             self.form = Some(Draft {
                 of: None,
+                gone: false,
                 saved: form.clone(),
                 form,
                 error: None,
@@ -623,6 +665,7 @@ impl ByHand {
     pub fn select(&mut self, id: Uuid) {
         self.form = self.member(id).map(|member| Draft {
             of: Some((id, member.path.clone(), member.text.clone())),
+            gone: false,
             saved: member.form.clone(),
             form: member.form.clone(),
             error: None,
@@ -633,16 +676,18 @@ impl ByHand {
     }
 
     pub fn edit(&mut self, field: Field, words: &str) {
-        if let Some(draft) = &mut self.form {
-            words.clone_into(FIELDS[field as usize].4(&mut draft.form));
-            draft.error = None;
-        }
+        self.change(|form| words.clone_into(FIELDS[field as usize].4(form)));
     }
 
     pub fn set_guest(&mut self, guest: bool) {
+        self.change(|form| form.guest = guest);
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Form)) {
         if let Some(draft) = &mut self.form {
-            draft.form.guest = guest;
+            change(&mut draft.form);
             draft.error = None;
+            self.acts.changed(draft.key());
         }
     }
 
@@ -670,17 +715,19 @@ impl ByHand {
         }
     }
 
+    /// The DM saw the note as it is in `read`. Save meets a change after that.
     pub fn keep_edits(&mut self) {
-        self.reload();
         let Some(mut old) = self.form.take() else {
             return;
         };
-        let Some(id) = old.id().filter(|id| self.member(*id).is_some()) else {
-            old.of = old.of.filter(|(id, ..)| self.copies(*id));
+        let on_disk = self.on_disk(&old);
+        if let (OnDisk::Changed(_), Some(id)) = (on_disk, old.id()) {
+            self.select(id);
+        } else {
+            old.gone |= on_disk == OnDisk::Gone;
             self.form = Some(old);
             return;
-        };
-        self.select(id);
+        }
         if let Some(draft) = &mut self.form {
             for (.., slot) in &FIELDS {
                 if slot(&mut old.form) != slot(&mut old.saved) {
@@ -724,7 +771,7 @@ impl ByHand {
         }
     }
 
-    pub fn copies(&self, id: Uuid) -> bool {
+    fn copies(&self, id: Uuid) -> bool {
         self.faults().iter().any(|fault| fault.copy_of == Some(id))
     }
 
@@ -775,7 +822,7 @@ impl ByHand {
         let planned = match &draft.of {
             None => new_note(&draft.form).map(|(path, text)| (path, None, text)),
             Some((_, path, old)) => edited_note(old, &draft.saved, &draft.form)
-                .map(|text| (path.clone(), Some(old.as_str()), text)),
+                .map(|text| (path.clone(), (!draft.gone).then_some(old.as_str()), text)),
         };
         #[allow(
             clippy::disallowed_methods,
@@ -786,8 +833,6 @@ impl ByHand {
         });
         match written {
             Ok((entry, _)) => {
-                self.acts.changed(draft.key());
-                self.acts.changed(entry.id);
                 self.reload();
                 self.select(entry.id);
                 if let Some(draft) = &mut self.form {
