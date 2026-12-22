@@ -354,8 +354,7 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
 ### The kit
 
 Start with the layout that matches the task. The [interactive kit gallery](development.md#kit-gallery)
-shows working controls, a list with its editor and preview, and settings with a save row.
-The examples use sample data and the same parts as the app.
+shows working controls, and a list with its editor, on sample data.
 
 - Supply the title, context and actions to a page header. The header aligns the first visible mark and
   moves the actions together when the width changes.
@@ -7342,7 +7341,7 @@ an accessible name and a tooltip.
   calls under any `allow`.
 - The GUI tests (`devenv shell -- gui-test`, [Development](development.md#gui-tests)) drive each page
   through the harness and write captures. The [kit gallery](development.md#kit-gallery) shows controls and
-  complete layouts. No test compares the captures: look at each capture that a change can affect, at each
+  a list with its editor. No test compares the captures: look at each capture that a change can affect, at each
   size it is taken.
 - An app control or text over a scroll bar or a column splitter is an app fault, because the press there
   belongs to the bar or splitter. Fix the clearance; no review may accept it.
