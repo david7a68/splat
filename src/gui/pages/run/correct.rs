@@ -100,7 +100,7 @@ pub(super) fn conditions(
     let add = kit::Button::secondary("run-other-effect-add", "Add")
         .density(Density::Read)
         .blocked(empty.then_some("Type an effect first."))
-        .on_click(on_run(cx, move |run| run.submit_effect(&key, false)));
+        .on_click(on_run(cx, move |run| run.submit_effect(&key)));
     let words = ("run-other-effect", "Other effect…", false);
     let mut field = super::dock::effect_field(run, index, words, cx).into_iter();
     kit::v_flex()

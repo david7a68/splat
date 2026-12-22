@@ -349,14 +349,14 @@ impl Part {
 }
 
 /// The states that always show, the conditions, and the facts that show when there is room.
-struct States {
+pub(super) struct States {
     first: Vec<Part>,
     conditions: Vec<Vec<Part>>,
     last: Vec<Part>,
 }
 
 impl States {
-    fn new(run: &Run, index: usize) -> Self {
+    pub(super) fn new(run: &Run, index: usize) -> Self {
         let c = colors();
         let p = &run.state().participants[index];
         let who = p.shown_name();
@@ -451,12 +451,16 @@ impl States {
         }
     }
 
-    fn words(&self) -> Vec<String> {
-        let one = |part: &Part| part.words.clone();
-        let whole = |parts: &Vec<Part>| parts.iter().map(one).collect::<Vec<_>>().join(" ");
-        let words = self.first.iter().map(one);
-        let words = words.chain(self.conditions.iter().map(whole));
-        words.chain(self.last.iter().map(one)).collect()
+    pub(super) fn colored(self) -> impl Iterator<Item = (String, Hsla)> {
+        let whole = |mut parts: Vec<Part>| {
+            let words: Vec<_> = parts.iter().map(|part| part.words.clone()).collect();
+            parts.truncate(1);
+            parts.pop().map(|part| (words.join(" "), part.color))
+        };
+        let one = |part: Part| (part.words, part.color);
+        let words = self.first.into_iter().map(one);
+        let words = words.chain(self.conditions.into_iter().filter_map(whole));
+        words.chain(self.last.into_iter().map(one))
     }
 
     fn fitted(self, who: &str, room: Pixels, scale: RunScale, window: &Window) -> Vec<Part> {
@@ -713,10 +717,7 @@ fn half_mark(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
                 mark.child(kit::icon(icons::OK, Type::Heading, c.accent))
             }
         })
-        .on_click(alone(on_row(cx, p, |run, index| {
-            let key = run.state().participants[index].key.clone();
-            run.toggle_half(&key);
-        })))
+        .on_click(alone(on_row(cx, p, Run::toggle_half)))
         .with_tooltip(format!("{action}{key_hint}."));
     let name = format!("Half damage for {}", p.name);
     kit::named_target(mark, gpui::Role::CheckBox, name).into_any_element()
@@ -959,9 +960,9 @@ fn row(
         .map_or(px(0.0), |words| {
             (theme::S + measure::width(window, Type::Small, words)).min(room * 0.5)
         });
-    let states = States::new(run, index);
-    let state_words = states.words();
-    let parts = states.fitted(&shown, room - taken, scale, window);
+    let words = States::new(run, index).colored();
+    let state_words: Vec<String> = words.map(|(words, _)| words).collect();
+    let parts = States::new(run, index).fitted(&shown, room - taken, scale, window);
     let has_states = !parts.is_empty();
     let states = has_states.then(|| draw_states(p, parts, scale, live, cx));
     let result = result.map(|words| badge(run, index, words));

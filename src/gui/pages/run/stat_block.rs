@@ -125,59 +125,39 @@ pub(super) fn render(
 }
 
 pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElement> {
-    let c = colors();
+    let color = colors().participant.changed;
     let origin = view::change_origin(p);
     let changes = p.changes.as_ref().filter(|_| p.stat_changes());
     if origin.is_none() && changes.is_none() {
         return None;
     }
-    let own = ["Maximum HP", "AC", "Initiative bonus"];
-    let shown = |row: &Row| {
-        !(above_stat_block && own.contains(&row.label))
-            && !(p.npc_identity() && row.label == "Name")
-    };
-    let rows = changes.map(|changes| changes.overrides.rows(&changes.base));
-    let rows = rows.into_iter().flatten().filter(shown);
-    let (by_hand, applied): (Vec<_>, Vec<_>) = rows.partition(|row| row.by_hand);
-    let line = |row: &Row| {
-        let ty = if row.by_hand { Type::Body } else { Type::Small };
-        let preview = view::change_preview(row);
-        let name = format!("{}: {preview}", row.label);
-        let line = kit::flex_row()
-            .flex_wrap()
-            .child(kit::text(ty, c.muted, format!("{}: ", row.label)))
-            .child(kit::text(ty, c.participant.changed, preview));
-        kit::target(line, name)
-    };
-    let mut block = kit::v_flex().gap(theme::XS);
-    if above_stat_block && !by_hand.is_empty() {
-        let short = |row: &Row| {
-            let value = row.changed.split(" on each").next().unwrap_or(&row.changed);
-            let value = value.split(" (").next().unwrap_or(value);
-            let label = row.label.trim_end_matches(" bonus").to_lowercase();
-            format!("{label} {value}")
-        };
-        let list: Vec<_> = by_hand.iter().map(short).collect();
-        let words = format!("Add by hand: {}", list.join(", "));
-        let line = kit::text(Type::Body, c.participant.changed, words.clone());
-        block = block.child(kit::target(line, words));
-    }
-    block = block.children(origin.map(kit::secondary_text));
-    if changes.is_some() {
+    let mut block = kit::v_flex()
+        .gap(theme::XS)
+        .children(origin.map(kit::secondary_text));
+    if let Some(changes) = changes {
         let from = p.added_from.as_ref().filter(|from| !from.group.is_empty());
         let words = from.map_or_else(
             || "Changed".to_owned(),
             |from| format!("Changed · arrived with {}", from.group),
         );
-        let status = kit::Status::new(icons::CHANGED, words, c.participant.changed);
-        block = block.child(kit::status(&status));
-        if !above_stat_block && !by_hand.is_empty() {
-            block = block
-                .children(by_hand.iter().map(line))
-                .child(kit::gap(theme::S));
+        block = block.child(kit::status(&kit::Status::new(icons::CHANGED, words, color)));
+        let own = ["Maximum HP", "AC", "Initiative bonus"];
+        let rows = changes.overrides.rows(&changes.base).into_iter();
+        let rows: Vec<Row> = rows
+            .filter(|row| !(above_stat_block && own.contains(&row.label)))
+            .filter(|row| !(p.npc_identity() && row.label == "Name"))
+            .collect();
+        for row in &rows {
+            let ty = if row.by_hand { Type::Body } else { Type::Small };
+            let preview = view::change_preview(row);
+            let name = format!("{}: {preview}", row.label);
+            let line = kit::flex_row()
+                .flex_wrap()
+                .child(kit::text(ty, colors().muted, format!("{}: ", row.label)))
+                .child(kit::text(ty, color, preview));
+            block = block.child(kit::target(line, name));
         }
-        block = block.children(applied.iter().map(line));
-        if !above_stat_block && !by_hand.is_empty() {
+        if rows.iter().any(|row| row.by_hand) {
             block = block.child(kit::secondary_text(splat::content::overrides::BY_HAND));
         }
         block = block.child(kit::gap(theme::S));

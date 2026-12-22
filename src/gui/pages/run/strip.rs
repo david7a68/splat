@@ -8,7 +8,6 @@ use gpui::{
     div,
 };
 use kit::WithTooltip as _;
-use splat_party::combat_sync::SyncState;
 use theme::{Density, Type, colors};
 
 pub(crate) fn back_label(run: &Run) -> &'static str {
@@ -39,15 +38,9 @@ pub(crate) fn render_strip(
     let reminders = run.turn_reminders();
     let stopped = run.sync_stopped();
     let unsaved = run.save_problem();
-    let mut syncs = run.syncs().values();
-    let problem = unsaved.is_some()
-        || syncs.any(|sync| matches!(sync.state(), SyncState::Conflict | SyncState::Error));
-    let share = room
-        / if problem && reminders.is_some() {
-            10.0
-        } else {
-            4.0
-        };
+    let review = super::header::review_link(run, "run-strip-conflict", room / 6.0, window, cx);
+    let tight = review.is_some() || unsaved.is_some();
+    let share = room / if tight { 10.0 } else { 4.0 };
     let refusal = run
         .undo_refused()
         .filter(|_| running)
@@ -69,13 +62,6 @@ pub(crate) fn render_strip(
             format!("Current turn: {turn}"),
         )
     });
-    let nobody = (running && run.state().nobody_present()).then(|| {
-        super::cut(
-            "run-strip-empty",
-            line(Type::Strong, c.result.warning, "Nobody present".into()),
-            NOBODY_PRESENT.into(),
-        )
-    });
     let next = run.next_name().filter(|_| running).map(|next| {
         let words = format!("Next: {next}");
         super::cut(
@@ -84,25 +70,14 @@ pub(crate) fn render_strip(
             words,
         )
     });
-    let review = super::header::review_link(run, "run-strip-conflict", share, window, cx);
-    let busy = review.is_some() || unsaved.is_some() || refusal.is_some();
-    let middle = if busy || stopped || reminders.is_some() {
+    let middle = if tight || stopped || refusal.is_some() || reminders.is_some() {
         div().flex_1().into_any_element()
     } else {
         crate::gui::live_rolls::space(&root.app.party.reader, cx).into_any_element()
     };
     let stopped = (stopped && !root.app.party.sync_stopped)
         .then(|| kit::status(&kit::Status::of(&party::SyncStopped::rail())));
-    let unsaved = unsaved.map(|why| {
-        let word = crate::design::save_row::SaveWord::NotSaved.status();
-        kit::target(
-            div()
-                .id("run-strip-save")
-                .child(kit::status(&kit::Status::of(&word)))
-                .with_tooltip(why.clone()),
-            why,
-        )
-    });
+    let unsaved = unsaved.map(|_| super::save_status(run));
     let refusal = refusal.map(|words| {
         super::cut(
             "run-strip-not-undone",
@@ -162,7 +137,6 @@ pub(crate) fn render_strip(
         .child(super::cut("run-strip-encounter", name, run.name.clone()))
         .child(kit::text(Type::Strong, c.text, run.state_words(false)).flex_none())
         .children(turn)
-        .children(nobody)
         .children(next)
         .child(middle)
         .children(review)

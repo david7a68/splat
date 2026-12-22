@@ -202,14 +202,7 @@ pub(super) fn live(
         Some(p) => {
             let name = p.shown_name();
             let whole = format!("{name}\u{2019}s turn");
-            let fits =
-                |size, words: &str| measure::width_at(window, Type::Title, size, words) <= room;
-            let size = if fits(size, &name) {
-                size
-            } else {
-                px(scale.name)
-            };
-            let words = if fits(size, &whole) {
+            let words = if measure::width_at(window, Type::Title, size, &whole) <= room {
                 whole.clone()
             } else {
                 measure::fit_name_at(window, Type::Title, size, &name, room)
@@ -289,26 +282,13 @@ fn notices(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let warning = |id: &'static str, words: &'static str, whole: &'static str| {
-        div()
-            .id(id)
+    let recording = run.recording_notice.map(|whole| {
+        let status = kit::Status::new(icons::WARN, "Recording silence", c.result.warning);
+        let status = div()
+            .id("run-recording-silence")
             .flex_none()
-            .child(kit::status(&kit::Status::new(
-                icons::WARN,
-                words,
-                c.result.warning,
-            )))
-            .with_tooltip(whole)
-    };
-    let recording = run
-        .recording_notice
-        .map(|whole| warning("run-recording-silence", "Recording silence", whole));
-    let nobody = run.state().nobody_present().then(|| {
-        warning(
-            "run-nobody-present",
-            "No participants are present",
-            NOBODY_PRESENT,
-        )
+            .child(kit::status(&status));
+        status.with_tooltip(whole)
     });
     let half = width / 2.0;
     let reminder = run
@@ -325,7 +305,6 @@ fn notices(
         .flex_1()
         .min_w_0()
         .children(recording)
-        .children(nobody)
         .children(sync_alert(
             run,
             width * 0.55 - theme::ICON_SLOT - theme::XL,

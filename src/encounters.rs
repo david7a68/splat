@@ -5134,7 +5134,7 @@ impl Encounters {
             OpenFight::Going => Err(BLOCKED_BY_RUN.to_owned()),
             OpenFight::Ended => {
                 let run = self.run.as_mut().expect("an open run");
-                run.try_close_run()?;
+                run.close_run()?;
                 self.close_shown_run(active, false);
                 Ok(())
             }

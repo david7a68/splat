@@ -1,15 +1,12 @@
 //! The fight: the header, the roster with its messages, and the panel beside it. With Lookup or
 //! Notes in the panel's place, the actions and the amount go below the roster.
-use super::{Side, arrivals, dock, footer, header, on_run, panel, roster};
-use crate::encounter_run::{FocusTarget, Panel, Run};
-use crate::gui::{SplatRoot, icons, kit, theme};
+use super::{Side, arrivals, dock, footer, header, panel, roster};
+use crate::encounter_run::{FocusTarget, Panel};
+use crate::gui::{SplatRoot, kit, theme};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Window,
     div, prelude::*, px,
 };
-use theme::{Density, Type, colors};
-
-const OVERFLOW_LINE: f32 = 22.0;
 
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -44,12 +41,6 @@ pub(super) fn render(
     let total = plan.height * order.len() as f32;
     let drawn = f32::from(handle.bounds().size.height);
     let shown = if drawn > 1.0 { drawn } else { guess };
-    let overflow = total > shown + 1.0;
-    let view = if overflow {
-        ((shown - OVERFLOW_LINE + 2.0) / plan.height).floor() * plan.height
-    } else {
-        shown
-    };
     let resized = std::mem::replace(&mut root.pages.run.roster_room, shown) != shown;
     if reveal || resized {
         let place = |row| order.iter().position(|index| *index == row);
@@ -58,20 +49,14 @@ pub(super) fn render(
             let next = run.next_up().and_then(place) == Some(at + 1);
             let bottom = top + plan.height * if next { 2.0 } else { 1.0 };
             let now = -f32::from(handle.offset().y);
-            let least = ((bottom - view) / plan.height).ceil() * plan.height;
-            let wanted = now.max(least).min(top).clamp(0.0, (total - view).max(0.0));
+            let least = ((bottom - shown) / plan.height).ceil() * plan.height;
+            let wanted = now.max(least).min(top).clamp(0.0, (total - shown).max(0.0));
             if (wanted - now).abs() > 0.5 {
                 handle.set_offset(gpui::point(px(0.0), px(-wanted)));
             }
         }
     }
     let rows = plan.rows(root, run, &order, &handle, shown, true, window, cx);
-    let overflow = overflow
-        .then(|| overflow_line(run, &order, plan.height, view, &handle))
-        .flatten();
-    let rows = div()
-        .when(overflow.is_some(), |rows| rows.pb(px(shown - view)))
-        .child(rows);
     let messages = footer::notes("run-messages", run.notes(), cx);
     let list = arrivals::drop_zone(
         kit::v_flex().flex_1().min_h_0().track_focus(&focus),
@@ -87,15 +72,7 @@ pub(super) fn render(
         .child(header::live(run, &root.app.party.reader, width, window, cx))
         .child(plan.labels(order.len()))
         .child(kit::layer::scroll_room_start(px(0.)))
-        .child(
-            kit::v_flex()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(list)
-                .children(overflow),
-        )
-        .children(notice(run, cx))
+        .child(list)
         .children(kit::panes::message_footer("run-roster", messages))
         .child(kit::layer::room_end())
         .when(compact, |page| {
@@ -114,72 +91,4 @@ pub(super) fn render(
                 .child(dock::render(run, Panel::Reference, width, cx))
         });
     super::with_panel(root, Side::Live, main, (room, reading), window, cx)
-}
-
-fn overflow_line(
-    run: &Run,
-    order: &[usize],
-    height: f32,
-    view: f32,
-    handle: &gpui::ScrollHandle,
-) -> Option<AnyElement> {
-    let c = colors();
-    let top = -f32::from(handle.offset().y);
-    let hidden = |out: &dyn Fn(f32) -> bool| -> Vec<usize> {
-        let rows = order.iter().enumerate();
-        rows.filter(|(at, _)| out(*at as f32 * height))
-            .map(|(_, index)| *index)
-            .collect()
-    };
-    let above = hidden(&|start| start < top - 1.0);
-    let below = hidden(&|start| start + height > top + view + 1.0);
-    let words = run.overflow_words(&above, &below)?;
-    Some(
-        div()
-            .id("run-roster-overflow")
-            .absolute()
-            .bottom_0()
-            .flex()
-            .items_center()
-            .h(px(OVERFLOW_LINE))
-            .w_full()
-            .bg(c.page)
-            .border_t(theme::HAIRLINE_WIDTH)
-            .border_color(c.hairline)
-            .child(kit::text::one_line(Type::Small, c.muted, words))
-            .into_any_element(),
-    )
-}
-
-fn notice(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let whole = run.notice.clone()?;
-    let (tone, words) = match &run.notice_summary {
-        Some(summary) => (kit::Tone::Warning, summary.clone()),
-        None => (kit::Tone::Success, whole.clone()),
-    };
-    let log = kit::Button::quiet("run-live-notice-log", "Log")
-        .density(Density::Read)
-        .on_click(on_run(cx, |run| {
-            run.page.show(Panel::Log);
-            run.page.wants_side_closed = true;
-        }));
-    let dismiss = kit::IconButton::new("run-live-notice-dismiss", icons::CLOSE, "Dismiss")
-        .on_click(on_run(cx, |run| {
-            run.notice = None;
-            run.notice_summary = None;
-            run.page.return_to_side();
-        }));
-    let message = kit::Message::new(tone, words)
-        .small()
-        .whole("run-live-notice-words", whole)
-        .action(log)
-        .dismiss(dismiss);
-    Some(
-        div()
-            .id("run-live-notice")
-            .flex_none()
-            .mt(theme::S)
-            .child(message)
-            .into_any_element(),
-    )
 }

@@ -138,81 +138,63 @@ fn take_key(
         cx.notify();
         return;
     }
-    let menu = take(run, action, key, place);
-    match menu {
-        Took::No => return,
-        Took::Yes => {}
-        Took::Menu(key) => {
-            kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
-        }
-        Took::SetupMenu(key) => {
-            let row = stack
-                .iter()
-                .rev()
-                .find_map(|context| context.get(super::setup::ROW_KEY))
-                .map_or(key.as_str(), |focused| focused.as_str());
-            kit::menu::open_popup(super::setup::row_menu_id(row), window, cx);
-        }
+    let free = matches!(place, Place::Roster | Place::Amount);
+    let menu = action == RunKey::RowMenu && place != Place::FieldOrSide && !run.ended();
+    if menu && let Some(p) = run.rows().get(run.key_row()) {
+        let id = if run.state().phase == Phase::Setup {
+            let mut rows = stack.iter().rev();
+            let row = rows.find_map(|context| context.get(super::setup::ROW_KEY));
+            super::setup::row_menu_id(row.map_or(&p.key, |row| row))
+        } else {
+            super::roster::row_menu_id(&p.key)
+        };
+        kit::menu::open_popup(id, window, cx);
+    } else if !take(run, action, key, place, free) {
+        return;
     }
     cx.stop_propagation();
     cx.notify();
 }
 
-#[derive(Debug, PartialEq)]
-enum Took {
-    No,
-    Yes,
-    Menu(String),
-    SetupMenu(String),
-}
-
-fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
+fn take(run: &mut Run, action: RunKey, key: &str, place: Place, free: bool) -> bool {
     let ended = matches!(run.state().phase, Phase::Ended { .. });
     let setup = run.state().phase == Phase::Setup;
     match action {
         RunKey::AddToFight if !ended => {
             run.show_arrivals();
-            return Took::Yes;
+            return true;
         }
         RunKey::RollNpcs if setup => {
             run.roll_npcs(run.initiative().grouping);
-            return Took::Yes;
+            return true;
         }
         _ => {}
     }
     if place == Place::FieldOrSide {
-        return Took::No;
+        return false;
     }
-    let free = matches!(place, Place::Roster | Place::Amount);
     let letter = key.len() == 1 && key.chars().all(|c| c.is_ascii_alphabetic());
     if letter && free && run.page.notes_open {
-        return Took::No;
+        return false;
     }
-    if action == RunKey::Escape && run.footer_step_open() {
-        run.back_to_fight();
-        return Took::Yes;
+    if action == RunKey::Escape && (run.closing() || run.ending()) {
+        run.dismiss_dialog();
+        return true;
     }
     if action == RunKey::Escape && run.page.panel == Panel::Groups && !run.page.hide_panel {
         run.close_arrivals();
-        return Took::Yes;
-    }
-    if setup && action == RunKey::RowMenu {
-        return run
-            .state()
-            .participants
-            .get(run.key_row())
-            .map_or(Took::No, |p| Took::SetupMenu(p.key.clone()));
+        return true;
     }
     if (setup || ended) && action == RunKey::Redo {
         run.redo();
-        return Took::Yes;
+        return true;
     }
     if run.state().phase != Phase::Running {
-        return Took::No;
+        return false;
     }
     if run.page.panel == Panel::Groups && !run.page.hide_panel {
         match action {
-            RunKey::Enter | RunKey::Heal | RunKey::TempHp => return Took::No,
+            RunKey::Enter | RunKey::Heal | RunKey::TempHp => return false,
             RunKey::Effect | RunKey::TypeAmount | RunKey::FocusAmount | RunKey::Arm => {
                 run.page.show(Panel::Reference)
             }
@@ -241,7 +223,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.select(current);
                 run.page.show(Panel::Reference);
             } else {
-                return Took::No;
+                return false;
             }
         }
         RunKey::Arm => {
@@ -257,11 +239,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         RunKey::Enter if free => run.enter(),
         RunKey::Heal if free => run.use_amount(Some(Act::Heal)),
         RunKey::Target if free => run.toggle_key_row_target(),
-        RunKey::Half => run.toggle_key_row_half(),
-        RunKey::RowMenu => {
-            let row = run.key_row();
-            return Took::Menu(run.state().participants[row].key.clone());
-        }
+        RunKey::Half => run.toggle_half(run.key_row()),
         RunKey::FocusAmount => run.page.focus = Some(FocusTarget::Amount),
         RunKey::TypeAmount if place != Place::Amount => {
             let words = if key.chars().all(|c| c.is_ascii_digit()) {
@@ -282,7 +260,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
         }
         RunKey::Cast => {
             if !run.cast_next() {
-                return Took::No;
+                return false;
             }
         }
         RunKey::Absent => {
@@ -291,7 +269,7 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
             run.run_command(crate::encounter_run::Command::Presence(row, !present));
         }
         RunKey::HitOffer if run.hit_offer().is_some() => run.take_hit_offer(),
-        _ => return Took::No,
+        _ => return false,
     }
-    Took::Yes
+    true
 }

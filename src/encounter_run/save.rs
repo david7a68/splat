@@ -282,7 +282,7 @@ impl Run {
         let steps = self.steps.iter().filter(new);
         let changes: Vec<_> = steps.map(|step| step.label.clone()).collect();
         if changes.is_empty() {
-            vec!["Everything since the last save.".to_owned()]
+            vec!["everything since the last save".to_owned()]
         } else {
             changes
         }

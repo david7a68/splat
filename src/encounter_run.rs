@@ -149,20 +149,15 @@ pub use view::change_preview;
 enum Dialog {
     #[default]
     None,
+    Close,
     End,
     Stop(crate::combat_sync::StopSync),
 }
 
 impl Run {
-    fn dialog_moved(&mut self) {
-        self.page.focus = self.ending().then_some(FocusTarget::Outcome);
-    }
-
     fn open_dialog(&mut self, dialog: Dialog) {
-        if matches!(self.dialog, Dialog::None) && !self.closing {
-            self.dialog = dialog;
-        }
-        self.dialog_moved();
+        self.dialog = dialog;
+        self.page.focus = self.ending().then_some(FocusTarget::Outcome);
     }
 
     pub fn ask_end(&mut self) {
@@ -175,30 +170,20 @@ impl Run {
     }
 
     pub fn ask_close(&mut self) {
-        self.closing = true;
-        self.dialog_moved();
+        self.open_dialog(Dialog::Close);
     }
 
     pub fn dismiss_dialog(&mut self) {
-        if !std::mem::take(&mut self.closing) && self.ending() {
-            self.dialog = Dialog::None;
-        }
-        self.dialog_moved();
-    }
-
-    pub fn back_to_fight(&mut self) {
-        self.dismiss_dialog();
-        if matches!(self.dialog, Dialog::None) {
-            self.page.return_to_side();
-        }
+        self.dialog = Dialog::None;
+        self.page.return_to_side();
     }
 
     pub fn closing(&self) -> bool {
-        self.closing
+        matches!(self.dialog, Dialog::Close)
     }
 
     pub fn ending(&self) -> bool {
-        matches!(self.dialog, Dialog::End) && !self.closing
+        matches!(self.dialog, Dialog::End)
     }
 
     pub fn stopping(&self) -> Option<&crate::combat_sync::StopSync> {
@@ -334,7 +319,6 @@ pub struct Run {
     pub error: Option<String>,
     pub setup_details: String,
     dialog: Dialog,
-    closing: bool,
     pub effect_fields: BTreeMap<String, dock::EffectField>,
     pub heal_fields: BTreeMap<String, String>,
     pub tag_fields: BTreeMap<String, String>,
@@ -342,7 +326,6 @@ pub struct Run {
     pub connected: bool,
     pub simulate_connection: bool,
     pub notice: Option<String>,
-    pub notice_summary: Option<String>,
     totals: std::collections::HashMap<String, String>,
     pub setup_inputs: BTreeMap<usize, String>,
     pub recording_notice: Option<&'static str>,

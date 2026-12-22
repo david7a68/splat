@@ -17,6 +17,7 @@ pub enum Fix {
     SaveAsNew,
     Replace,
     Dismiss,
+    Log,
     Packages,
     EditGroup(uuid::Uuid),
     UseSheets,
@@ -76,6 +77,17 @@ impl Run {
         }
         if let Some(rolled) = self.recharge_result() {
             notes.push(Note::new(Tone::Success, &rolled.words));
+        }
+        if let Some(words) = self
+            .notice
+            .as_ref()
+            .filter(|_| self.state.phase == Phase::Running)
+        {
+            notes.push(
+                Note::new(Tone::Info, words)
+                    .choice("Log", Fix::Log)
+                    .dismiss(),
+            );
         }
         if self.state.phase != Phase::Setup {
             return notes;
@@ -193,6 +205,12 @@ impl Run {
                 self.fault
                     .take_if(|fault| matches!(fault, Fault::Failed(_)));
                 (self.error, self.unend_asked, self.undo_refused) = (None, false, None);
+                self.notice = None;
+                self.page.return_to_side();
+            }
+            Fix::Log => {
+                self.page.show(super::Panel::Log);
+                self.page.wants_side_closed = true;
             }
             Fix::Packages => self.page.wants_packages = true,
             Fix::EditGroup(id) => {

@@ -295,7 +295,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
             if open {
                 run.page.show(Panel::Reference)
             } else {
-                run.open_conditions_tab()
+                run.conditions_for(run.page.selected)
             }
         }));
     let on = p.concentrates();
@@ -318,7 +318,7 @@ fn selected_line(run: &Run, narrow: bool, cx: &mut Context<SplatRoot>) -> impl I
         .name("Effect: words for this row")
         .hint("Pin words to this row, such as Bless 10 rounds (E)")
         .when(keys, |button| button.key("E"))
-        .on_click(on_run(cx, Run::open_effect_field));
+        .on_click(on_run(cx, |run| run.effect_for(run.page.selected)));
     kit::button::line([conditions, concentration, effect]).pl(theme::ICON_SLOT)
 }
 
@@ -362,7 +362,7 @@ pub(super) fn effect_field(
         }))
         .on_enter(on_run_plain(cx, {
             let key = key.clone();
-            move |run| run.submit_effect(&key, inline)
+            move |run| run.submit_effect(&key)
         }))
         .on_escape(on_run_plain(cx, move |run| {
             run.effect_fields.remove(&key);

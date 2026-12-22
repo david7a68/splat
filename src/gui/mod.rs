@@ -927,7 +927,7 @@ impl SplatRoot {
                 && app
                     .encounters
                     .run()
-                    .is_some_and(|run| run.footer_step_open()))
+                    .is_some_and(|run| run.closing() || run.ending()))
         {
             app.sessions.notes_open = false;
             self.return_from_notes(window, cx);

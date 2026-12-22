@@ -187,14 +187,6 @@ impl Run {
         self.set_key_row(row);
     }
 
-    pub fn toggle_key_row_half(&mut self) {
-        let row = self.key_row();
-        if self.can_toggle_half(row) {
-            let key = self.rows()[row].key.clone();
-            self.toggle_half(&key);
-        }
-    }
-
     pub fn can_toggle_half(&self, row: usize) -> bool {
         !self.dock.amount.trim_start().starts_with(['=', '+'])
             && (!self.page.also.is_empty() || self.takes_half(row) || self.has_save_amount())
@@ -227,14 +219,9 @@ impl Run {
         }
     }
 
-    pub fn total_draft(&self, index: usize) -> Option<&str> {
-        let key = &self.rows().get(index)?.key;
-        self.totals.get(key).map(String::as_str)
-    }
-
     pub fn total_text(&self, index: usize) -> String {
         let kept = || self.rows()[index].initiative.map(|n| n.to_string());
-        let typed = self.total_draft(index).map(str::to_owned);
+        let typed = self.totals.get(&self.rows()[index].key).cloned();
         typed.or_else(kept).unwrap_or_default()
     }
 
@@ -334,17 +321,8 @@ impl Run {
 
     pub fn row_click_words(&self, index: usize) -> &'static str {
         match &self.armed() {
-            Some(armed) if self.save_caster().is_some() => {
-                if self.is_target(index) {
-                    "Click to remove this target. Right-click or Shift+F10 to change the save."
-                } else if let splat::content::dice_text::RollLink::SaveDc { ability, .. } =
-                    &armed.link
-                    && self.save_modifier(index, ability).is_some()
-                {
-                    "Click to add and roll its save. Shift: advantage. Ctrl: disadvantage."
-                } else {
-                    "Click to add. Right-click or Shift+F10 to record the save."
-                }
+            Some(_) if self.save_caster().is_some() => {
+                "Click to add or remove this target. Shift: its save has advantage. Ctrl: disadvantage. Right-click or Shift+F10 to record the save."
             }
             Some(armed) if armed.actor == index => "This row is acting. Click another row.",
             Some(armed) if self.player(armed.actor) => {
@@ -357,10 +335,7 @@ impl Run {
         }
     }
 
-    pub fn toggle_half(&mut self, key: &str) {
-        let Some(index) = self.row_of(key) else {
-            return;
-        };
+    pub fn toggle_half(&mut self, index: usize) {
         if !self.can_toggle_half(index) {
             return;
         }
@@ -424,10 +399,6 @@ impl Run {
         });
     }
 
-    pub fn footer_step_open(&self) -> bool {
-        self.closing() || self.ending()
-    }
-
     pub fn step_selection(&mut self, delta: isize) {
         if let Some(row) = self.beside_in_order(self.page.selected, delta) {
             self.select(row);
@@ -454,50 +425,9 @@ impl Run {
         self.state.conc_check(index)
     }
 
-    pub fn overflow_words(&self, above: &[usize], below: &[usize]) -> Option<String> {
-        use design::HpState;
-        let needs = |index: usize| {
-            let p = &self.rows()[index];
-            let (sync, hp) = (self.sync_word(index), design::hp_state(p.hp(), p.max_hp));
-            [
-                sync == Some(SyncState::Conflict),
-                sync == Some(SyncState::NotSent),
-                sync == Some(SyncState::Error),
-                hp == HpState::Zero,
-                hp == HpState::Bloodied,
-            ]
-        };
-        let labels = [
-            "Conflict",
-            crate::combat_sync::UNSENT_SHEET_CHANGES,
-            "Sync error",
-            "0 HP",
-            "Bloodied",
-        ];
-        let sides = [("above", above), ("below", below)].into_iter();
-        let sides = sides.filter(|(_, rows)| !rows.is_empty());
-        let words = sides.map(|(side, rows)| {
-            let needs: Vec<_> = rows.iter().map(|index| needs(*index)).collect();
-            let mut words = format!("{} {side}", rows.len());
-            for (at, label) in labels.iter().enumerate() {
-                match needs.iter().filter(|needs| needs[at]).count() {
-                    0 => {}
-                    count => words.push_str(&format!(", {count} {label}")),
-                }
-            }
-            words
-        });
-        let words = words.collect::<Vec<_>>().join(" · ");
-        (!words.is_empty()).then_some(words)
-    }
-
     pub fn inspect_record(&mut self, row: usize, field: RowFocus) {
         self.page.inspect_record(row);
         self.focus_row(row, field);
-    }
-
-    pub fn open_conditions_tab(&mut self) {
-        self.conditions_for(self.page.selected);
     }
 
     pub fn conditions_for(&mut self, row: usize) {
@@ -507,7 +437,7 @@ impl Run {
         self.focus_row(row, RowFocus::Conditions);
     }
 
-    pub fn submit_effect(&mut self, key: &str, inline: bool) {
+    pub fn submit_effect(&mut self, key: &str) {
         let Some((index, field)) = self.row_of(key).zip(self.effect_fields.get_mut(key)) else {
             return;
         };
@@ -517,22 +447,13 @@ impl Run {
             && let Err(reason) = self.apply(command)
         {
             self.effect_fields.entry(key.to_owned()).or_default().error = Some(reason);
-            let inline = if inline {
-                RowFocus::InlineEffect
-            } else {
-                RowFocus::OtherEffect
-            };
-            return self.focus_row(index, inline);
+            return;
         }
         self.effect_fields.remove(key);
         self.page.effect_open.take_if(|open| open == key);
         if self.state.phase == Phase::Running {
             self.follow_with_keyboard();
         }
-    }
-
-    pub fn open_effect_field(&mut self) {
-        self.effect_for(self.page.selected);
     }
 
     pub fn effect_for(&mut self, row: usize) {
@@ -581,7 +502,7 @@ impl Run {
 
     pub fn request_close(&mut self) -> bool {
         if self.closes_without_asking() {
-            self.close_run()
+            self.close_run().is_ok()
         } else {
             self.ask_close();
             false
@@ -595,11 +516,7 @@ impl Run {
             && self.close_block().is_none()
     }
 
-    pub fn close_run(&mut self) -> bool {
-        self.try_close_run().is_ok()
-    }
-
-    pub(crate) fn try_close_run(&mut self) -> Result<(), String> {
+    pub fn close_run(&mut self) -> Result<(), String> {
         if let Some(reason) = self.close_block() {
             self.error = Some(reason.to_owned());
             return Err(reason.to_owned());
@@ -611,9 +528,7 @@ impl Run {
             }
             return Err(error);
         }
-        if self.closing() {
-            self.dismiss_dialog();
-        }
+        self.dialog = super::Dialog::None;
         Ok(())
     }
 
@@ -639,11 +554,10 @@ impl Run {
     }
 
     pub fn answer_stop(&mut self, stop: bool) {
-        if !matches!(self.dialog, super::Dialog::Stop(_)) {
+        if self.stopping().is_none() {
             return;
         }
-        self.dialog = super::Dialog::None;
-        self.dialog_moved();
+        self.dismiss_dialog();
         if stop {
             self.set_party_sync(PartySync::Stop(self.syncs.keys().copied().collect()));
         }
@@ -814,13 +728,9 @@ pub fn presence_action(present: bool) -> (&'static str, &'static str) {
 }
 
 pub fn death_save_words(successes: u8, failures: u8) -> String {
-    let successes_word = if successes == 1 {
-        "success"
-    } else {
-        "successes"
-    };
-    let failures_word = if failures == 1 { "failure" } else { "failures" };
-    format!("{successes} {successes_word} · {failures} {failures_word}")
+    let s = if successes == 1 { "" } else { "es" };
+    let f = if failures == 1 { "" } else { "s" };
+    format!("{successes} success{s} · {failures} failure{f}")
 }
 
 pub fn concentration_mark() -> (String, crate::design::Color) {

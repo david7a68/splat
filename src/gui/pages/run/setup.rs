@@ -2,8 +2,7 @@
 use super::{
     Side, arrivals, header, on_command, on_run, on_run_plain, on_value, roster, run_field,
 };
-use crate::encounter_run::{Command, FocusTarget, Panel, Participant, RowFocus, Run, start, view};
-use crate::gui::kit::WithTooltip as _;
+use crate::encounter_run::{Command, FocusTarget, Panel, RowFocus, Run, start, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
@@ -54,7 +53,7 @@ pub(super) fn render(
         &run.roster_faults,
         run.roster_source.as_ref(),
     );
-    let rows = rows(run, width >= px(theme::RUN_LARGE.max_width), cx);
+    let rows = rows(run, cx);
     let list = kit::v_flex().flex_1().min_h_0();
     let list = arrivals::drop_zone(list, "run-setup-drop", cx)
         .child(kit::scroll_column("run-setup-rows", rows));
@@ -140,16 +139,10 @@ fn top(
             line.child(kit::icon(icons::OK, Type::Small, c.muted).flex_none())
         })
         .child(kit::secondary_text(words).min_w_0());
-    let add = header::add_to_fight(run, cx);
-    let add = if width >= px(theme::RUN_COMPACT.max_width) {
-        add.key("Ctrl+G")
-    } else {
-        add
-    };
     let actions = kit::button::toolbar(super::footer::close_button(run, cx))
         .flex_wrap()
         .gap(theme::XS)
-        .child(add)
+        .child(header::add_to_fight(run, cx).key("Ctrl+G"))
         .children(super::footer::sync_party(run, cx))
         .child(header::history(run, Density::Read, cx).flex_1());
     let close = run.close_reason().map(kit::secondary_text);
@@ -165,13 +158,12 @@ fn top(
         .children(close)
 }
 
-fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
+fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let people = &run.state().participants;
     let slots = roster::INITIATIVE_FIELD + kit::IconButton::SIZE * 3.0 + PLACE + HERE;
     let name = div()
         .flex_1()
         .min_w_0()
-        .when(wide, |name| name.max_w(roster::NAME_LIMIT))
         .pl(theme::S)
         .overflow_hidden()
         .child(kit::label("PARTICIPANTS", people.len()));
@@ -180,9 +172,6 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .h(px(28.0))
         .items_end()
         .child(name)
-        .when(wide, |line| {
-            line.child(stats(None)).child(div().w(ROLL).flex_none())
-        })
         .child(div().w(slots).flex_none().child(initiative));
     let bad = |index| {
         run.setup_inputs
@@ -209,38 +198,9 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> gpui::Div {
         let together = key
             .and_then(|key| shared.get(key))
             .is_some_and(|count| *count > 1);
-        column = column.child(row(run, index, place, together, wide, cx));
+        column = column.child(row(run, index, place, together, cx));
     }
     column
-}
-
-fn stats(row: Option<&Participant>) -> gpui::Div {
-    let c = colors();
-    let number = |name: &'static str, value: Option<i64>| {
-        let shown = value.map_or_else(|| "—".to_owned(), |n| n.to_string());
-        let text = match row {
-            Some(_) => kit::text(Type::Numeral, c.muted, shown),
-            None => kit::text(Type::Label, c.muted, name),
-        };
-        div().w(theme::L * 2.5).flex_none().child(text)
-    };
-    let perception = number("PP", row.and_then(roster::perception));
-    let perception = match row {
-        Some(_) => perception.into_any_element(),
-        None => perception
-            .id("run-setup-pp")
-            .with_tooltip("Passive Perception")
-            .into_any_element(),
-    };
-    let life = match row {
-        Some(p) => roster::life(p, theme::RUN_COMPACT, false),
-        None => kit::text(Type::Label, c.muted, "HP"),
-    };
-    kit::h_flex()
-        .flex_none()
-        .child(number("AC", row.and_then(|p| p.armor_class)))
-        .child(perception)
-        .child(div().w(theme::L * 8.5).flex_none().child(life))
 }
 
 fn row(
@@ -248,7 +208,6 @@ fn row(
     index: usize,
     (place, rank): (Option<usize>, Option<usize>),
     shared_roll: bool,
-    wide: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let p = &run.state().participants[index];
@@ -259,7 +218,7 @@ fn row(
     );
     let card = card || (run.page.reading_column && run.page.panel != Panel::Groups);
     let selected = run.page.selected == index && card;
-    let mut detail = detail(run, p, wide);
+    let mut detail = detail(run, index);
     if shared_roll && p.present {
         detail.push(("Shared roll".to_owned(), colors().muted));
     }
@@ -276,7 +235,6 @@ fn row(
         .items_center()
         .flex_1()
         .min_w_0()
-        .when(wide, |name| name.max_w(roster::NAME_LIMIT))
         .min_h(Density::Scan.control())
         .px(theme::S)
         .cursor_pointer()
@@ -317,8 +275,7 @@ fn row(
         .w_full()
         .pt(theme::XS)
         .child(label)
-        .when(wide, |line| line.child(stats(Some(p))))
-        .when(wide || p.npc, |line| line.child(slot(ROLL).children(roll)))
+        .children(roll.map(|roll| slot(ROLL).child(roll)))
         .child(
             run_field(initiative(run, index, cx))
                 .w(roster::INITIATIVE_FIELD)
@@ -433,49 +390,30 @@ fn menu(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> kit::MenuButton
     menu
 }
 
-fn detail(run: &Run, p: &Participant, wide: bool) -> Vec<(String, gpui::Hsla)> {
+fn detail(run: &Run, index: usize) -> Vec<(String, gpui::Hsla)> {
     let c = colors();
+    let p = &run.state().participants[index];
     let number = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let mut parts = Vec::new();
     if let Some(line) = run.roster_fault_line(p.row_key()) {
         parts.push((format!("Line {line} not read"), c.result.error));
     }
-    if !p.present {
-        parts.push(("Absent".to_owned(), c.muted));
-    }
-    if !p.tag.is_empty() {
-        parts.push((format!("Tag: {}", p.tag), c.text));
-    }
-    let mut numbers = crate::design::reader::human_label(&p.side);
-    if !wide {
-        let hp = splat_party::combat_sync::fraction(number(p.hp()), number(p.max_hp));
-        numbers.push_str(&format!(" · HP {hp}"));
-        if p.temporary_hp > 0 {
-            numbers.push_str(&format!(" +{} temp", p.temporary_hp));
-        }
-        numbers.push_str(&format!(" · AC {}", number(p.armor_class)));
-    }
-    parts.push((numbers, c.muted));
-    if let Some((_, word, color)) = crate::design::hp_word(p.hp(), p.max_hp) {
-        parts.push((word.to_owned(), theme::color(color)));
-    }
-    if p.stat_changes() {
-        parts.push(("Changed".to_owned(), c.participant.changed));
-    }
-    if p.npc_identity() {
-        parts.push((format!("as {}", p.definition.name), c.muted));
-    }
-    if p.initiative_by == start::InitiativeBy::Score {
-        parts.push(("Initiative score".to_owned(), c.muted));
-    }
-    if p.hp_by == start::HpBy::Rolled {
-        parts.push(("Rolled HP".to_owned(), c.muted));
-    }
-    parts.extend(
-        p.conditions
-            .iter()
-            .map(|condition| (condition.words(), c.muted)),
+    let mut also = |on: bool, words: String| parts.extend(on.then_some((words, c.muted)));
+    also(!p.tag.is_empty(), format!("Tag: {}", p.tag));
+    let known = ["party", "enemies"].contains(&p.side.as_str());
+    also(known, crate::design::reader::human_label(&p.side));
+    let hp = splat_party::combat_sync::fraction(number(p.hp()), number(p.max_hp));
+    also(true, format!("HP {hp}"));
+    also(p.temporary_hp > 0, format!("+{} temp", p.temporary_hp));
+    also(true, format!("AC {}", number(p.armor_class)));
+    let perception = roster::perception(p);
+    also(perception.is_some(), format!("PP {}", number(perception)));
+    also(
+        p.initiative_by == start::InitiativeBy::Score,
+        "Initiative score".into(),
     );
+    also(p.hp_by == start::HpBy::Rolled, "Rolled HP".into());
+    parts.extend(roster::States::new(run, index).colored());
     parts
 }
 

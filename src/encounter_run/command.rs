@@ -155,7 +155,7 @@ impl Run {
         self.push_step(step);
         self.last_initiative = edit;
         (self.dock.reroll, self.dock.offer) = (None, None);
-        (self.notice, self.notice_summary, self.error) = (placed, None, None);
+        (self.notice, self.error) = (placed, None);
         if let Some(roll) = recharged {
             self.standalone = None;
             self.recharged = Some(Recharged {

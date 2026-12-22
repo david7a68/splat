@@ -366,45 +366,25 @@ impl Run {
             value
         };
         let states = self.steps.iter().map(|step| &step.state);
-        let after = states.clone().skip(1).chain([before]);
-        let edits: Vec<BTreeSet<usize>> = states
-            .zip(after)
-            .map(|(old, new)| {
-                let rows = old.participants.iter().zip(&new.participants).enumerate();
-                let edited = rows.filter(|(_, (old, new))| edit(old) != edit(new));
-                edited.map(|(index, _)| index).collect()
-            })
-            .collect();
-        let mut affected: BTreeSet<usize> = rows.iter().copied().collect();
-        loop {
-            let count = affected.len();
-            for rows in &edits {
-                if !rows.is_disjoint(&affected) {
-                    affected.extend(rows);
-                }
-            }
-            if count == affected.len() {
-                break;
-            }
-        }
+        let after: Vec<&State> = states.clone().skip(1).chain([before]).collect();
+        let edited = |(old, new): (&State, &State)| {
+            let differs =
+                |row: &usize| edit(&old.participants[*row]) != edit(&new.participants[*row]);
+            rows.iter()
+                .any(|row| old.participants.len() <= *row || differs(row))
+        };
+        let last = states.zip(after).rposition(edited);
+        let mut kept = self.steps.split_off(last.map_or(0, |at| at + 1));
         let now = &self.state.participants;
         let keep = |state: &mut State| {
-            for &index in &affected {
+            for &index in rows {
                 if let Some(row) = state.participants.get_mut(index) {
                     *row = now[index].clone();
                 }
             }
         };
-        let mut dropped = Vec::new();
-        let mut kept = Vec::new();
-        for (mut step, rows) in std::mem::take(&mut self.steps).into_iter().zip(edits) {
-            if rows.is_disjoint(&affected) {
-                keep(&mut step.state);
-                kept.push(step);
-            } else {
-                dropped.push(step.label);
-            }
-        }
+        kept.iter_mut().for_each(|step| keep(&mut step.state));
+        let dropped: Vec<_> = self.steps.drain(..).map(|step| step.label).collect();
         let choice = (!choices.is_empty()).then(|| {
             let mut state = before.clone();
             keep(&mut state);
@@ -444,25 +424,19 @@ impl Run {
             _ => "Nothing to undo since the sheets changed".to_owned(),
         });
         let line = |(name, words): &(String, String)| format!("{name}’s sheet changed: {words}");
-        let Some(first) = sheets.first() else {
+        if sheets.is_empty() {
             return;
-        };
-        let mut summary = line(first);
-        if sheets.len() > 1 {
-            let more = crate::design::count(sheets.len() - 1, "more sheet", "more sheets");
-            summary.push_str(&format!(" and {more}"));
         }
+        let mut lines: Vec<_> = sheets.iter().map(|sheet| line(sheet) + ".").collect();
+        lines
+            .iter()
+            .cloned()
+            .for_each(|line| self.log_everywhere(line));
         if removed > 0 {
-            let steps = crate::design::count(removed, "Undo step", "Undo steps");
-            summary.push_str(&format!(" · {steps} removed"));
+            let steps = crate::design::count(removed, "earlier step", "earlier steps");
+            lines.push(format!("Undo stops here: {steps} cannot be taken back."));
         }
-        let mut whole = String::new();
-        for sheet in sheets {
-            let line = line(sheet);
-            whole.push_str(&format!("{line}. Undo for {} stops here. ", sheet.0));
-            self.log_everywhere(line + ".");
-        }
-        (self.notice, self.notice_summary) = (Some(whole.trim_end().to_owned()), Some(summary));
+        self.notice = Some(lines.join(" "));
     }
 
     pub fn first_sync_in(&self, state: SyncState) -> Option<usize> {
