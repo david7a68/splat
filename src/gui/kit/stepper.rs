@@ -245,8 +245,7 @@ impl RenderOnce for Bound {
                 && rejected.is_some()
             {
                 e.typed.clone_from(rejected);
-            } else if e.value != field.value
-                || (matches!(commit, Commit::Review { .. }) && e.current(shown, &range).is_none())
+            } else if matches!(commit, Commit::Review { .. }) && e.current(shown, &range).is_none()
             {
                 e.typed = None;
             }
@@ -299,9 +298,8 @@ impl RenderOnce for Bound {
                             .clamp(low.min(n), high.max(n))
                     }
                     Edit::Cancel => {
-                        let invalid = e.current(shown, &range).is_none();
                         e.typed = None;
-                        return (invalid && field.on_escape.is_none()).then_some(Ok(old));
+                        return None;
                     }
                 };
                 e.value = next;
@@ -309,10 +307,16 @@ impl RenderOnce for Bound {
                     || matches!(action, Edit::Type(_)) && matches!(commit, Commit::Review { .. }))
                 .then_some(Ok(next))
             });
-            if matches!(action, Edit::Cancel)
-                && let Some(cancel) = &field.on_escape
-            {
-                cancel(window, cx);
+            if matches!(action, Edit::Cancel) {
+                if let Some(cancel) = &field.on_escape {
+                    cancel(window, cx);
+                } else if let Commit::Review {
+                    rejected: Some(_),
+                    report,
+                } = &commit
+                {
+                    report(&Ok(entry.read(cx).value), window, cx);
+                }
             } else if let Some(result) = result {
                 match &commit {
                     Commit::Review { report, .. } => report(&result, window, cx),
@@ -436,6 +440,32 @@ mod tests {
         assert_eq!(Shown::Plain.step(1, -1), 0);
         assert_eq!(Shown::Signed.words(0), "+0");
         assert_eq!(Shown::Signed.step(1, -1), 0);
+
+        let mut shell =
+            crate::gui::harness::Shell::new("cancel-step", crate::fixtures::Seed::Empty);
+        let changes = Rc::new(std::cell::Cell::new(None));
+        let saved = changes.clone();
+        let model = Rc::new(std::cell::Cell::new(("players", 4)));
+        let shown = model.clone();
+        shell.show_preview(Rc::new(move |_, _, _| {
+            let saved = saved.clone();
+            let (id, value) = shown.get();
+            Stepper::new(id, "Players", value, 1..=12)
+                .on_enter_or_leave(move |n, _, _| saved.set(Some(*n)))
+                .into_any_element()
+        }));
+        shell.replace_in("Players", "x");
+        assert!(shell.shows_text("Enter a whole number."));
+        shell.press("escape");
+        assert_eq!(changes.get(), None);
+        shell.replace_in("Players", "5");
+        shell.press("enter");
+        assert_eq!(changes.get(), Some(5));
+        shell.replace_in("Players", "-");
+        shell.update_and_notify(|_| model.set(("players", 6)));
+        assert!(shell.shows_text("Enter a whole number."));
+        shell.update_and_notify(|_| model.set(("monsters", 6)));
+        assert!(!shell.shows_text("Enter a whole number."));
     }
 
     #[test]
