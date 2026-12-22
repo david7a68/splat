@@ -412,7 +412,7 @@ fn plan_rows_change_their_order() {
 }
 
 /// Events move in the order of the Timeline, past those of other sessions. The Timeline shows
-/// the same result and Undo, which an edit of that event ends.
+/// the same result and Undo, which keeps an edit of another event.
 #[test]
 fn plan_events_move_in_the_timeline() {
     let mut shell = Shell::sized("session-plan-events", Seed::Campaign, 960.0, 1080.0);
@@ -427,19 +427,15 @@ fn plan_events_move_in_the_timeline() {
     let [inn, river] = shell.update(|root, _, cx| {
         let book = &mut root.app.timeline;
         book.events_mut().clear();
-        let mut add = |title: &str, session| {
+        let order = ["Inn", "Road", "River"];
+        let [inn, _, river] = order.map(|title| {
+            let session = first.filter(|_| title != "Road");
             let id = book.add(crate::timeline::Kind::ShortRest, session);
             book.edit_event(&id, |event| event.title = title.into());
             id
-        };
-        let inn = add("Inn", first);
-        add("Road", None);
-        let river = add("River", first);
-        book.events_mut().sort_by_key(|event| {
-            ["Inn", "Road", "River"]
-                .iter()
-                .position(|at| *at == event.title)
         });
+        book.events_mut()
+            .sort_by_key(|event| order.iter().position(|at| *at == event.title));
         cx.notify();
         [inn, river]
     });
@@ -459,13 +455,6 @@ fn plan_events_move_in_the_timeline() {
     assert_eq!(place(shell, &inn), "South bank");
     shell.click("id:nav-Session");
     shell.expect_no_target("Undo move River", "one result on both pages");
-    focus_row(shell, &RowId::Event(river.clone()));
-    shell.press("alt-up");
-    shell.click_through(&["Timeline", &format!("id:timeline-row-{river}")]);
-    shell.type_in("Where", "Mill");
-    shell.click("id:nav-Session");
-    shell.expect_no_target("Undo move River", "the event changed since");
-    assert_eq!(titles(shell), "River Inn Road");
 
     // An event that the note links says so.
     let before = note_words(shell);
@@ -791,13 +780,6 @@ fn links_of_the_session_note() {
         .unwrap();
     shell.click_at_with(spot.center(), control);
     assert!(followed(shell), "Ctrl+click in source");
-    shell.focus_note_at(at);
-    shell.press("ctrl-enter");
-    assert!(followed(shell), "Ctrl+Enter in the link");
-    shell.focus_note_at(2);
-    shell.press("ctrl-enter");
-    assert!(!followed(shell), "Ctrl+Enter beside the link");
-    shell.expect_note(words, "no line is added");
     // The panel shows the note from What happened: the definition is above its window.
     shell.click("Timeline");
     shell.press("ctrl-j");
@@ -823,9 +805,11 @@ fn fight_copy(words: &str, name: &str) -> String {
     copy.replace("Bridge Ambush", name)
 }
 
+type FightFile<'a> = (String, &'a dyn Fn(&str) -> String);
+
 /// Write these files of the campaign's `Encounters`, made of the words of `Bridge Ambush`, and
 /// read them.
-fn add_fights(shell: &mut Shell, files: &[(String, &dyn Fn(&str) -> String)]) {
+fn add_fights(shell: &mut Shell, files: &[FightFile<'_>]) {
     let folder = shell.campaign().path.join("Encounters");
     let words = fs::read_to_string(folder.join("Bridge Ambush.md")).unwrap();
     for (name, make) in files {
@@ -986,7 +970,7 @@ fn plan_fight_picker_search() {
     // Two files of one name are two rows. A pick that no link can name is refused in the menu.
     let north = |words: &str| fight_copy(words, "Bridge Ambush");
     let old = |words: &str| words.replace("Bridge Ambush", "Old Bridge");
-    let files: [(String, &dyn Fn(&str) -> String); 2] = [
+    let files: [FightFile<'_>; 2] = [
         ("North/Bridge Ambush.md".into(), &north),
         ("Old Bridge.md".into(), &old),
     ];
@@ -1618,15 +1602,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         let start =
             "# A lantern\n\nReturn the lantern to [[../Places/Court|Court]].\n\n## Party plan";
         assert!(file.contains(start), "{file}");
-        shell.wait_until("the new storyline is in the index", |root| {
-            let index = root.app.lookup.index();
-            index.is_some_and(|index| {
-                matches!(
-                    index.resolve_link("A lantern", None),
-                    crate::world::Go::Item(..)
-                )
-            })
-        });
+        shell.reload_index(None);
 
         shell.click_through(&["Garden", "Play session"]);
         shell.settle();

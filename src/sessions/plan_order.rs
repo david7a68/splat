@@ -205,8 +205,8 @@ mod tests {
             reorder(body, &plan, &[2, 0, 1]).unwrap(),
             "## Plan\n\n- [ ] Mill\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n\n- [[Ford fight]]\n\n## What happened\n- [ ] Gate\n"
         );
-        // A line that is not where the view read it: nothing moves.
-        let moved = body.replacen("- [ ] Gate\n", "- [ ] Gate\n\n", 1);
+        // Another item stands where the view read one: nothing moves.
+        let moved = body.replacen("[[Ford fight]]", "[[Keep]]", 1);
         assert_eq!(reorder(&moved, &plan, &[1, 0, 2]), None);
         // An item that a following line may continue, and a nested item, cannot be bounded.
         let lines: Vec<&str> = "- [ ] Gate\nthe toll\n  - [ ] sub\n".split('\n').collect();

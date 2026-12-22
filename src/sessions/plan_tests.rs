@@ -180,6 +180,9 @@ fn each_link_of_the_plan_is_read_one_way() {
             );
         }
     }
+    let note = Page::new(&[&format!("{done}\n")]);
+    let found = &note.it.written(&Book::default())[0].text;
+    assert!(found.contains("Bring silver weapons.") && !found.contains("splat:check"));
     let rows = read(
         "## Plan for tonight\n- [[wolf pack]]\n- [[Île]]\n",
         &targets,
@@ -400,6 +403,18 @@ fn a_check_plans_its_fight_before_the_first_one_to_come() {
         assert_eq!(road.page.undo("is in the plan"), None);
         assert_eq!(road.page.file(0), before);
     }
+    // A long rest names the paused fight, which keeps its HP.
+    let mut road = Road::new("");
+    let paused = SavedRunInfo {
+        standing: Standing::Unfinished,
+        round: 2,
+        ..ended(&fight("Bridge"), 9)
+    };
+    let runs = SavedRuns::new(vec![paused]);
+    let rest = road.book.add_long_rest(road.page.notes[0].id);
+    road.book.record_added(&rest, None, &runs);
+    let newest = road.book.acts.newest_first().next().unwrap();
+    assert!(newest.words.contains("Bridge keeps its saved HP."));
     // The line would be code: the note stays, and the reason shows.
     let mut road = Road::new("\n```\nsignal\n");
     let before = road.page.file(0);
@@ -834,6 +849,7 @@ fn the_page_of_a_run_adds_rewards_to_a_closed_note() {
     fights.press(&add);
     assert_eq!(fights.page.file(0), added, "two presses, one award");
     let undo = fights.shown().unwrap();
+    assert_eq!(undo.notice, None);
     let moved = fights.page.dir.path().join("Renamed.md");
     fs::rename(&fights.page.notes[0].path, &moved).unwrap();
     fights.press(&undo);
