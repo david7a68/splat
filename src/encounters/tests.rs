@@ -509,7 +509,9 @@ fn a_deleted_group_goes_with_the_save_and_only_its_own_file() {
     for text in [original.clone() + "\nBy hand.\n", stranger] {
         desk.write(RIVALS, &text);
         desk.refuses();
+        assert!(desk.page.save_error().unwrap().contains("Rivals.md"));
         assert_eq!(desk.text(RIVALS), text);
+        assert!(!desk.text(ARENA).contains("Pit"), "no part of the save ran");
     }
     desk.write(RIVALS, &original);
     desk.saves();

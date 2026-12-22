@@ -66,12 +66,6 @@ impl Doc<Team> {
                 "{other} uses the identity of {name}. Reload before deleting it."
             ));
         }
-        if disk::read(&campaign.path, &self.path)? != self.baseline {
-            let name = &self.name;
-            return Err(format!(
-                "{name} changed on disk. Reload before deleting it."
-            ));
-        }
         self.change(campaign, None)
     }
 
