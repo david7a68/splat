@@ -670,6 +670,16 @@ fn a_link_leads_to_the_one_note_that_it_names() {
             );
         }
     }
+    // Bold words are a whole name. With two notes of that name they are a search.
+    let mut lookup = lookup_in(index.clone(), &campaign);
+    lookup.open_words("Room #3");
+    assert_eq!(lookup.reading_file().unwrap().path, "Room #3.md");
+    lookup.open_words("Twin");
+    let titles = [0, 1].map(|row| lookup.result_row(row).unwrap().title);
+    assert_eq!(
+        (lookup.query(), titles),
+        ("Twin", ["Twin"; 2].map(Into::into))
+    );
     let broken = index.at_path("Broken.md").unwrap();
     assert!(index.items[broken].entry.body.contains("Kept words."));
     let fault = "Broken.md: The properties at the top of this note cannot be read (line 3).";
@@ -856,7 +866,7 @@ fn places_groups_and_events_connect_from_both_ends() {
             &new_world("Revolt", revolt, "The Arena fell.\n"),
         ),
         ("Setting.md", "```\n[[Horn Rings]]\n```\n"),
-        ("Rumours.md", "Talk.\n"),
+        ("Rumours.md", "Talk of a Horn Ringsmith.\n"),
     ]);
     let index = load(&campaign);
     assert!(index.errors.is_empty(), "{:?}", index.errors);
