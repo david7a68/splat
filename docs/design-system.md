@@ -336,41 +336,20 @@ that the tokens do not have (`MARK_WIDTH`, `LINE_GAP`) is a number in the theme:
   A sideways table has its own stop for Left, Right, Home and End. A field or list inside
   the reader keeps its keys.
 - Text cursors do not blink. Motion draws the eye during long sessions, so no scroll that the app makes
-  is animated (R43): it lands in one jump. The DM's own wheel and drag scroll as usual.
-- The app moves a column by itself only for a reveal or a typed jump, from a closed list (ruling M18).
-  The kit part is `kit::reveal` (`reveal::revealed(element, &handle, align)` for one frame,
-  `reveal::reveal(&handle, align)`); a Markdown view jumps with `.jump_in(&handle)` and
-  `markdown::jump_here`. The list:
-  - A form that the DM opened comes whole into view once, in the column of the pressed control (R34,
-    R44, R46).
-  - A press whose result comes later (issue #698) waits, and moves nothing, until the result comes.
-  - `LinkedHeading`: a reader opened at a linked section shows that heading at the view's top (the
-    World, Lookup and Library readers). For an excerpt, show the paragraph or row that supplied it.
-    A recording's text opened at a timeline marker shows the
-    marker's line at the top. It is measured again until it lands, so a resize before the column moves
-    keeps it right.
-  - `ListedRow`: a list opened at a row shows the row before it at the view's top (the Timeline's list,
-    M0556). History brings an opened run into view and starts its detail pane at the top,
-    including when another page opened it (M0194).
-  - `AddedTarget`: the card that took what the DM added from another column (an encounter's group that
-    a creature from the Add pane went to) comes whole into view, once for each add (M0226).
-  - `CheckResult`: a journey's check whose result an act just wrote (a roll, an entered number) comes
-    whole into view (the Timeline detail, M0546).
-  - `OpenMenuControl`: a row's `⋯` whose menu is open when its pane shrinks comes back into view, so the
-    menu does not hang from a control that the DM cannot see (the Encounters lists, M0259).
-- The least scroll keeps a whole control in view: nothing when it is whole in view; else its nearer edge
-  at the view's edge; its top at the view's top when it is taller than the view (M-P0.25).
-- One rule ends each of these requests and each retry (Sol 2-011). The DM's input to the request's own
-  column ends it: a wheel over it, a press or drag in it, a key that moves a view or a caret or presses a
-  control, typed text. Input to another column never ends it, and a focus move is not an end. So a
-  column stays where the DM leaves it (review of PR 770).
-- A request for the keyboard from another page needs no reveal of its own. The Settings sign-in field
-  takes the focus, and its pane brings it whole into view by the least scroll (M0541). A failed Connect
-  in Settings brings its kept cookie, its cause and Connect whole into view (M0279).
-- Timeline details scroll independently. Keep the kind, save state and actions above the form.
-  The header scrolls too when the header and footer would leave less than one control row.
-  Each event opens at the top. Keep its position while searching, filtering or returning to
-  the same event. Put its results in its own footer in both layouts.
+  is animated: it lands in one jump. The DM's own wheel and drag scroll as usual.
+- The app moves a column by itself only to show what the DM asked for:
+  - a control that a key gave the keyboard to
+  - a form that the DM opened, once
+  - a result that an act wrote (a rolled check, a creature added to a group, a tracker's new notice)
+  - the heading or the passage of a link, a search excerpt or a recording marker, at the view's top
+  - the row that history, search or another page opened
+- `reveal::revealed` and `reveal::reveal` ask for one frame that an element shows. `Align::Least` moves
+  the column by the least amount: nothing when the element is whole in view. `Align::Top` puts it at
+  the view's top. An element taller than the view shows its top. Each kit scroll around the element
+  takes the ask, the inner one first. In one frame the page's own ask wins over the keyboard's.
+- A Markdown view jumps with `.jump_in(&handle)`, or with `.lands(&Landing)` for a pane of several
+  documents. The jump waits for pictures that have no size yet. A scroll by the DM ends that wait.
+- A press never makes the column jump under the pointer: the keyboard's own ask acts only after a key.
 
 ### The kit
 
@@ -476,309 +455,203 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and a press is
 
 ### Menus, drop-downs and choices
 
-- For a picker backed by a `ChoiceList`, use `kit::picker::Indexed::new(read)`. Return the
-  revision and index together, or `None` when the index is unavailable. The picker searches
-  the index and reads only visible rows. Duplicate names show file paths by default.
-  Use `excluding` to leave out one key, `place_label` for numbered duplicates, `icon` for a
-  row icon and `row_at` for live details. Use `preview` to show a destination for a choice
-  and an entered name. It keeps any detail that distinguishes duplicates.
-  A custom search can reuse `PickerRow::choice`.
+Each window keeps its open menu, drop-down, popover or picker, and its dialog, in its own layers
+(`kit::layer`). A page keeps no open flag, and a layer open in one window is not open in another.
+A window's state never goes in a GPUI global: the design lint finds one (`window-state`).
 
-Each window keeps which menu, drop-down, popover or picker is open, and its dialog, in its own layers
-(`kit::layer::of`, by the window's handle), so there is no open flag in a page's state, and a layer open
-in one window is not open in another. `kit::menu::any_open(window, cx)`, `open_popup(id, window, cx)` and
-`close_open_popup` exist for keys. A new GPUI global is listed in the design lint (`Global for `): a
-window's state does not go in one.
+**Opening and closing**
 
-- A click on another visible menu trigger closes the first menu and opens the second.
-  Other outside presses only dismiss the layer. They leave data and splitters alone. Each open layer
-  marks the place it covers (`menu::dismiss_outside`, the kit's layers and the note editor's link picker), and the
-  root takes the press before any control hears it (`menu::press_outside`). A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back
-  to what had it when the layer opened; a close by the pointer leaves it where the pointer put it.
-- A menu trigger reports whether it is open. A closed drop-down or picker reports its full
-  chosen value. On hover a menu row shows a `selected_mark` edge against `raised_hover`.
-- A menu's keys (`MenuButton`, `Dropdown`, `StatusMenu`): as it opens, its chosen item, else its first
-  enabled one, has the keyboard. Down and Up move over the enabled items and wrap at the ends; Home and
-  End go to the first and last. Page Up and Page Down move one view with one row of overlap,
-  taking account of headings and blocked choices. A letter or digit goes to the next enabled item whose words
-  start with it. Enter or Space acts and closes the menu. These keys come before a page's own keys
-  (the Library's Up, Down and Space). A blocked item takes no keyboard. The row with the keyboard comes
-  into view as the menu opens and after each key.
-- A menu knows each choice by its identity, never by its place. A choice of the app's own words is
-  its words (`MenuItem::new`, `Dropdown::new`); a choice of the DM's data is its object's id
-  (`MenuItem::keyed(id, words)`, `Dropdown::keyed(id, name, [(value, words)], chosen)`), so two
-  encounters of one name stay two choices. An open drop-down gives each key one element id for
-  both the row and its keyboard focus. Reordering or renaming a choice keeps this id.
-  Two choices of one menu with one identity stop a debug
-  build. When the choice with the keyboard leaves the list (a sync removed it), the menu closes before
-  a key can act on the choice in its place.
-- A menu item may show the key that does the same outside the menu (`MenuItem::key`, `F2`): faint
-  `Small` at the row's end, as a button's key.
+- One press on another menu trigger closes the first menu and opens the second. Another outside press
+  only dismisses the layer. It changes no data and moves no splitter.
+- A close by a key (Escape, or Enter or Space on a choice) gives the keyboard back to the control that
+  opened the layer. A close by the pointer leaves it where the pointer put it.
+- A menu acts on the row that it showed when it opened. It keeps that object's commands when rows move.
+  When its row goes away, the menu closes.
+- A trigger reports whether its menu is open. A closed drop-down or picker reports its full value.
+
+**Place and size**
 
 - A layer opens under its trigger, or above it when it does not fit below and there is more room above.
-  It stays inside the pane body (above a pinned footer, clear of the scroll bar's lane) or the side column
-  that holds the trigger, else inside the window. When a form does not scroll, a menu can open over results in the spare
-  space below the last field. The rail's campaign menu can extend across the page.
-  Other menus stay clear of splitters and scroll bars. For a header above a scrolling column,
-  use `kit::layer::scroll_room` around both. It reserves the bar plus the column’s inset. A column
-  with its own layout can bracket its triggers with `scroll_room_start` and `room_end`.
-  A long layer scrolls inside itself, and in narrow room its words wrap. Keep the menu’s
-  scroll bar clear of the choices. Show the thumb only when more choices are out of view.
-  When a row scrolls out of view, hide its hint, including the full text of a clipped label.
-  Enter or Space brings the focused row and its hint back. Press again to choose it.
-  Try the Kind list in the kit gallery.
-- In Keys (F1) and D&D Beyond roll history (Alt+R), show a scroll bar only when the rows
-  do not all fit. Use the existing right padding so the text and controls stay in place.
-- Plan menus can use the draft below the scroll view. With two editors, keep
-  Add menus over the left editor and row actions over the right editor
-  (`kit::layer::body_height_start`). Stay clear of both scroll bars and the splitter.
-- On Session, keep the title picker and the view selector over the first column. Align Record and
-  its consent with the draft, even on a second line. The comparison picker stays in its reader.
-  [Measure both recording states](#recording-and-processing) before drawing the header.
-  Include Show party when the party bar can be hidden. Keep the actions together below the
-  title when they fit there. If they need more room, move Templates, Show party and Play
-  beside the title when the session number still fits. Give the title editor a full line.
-  In tight space, drop the leading icons beside the title and shorten Return to play and
-  Stop recording to Return and Stop. Keep their full names for hover and keyboard focus.
-  Open the More menu over the column under its button (`kit::layer::column_menu`). Over a gutter or a
-  strip narrower than the session list minimum, use the nearest column clear of its scrollbar.
-  In a wider strip, let the menu text wrap.
-- A menu is never wider than its room. A menu that opens at a place rather than a control (the note
-  editor's link picker at `[[` or `/`) keeps the same room, side, width, keys and close rules. Its owner
-  opens and closes it. The note editor keeps a page of commands below `/` when it fits.
-  Creation forms use up to `FORM_WIDTH` inside the editor’s scroll bar. When space is short,
-  scroll the choices or NPC fields and keep the NPC actions visible. A note field of a few
-  rows uses the surrounding form’s height. A section tile uses the visible grid inside its bars.
-- A menu of several submenus (the creature Filter's facts, M0051) shows each submenu as a row of the menu
-  with the fold caret before its label. Its choices open under the row, inside the menu, so none lies over the next row
-  at any width. Each row opens and closes on its own, so a press moves no row above it and the pressed row
-  stays under the pointer (G1b). The rows scroll in the menu when the open ones are taller than 60% of the
-  window. Each row tells a screen reader whether it is open, and Tab reaches each row and then its open
-  choices. Each checkbox uses the caret column. Keep the count visible. When a value needs more room,
-  shorten it with an ellipsis and show the full value and count on hover and keyboard focus.
-  A click inside keeps the menu open. A click outside it closes it. Escape closes the last opened
+  It can use the whole height of the window, less `S` at each end, and stays between the sides of its
+  pane, clear of the splitter and the scroll bar. `layer::in_window` lets one use the whole width too
+  (the rail's campaign menu).
+- `Pane` and `EdgeColumn` set the sides. For a header above a scrolling column, put
+  `kit::layer::scroll_room` around both. For a line over several columns, `layer::column_menu` keeps a
+  menu in the column under its button (the Session page's **More**).
+- A long layer scrolls inside itself, with its scroll bar clear of the choices. The bar shows only when
+  more choices are out of view. In narrow room the words wrap.
+- A menu that opens at a place rather than a control (the note editor's link picker at `[[` or `/`)
+  keeps the same room, width, keys and close rules. Its owner opens and closes it.
+
+**Keys**
+
+- As a menu opens, its chosen item, else its first enabled one, has the keyboard. Up and Down move over
+  the enabled items and wrap. Home and End go to the ends, Page Up and Page Down move one view, and a
+  letter or digit goes to the next enabled item that starts with it. Enter or Space acts and closes the
+  menu, also when the item is out of view. These keys come before the page's own keys.
+- The item with the keyboard comes into view as the menu opens and after each key.
+- When a sync removes the item with the keyboard, the menu stays open and keeps the keyboard with no
+  item active, so a key never acts on the choice that took its place.
+
+**Items**
+
+- A menu knows each choice by its identity, never by its place. App words are their own identity
+  (`MenuItem::new`, `Dropdown::new`). A choice of the DM's data takes its object's id
+  (`MenuItem::keyed`, `Dropdown::keyed`), so two encounters of one name stay two choices.
+- The words wrap, and the accessible name keeps the whole label. A line under them says what the choice
+  is (`detail`) or why it is blocked (`Already first.`), at the words' own edge. A blocked item takes no
+  press and is no Tab stop. The item can show the key that does the same outside the menu (`key`), in
+  faint `Small` at its end.
+- A menu where one item has an icon or a check keeps that column for every item, so all words start at
+  one x. A checked choice shows `icons::OK`. On hover a row shows a `selected_mark` edge against
+  `raised_hover`.
+- Put Remove and Delete last with `removal()`.
+- Radios, checkboxes, toggles (`Button::selected`) and tabs (`Segmented`) are other parts.
+
+**Row menus**
+
+- A row menu is a quiet `⋯` over the right end of the row, named `More actions for <name>`. It shows on
+  the active or hovered row. Right-click, Shift+F10, the Menu key and the button open the same commands
+  for the same object. The menu holds Remove and Delete.
+- The row paints one hover or selection fill behind its arrow, name and `⋯`. The arrow and the menu
+  have separate targets, and neither opens the row. The list keeps its one Tab stop.
+
+**The Filter menu**
+
+- Each fact is a quiet section of the menu, with its caret, its label and the count of its chosen
+  values. Its choices open under it, inside the menu, so none lies over another control. Each section opens
+  and closes by itself. The sections scroll when they are taller than 60% of the window.
+- Each section tells a screen reader whether it is open, and Tab reaches each section and then its
+  choices. A label that needs more room is cut and shows its whole words on hover and keyboard focus.
+- A click inside keeps the menu open. A click outside it closes it. Escape closes the last opened
   row first, one per press, and the menu when none is open. The rows open again as the DM left them.
-- One submenu in a menu (Move to) uses `S` horizontal padding, `Body` type and
-  `Read` height. It ends with the icon set's muted caret (`icons::NEXT`).
-  It opens at the right of its menu when it fits inside the pane with `S` to spare, else at the left. In a
-  pane too narrow for either (a 316 px column), it opens below its own row (above it when it does not fit
-  below), so it never covers the row that opened it and the parent menu stays reachable.
-- `Keys::rows` gives every object a menu button. For a mixed list, use
-  `Keys::row_menus(index, target, commands)`. The same target decides which rows get
-  a button and which object receives the command. The open menu keeps that object's
-  commands if rows move. A page can override individual parts and keep the other defaults.
-  For example, Inventory uses `TreeRow::compact` for closer spacing and
-  `Keys::rows_with_controls` for its own Add button and quantity controls.
-  It keeps the tree arrows, row selection and keyboard commands. Use `indexed`
-  when the list has no commands.
-  Reserve the same width at rest, on hover and on selection. Show the button on the active
-  or hovered row. By default, the row paints one continuous hover or selection fill behind the arrow,
-  name and `⋯`. Brighten only the icon under the pointer. The arrow and menu have separate
-  targets. Neither opens the row. The list keeps its one Tab stop. Right-click, Shift+F10 and the button
-  open the same commands for the same object. The menu stays clear of the row on either side.
-- A row menu is a quiet `⋯` at the right end of the row's content (never at the pane's edge when the row
-  is narrower than the pane), named `More actions for <name>`. It holds Remove and Delete. It opens under
-  the `⋯`, and ends at the `⋯`'s right edge when it would cross the pane's splitter or scroll bar.
-- A note under a menu choice (why it is blocked, or what it does: `Already first.`,
-  `Clear the results first.`, `This run is open.`, `This recording is in use.`) starts at the choice's
-  words, ends `S` before the menu's edge and wraps there. The menu takes its width with the note. A
-  blocked reason never spreads its words, as justified text does.
-- A choice of a menu, drop-down or list shows the check (`icons::OK`) in a fixed column when it is
-  selected. Every choice keeps that column, so every choice's words start at one x. Radios, checkboxes,
-  toggles (`Button::selected`) and tabs (`Segmented`) are other parts. A blocked choice shows its reason
-  under its words and takes no press or keyboard focus.
-- A choice never takes more width than its column gives. In a column it takes the column's width; on a
-  line it takes its words' width, at most the rest of the line. A menu is as wide as its widest choice,
-  and never wider than its room. Fixed choice words are the app's own. Words from the DM's data (a name,
-  a path, a title) wrap at word boundaries. Only a word wider than the menu's room ends in an ellipsis,
-  and the accessible name keeps the whole label. A menu item marked `one_line()` uses the available
-  width before cutting its label. It shows the full label on hover and keyboard focus.
-- A drop-down is a field-like control with the chosen label (cut at its end, whole on hover and in its
-  accessible name), a caret and `Read` height. The `Dropdown` part owns the font of the chosen value
-  (regular `Body`, also for editable and empty values); callers give no weight. A short chosen label may
-  show in the control while the menu, hover and accessible value keep the whole label.
-- A drop-down's list opens under it (above it when it does not fit below, ending above the field's
-  caption, so it never covers the words that name the choice), as wide as the control, inside the body
-  that owns it. A list taller than its room scrolls inside itself. A short room shows the whole rows it
-  can hold. Below one row, the list closes and gives the keyboard back to its control. Rows are at least
-  `Read` height and wrap their words inside the list. Groups of choices have a rule between them
-  (`All`, then `D&D 2024` and the packages). One command may follow the choices below a rule
-  (`Add campaign`).
-- With the keyboard: Enter or Space opens the list on the chosen row; the menu's keys above move, and
-  the focused row is always in view; Enter or Space chooses; Escape closes. Focus then goes back to the
-  control. A blocked trigger (a `Dropdown` or a `Picker` with `blocked`) is still a Tab stop and still
-  opens, by a press or a key: its reason is the first line of its layer, in muted `Small`, and every
-  choice and command under it is blocked, so a press or a key chooses nothing. A picker's layer holds
-  only the reason. So the DM on the keyboard reads why, as the DM with a pointer does. The reason is
-  also its hover and its accessible description; `lock_when_blocked` shows a lock in place of the
-  caret. The rule lives in the trigger part (`menu::ChoiceFrame`, `menu::blocked_reason`).
-- A header above a split gives a drop-down the list pane's current room; it cannot widen the part's
-  room. Timeline's header menus open below on the control's row, with the part's height cap and inner
-  scroll.
-- Words on hover alone are a tooltip. A tooltip of typed lines (a `Strong` title, `Body` words, a muted
-  `Small` detail, words with their own colours) is up to 360 px wide and shows on hover and while the
-  control has keyboard focus. Its lines are also the control's accessible description.
+
+**Drop-downs**
+
+- A drop-down looks like a field with the chosen label, and a caret at its end. It has `Read` height and
+  regular `Body` type. A label that is cut shows its whole words on hover, and its accessible name keeps
+  them. A short label can show in the control while the list keeps the whole one (`trigger_label`).
+- Its list is as wide as the control. Rows are at least `Read` height and wrap their words. Groups have
+  a rule between them (`group_at`). A command (`Add campaign`) follows the choices below a rule.
+- A blocked drop-down or picker shows a lock in place of the caret. It is still a Tab stop and still
+  opens. Its reason is the first line of its layer. A drop-down then shows its choices and lets the DM
+  choose none, but its commands still act and come first. A picker shows only the reason.
+  The reason is also the control's hover and its accessible description.
+
+Words on hover alone are a tooltip, at most `TOOLTIP_WIDTH` (320 px) wide. It also shows while its control
+has keyboard focus, and its words are the control's accessible description.
+
+### Pickers
+
+A picker chooses one object from a list that can grow with the campaign. `Picker` is a button with a
+layer. `Hosted` is the same list beside a field that the page owns.
+
+- For a `ChoiceList`, use `picker::Indexed::new(read)`. `read` gives the revision and the index
+  together, or `None` when there is no index. The picker searches once for each change of the words or
+  the revision and reads only the rows in view. `excluding` leaves out one key, `icon` and `row_at` give
+  live details, and `preview` shows where a choice leads.
+- As it opens, the search has the keyboard and the chosen row is active. **Clear** shows first, only
+  while no words are typed. Then come the matches, then **Create “words”** and any second way to create.
+  With no match, say `No choices match. Try fewer words.`
+- Typing makes the first match active. `preselect` can make Create active, or wait for a choice when a
+  typed name alone is not safe. Enter picks the active row, and the layer closes.
+- The page answers a pick with an `Answer`. `Took` clears the search. `Deferred` keeps it while the
+  page finishes the choice. `Refused(reason)` keeps the search and shows the reason.
+- Two objects with one name show what tells them apart: their folder, or a number from `place_label`.
+- **World type** lists the built-in types. `Another type` searches the campaign's own types and takes a
+  new one. When a parent is not available, keep it visible by name until the DM clears or replaces it.
 
 ### Buttons and actions
 
 - Use regular type for secondary and quiet buttons. Quiet actions use muted words at rest and
-  full text colour on hover, keyboard focus or selection. Keep the focus ring and blocked reasons.
+  full text colour on hover, keyboard focus or selection.
   Use `Button::row_add(id)` for Add on each search result or suggestion, with the object in its
-  accessible name. Keep form submissions distinct. Keep an icon when it identifies an action in a
-  list or shows a direction. Omit one that only repeats the words.
-
-- Use `Button::width(window)` to plan room for the configured button. It counts the frame,
-  padding, icons, shortcut and any reserved label. Use `leading_width(window)` for the first
-  button in a toolbar. Add only the spacing between controls.
-
-- A button is never wider than the room it is given. In less room it gives up its keyboard
-  hint, then its words (its icon alone, centred), then its icon. Nothing paints outside its frame.
-- Put one or more actions at the text edge in `button::line`. The row aligns each new line as it
-  wraps. A bordered button starts with its frame. A quiet button starts with its words and keeps
-  its padding and icon in the gutter. Actions on the same line stand at least `S` apart.
-  Use this for World's `Make NPC` and `Make location` and the choices for an armed action in a run.
-- Where a splitter or scroll area leaves no gutter, use `button::flush_line`. It removes the
-  leading padding of quiet buttons so each target fits. Use words alone there, as in Lookup's
-  `New NPC` and `New location`. After a field or at the right edge, use `button::inline_line` to
-  keep the buttons inside the group with their usual padding.
-- All three rows give each action `Button::fit`. A label wider than a whole line ends with `…`.
-  Its accessible name keeps the whole label. Once a frame cuts it, the hover also shows the
-  whole label unless it already gives a hint or a blocked reason.
-- Start a row of actions and other content with `button::toolbar(first)`. Add fields, counts or
-  status after it. Use `button::inset_toolbar(first)` to reserve space inside a clip for a quiet
-  button's padding and icon. Use `Button::leading_width(window)` to measure the space that the
-  first button takes after the text edge.
-- End a form with `button::form_actions(cancel, commit)`. Use `inline_form_actions` to keep
-  the pair together beside a field. A destructive choice comes last, `L` after safe choices on
-  the same line. For a reason or preview between the actions use `form_with_hint` as described
-  in [Inline creation](#inline-creation).
-- An action whose words must all show (a repair that names a file, World's
-  `Make <file> a separate note`) wraps its words in its room and grows taller, with its own padding,
-  border and target. Words that fit stay on one line.
-- A blocked button, section heading, checkbox or switch stays in the Tab order. Hover or keyboard
-  focus shows the reason. The control keeps its accessible name and gives the reason as its description.
-  The focus ring and the reason stay at full contrast. Enter, Space and a click do nothing.
-  For one blocked control, also show the reason beside it in `Small` words, then an `L` gap before
-  the next action. For Copy and Compare in the Library toolbar, follow the [reader rules](#entry-reader-rules).
-  `.key("N")` shows the key beside the word.
-- A split button is a default action, then a caret menu for other actions.
+  accessible name. Keep an icon when it identifies an action in a list or shows a direction.
+  Omit one that only repeats the words.
+- Give `button::line` one or more actions at the text edge. It hangs a quiet button's padding in the
+  gutter, so its words start at the edge. Where a splitter or scroll area leaves no gutter, use
+  `flush_line`. After a field or at the right edge, use `inline_line`.
+- Start a row of actions and other content with `button::toolbar(first)`, or `inset_toolbar(first)`
+  inside a clip. Add fields, counts or status after it.
+- A label wider than its room ends with `…`. Its accessible name and its hover keep the whole label. The
+  rows above do this for each button (`Button::fit`). `Button::width(window)` measures the configured
+  button.
+- End a form with `button::form_actions(cancel, commit)`, or `inline_form_actions` beside a field.
+  A destructive choice comes last, `L` after the safe ones. See [Inline creation](#inline-creation).
+- A blocked button, section heading, checkbox or switch stays in the Tab order. Hover and keyboard
+  focus show the reason, which is also its accessible description. It is dim at rest and at full
+  contrast while it has the keyboard. Enter, Space and a click do nothing.
 - Use a bordered secondary button for `New …` in page headers. On the [Session page](#preparing-a-session),
-  keep `New` quiet beside the title and give the border to `Record` or `Stop recording`. Other header actions
-  are quiet. Only one accent-filled primary action can be visible. Keep `Next turn` primary on the live Run page.
-  On other pages, give the main task priority. Keep `Next turn` and `Back to fight` secondary in the strip. A status link, such as `Running · Round 2`, opens
-  its state. An on toggle uses `selected`, its word and an icon or check, without accent fill. Use red only
-  for an action that loses something. Keep Delete and Remove in row menus.
-- Every focusable kit control is a Tab stop with an accessibility role and name (`role` and
-  `aria_label`; a button's hover words or blocked reason is its description): Button, Link, CheckBox,
-  Tab, MenuItem, ComboBox, Dialog, Menu, Splitter. A blocked menu item is not a Tab stop. A
-  page element that the DM can press needs the same: a kit part, or `kit::focus::tab_stop` (`focus::stop`
-  where no window is at hand) with `.role(..).aria_label(..)`. `tab_stop` is the one place a Tab stop is
-  made. It tracks the handle, draws the ring and brings the control into view. A filled primary
-  uses the dark `Ring::OnAccent`. Dark surfaces use `Ring::Border` or `Ring::Edge` for a part
-  with its own border. Toggles report both on and off. The design lint counts a ring or a
-  `.focusable()` written anywhere else (`ring-by-hand`).
-- Tab and Shift+Tab move the keyboard out of a `TextEditor` and type nothing, so the keyboard is never
-  caught in a field of several lines. A caller whose words need a tab sets `indent(true)`: then Tab and
-  Shift+Tab indent and outdent, and Escape, then Tab or Shift+Tab, moves the keyboard on. In Markdown
-  source (`markdown_source()`) and in the note editor, Tab and Shift+Tab in a list item nest it or move
-  it out, and Escape, then Tab or Shift+Tab, moves the keyboard on there too (the note's Markdown keys).
-- A link has the `Link` role and is at least 24 px high. A word narrower than 24 px keeps 24 px of width
-  from the link's own minimum size, never from spaces in the text: the word starts at the text edge, the
-  underline covers only the word, and the next item starts after the whole target. So two short links
-  side by side never share a press area. An icon before the words is not part of the underline: it is
-  its own glyph, as in a status link.
-- Use `IconButton::history` for Back and Forward in the rail and Lookup. Give their hints
-  on hover and keyboard focus. The rail names the destination. Lookup names the direction
-  and says which history it uses. A lone arrow elsewhere needs a word (the lint’s `arrow-label`
-  rule). A step up to the parent shows the
-  back arrow before the destination, such as `Recordings`, `Events` or `Party`. The accessible
-  name can add the direction. A control that crosses pages says `Open in Library` for an object
+  keep `New` quiet beside the title and give the border to `Record` or `Stop recording`. Other header
+  actions are quiet. Only one accent-filled primary action can be visible: the first that the window
+  draws, or the dialog's. Keep `Next turn` primary on the live Run page and secondary in the strip.
+- A status link, such as `Running · Round 2`, opens its state. An on toggle uses `selected`, its word and
+  an icon or check, without accent fill. Use red only for an action that loses something. Keep Delete
+  and Remove in row menus.
+- Every control that takes the keyboard is a Tab stop with an accessibility role and name. A page
+  element that the DM can press needs a kit part, or `kit::focus::tab_stop` (`focus::stop` where no
+  window is at hand) with `.role(..).aria_label(..)`. `tab_stop` tracks the handle, draws the ring and
+  brings the control into view. The ring is `Ring::Border` on a dark surface, `Ring::OnAccent` on a
+  filled primary and `Ring::Edge` on a part with its own border. The design lint finds a ring or a
+  `.focusable()` written elsewhere (`ring-by-hand`).
+- A link has the `Link` role and is at least 24 px high. A shorter word keeps `XL` of width from the
+  link's own minimum size, so two short links side by side never share a press area. An icon before the
+  words is not underlined.
+- Use `Button::history` for Back and Forward in the rail and Lookup. The rail names the destination.
+  Lookup names the direction and says which history it uses. A lone arrow elsewhere needs a word (the
+  lint's `arrow-label`). A step up to the parent shows the back arrow before the destination, such as
+  `Recordings`, `Events` or `Party`. A control that crosses pages says `Open in Library` for an object
   and `Open Settings` for a page. Use `Back to fight` to return to a live fight.
-- An action that opens a form or question before it can commit ends in `…` (`Button::opens_form`).
-  Keep immediate actions such as Add folder and moving a single session to Trash free of that mark.
-  Give an overflow button the name `More actions for <object>`.
-- The back link starts the Encounters editor's toolbar (R38). The arrow precedes the destination's
-  name (Encounters, Plan or Session), which is also the accessible name.
-  While a draft holds the editor, that draft's reason follows the link
-  in muted `Small` words (R35): its long form when it fits, else its whole short form, never wrapped or
-  cut. Both forms fit from the narrowest pane (316 px, `PANEL_MIN_WIDTH - 2·M`) up. The drafts that hold
-  it are a fixed recipe for each editor: the group, or the encounter, then a creature open beside it.
+- An action that opens a form or a question before it can commit ends in `…` (`Button::opens_form`).
+  Keep that mark off an immediate action such as Add folder. Give an overflow button the name
+  `More actions for <object>`.
 
 ### Text fields
 
-- Use `TextField::with_browse(id, configure)` for a folder field. The field gives up width
-  first. The secondary **Browse…** button stays beside it with an `S` gap. The page sets its
-  name, density, blocked reason and action, and decides how to store the chosen path.
-
 - A field has an accessible name and at least a 24 px target. Numbers are left-aligned, so the caret
   stays off digits. Placeholders use faint `Body` words.
-- A form input or a fixed number of editor rows uses a well and a hairline edge. An editor that
-  fills its pane uses the surrounding surface without an outline at rest. This includes the
-  height-limited package repair pane and the read-only recording comparison. Both styles keep the same inset
+- A form input or an editor with a fixed number of rows uses a well and a hairline edge. An editor that
+  fills its pane uses the surrounding surface without an outline at rest. Both keep the same inset
   and show a 2 px focus edge (`field::frame`). Focus moves nothing on the page.
-- The caret is 2 px wide (`field::CARET_WIDTH`) in the focus colour, in every field the kit draws, so the
-  DM finds it on an empty line from a seat. gpui-base draws a 1 px caret that cannot be changed, so the
-  kit draws its own over it (`field::caret_mark`); a part that shows a text area adds the mark.
-- A press in a one-line field belongs to that field. It does not select a row around it.
-  Use `kit::row_control` for a control inside a clickable row. Releasing on the rest of
-  the row cancels the press.
-- A one-line field is `CONTROL_HEIGHT` (30 px) high, a button's default height, so a field and the button
-  beside it share a top and a bottom. Its words start `S` inside the edge, where a drop-down's do
-  (`XS` in a `tight` field: an amount, dice).
-- A field's id says whose text it edits. The kit keeps a field's caret, selection and text Undo under its
-  id, so the id comes from the object the field edits: its `Uuid`, or a run's participant by the run's id
-  and the participant's key (two runs never share a participant's field). Never a bare text, a path, a
-  name or a place in the layout: a save or a rename changes those while the DM types. A field that edits
-  one object of many (an event, a session, a member, a picker of an entry) is never a field that exists
-  once. A layout change (one or two columns, a form that opens above it) never takes the field's focus,
-  caret or selection. Two live fields never share an id.
-- When the program or another object replaced the field's text, its text Undo is dropped, so another
-  object's words never come back through Ctrl+Z.
-- For a field whose owner can change between frames, use `TextField::on_replace(cx, …)`. The owner
-  checks the old words before it takes the new ones. A stale edit ends the field's history.
-  Give completions to `suggestions(names)`. Choosing one replaces the text in one step and gives
-  the keyboard back to the field.
-- A caller does not rewrite the bound text while the field has focus (a trim, a format, a clear). Keep
-  the typed words while it has focus and store the cleaned value.
-- A field's own edit of its text (a command typed in it takes its words out, words go in at its caret,
-  the page adds words to the open note) keeps its Undo history, so Ctrl+Z goes back through the edit.
-- The app's own write into words that the DM may be typing (the Notes panel's part of a note) keeps the
-  DM's Undo steps under it, each with the app's change, so Ctrl+Z takes back the typing and keeps the
-  app's words. When the change cannot reach a step, the history ends at the write, so Ctrl+Z never takes
-  the app's words out. A change that the field's owner did not make (a reload of an outside edit) ends
-  that history. The session note is the exception: its draft keeps one history for the note, and the
-  app's own write is a step of it (see [Notes panel](#notes-panel)).
-- After a step of the run, the DM's next words in that note start a paragraph of their own: when the
-  first key typed is at the end of a line that has words, the page puts a blank line before it. That break
-  is part of the DM's typing: it is in the same Undo step as the words typed with it, and Undo removes it
-  with them. A key that is itself a line break needs none; a caret the DM moves (a key or a press), a load,
-  any other write or another session ends the pending break; a `/` typed as that first key opens the link picker.
-- A list filter says `Find <thing>…`. Library and Lookup say `Search <scope>…`.
-  A `TextField::search` reserves room for Clear at its right edge even when empty.
-  Use `clearable` for a specific accessible name. Disabled fields have no Clear action. Escape clears a focused filter first,
-  then closes the picker or panel. Lookup’s own Clear also closes its reader.
-  Clear and Escape empty a local filter and keep the keyboard in the field. Lookup uses
-  `clear_with` because Clear also closes its result and Escape belongs to the panel.
-  When changing the words can help, `design::no_matches` says `No <things> match. Try fewer words.`
+- The caret is 2 px wide in the focus colour, so the DM finds it on an empty line from a seat.
+- A one-line field is `CONTROL_HEIGHT` (30 px) high, a button's default height. Its words start `S`
+  inside the edge, where a drop-down's do (`XS` in a `tight` field: an amount, dice).
+- A press in a one-line field does not select a row around it. Use `kit::row_control` for a control
+  inside a clickable row.
+- `TextField::with_browse(id, configure)` keeps **Browse…** beside a folder field. The field gives up
+  width first.
+- A field's id says whose text it edits, because the kit keeps the caret, the selection and the text
+  Undo under it. Make it from the object's `Uuid` (for a fight, the run's id and the participant's key),
+  never from a text, a path, a name or a place in the layout. Two live fields never share an id.
+- A page does not rewrite the bound text while the field has the keyboard (a trim, a format). Keep the
+  typed words and store the cleaned value.
+- When the program or another object replaces the field's text, its text Undo ends, so another
+  object's words never come back through Ctrl+Z. A note keeps one history in its draft, and the app's
+  own write is a step of it (see [Notes panel](#notes-panel)).
+- After a step of the run, the DM's next words in the session note start a paragraph of their own. The
+  break is in the same Undo step as those words. Moving the caret, another write or another session
+  ends the pending break.
+- A list filter says `Find <thing>…`. Library and Lookup say `Search <scope>…`. A search
+  (`TextField::search_for`) reserves room for Clear even when empty. Clear and Escape empty it and keep
+  the keyboard in it. The next Escape closes the picker or panel. In Lookup, Clear also closes the
+  result, and Escape belongs to the panel (`on_clear`). A disabled field has no Clear.
+- When fewer words can help, `design::no_matches` says `No <things> match. Try fewer words.`
   When a scope or filter can hide a match, offer to search more widely or remove the filter.
-- An editor that grows with its text has a fixed frame (the field's well, its hairline and an `S` inner
-  margin) at the whole width given. The text and its scroll lane are inside the frame, and the frame and
-  a save row under it share their outside right edge. When the text does not fit, it scrolls inside the
-  frame, and the save row and the footer stay in view. The text view keeps at least 64 px (ruling L3). A
-  focused editor keeps its caret in view after a new layout (narrower or shorter). A caret that the DM
-  scrolled away from stays where it is. A newly selected note opens at its top. A place that the app
-  wrote (a note's rewards) comes into view, centred, once for each event, never every frame.
+- Tab and Shift+Tab leave a `TextEditor` and type nothing. With `indent(true)` they indent and outdent,
+  and Escape, then Tab, moves the keyboard on. The note editor does the same in a list item.
+- An editor that grows with its text keeps a fixed frame. The text scrolls inside it, and the save row
+  under it stays in view. The caret stays in view when the frame gets smaller, unless the DM scrolled
+  away from it. A newly selected note opens at its top.
 
 ### Fields and help
 
-- All form labels are sentence-case muted `Small`. Use `Group` for group headings and `Label` capitals for compact captions and columns. A
-  heading over one input is a field label.
+- All form labels are sentence-case muted `Small`. Use `Group` for group headings and `Label` capitals
+  for compact captions and columns. A heading over one input is a field label.
 - Help under a field or a section is muted `Small` words that wrap at `READER_MEASURE`, whatever the
-  pane's width. A row's own detail line is not help: it is part of its row.
+  pane's width. A row's own detail line is part of its row.
 - A value that something needs now (a setting that blocks processing) is the field's warning: the
-  warning icon in the warning colour and the words directly below the control, before the field's help.
-  The field's controls carry the warning as their accessible description, so it is said when the empty
-  field takes the focus. A missing value is never muted help (round 31 SR4/AR4).
+  warning icon and the words directly below the control, before the field's help. It is also the
+  control's accessible description. A missing value is never muted help.
 - A field block adds `L` from the last line of its help or error to the next thing, so help never reads
   as the next field's. A caller adds no space after a field.
 
@@ -787,231 +660,156 @@ window's state does not go in one.
 - A value that the DM can change has − and + beside the number in a bordered well. A value without a
   stepper is read-only, so the two never look alike.
 - A modifier shows `+2` and `−1` with a true minus (`design::signed`) and reads back either form that the
-  DM types (`−3`, `-3`, `+2`, `2`). Every typed signed number goes through one reader,
-  `design::parse_signed` (a run's initiative fields, Arrivals' totals, a typed roll, a
-  tracker's Amount, World's initiative). A run's Amount has its own reader, `dock::Amount::read`: a leading sign
-  is the verb (`+5` heals 5, `−7` deals 7, `=20` sets current HP to 20), a number or a sum (`3+4`) keeps the
-  pressed key's or button's verb, and words it cannot read stay in Amount with the reason in place of the
-  dock's second line until they change. A press whose verb the sign contradicts (Damage on `+5`) is refused
-  the same way, so a heal is never damage. A number field keeps digits, `+`, `-` and the true minus,
-  so the DM can type what the app shows. A field never drops a sign from what was
-  typed: `3−5` stays as typed and reads as nothing, so no other number is applied.
-- A count that can reach the thousands (`Stepper::grouped`) shows its digits grouped (`1,000`, as
-  `design::count` writes them) and reads back what the DM types with or without the commas.
-  `Stepper::change` shows a change (`+3`, `−1`). Its steps skip 0. A review keeps a
-  typed zero for correction and explains why it cannot be applied. `Stepper::signed` shows a modifier
+  DM types (`−3`, `-3`, `+2`, `2`) through `design::parse_signed`. A run's Amount has its own reader,
+  `Amount::read`: a leading sign is the verb (`+5` heals 5, `−7` deals 7, `=20` sets current HP to 20),
+  a number or a sum (`3+4`) keeps the pressed key's or button's verb, and words it cannot read stay in
+  Amount with the reason. A press whose verb the sign contradicts (Damage on `+5`) is refused, so a heal
+  is never damage.
+- Numbers of a thousand or more show commas (`1,000`), and a typed number can have them or not.
+  `Stepper::change` shows a change (`+3`, `−1`) and its steps skip 0. `Stepper::signed` shows a modifier
   (`+0`, `−1`).
-- The well keeps the DM's words while they type: an empty well, a lone sign or a number out of range
-  stays as typed and never jumps back to the old number between keys. Each valid whole number is the value at
-  once, or with `Stepper::on_enter_or_leave` only on Enter or when the well loses the keyboard, so a
-  running fight's typed number is one command, one Log line and one Undo step (Run's Correct tab).
-  Linked sheet edits wait for the same actions. Keep invalid words in the well.
-  Show `Enter a whole number.` for unreadable input and the allowed range for a
-  number outside it. Leave room for the caret and the warning. When an action needs
-  confirmation, use `Stepper::review` to keep rejected words with the proposal and
-  block the action. This includes Hit Dice in the short rest draft and counts in
-  party inventory, even when a filter hides the stack. By default Escape restores
-  the accepted number. A form can supply `on_escape` to handle the press itself.
-- Up and Down in the well step the value, as + and − do. Keep wheel and touchpad gestures for
-  scrolling, even when the well has focus. A scroll must never change a value on a linked sheet.
-  Start a step at the valid number on screen, including a pending edit. Two presses before the next frame are two
-  steps, and a step never passes the largest or smallest number.
-- At a limit, − or + is disabled. Give the limit on hover, keyboard focus and in the accessible
-  description. An enclosing lock's reason comes first.
-- The D&D Beyond sheet panel uses steppers for every value that Splat can send. In each of its blocks the
-  labels share one column (the widest label plus `S`), and every well has the widest value's width
-  (`stepper::well_for`), so each − and each + share an x.
+- The well keeps the DM's words while they type. A typed number acts on Enter or when the well loses the
+  keyboard (`on_enter_or_leave`), so it is one command, one Log line and one Undo step. A press on − or +
+  starts from the typed number, and both are one change.
+- A wrong number keeps its words in the well and says why: `Enter a whole number.`,
+  `Enter a change other than zero.` or `Enter 1 to 20.` When an action needs confirmation, use
+  `Stepper::review` to keep the rejected words with the proposal and block the action.
+- Escape restores the accepted number, unless the form takes Escape itself (`on_escape`).
+- Up and Down in the well step the value, as + and − do. The wheel and the touchpad always scroll: a
+  scroll never changes a value.
+- At a limit, − or + is disabled. Its reason is an enclosing lock's, then a warning's, then the limit
+  (`Maximum 20`), on hover, keyboard focus and in the accessible description.
+- Wells in one block have one width (`stepper::well_for`), so each − and each + share an x.
 
 ### Sections
 
-- Put the fold caret at the left edge of a heading, before its title and count. It points
-  right when closed and down when open. Use `kit::FoldHeading` when the whole heading
-  toggles the section. The kit keeps the caret in the same column as titles change.
-  If the title is editable or contains links, give the caret its own target.
-- A section's header, including a quiet section, tells a screen reader whether it is open.
-  It is closed at first, and then stays as
-  the DM leaves it, under its id. The id keeps its state when the title changes (a count, a state word).
-  A section may start open the first time it is drawn (Add from D&D Beyond with no folders, an empty
-  campaign list's form, a short list of lines), and its owner may open or close it during a search.
-- A list whose rows open in place (a sheet's spells, each a fixed row with its name and its facts) draws
-  the body under the row at the row's edge.
+- The fold caret stands at the left edge of a heading, before its title and count. It points right when
+  closed and down when open. `kit::FoldHeading` makes the whole heading the target. Left closes it and
+  Right opens it. When the title is editable or holds links, the caret has its own target.
+- A section's heading tells a screen reader whether it is open. A section is closed at first, and then
+  stays as the DM leaves it, under its id. The id does not change with the title (a count, a state
+  word). A section may start open the first time (an empty campaign list's form), and its owner may open
+  or close it during a search.
+- A list whose rows open in place (a sheet's spells) draws the body under the row at the row's edge.
 
 ### Title lines
 
-A title line holds a title (and its context) and its actions, placed by measure, never by a fixed width.
+A title line holds a title, its context and its actions.
 
 - Name the subject once per pane. When the DM compares two session notes, put each note’s
   number and title in its own heading. Repeat the subject on a control only if the DM could
   mistake which note it affects. Keep the target clear in the accessible name.
-- The actions follow the title when all fit on its line, the first one's icon `L` after the title. Else
-  they all sit on one row under the title, when that row fits. Only when it cannot do the rows wrap at
-  whole actions, filled from the left. The title and its count go first; the actions get the width they
-  leave, so the count is never cut. A title with no actions that is wider than its line wraps clear of the
-  close icon (issue #567).
-- Every action keeps its word, at most 20 characters, so it fits whole in the narrowest pane (a side
-  panel at its minimum). There is no icon-only or hidden action. An action may show its key. An action
-  whose word does not say all it does has a hover hint (`Open in Library` says "This campaign’s own
-  entries, in the Library"). A blocked action shows its reason on hover and keyboard focus.
-- At the right end of the title's own line, however the actions are placed, stand in this order: a plain
-  status, a `⋯` menu, a view toggle, a close icon. The title and the actions keep clear of them.
-  - A plain status (a draft's `Saved` or `Unsaved`, a built-in template's `Read-only`) has the room of the
-    widest status that the line can show, so a change of its word never moves the actions. It is not a
-    control.
-  - A view toggle changes what the page shows beside it. It leaves the data alone.
-    Use an icon with an accessible name and show the hint and key on hover.
-    It tells assistive tools whether it is on. The keyboard reaches it after the actions and before the
-    close icon.
+- The actions follow the title when they all fit on its line, `L` after it. Else they go under it and
+  wrap at whole actions.
+- Every action keeps its word. An action whose word does not say all it does has a hover hint
+  (`Open in Library` says "This campaign’s own entries, in the Library").
+- Put frequent page actions after the title. Then come a plain status, a `⋯` menu, a view toggle and a
+  close icon, in that order. Put infrequent actions in the menu, and actions of one open detail in that
+  detail’s header.
+- A view toggle changes what the page shows beside it and leaves the data alone. Use an icon with an
+  accessible name, and show the hint and key on hover. It tells assistive tools whether it is on.
 - A form's or a detail's own title takes the `Heading` type. What the title is may stand before it in
-  muted `Small` words, `XS` from the title (a Timeline event's `⚔ Combat`, or its icon alone for a day).
-  Its accessible name is the name, never the icon's glyph, and an icon alone says its name on hover.
-- Put frequent page actions after the title. Keep status, the menu and Close at the end.
-  Keep actions that apply only to one open detail in that detail’s header. Put infrequent actions in its menu.
-  Timeline keeps `Copy link` there and ends the header with `Close details`.
-- A link action (Party's `Connect D&D Beyond`) is a text link, at least `XL` wide and one `Read` control
-  high, so it stands level with the actions beside it; it has no icon, key or lock (M-Y0.2). A menu action
-  (the Library's quiet `Packages`; World's secondary `New ▾` with `+`) is a menu button in its action's
-  weight, its caret after its word. While it is blocked it is disabled with its reason, and an open menu
-  is not drawn. A status link (`3 files need fixing` in its tone) is the last piece and opens its menu
-  under it. A second status link that acts when pressed (World's `N notes cannot be read`) follows it.
-- When the line spans several panes, each of its menus keeps inside the column under its control.
-- A page's own header is at least a `Scan` control high, then a rule and `L` (`page_header`). Its
-  actions follow the title and its context. When present, Reload is the last header action. `Open in Library` says on hover what it opens.
-  Never repeat the campaign name.
+  muted `Small` words, `XS` from the title (a Timeline event's `⚔ Combat`). Its accessible name is the
+  name, never the icon's glyph.
+- A page's own header is at least a `Scan` control high, then a rule and `L` (`page_header`). When
+  present, **Reload from disk** (`title::reload`) is the last header action. Never repeat the campaign
+  name.
 - A side panel's title row is a title line with its close icon.
 
 ### Inline creation
 
 For a new session, template, World note or Library entry, put the fields first.
-Use `kit::button::create_actions`. Give it the file path or the reason to wait. It shows
-`Will create …` or the reason above the actions, and blocks Create for the same reason.
-Put quiet `Cancel` or `Discard draft` before `Create <thing>`. In a focused creation form,
+End with `kit::button::create_actions`. Give it the file path or the reason to wait. It shows
+`Will create …` or the reason above the actions, and blocks Create for the same reason. It cuts a long
+path at its start and shows the whole path on hover.
+Put quiet `Cancel` or `Discard` before `Create <thing>`. In a focused creation form,
 Ctrl+S follows the same checks as Create. A single-line name also takes Enter.
 Do not submit a form from a different pane or save an entry behind a form.
 Characters and encounters use their full editor from the first field. Keep the editor’s
 save row in place through the first write so that it stays in reach on long forms.
 
-In Settings, put Add or Save and the way to leave above the campaign fields.
-Use the following order for Add folder, Create package and Register a copy in Manage packages.
-
 - Give each field its help. Put choices such as `Choose for this campaign` before the last field.
-  Keep a side action such as `Browse…` with its field. A field may hold its hint in place of its
-  caption. Its label is then its accessible name.
-- Under the last field and its help, use `button::form_with_hint`. Put quiet Cancel or Clear at
-  the text edge when there is something to cancel. Keep the named action at the right edge.
-  Between them show the `Small` reason the action is blocked or its preview (`Will create …`).
-  Reserve room for the tallest reason at this width even when the reason is empty, so typing
-  moves neither button. Keep the preview on one line. Shorten a long path at its start
-  (`Will create …/modules/copper_coast`) and keep the whole path on hover and in its accessible name.
-- In Library's `New entry` form, give Folder the full line. Follow its help with the reason
-  creation is blocked or a preview (`Will create …`). Shorten the path from the front and keep
-  the whole destination on hover. Put quiet `Cancel` or `Discard draft` and primary `Create entry` together on the
-  final line, in that order.
-- Disable a side action only with its reason. Use the reason for its description and hover
-  and show it on the action line.
-- The form takes the width of its column, never past the clip. A side action that does not fit
-  beside a field goes under it. Cancel that starts a line holds its words at the text edge.
-- A text field may offer suggestions: while it has the keyboard or its words change, a menu under it holds
-  those that contain its words, and a press fills the field. The DM may still type anything. Escape closes
-  a chosen suggestion first.
-- Enter in a field presses Create when nothing blocks it. Escape presses Cancel when it shows, except
-  in Library's `New entry`. There Escape hides the form. A typed name or folder keeps a draft for
-  this campaign. A change of kind or destination alone does not. `Discard draft` or a successful
+  Keep a side action such as `Browse…` with its field.
+- A short form in Settings or Manage packages ends with `button::form_with_hint`: quiet Cancel or Clear at
+  the text edge when there is something to cancel, then the `Small` reason or preview, then the named
+  action at the right edge.
+- The form takes the width of its column, never past the clip.
+- A text field may offer a menu of names inside its end (`MenuButton::in_field`). It holds the names
+  that contain the field's words, and a press fills the field. The DM may still type anything.
+- Enter in a field presses Create when nothing blocks it. A typed name or folder keeps a draft for
+  this campaign. A change of kind or destination alone does not. `Discard` or a successful
   Create ends the draft. During composition the input method takes Enter and Escape.
-  Keep focus in the field so the text lands there. After Create, move focus to the new object
-  or back to the form if creation failed.
-- The Create action keeps its words while the DM types. Help under a choice or field has `L` before the
-  next field's label. Creation and copy fields share one right edge. Save rows keep their commit at the
-  right edge.
+- After Create, move focus to the new object, or back to the form if creation failed.
+- The Create action keeps its words while the DM types.
 
 ### Lists and rows
 
-- Use `Row::bind(&keys, at, cx.weak_entity())` for a custom row that opens on click or Enter.
-  This gives the list the keyboard and calls the same action for both. `Keys::list` does this
-  for each row it draws. Use `Row::listed(keys.listed())` alone for a row with a different
-  click action or no click action.
 - Use `two_line_row` for a title and a short detail. For custom content, use
   `list::two_lines(title, detail)`. `list::title(words, selected, terms)` shows the selection
   and marks search terms. `list::detail` keeps a leading warning or error icon whole while
   the page fits the remaining words.
-
-- Use `kit::Pager` for a list with several pages. Give each section a stable key.
-  Keep Previous and Next in that order, then the count. Disable a direction at its end
-  and give the reason on hover and keyboard focus. Omit both buttons for one page.
-  Put the controls above rows that can change height or in a fixed pane footer.
-  A page turn must not put a different action under the pointer.
+- Use `kit::Pager` for a list with several pages. Give each section a stable key. Previous, Next and the
+  count keep that order. A direction is disabled at its end, with the reason. Omit both buttons for one
+  page. Put them above rows that can change height or in a fixed pane footer, so a page turn never puts
+  a different action under the pointer.
 - A list row has a fixed height, or a least height when its words wrap. It paints hover in the current
   frame.
-- A row's states stand apart: hover is a fill, selected is a stronger fill and a `selected_mark` bar at the
-  row's start (`kit::Row`, or `kit::selected_look` for a row that is not a `Row`; `MARK_WIDTH`), and the
+- A row's states stand apart. Hover is a fill. Selected is a stronger fill and a `selected_mark` bar at
+  the row's start (`kit::Row`, or `kit::selected_look` for a row that is not a `Row`). The
   current turn is a blue fill, border and bar. A selected turn row keeps its turn look, with the mark
-  beside the turn bar. The design lint counts a selected fill written by hand outside the kit
-  (`selected-fill`).
-  The fill alone cannot carry selection: faint words on it keep 4.5:1, so it stays near hover, and the
-  bar meets 3:1. `tokens::row_states_stand_apart` holds the floors (hover on the page, `raised_hover`
-  on the raised surface and selected on hover at least 1.1:1, the current row on selected 1.2:1, the mark 3:1 on its fills).
-- A list whose rows hold facts and actions puts its actions in one column `L` after its widest facts
-  (I6). Spare width lies after the actions, never between the facts and the actions. When the widest
-  facts, `L` and the widest actions do not fit a row, every row keeps its actions at its far edge.
-  A row's line breaks and height never depend on the action column. Creature search is the exception.
-  It keeps Add at the far edge and wraps all actions under their facts at the text edge together
-  when space runs out.
-- Wrapped actions place by one rule: they never leave the room; beside a value they wrap to the first
-  action's edge; under a name they start at the indent; wrapped rows stand `XS` apart, a control tall
-  each. An action wider than a whole row takes a row of its own and cuts its words there. Hiding an
-  earlier action moves no focus.
+  beside the turn bar. The fill alone cannot carry selection: faint words on it need 4.5:1, so it stays
+  near hover, and the bar meets 3:1. `tokens::states_and_controls_stand_apart` holds these floors. The
+  design lint finds a selected fill written by hand (`selected-fill`).
+- A list whose rows hold facts and actions puts its actions in one column after its widest facts, or at
+  the far edge of every row when they do not fit. Spare width lies after the actions. Creature search
+  keeps Add at the far edge.
+- Wrapped actions never leave the room and stand `XS` apart. Under a name they start at the indent. An
+  action wider than a whole row takes a row of its own and cuts its words there.
 - A group heading belongs to its first row and stays whole with it. It has no space above it where it
   starts its column.
 - In Trackers, keep the Due heading with the first notice. Separate notices with a hairline.
-  For a notice with words alone, put `Done` and its menu at the right and let the words wrap beside
-  them. If there are rolls, results or proposed changes, put the actions on their own line at the
-  bottom right.
 - A list item's mark (a bullet, a number, a task's box) stands in its own column. Each level is one step,
-  the mark ends at the words' left edge, and the words wrap at that edge: a wrapped line never starts
-  under the mark.
+  and a wrapped line starts at the words' left edge, never under the mark.
 - A table row has fixed cell widths and a hairline, for Markdown tables and sheets. It has no stripes. Its
   height follows its text.
-- A block cut at the edge of its column shows a hairline where the column's rows stop. A row is never cut
-  between its lines while a footer ends the column. A focused row that a new edge would hide scrolls whole
-  into view. Tab, the arrows, Home and End reach rows that are out of view: the row comes whole into view
-  and its control takes the focus.
 - A row whose object has unsaved work or a kept draft ends with one quiet mark (`Row::unsaved`,
-  `kit::unsaved_mark`): the draft icon in the `unsaved` tone, named `Unsaved` for a screen reader and on hover.
-  The object's title line shows the same mark. One function of the object's owner answers for the row, the
-  title and the leave question, so they cannot differ: `Library::unsaved_entry` (entry rows and the About
-  row ask it through `note_unsaved`), `world::Reader::unsaved` by note id (recovered fields, Status words, kept
-  Status words of a note left, Log line, text; `Splat::world_note_unsaved` asks both readers),
-  `Sessions::unsaved_note` (a note whose write waits for the DM; an autosave that has not run
-  is not one) and `ByHand::unsaved`. The Encounters list never shows beside an open encounter or group, so it
-  has no mark.
+  `kit::unsaved_mark`): the draft icon in the `unsaved` tone, named `Unsaved` for a screen reader and on
+  hover. The object's title line shows the same mark. One function of the object's owner answers for the
+  row, the title and the question at a close, so they cannot differ (`Splat::world_note_unsaved`,
+  `Sessions::unsaved_note`, `Library::dirty`). A session note whose autosave has not run yet has no mark.
 - A list keeps its place (`kit::list_place`, its data in `design::list_place`). The window keeps, for each
   list, campaign and view, the row at the top of the list by its id and how far into it the view starts.
-  The view is the one value the page makes the list from (the Library's `ListQuery`, the Timeline's
-  filters), so every filter and search has a place of its own. A visit to another page, another campaign
-  and back, a change of the notes while the DM is away (a sync, a note added above) and a rebuilt list show
-  that row at the top again, to the pixel, while it is still there; a list at its very top stays there, so
-  rows that came above show; a new view starts at its top. A page's trail keeps the place too: the
-  Library's Back shows the list as it was with the entry. A page gives the part its rows' ids one at a
-  time (`ListPlaces::keep`, or `kept_column` for a column whose rows are all built) and keeps no scroll of
-  its own. The chosen row is the page's own state, by its id. A pane around such a list does not scroll
-  (`Pane::fixed`). A quiet frame asks for one or two row ids; only a changed list looks for its kept row,
-  once. When a measured tree folds, `ListPlaces::splice` updates the top row position without
-  searching the list. The window keeps 256 places; the least recently used leaves first.
-- A long list that builds only its rows in view and is walked by the keyboard (a search's matches) is a
-  key list (`kit::key_list`): one Tab stop, one active row that the arrows, Page Up, Page Down, Home and
-  End move into view, and Enter or Space acts on it. When rows move after a fold or a data refresh,
-  keep the keyboard on the same object without scrolling to it. This also applies to open pickers and
-  Lookup results. Use `KeyList::replace_results` when the source restores the chosen row from a new
-  set of results. Only a new search or an explicit open scrolls to the choice. When resizing changes
-  the column count, keep a visible active row in view. A page does not keep a second active row or scroll
-  for such a list. Every list of a page uses `kit::Keys`. F1 shows navigation and how to find actions.
-  Shift+F10, the Menu key and a right-click show the selected row’s commands and shortcuts when it has
-  any. On rows that support Lookup, Ctrl+click or a middle click opens the object beside the page.
+  The view is the one value the page makes the list from (its filters and search words). A visit to
+  another page or campaign, a sync, a note added above and a rebuilt list show that row at the top
+  again while it is still there. A list at its very top stays there, so rows that came above show. A new
+  view starts at its top. The Library's Back keeps the place with the entry. A page gives the part its
+  rows' ids one at a time and keeps no scroll of its own. `splice` moves the place with a fold.
+  The window keeps 256 places. The least recently used leaves first.
 
-- A row's Copy link command uses `KeyList::copy_link`. Keep the `Copied` confirmation beside the
-  copied object for two seconds. Use `kit::Copied` for a Timeline event, thread, recording folder or roll result.
-  Use `Button::copied(bool)` for a text button. It keeps the action’s accessible name and
-  reserves the wider of its label and **Copied** so nearby controls stay in place.
-  The page checks which object and revision the receipt belongs to.
+### Key lists
+
+Every list of a page uses `kit::Keys`: one Tab stop, one active row, and the same keys everywhere. F1
+shows them. A page keeps no second active row or scroll for such a list.
+
+- Up, Down, Page Up, Page Down, Home and End move the active row into view. Enter or Space opens it.
+  Shift+F10, the Menu key or a right-click opens its commands. In a list whose object has the command,
+  F2 renames, Delete removes, Ctrl+C copies the link, Alt+Up and Alt+Down move the row, and Ctrl+Enter
+  does the alternate act. Ctrl+click or a middle click opens the object in Lookup. In a tree, Left and
+  Right fold and unfold, or go to the parent or the first child.
+- From the list's search field, Up, Down and Enter move and open as in the list, and only the Menu key
+  and Ctrl+Enter reach the row's commands. The other keys edit the words.
+- The active row follows its object. When rows move after a fold or a sync, the keyboard stays on the
+  object and the list does not scroll. When the object goes, no row is active. Only a new search, a key
+  or an explicit open scrolls to a row. A row with no object, such as a heading, is not a stop.
+- `.start_at(id)` puts the first step at the open object. `.opens_as_it_moves(total, f)` opens each row
+  that the keys reach. Use `suggest` for a ranked default and `replace_results` when the source restores
+  the chosen row from new results. A resize that changes the column count keeps the active row in view.
+- `Keys::rows` gives every object a menu, `.menus_on(|id| ..)` only some, and `.no_menus()` none.
+  Use `indexed` when the list has no commands. One target decides which rows have the button and which
+  object receives the command.
+- `Row::bind(&keys, at, view)` gives a custom row the list's focus and one action for click and Enter.
+- Copy link shows `Copied` at the row's end for two seconds. Use `kit::Copied` with `Button::copied(bool)`
+  for a button. The button keeps its name and reserves the wider label, so nothing beside it moves.
 
 ### Status, HP and facts
 
