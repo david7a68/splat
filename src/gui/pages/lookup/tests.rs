@@ -168,7 +168,7 @@ fn a_search_by_keys_and_the_way_back() {
             _ => shell.click(action),
         }
         let open = shell.read_app(|app| app.lookup.current_id());
-        let chosen = Some(files[1].id()).filter(|_| action == label);
+        let chosen = (action == label).then_some(files[1].id());
         assert_eq!(open, chosen.or(source), "{action}");
         assert!(shell.lookup_open());
     }
