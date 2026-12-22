@@ -551,7 +551,7 @@ fn encounter_list() {
         );
         if w == 960.0 && h == 640.0 {
             shell.scroll_into_view("Open 2 × Veilglass Lantern in Lookup");
-            let loot = shell.expect_unclipped("Open 2 × Veilglass Lantern in Lookup");
+            let loot = shell.expect_bounds("Open 2 × Veilglass Lantern in Lookup", "in view");
             shell.expect_no_target("column encounters_list_panel", "Lookup stacks the details");
             // The stacked pane fits either the selected loot or the stats. Scroll
             // from the visible link to the top of the pane to check the stats.
@@ -3281,6 +3281,7 @@ fn an_encounters_own_groups() {
     shell.press("backspace");
     shell.click("Done with changes");
     shell.type_in("Add loot to the encounter", "A separate reward");
+    shell.press("enter");
     shell.click_through(&["Add creatures to Ash Hounds", "Save encounter"]);
     shell.expect_no_target("Group name: Ash Hounds", "the move took effect");
     shell.expect_no_target("Undo move Ash Hounds", "Save ended Undo");
@@ -3582,6 +3583,7 @@ fn the_encounters_loot_list() {
         expected,
         "typing 12 keeps both original rolls"
     );
+    shell.read(|root| root.ctx.set(DICE, Random::seeded(1)));
     shell.click_through(&["Undo add loot", "Roll now"]);
     shell.replace_in("loot rolls", "2");
     shell.press("tab");
@@ -4502,7 +4504,7 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     // Replace both rows, then Undo the replacement.
     let repair_and_undo = |shell: &mut Shell, act: &str| {
         if act == "Start fight" {
-            shell.click("Replace missing creature");
+            shell.click("id:review-encounter-choice");
         } else {
             shell.click("id:roster-edit:actor_cultist_2");
         }

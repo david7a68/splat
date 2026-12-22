@@ -96,6 +96,7 @@ pub(super) fn group_owns_save(root: &SplatRoot) -> bool {
 fn save(root: &mut SplatRoot, target: SaveTarget) {
     let page = &mut root.app.encounters;
     match target {
+        SaveTarget::Creature if !page.creature_dirty() => {}
         SaveTarget::Creature => page.save_creature(),
         _ if !page.encounter_dirty() => {}
         SaveTarget::Encounter => _ = page.save_draft(),
