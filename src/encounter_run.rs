@@ -2868,102 +2868,75 @@ mod tests {
         );
     }
 
-    /// A sheet update ends a step of the order together with the older ones, so each Undo and
-    /// Redo gives the order that stood.
+    /// A sheet update ends a step of the turns together with the older ones, so Undo and Redo
+    /// give only turns that stood.
     #[test]
-    fn undo_and_redo_give_the_order_that_stood_also_after_a_sheet_update() {
+    fn undo_and_redo_give_turns_that_stood_also_after_a_sheet_update() {
         let mut seed = 73_294_799_u64;
         let mut pick = |count: usize| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             (seed >> 32) as usize % count
         };
-        let stands = |run: &Run| {
+        let turns = |run: &Run| {
             let state = run.state();
-            // Only the row that acts can wait for its place.
-            let others = state
-                .order
-                .iter()
-                .filter(|row| Some(**row) != run.current());
-            assert!(others.is_sorted_by_key(|row| -run.row(*row).initiative.unwrap()));
-            (state.order.clone(), run.current())
+            let totals: Vec<_> = run.rows().iter().map(|row| row.initiative).collect();
+            (state.round, run.current(), state.order.clone(), totals)
         };
         let mut undone = 0;
         for walk in 0..200 {
             let (mut run, _, max) = matched_with_sheet(4);
             run.initiative.roster_ties = walk % 2 == 0;
-            let mut trace = Vec::new();
+            let (mut stood, mut trace) = (vec![turns(&run)], Vec::new());
             for turn in 0..24 {
-                let (before, rows) = (stands(&run), run.rows().len());
+                let rows = run.rows().len();
                 let (row, total) = (pick(rows), 10 + 5 * pick(4) as i64);
                 let act = pick(8);
                 trace.push((act, row, total));
                 match act {
-                    0 | 1 => {
-                        read_sheet(&mut run, max, 5 + turn % 2);
-                        continue;
-                    }
-                    2 => {
-                        run.undo();
-                        stands(&run);
-                        continue;
-                    }
+                    0 | 1 => read_sheet(&mut run, max, 5 + turn % 2),
+                    2 => run.undo(),
                     3 if rows < 8 => {
                         run.add_group(guard_group("Late", 1), Some(total)).unwrap();
                         if let Some((first, other)) = run.arrival_tie(rows) {
-                            run.undo();
-                            assert_eq!(stands(&run), before, "{trace:?}");
-                            run.redo();
+                            stood.push(turns(&run));
                             run.play(Command::MoveArrivalBefore(first, other));
-                            run.undo();
                         }
                     }
                     4 | 5 => run.play(Command::Next),
                     _ => run.play(Command::Initiative(row, Some(total))),
                 }
-                if run.step_count() == 0 {
-                    continue;
+                if act > 2 {
+                    let before = stood.last().cloned();
+                    stood.push(turns(&run));
+                    run.undo();
+                    assert_eq!(Some(turns(&run)), before, "{trace:?}");
+                    run.redo();
+                    undone += 1;
                 }
-                let after = stands(&run);
-                run.undo();
-                if act > 3 {
-                    assert_eq!(stands(&run), before, "{trace:?}");
-                }
-                run.redo();
-                assert_eq!(stands(&run), after, "{trace:?}");
-                undone += 1;
+                assert!(stood.contains(&turns(&run)), "{trace:?}");
+                stood.push(turns(&run));
             }
             while run.step_count() > 0 {
                 run.undo();
-                stands(&run);
+                assert!(stood.contains(&turns(&run)), "{trace:?}");
             }
         }
         assert!(undone > 1_000);
-        // The totals of the ended steps stay, and the turn goes back over them.
-        let (mut run, _, max) = matched_with_sheet(4);
-        next_turns(&mut run, 1);
-        run.play(Command::Damage(1, 1));
-        run.play(Command::Initiative(2, Some(25)));
-        run.play(Command::Initiative(0, Some(12)));
-        read_sheet(&mut run, max, 5);
-        assert_eq!(step_labels(&run).len(), 2, "{:?}", step_labels(&run));
-        run.undo();
-        run.undo();
-        assert_eq!(stands(&run), (vec![2, 1, 0], Some(0)));
-        // The fight goes back to Setup before a total does: nobody acts without one.
+        // The start ends with all before it: a row marked absent for want of a total does not
+        // come back into the fight.
         let mut setup = super::tests::run();
         linked(&mut setup, 0, "11");
+        let max = setup.row(0).max_hp.unwrap();
         first_sync(&mut setup, max, 5);
-        begin(&mut setup);
-        next_turns(&mut setup, 2);
+        setup.play(Command::Presence(2, false));
+        for (row, total) in [(0, 20), (1, 15)] {
+            setup.play(Command::Initiative(row, Some(total)));
+        }
+        setup.play(Command::Begin);
+        next_turns(&mut setup, 1);
         setup.play(Command::Initiative(0, Some(12)));
         read_sheet(&mut setup, max, 6);
-        while setup.step_count() > 0 {
-            setup.undo();
-            let current = setup.current().map(|row| setup.row(row).initiative);
-            assert_ne!(current, Some(None), "{:?}", step_labels(&setup));
-        }
-        assert_eq!(setup.state().phase, Phase::Setup);
-        assert_eq!(setup.state().order, [1, 0, 2]);
+        assert_eq!(step_labels(&setup), [""; 0]);
         // Rows that joined with a turn that a sheet ended stay, and so does their turn.
         let (mut run, _, max) = matched_with_sheet(4);
         run.play(Command::Condition(0, "Bless 3 rounds".into()));

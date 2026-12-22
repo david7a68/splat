@@ -16,8 +16,6 @@ pub(super) struct Step {
     pub log: (usize, Vec<String>),
     /// The rest, with no rows and no Log. Only what differs is the act's.
     pub rest: [State; 2],
-    /// The row that waits, after the act, for the end of its turn to move.
-    pub waits: Option<usize>,
 }
 
 fn turn(state: &State) -> (Phase, u64, Option<usize>) {
@@ -27,7 +25,6 @@ fn turn(state: &State) -> (Phase, u64, Option<usize>) {
 
 impl Step {
     pub fn between(mut before: State, mut after: State) -> Self {
-        let waits = after.moves_after_turn();
         let mut was = std::mem::take(&mut before.participants).into_iter();
         let rows = std::mem::take(&mut after.participants).into_iter();
         let rows = rows.map(|now| [was.next(), Some(now)]).enumerate();
@@ -36,7 +33,6 @@ impl Step {
             rows: rows.filter(|(_, [was, now])| was != now).collect(),
             log: (log, std::mem::take(&mut after.log).split_off(log)),
             rest: [before, after],
-            waits,
             ..Self::default()
         }
     }
@@ -47,23 +43,22 @@ impl Step {
         rows.find(|(_, both)| both[0].is_none()).map(|(at, _)| *at)
     }
 
-    /// If the act changed the turn: whether the phase changed too, and whose turn it became.
-    pub fn turned(&self) -> Option<(bool, Option<usize>)> {
-        let [was, now] = [turn(&self.rest[0]), turn(&self.rest[1])];
-        (was != now).then(|| (was.0 != now.0, now.2))
+    fn turned(&self) -> bool {
+        turn(&self.rest[0]) != turn(&self.rest[1])
     }
 
-    /// Whether the act changed the order of the turns or a total, which the order comes from.
-    pub fn orders(&self) -> bool {
+    /// Whether the act changed whose turn it is, the order of the turns, or a total, which the
+    /// order comes from.
+    pub fn turns(&self) -> bool {
+        let total = |row: &Option<Participant>| row.as_ref().map(|p| p.initiative);
         let mut rows = self.rows.values();
-        self.rest[0].order != self.rest[1].order
-            || rows.any(|[was, now]| {
-                was.as_ref().map(|p| p.initiative) != now.as_ref().map(|p| p.initiative)
-            })
+        self.turned()
+            || self.rest[0].order != self.rest[1].order
+            || rows.any(|[was, now]| total(was) != total(now))
     }
 
-    /// Take the act back in this state, or do it again (`forward`). Of the steps that order the
-    /// turns only the newest one goes (`Run::end_steps`), so the order is as the act left it.
+    /// Take the act back in this state, or do it again (`forward`). The turns are as the act left
+    /// them: a step of the turns never ends alone (`Run::end_steps`).
     pub fn travel(&self, state: &mut State, forward: bool) {
         let side = usize::from(forward);
         let (from, to) = (&self.rest[1 - side], &self.rest[side]);
@@ -79,7 +74,7 @@ impl Step {
                 (None, _) => state.participants.truncate(at),
             }
         }
-        if self.turned().is_some() {
+        if self.turned() {
             (state.phase, state.round, row) = turn(to);
         }
         if from.order != to.order {
@@ -100,13 +95,5 @@ impl Step {
         let gone = if forward { 0 } else { lines.len() };
         let new = lines.iter().filter(|_| forward).cloned();
         state.log.splice(*at..at + gone, new);
-    }
-
-    /// Whether its Undo would take back a part of what a later act left on these rows and the turn.
-    pub fn is_under(&self, rows: &BTreeSet<usize>, turn: Option<usize>) -> bool {
-        let last = rows.last().copied().max(turn);
-        self.added().is_some_and(|first| last >= Some(first))
-            || (turn.is_some() && self.turned().is_some())
-            || self.rows.keys().any(|row| rows.contains(row))
     }
 }

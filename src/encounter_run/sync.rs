@@ -367,22 +367,18 @@ impl Run {
     }
 
     /// End the steps that touched these rows. A step ends as a whole, and so does an older one
-    /// on another part of it: of its rows, of the turn or of the order of the turns.
+    /// on another part of it: its rows, or the turns and their order.
     pub(super) fn end_steps(&mut self, mut rows: BTreeSet<usize>) -> usize {
         self.undone.clear();
-        let (mut ended, mut turn, mut phase, mut orders) = (Vec::new(), None, false, false);
+        let (mut ended, mut turns, mut phase) = (Vec::new(), false, false);
         self.steps.reverse();
         self.steps.retain(|step| {
-            let ends = phase || orders && step.orders() || step.is_under(&rows, turn);
+            let own = step.rows.keys().any(|row| rows.contains(row));
+            let ends = phase || own || turns && step.turns();
             if ends {
-                if step.orders() {
-                    // A row that waits for the end of its turn keeps that turn.
-                    (orders, turn) = (true, turn.or(step.waits));
-                }
                 rows.extend(step.rows.keys());
-                if let Some((changed, row)) = step.turned() {
-                    (turn, phase) = (turn.or(row), phase || changed);
-                }
+                turns |= step.turns();
+                phase |= step.rest[0].phase != step.rest[1].phase;
                 ended.insert(0, step.label.clone());
             }
             !ends
