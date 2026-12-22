@@ -6,7 +6,7 @@ use crate::content::{Entry, formats};
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::design::{Acts, Save};
 use serde_yaml_ng::{Mapping, Value};
-use splat_campaign::file_batch::{Print, Written, remove_seen, write};
+use splat_campaign::file_batch::{Action, Print, Written, remove_seen, write};
 use splat_content::recovery;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -822,7 +822,10 @@ impl ByHand {
             }
             let written = write(&path, None, &bytes);
             hand.reload();
-            written.words(&path).map_or(Ok(()), Err)
+            match written {
+                Written::Refused(why) => Err(why.explain(&path, Action::RestoreTrash)),
+                written => written.words(&path).map_or(Ok(()), Err),
+            }
         });
     }
 

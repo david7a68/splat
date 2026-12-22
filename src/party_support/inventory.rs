@@ -162,21 +162,20 @@ impl Change {
                 format!("Set {} in {} to {left}.", item.name, item.place())
             }
             Self::Leave(item, _) => {
-                format!(
-                    "Removed {} × {} from {}.",
-                    item.quantity,
-                    item.name,
-                    item.place()
-                )
+                let bag = in_bag(" from", &item.location);
+                format!("Removed {} × {}{bag}.", item.quantity, item.name)
             }
             Self::Add(definition, _, bag) => {
-                let bag = bag
-                    .as_ref()
-                    .map_or(String::new(), |bag| format!(" to {}", bag.name));
+                let bag = in_bag(" to", bag);
                 format!("Added {} × {}{bag}.", self.pieces(), definition.name)
             }
         }
     }
+}
+
+fn in_bag(joint: &str, bag: &Option<Bag>) -> String {
+    bag.as_ref()
+        .map_or(String::new(), |bag| format!("{joint} {}", bag.name))
 }
 
 fn copies<'a>(items: impl Iterator<Item = &'a Item>, wanted: &Definition) -> u64 {

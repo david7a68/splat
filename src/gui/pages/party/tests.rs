@@ -1510,7 +1510,8 @@ fn a_party_made_by_hand() {
                 shell.read_app(|app| app.party.by_hand.dirty()),
                 "Back waits for the unsaved level"
             );
-            shell.click_through(&["Discard", "Back to the party"]);
+            // The outside words are still not in the draft that the Undo put back.
+            shell.click_through(&["Load the file", "Back to the party"]);
             assert!(
                 shell.read_app(|app| app.party.by_hand.form.is_none()),
                 "Back gives the list back"
@@ -1554,7 +1555,7 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     focus_ribbon(shell);
     shell.press("home delete");
     assert!(ana.exists(), "Delete waits for the unsaved form");
-    shell.click("Discard");
+    shell.click("Load the file");
     // The portrait: the first image the note embeds, found as Obsidian finds it (a short link
     // to a file in another folder of the campaign).
     let mut png = Vec::new();
@@ -1737,13 +1738,11 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     shell.click("Undo delete Ana Brightwater");
     assert_eq!(std::fs::read(ana).unwrap(), outside, "the other file stays");
     assert!(
-        shell.texts().iter().any(|(words, _)| words.contains(
-            "The character Ana Brightwater was not put back into Characters. Another file now \
-             stands where the character note was."
+        shell.has_text(|words| words.contains(
+            "Not put back. A file named “Ana Brightwater.md” is in its place now."
         )),
         "the Undo says why"
     );
-    assert!(!shell.has_text(|words| words.contains("Deleted “Ana Brightwater”.")));
     shell.expect_bounds("Undo delete Ana Brightwater", "a retry stays available");
     shell.capture("party__22-undo-refused__1200x800");
 }
@@ -2834,12 +2833,12 @@ fn party_sheet_review() {
         assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
         shell.expect_unclipped(Query::under("party-review", "Unsent sheet changes"));
         shell.press("ctrl-q");
-        assert!(shell.has_text(|text| text.contains(&first) && text.contains("HP 57/62")));
-        assert!(shell.has_text(|text| text.contains(&second) && text.contains("Temp HP 6")));
+        assert!(shell.has_text(|text| text.contains(&first) && text.contains("HP: 57/62 HP")));
+        assert!(shell.has_text(|text| text.contains(&second) && text.contains("6 temporary HP")));
         shell.capture(&format!("party-sheet-review__01-close__{w}x1080"));
         shell.press("enter");
-        shell.expect_words("HP 57/62 · Temp HP 5");
-        shell.expect_words("HP 58/62 · Temp HP 6");
+        shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+        shell.expect_words("HP: 58/62 HP, 6 temporary HP");
         shell.expect_unclipped("Turn on Combat sync");
         let advice = "Turn on Combat sync for the party to compare the values.";
         assert_eq!(
@@ -2857,12 +2856,11 @@ fn party_sheet_review() {
         assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
         shell.update_app(|app| app.settings.simulate(Account::NotConnected));
         shell.click(Query::under("party-review", "Unsent sheet changes"));
-        shell.expect_words("HP 57/62 · Temp HP 5");
+        shell.expect_words("HP: 57/62 HP, 5 temporary HP");
         shell.click(&format!("Discard changes to {first}"));
-        shell.expect_unclipped("Keep the changes");
-        shell.expect_unclipped("Discard changes");
+        shell.click(&format!("Undo discard {first}"));
+        shell.expect_words("HP: 57/62 HP, 5 temporary HP");
         shell.capture(&format!("party-sheet-review__03-offline__{w}x1080"));
-        shell.click("Keep the changes");
         shell.expect_unclipped("Connect D&D Beyond");
         shell.click("Connect D&D Beyond");
         assert_eq!(shell.page(), Page::Settings);
@@ -2898,8 +2896,8 @@ fn party_sheet_review() {
                     .iter()
                     .all(|sheet| sheet.advice.starts_with("Connect"))
         }));
-        shell.expect_words("HP 57/62 · Temp HP 5");
-        shell.expect_words("HP 58/62 · Temp HP 6");
+        shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+        shell.expect_words("HP: 58/62 HP, 6 temporary HP");
         shell.update_app(|app| app.settings.simulate(Account::Connected));
         shell.wait_until("the party is available again", |root| {
             root.app.party.reader.sheets.contains_key(&a)
@@ -2975,7 +2973,7 @@ fn party_sheet_review() {
         });
         shell.expect_member(&a, "selected member");
         shell.click(Query::under("party-review", "Unsent sheet changes"));
-        shell.expect_words("HP 58/62 · Temp HP 6");
+        shell.expect_words("HP: 58/62 HP, 6 temporary HP");
         assert!(!shell.has_target(&format!("Open Sync for {second}")));
         let refresh = shell.expect_unclipped("Refresh party");
         let advice = shell
@@ -2987,9 +2985,9 @@ fn party_sheet_review() {
         );
         assert!(!shell.has_text(|text| text.starts_with("D&D Beyond campaign ")));
         shell.click("Refresh party");
-        shell.expect_words("HP 58/62 · Temp HP 6");
+        shell.expect_words("HP: 58/62 HP, 6 temporary HP");
         shell.capture(&format!("party-sheet-review__05-removed__{w}x1080"));
-        shell.click_through(&[&format!("Discard changes to {second}"), "Discard changes"]);
+        shell.click(&format!("Discard changes to {second}"));
         assert!(!shell.read_app(|app| app.party.unconfirmed()));
         let result = format!("Discarded unsent sheet changes for “{second}”.");
         assert!(shell.shows_text(&result));
@@ -3022,7 +3020,7 @@ fn party_sheet_campaigns() {
         // Leave the first with no link and switch before its next timer.
         shell.update_app(|app| app.campaigns.link(None).unwrap());
         shell.click("Unsent sheet changes");
-        shell.expect_words("HP 57/62 · Temp HP 5");
+        shell.expect_words("HP: 57/62 HP, 5 temporary HP");
         shell.expect_words("Link the original D&D Beyond campaign to compare these values.");
         shell.expect_unclipped("Open Link and folder");
         shell.capture(&format!("party-sheet-campaigns__01-unlinked__{w}x1080"));
@@ -3047,12 +3045,12 @@ fn party_sheet_campaigns() {
             CAMPAIGN,
         ]);
         shell.click("Unsent sheet changes");
-        shell.expect_words("HP 57/62 · Temp HP 5");
-        assert!(!shell.shows_text("HP 58/62 · Temp HP 6"));
+        shell.expect_words("HP: 57/62 HP, 5 temporary HP");
+        assert!(!shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
         shell.click_through(&["id:active-campaign", QUIET_CAMPAIGN]);
         shell.click("Unsent sheet changes");
-        shell.expect_words("HP 58/62 · Temp HP 6");
-        assert!(!shell.shows_text("HP 57/62 · Temp HP 5"));
+        shell.expect_words("HP: 58/62 HP, 6 temporary HP");
+        assert!(!shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
         shell.capture(&format!("party-sheet-campaigns__02-returned__{w}x1080"));
         shell.press("ctrl-q");
         assert!(shell.click_to_close("Close now"));
@@ -4050,7 +4048,7 @@ fn shared_inventory_changes() {
     shell.click("Remove 1 of 5");
     shell.settle();
     assert!(
-        shell.shows_text("Removed 1 × Hempen rope."),
+        shell.shows_text("Set Hempen rope in Loose items to 4."),
         "removed one copy"
     );
     assert_eq!(

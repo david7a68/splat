@@ -342,7 +342,13 @@ impl Columns {
         };
         kit::h_flex()
             .min_h(Density::Read.control())
-            .child(div().w(self.label).flex_none().child(label))
+            .child(
+                kit::h_flex()
+                    .h(Density::Read.control())
+                    .w(self.label)
+                    .flex_none()
+                    .child(label),
+            )
             .child(div().flex_1().min_w_0().child(value))
     }
 
@@ -523,8 +529,14 @@ fn form(
                     }),
                 );
                 let left = kit::help(format!("{left} of {} left", hit.level));
-                fields = fields
-                    .child(columns.row(&label, kit::h_flex().gap(S).child(stepper).child(left)));
+                let left = kit::h_flex().h(Density::Read.control()).child(left);
+                let value = kit::h_flex().items_start().gap(S);
+                fields = fields.child(
+                    columns
+                        .row(&label, value.child(stepper).child(left))
+                        .items_start()
+                        .min_h(Density::Read.control() + px(Type::Small.line())),
+                );
             }
             fields = fields.child(reset(host, *reset_max_hp_bonus).on_click(edit(toggle_reset)));
             let note = if hit_dice.values().any(|spend| *spend > 0) {
@@ -563,11 +575,15 @@ fn form(
         }
     };
     let close = kit::on_act(cx, move |root| host.with(root, CombatSync::cancel_rest));
+    // A refused amount says so beside its own well.
+    let shown = blocker.filter(|_| {
+        !matches!(form, SheetAction::ShortRest { rejected, .. } if !rejected.is_empty())
+    });
     let dialog = kit::Dialog::new(host.id("recovery"), title)
         .on_escape(close)
         .child(fields)
-        .child(kit::help(blocker.unwrap_or(note)))
-        .children(blocker.is_none().then(|| kit::help(question)))
+        .child(kit::help(shown.unwrap_or(note)))
+        .children(shown.is_none().then(|| kit::help(question)))
         .action(
             Button::secondary(host.id("cancel-rest"), "Cancel")
                 .on_click(host.press(cx, CombatSync::cancel_rest)),
