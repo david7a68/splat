@@ -1,5 +1,5 @@
 use super::focus::Ring;
-use super::outcome::{Choices, MessageAction};
+use super::message::{Choices, MessageAction};
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
@@ -46,11 +46,6 @@ impl Primary {
     }
 }
 
-enum ButtonHelp {
-    Tooltip(SharedString),
-    Inline(SharedString),
-}
-
 #[derive(IntoElement)]
 pub struct ActionButton<const ICON: bool> {
     listed: bool,
@@ -62,7 +57,7 @@ pub struct ActionButton<const ICON: bool> {
     icon: Option<&'static str>,
     icon_after: Option<&'static str>,
     blocked: Option<SharedString>,
-    help: Option<ButtonHelp>,
+    help: Option<SharedString>,
     height: Pixels,
     key: Option<(SharedString, bool)>,
     key_before: Option<(SharedString, bool)>,
@@ -182,12 +177,7 @@ impl<const ICON: bool> ActionButton<ICON> {
     }
 
     pub fn hint(mut self, words: impl Into<SharedString>) -> Self {
-        self.help = Some(ButtonHelp::Tooltip(words.into()));
-        self
-    }
-
-    pub fn inline_help(mut self, words: impl Into<SharedString>) -> Self {
-        self.help = Some(ButtonHelp::Inline(words.into()));
+        self.help = Some(words.into());
         self
     }
 
@@ -300,11 +290,6 @@ impl<const ICON: bool> ActionButton<ICON> {
             words = words.max(width(reserve));
         }
         self.measured_width(words + keys + after)
-    }
-
-    pub(super) fn width_of(&self, words: Pixels) -> Pixels {
-        debug_assert!(self.key.is_none() && self.key_before.is_none());
-        self.measured_width(words)
     }
 
     fn measured_width(&self, words: Pixels) -> Pixels {
@@ -499,8 +484,7 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
 
         let enable = |mut button: Control| {
             button = match self.help {
-                Some(ButtonHelp::Tooltip(words)) => with_hint(button, words, focused),
-                Some(ButtonHelp::Inline(words)) => button.aria_description(words),
+                Some(words) => with_hint(button, words, focused),
                 None if ICON => with_hint(button, name, focused),
                 None if self.fit => {
                     let button = button.tooltip(tip(self.label.clone()));

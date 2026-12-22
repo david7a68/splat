@@ -1,6 +1,6 @@
 //! What the Timeline page shows: its filters, its rows and the open event.
 use super::{Book, Event, FightStatus, Kind, checks, choices, clock_words};
-use crate::design::{self, Color, Status, colors, icons, memo::Revision, outcome::Sentence};
+use crate::design::{self, Color, Status, colors, icons, memo::Revision};
 use crate::saved_runs::SavedRuns;
 use splat_content::matching::LiteralIndex;
 use std::{path::Path, sync::Arc};
@@ -351,15 +351,6 @@ impl TimelinePage {
             self.reveal_detail = empty.map(|_| (id.to_owned(), DetailReveal::Length));
         }
     }
-}
-
-/// Words from a file or the system, as the older message parts take them.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "words of a file, of the system or of the events, as text (design::results::STAGED)"
-)]
-pub fn as_sentence(words: &str) -> Sentence {
-    Sentence::outside(words).unwrap_or(crate::sentence!("Something changed."))
 }
 
 pub fn long_rest_status(restores: bool) -> Status<'static> {

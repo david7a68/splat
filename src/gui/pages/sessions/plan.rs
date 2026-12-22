@@ -944,10 +944,7 @@ impl Draw<'_> {
                 let open = self.open.as_ref() == Some(&open_key);
                 let joins = self.plan.arrivals_open && !group.members.is_empty();
                 let join_blocked = group.blocked_for(self.plan.arrivals_source);
-                let warnings = group.warnings.iter().map(|warning| {
-                    let words = crate::design::outcome::fault_words(warning);
-                    words.as_str().to_owned()
-                });
+                let warnings = group.warnings.iter().map(|warning| warning.text.clone());
                 let problems = group.own_problems().into_iter().map(str::to_owned);
                 let refused = blocked.clone().filter(|_| self.refused == Some(group.id));
                 let warnings = warnings.chain(problems).chain(refused);

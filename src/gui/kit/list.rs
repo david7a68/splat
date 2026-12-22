@@ -269,7 +269,7 @@ impl RenderOnce for Row {
 
 pub fn unsaved_mark(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
     use super::WithTooltip as _;
-    let word = "Unsaved";
+    let word = crate::design::SaveWord::Unsaved.words();
     let id = id.into();
     let name = element_name(&id);
     let mark = div()
@@ -297,8 +297,6 @@ pub fn selected_mark() -> gpui::Div {
 pub fn selected_look<E: Styled + ParentElement>(row: E) -> E {
     row.bg(colors().selected).child(selected_mark())
 }
-
-pub const STEADY_INSET: Pixels = S;
 
 pub enum TreeRow {
     Plain,
