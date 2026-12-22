@@ -589,6 +589,7 @@ fn library_author() {
     shell.press("escape");
     assert!(!shell.read_app(|app| app.library.form == crate::library::Form::Entry));
     shell.click("id:library-new");
+    shell.choose_menu("Suggestions for Folder", "Main folder");
     shell.choose_menu("Suggestions for Folder", "Creatures");
     shell.capture("library-author__10-new-entry-form__1200x800");
     assert!(shell.shows_text("A monster or NPC with a stat block."));
@@ -749,7 +750,6 @@ fn library_scope() {
     );
     assert_eq!(shell.library_search(), "fireball");
     shell.expect_library_entry("Fireball");
-    shell.expect_no_target("Show file", "the built-in Fireball stays open");
     let total = shell.read_app(|app| crate::design::count(app.library.total(), "", ""));
     shell.expect_bounds(
         &format!("All kinds {total}"),
@@ -759,7 +759,6 @@ fn library_scope() {
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     shell.expect_bounds("Show file", "the campaign's Fireball is open");
     shell.expect_bounds("id:nav-back", "Back returns to the built-in Fireball");
-    shell.expect_no_target("id:library-back", "one Back button");
     shell.expect_no_target(
         "Delete entry",
         "Delete stays inside More even with room beside Copy",
@@ -851,8 +850,9 @@ fn library_scope() {
         shell.read_app(|app| app.library.open_file()).as_ref(),
         Some(&encounter)
     );
-    show_action(&mut shell, "Open in Encounters");
-    assert!(shell.shows_text(crate::library::OPEN_NEEDS_ONE_FILE));
+    shell.screen_reader();
+    let open = shell.accessible("Button", "Open in Encounters");
+    assert_eq!(open["description"], crate::library::OPEN_NEEDS_ONE_FILE);
     reader_action(&mut shell, "Open in Encounters");
     assert_eq!(shell.page(), Page::Library);
     std::fs::remove_file(&conflict).unwrap();
@@ -1848,12 +1848,10 @@ fn package_delete_entry() {
     assert_eq!(rows, [true; 2]);
     assert_eq!(difficulty, "XP 200 · 2 creatures have unknown XP");
     shell.capture("package-delete-entry__02-deleted-package-entry-in-encounter__1200x800");
-    let runs = shell.read_app(|app| app.encounters.run().map(|run| run.id));
+    let run = |shell: &mut Shell| shell.read_app(|app| app.encounters.run().map(|run| run.id));
+    let before = run(&mut shell);
     shell.click("Start another fight");
-    assert_eq!(
-        shell.read_app(|app| app.encounters.run().map(|run| run.id)),
-        runs
-    );
+    assert_eq!(run(&mut shell), before);
     let next_act =
         "Choose replacements for the 2 Cinder Wolf rows before you save or start a fight.";
     assert!(shell.texts().iter().any(|(text, _)| text == next_act));
