@@ -1311,6 +1311,35 @@ fn a_creature_form_keeps_the_note_and_meets_its_file() {
         text.replace("| Hit Points | 10 |", "| Hit Points | 19 |"),
         "only the HP changed"
     );
+    // A new rating brings its own XP and bonus. The DM's words between them stay.
+    let hint = "XP 50, double after dusk; PB +2";
+    let rated = |cell: &str| saved.replace("1/4 (XP 50; PB +2)", cell);
+    let plain = "6 (XP 2300; PB +3)";
+    for (cell, cr, after) in [
+        ("1/4 (XP 50; PB +2)", "6", plain),
+        ("1/4(XP 50; PB +2)", "6", plain),
+        ("1/4 (XP 50; PB +2)", "", ""),
+        (
+            &format!("1/4 ({hint}) [[Patrol]]"),
+            "6",
+            "6 (XP 2300, double after dusk; PB +3) [[Patrol]]",
+        ),
+        (&format!("1/4 ({hint})"), "", &format!("({hint})")),
+        (
+            "1/4 (XP 50; PB +2) [[Patrol]]",
+            "",
+            "(XP 50; PB +2) [[Patrol]]",
+        ),
+    ] {
+        desk.write("Scout.md", &rated(cell));
+        desk.read();
+        desk.page.make_it_yours(&key, CreatureField::Cr);
+        desk.page.creature_mut().unwrap().fields.cr = cr.into();
+        desk.page.save_creature();
+        assert_eq!(desk.text("Scout.md"), rated(after), "{cell} to {cr}");
+    }
+    desk.write("Scout.md", &saved);
+    desk.read();
     // Changed, moved and gone under the form.
     desk.page.make_it_yours(&key, CreatureField::Hp);
     desk.page.creature_mut().unwrap().fields.hp = "20".into();

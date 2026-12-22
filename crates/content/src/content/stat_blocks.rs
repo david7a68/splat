@@ -9,6 +9,7 @@ use super::{
 };
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, HeadingLevel, Options, Tag, TagEnd};
+use std::ops::Range;
 
 const ABILITY_HEADERS: &[&str] = &["Ability", "Score", "Mod", "Save"];
 const ABILITIES: &[(&str, &str, &str)] = &[
@@ -305,7 +306,7 @@ pub(super) fn fold_printed_stats(text: &str) -> String {
         if identity || stat {
             if let Some(last) = ranges
                 .last_mut()
-                .filter(|last: &&mut std::ops::Range<usize>| last.end == offset)
+                .filter(|last: &&mut Range<usize>| last.end == offset)
             {
                 last.end += raw.len();
             } else {
@@ -400,7 +401,7 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
 fn metadata<'a>(
     source: &'a str,
     block: &Section<'_>,
-) -> impl Iterator<Item = (std::ops::Range<usize>, &'a str, &'a str)> + use<'a> {
+) -> impl Iterator<Item = (Range<usize>, &'a str, &'a str)> + use<'a> {
     let range = block.range();
     offset_events(&source[range.clone()], Options::empty()).filter_map(move |(event, span)| {
         if !matches!(event, Event::Start(Tag::Paragraph)) {
@@ -506,28 +507,39 @@ fn challenge_defaults(raw: &str) -> Option<(&str, u64, i64)> {
     Some((cr, xp, pb))
 }
 
+/// The XP that a rating cell prints, as `XP 450` or `450 XP`.
+fn xp_range(raw: &str) -> Option<Range<usize>> {
+    let upper = raw.to_ascii_uppercase();
+    let number = |c: char| c.is_ascii_digit() || c == ',';
+    let after = upper.match_indices("XP ").map(|(at, label)| {
+        let from = at + label.len();
+        let end = raw[from..].find(|c| !number(c));
+        from..end.map_or(raw.len(), |end| from + end)
+    });
+    let before = upper.match_indices(" XP");
+    let before = before.map(|(at, _)| raw[..at].trim_end_matches(number).len()..at);
+    let digits = |range: &Range<usize>| raw[range.clone()].contains(|c: char| c.is_ascii_digit());
+    let found = after.chain(before).find(digits)?;
+    let digits = raw[found.clone()].trim_end_matches(',');
+    Some(found.start..found.start + digits.len())
+}
+
+/// The proficiency bonus that a rating cell prints, as `PB +2`.
+fn pb_range(raw: &str) -> Option<Range<usize>> {
+    let from = raw.to_ascii_uppercase().find("PB ")? + "PB ".len();
+    let sign = raw[from..].chars().next()?;
+    let digits = &raw[from + sign.len_utf8()..];
+    let end = digits.find(|c: char| !c.is_ascii_digit());
+    let end = end.unwrap_or(digits.len());
+    (['+', '-', '−'].contains(&sign) && end > 0).then(|| from..from + sign.len_utf8() + end)
+}
+
 fn printed_xp(raw: &str) -> Option<u64> {
-    let raw = raw.to_uppercase();
-    let separator = |c: char| !c.is_ascii_digit() && c != ',';
-    let digits = if let Some((_, tail)) = raw.split_once("XP ") {
-        tail.split(separator).next()?
-    } else {
-        raw.split_once(" XP")?.0.rsplit(separator).next()?
-    };
-    digits.replace(',', "").parse().ok()
+    raw[xp_range(raw)?].replace(',', "").parse().ok()
 }
 
 fn printed_pb(raw: &str) -> Option<i64> {
-    number(
-        raw.to_uppercase()
-            .split_once("PB ")?
-            .1
-            .split([';', ')'])
-            .next()?
-            .trim(),
-        true,
-    )
-    .ok()
+    number(&raw[pb_range(raw)?], true).ok()
 }
 
 pub fn challenge_xp(raw: &str) -> Option<u64> {
@@ -555,43 +567,37 @@ pub fn complete_challenge(raw: &str) -> String {
     }
 }
 
-pub fn with_challenge(old: &str, cr: &str) -> Option<String> {
-    let cr = cr.trim();
-    if cr.is_empty() {
-        return None;
-    }
-    let rest = old
-        .trim()
-        .split_once(char::is_whitespace)
-        .map_or("", |(_, rest)| rest.trim());
-    // The old rating's own XP and proficiency bonus, the items of its first parenthesis.
-    let rest = match rest
-        .strip_prefix('(')
-        .and_then(|inner| inner.split_once(')'))
-    {
-        Some((inner, after)) => {
-            let kept: Vec<&str> = inner
-                .split(';')
-                .map(str::trim)
-                .filter(|item| {
-                    let upper = item.to_uppercase();
-                    !item.is_empty() && !upper.starts_with("XP ") && !upper.starts_with("PB ")
-                })
-                .collect();
-            let after = after.trim();
-            match (kept.is_empty(), after.is_empty()) {
-                (true, _) => after.to_owned(),
-                (false, true) => format!("({})", kept.join("; ")),
-                (false, false) => format!("({}) {after}", kept.join("; ")),
-            }
-        }
-        None => rest.to_owned(),
+/// The rating cell with a new rating, its XP and its proficiency bonus. With no new rating these
+/// go, unless the DM has words between them. The DM's words always stay.
+pub fn with_challenge(old: &str, cr: &str) -> String {
+    let (old, cr) = (old.trim(), cr.trim());
+    let end = old.find(|c: char| !(c.is_ascii_alphanumeric() || c == '/'));
+    let (rating, rest) = old.split_at(end.unwrap_or(old.len()));
+    let known = rating.eq_ignore_ascii_case("none") || challenge_defaults(rating).is_some();
+    let mut words = match known && !rest.starts_with(['-', '–', '−', '+']) {
+        true => after_separator(rest).trim().to_owned(),
+        false if is_blank(old) => String::new(),
+        false => old.to_owned(),
     };
-    Some(complete_challenge(&if rest.is_empty() {
-        cr.to_owned()
-    } else {
-        format!("{cr} {rest}")
-    }))
+    let new = challenge_defaults(cr);
+    let mut own = words.clone();
+    let numbers = new.map_or_else(Default::default, |(_, xp, pb)| {
+        [xp.to_string(), format!("{pb:+}")]
+    });
+    for (range, number) in [xp_range, pb_range].into_iter().zip(numbers) {
+        if let Some(range) = range(&own) {
+            own.replace_range(range, &number);
+        }
+    }
+    if new.is_some() {
+        return complete_challenge(format!("{cr} {own}").trim());
+    }
+    let own = own.to_ascii_uppercase();
+    let own = own.replacen("XP", "", 1).replacen("PB", "", 1);
+    if own.chars().all(|c| c.is_whitespace() || "();,".contains(c)) {
+        words.clear();
+    }
+    words
 }
 
 pub(crate) fn complete_challenge_fields(fields: &mut Mapping) {
@@ -1492,23 +1498,44 @@ pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     out
 }
 
+/// Whether a cell says only that it has no value.
+fn is_blank(cell: &str) -> bool {
+    let blank = |c: char| c.is_whitespace() || "-–—−?….".contains(c);
+    cell.chars().all(blank)
+}
+
+/// The words after a number, without the comma that closes it.
+fn after_separator(words: &str) -> &str {
+    let spaced = words.strip_prefix([',', ';', ':', '.']);
+    let spaced = spaced.filter(|it| it.is_empty() || it.starts_with(char::is_whitespace));
+    spaced.unwrap_or(words)
+}
+
+/// The words after a formula, such as its comment.
+fn after_formula(cell: &str) -> Option<&str> {
+    let formula = cell.strip_prefix("= ")?.trim_start();
+    let mut open = 0;
+    let end = formula.char_indices().find_map(|(at, c)| {
+        open += i32::from(c == '{') - i32::from(c == '}');
+        (open == 0).then_some(at)
+    })?;
+    Some(formula[end..].strip_prefix('}')?.trim_start())
+}
+
 /// The cell with a new number. Only the old number goes, with the passive score of an initiative,
 /// or a formula. All other words are the DM's.
 fn with_number(cell: &str, new: &str, passive: bool) -> String {
     let unsigned = cell.strip_prefix(['+', '-', '−']).unwrap_or(cell);
     let words = unsigned.trim_start_matches(|c: char| c.is_ascii_digit());
     if words.len() == unsigned.len() {
-        let kept = !cell.starts_with("= ") && cell.contains(char::is_alphabetic);
-        return if kept {
-            format!("{new} {cell}")
-        } else {
-            new.to_owned()
+        let words = match after_formula(cell) {
+            Some(words) => after_separator(words),
+            None if is_blank(cell) => "",
+            None => cell,
         };
+        return format!("{new} {words}").trim().to_owned();
     }
-    let spaced = words.strip_prefix([',', ';', ':', '.']);
-    let words = spaced
-        .filter(|it| it.starts_with(char::is_whitespace))
-        .unwrap_or(words);
+    let words = after_separator(words);
     let score = words.trim_start().strip_prefix('(').filter(|_| passive);
     let score = score.and_then(|it| it.split_once(')'));
     let score = score.filter(|(score, _)| score.trim().parse::<i64>().is_ok());
@@ -1548,10 +1575,8 @@ pub(super) fn patch(
             && let Some(raw) = raw_cell(entry, CHALLENGE_NAMES)
             && let Some(Value::Mapping(creature)) = expected.get_mut("splat_creature")
         {
-            // A fraction goes whole.
-            let raw = raw.strip_prefix("1/").unwrap_or(&raw);
-            let text = with_number(raw, &challenge, false);
-            creature.insert("cr_text".into(), text.into());
+            let cr = challenge.split_whitespace().next().unwrap_or("");
+            creature.insert("cr_text".into(), with_challenge(&raw, cr).into());
         }
     }
     let (rendered, new_extras) = section_and_extras(expected, kind)?;
@@ -1609,8 +1634,12 @@ pub(super) fn patch(
                 }
                 if let Some(cell) = cell {
                     let passive = name == "Initiative";
-                    let words =
-                        (passive || abilities).then(|| with_number(&cell.value, value, passive));
+                    let words = if passive || abilities {
+                        Some(with_number(&cell.value, value, passive))
+                    } else {
+                        let cleared = name == CHALLENGE_NAMES[0] && value.is_empty();
+                        cleared.then(|| with_challenge(&cell.value, ""))
+                    };
                     let value = words.as_deref().unwrap_or(value);
                     edits.push((cell.range.clone(), layout::replacement(value)?));
                 } else if current.is_some() {

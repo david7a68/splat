@@ -223,9 +223,9 @@ impl CreatureDraft {
             let mut fields = block("splat_creature");
             let old = fields.get("cr_text").and_then(Value::as_str);
             let text = match old {
-                None if cr.is_empty() => None,
+                _ if cr.is_empty() => None,
                 None => Some(content::stat_blocks::complete_challenge(cr)),
-                Some(old) => content::stat_blocks::with_challenge(old, cr),
+                Some(old) => Some(content::stat_blocks::with_challenge(old, cr)),
             };
             match text {
                 Some(text) => fields.insert("cr_text".into(), text.into()),

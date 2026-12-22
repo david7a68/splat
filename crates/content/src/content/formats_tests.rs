@@ -108,6 +108,11 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
         let text = original.replace("4d8 + 4) |", &format!("4d8 + 4) |{duplicate}"));
         let saved = edit(&text, "splat_stats", |s| s["max_hp"]["value"] = 23.into());
         assert_eq!(saved, text.replace("| **HP** | 22", "| **HP** | 23"));
+        let mut lines = text.lines();
+        let second = lines.position(|line| line == "| Hit Points | 999 |");
+        let entry = parse(&text);
+        let flagged = entry.flags.first().map(|flag| flag.line - 1);
+        assert_eq!(flagged, second, "a second row has a warning");
     }
     let saved = edit(&original, "splat_stats", |s| {
         s["dexterity"]["value"] = 16.into()
@@ -154,7 +159,7 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
             Some(cells(
                 "+3 (13) with advantage",
                 "23 (4d8 + 4)",
-                &format!("{new} see below"),
+                "6 see below (XP 2300; PB +3)",
             )),
         ),
         (
@@ -162,7 +167,19 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
             Some(cells(
                 "+3 (13) ==+2== at night",
                 "23 about 22",
-                &format!("{new} Ask Sam"),
+                "6 Ask Sam (XP 2300; PB +3)",
+            )),
+        ),
+        (
+            cells("+2 [^1]", "**10** [^1]", "1/4(XP 50; PB +2)"),
+            Some(cells("+3 (13) [^1]", "23 **10** [^1]", new)),
+        ),
+        (
+            cells("= {x: 2} # ring", "= {x: {y: 2}} # from {ring}", "2-3"),
+            Some(cells(
+                "+3 (13) # ring",
+                "23 # from {ring}",
+                "6 2-3 (XP 2300; PB +3)",
             )),
         ),
         (
@@ -188,6 +205,79 @@ fn stat_edits_keep_formulas_custom_rows_aliases_and_other_headings() {
         let changes = changes.map(|(key, fields)| (key, Some(fields.into())));
         assert_eq!(formats::patch_model(&before, &changes).ok(), after);
     }
+    // In every shape of a cell the words stay, or the edit is refused and the note stays.
+    let rows = [
+        ("Armor Class", "armor_class"),
+        ("Hit Points", "max_hp"),
+        ("Initiative", "initiative"),
+        ("Challenge", "cr_text"),
+    ];
+    let numbers = [
+        "12",
+        "+2",
+        "**12**",
+        "==12==",
+        "= {x: 2}",
+        "—",
+        "",
+        "1/4",
+        "1/4 (XP 50; PB +2)",
+        "about",
+    ];
+    let words = [
+        "[^1]",
+        "# ring",
+        "(ring)",
+        "[[XP ring]]",
+        "%% ring %%",
+        "(ring, or 9 at night)",
+        "/30",
+    ];
+    let mut refused = 0;
+    for (label, key) in rows {
+        for number in numbers {
+            for (between, words) in ["", " ", ", "]
+                .into_iter()
+                .flat_map(|b| words.map(|w| (b, w)))
+            {
+                let cell = format!("{number}{between}{words}");
+                let row = format!("| {label} | {cell} |");
+                let lines = fixture("creature");
+                let lines = lines.lines().map(|line| match line {
+                    _ if line.starts_with(&format!("| {label} |")) => row.clone(),
+                    _ => line.to_owned(),
+                });
+                let text = lines.collect::<Vec<_>>().join("\n");
+                assert!(text.contains(&row), "{label}");
+                let entry = parse(&text);
+                let (root, value) = match key {
+                    "cr_text" => {
+                        let old = entry.fields["splat_creature"]["cr_text"].as_str();
+                        let new = stat_blocks::with_challenge(old.unwrap_or_default(), "6");
+                        ("splat_creature", new.into())
+                    }
+                    _ => (
+                        "splat_stats",
+                        serde_yaml_ng::from_str("{value: 17}").unwrap(),
+                    ),
+                };
+                let mut fields = entry.fields[root].clone();
+                fields[key] = value;
+                let Ok(saved) = formats::patch_model(&text, &[(root, Some(fields))]) else {
+                    refused += 1;
+                    continue;
+                };
+                let new = saved
+                    .lines()
+                    .find(|line| line.starts_with(&format!("| {label} |")));
+                let new = new.unwrap();
+                let kept = new.contains(words.trim_matches(['(', ')']));
+                assert!(kept, "{row} became {new}");
+                assert_eq!(number.contains("about"), new.contains("about"), "{new}");
+            }
+        }
+    }
+    assert!(refused <= 112, "{refused} edits are refused");
     for unsafe_value in [
         "22 | extra\n| HP | 999",
         "trailing\\",
