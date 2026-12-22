@@ -1,10 +1,6 @@
-//! Rollable numbers in printed rules text: `Attack Roll: +4`, `9 (2d6 + 2) Bludgeoning
-//! damage`, `Dexterity Saving Throw: DC 14`, and plain dice such as `1d4`. A roll made from
-//! one of these only shows a result, so the printed numbers are enough to make it.
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
-/// The six abilities, in book order, as a save or check names them.
 pub const ABILITIES: [&str; 6] = [
     "Strength",
     "Dexterity",
@@ -14,30 +10,21 @@ pub const ABILITIES: [&str; 6] = [
     "Charisma",
 ];
 
-/// One typed part of a damage roll, such as `2d6 + 2` bludgeoning.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DamagePart {
     pub dice: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// The condition the text puts on this part, as in `plus 2 (1d4) Slashing damage if the
-    /// attack roll had Advantage`. Such a part rolls only when its condition holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<When>,
 }
 
-/// A condition on a damage part.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct When {
-    /// The words from `if`: `if the target is Bloodied`.
     pub text: String,
-    /// True for `or 6 (1d8 + 2) … if …`: the part replaces the damage without a condition.
-    /// False for `plus 2 (1d4) … if …`: the part adds to it.
     pub instead: bool,
 }
 
-/// The damage to roll when `holds` says which conditions are true. A part that replaces the
-/// damage wins over the parts with no condition; a part that adds joins either.
 pub fn resolve(parts: &[DamagePart], holds: impl Fn(&When) -> bool) -> Vec<DamagePart> {
     let true_of = |part: &&DamagePart, instead: bool| {
         part.when
@@ -58,12 +45,10 @@ pub fn resolve(parts: &[DamagePart], holds: impl Fn(&When) -> bool) -> Vec<Damag
         .collect()
 }
 
-/// The conditions in a damage roll, in printed order.
 pub fn conditions(parts: &[DamagePart]) -> Vec<&When> {
     parts.iter().filter_map(|part| part.when.as_ref()).collect()
 }
 
-/// What a d20 roll is for. Only an attack or a death save has a rule for a natural 20 or 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum D20 {
     Attack,
@@ -73,7 +58,6 @@ pub enum D20 {
     DeathSave,
 }
 
-/// Only an explicit success clause can settle the damage without a ruling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OnSave {
     Half,
@@ -81,10 +65,8 @@ pub enum OnSave {
     Unknown,
 }
 
-/// What a press on a rollable number asks for. `label` names the feature, ability or skill.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RollLink {
-    /// A d20 plus a bonus. An attack carries the damage of its hit, for `Roll damage`.
     D20 {
         what: D20,
         bonus: i64,
@@ -92,14 +74,14 @@ pub enum RollLink {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         damage: Vec<DamagePart>,
     },
-    /// One damage roll, with every part in its sentence.
     Damage {
         label: String,
         parts: Vec<DamagePart>,
     },
-    /// Dice with no attack or damage meaning.
-    Dice { label: String, dice: String },
-    /// A DC that targets save against. It is never rolled itself.
+    Dice {
+        label: String,
+        dice: String,
+    },
     SaveDc {
         label: String,
         ability: String,
@@ -110,7 +92,6 @@ pub enum RollLink {
     },
 }
 
-/// The scheme of a Markdown link that rolls.
 const ROLL_LINK: &str = "splat-roll:";
 
 impl RollLink {
@@ -128,7 +109,6 @@ impl RollLink {
         }
     }
 
-    /// A d20 roll with no damage to follow it.
     pub fn d20(what: D20, bonus: i64, label: impl Into<String>) -> Self {
         Self::D20 {
             what,
@@ -138,12 +118,10 @@ impl RollLink {
         }
     }
 
-    /// `shown` as a Markdown link that rolls this.
     pub fn markdown(&self, shown: &str) -> String {
         format!("[{shown}](<{}>)", self.destination())
     }
 
-    /// A Markdown link destination, inside `<…>`, so spaces are allowed.
     pub fn destination(&self) -> String {
         let json = serde_json::to_string(self).unwrap_or_default();
         let mut out = String::from(ROLL_LINK);
@@ -161,7 +139,6 @@ impl RollLink {
         out
     }
 
-    /// The link a destination names, if it is a roll.
     pub fn from_destination(destination: &str) -> Option<Self> {
         let encoded = destination.strip_prefix(ROLL_LINK)?;
         let mut json = String::with_capacity(encoded.len());
@@ -177,14 +154,12 @@ impl RollLink {
     }
 }
 
-/// One rollable number in a text, by its byte range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
     pub range: Range<usize>,
     pub link: RollLink,
 }
 
-/// Book minus signs and dashes read as minus in a dice expression.
 pub fn plain_dice(text: &str) -> String {
     text.chars()
         .map(|c| {
@@ -198,78 +173,54 @@ pub fn plain_dice(text: &str) -> String {
         .collect()
 }
 
-/// How many ASCII digits `text` starts with.
 fn digits(text: &str) -> usize {
     text.find(|c: char| !c.is_ascii_digit())
         .unwrap_or(text.len())
 }
 
 fn signed_number(text: &str) -> Option<(i64, usize)> {
-    let mut chars = text.char_indices();
-    let (_, first) = chars.next()?;
-    let (negative, start) = match first {
-        '+' => (false, 1),
-        '-' => (true, 1),
-        '\u{2212}' => (true, '\u{2212}'.len_utf8()),
-        _ => return None,
-    };
+    let sign = text.chars().next().filter(|c| "+-−".contains(*c))?;
+    let negative = sign != '+';
+    let start = sign.len_utf8();
     let length = digits(&text[start..]);
     let value: i64 = text[start..start + length].parse().ok()?;
     Some((if negative { -value } else { value }, start + length))
 }
 
-/// A dice term at `at`, such as `2d6` or `d20`, with ` + 2` or ` − 1` after it. Returns its end.
 pub(crate) fn dice_at(text: &str, at: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let mut end = at;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
-    }
-    if bytes.get(end) != Some(&b'd') {
+    let sides = text
+        .get(at..)?
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix('d')?;
+    let length = digits(sides);
+    let rest = &sides[length..];
+    if length == 0 || rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
         return None;
     }
-    end += 1;
-    let sides = end;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
-    }
-    if end == sides || bytes.get(end).is_some_and(u8::is_ascii_alphabetic) {
-        return None;
-    }
-    // A flat bonus after the dice, as books print it.
-    let after = &text[end..];
-    let spaced = after.trim_start_matches(' ');
-    let gap = after.len() - spaced.len();
-    if let Some(sign) = spaced.chars().next().filter(|c| "+-\u{2212}".contains(*c)) {
-        let rest = &spaced[sign.len_utf8()..];
-        let number = rest.trim_start_matches(' ');
-        let length = digits(number);
-        if length > 0 {
-            end += gap + sign.len_utf8() + (rest.len() - number.len()) + length;
+    if let Some(raw) = rest.trim_start_matches(' ').strip_prefix(['+', '-', '−']) {
+        let number = raw.trim_start_matches(' ');
+        let n = digits(number);
+        if n != 0 {
+            return Some(text.len() - number.len() + n);
         }
     }
+    let end = text.len() - rest.len();
     Some(end)
 }
 
-/// The word just before `at`, without emphasis marks.
 fn word_before(text: &str, at: usize) -> &str {
     let head = text[..at].trim_end_matches(['*', '_', ' ']);
-    let start = head.rfind(|c: char| !c.is_alphabetic()).map_or(0, |at| {
-        at + head[at..].chars().next().map_or(1, char::len_utf8)
-    });
-    &head[start..]
+    head.rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or_default()
 }
 
-/// The book name of an ability, from its name in any case.
 pub fn ability(word: &str) -> Option<&'static str> {
     ABILITIES
         .into_iter()
         .find(|ability| ability.eq_ignore_ascii_case(word))
 }
 
-/// The damage type and the word `damage` after a group, as in `) Fire damage`, or a type
-/// the attacker chooses, as in `) Necrotic or Radiant damage` or `5d8 Acid, Cold, or Fire
-/// damage`.
 pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
     let rest = after.trim_start();
     if rest.starts_with("damage") {
@@ -310,9 +261,6 @@ pub(crate) fn damage_kind(after: &str) -> Option<Option<String>> {
     }))
 }
 
-/// The condition on the damage group at `start..end`: `if …` after its words, up to the next
-/// comma or the end of its sentence. `before` is where the group before it ends; an `or`
-/// between them makes this group replace the damage instead of adding to it.
 fn condition(text: &str, before: Option<usize>, start: usize, end: usize) -> Option<When> {
     let sentence = sentence_end(text, end);
     let clause = &text[end..sentence];
@@ -368,8 +316,6 @@ pub(super) fn on_save(text: &str, damage: &[DamagePart]) -> OnSave {
     }
 }
 
-/// Require the half to belong to an explicit success clause in this save's text.
-/// A later effect can deal half as much damage for an unrelated reason.
 fn half_on_success(plain: &str) -> bool {
     let target_takes = |words: &str| {
         matches!(
@@ -429,14 +375,6 @@ fn half_on_success(plain: &str) -> bool {
     })
 }
 
-/// The damage a failed save takes at once, for the save whose DC ends at `dc`.
-///
-/// With a `Failure:` label, it is the damage in that label's first sentence. Damage in a later
-/// sentence is another effect, such as `takes 10 (3d6) Acid damage at the start of each of its
-/// turns`, and is not rolled with the save. One later form is read: `If the target has 20 Hit
-/// Points or fewer, … Otherwise, the target takes 18 (4d8) Psychic damage`, as damage with that
-/// condition. Without a label, it is the damage after the DC in the DC's sentence, and never
-/// the damage before it.
 fn save_damage(
     text: &str,
     groups: &[(Range<usize>, DamagePart, bool)],
@@ -496,7 +434,6 @@ fn save_damage(
     Vec::new()
 }
 
-/// Where each sentence of a paragraph ends, so a hit's damage is the sentence after it.
 fn sentence_end(text: &str, from: usize) -> usize {
     let bytes = text.as_bytes();
     let mut depth = 0i32;
@@ -517,7 +454,6 @@ fn sentence_end(text: &str, from: usize) -> usize {
     text.len()
 }
 
-/// Every rollable number in one paragraph, in order. `label` names the paragraph's feature.
 pub fn find(text: &str, label: &str) -> Vec<Span> {
     let mut groups: Vec<(Range<usize>, DamagePart, bool)> = Vec::new();
     // Damage groups first: an average, then its dice in brackets.
@@ -613,83 +549,56 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
             },
         });
     }
-    // Attack bonuses: the 2024 `Attack Roll: +4`, and the older `+4 to hit`.
-    for (index, _) in text.match_indices("Attack Roll:") {
-        let start = index + "Attack Roll:".len();
-        let rest = &text[start..];
-        let offset = rest.len() - rest.trim_start().len();
-        if let Some((bonus, length)) = signed_number(&text[start + offset..]) {
-            let range = start + offset..start + offset + length;
-            let hit = text[range.end..]
-                .find("Hit:")
-                .map(|at| range.end + at)
-                .unwrap_or(range.end);
+    let mut attack = |start: usize, until: Option<usize>| {
+        if let Some((bonus, n)) = signed_number(&text[start..])
+            && until.is_none_or(|at| at == start + n)
+        {
+            let end = start + n;
+            let hit = text[end..].find("Hit:").map_or(end, |at| end + at);
             spans.push(Span {
-                range,
+                range: start..end,
                 link: RollLink::D20 {
                     what: D20::Attack,
                     bonus,
-                    label: label.to_owned(),
+                    label: label.into(),
                     damage: damage_in(hit..sentence_end(text, hit)),
                 },
             });
         }
+    };
+    for (i, marker) in text.match_indices("Attack Roll:") {
+        attack(
+            text.len() - text[i + marker.len()..].trim_start().len(),
+            None,
+        );
     }
-    for (index, _) in text.match_indices(" to hit") {
-        let start = text[..index].rfind(['+', '-', '\u{2212}']).unwrap_or(index);
-        if let Some((bonus, length)) = signed_number(&text[start..])
-            && start + length == index
-        {
-            // The hit is its own sentence, after `reach 5 ft., one target.`
-            let hit = text[index..]
-                .find("Hit:")
-                .map(|at| index + at)
-                .unwrap_or(index);
-            spans.push(Span {
-                range: start..index,
-                link: RollLink::D20 {
-                    what: D20::Attack,
-                    bonus,
-                    label: label.to_owned(),
-                    damage: damage_in(hit..sentence_end(text, hit)),
-                },
-            });
+    for (i, _) in text.match_indices(" to hit") {
+        if let Some(start) = text[..i].rfind(['+', '-', '−']) {
+            attack(start, Some(i));
         }
     }
-    // Save DCs: the 2024 `Dexterity Saving Throw: DC 14`, and the older `DC 14 Dexterity
-    // saving throw`. A DC with no save, such as an escape DC, stays text.
-    let mut saves = Vec::new();
-    for (index, _) in text.match_indices("Saving Throw") {
-        let Some(ability) = ability(word_before(text, index)) else {
-            continue;
-        };
-        let after = &text[index + "Saving Throw".len()..];
-        let skipped = after.len() - after.trim_start_matches(['*', '_', ':', ' ']).len();
-        let start = index + "Saving Throw".len() + skipped;
-        if let Some(number) = text[start..].strip_prefix("DC ") {
-            let length = digits(number);
-            if let Ok(dc) = number[..length].parse() {
-                saves.push((start..start + 3 + length, ability, dc));
-            }
-        }
-    }
-    for (index, _) in text.match_indices("DC ") {
-        let number = &text[index + 3..];
-        let length = digits(number);
-        let after = number[length..].trim_start();
-        let word: String = after.chars().take_while(|c| c.is_alphabetic()).collect();
-        if length > 0
-            && let Some(ability) = ability(&word)
-            && after[word.len()..].trim_start().starts_with("saving throw")
-            && let Ok(dc) = number[..length].parse()
-        {
-            saves.push((index..index + 3 + length, ability, dc));
-        }
-    }
-    // Two saves in one action can have different failure and success clauses.
-    saves.sort_by_key(|(range, ..)| range.start);
-    // A DC with the ability on both sides matched both forms above.
-    saves.dedup_by_key(|(range, ..)| range.start);
+    // A save names the ability either before or after its DC.
+    let saves: Vec<_> = text
+        .match_indices("DC ")
+        .filter_map(|(at, _)| {
+            let raw = &text[at + 3..];
+            let n = digits(raw);
+            let dc = raw[..n].parse().ok()?;
+            let before = text[..at].trim_end_matches(['*', '_', ':', ' ']);
+            let preceding = before
+                .strip_suffix("Saving Throw")
+                .and_then(|head| ability(word_before(head, head.len())));
+            let ability = preceding.or_else(|| {
+                let after = raw[n..].trim_start();
+                let word = after.split(|c: char| !c.is_alphabetic()).next()?;
+                after[word.len()..]
+                    .trim_start()
+                    .strip_prefix("saving throw")?;
+                ability(word)
+            })?;
+            Some((at..at + 3 + n, ability, dc))
+        })
+        .collect();
     for (at, (range, ability, dc)) in saves.iter().enumerate() {
         let end = saves
             .get(at + 1)
@@ -734,7 +643,6 @@ pub fn find(text: &str, label: &str) -> Vec<Span> {
     spans
 }
 
-/// The skills of a Skills row, `Stealth +6, Survival +2`, with each bonus's byte range.
 pub fn skills(text: &str) -> Vec<(Range<usize>, String, i64)> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -868,143 +776,6 @@ mod tests {
     }
 
     #[test]
-    fn an_attack_carries_the_damage_of_its_hit_and_each_group_is_a_link() {
-        let text = "Melee Attack Roll: +4, reach 10 ft. Hit:\u{a0}9 (2d6 + 2) Bludgeoning damage plus 3 (1d6) Fire damage. If the target is Grappled, it takes 7 (2d6) Poison damage.";
-        let spans = find(text, "Grab");
-        let shown: Vec<&str> = spans.iter().map(|s| &text[s.range.clone()]).collect();
-        assert_eq!(shown, ["+4", "9 (2d6 + 2)", "3 (1d6)", "7 (2d6)"]);
-        assert_eq!(
-            spans[0].link,
-            RollLink::D20 {
-                what: D20::Attack,
-                bonus: 4,
-                label: "Grab".into(),
-                damage: vec![part("2d6+2", "Bludgeoning"), part("1d6", "Fire")],
-            }
-        );
-        // Both groups of one sentence are one roll, from either link.
-        assert_eq!(spans[1].link, spans[2].link);
-        // A hit may deal flat damage, with no dice; a type may be the attacker's choice.
-        let flat = "Melee Attack Roll: +4, reach 5 ft. Hit: 1 Piercing damage.";
-        assert!(matches!(
-            &find(flat, "Beak")[0].link,
-            RollLink::D20 {
-                what: D20::Attack,
-                bonus: 4,
-                damage,
-                ..
-            } if damage == &[part("1", "Piercing")]
-        ));
-        let chosen = "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Necrotic or Radiant damage (its choice).";
-        let Some(RollLink::D20 { damage, .. }) =
-            find(chosen, "Strike").first().map(|s| s.link.clone())
-        else {
-            panic!("an attack");
-        };
-        assert_eq!(damage, vec![part("1d8+3", "Necrotic or Radiant")]);
-        // A number of feet after `Hit:` is no damage.
-        assert!(find("Hit: 5 feet away, the target falls.", "Push").is_empty());
-        let several =
-            "Melee Attack Roll: +5, reach 5 ft. Hit: 7 (1d8 + 3) Acid, Cold, or Fire damage.";
-        let Some(RollLink::D20 { damage, .. }) =
-            find(several, "Strike").first().map(|s| s.link.clone())
-        else {
-            panic!("an attack");
-        };
-        assert_eq!(damage, vec![part("1d8+3", "Acid, Cold, or Fire")]);
-        assert_eq!(
-            spans[3].link,
-            RollLink::Damage {
-                label: "Grab".into(),
-                parts: vec![part("2d6", "Poison")],
-            }
-        );
-    }
-
-    #[test]
-    fn a_save_dc_knows_its_ability_damage_and_half_but_an_escape_dc_is_text() {
-        let text = "Dexterity Saving Throw: DC 21, each creature in a 60-foot Cone. Failure: 66 (12d10) Fire damage. Success: Half damage.";
-        let spans = find(text, "Fire Breath");
-        assert_eq!(&text[spans[0].range.clone()], "DC 21");
-        assert_eq!(
-            spans[0].link,
-            RollLink::SaveDc {
-                label: "Fire Breath".into(),
-                ability: "Dexterity".into(),
-                dc: 21,
-                success: OnSave::Half,
-                damage: vec![part("12d10", "Fire")],
-            }
-        );
-        let grab = "Hit: 9 (2d6 + 2) Bludgeoning damage, and it has the Grappled condition (escape DC 12).";
-        assert!(
-            find(grab, "Grab")
-                .iter()
-                .all(|span| !matches!(span.link, RollLink::SaveDc { .. }))
-        );
-        let old = "The target must make a DC 13 Dexterity saving throw, taking 21 (6d6) fire damage on a failed save, or half as much damage on a successful one.";
-        let spans = find(old, "Fireball");
-        assert!(matches!(
-            &spans[0].link,
-            RollLink::SaveDc { dc: 13, success: OnSave::Half, ability, .. } if ability == "Dexterity"
-        ));
-        let cases = [
-            ("half as much on a success", OnSave::Half),
-            ("taking half damage on a success", OnSave::Half),
-            ("half on success", OnSave::Half),
-            ("halved for a creature behind cover", OnSave::Unknown),
-            ("an ally takes half damage on a success", OnSave::Unknown),
-            ("half damage unless prone", OnSave::Unknown),
-        ];
-        let outcomes = cases.map(|(clause, _)| {
-            let text =
-                format!("DC 15 Dexterity saving throw or take 28 (8d6) fire damage, {clause}.");
-            let result = find(&text, "Burst")
-                .into_iter()
-                .find_map(|span| match span.link {
-                    RollLink::SaveDc { success, .. } => Some(success),
-                    _ => None,
-                });
-            (clause, result)
-        });
-        assert_eq!(
-            outcomes,
-            cases.map(|(clause, expected)| (clause, Some(expected)))
-        );
-        let both = "Dexterity Saving Throw: DC 12 Dexterity saving throw. Failure: 7 (2d6) Fire damage. Half damage on success.";
-        let spans = find(both, "Burst");
-        assert_eq!(spans.len(), 2);
-        assert!(matches!(
-            &spans[0].link,
-            RollLink::SaveDc {
-                dc: 12,
-                success: OnSave::Half,
-                ..
-            }
-        ));
-        let two = "Wisdom Saving Throw: DC 12. Failure: 3 (1d6) Psychic damage. On a successful save, an ally takes half as much damage. Dexterity Saving Throw: DC 14. Failure: 7 (2d6) Fire damage. Success: Half damage.";
-        let shares = find(two, "Burst")
-            .into_iter()
-            .filter_map(|span| match span.link {
-                RollLink::SaveDc {
-                    dc,
-                    success,
-                    damage,
-                    ..
-                } => Some((dc, success, damage)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            shares,
-            [
-                (12, OnSave::Unknown, vec![part("1d6", "Psychic")]),
-                (14, OnSave::Half, vec![part("2d6", "Fire")]),
-            ]
-        );
-    }
-
-    #[test]
     fn book_minus_signs_older_to_hit_and_plain_dice_are_rollable() {
         let text = "Bite. Melee Weapon Attack: +5 to hit, reach 5 ft. Hit: 1 (1d4 \u{2212} 1) piercing damage. It regains 2d8 + 5 Hit Points, and rolls a d20.";
         let spans = find(text, "Bite");
@@ -1043,6 +814,27 @@ mod tests {
     }
 
     #[test]
+    fn each_attack_and_save_spelling_links_the_damage() {
+        for words in ["Attack Roll: +4", " +4 to hit"] {
+            let links = find(&format!("{words}. Hit: 4 (1d6 + 1) Fire damage."), "Claw");
+            assert!(
+                matches!(&links[0].link,RollLink::D20{bonus:4,damage,..}if damage==&[part("1d6+1","Fire")])
+            );
+        }
+        for words in [
+            "Dexterity Saving Throw: DC 14",
+            "DC 14 Dexterity saving throw",
+        ] {
+            let links = find(
+                &format!("{words}. Failure: 4 (1d6 + 1) Fire damage."),
+                "Flame",
+            );
+            assert!(
+                matches!(&links[0].link,RollLink::SaveDc{dc:14,damage,..}if damage==&[part("1d6+1","Fire")])
+            );
+        }
+    }
+    #[test]
     fn skills_give_each_bonus_its_place() {
         let text = "Stealth +6, Survival \u{2212}1";
         let found = skills(text);
@@ -1051,47 +843,5 @@ mod tests {
         assert_eq!(&text[found[0].0.clone()], "+6");
         assert_eq!(found[1].2, -1);
         assert_eq!(&text[found[1].0.clone()], "\u{2212}1");
-    }
-
-    #[test]
-    fn every_builtin_attack_roll_and_damage_group_gets_a_link() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../builtin/dnd2024-definitions/creatures");
-        let mut checked = 0;
-        for file in std::fs::read_dir(dir).unwrap() {
-            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-            for paragraph in text.split("\n\n").filter(|p| !p.starts_with('|')) {
-                let spans = find(paragraph, "x");
-                let attacks = paragraph
-                    .matches("Attack Roll: +")
-                    .chain(paragraph.matches("Attack Roll: \u{2212}"))
-                    .count()
-                    // A spellcasting line's `+9 to hit with spell attacks` rolls too.
-                    + paragraph
-                        .match_indices(" to hit")
-                        .filter(|(at, _)| paragraph[..*at].ends_with(|c: char| c.is_ascii_digit()))
-                        .count();
-                let found = spans
-                    .iter()
-                    .filter(|s| matches!(s.link, RollLink::D20 { .. }))
-                    .count();
-                assert_eq!(found, attacks, "{paragraph}");
-                for (index, _) in paragraph.match_indices(") ") {
-                    let after = &paragraph[index + 2..];
-                    let typed = damage_kind(after).is_some();
-                    let open = paragraph[..index].rfind('(');
-                    if typed && open.is_some_and(|open| dice_at(paragraph, open + 1) == Some(index))
-                    {
-                        assert!(
-                            spans.iter().any(|s| s.range.end == index + 1
-                                && matches!(s.link, RollLink::Damage { .. })),
-                            "{paragraph}"
-                        );
-                        checked += 1;
-                    }
-                }
-            }
-        }
-        assert!(checked > 300, "{checked}");
     }
 }

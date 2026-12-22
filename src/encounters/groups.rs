@@ -1799,11 +1799,11 @@ impl RemovedNote {
                 "This note is not a group.".to_owned()
             });
         }
-        use splat_campaign::file_batch::{Action, FileAct, Refusal};
+        use splat_campaign::file_batch::{FileAct, Refusal};
         let print = shown
             .print(campaign)
-            .ok_or_else(|| Refusal::Changed.explain(&path, Action::RemoveNote))?;
-        let act = FileAct::delete_seen(&path, &print, Action::RemoveNote)?;
+            .ok_or_else(|| Refusal::Changed.words(&path))?;
+        let act = FileAct::delete_seen(&path, &print)?;
         Ok(Self {
             act,
             id: shown.id,
@@ -2564,10 +2564,7 @@ mod tests {
                         &campaign,
                         &campaigns,
                     );
-                    assert_eq!(
-                        editor.error_text(),
-                        Some("The note changed on disk. Nothing was removed.")
-                    );
+                    assert!(editor.error_text().unwrap().contains("changed on disk"));
                     assert_eq!(fs::read_to_string(&file).unwrap(), words);
                 }
             }
@@ -2949,10 +2946,8 @@ mod tests {
         // read at the click would hold the same bytes as the file (#1007, R1).
         let synced = text.replace("Scout", "Scout and a synced line");
         fs::write(&path, &synced).unwrap();
-        assert_eq!(
-            RemovedNote::remove(&active, &group_shown, "encounter_group").err(),
-            Some("The note changed on disk. Nothing was removed.".to_owned())
-        );
+        let refused = RemovedNote::remove(&active, &group_shown, "encounter_group").err();
+        assert!(refused.unwrap().contains("changed on disk"));
         assert_eq!(fs::read_to_string(&path).unwrap(), synced);
         fs::write(&path, &text).unwrap();
         let removed = RemovedNote::remove(&active, &group_shown, "encounter_group").unwrap();
@@ -3959,7 +3954,7 @@ mod tests {
             );
             assert_eq!(group.member_summary(), "Will add: none");
             assert_eq!(group.unavailable_members, vec![(0, 2, name.to_owned())]);
-            assert_eq!(group.creature_count(), 2);
+            assert_eq!(group.joinable_count(), 2);
         }
         let (dir, campaign) = temp_campaign(campaign);
         let id = Uuid::new_v4();

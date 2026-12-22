@@ -1,12 +1,8 @@
-//! The one parse of Markdown with source offsets. Every reader that needs an event's bytes goes
-//! through [`offset_events`]; Clippy bans `Parser::into_offset_iter` elsewhere (`clippy.toml`).
 use pulldown_cmark::{
     CowStr, DefaultBrokenLinkCallback, Event, OffsetIter, Options, Parser, RefDefs, Tag, TagEnd,
 };
 use std::ops::Range;
 
-/// Where the parser borrowed the words from. A value it made (for example by
-/// unescaping an HTML entity) has no matching slice.
 pub fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {
     let CowStr::Borrowed(words) = text else {
         return None;
@@ -16,12 +12,6 @@ pub fn borrowed_range(text: &CowStr<'_>, parsed: &str) -> Option<Range<usize>> {
     (end <= parsed.len()).then_some(start..end)
 }
 
-/// The events of `text` with their source bytes, as pulldown-cmark gives them, except that a
-/// list or a list item starts at its first marker (`-`, `*`, `+`, `1.`).
-///
-/// pulldown-cmark 0.13 starts an item indented by a tab before its marker: at the tab, or one
-/// byte before it, which is the line break of the line before. Read as given, such an item
-/// takes that line as its own too. An item indented by spaces starts at its marker.
 pub fn offset_events(text: &str, options: Options) -> OffsetEvents<'_> {
     #[allow(
         clippy::disallowed_methods,
@@ -31,14 +21,12 @@ pub fn offset_events(text: &str, options: Options) -> OffsetEvents<'_> {
     OffsetEvents { text, events }
 }
 
-/// The events of [`offset_events`].
 pub struct OffsetEvents<'a> {
     text: &'a str,
     events: OffsetIter<'a, DefaultBrokenLinkCallback>,
 }
 
 impl<'a> OffsetEvents<'a> {
-    /// The link reference definitions (`[label]: url`) read so far.
     pub fn reference_definitions(&self) -> &RefDefs<'_> {
         self.events.reference_definitions()
     }
@@ -68,7 +56,6 @@ impl<'a> Iterator for OffsetEvents<'a> {
 mod tests {
     use super::*;
 
-    /// The line from each list's and each item's start, for every way to indent an item.
     #[test]
     fn a_list_and_an_item_start_at_the_marker() {
         for (text, starts) in [

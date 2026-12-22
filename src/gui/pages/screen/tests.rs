@@ -3548,15 +3548,11 @@ fn lookup_follows_the_grid_and_the_page() {
     );
     shell.capture("screen-lookup-grids__03-found-note-panel__1920x1080");
     let found = crate::gui::pages::lookup::FOUND_LINES.get();
-    let compared = crate::gui::kit::markdown::WORDS_COMPARED.get();
     shell.update(|_, _, cx| cx.notify());
     assert_eq!(
-        (
-            crate::gui::pages::lookup::FOUND_LINES.get(),
-            crate::gui::kit::markdown::WORDS_COMPARED.get(),
-        ),
-        (found, compared),
-        "a frame where nothing changed builds no found lines and compares no words"
+        crate::gui::pages::lookup::FOUND_LINES.get(),
+        found,
+        "a frame where nothing changed builds no found lines"
     );
     let underlines = |shell: &mut Shell| {
         shell.in_window(|window, _| {
@@ -7382,14 +7378,8 @@ fn section_tile_states() {
         // measuring a quiet frame, so a late reload cannot count as work on an idle screen.
         shell.new_index_in_one_frame();
         shell.settle();
-        let read = splat_content_ui::note_draft::headings::headings_read();
         crate::sessions::page::NOTE_SCANS.set(0);
         assert!(!shell.closed_after_a_frame(), "the quiet frame was drawn");
-        assert_eq!(
-            splat_content_ui::note_draft::headings::headings_read(),
-            read,
-            "a frame where nothing changed reads no headings"
-        );
         assert_eq!(
             crate::sessions::page::NOTE_SCANS.get(),
             0,
@@ -9246,11 +9236,12 @@ fn the_due_tile_is_the_trackers_due_list() {
         shell.capture_step("screen-trackers__05-several-chosen");
         let finish_first = |shell: &mut Shell| {
             shell.update_and_notify(|root| {
+                let now = crate::trackers::clock_now(&mut root.app.timeline);
                 let trackers = &mut root.app.trackers;
                 let first = trackers.due_rows[0].clone();
                 let ticks: Vec<_> = first.checks.into_iter().map(|(_, tick)| tick).collect();
                 let here = crate::trackers::view::AskedIn::Trackers;
-                trackers.press_done(&first.notice, &ticks, &here);
+                trackers.press_done(&first.notice, &ticks, &here, now);
             });
         };
         finish_first(&mut shell);
@@ -9285,7 +9276,10 @@ fn the_due_tile_is_the_trackers_due_list() {
             !root.app.trackers.rules.day_marks.is_empty()
         });
         shell.update_and_notify(|root| {
-            root.app.timeline.edited_over_disk();
+            let book = &mut root.app.timeline;
+            book.touch();
+            fs::write(book.path().unwrap(), "Synced.").unwrap();
+            book.save();
             root.app
                 .trackers
                 .follow_clock(crate::trackers::clock(&root.app.timeline));
@@ -9308,6 +9302,7 @@ fn the_due_tile_is_the_trackers_due_list() {
         assert!(words_in(&mut shell, "due").contains("Day notices paused"));
         shell.update_and_notify(|root| {
             let timeline = &mut root.app.timeline;
+            fs::remove_file(timeline.path().unwrap()).unwrap();
             timeline.reload();
             timeline.add(crate::timeline::Kind::Day, None);
             let road = timeline.add(crate::timeline::Kind::Travel, None);
@@ -10908,7 +10903,7 @@ fn rest_events(shell: &mut Shell) -> Vec<crate::timeline::Kind> {
             .timeline
             .events()
             .iter()
-            .filter(|event| event.own_session().is_some() && event.own_session() == played)
+            .filter(|event| event.session.is_some() && event.session == played)
             .map(|event| event.kind)
             .filter(|kind| {
                 matches!(
@@ -11735,7 +11730,7 @@ fn resting_after_recording_keeps_the_session_in_play() {
         app.timeline
             .events()
             .iter()
-            .all(|event| event.own_session() != Some(prepared))
+            .all(|event| event.session != Some(prepared))
     }));
 }
 

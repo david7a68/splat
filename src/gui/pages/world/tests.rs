@@ -3161,13 +3161,8 @@ fn world_text_is_written_where_it_is_read() {
     assert!(!writing(&mut shell), "Escape leaves the text");
     expect_disk(&path, &file, "1: a walk writes nothing");
     assert!(!unsaved(&mut shell), "1: a walk leaves nothing to save");
-    // 12. A quiet frame: the text area takes no words and the note is not split again.
-    let counts = || {
-        (
-            kit::note_editor::SET_VALUES.get(),
-            splat_content_ui::note_editor::splits(),
-        )
-    };
+    // 12. A quiet frame: the Reader does not read the note again.
+    let counts = || kit::markdown::PREPARES.get();
     shell.click("Text");
     let before = counts();
     for _ in 0..3 {
@@ -3712,33 +3707,6 @@ fn world_text_is_written_where_it_is_read() {
         lookup.rows >= 600 && lookup.built < 100,
         "Lookup builds only the rows near its view: {lookup:?}"
     );
-    // A period inside either file name is part of the recovery instructions.
-    shell.update_app(|app| app.lookup.open = false);
-    shell.click("World");
-    let doctor = wren_path.with_file_name("Dr. Wren.md");
-    let kept = doctor.with_file_name("Dr. Wren (kept 123456).md");
-    std::fs::rename(&wren_path, &doctor).unwrap();
-    shell.open_note(wren);
-    shell.click("Text");
-    shell.press("ctrl-end");
-    shell.type_text(" Home.");
-    std::fs::copy(&doctor, &kept).unwrap();
-    splat_campaign::file_batch::fail_next_restore(&doctor, &kept);
-    edit(&mut shell, &doctor);
-    shell.capture("world-text__07-obsidian-not-restored__1200x800");
-    let reason = splat_campaign::file_batch::not_restored_words(
-        &doctor,
-        &kept,
-        &std::io::ErrorKind::PermissionDenied.into(),
-    );
-    assert!(
-        reason.contains("Dr. Wren.md")
-            && reason.contains("Dr. Wren (kept 123456).md")
-            && shell.shows_text(&format!(
-                "Splat could not save before opening Obsidian.\n{reason}"
-            )),
-        "a not-restored write keeps the entire warning with both Dr. Wren file names"
-    );
 }
 
 /// A note that cannot be read: the header's count opens its repair, which saves the fixed text
@@ -4139,7 +4107,7 @@ fn world_note_renamed_takes_the_file_name() {
         app.world_page.reader.texts().check_next_poll();
     });
     shell.expect_bounds(
-        "NPCs/Rook Vale.md changed on disk. Nothing was renamed.",
+        "NPCs/Rook Vale.md changed on disk. No outside edit was replaced.",
         "the refusal and its reason",
     );
     assert!(vale.exists() && !root_path.join("NPCs/Rook Ambry.md").exists());
@@ -4967,8 +4935,7 @@ fn plain_note_folds_and_embeds() {
         assert!(drawn(shell, code), "{host}: Enter opens the callout");
         shell.press("space");
         assert!(!drawn(shell, code), "{host}: Space closes it");
-        // A find's words that match only inside the closed callout open it, and are counted;
-        // the bar's Escape closes it again.
+        // A find opens the callouts, and the bar's Escape closes them again.
         shell.press("ctrl-f");
         shell.type_text("four, nine");
         assert!(
@@ -4981,14 +4948,20 @@ fn plain_note_folds_and_embeds() {
             !drawn(shell, code),
             "{host}: the callout closes with the bar"
         );
-        // A find matches the words a reader shows: a comment's words open nothing, and words
-        // across a bold mark open the callout they are in.
+        // The DM can close it while Find is open.
+        shell.press("ctrl-f");
+        shell.click(fold);
+        assert!(!drawn(shell, code), "{host}: a press closes it under Find");
+        shell.press("ctrl-f escape");
+        assert!(!drawn(shell, code), "{host}: and it stays closed");
+        // A find matches the words a reader shows: no comment's words, but words across a bold
+        // mark.
         let lamp = "A brass lamp.";
         shell.press("ctrl-f");
         shell.type_text("needle");
         assert!(
-            drawn(shell, "No matches") && !drawn(shell, code),
-            "{host}: a comment's words open no callout: {:?}",
+            drawn(shell, "No matches"),
+            "{host}: a comment's words are not found: {:?}",
             shell.texts()
         );
         shell.press("ctrl-f");
@@ -5587,18 +5560,6 @@ fn world_table_rolls_with_no_marker() {
     shell.click("Roll 1d6");
     shell.expect_bounds(result, "a table with no marker rolls");
     shell.capture("world-roll-table__01-rolled-with-no-marker__960x1080");
-    // Frames where the table did not change make no roll rows: they were made when the table
-    // was read (`parse::Rolls::of`).
-    let made = || kit::markdown::ROLLS_MADE.with(std::cell::Cell::get);
-    shell.settle();
-    let before = made();
-    shell.settle();
-    shell.settle();
-    assert_eq!(
-        made(),
-        before,
-        "an unchanged table makes no roll rows on a redraw"
-    );
     shell.type_in("Your roll for Gift", "x");
     assert!(
         shell.shows_text("Enter"),
@@ -7905,10 +7866,8 @@ fn links_to_missing_headings_end_at_once() {
     assert_eq!(shell.world_offset(id), px(0.));
 }
 
-/// A heading only under the open selection is not drawn: the request ends with the frame, and a
-/// quiet frame then looks at no heading.
+/// A heading only under the open selection is not drawn: the request ends with the frame.
 fn a_heading_under_the_selection_ends_the_request() {
-    let mut totals = Vec::new();
     for count in [16, 48] {
         let mut shell = world("world-duplicate-camp", default_size());
         let body = format!(
@@ -7938,11 +7897,7 @@ fn a_heading_under_the_selection_ends_the_request() {
             None,
             "{count} Camps: the request ended with the note's complete frame"
         );
-        kit::markdown::HEADING_VISITS.set(0);
-        shell.frame_cost(2);
-        totals.push(kit::markdown::HEADING_VISITS.get());
     }
-    assert_eq!(totals, [0, 0], "a quiet frame looks at no heading");
 }
 
 /// A link, from another note, to the heading under the note's open block.

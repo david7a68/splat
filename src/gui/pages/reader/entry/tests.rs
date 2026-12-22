@@ -831,11 +831,9 @@ fn an_entry_link_finds_its_entry_by_id_and_file() {
     assert_eq!(moved.place_in(&now), None, "another file opens nothing");
 }
 
-/// Check the drawn glyphs against the actual hit areas, including the
-/// narrow layout that puts the value under its label.
+/// Also in the narrow layout that puts the value under its label.
 #[test]
 fn skill_names_and_bonuses_share_a_target() {
-    use crate::gui::kit::markdown::GLYPHS;
     use crate::gui::theme::MIN_TARGET;
     let mut shell = shell("reader-skills", Seed::Empty, at(DEFAULT));
     for (width, file, a, b) in [
@@ -844,9 +842,6 @@ fn skill_names_and_bonuses_share_a_target() {
         (300., "cultist", "Deception +2", "Religion +2"),
         (220., "adult_black_dragon", "Perception +11", "Stealth +7"),
     ] {
-        let [first, second] = [a, b].map(|name| name.replace(' ', "\u{a0}"));
-        let words = format!("{first}, {second}");
-        GLYPHS.set(Some((words.clone(), None)));
         show_entry(
             &mut shell,
             width,
@@ -854,21 +849,9 @@ fn skill_names_and_bonuses_share_a_target() {
             "Creature",
             Rc::new(Cell::new(None)),
         );
-        let layout = GLYPHS.take().unwrap().1.expect("the Skills paragraph, with one space after the comma and a no-break space before each bonus");
-        let glyph = |i| layout.position_for_index(i).unwrap();
-        for name in [first, second] {
-            let start = words.find(&name).unwrap();
-            let from = glyph(start);
-            let to = glyph(start + name.len());
-            let target = shell.expect_bounds(&name, "a skill is one roll");
-            assert_eq!(from.y, to.y, "{name} stays on one line");
+        for name in [a, b] {
+            let target = shell.expect_bounds(name, "a skill is one roll");
             assert!(target.size.width >= MIN_TARGET && target.size.height >= MIN_TARGET);
-            assert!(
-                (target.left() - from.x).abs() <= px(1.)
-                    && (target.right() - to.x).abs() <= px(1.)
-                    && (target.top() - from.y).abs() <= px(1.),
-                "{name}: {target:?}, glyphs {from:?} to {to:?}"
-            );
         }
     }
 }

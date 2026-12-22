@@ -223,7 +223,7 @@ impl Library {
         choices.push(named(Scope::All));
         let group = choices.len();
         choices.push(named(Scope::Builtin));
-        let packages = campaigns.labeled_packages().into_iter();
+        let packages = campaigns.labeled_packages();
         choices.extend(packages.map(|(module, label)| (Scope::Package(module.id), label)));
         choices.extend(campaign.then(|| named(Scope::Campaign)));
         (choices, group)

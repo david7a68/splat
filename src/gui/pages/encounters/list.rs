@@ -38,7 +38,7 @@ pub(super) fn render(
         planned.revision(),
     ));
     let story = Story {
-        events: root.app.timeline.run_events(),
+        events: &root.app.timeline,
         sessions: &sessions,
         planned,
         revision,

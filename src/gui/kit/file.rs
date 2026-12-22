@@ -1,5 +1,3 @@
-//! A file can disappear between drawing its link and pressing it. Keep the path until the
-//! press, so a URL never stands in for a check that the file is still there.
 use super::Link;
 use crate::design::outcome::{EDIT_IN_OBSIDIAN, SHOW_FILE, file_url, obsidian_url};
 use gpui::ElementId;

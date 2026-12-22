@@ -110,10 +110,9 @@ pub(super) fn notes(
         on_step
             .update(cx, |root, cx| {
                 cx.notify();
-                root.app.encounters.edit_notes(owner, |body| {
-                    body.step(back)?;
-                    Some(body.snapshot())
-                })
+                root.app
+                    .encounters
+                    .edit_notes(owner, |body| body.step(back).then(|| body.snapshot()))
             })
             .ok()
             .flatten()

@@ -122,12 +122,12 @@ fn sections_list(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    type Stop = Option<Section>;
+    type Stop = (SharedString, Option<Section>);
     let library = &root.app.library;
     let about_open = library.about_open();
-    let mut rows: Vec<(Option<(SharedString, Stop)>, bool, AnyRow)> = Vec::new();
+    let mut rows: Vec<(Option<Stop>, bool, AnyRow)> = Vec::new();
     enum AnyRow {
-        Row(kit::Row),
+        Row(Box<kit::Row>),
         Heading(AnyElement),
     }
     if let (Some(at), Some(loaded)) = (library.about(), &library.loaded) {
@@ -140,7 +140,7 @@ fn sections_list(
         let label = format!("About {}", note.owner.source());
         let unsaved = library.dirty() && library.selected() == Some(at);
         let row = section_row("library-about", label.into(), None, about_open, mark);
-        let row = AnyRow::Row(row.unsaved(unsaved));
+        let row = AnyRow::Row(row.unsaved(unsaved).into());
         rows.push((Some(("about".into(), None)), about_open, row));
     }
     for (group_at, (title, sections)) in Section::GROUPS.iter().enumerate().filter(|_| groups) {
@@ -163,7 +163,7 @@ fn sections_list(
             let count = (!alone).then_some(count);
             let row = section_row(id, section.label().into(), count, selected, None);
             let stop = (format!("{section:?}").into(), Some(section));
-            rows.push((Some(stop), selected, AnyRow::Row(row)));
+            rows.push((Some(stop), selected, AnyRow::Row(row.into())));
         }
     }
     let ids = rows
@@ -172,7 +172,7 @@ fn sections_list(
     let index = Rc::new(kit::RowIndex::new(ids));
     let open = rows.iter().find(|(_, selected, _)| *selected);
     let open = open.and_then(|(stop, ..)| Some(stop.as_ref()?.0.clone()));
-    let stops: Vec<Option<Stop>> = rows
+    let stops: Vec<Option<Option<Section>>> = rows
         .iter()
         .map(|(stop, ..)| stop.as_ref().map(|(_, stop)| *stop))
         .collect();

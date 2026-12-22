@@ -86,7 +86,9 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
         Timeline => {
             shell.update_app(|app| {
                 app.timeline.add(timeline::Kind::LongRest, None);
-                app.timeline.edited_over_disk();
+                let path = app.timeline.path().unwrap();
+                splat_campaign::file_batch::outside::write(path, "Synced.").unwrap();
+                app.timeline.save();
             });
             Case {
                 key: key::TIMELINE_FAILED,

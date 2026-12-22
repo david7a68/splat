@@ -1,12 +1,10 @@
-//! Campaign → Packages: the
-//! save row of the package choices, the issues, then the package list beside the chosen
-//! package's entries (or `Included automatically`), and the page's footer.
-use crate::campaign_content::view::{APPLY_HINT, Ready, RepairRow, Review, SaveBar};
+use crate::campaign_content::view::{APPLY_HINT, Ready, Review};
+type SaveBar = crate::design::Save<'static>;
+use crate::gui::SplatRoot;
 use crate::gui::kit::{
     self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone, WithTooltip as _,
 };
 use crate::gui::theme::{Density, M, S, Type, XS, colors};
-use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::*, px,
@@ -16,22 +14,15 @@ fn id(prefix: &str, uuid: uuid::Uuid) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{uuid}")))
 }
 
-pub(super) fn render(
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<kit::title::Reload>) {
-    let c = colors();
-    let ready = {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        let ready = app
-            .campaign_content
-            .prepare(ctx, &app.campaigns, app.recovery.drafts_mut());
-        if std::mem::take(&mut app.campaign_content.open_run_settings) {
-            app.set_campaign_tab(crate::CampaignTab::RunSettings);
-        }
-        ready
-    };
+    let app = &mut root.app;
+    let ready = app
+        .campaign_content
+        .prepare(&root.ctx, &app.campaigns, app.recovery.drafts_mut());
     let active = match ready {
         Ready::NoCampaign => {
             return (
@@ -40,138 +31,113 @@ pub(super) fn render(
             );
         }
         Ready::PreviousUnsaved => {
-            let body = kit::v_flex()
-                .gap(XS)
-                .child(kit::heading(kit::Heading::Section("Unsaved package selections or repairs"), true))
-                .child(kit::body_text("The previous campaign still has pending changes. Select it again to save them, or discard and switch.",
-                ))
-                .child(
-                    Button::destructive("content-discard-switch", "Discard and switch campaign")
-                        .on_click(kit::clicked(cx, |root| {
-                            let crate::gui::SplatRoot { app, ctx, .. } = root;
-                            app.campaign_content
-                                .discard_and_switch(ctx, &app.campaigns);
-                        })),
-                )
-                .into_any_element();
-            return (body, None);
+            let discard =
+                Button::destructive("content-discard-switch", "Discard and switch campaign")
+                    .on_click(kit::clicked(cx, |r| {
+                        r.app
+                            .campaign_content
+                            .discard_and_switch(&r.ctx, &r.app.campaigns)
+                    }));
+            let message=Message::new(Tone::Warning,"The previous campaign has pending changes. Select it again to save them, or discard and switch.").action(discard);
+            return (message.into_any_element(), None);
         }
         Ready::Page(active) => active,
     };
-    let lines = root
-        .app
-        .campaign_content
-        .footer_lines(&root.app.campaigns, &active);
-    let footer_active = active.clone();
     let scope = kit::UndoScope::new("campaign-content");
-    let footer = kit::messages::lines(
-        "campaign-content-footer",
-        &scope,
-        lines,
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            let crate::gui::SplatRoot { app, ctx, .. } = root;
-            app.campaign_content
-                .footer_press(ctx, &mut app.campaigns, &footer_active, press);
-            cx.notify();
-        }),
-    );
-    // Give the entries their own list measure. The save and repair rows share their edge.
+    let footer = messages(root, &scope, cx);
     let room = kit::FormLayout::new(root.page_width(window, cx)).room();
     let mut column = kit::v_flex().w(room);
-    let (bar, rows, target) = saves(root);
+    let bar = root.app.campaign_content.save_bar();
+    let target = save_target(root);
     let mut pane = Pane::form("campaign-content", &scope).fixed();
     if let Some(bar) = &bar {
         pane = pane.header(save_bar(bar, target == Some(SaveTarget::Selections), cx));
     }
     let missing_folder = matches!(active.path.try_exists(), Ok(false));
-    if root.app.campaign_content.errors_are_content() {
-        let (error, reconcile) =
-            root.app
-                .campaign_content
-                .content_errors(&root.app.campaigns, &active, missing_folder);
-        if let Some((words, action)) = error {
-            let mut message = Message::new(Tone::Error, words);
-            if let Some(action) = action {
-                let write = active.clone();
-                message = message.action(
-                    Button::secondary("content-write-campaign", action).on_click(kit::clicked(
-                        cx,
-                        move |root| {
-                            let app = &mut root.app;
-                            app.campaign_content
-                                .write_campaign_now(&mut app.campaigns, &write);
-                        },
-                    )),
-                );
+    let content = &root.app.campaign_content;
+    let loading = content.loading();
+    let wait = content
+        .dirty()
+        .then_some("Save or discard your changes first.");
+    let (error, check) = content.content_errors(&root.app.campaigns, &active, missing_folder);
+    let reload = |owner: crate::persistence::Campaign| {
+        kit::clicked(cx, move |r| {
+            let app = &mut r.app;
+            if app.campaigns.active_id() == Some(owner.id) && !app.campaign_content.dirty() {
+                app.campaign_content
+                    .reload_now(&r.ctx, &app.campaigns, &owner);
+                app.lookup.check_files();
             }
-            if action.is_none() && bar.is_none() && !root.app.campaign_content.loading() {
-                let retry = active.clone();
-                message = message.action(
-                    Button::secondary("content-retry", "Try again")
-                        .blocked(
-                            root.app
-                                .campaign_content
-                                .dirty()
-                                .then_some("Save or discard the open repairs first."),
-                        )
-                        .on_click(kit::clicked(cx, move |root| {
-                            let SplatRoot { app, ctx, .. } = root;
-                            if !app.campaign_content.dirty() {
-                                app.campaign_content.reload_now(ctx, &app.campaigns, &retry);
-                            }
-                        })),
-                );
-            }
-            column = column.child(message);
+        })
+    };
+    if let Some((words, action)) = error {
+        let mut message = Message::new(Tone::Error, words);
+        if let Some(label) = action {
+            let owner = active.clone();
+            let write = kit::clicked(cx, move |r| {
+                r.app
+                    .campaign_content
+                    .write_campaign_now(&mut r.app.campaigns, &owner)
+            });
+            message =
+                message.action(Button::secondary("content-write-campaign", label).on_click(write));
+        } else if bar.is_none() && !loading {
+            message = message.action(
+                Button::secondary("content-retry", "Try again")
+                    .blocked(wait)
+                    .on_click(reload(active.clone())),
+            );
         }
-        if let Some(words) = reconcile {
-            column = column.child(Message::new(Tone::Error, words));
-        }
+        column = column.child(message);
     }
-    let editing = rows.iter().any(|row| row.state.is_some());
-    column = column.children(repairs(root, rows, target, &active, window, cx));
+    let reload = bar.as_ref().filter(|b| !b.changed).map(|_| {
+        kit::title::Reload::new(
+            "content-reload",
+            "Read this campaign’s package choices and entries from disk again",
+            wait,
+            reload(active.clone()),
+        )
+    });
+    column = column.children(check.map(|words| Message::new(Tone::Error, words)));
+    let editing = root
+        .app
+        .campaign_content
+        .repairs()
+        .iter()
+        .any(|r| root.pages.campaigns.repairs_open.contains(&r.path));
+    column = column.children(repairs(root, target, active.id, window, cx));
     if missing_folder {
-        // A moved folder is the usual cause: choosing where it is now comes first. The choice
-        // opens the details form on Link and folder with that folder, for Save details.
-        let (moved, folder) = (active.clone(), active.clone());
+        let moved = active.clone();
+        let choose = kit::clicked(cx, move |r| {
+            r.app.campaigns.start_edit(&moved, true);
+            r.app.campaigns.browse_folder();
+            r.app.set_campaign_tab(crate::CampaignTab::Link);
+        });
+        let folder = active.clone();
+        let create = kit::clicked(cx, move |r| {
+            r.app
+                .campaign_content
+                .create_folder(&r.ctx, &r.app.campaigns, &folder)
+        });
+        let locate =
+            Button::secondary("content-choose-folder", "Choose the new folder…").on_click(choose);
+        let new = Button::quiet("content-create-folder", "Create campaign folder").on_click(create);
+        let path = kit::secondary_text(active.path.display().to_string());
         column = column.child(
             Message::new(Tone::Warning, "The campaign folder is missing.")
-                .detail(kit::secondary_text(active.path.display().to_string()))
-                .action(
-                    Button::secondary("content-choose-folder", "Choose the new folder…").on_click(
-                        kit::clicked(cx, move |root| {
-                            let campaigns = &mut root.app.campaigns;
-                            campaigns.start_edit(&moved, true);
-                            campaigns.browse_folder();
-                            root.app.set_campaign_tab(crate::CampaignTab::Link);
-                        }),
-                    ),
-                )
-                .action(
-                    Button::quiet("content-create-folder", "Create campaign folder").on_click(
-                        kit::clicked(cx, move |root| {
-                            let crate::gui::SplatRoot { app, ctx, .. } = root;
-                            app.campaign_content
-                                .create_folder(ctx, &app.campaigns, &folder);
-                        }),
-                    ),
-                ),
+                .detail(path)
+                .action(locate)
+                .action(new),
         );
     }
-    if root.app.campaign_content.loading() {
-        column = column.child(
-            kit::flex_row()
-                .gap(S)
-                .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
-                .child(kit::body_text("Loading…")),
-        );
+    if loading {
+        column = column.child(kit::secondary_text("Loading…"));
     } else {
-        column = column.children(review(root, window, cx));
-        column = column.children(issues(root, &active, cx));
+        column = column
+            .children(review(root, window, cx))
+            .children(issues(root, &active, cx));
     }
-    // Only the diagnostics scroll above the two lists. Save stays in the pane header.
-    // At rest an empty diagnostics column takes no height.
-    let show_lists = bar.is_some() && !root.app.campaign_content.loading();
+    let show_lists = bar.is_some() && !loading;
     let limit = if !show_lists {
         1.0
     } else if editing {
@@ -196,32 +162,170 @@ pub(super) fn render(
         .size_full()
         .child(pane.messages(footer))
         .into_any_element();
-    let reload = bar
-        .filter(|bar| bar.state().word() == crate::design::save_row::SaveWord::NoChanges)
-        .map(|bar| {
-            kit::title::Reload::new(
-                "content-reload",
-                "Read this campaign’s package choices and entries from disk again",
-                bar.reload_blocked
-                    .then_some("Save or discard your changes first."),
-                kit::clicked(cx, move |root| {
-                    let SplatRoot { app, ctx, .. } = root;
-                    if app.campaigns.active_campaign().as_ref() != Some(&active)
-                        || app.campaign_content.dirty()
-                    {
-                        return;
-                    }
-                    app.campaign_content
-                        .reload_now(ctx, &app.campaigns, &active);
-                    // Library counts links from the same files with Lookup’s index.
-                    app.lookup.check_files();
-                }),
-            )
-        });
     (body, reload)
 }
 
-/// Add package opens Manage packages in the Library, which explains what a package is.
+fn messages(root: &SplatRoot, scope: &kit::UndoScope, cx: &Context<SplatRoot>) -> Vec<AnyElement> {
+    let app = &root.app;
+    let page = &app.campaign_content;
+    let mut lines = kit::acts(
+        "packages",
+        scope,
+        page.acts.newest_first(),
+        cx,
+        |root| &mut root.app.campaign_content,
+        |page| &mut page.acts,
+    );
+    lines.extend(kit::acts::guarded(
+        "registration",
+        scope,
+        app.campaigns.packages.newest_first(),
+        cx,
+        |r| &mut r.app.campaigns,
+        |c| &mut c.packages,
+        kit::acts::Guard {
+            blocked: None,
+            allow: |r| {
+                if r.app.campaign_content.dirty() {
+                    r.app.campaign_content.answer =
+                        Some("Save or discard your changes first.".into());
+                    false
+                } else {
+                    true
+                }
+            },
+        },
+    ));
+    if let Some(words) = &page.answer {
+        lines.insert(
+            0,
+            Message::new(Tone::Error, words.clone()).into_any_element(),
+        );
+    }
+    let wait = page
+        .dirty()
+        .then_some("Save or discard package selections first.");
+    for (m, path, words, exists) in page.manifests(&app.campaigns) {
+        let mut line = Message::new(Tone::Warning, words);
+        let label = if exists {
+            let file = m.path.join(&path);
+            line = line
+                .action(
+                    Button::secondary(id("open-manifest", m.id), "Open in Library").on_click(
+                        kit::clicked(cx, move |r| {
+                            r.ctx.set(
+                                crate::requests::OPEN_LIBRARY_REPAIR,
+                                crate::requests::LibraryRepair::file(file.clone()),
+                            );
+                        }),
+                    ),
+                )
+                .detail(kit::secondary_text(
+                    crate::library::manifest_replace_help(&path).to_string(),
+                ));
+            format!("Replace with a basic {path}")
+        } else {
+            "Write the manifest again".to_string()
+        };
+        lines.push(
+            line.action(
+                Button::secondary(id("write-manifest", m.id), label)
+                    .blocked(wait)
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.campaign_content.write_manifest(
+                            &mut r.app.campaigns,
+                            &m,
+                            &path,
+                            exists,
+                        )
+                    })),
+            )
+            .into_any_element(),
+        );
+    }
+    let users = |mut line: Message, users: &crate::campaign_content::Usage, key: usize| {
+        let start = page
+            .user_pages
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .min(users.open.len().saturating_sub(1) / 4 * 4);
+        for (at, (entry, name)) in users.open.iter().enumerate().skip(start).take(4) {
+            let entry = *entry;
+            line = line.action(
+                Button::quiet(
+                    SharedString::from(format!("open-{key}-{at}")),
+                    format!("Open {name}"),
+                )
+                .on_click(kit::clicked(cx, move |r| {
+                    r.app.campaign_content.open_in_lookup(entry)
+                })),
+            );
+        }
+        for (label, to) in [
+            ("Previous notes", start.saturating_sub(4)),
+            ("Next notes", start + 4),
+        ] {
+            if to != start && to < users.open.len() {
+                line = line.action(Button::quiet((label, key), label).on_click(kit::clicked(
+                    cx,
+                    move |r| {
+                        r.app.campaign_content.user_pages.insert(key, to);
+                    },
+                )));
+            }
+        }
+        line.into_any_element()
+    };
+    if page.acts.of("removed").is_some()
+        && let Some(u) = &page.removed
+        && let Some(w) = &u.warning
+    {
+        lines.push(users(Message::new(Tone::Warning, w.clone()), u, usize::MAX));
+    }
+    for missing in page.missing(&app.campaigns) {
+        let at = missing.index;
+        let mut line = Message::new(Tone::Warning, missing.words);
+        if let Some((label, path)) = missing.suggested {
+            line = line.action(
+                Button::secondary(("restore", at), label)
+                    .blocked(wait)
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.campaign_content.find(&mut r.app.campaigns, at, &path);
+                    })),
+            );
+        }
+        line = line
+            .action(
+                Button::secondary(("find", at), "Find the folder…")
+                    .blocked(wait)
+                    .on_click(kit::clicked(cx, move |r| {
+                        if let Some(path) =
+                            crate::hermetic::pick_folder_from(missing.parent.as_deref())
+                        {
+                            r.app.campaign_content.find(&mut r.app.campaigns, at, &path);
+                        }
+                    })),
+            )
+            .action(
+                Button::destructive(("remove", at), "Remove from this campaign")
+                    .blocked(
+                        page.selections_changed()
+                            .then_some("Save or discard package selections first."),
+                    )
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app.campaign_content.remove(&r.app.campaigns, at)
+                    })),
+            )
+            .detail(
+                kit::QuietSection::new(("package-details", at), "Technical details")
+                    .child(kit::secondary_text(missing.reference)),
+            );
+        lines.push(users(line, &missing.users, at));
+    }
+    lines
+}
+
 fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let mut row = kit::wrapping_row()
         .justify_between()
@@ -253,10 +357,9 @@ fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
     }
     row
 }
-
 #[derive(PartialEq, Eq)]
 enum SaveTarget {
-    Repair(crate::design::text_draft::DraftId),
+    Repair(crate::design::text_draft::DraftKey),
     Selections,
 }
 
@@ -264,107 +367,88 @@ impl super::super::save::Form for SaveTarget {
     fn key(&self) -> SharedString {
         match self {
             Self::Selections => crate::SettingsForm::Packages.key(),
-            Self::Repair(id) => format!("repair:{id:?}").into(),
+            Self::Repair(id) => format!("repair:{:?}", id.draft()).into(),
         }
     }
 }
 
-/// Resolve the key by the visible form's identity before checking its validity.
-/// A closed repair is never a candidate. Two pending forms need focus.
-fn saves(root: &mut SplatRoot) -> (Option<SaveBar>, Vec<RepairRow>, Option<SaveTarget>) {
+fn save_target(root: &SplatRoot) -> Option<SaveTarget> {
+    let c = &root.app.campaign_content;
+    let selections = std::iter::once((SaveTarget::Selections, c.selections_changed()));
     let open = &root.pages.campaigns.repairs_open;
-    let content = &mut root.app.campaign_content;
-    let bar = content.save_bar();
-    let rows = content.repair_rows(&|path| open.contains(path));
-    let selections = bar.iter().map(|bar| {
-        let state = bar.state();
-        (
-            SaveTarget::Selections,
-            state.discard_shown() || state.can_save(),
-        )
-    });
-    let repairs = rows.iter().filter_map(|row| {
-        let state = row.state.as_ref()?;
-        Some((SaveTarget::Repair(row.key.draft()), state.discard_shown()))
-    });
-    let target = root.pages.save.owner(selections.chain(repairs));
-    (bar, rows, target)
+    let repairs = c
+        .repairs()
+        .iter()
+        .filter(|r| open.contains(&r.path))
+        .map(|r| (SaveTarget::Repair(r.draft.key()), r.dirty()));
+    root.pages.save.owner(selections.chain(repairs))
 }
 
 pub(super) fn save_key(root: &mut SplatRoot) {
-    let (_, rows, target) = saves(root);
-    let crate::gui::SplatRoot { app, ctx, .. } = root;
-    match target {
-        Some(SaveTarget::Repair(id)) => {
-            if let Some(row) = rows.iter().find(|row| row.key.draft() == id)
-                && row.state.as_ref().is_some_and(|state| state.can_save())
-            {
-                app.campaign_content
-                    .save_repair(ctx, &app.campaigns, row.key);
-            }
+    match save_target(root) {
+        Some(SaveTarget::Repair(key)) => {
+            root.app
+                .campaign_content
+                .save_repair(&root.ctx, &root.app.campaigns, key)
         }
-        Some(SaveTarget::Selections) => app.campaign_content.save_now(),
+        Some(SaveTarget::Selections) => root.app.campaign_content.save_now(),
         None => {}
     }
 }
 
-/// The invalid notes in repair (`repair_section`): each one's message with `Repair` (or
-/// `Close repair`), and under an open one its editor and save row.
 fn repairs(
     root: &mut SplatRoot,
-    rows: Vec<RepairRow>,
     target: Option<SaveTarget>,
-    active: &crate::persistence::Campaign,
+    campaign: uuid::Uuid,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    let rows = root.app.campaign_content.repairs();
     if rows.is_empty() {
         return None;
     }
-    let mut any_open = false;
-    // In short windows keep the repair actions and the first entries in view together.
-    let editors = rows.iter().filter(|row| row.state.is_some()).count().max(1);
+    let page = &mut root.pages.campaigns;
+    let editors = rows
+        .iter()
+        .filter(|r| page.repairs_open.contains(&r.path))
+        .count()
+        .max(1);
     let height = (window.viewport_size().height / 3.0 / editors as f32)
         .min(px(320.0))
         .max(Density::Read.row() * 2.0);
     let mut column = kit::v_flex().w_full();
-    for (at, row) in rows.into_iter().enumerate() {
-        let toggle_path = row.path.clone();
-        column = column.child(
-            div().pb(S).child(
-                Message::new(row.tone, row.words).actions_under().action(
-                    Button::secondary(
-                        ("content-repair-toggle", at),
-                        if row.state.is_some() {
-                            "Close repair"
-                        } else {
-                            "Repair"
-                        },
-                    )
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, move |root| {
-                        let open = &mut root.pages.campaigns.repairs_open;
-                        if !open.remove(&toggle_path) {
-                            open.insert(toggle_path.clone());
-                            root.pages.campaigns.focus_repair = Some(toggle_path.clone());
-                        }
-                    })),
-                ),
+    for (at, row) in rows.iter().enumerate() {
+        let path = row.path.clone();
+        let toggle_path = path.clone();
+        let open = page.repairs_open.contains(&path);
+        let label = if open { "Close repair" } else { "Repair" };
+        let toggle = Button::secondary(("content-repair-toggle", at), label)
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, move |r| {
+                let page = &mut r.pages.campaigns;
+                if !page.repairs_open.remove(&toggle_path) {
+                    page.repairs_open.insert(toggle_path.clone());
+                    page.focus_repair = Some(toggle_path.clone());
+                }
+            }));
+        let (tone, words) = match row.failure.as_ref().or(row.refusal.as_ref()) {
+            Some(error) => (Tone::Error, format!("{path} cannot be read. {error}")),
+            None => (
+                Tone::Info,
+                format!("The repair to {path} is ready to save."),
             ),
-        );
-        let Some(state) = row.state else {
-            continue;
         };
-        any_open = true;
-        let word = crate::gui::kit::Status::of(&state.status());
-        let discard = state.discard_shown();
-        let editors = &mut root.pages.campaigns;
-        let handle = editors
+        let message = Message::new(tone, words).actions_under().action(toggle);
+        column = column.child(div().pb(S).child(message));
+        if !open {
+            continue;
+        }
+        let handle = page
             .repair_editors
-            .entry((active.id, row.path.clone()))
+            .entry((campaign, path.clone()))
             .or_insert_with(|| kit::EditorHandle::new("", window, cx));
-        if editors.focus_repair.as_ref() == Some(&row.path) {
-            editors.focus_repair = None;
+        if page.focus_repair.as_ref() == Some(&row.path) {
+            page.focus_repair = None;
             let at = row
                 .draft
                 .lines()
@@ -372,81 +456,57 @@ fn repairs(
                 .map(|line| line.len() + 1)
                 .sum::<usize>()
                 .min(row.draft.len());
-            handle.show_words(row.draft.clone(), window, cx);
+            handle.show_words(row.draft.shared(), window, cx);
             handle.focus(window, cx);
             handle.set_caret(at, cx);
         }
-        let blocked = state.save_blocked().map(str::to_owned);
-        let form = SaveTarget::Repair(row.key.draft());
+        let key = row.draft.key();
+        let form = SaveTarget::Repair(key);
+        let state = SaveBar {
+            changed: row.dirty(),
+            wrong: row.refusal.clone().map(Into::into),
+            failed: row.failure.is_some(),
+            ..Default::default()
+        };
         let owns_save = target.as_ref() == Some(&form);
-        let primary =
-            owns_save && state.save_weight() == crate::design::save_row::SaveWeight::Primary;
-        let save = Button::primary_when(primary, ("content-repair-save", at), "Save repaired note")
-            .density(Density::Read)
-            .key_when("Ctrl+S", owns_save && state.can_save())
-            .blocked(blocked);
-        let key = row.key;
-        let form =
-            kit::v_flex()
-                .key_context(super::super::save::scope(form))
-                .child(kit::group_heading("Repair", 0, true))
-                .child(
-                    div().h(height).child(
-                        kit::TextEditor::new(
-                            ElementId::Name(SharedString::from(format!(
-                                "content-repair-editor-{}",
-                                row.path
-                            ))),
-                            row.draft,
-                        )
-                        .handle(handle)
-                        .name(crate::world::repair::editor_name(&row.path))
-                        .mono()
-                        .fill()
-                        .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-                            root.app.campaign_content.edit_repair(key.draft(), words);
-                        })),
-                    ),
-                )
-                .child(
-                    kit::wrapping_row()
-                        .gap(S)
-                        .py(XS)
-                        .child(kit::status(&word))
-                        .when(discard, |line| {
-                            line.child(
-                                Button::quiet(("content-repair-discard", at), "Discard")
-                                    .density(Density::Read)
-                                    .on_click(kit::clicked(cx, move |root| {
-                                        root.app.campaign_content.discard_repair(key);
-                                    })),
-                            )
-                        })
-                        .child(div().flex_1())
-                        .child(save.on_click(kit::clicked(cx, move |root| {
-                            let crate::gui::SplatRoot { app, ctx, .. } = root;
-                            app.campaign_content.save_repair(ctx, &app.campaigns, key);
-                        }))),
-                );
+        let editor = kit::TextEditor::new(
+            ElementId::Name(format!("content-repair-editor-{campaign}-{path}").into()),
+            row.draft.shared(),
+        )
+        .handle(handle)
+        .name(crate::world::repair::editor_name(&row.path))
+        .mono()
+        .fill()
+        .on_change(kit::on_edit(cx, move |r, text: &str| {
+            r.app.campaign_content.edit_repair(key.draft(), text)
+        }));
+        let save = kit::SaveBar::new("content-repair", "Save repaired note", &state)
+            .key(owns_save && state.can_save())
+            .on_discard(kit::clicked(cx, move |r| {
+                r.app.campaign_content.discard_repair(key)
+            }))
+            .on_save(kit::clicked(cx, move |r| {
+                r.app
+                    .campaign_content
+                    .save_repair(&r.ctx, &r.app.campaigns, key)
+            }));
+        let form = kit::v_flex()
+            .id(("repair-form", at))
+            .key_context(super::super::save::scope(form))
+            .child(kit::group_heading("Repair", 0, true))
+            .child(div().h(height).child(editor))
+            .child(save);
         column = column.child(form);
-    }
-    if any_open {
-        column = column.child(kit::gap(S));
     }
     Some(column.into_any_element())
 }
 
-/// The save row: the choices' state and Discard, why Save waits, and
-/// `Save selections`.
 fn save_bar(bar: &SaveBar, owns_key: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let state = bar.state();
-    let row = kit::SaveRow::new(crate::SettingsForm::Packages, "Save selections", &state)
-        .shared_key(owns_key)
-        .on_save(kit::clicked(cx, |root| {
-            root.app.campaign_content.save_now();
-        }))
-        .on_discard(kit::clicked(cx, |root| {
-            root.app.campaign_content.discard_choices();
+    let row = kit::SaveBar::new("content", "Save selections", bar)
+        .key(owns_key && bar.can_save())
+        .on_save(kit::clicked(cx, |r| r.app.campaign_content.save_now()))
+        .on_discard(kit::clicked(cx, |r| {
+            r.app.campaign_content.discard_choices()
         }));
     div()
         .key_context(super::super::save::scope(SaveTarget::Selections))
@@ -454,21 +514,12 @@ fn save_bar(bar: &SaveBar, owns_key: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         .into_any_element()
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many review rows were built (tests).
-    pub(super) static REVIEW_ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// One row of the review: a box for a change that can apply, or its words and why it cannot.
 fn review_row(
     rows: &std::sync::Arc<crate::campaign_content::view::ReviewRows>,
     at: usize,
     root: &SplatRoot,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    #[cfg(test)]
-    REVIEW_ROWS_BUILT.with(|built| built.set(built.get() + 1));
     let row = &rows.rows[at];
     let element = match &row.blocked {
         Some(reason) => {
@@ -508,9 +559,12 @@ fn review_row(
         }
         None => {
             let shown = rows.clone();
-            Checkbox::new(("content-review", at), row.words.clone(), row.chosen)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.campaign_content.toggle_change(&shown, at);
+            let chosen = root.app.campaign_content.chosen(row);
+            Checkbox::new(("content-review", at), rows.words(row), chosen)
+                .on_click(kit::clicked(cx, move |r| {
+                    r.app
+                        .campaign_content
+                        .select_changes(&shown, Some(at), !chosen)
                 }))
                 .into_any_element()
         }
@@ -518,34 +572,18 @@ fn review_row(
     div().pb(XS).child(element).into_any_element()
 }
 
-/// `Campaign package: changes to review` (`reconcile_section`): each change the check found, a box
-/// to tick it (or why it is not available), and `Apply N changes`. Nothing moves until the DM
-/// applies; while the Apply runs, its progress stands in their place.
-fn review(
-    root: &mut SplatRoot,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    let c = colors();
-    let (rows, apply, refusal) = match root.app.campaign_content.review()? {
-        Review::Applying => {
-            return Some(
-                kit::flex_row()
-                    .gap(S)
-                    .py(XS)
-                    .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
-                    .child(kit::body_text("Applying changes to the campaign package…"))
-                    .into_any_element(),
-            );
-        }
-        Review::List {
-            rows,
-            apply,
-            refusal,
-        } => (rows, apply, refusal),
+fn review(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let Review::List {
+        rows,
+        apply,
+        selected,
+        refusal,
+    } = root.app.campaign_content.review()?
+    else {
+        return Some(
+            kit::body_text("Applying changes to the campaign package…").into_any_element(),
+        );
     };
-    // Whole rows share the page's scroll. A long review builds only one group at a
-    // time, and a taller window shows more rows before Next.
     let page = ((window.viewport_size().height / (Density::Read.row() + XS)) / 3.0)
         .floor()
         .max(1.0) as usize;
@@ -573,17 +611,19 @@ fn review(
         );
     }
     if rows.available > 1 {
-        let other = rows.chosen_rows
-            - rows.rows[start..end]
-                .iter()
-                .filter(|row| row.chosen)
-                .count();
+        let here = rows.rows[start..end]
+            .iter()
+            .filter(|p| root.app.campaign_content.chosen(p))
+            .count();
+        let other = selected.saturating_sub(here);
         let actions = [(true, "Select all"), (false, "Clear all")].map(|(selected, label)| {
             let shown = rows.clone();
             Button::quiet(("content-review-all", usize::from(selected)), label)
                 .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.campaign_content.select_changes(&shown, selected);
+                .on_click(kit::clicked(cx, move |r| {
+                    r.app
+                        .campaign_content
+                        .select_changes(&shown, None, selected)
                 }))
         });
         list = list.child(kit::button::flush_line(actions).when(total > page, |line| {
@@ -601,44 +641,35 @@ fn review(
         }
         list = list.child(review_row(&rows, at, root, cx));
     }
-
-    Some(
-        kit::v_flex()
-            .gap(XS)
-            .pb(S)
-            .child(kit::heading(
-                kit::Heading::Section("Campaign package: changes to review"),
-                true,
-            ))
-            .children((rows.available > 0).then(|| kit::help(APPLY_HINT)))
+    let mut section = kit::v_flex().gap(XS).pb(S).child(kit::heading(
+        kit::Heading::Section("Campaign package: changes to review"),
+        true,
+    ));
+    if rows.available > 0 {
+        let act = kit::clicked(cx, move |r| {
+            r.app
+                .campaign_content
+                .apply_changes(&r.ctx, &r.app.campaigns, &rows)
+        });
+        let button = Button::secondary("content-review-apply", apply)
+            .density(Density::Read)
+            .hint(APPLY_HINT)
+            .blocked(refusal)
+            .on_click(act);
+        let text = refusal.unwrap_or("Saving selections leaves these changes for review.");
+        let actions = kit::button::toolbar(button)
+            .flex_wrap()
+            .child(kit::help(text));
+        section = section
+            .child(kit::help(APPLY_HINT))
             .child(list)
-            .when(rows.available == 0, |column| {
-                column.children(refusal.map(kit::help))
-            })
-            .when(rows.available > 0, |column| {
-                column.child(
-                    kit::button::toolbar(
-                        Button::secondary("content-review-apply", apply)
-                            .density(Density::Read)
-                            .hint(APPLY_HINT)
-                            .blocked(refusal)
-                            .on_click(kit::clicked(cx, move |root| {
-                                let crate::gui::SplatRoot { app, ctx, .. } = root;
-                                app.campaign_content
-                                    .apply_changes(ctx, &app.campaigns, &rows);
-                            })),
-                    )
-                    .flex_wrap()
-                    .child(kit::help(
-                        refusal.unwrap_or("Saving selections leaves these changes for review."),
-                    )),
-                )
-            })
-            .into_any_element(),
-    )
+            .child(actions);
+    } else {
+        section = section.child(list).children(refusal.map(kit::help));
+    }
+    Some(section.into_any_element())
 }
 
-/// The Campaign.md flags, the errors and missing dependencies, under one caret heading.
 fn issues(
     root: &mut SplatRoot,
     active: &crate::persistence::Campaign,
@@ -650,8 +681,8 @@ fn issues(
         if choose {
             message = message.action(
                 Button::secondary(("content-choose-rules", at), "Choose in Rules and runs")
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.set_campaign_tab(crate::CampaignTab::RunSettings);
+                    .on_click(kit::clicked(cx, |r| {
+                        r.app.set_campaign_tab(crate::CampaignTab::RunSettings)
                     })),
             );
         }
@@ -659,20 +690,20 @@ fn issues(
     };
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
-    let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.needed_shown();
-    let mut section = Section::new("content-issues", issues.heading, open)
+    let missing = !issues.missing.is_empty() && !open && root.app.campaign_content.module.is_none();
+    let mut section = Section::new("content-issues", issues.heading.clone(), open)
         .warning()
         .on_toggle(kit::on_edit(cx, move |root, open: &bool| {
             root.pages.campaigns.issues_open[usize::from(flagged)] = Some(*open);
         }));
     if open {
-        for (at, f) in issues.flags.into_iter().enumerate() {
+        for (at, f) in issues.flags.iter().cloned().enumerate() {
             section = section.child(flag(f, at, cx));
         }
-        for error in issues.errors {
-            section = section.child(kit::secondary_text(error));
+        for error in &issues.errors {
+            section = section.child(kit::secondary_text(error.clone()));
         }
-        for (at, (words, repairs)) in issues.missing.into_iter().enumerate() {
+        for (at, (words, repairs)) in issues.missing.iter().cloned().enumerate() {
             let mut message = Message::new(Tone::Warning, words);
             for (index, (label, repair)) in repairs.into_iter().enumerate() {
                 message = message.action(
@@ -680,9 +711,9 @@ fn issues(
                         ElementId::Name(SharedString::from(format!("content-repair-{at}-{index}"))),
                         label,
                     )
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.ctx
-                            .set(crate::requests::OPEN_LIBRARY_REPAIR, repair.clone());
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.ctx
+                            .set(crate::requests::OPEN_LIBRARY_REPAIR, repair.clone())
                     })),
                 );
             }
@@ -697,11 +728,11 @@ fn issues(
                         "affected encounter",
                         "affected encounters",
                     )));
-            for (entry, name) in issues.affected {
+            for (entry, name) in issues.affected.iter().cloned() {
                 affected = affected.child(
                     kit::Link::new(id("content-open-affected", entry), format!("Open {name}"))
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.app.campaign_content.open_in_lookup(entry);
+                        .on_click(kit::clicked(cx, move |r| {
+                            r.app.campaign_content.open_in_lookup(entry)
                         })),
                 );
             }
@@ -726,10 +757,6 @@ fn issues(
     Some(section.into_any_element())
 }
 
-/// The package list, left; the chosen package's entries or `Included automatically`, right.
-/// The package list's column (236 px at first, 180 to 420 px): the DM drags its edge, and the width
-/// is kept with the other columns' (`kit::edge`), here and after a restart; Home on its splitter
-/// gives the natural width back.
 fn modules_column() -> kit::EdgeColumn {
     kit::EdgeColumn::new(
         kit::edge::PACKAGES,
@@ -750,36 +777,29 @@ fn lists(
     let campaign = active.id;
     let rows = std::rc::Rc::new(root.app.campaign_content.package_rows(&root.app.campaigns));
     let needed = root.app.campaign_content.needed_count();
-    let needed_shown = root.app.campaign_content.needed_shown();
-    // The packages and `Included automatically` as one key list (`kit::Keys`): Up and Down
-    // move, Enter shows the row's pane, and a package's menu uses it or stops. A few packages
-    // (exempt from the scale rules): the index is built with the rows.
+    let needed_shown = root.app.campaign_content.module.is_none();
     let index = std::rc::Rc::new(kit::RowIndex::new(
         rows.iter()
             .map(|row| Some(SharedString::from(row.id.to_string())))
             .chain([Some(SharedString::from(NEEDED_ROW))]),
     ));
-    let open = if needed_shown {
-        Some(NEEDED_ROW.to_owned())
-    } else {
-        rows.iter()
-            .find(|row| row.selected)
-            .map(|row| row.id.to_string())
-    };
+    let open = root
+        .app
+        .campaign_content
+        .module
+        .map_or_else(|| NEEDED_ROW.into(), |m| m.to_string());
     let acted = std::rc::Rc::clone(&rows);
     let keys = kit::Keys::new(
         rows.len() + 1,
         rows.len() + 1,
         |root: &mut SplatRoot| &mut root.pages.campaigns.packages,
         move |root: &mut SplatRoot, row, _, cx| {
-            match acted.get(row) {
-                Some(package) => root.app.campaign_content.select_package(package.id),
-                None => root.app.campaign_content.select_needed(),
-            }
+            root.app.campaign_content.module = acted.get(row).map(|p| p.id);
+            root.pages.campaigns.entries.reset();
             cx.notify();
         },
     )
-    .start_at(open)
+    .start_at(Some(open))
     .row_menus(
         move |_| std::rc::Rc::clone(&index),
         |id| id.parse().ok(),
@@ -848,9 +868,7 @@ fn lists(
                     div()
                         .pl(px(48.0))
                         .id(id("content-users", module))
-                        .child(kit::secondary_text(
-                            row.note_short.clone().unwrap_or_else(|| note.clone()),
-                        ))
+                        .child(kit::secondary_text(note.clone()))
                         .with_tooltip(note)
                 }))
                 .into_any_element(),
@@ -884,18 +902,9 @@ fn lists(
             column.child(kit::help(crate::library::presentation::PACKAGE_MEANS))
         })
         .child(left);
-    let right = if root.app.campaign_content.needed_shown() {
-        needed_column(root, active, cx)
-    } else {
-        package_column(
-            root,
-            active,
-            room - modules_column().width(room, cx) - M,
-            cx,
-        )
-    };
-    // Keep both entry menus inside their column. Long paths can wrap above
-    // the row over the diagnostics when there is little space below it.
+    let selected = rows.iter().find(|p| p.selected);
+    let width = room - modules_column().width(room, cx) - M;
+    let right = entries(root, campaign, selected, width, cx);
     let right = kit::KeyList::menu_room(
         div()
             .relative()
@@ -911,7 +920,6 @@ fn lists(
         .min_h_0()
         .gap(M)
         .pt(XS)
-        // The rows end clear of the splitter, which stands half over the column's edge.
         .child(
             modules_column().render(
                 room,
@@ -926,12 +934,8 @@ fn lists(
         .child(div().flex_1().min_w_0().h_full().child(right))
         .into_any_element()
 }
-
-/// The id of `Included automatically` in the packages' key list.
 const NEEDED_ROW: &str = "needed";
 
-/// What a package's row does from its menu: use the package, or stop, as its box does.
-/// `Included automatically` has no command.
 fn package_commands(
     root: &mut SplatRoot,
     campaign: uuid::Uuid,
@@ -963,193 +967,81 @@ fn package_commands(
     )]
 }
 
-fn search(
-    root: &SplatRoot,
-    field: ElementId,
-    name: &'static str,
-    cx: &mut Context<SplatRoot>,
-) -> TextField {
-    let clear = ElementId::NamedChild(std::sync::Arc::new(field.clone()), "clear".into());
-    TextField::search_for(
-        field,
-        root.app.campaign_content.search_words().to_owned(),
-        name,
-        "Find entries…",
-        cx,
-        |root, words| {
-            root.app.campaign_content.set_search(words);
-            root.pages.campaigns.needed.reset();
-            root.pages.campaigns.entries.reset();
-        },
-    )
-    .clearable(clear, "Clear package search")
-}
-
-fn needed_column(
+fn entries(
     root: &mut SplatRoot,
-    active: &crate::persistence::Campaign,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let mut column =
-        kit::v_flex()
-            .gap(XS)
-            .child(
-                kit::h_flex()
-                    .min_h(Density::Read.control())
-                    .child(kit::text::group_label(
-                        "Included automatically",
-                        root.app.campaign_content.needed_count(),
-                    )),
-            );
-    // The needed entries that hold the search's words, as a key list: a frame makes only the
-    // rows in view (`needed_found` keeps the matches for the words); a press on a row and Enter
-    // on the active row open it alike.
-    let found = root.app.campaign_content.needed_found();
-    let count = found.len();
-    let row_height = Density::Glance.row() + XS;
-    let index = root.pages.campaigns.needed_index.of(&found, |ids| {
-        ids.iter()
-            .map(|id| Some(SharedString::from(id.to_string())))
-            .collect()
-    });
-    let act_found = found.clone();
-    let keys = kit::Keys::new(
-        count,
-        root.pages.campaigns.needed.page(row_height, 1),
-        |root: &mut SplatRoot| &mut root.pages.campaigns.needed,
-        move |root: &mut SplatRoot, row, _, cx| {
-            if let Some(entry) = root.app.campaign_content.needed_row(&act_found, row) {
-                root.app.campaign_content.open_in_lookup(entry.id);
-                cx.notify();
-            }
-        },
-    )
-    .row_menus(
-        move |_| index.clone(),
-        |id| id.parse().ok(),
-        |root, id| {
-            root.app
-                .campaign_content
-                .needed_users(id)
-                .into_iter()
-                .map(|(user, name)| {
-                    kit::RowCommand::menu(
-                        format!("Open {name}"),
-                        move |root: &mut SplatRoot, _, cx| {
-                            root.app.campaign_content.open_in_lookup(user);
-                            cx.notify();
-                        },
-                    )
-                })
-                .collect()
-        },
-    );
-    let field = search(
-        root,
-        id("needed_entry_search", active.id),
-        "Find a needed entry",
-        cx,
-    );
-    column = column.child(keys.field(field, cx));
-    let row_keys = keys.clone();
-    if count == 0 {
-        let words = if root.app.campaign_content.needed_count() == 0 {
-            "No other entries are needed.".to_owned()
-        } else {
-            crate::design::no_matches("entries")
-        };
-        return column.child(kit::help(words)).into_any_element();
-    }
-    let list = keys.fill(
-        ElementId::Name(SharedString::from(format!("needed_entries-{}", active.id))),
-        "Needed entries",
-        root,
-        kit::virtual_list::visible_rows(cx, move |root: &mut SplatRoot, at, _, cx| {
-            let active = row_keys.active(root);
-            let row = root.app.campaign_content.needed_row(&found, at)?;
-            let c = colors();
-            Some(
-                Row::new(
-                    id("content-needed-row", row.id),
-                    format!("{} · {}", row.name, row.detail),
-                )
-                .bind(&row_keys, at, cx.weak_entity())
-                .height(row_height)
-                .selected(active == Some(at))
-                .child(
-                    kit::list::two_lines(
-                        kit::text::one_line(Type::Body, c.text, row.name),
-                        kit::text::one_line(Type::Small, c.muted, row.detail.clone())
-                            .id(id("content-needed-detail", row.id))
-                            .with_tooltip(row.detail),
-                    )
-                    .flex_initial(),
-                ),
-            )
-        }),
-        cx,
-    );
-    column
-        .size_full()
-        .min_h_0()
-        .child(div().flex_1().min_h_0().child(list))
-        .into_any_element()
-}
-
-fn package_column(
-    root: &mut SplatRoot,
-    active: &crate::persistence::Campaign,
+    campaign: uuid::Uuid,
+    selected: Option<&crate::campaign_content::view::PackageRow>,
     width: gpui::Pixels,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let Some(view) = root.app.campaign_content.package_view() else {
-        return div().into_any_element();
-    };
-    let (campaign, module) = (active.id, view.id);
     let ids = root.app.campaign_content.entry_ids();
     let count = ids.len();
-    let state = match (view.count, view.all, view.chosen) {
-        (0, true, _) => "No entries yet. Future additions included.",
-        (_, true, _) => "Whole package, including future additions",
-        (_, _, true) => "Current choices only",
-        _ if view.required > 0 => "Required entries only",
-        _ => "Not used",
+    let module = selected.map(|p| p.id);
+    let needed = module.is_none();
+    let height = if needed {
+        Density::Glance.row() + XS
+    } else {
+        Density::Scan.row()
+    };
+    let (name, total, find, list_name, empty) = match selected {
+        Some(p) => (
+            p.name.clone(),
+            p.count,
+            "Find an entry in this package",
+            "Entries in this package",
+            "No entries yet.",
+        ),
+        None => (
+            "Included automatically".into(),
+            root.app.campaign_content.needed_count(),
+            "Find a needed entry",
+            "Needed entries",
+            "No other entries are needed.",
+        ),
     };
     let mut head = kit::wrapping_row()
         .gap(S)
         .min_h(Density::Read.control())
-        .child(kit::text::group_label(view.name.clone(), view.count))
-        .child(kit::secondary_text(state));
-    if !root.app.campaign_content.search_words().is_empty() {
-        head = head.child(kit::secondary_text(format!(
-            "{count} of {} match",
-            view.count
-        )));
-    }
-    if !view.all {
+        .child(kit::text::group_label(name, total));
+    if let Some(view) = selected {
+        let module = view.id;
+        let state = match (view.count, view.checked, view.chosen) {
+            (0, true, _) => "No entries yet. Future additions included.",
+            (_, true, _) => "Whole package, including future additions",
+            (_, _, true) => "Current choices only",
+            _ if view.required > 0 => "Required entries only",
+            _ => "Not used",
+        };
+        head = head.child(kit::secondary_text(state));
+        if !root.app.campaign_content.search.is_empty() {
+            head = head.child(kit::secondary_text(format!(
+                "{count} of {} match",
+                view.count
+            )));
+        }
+        if !view.checked {
+            head = head.child(
+                Button::secondary("content-choose-all", "Choose whole package")
+                    .density(Density::Read)
+                    .hint("Every entry, including future additions")
+                    .on_click(kit::clicked(cx, move |r| {
+                        r.app
+                            .campaign_content
+                            .toggle_package(campaign, module, true)
+                    })),
+            );
+        }
         head = head.child(
-            Button::secondary("content-choose-all", "Choose whole package")
+            Button::quiet("content-choose-none", "Clear whole package")
                 .density(Density::Read)
-                .hint("Every entry, including future additions")
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app
+                .blocked((!view.chosen).then_some("Nothing here is chosen."))
+                .on_click(kit::clicked(cx, move |r| {
+                    r.app
                         .campaign_content
-                        .toggle_package(campaign, module, true);
+                        .toggle_package(campaign, module, false)
                 })),
         );
     }
-    head = head.child(
-        Button::quiet("content-choose-none", "Clear whole package")
-            .density(Density::Read)
-            .blocked((!view.chosen).then_some("Nothing here is chosen."))
-            .on_click(kit::clicked(cx, move |root| {
-                root.app
-                    .campaign_content
-                    .toggle_package(campaign, module, false);
-            })),
-    );
-    // Enter and the name inspect. Space and the checkbox change the choice.
-    // The index is made again only for a new list of entries (`entry_ids` keeps it).
     let index = root.pages.campaigns.entries_index.of(&ids, |ids| {
         ids.iter()
             .map(|id| Some(SharedString::from(id.to_string())))
@@ -1159,7 +1051,7 @@ fn package_column(
     let toggled = ids.clone();
     let keys = kit::Keys::new(
         count,
-        root.pages.campaigns.entries.page(Density::Scan.row(), 1),
+        root.pages.campaigns.entries.page(height, 1),
         |root: &mut SplatRoot| &mut root.pages.campaigns.entries,
         move |root: &mut SplatRoot, row, _, cx| {
             if let Some(&entry) = acted.get(row) {
@@ -1167,37 +1059,59 @@ fn package_column(
                 cx.notify();
             }
         },
-    )
-    .toggle_on_space(move |root, row, _, cx| {
-        let content = &mut root.app.campaign_content;
-        if let Some(entry) = toggled.get(row).and_then(|&id| content.entry_row(id)) {
-            content.toggle_entry(module, entry.id, !entry.checked);
-            cx.notify();
-        }
-    })
-    .row_menus(
-        move |_| std::rc::Rc::clone(&index),
-        |id| id.parse().ok(),
-        |root, entry| {
-            if root.app.campaign_content.entry_row(entry).is_none() {
-                return Vec::new();
+    );
+    let keys = if let Some(module) = module {
+        keys.toggle_on_space(move |root, row, _, cx| {
+            let content = &mut root.app.campaign_content;
+            if let Some(entry) = toggled.get(row).and_then(|&id| content.entry_row(id)) {
+                content.toggle_entry(module, entry.id, !entry.checked);
+                cx.notify();
             }
-            vec![kit::RowCommand::keyed(
-                kit::RowAction::Beside,
-                "Open in Lookup",
-                move |root: &mut SplatRoot, _, cx| {
-                    root.app.campaign_content.open_in_lookup(entry);
+        })
+    } else {
+        keys
+    };
+    let keys = keys.row_menus(
+        move |_| index.clone(),
+        |id| id.parse().ok(),
+        move |root, entry| {
+            let open = move |id| {
+                move |root: &mut SplatRoot, _: &mut Window, cx: &mut Context<SplatRoot>| {
+                    root.app.campaign_content.open_in_lookup(id);
                     cx.notify();
-                },
-            )]
+                }
+            };
+            if needed {
+                root.app
+                    .campaign_content
+                    .needed_users(entry)
+                    .into_iter()
+                    .map(|(id, name)| kit::RowCommand::menu(format!("Open {name}"), open(id)))
+                    .collect()
+            } else {
+                vec![kit::RowCommand::keyed(
+                    kit::RowAction::Beside,
+                    "Open in Lookup",
+                    open(entry),
+                )]
+            }
         },
     );
-    let field = search(
-        root,
-        id("package_entry_search", module),
-        "Find an entry in this package",
+    let owner = module.unwrap_or(campaign);
+    let field = id("entry_search", owner);
+    let clear = ElementId::NamedChild(std::sync::Arc::new(field.clone()), "clear".into());
+    let field = TextField::search_for(
+        field,
+        root.app.campaign_content.search.clone(),
+        find,
+        "Find entries…",
         cx,
-    );
+        |root, words| {
+            root.app.campaign_content.search = words.to_owned();
+            root.pages.campaigns.entries.reset();
+        },
+    )
+    .clearable(clear, "Clear package search");
     let column = kit::v_flex()
         .gap(XS)
         .size_full()
@@ -1205,27 +1119,37 @@ fn package_column(
         .child(head)
         .child(keys.field(field, cx));
     if count == 0 {
-        let words = if view.count == 0 {
-            "No entries yet.".to_owned()
+        let words = if total == 0 {
+            empty.to_owned()
         } else {
             crate::design::no_matches("entries")
         };
-        return column
-            .when(view.count != 0 || !view.all, |column| {
-                column.child(kit::help(words))
-            })
-            .into_any_element();
+        return column.child(kit::help(words)).into_any_element();
     }
     let row_keys = keys.clone();
     let show_source = width >= crate::gui::theme::LIST_MEASURE;
     let width = width.min(crate::gui::theme::READER_MEASURE * 2.0);
     let list = keys.fill(
-        ElementId::Name(SharedString::from(format!("package_entries-{module}"))),
-        "Entries in this package",
+        id("package_entries", owner),
+        list_name,
         root,
         kit::virtual_list::visible_rows(cx, move |root: &mut SplatRoot, at, _, cx| {
             let row = root.app.campaign_content.entry_row(ids[at])?;
             let entry = row.id;
+            let required = row.needed.is_some();
+            let detail = match row.needed {
+                Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
+                Some(needed) => needed,
+                None => row.subtitle,
+            };
+            let active = row_keys.active(root) == Some(at);
+            let Some(module) = module else {
+                return Some(
+                    kit::two_line_row(id("content-needed-row", entry), row.name, detail, active)
+                        .bind(&row_keys, at, cx.weak_entity())
+                        .height(height),
+                );
+            };
             let click = row_keys.clone();
             let check = Checkbox::new(id("content-entry", entry), "", row.checked)
                 .name(format!("Use {}", row.name))
@@ -1239,18 +1163,33 @@ fn package_column(
                     root.pages.campaigns.entries.focus(window, cx);
                     cx.notify();
                 }));
-            let required = row.needed.is_some();
-            let detail = match row.needed {
-                Some(needed) if !row.subtitle.is_empty() => format!("{} · {needed}", row.subtitle),
-                Some(needed) => needed,
-                None => row.subtitle,
-            };
             let c = colors();
+            let title = kit::text::one_line(Type::Body, c.text, row.name.clone())
+                .min_w_0()
+                .when(required, |t| {
+                    t.flex_shrink_0()
+                        .max_w(gpui::relative(if show_source { 0.4 } else { 0.6 }))
+                })
+                .id(id("content-entry-title", entry))
+                .with_tooltip(row.name.clone());
+            let subtitle = kit::text::one_line(Type::Small, c.muted, detail.clone())
+                .min_w_0()
+                .id(id("content-entry-subtitle", entry))
+                .with_tooltip(detail);
+            let path = show_source.then(|| {
+                let path = kit::text::path_line(Type::Small, c.muted, row.path.clone())
+                    .ml_auto()
+                    .min_w(width / 3.)
+                    .max_w(width * 0.6)
+                    .id(id("content-entry-file", entry))
+                    .with_tooltip(row.path);
+                kit::target(path, format!("id:content-entry-file-{entry}"))
+            });
             Some(
-                Row::new(id("content-entry-name", entry), row.name.clone())
-                    .height(Density::Scan.row())
+                Row::new(id("content-entry-name", entry), row.name)
+                    .height(height)
                     .bind(&row_keys, at, cx.weak_entity())
-                    .selected(row_keys.active(root) == Some(at))
+                    .selected(active)
                     .child(check)
                     .child(
                         kit::h_flex()
@@ -1258,33 +1197,9 @@ fn package_column(
                             .flex_1()
                             .min_w_0()
                             .max_w(width)
-                            .child(
-                                kit::text::one_line(Type::Body, c.text, row.name.clone())
-                                    .min_w_0()
-                                    // A long list of users must leave the entry identifiable.
-                                    .when(required, |title| {
-                                        let share = if show_source { 0.4 } else { 0.6 };
-                                        title.flex_shrink_0().max_w(gpui::relative(share))
-                                    })
-                                    .id(id("content-entry-title", entry))
-                                    .with_tooltip(row.name),
-                            )
-                            .child(
-                                kit::text::one_line(Type::Small, c.muted, detail.clone())
-                                    .min_w_0()
-                                    .id(id("content-entry-subtitle", entry))
-                                    .with_tooltip(detail),
-                            )
-                            .children(show_source.then(|| {
-                                let source =
-                                    kit::text::path_line(Type::Small, c.muted, row.path.clone())
-                                        .ml_auto()
-                                        .min_w(width / 3.0)
-                                        .max_w(width * 0.6)
-                                        .id(id("content-entry-file", entry))
-                                        .with_tooltip(row.path);
-                                kit::target(source, format!("id:content-entry-file-{entry}"))
-                            })),
+                            .child(title)
+                            .child(subtitle)
+                            .children(path),
                     ),
             )
         }),

@@ -1,12 +1,3 @@
-//! The results of acts in a pane's footer (`design::Acts`) and a draft's save bar
-//! (`design::Save`).
-//!
-//! ```ignore
-//! let shown = root.app.timeline.acts.newest_first();
-//! kit::Pane::form("timeline", &scope).messages(kit::acts(
-//!     "timeline-acts", &scope, shown, cx, |root| &mut root.app.timeline, |book| &mut book.acts,
-//! ))
-//! ```
 use super::{Button, IconButton, Message, OnClick, QuietSection, Status, Undo, UndoScope};
 use crate::design::acts::{Act, Acts, undo};
 use crate::design::{NO_CHANGES, Save, Tone};
@@ -28,10 +19,26 @@ pub fn acts<'a, W: ?Sized + 'static>(
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
 ) -> Vec<AnyElement> {
-    guarded(id, scope, acts, cx, world, store, |_| true)
+    guarded(
+        id,
+        scope,
+        acts,
+        cx,
+        world,
+        store,
+        Guard {
+            blocked: None,
+            allow: |_| true,
+        },
+    )
 }
 
-/// `acts` whose Undo runs only while `allow` says so, for an Undo that can leave the campaign.
+pub struct Guard {
+    pub blocked: Option<&'static str>,
+    pub allow: fn(&mut SplatRoot) -> bool,
+}
+
+/// Show the current lock and check again at the press.
 pub fn guarded<'a, W: ?Sized + 'static>(
     id: &'static str,
     scope: &UndoScope,
@@ -39,7 +46,7 @@ pub fn guarded<'a, W: ?Sized + 'static>(
     cx: &Context<SplatRoot>,
     world: fn(&mut SplatRoot) -> &mut W,
     store: fn(&mut W) -> &mut Acts<W>,
-    allow: fn(&mut SplatRoot) -> bool,
+    Guard { blocked, allow }: Guard,
 ) -> Vec<AnyElement> {
     let mut lines = acts.into_iter().map(|act| {
         let order = act.id;
@@ -62,7 +69,7 @@ pub fn guarded<'a, W: ?Sized + 'static>(
                     undo(world(root), store, order);
                 }
             });
-            message = message.action(Undo::new(scope, Some(order), button, press));
+            message = message.action(Undo::new(scope, Some(order), button, press).blocked(blocked));
         }
         for (label, run) in act.offers.clone() {
             message = message.action(
@@ -103,8 +110,6 @@ pub fn guarded<'a, W: ?Sized + 'static>(
     shown
 }
 
-/// A draft's state word and Discard at the left, its Save at the right, and why Save waits
-/// under them while the draft has changes. The parts' ids are `{id}-save` and `{id}-discard`.
 #[derive(IntoElement)]
 #[must_use = "place it with the fields it saves"]
 pub struct SaveBar {
@@ -139,36 +144,10 @@ impl SaveBar {
         }
     }
 
-    /// Whether Ctrl+S is this form's: one form on screen at a time.
-    pub fn key(mut self, owns: bool) -> Self {
-        self.key = owns;
-        self
-    }
-
-    pub fn on_save(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_save = Some(std::rc::Rc::new(handler));
-        self
-    }
-
-    pub fn on_discard(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_discard = Some(std::rc::Rc::new(handler));
-        self
-    }
-
-    /// Close a form that has nothing to discard.
-    pub fn on_cancel(
-        mut self,
-        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_cancel = Some(std::rc::Rc::new(handler));
-        self
-    }
+    properties! { key(bool), }
+    event_handler!(on_save(&gpui::ClickEvent));
+    event_handler!(on_discard(&gpui::ClickEvent));
+    event_handler!(on_cancel(&gpui::ClickEvent));
 }
 
 impl RenderOnce for SaveBar {

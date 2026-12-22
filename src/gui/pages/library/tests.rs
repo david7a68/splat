@@ -2814,6 +2814,25 @@ fn package_about() {
         "the campaign lays out the write's result"
     );
     shell.capture("package-about__06-manifest-replaced-in-campaign__1200x800");
+    // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
+    let first = shell.campaign().id;
+    let other = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != first)
+            .unwrap()
+            .id
+    });
+    for id in [other, first] {
+        shell.update_and_notify(|root| root.app.campaigns.choose(Some(id)));
+        shell.expect_campaign_content();
+        assert_eq!(shell.campaign().id, id);
+    }
+    shell.expect_target(
+        "Undo write Package.md",
+        "the package is shared across campaigns",
+    );
     shell.click("Undo write Package.md");
     shell.expect_campaign_content();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
@@ -3109,6 +3128,14 @@ fn package_rename() {
     );
     assert_eq!(package_folder(&mut shell), moved);
     shell.capture("package-rename__10-package-correct-folder-picked__1200x800");
+    let id = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
+    shell.click(&format!("id:content-use-{id}"));
+    shell.click(undo);
+    let reason = "Save or discard your changes first.";
+    shell.expect_words(reason);
+    shell.click("id:content-discard");
+    assert!(!shell.shows_text(reason));
+    // Undo, then Use this folder: the same recovery.
     shell.click(undo);
     shell.expect_campaign_content();
     shell.click("Use this folder");
@@ -4425,6 +4452,44 @@ fn share_to_package() {
         "the file line lays out the new folder"
     );
     shell.capture("share-to-package__04-shared-entry-ready__1200x800");
+
+    // A package entry that needs an entry of the campaign: copy it, and send the link to the copy.
+    let path = package.join("Watch Roster.md");
+    let before = crate::library::note_text("Watch Roster", "rule", None);
+    let before = requires(&before, &[crate::content_workspace::EntryRef::id(varra_id)]);
+    std::fs::write(&path, &before).unwrap();
+    reload(&mut shell);
+    search(&mut shell, "Watch Roster");
+    open_row(&mut shell, "Watch Roster · ");
+    eprintln!(
+        "TEXTS {:?}",
+        shell
+            .texts()
+            .iter()
+            .map(|t| t.0.clone())
+            .collect::<Vec<_>>()
+    );
+    shell.click("Copy Captain Varra to Ashen Marches");
+    loaded(&mut shell);
+    let linked = std::fs::read_to_string(&path).unwrap();
+    assert!(!linked.contains(&varra_id.to_string()), "{linked}");
+    let copy = package.join("Captain Varra.md");
+    let copied = std::fs::read_to_string(&copy).unwrap();
+    std::fs::write(&copy, "Outside words.").unwrap();
+    shell.click("Undo copy Captain Varra");
+    shell.expect_contains("The copy changed on disk. Keep it, and change the link in Markdown.");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "Outside words.");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), linked);
+    std::fs::write(&copy, copied).unwrap();
+    shell.click("Undo copy Captain Varra");
+    loaded(&mut shell);
+    assert!(!copy.exists());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+fn requires(text: &str, entries: &[crate::content_workspace::EntryRef]) -> String {
+    let value = serde_yaml_ng::to_value(entries).unwrap();
+    splat::content::formats::patch_model(text, &[("splat_requires", Some(value))]).unwrap()
 }
 
 fn share_orders(shell: &mut Shell, two_dependencies: bool) -> uuid::Uuid {
@@ -4449,14 +4514,7 @@ fn share_orders(shell: &mut Shell, two_dependencies: bool) -> uuid::Uuid {
         required.push(crate::content_workspace::EntryRef::id(id));
     }
     let text = crate::library::note_text("Watch Orders", "rule", None);
-    let text = splat::content::formats::patch_model(
-        &text,
-        &[(
-            "splat_requires",
-            Some(serde_yaml_ng::to_value(required).unwrap()),
-        )],
-    )
-    .unwrap();
+    let text = requires(&text, &required);
     std::fs::write(root.join("Watch Orders.md"), text).unwrap();
     library(shell);
     scope(shell, "Campaign only");

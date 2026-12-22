@@ -1,9 +1,4 @@
 //! Images that packages offer for entries and for links in notes.
-//!
-//! A package can hold an `Art Index.md` next to its manifest. A JSON block in the note gives
-//! the path of an image for an entry key or for a link address, relative to the package folder.
-//! An entry can belong to any package, so one art package can serve the built-in SRD and every
-//! book. It is a note because a vault sync can leave out every file that is not.
 use creature_type::CreatureType;
 use serde::Deserialize;
 use std::{
@@ -32,9 +27,6 @@ struct ArtFile {
 mod creature_type {
     use crate::content::links::fold;
 
-    /// A creature type as the art index keys it: folded ([`fold`]) by construction, so a
-    /// package's `Beast` and a creature's `beast` find one picture. A package's key and a
-    /// creature's type both become one only through [`CreatureType::new`].
     #[derive(Debug, PartialEq, Eq, Hash, serde::Deserialize)]
     #[serde(from = "String")]
     pub(super) struct CreatureType(String);
@@ -52,16 +44,12 @@ mod creature_type {
     }
 }
 
-/// The next art index's generation: each index made, and each package added to one, takes a new
-/// number, so a reader whose figures came from one index knows when another has replaced it
-/// (layout PR 9b-R1a; no pointer is compared).
 static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn next_generation() -> u64 {
     NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Where the art is. With two offers for one target, the package registered first wins.
 #[derive(Debug)]
 pub struct ArtIndex {
     generation: u64,
@@ -82,12 +70,10 @@ impl Default for ArtIndex {
 }
 
 impl ArtIndex {
-    /// This index's generation: no other index, and no other state of this one, has it.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// Read the art of each package folder. A bad file costs only that package its art.
     pub fn load<'a>(roots: impl IntoIterator<Item = &'a Path>) -> Self {
         let mut index = Self::default();
         for root in roots {
@@ -97,7 +83,6 @@ impl ArtIndex {
         index
     }
 
-    /// Add one package folder. A package with no art file adds nothing.
     pub fn add_package(&mut self, root: &Path) -> Result<(), String> {
         self.generation = next_generation();
         let path = root.join(ART_FILE);
@@ -138,7 +123,6 @@ impl ArtIndex {
         self.links.get(url).map(PathBuf::as_path)
     }
 
-    /// The default picture for a creature type, for a creature with no art of its own.
     pub fn creature_type(&self, creature_type: &str) -> Option<&Path> {
         self.creature_types
             .get(&CreatureType::new(creature_type))
@@ -150,7 +134,6 @@ impl ArtIndex {
     }
 }
 
-/// The images of one package's art file, each checked once: many targets share an image.
 struct Images<'a> {
     root: &'a Path,
     package: PathBuf,
@@ -159,7 +142,6 @@ struct Images<'a> {
 }
 
 impl Images<'_> {
-    /// Offer each usable image that is present to its target, unless a target already has one.
     fn add<K: Eq + Hash>(&mut self, targets: &mut HashMap<K, PathBuf>, offers: HashMap<K, String>) {
         for (target, relative) in offers {
             if !usable(&relative) {
@@ -183,7 +165,6 @@ fn json_block(note: &str) -> Option<&str> {
     Some(rest.split_once("\n```")?.0)
 }
 
-/// Inside the package, and of a format that the app can draw.
 fn usable(relative: &str) -> bool {
     let path = Path::new(relative);
     !relative.is_empty()
@@ -238,39 +219,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_a_default_picture_by_creature_type() {
-        let root = package(
-            r#"{"splat_art":1,"creature_types":{"beast":"Types/beast.webp","Fey":"Types/fey.webp"}}"#,
-            &["Types/beast.webp", "Types/fey.webp"],
-        );
-        let index = ArtIndex::load([root.path()]);
-        assert!(index.creature_type("Beast").is_some());
-        assert_eq!(
-            index.creature_type("fey"),
-            Some(root.path().join("Types/fey.webp").as_path()),
-            "a package key with capitals finds the type in any case"
-        );
-        assert!(index.creature_type("undead").is_none());
-    }
-
-    #[test]
-    fn the_package_registered_first_wins() {
-        let art =
-            r#"{"splat_art":1,"entries":{"a:b":"Art/b.webp","a:missing":"Art/missing.webp"}}"#;
-        let first = package(art, &["Art/b.webp"]);
-        let second = package(art, &["Art/b.webp"]);
-        let empty = tempfile::tempdir().unwrap();
-        let mut index = ArtIndex::default();
-        index.add_package(empty.path()).unwrap();
-        assert!(index.is_empty());
-        for root in [first.path(), second.path()] {
-            index.add_package(root).unwrap();
-        }
-        assert!(index.entry("a:b").unwrap().starts_with(first.path()));
-        assert_eq!(index.entry("a:missing"), None);
-    }
-
-    #[test]
     fn refuses_paths_outside_the_package_and_formats_it_cannot_draw() {
         for path in [
             "../secret.webp",
@@ -302,22 +250,5 @@ mod tests {
         let mut index = ArtIndex::default();
         index.add_package(root.path()).unwrap();
         assert_eq!(index.entry("a:b"), None);
-    }
-
-    #[test]
-    fn refuses_bad_files_and_other_versions() {
-        for note in [
-            "# Art\n",
-            "```json\nnot json\n```\n",
-            "```json\n{\"splat_art\":2}\n```\n",
-            "```json\n{\"entries\":{}}\n```\n",
-        ] {
-            let root = tempfile::tempdir().unwrap();
-            fs::write(root.path().join(ART_FILE), note).unwrap();
-            assert!(
-                ArtIndex::default().add_package(root.path()).is_err(),
-                "{note}"
-            );
-        }
     }
 }

@@ -5,7 +5,7 @@ use crate::content_workspace::{
     repair_problem,
 };
 use crate::link_rename::{LinkEdits, Linking, Renames, by_name};
-use splat_campaign::file_batch::{Action, FileAct, Print};
+use splat_campaign::file_batch::{FileAct, Print};
 use std::rc::Rc;
 
 pub const OPEN_NEEDS_ONE_FILE: &str =
@@ -1156,8 +1156,7 @@ impl Library {
         }
         let (name, id) = (note.name().to_owned(), campaign.id);
         let words = deleted_words(&name, &loaded.users_of(at));
-        let act = match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes()), Action::Write)
-        {
+        let act = match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
             Ok(act) => act,
             Err(why) => return self.acts.refuse(why),
         };
@@ -1169,7 +1168,7 @@ impl Library {
             label,
             move |library, campaigns| {
                 campaigns.original_campaign(id, &root)?;
-                act.undo_with(|_, _| Action::RestoreEntry)?;
+                act.undo()?;
                 library.wrote(root.clone());
                 library.read_file(file.clone(), Some(id));
                 Ok(())

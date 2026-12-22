@@ -1,13 +1,10 @@
 //! A note's model, built from its fields and body before the writer lays it out.
+use super::Yaml;
 use super::layout::Document;
 use super::stat_blocks::identity_value;
-use super::{
-    Entry, Identity, Mapping, Value, character, definitions, formats, identity, inventory,
-    markdown, stat_blocks,
-};
+use super::{Entry, Identity, Mapping, Value, formats, identity, markdown, stat_blocks};
 use pulldown_cmark::{Event, Options, Tag};
 
-/// `body` is the note text below its properties.
 pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, String> {
     let mut fields = fields.clone();
     fields.remove("splat_schema");
@@ -17,14 +14,13 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
         kind,
         key,
     } = identity(&fields)?;
-    markdown::read(body, &mut fields)?;
+    let (inventory, inventory_containers) = markdown::read(body, &mut fields)?;
     if kind == "creature" && !fields.contains_key("splat_character") {
         read_identity(body, &mut fields);
         stat_blocks::normalize_plain_stats(&mut fields);
         stat_blocks::complete_challenge_fields(&mut fields);
     }
     normalize(&mut fields);
-    let (inventory, inventory_containers) = inventory(body)?;
     let entry = Entry::from(super::EntryData {
         path: path.into(),
         id,
@@ -38,28 +34,20 @@ pub(super) fn entry(path: &str, body: &str, fields: &Mapping) -> Result<Entry, S
         inventory_containers,
         flags: Vec::new(),
     });
-    entry.validate_shape()?;
     if entry.kind == "encounter_group" {
         super::encounter_group::EncounterGroup::of(&entry)?;
     }
     if entry.kind == "world"
-        && entry
-            .fields
-            .get("splat_world")
-            .and_then(|world| world.get("type"))
-            .and_then(Value::as_str)
+        && entry.fields.field("splat_world")["type"]
+            .as_str()
             .is_none_or(|kind| kind.trim().is_empty())
     {
         return Err("splat_world needs a type, such as npc or location".into());
     }
-
-    entry.reading()?;
-    character::validate(&entry)?;
-    definitions::conversion(&entry)?;
+    entry.validate()?;
     Ok(entry)
 }
 
-/// A printed identity line supplies only properties missing from the creature's fields.
 fn read_identity(body: &str, fields: &mut Mapping) {
     let source = Document::new(body)
         .section_at_level("Source text", Some(pulldown_cmark::HeadingLevel::H2))
@@ -127,7 +115,7 @@ fn normalize(fields: &mut Mapping) {
             if let Some(map) = source.as_mapping() {
                 let words = ["title", "locator", "url"]
                     .iter()
-                    .filter_map(|key| map.get(*key).and_then(Value::as_str))
+                    .filter_map(|key| map.field(key).as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
                 // Keep unknown citation metadata exactly, as a scalar YAML record.

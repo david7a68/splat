@@ -1,3 +1,4 @@
+//! The campaign's session folder, its notes and their links.
 use crate::content_workspace::CampaignDocument;
 use crate::note_editor::comments::Commented;
 use crate::persistence::Campaign;
@@ -6,6 +7,7 @@ use splat::content::Entry;
 use splat_campaign::campaign::StorageFolder;
 pub use splat_campaign::note::split_note;
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -16,7 +18,6 @@ pub const DEFAULT_FOLDER: &str = "Sessions";
 pub const TEMPLATES: &str = "Templates";
 pub const RECORDINGS: &str = "Recordings";
 
-/// The folder's name as the manifest gives it.
 pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
@@ -24,17 +25,10 @@ pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
 }
 
 fn directory(entry: &Entry) -> Result<String, String> {
-    match entry
-        .fields
-        .get(FOLDER_FIELD)
-        .and_then(|v| v.get("directory"))
-    {
-        Some(value) => Ok(value
-            .as_str()
-            .ok_or("The session folder must be text.")?
-            .to_owned()),
-        None => Ok(DEFAULT_FOLDER.to_owned()),
-    }
+    let field = entry.fields.get(FOLDER_FIELD);
+    let name = field.and_then(|field| field.get("directory"));
+    let name = name.map_or(Some(DEFAULT_FOLDER), Value::as_str);
+    Ok(name.ok_or("The session folder must be text.")?.to_owned())
 }
 
 pub fn resolve(campaign: &Campaign, name: &str) -> Result<PathBuf, String> {
@@ -45,7 +39,6 @@ pub fn folder(campaign: &Campaign) -> Result<PathBuf, String> {
     folder_typed(campaign).map_err(String::from)
 }
 
-/// The campaign's session folder, or why it cannot be used, as a typed fault.
 pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
     folder_of(&CampaignDocument::load(campaign)?)
 }
@@ -66,36 +59,27 @@ pub struct Note {
     pub title: String,
     pub date: String,
     pub path: PathBuf,
-    /// Other files that claim this session, such as a sync conflict's copy.
     pub also: Vec<PathBuf>,
 }
 
 impl Note {
-    /// `Session 12`, then the title if it has one.
     pub fn label(&self) -> String {
-        let mut label = format!("Session {}", self.number);
-        if !self.title.trim().is_empty() {
-            label.push_str(": ");
-            label.push_str(self.title.trim());
+        match self.title.trim() {
+            "" => format!("Session {}", self.number),
+            title => format!("Session {}: {title}", self.number),
         }
-        label
     }
 
-    /// The name a link in Obsidian uses.
     pub fn link(&self) -> String {
-        self.path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        let stem = self.path.file_stem().unwrap_or_default();
+        stem.to_string_lossy().into_owned()
     }
 }
 
-/// The YAML inside a note's properties block, without its fences.
 pub fn properties_yaml(text: &str) -> Option<&str> {
-    let (front, _) = split_note(text)?;
+    let front = split_note(text)?.0.trim_start_matches('\u{feff}');
     Some(
         front
-            .trim_start_matches('\u{feff}')
             .trim_end()
             .strip_suffix("---")?
             .trim_start_matches("---"),
@@ -110,13 +94,10 @@ pub fn parse_note(path: &Path, text: &str) -> Option<Note> {
         Some(Value::Number(number)) => number.to_string(),
         _ => String::new(),
     };
+    let number = value.get("session_number").and_then(Value::as_u64);
     Some(Note {
         id,
-        number: value
-            .get("session_number")
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0),
+        number: number.and_then(|n| n.try_into().ok()).unwrap_or(0),
         title: text_of("session_title"),
         date: text_of("session_date"),
         path: path.to_owned(),
@@ -124,20 +105,14 @@ pub fn parse_note(path: &Path, text: &str) -> Option<Note> {
     })
 }
 
-/// Whether a file's words claim a session whose properties cannot be read.
 pub fn unreadable_note(path: &Path, text: &str) -> bool {
     text.lines().any(|line| line.starts_with("session_id:")) && parse_note(path, text).is_none()
 }
 
-/// Whether the file at `path` cannot be read as a session note now: it cannot be read as text,
-/// or its words claim a session whose properties do not parse ([`unreadable_note`]).
 pub fn unread(path: &Path) -> bool {
     fs::read_to_string(path).map_or(true, |text| unreadable_note(path, &text))
 }
 
-/// Every note in the folder, newest first. Other Markdown files there are not sessions. It
-/// reads every file: the Sessions page's list comes from its `SessionFolder`, which reads only
-/// the files that changed.
 pub fn list_notes(folder: &Path) -> Vec<Note> {
     let notes = note_paths(folder)
         .into_iter()
@@ -146,14 +121,12 @@ pub fn list_notes(folder: &Path) -> Vec<Note> {
     order_notes(folder, notes, &known_notes(folder))
 }
 
-/// The list's order of `notes` (one per file): the files that claim one session become one
-/// note, at its plainest name (the name `known` gives it, then the shortest path), so a copy
-/// such as `Session 12 (conflict).md` never wins, and the others are its `also`. Then the
-/// newest first: by number, then date, then path.
+/// Newest first. The files that claim one session are one note, at the path that `known` gives
+/// it, else at the shortest: a sync conflict's copy never wins.
 pub fn order_notes(
     folder: &Path,
     mut notes: Vec<Note>,
-    known: &std::collections::BTreeMap<Uuid, PathBuf>,
+    known: &BTreeMap<Uuid, PathBuf>,
 ) -> Vec<Note> {
     notes.sort_by_key(|note| {
         (
@@ -164,24 +137,16 @@ pub fn order_notes(
             note.path.clone(),
         )
     });
-    let mut unique: Vec<Note> = Vec::new();
-    let mut at: std::collections::HashMap<Uuid, usize> = std::collections::HashMap::new();
+    let mut unique: BTreeMap<Uuid, Note> = BTreeMap::new();
     for note in notes {
-        match at.get(&note.id) {
-            Some(&kept) => unique[kept].also.push(note.path),
-            None => {
-                at.insert(note.id, unique.len());
-                unique.push(note);
-            }
+        match unique.get_mut(&note.id) {
+            Some(kept) => kept.also.push(note.path),
+            None => _ = unique.insert(note.id, note),
         }
     }
-    unique.sort_by(|a, b| {
-        b.number
-            .cmp(&a.number)
-            .then_with(|| b.date.cmp(&a.date))
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    unique
+    let mut notes: Vec<_> = unique.into_values().collect();
+    notes.sort_by(|a, b| (b.number, &b.date, &a.path).cmp(&(a.number, &a.date, &b.path)));
+    notes
 }
 
 pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
@@ -192,12 +157,10 @@ pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
         if name.to_string_lossy().starts_with('.') || name == TEMPLATES || name == RECORDINGS {
             continue;
         }
-        let Ok(kind) = file.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
+        let kind = file.file_type();
+        if kind.as_ref().is_ok_and(|kind| kind.is_dir()) {
             paths.extend(note_paths(&path));
-        } else if kind.is_file() && splat::content::is_note_file(&path) {
+        } else if kind.is_ok_and(|kind| kind.is_file()) && splat::content::is_note_file(&path) {
             paths.push(path);
         }
     }
@@ -206,68 +169,50 @@ pub fn note_paths(folder: &Path) -> Vec<PathBuf> {
 
 pub const NOTE_PATHS: &str = splat_campaign::file_batch::owned::NOTE_PATHS;
 
-pub fn known_notes(folder: &Path) -> std::collections::BTreeMap<Uuid, PathBuf> {
+pub fn known_notes(folder: &Path) -> BTreeMap<Uuid, PathBuf> {
     fs::read(folder.join(NOTE_PATHS))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-/// What a file name cannot hold, in any common file system.
 pub fn file_safe(text: &str) -> String {
     text.chars()
-        .filter(|c| {
-            !matches!(
-                c,
-                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' | '^' | '[' | ']'
-            )
-        })
+        .filter(|&c| !r##"/\:*?"<>|#^[]"##.contains(c))
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// A note's `[[links]]` as the words a reader expects, not as markup.
 pub fn plain_links(text: &str) -> String {
     splat::content::uses::map_link_words(text, |inner| {
         inner.rsplit('|').next().unwrap_or(inner).trim()
     })
 }
 
-/// The note's words with one line replaced, or taken out with `None`. The line is the one at
-/// `at` that the act was drawn from, and it must still hold `line` exactly. `None` comes back
-/// when that place holds other words: the act never looks for another line that reads the same.
+/// Replace line `at`, or take it out with `None`, only while it still holds `line`.
 pub fn change_line(body: &str, at: usize, line: &str, new: Option<&str>) -> Option<String> {
-    let lines: Vec<&str> = body.split_inclusive('\n').collect();
-    if lines.get(at)?.trim_end_matches(['\n', '\r']) != line {
+    let mut lines = body.split_inclusive('\n');
+    let start: usize = lines.by_ref().take(at).map(str::len).sum();
+    let old = lines.next()?;
+    if old.trim_end_matches(['\n', '\r']) != line {
         return None;
     }
-    let mut out = String::with_capacity(body.len());
-    for (index, text) in lines.iter().enumerate() {
-        if index != at {
-            out.push_str(text);
-        } else if let Some(new) = new {
-            out.push_str(new);
-            out.push_str(&text[line.len()..]);
-        }
-    }
+    let len = new.map_or(old.len(), |_| line.len());
+    let mut out = body.to_owned();
+    out.replace_range(start..start + len, new.unwrap_or_default());
     Some(out)
 }
 
-/// The one byte a press can change in the original note. A comment can hide
-/// another box or split a visible box into parts that cannot be edited as one.
 pub fn task_mark(line: &str, start: usize, comments: &Commented) -> Option<std::ops::Range<usize>> {
     let (at, _) = line
         .match_indices('[')
         .find(|(at, _)| !comments.holds(start + at))?;
-    match line.get(at..at + 3)? {
-        "[ ]" | "[x]" | "[X]" => Some(start + at + 1..start + at + 2),
-        _ => None,
-    }
+    let mark = line.get(at..at + 3)?;
+    matches!(mark, "[ ]" | "[x]" | "[X]").then(|| start + at + 1..start + at + 2)
 }
 
-/// The same task line, ticked or not: one character changes.
 pub fn ticked(line: &str, done: bool) -> String {
     let mut out = line.to_owned();
     if let Some(mark) = task_mark(line, 0, &Commented::of(line)) {
@@ -276,27 +221,15 @@ pub fn ticked(line: &str, done: bool) -> String {
     out
 }
 
-use crate::design::{
-    self,
-    outcome::{Fault, Sentence, Severity},
-};
-/// Why the session folder cannot be used, or why a write to it failed. The kind gives the tone,
-/// in the page's own place and in the footer of the Session folder form.
+use crate::design::outcome::{self, Fault, Sentence, Severity};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FolderFault {
-    /// The folder the campaign names is gone: the DM chooses it again (routing row 136).
     Missing(PathBuf),
-    /// The campaign's note or the folder cannot be read, in the system's own words.
     CannotRead(String),
-    /// A write failed: the folder setting, the move, or the notes' list.
     NotSaved(String),
-    /// The open session note or template could not be saved before a folder change.
     NoteNotSaved,
-    /// Save session folder found files in the current folder that the form did not show yet.
     FilesCame,
-    /// Save without moving found other files in the current folder than its warning named.
     FilesChanged,
-    /// Save without moving found no file left in the current folder: Save session folder is the way on.
     FilesGone,
 }
 
@@ -308,17 +241,16 @@ impl From<String> for FolderFault {
 
 impl From<FolderFault> for String {
     fn from(fault: FolderFault) -> Self {
-        design::outcome::fault_words(&fault).as_str().to_owned()
+        outcome::fault_words(&fault).as_str().to_owned()
     }
 }
 
 impl Fault for FolderFault {
     fn severity(&self) -> Severity {
         match self {
-            Self::Missing(_) => Severity::NeedsFixing,
             Self::CannotRead(_) => Severity::CannotRead,
             Self::NotSaved(_) | Self::NoteNotSaved => Severity::NotSaved,
-            Self::FilesCame | Self::FilesChanged | Self::FilesGone => Severity::NeedsFixing,
+            _ => Severity::NeedsFixing,
         }
     }
     fn cause(&self) -> Sentence {
@@ -344,8 +276,6 @@ impl Fault for FolderFault {
     }
 }
 
-/// The page's notice slot holds its words as a sentence; an error of the system comes as its
-/// own text and is made a sentence here, the one place the page takes words from outside.
 #[allow(
     clippy::disallowed_methods,
     reason = "an error of the system or of a file keeps its own words"
@@ -354,14 +284,10 @@ pub fn notice_sentence(words: &str) -> Sentence {
     Sentence::outside(words).unwrap_or(crate::sentence!("Something went wrong."))
 }
 
-/// Every name in a note's `[[links]]`, in order, without timeline references. A name linked
-/// twice comes twice: a plan can hold the same fight again.
 pub fn each_linked_name(text: &str) -> Vec<String> {
     each_link(text).into_iter().map(|(name, _)| name).collect()
 }
 
-/// Each `[[link]]` of `text` with its bytes (`[[` through `]]`), in order, by the rule of
-/// `each_linked_name`: the one reading of a line's links.
 pub fn each_link(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
     splat::content::uses::link_spans(text, "[[")
         .filter_map(|(range, inner)| {
@@ -371,7 +297,6 @@ pub fn each_link(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
         .collect()
 }
 
-/// The names in a note's `[[links]]`, once each.
 pub fn linked_names(text: &str) -> Vec<String> {
     let mut names = each_linked_name(text);
     let mut seen = std::collections::BTreeSet::new();

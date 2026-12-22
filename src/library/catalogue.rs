@@ -48,7 +48,7 @@ pub const BUILTIN_SHORT: &str = "SRD";
 pub const SAME_ENTRY: &str = "Same entry in two files";
 pub const LINK_UPDATE_UNDO: UndoStep = UndoStep::words("Undo link update");
 pub const PACKAGE_CHOICE_UNDO: UndoStep = UndoStep::words("Undo package choice");
-pub static NOTE_CHANGED: Sentence = crate::sentence!(splat_campaign::file_batch::ENTRY_CHANGED);
+pub static NOTE_CHANGED: Sentence = crate::sentence!("This entry changed on disk.");
 
 pub fn manifest_replace_help(path: &str) -> Sentence {
     crate::sentence!(
