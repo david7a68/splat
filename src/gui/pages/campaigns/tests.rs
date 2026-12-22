@@ -63,7 +63,8 @@ fn link_and_folder() {
         saved
     );
     shell.type_in("id:session_folder", " more");
-    shell.click_through(&["Packages", "Session folder draft"]);
+    shell.click("Packages");
+    shell.open_draft("Session folder draft");
     assert!(shell.read_app(|app| app.campaign_tab() == crate::CampaignTab::Link));
     use crate::gui::pages::settings::campaign_list::campaign_save;
     assert!(shell.read(|root| campaign_save(root) == Some(crate::SettingsForm::SessionFolder)));
@@ -127,7 +128,8 @@ fn packages_choose_and_discard() {
     shell.expect_campaign_content();
     let first = shell.read_app(|app| app.campaign_content.package_rows()[0].id);
     shell.click(&format!("id:content-use-{first}"));
-    shell.expect_unclipped("Package selections draft");
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.expect_unclipped("Unsaved changes");
     shell.click("Add package…");
     assert_eq!(shell.page(), Page::Library);
     shell.click("Campaign");

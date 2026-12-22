@@ -149,8 +149,7 @@ fn edit_details_discard_and_undo() {
     shell.press("end");
     shell.type_text(" Draft");
     assert!(!shell.read_app(|app| app.campaigns.form_unchanged()));
-    shell.expect_words("Campaign details draft");
-    assert!(shell.read_app(|app| app.unsaved_items().is_empty()));
+    assert!(shell.update(|root, _, _| root.unsaved_items().is_empty()));
     shell.click("Discard");
     assert_eq!(campaign_name(&mut shell), first.name);
     assert!(shell.has_target("Undo discard of Campaign details"));
@@ -459,7 +458,7 @@ fn recording_tab() {
     assert!(!shell.has_target("Undo change to second pass instructions"));
     let in_use =
         |shell: &mut Shell| shell.read_app(|app| app.processing.in_use().clean_prompt.clone());
-    let rail = |shell: &mut Shell| shell.shows_text("Recording settings draft");
+    let rail = |shell: &mut Shell| shell.has_target("Unsaved changes");
     assert_eq!(in_use(&mut shell), defaults.0);
     assert!(rail(&mut shell));
     shell.click("Campaigns and account");
@@ -524,10 +523,8 @@ fn recording_keys_and_conflicts() {
     shell.press("ctrl-s");
     shell.type_in("Transcript and summary API key", "text-fixture");
     shell.press("ctrl-q");
-    assert!(shell.read_app(|app| matches!(
-        app.unsaved_items().as_slice(),
-        [(_, work)] if work.credential()
-    )));
+    let left = shell.update(|root, _, _| root.unsaved_items());
+    assert!(matches!(left.as_slice(), [work] if work.key == "api-key"));
     shell.click("Keep editing");
     shell.expect_unclipped("Transcript and summary API key");
     shell.click("Save settings");

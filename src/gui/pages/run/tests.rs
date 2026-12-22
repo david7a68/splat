@@ -809,7 +809,7 @@ fn a_sync_conflict_waits_for_the_dm() {
     );
     shell.capture("run-sync-conflict__05-conflict-panel__1200x800");
     assert!(!shell.close_window());
-    shell.expect_words("Choose which values to keep, or close and choose next time.");
+    shell.expect_contains("Choose which values to keep, or close and choose next time.");
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
     whole(&mut shell, &["Close now", "Stay here"]);
     shell.click("id:close-editor-0");
