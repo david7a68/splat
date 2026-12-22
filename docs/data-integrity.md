@@ -6,7 +6,7 @@ For each action, identify whose work could be lost, who can change it and what p
 | Data | Responsible code | What it must do |
 | --- | --- | --- |
 | Markdown and personal notes | The format reader and editor | Report a bad file or a duplicate identity at its path. Keep unrelated notes usable. Preserve words outside the edit. |
-| A file on disk | The guarded writer in `file_batch` | Check the original bytes, including absence for a new file. Publish a whole file. Refuse a stale write. Name any copy kept after an incomplete restore. |
+| A file on disk | The guarded writer in `file_batch` | Check the original bytes, including absence for a new file. Write a whole file. Refuse a stale write. When an action over several files stops part way, put the first ones back, and name a file that could not go back. |
 | An unsaved edit | The draft owner and recovery store | Keep substantial work locally even when invalid. Keep both versions after an outside edit. Only the DM can choose to overwrite. Recovery never submits an action. |
 | An update Splat computes | The action that knows the object | Recompute on the latest file when safe. Stop if the object has changed meaning or cannot be identified. |
 | A result, Undo or background reply | The object’s store and its caller | Bind it to the object, scope and action that issued it. A stale press or reply must leave a newer action alone. Undo checks the affected object and restores its exact words. |
