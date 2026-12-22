@@ -681,10 +681,8 @@ mod tests {
             fs::create_dir_all(dir.join(folder)).unwrap();
             fs::rename(&one.path, dir.join(folder).join("Same.md")).unwrap();
         }
-        write(
-            "Gate.md",
-            "The gate is iron.\n\n## Guards\n\nTwo guards stand watch.\n",
-        );
+        let gate = "The gate is iron.\n\n## Guards\n\nTwo guards stand watch.\n";
+        write("Gate.md", gate);
         write("North/Twin.md", "A twin.\n");
         write("South/Twin.md", "A twin.\n");
         let tonight = note(&dir, 2, "The Crossing", "");
@@ -741,13 +739,7 @@ mod tests {
             assert_eq!(shown.matches(words).count(), 1, "{words}: {shown}");
         }
         assert_eq!(shown.matches("Two guards stand watch.").count(), 2);
-        for words in [
-            "A twin.",
-            "The Recent session.",
-            "Secret",
-            "%%",
-            "hidden line",
-        ] {
+        for words in "A twin.|The Recent session.|Secret|%%|hidden line".split('|') {
             assert!(!shown.contains(words), "{words}: {shown}");
         }
         // The files change: the embed reads them now, also with an old index.
@@ -773,18 +765,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let last = note(dir.path(), 1, "The Road", LAST);
         let tonight = note(dir.path(), 2, "The Crossing", TONIGHT);
-        let fights = [
+        let names = [
             "Bridge Ambush",
             "Ford Ambush",
             "Shrine of Cinders",
             "Ashfall",
-        ]
-        .map(fight);
+        ];
         // The played fight stays out. The paused one comes over.
-        let source = with_runs(&fights, &[paused()], |plan| {
+        let source = with_runs(&names.map(fight), &[paused()], |plan| {
             Source::read(&last, dir.path(), plan, &played(last.id)).unwrap()
         });
-        let before = fs::read_to_string(&tonight.path).unwrap();
+        let read = |path: &Path| fs::read_to_string(path).unwrap();
+        let before = read(&tonight.path);
         let mut draft = Draft::open(&tonight.path, tonight.id).unwrap();
         let mut words = String::new();
         let undo = draft
@@ -794,7 +786,7 @@ mod tests {
                 Some(text)
             })
             .unwrap();
-        let after = fs::read_to_string(&tonight.path).unwrap();
+        let after = read(&tonight.path);
         let link = last.link();
         assert!(after.contains(&format!(
             "## Recap of last time\n\n![[{link}#What happened]]\n\n## Plan for tonight\n\n\
@@ -802,16 +794,14 @@ mod tests {
              ## What happened\n\n## Open threads\n\n- [ ] Who burned the ropes?\nThe ferry is gone.\n"
         )), "{after}");
         assert!(after.contains(&format!("carried_from: {}\n", last.id)));
-        assert_eq!(
-            words,
-            "Carried over from Session 1: recap, 3 plan lines and 2 open threads."
-        );
+        let done = "Carried over from Session 1: recap, 3 plan lines and 2 open threads.";
+        assert_eq!(words, done);
         // Nothing is offered twice, also when the DM deletes a carried line.
         for text in [&after, &after.replace("- [ ] Who burned the ropes?\n", "")] {
             assert_eq!(Offer::of(text, &source), None);
         }
         undo.undo(&mut draft).unwrap();
-        assert_eq!(fs::read_to_string(&tonight.path).unwrap(), before);
+        assert_eq!(read(&tonight.path), before);
 
         // The write fails: the lines and their marks wait together, also through a move, a
         // reload with its Undo, and a crash.
@@ -828,7 +818,7 @@ mod tests {
         moved.discard();
         moved.undo_dropped();
         moved.save();
-        assert_eq!(fs::read_to_string(&renamed).unwrap(), after);
+        assert_eq!(read(&renamed), after);
         fs::remove_file(&renamed).unwrap();
         let mut reloaded = draft.clone();
         fs::write(&tonight.path, format!("{before}Outside.\n")).unwrap();
@@ -845,15 +835,12 @@ mod tests {
             serde_json::from_value(saved).unwrap(),
         );
         assert!(resumed.save().is_some());
-        assert_eq!(fs::read_to_string(&tonight.path).unwrap(), after);
+        assert_eq!(read(&tonight.path), after);
 
         // The DM's own recap stays, and a line that is here already is not added.
-        let own = before
-            .replace("last time\n\n", "last time\n\nMy own words.\n\n")
-            .replace(
-                "- [[Ashfall]]\n",
-                "- [x] Talk to [[Hobb]] about the ropes\n",
-            );
+        let here = "- [x] Talk to [[Hobb]] about the ropes\n";
+        let own = before.replace("last time\n\n", "last time\n\nMy own words.\n\n");
+        let own = own.replace("- [[Ashfall]]\n", here);
         let (text, words) = carry(&own, &source).unwrap();
         assert!(text.contains("## Recap of last time\n\nMy own words.\n\n## Plan"));
         assert_eq!(text.matches("about the ropes").count(), 1);
@@ -1036,7 +1023,7 @@ mod tests {
         let pending = |plan: &str, played: usize| {
             let played = (played > 0).then_some((fights[1].id, played));
             let plan = format!("## Plan for tonight\n\n{plan}\n");
-            to_come(&headings(&plan), &targets, played.into_iter().collect())
+            to_come(&headings(&plan), &targets, played.into_iter().collect()).join("\n")
         };
         let ford = "- [[Ford Ambush]]";
         let done = format!("- [x] Cross the ford\n  {ford}");
@@ -1044,42 +1031,37 @@ mod tests {
         let later = "- [[Ford Ambush]] after dark";
         let paths =
             "- [ ] [[Encounters/Bridge Ambush|the bridge]]\n- [[Groups/Ash Pack.md|wolves]]";
-        assert_eq!(pending(paths, 0), paths.lines().collect::<Vec<_>>());
-        assert_eq!(
-            pending(&done, 0),
-            [ford],
-            "a fight outlives its finished scene"
-        );
-        assert_eq!(pending(&format!("{done}\n{later}"), 1), [later]);
-        assert_eq!(
-            pending(&format!("{open}\n{later}"), 1),
-            [open.as_str(), later]
-        );
+        assert_eq!(pending(paths, 0), paths);
+        assert_eq!(pending(&done, 0), ford, "a fight outlives its scene");
+        assert_eq!(pending(&format!("{done}\n{later}"), 1), later);
+        let both = format!("{open}\n{later}");
+        assert_eq!(pending(&both, 1), both);
 
         let dir = tempfile::tempdir().unwrap();
         let read = |from: &Note| {
+            let book = Book::default();
             with_plan(&[], |plan| {
-                Source::read(from, dir.path(), plan, &Book::default()).unwrap()
+                Source::read(from, dir.path(), plan, &book).unwrap()
             })
         };
         let template = crate::sessions::BUILT_IN_TEMPLATES[0].1;
+        let plan = "## Plan for tonight\n\n";
+        let happened = "## What happened\n";
         // A closed code block is one thread and comes over whole. Lines in code or in a comment
         // are no plan lines, and a line in tonight's code is not one that tonight has.
         let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
-        let lake = format!("{template}- [x] Ferry found\n\n{example}\n\n%%\n- [ ] Pay the spy\n%%\n").replace(
-            "## Plan for tonight\n",
-            "## Plan for tonight\n\n~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n%%\n- [ ] Bribe the guard\n%%\n",
-        );
+        let lines =
+            "~~~\n- [ ] Meet Wren\n~~~\n- [ ] Ring the bell\n\n%%\n- [ ] Bribe the guard\n%%\n\n";
+        let lake =
+            format!("{template}- [x] Ferry found\n\n{example}\n\n%%\n- [ ] Pay the spy\n%%\n");
+        let lake = lake.replace(plan, &format!("{plan}{lines}"));
         let lake = note(dir.path(), 1, "Lake", &lake);
         let shore = note(dir.path(), 2, "Shore", template);
-        let shore = fs::read_to_string(&shore.path).unwrap().replace(
-            "## What happened\n",
-            "## What happened\n\n```\nTide table\n- [ ] Ring the bell\n```\n",
-        );
-        let expected = body_of(&shore).replace(
-            "## Plan for tonight\n\n",
-            "## Plan for tonight\n\n- [ ] Ring the bell\n\n",
-        );
+        let tide = format!("{happened}\n```\nTide table\n- [ ] Ring the bell\n```\n");
+        let shore = fs::read_to_string(&shore.path)
+            .unwrap()
+            .replace(happened, &tide);
+        let expected = body_of(&shore).replace(plan, &format!("{plan}- [ ] Ring the bell\n\n"));
         for ending in ["\n", "\r\n"] {
             let text = fs::read_to_string(&lake.path).unwrap();
             fs::write(&lake.path, text.replace('\n', ending)).unwrap();
@@ -1087,12 +1069,8 @@ mod tests {
             assert_eq!(body_of(&written), format!("{expected}{example}\n"));
         }
         // An open code block in either note stops the act.
-        let marsh = note(
-            dir.path(),
-            12,
-            "Marsh",
-            &format!("{template}```\nWest gate\n"),
-        );
+        let marsh = format!("{template}```\nWest gate\n");
+        let marsh = note(dir.path(), 12, "Marsh", &marsh);
         assert_eq!(
             carry(&shore, &read(&marsh)).unwrap_err(),
             "A code block in Session 12 is not closed. Close it, then try again."

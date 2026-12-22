@@ -6,7 +6,6 @@ use super::{
     new_recording_path, parts_of, plain_links, recording_title, update_details,
     without_own_heading,
 };
-use crate::design::save_row::SaveWord;
 use crate::design::{self, Color, Status, colors, icons, memo::Changed};
 use crate::processing::settings::{ProcessingSettings, SettingsLink};
 use crate::processing::{self, Job, Request};
@@ -1612,10 +1611,7 @@ mod tests {
         sessions.gv_form_set(FormField::Date, "2026-12-12");
         sessions.gv_form_create(&book);
         assert!(sessions.form.as_ref().unwrap().error.is_some());
-        assert!(
-            fs::read(&second.path).unwrap() == outside,
-            "changed elsewhere"
-        );
+        assert!(fs::read(&second.path).unwrap() == outside);
         sessions.gv_form_cancel();
         sessions.select(Some(first.id));
         assert_eq!(line(&sessions), Some((first.id, "Meet the guide".into())));
@@ -1769,11 +1765,8 @@ mod tests {
         super::super::FAILING_WRITES.set(Some(28));
         sessions.folder_act(&book, FolderAct::WithoutMoving);
         super::super::FAILING_WRITES.set(None);
-        assert_eq!(
-            sessions.folder.as_ref(),
-            Some(&moved),
-            "a template that is not saved stays with its folder"
-        );
+        let kept = sessions.folder.as_ref() == Some(&moved);
+        assert!(kept, "a template that is not saved stays with its folder");
         sessions.flush();
         let template = moved.join(super::super::TEMPLATES).join("Mine.md");
         assert_eq!(fs::read_to_string(template).unwrap(), "Mine The river.");

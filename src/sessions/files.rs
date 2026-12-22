@@ -649,27 +649,19 @@ impl Sessions {
         }
     }
 
-    pub fn folder_row<'a>(
-        &mut self,
-        book: &Book,
-        locked: Option<&'a str>,
-    ) -> Option<(design::DraftState<'a>, bool)> {
-        use design::save_row::{Changed, DraftOrigin, Primary};
-        self.campaign.as_ref()?;
+    /// What the save row of the session folder shows. `locked`: why the campaign cannot change now.
+    pub fn folder_save(&mut self, book: &Book, locked: Option<&'static str>) -> design::Save<'_> {
         let changed = self.folder_unsaved();
-        let state = match changed {
-            true => Changed::Yes,
-            false => Changed::No,
-        };
-        let state = design::DraftState::new(DraftOrigin::Saved, state, Primary::Draft);
-        let state = if let Some(why) = locked.or(self.folder_wait(book)) {
-            state.waits(why)
-        } else if self.folder_question().is_some() {
-            state.commits_elsewhere("Choose below to move the files or not.")
-        } else {
-            state
-        };
-        Some((state, changed))
+        let waits = locked.or(self.folder_wait(book)).or_else(|| {
+            let asks = self.folder_question().is_some();
+            asks.then_some("Choose below to move the files or not.")
+        });
+        design::Save {
+            changed,
+            waits: waits.map(Into::into),
+            failed: matches!(self.folder_error, Some(FolderFault::NotSaved(_))),
+            ..Default::default()
+        }
     }
 
     pub fn folder_problem(&self) -> Option<String> {

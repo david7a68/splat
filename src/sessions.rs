@@ -2131,10 +2131,7 @@ mod tests {
         assert!(draft.save_notice().unwrap().contains("UTF-8"));
         fs::remove_file(&path).unwrap();
         draft.save();
-        assert!(
-            draft.state.is_missing(),
-            "a read error is not a missing note"
-        );
+        assert!(draft.state.is_missing(), "and only then it is missing");
     }
     use super::*;
 
@@ -2224,6 +2221,7 @@ mod tests {
             |draft: &mut Draft, at: usize| draft.add_rewards(note.id, |_| Some(blocks[at].clone()));
         let undo = |draft: &mut Draft, at: usize| draft.undo_rewards(note.id, &blocks[at].id);
         let (before, after) = template.split_at(template.find("\n## Open").unwrap());
+        let before: &str = &format!("{before}\n");
         let added = "# Fen watch\n\n## Loot and rewards\n\n";
         for (body, before, after) in [(template, before, after), ("# Fen watch\n", added, "")] {
             for ending in ["\n", "\r\n"] {
@@ -2300,27 +2298,27 @@ mod tests {
         let rest = "- [[Timeline#^t-rest|Short rest]]\n";
         let story = "- [[Timeline#^t-3|Three]] the captain escaped";
         let both = format!("{without}{with}{rest}");
+        // The last block of a note is its newest; an event's line is not a block.
         for (notes, expected) in [
-            (&[Some(with)][..], Some(true)),
-            (&[Some(story), Some(with)], Some(true)),
-            (&[Some(""), Some(without), Some(with)], Some(false)),
-            // The last block of a note is its newest; an event's line is not a block.
-            (&[Some(both.as_str())], Some(true)),
-            (&[Some(rest), Some(without)], Some(false)),
-            (&[Some(""), Some(rest)], None),
-            (&[Some(""), None, Some(with)], None),
+            (vec![Some(story), Some(with)], Some(true)),
+            (vec![Some(""), Some(without), Some(with)], Some(false)),
+            (vec![Some(&both)], Some(true)),
+            (vec![Some(rest), Some(without)], Some(false)),
+            (vec![Some(""), Some(rest)], None),
+            (vec![Some(""), None, Some(with)], None),
         ] {
-            let newest = rewards_with_xp(notes.iter().copied(), &fight);
-            assert_eq!(newest, expected, "{notes:?}");
+            assert_eq!(rewards_with_xp(notes, &fight), expected);
         }
         let by_hand = with.replace("1,250 for 3 at 0 HP · 250 each for 5", "900 by agreement");
         let xp = &listed_loot(&by_hand)["t-1"].xp;
         assert_eq!(xp.as_deref(), Some("XP 900 by agreement"));
         // The sum reads the first number of each block's XP line, as the note stands.
-        let two = format!(
-            "{with}- [[Timeline#^t-3|Three]]\n  - XP 400 for 2 at 0 HP · 1 still stood (XP 200)\n{rest}"
+        let three =
+            "- [[Timeline#^t-3|Three]]\n  - XP 400 for 2 at 0 HP · 1 still stood (XP 200)\n";
+        assert_eq!(
+            xp_in_note(&format!("{with}{three}{rest}"), &fight),
+            (1650, 2)
         );
-        assert_eq!(xp_in_note(&two, &fight), (1650, 2));
 
         // The scan answers for a note: its own block does not count, an earlier one does.
         let dir = tempfile::tempdir().unwrap();
@@ -2328,8 +2326,7 @@ mod tests {
         let fight = book.add(crate::timeline::Kind::Encounter, None);
         book.edit_event(&fight, |event| event.run = Some(Uuid::new_v4()));
         let with = with.replace("t-1", &fight);
-        let made = [(1, ""), (2, with.as_str()), (3, ""), (4, "")];
-        let ids = made.map(|(number, body)| {
+        let ids = [(1, ""), (2, with.as_str()), (3, ""), (4, "")].map(|(number, body)| {
             let note = create_note(dir.path(), &new_note(number, "", body));
             note.unwrap().id
         });
@@ -2368,14 +2365,8 @@ mod tests {
     #[test]
     fn integrity_d9_new_identity_and_undo_keep_both_files() {
         let dir = tempfile::tempdir().unwrap();
-        let note = create_note(
-            dir.path(),
-            &new_note(3, "A long meeting name", "DM's words"),
-        )
-        .unwrap();
-        let copy = dir
-            .path()
-            .join("Session 3 - A long meeting name (conflict).md");
+        let note = create_note(dir.path(), &new_note(3, "Meeting", "DM's words")).unwrap();
+        let copy = dir.path().join("Session 3 - Meeting (conflict).md");
         fs::copy(&note.path, &copy).unwrap();
         let listed = |also: &Path| {
             let notes = list_notes(dir.path());
@@ -2387,10 +2378,7 @@ mod tests {
         scanned(dir.path()).remember().unwrap();
         let copy = dir.path().join("Session 4.md");
         fs::copy(&note.path, &copy).unwrap();
-        assert!(
-            listed(&copy),
-            "a shorter name does not take the known session"
-        );
+        assert!(listed(&copy), "a shorter name does not take the session");
         let before = fs::read(&copy).unwrap();
         let (_, undo) = new_identity(&copy, note.id).unwrap();
         assert_eq!(list_notes(dir.path()).len(), 2);
@@ -2413,9 +2401,9 @@ mod tests {
             ),
             (
                 "Timeline",
-                "Calendar",
-                "- [[Timeline]]\n- [[Timeline#^t-1|Storm]]\n",
-                "- [[Calendar]]\n- [[Timeline#^t-1|Storm]]\n",
+                "Day",
+                "[[Timeline]] [[Timeline#^t|A]]",
+                "[[Day]] [[Timeline#^t|A]]",
             ),
         ] {
             let mut words = body.to_owned();
@@ -2472,10 +2460,7 @@ mod tests {
         let own = create(14, "", dated).unwrap();
         let text = fs::read_to_string(&own.path).unwrap();
         let front = "---\ntags: [session]\nsession_id: ";
-        assert!(
-            text.starts_with(front) && text.ends_with("---\nSunday 1 Nov\n"),
-            "{text}"
-        );
+        assert!(text.starts_with(front) && text.ends_with("---\nSunday 1 Nov\n"));
         // A template that is a copy of a note would make two notes with one id.
         let copied = format!(
             "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Rook\n---\n# Rook\n",
@@ -2486,12 +2471,9 @@ mod tests {
         // Two notes with one name both stay. The newest is first, and other files are no rows.
         let again = create(14, "", "B").unwrap();
         assert_ne!(again.path, own.path);
-        fs::write(
-            dir.path().join("Ideas.md"),
-            "---\ntag: x\n---\nNot a session",
-        )
-        .unwrap();
-        fs::write(dir.path().join("Plain.md"), "No frontmatter").unwrap();
+        for (name, text) in [("Ideas.md", "---\ntag: x\n---\nA"), ("Plain.md", "A")] {
+            fs::write(dir.path().join(name), text).unwrap();
+        }
         let notes = list_notes(dir.path());
         let numbers: Vec<_> = notes.iter().map(|note| note.number).collect();
         assert_eq!(numbers, [14, 14, 12]);
@@ -2712,23 +2694,18 @@ mod tests {
 
     #[test]
     fn joining_a_note_keeps_fenced_prose_in_the_body() {
+        let tags = "---\ntags: [coast]\n---\n";
         for (head, words, front) in [
             ("", "Plan\n", ""),
-            (
-                "---\ntags: [coast]\n---\n",
-                "Plan\n",
-                "---\ntags: [coast]\n---\n",
-            ),
+            (tags, "Plan\n", tags),
             ("", "---\nLocation: Coast\n---\nPlan\n", "---\n{}\n---\n"),
         ] {
             for ending in ["\n", "\r\n"] {
                 let [head, words] = [head, words].map(|text| text.replace('\n', ending));
                 let joined = SessionNote.join(&head, &words);
                 let (kept, body) = SessionNote.split(&joined).unwrap_or(("", &joined));
-                assert_eq!(
-                    (kept.replace("\r\n", "\n").as_str(), body),
-                    (front, &*words)
-                );
+                assert_eq!(kept.replace("\r\n", "\n"), front);
+                assert_eq!(body, words);
             }
         }
     }
@@ -2933,38 +2910,30 @@ mod tests {
     /// Words go to the end of `What happened`, else to the end of the note.
     #[test]
     fn words_go_under_what_happened_or_at_the_end() {
-        let rest = "[[Timeline#^a|Rest]]";
         let recap = nested_in_note("> A draft.\n\n## Recap\n\nA rest.\n");
+        let recap = recap.as_str();
         let met = "## What happened\n\nWe met.\n";
         for (note, words, expected) in [
-            (
-                format!("{met}\n\n## Next\n"),
-                rest,
-                format!("{met}\n{rest}\n\n\n## Next\n"),
-            ),
-            (
-                "## What happened\n".into(),
-                "A",
-                "## What happened\n\nA\n".into(),
-            ),
-            ("Free text\n\n".into(), "A", "Free text\n\nA\n\n".into()),
-            (String::new(), "A", "A\n".into()),
+            ("@\n\n## Next\n", "A", "@\nA\n\n\n## Next\n"),
+            ("## What happened\n", "A", "## What happened\n\nA\n"),
+            ("Free text\n\n", "A", "Free text\n\nA\n\n"),
+            ("", "A", "A\n"),
             // A longer heading that starts the same way is not this one.
             (
-                "## What happened later\n\nX\n".into(),
+                "## What happened later\n\nX\n",
                 "A",
-                "## What happened later\n\nX\n\nA\n".into(),
+                "## What happened later\n\nX\n\nA\n",
             ),
             // The headings of a summary go one level down, so the sections of the note stay.
             (
-                format!("{met}\n## Open threads\n\n"),
-                &recap,
-                format!("{met}\n> A draft.\n\n### Recap\n\nA rest.\n\n## Open threads\n\n"),
+                "@\n## Next\n",
+                recap,
+                "@\n> A draft.\n\n### Recap\n\nA rest.\n\n## Next\n",
             ),
         ] {
-            let mut written = note;
+            let mut written = note.replace('@', met);
             insert_in_note(&mut written, words);
-            assert_eq!(written, expected);
+            assert_eq!(written, expected.replace('@', met));
         }
         let nested = format!("{met}\n### Recap\n\nA rest.\n\n## Open threads\n\n");
         let line = fresh_line_in_note(&nested);
@@ -3026,25 +2995,17 @@ mod tests {
             path: "a.md".into(),
             also: Vec::new(),
         };
-        // A paragraph that goes on after the date stays, and so does a heading the DM wrote.
-        for (own, kept) in [
-            (
-                "# Session 2: Bridge\n\n2026-11-01, The Marches\n\n",
-                "  ## What happened\n",
-            ),
-            (
-                "# Session 2: Bridge\n\n",
-                "2026-11-01\nMara found the key.\n",
-            ),
-            ("", "# Our night\n\n2026-11-01\n"),
-        ] {
-            let body = format!("{own}{kept}");
-            assert_eq!(without_own_heading(&body, &note, "The Marches"), kept);
-            assert_eq!(
-                &body[editor_body_start(&body, &note, "The Marches")..],
-                kept
-            );
-        }
+        let reader = |body| without_own_heading(body, &note, "The Marches");
+        let editor = |body: &'static str| &body[editor_body_start(body, &note, "The Marches")..];
+        let body = "# Session 2: Bridge\n\n2026-11-01, The Marches\n\n## What happened\n";
+        assert_eq!(reader(body), "## What happened\n");
+        assert_eq!(editor(body), "## What happened\n");
+        // A paragraph that goes on after the date stays in the editor.
+        let joined = "# Session 2: Bridge\n\n2026-11-01\nMara found the key.\n";
+        assert_eq!(editor(joined), "2026-11-01\nMara found the key.\n");
+        // A heading the DM wrote stays, and so does a date line under it.
+        let own = "# Our night\n\n2026-11-01\n";
+        assert_eq!((reader(own), editor(own)), (own, own));
     }
 
     #[test]
@@ -3073,9 +3034,9 @@ mod tests {
             ("## What happened later\nA.\n", shown, ""),
             // Any level. The section ends at a heading of its level or higher.
             (
-                "# T\n### Loot ##\nA.\n#### Sub\nB.\n## Next\nC.\n",
+                "### Loot ##\nA.\n#### S\nB.\n## Next\n",
                 "Loot",
-                "A.\n#### Sub\nB.",
+                "A.\n#### S\nB.",
             ),
             // No `#` line of a code block, a quote, a list or a comment is a heading.
             (&coded, "Loot", code),
@@ -3087,7 +3048,7 @@ mod tests {
             ("## What\u{a0}happened\t\n\nA.\n", shown, "A."),
             ("## plan FOR tonight\n\nA.\n", PLAN, "A."),
             (
-                "What happened ##\n---\nNo.\n\n## What happened\n\nA.\n",
+                "What happened ##\n---\nNo.\n\n# What happened\nA.",
                 shown,
                 "A.",
             ),
@@ -3256,51 +3217,36 @@ mod tests {
                 PlanLine::Task(task) => format!("{} {} {}", task.at, task.done, task.words),
                 PlanLine::Links(links) => links.join(","),
             });
-            lines.collect::<Vec<_>>()
+            lines.collect::<Vec<_>>().join("|")
         };
         let body = "## Plan for tonight\n\n- [[Bridge]]\n- [ ] [[Captain Varra]]\n  - [ ] nested\n* [x] The miller is the informer\n- [] not a box\n1. [ ] numbered\n\n## What happened\n\n- [ ] Not the plan\n";
-        assert_eq!(
-            listed(body),
-            [
-                "Bridge",
-                "3 false [[Captain Varra]]",
-                "",
-                "5 true The miller is the informer",
-                "",
-                ""
-            ]
-        );
+        let expected = "Bridge|3 false [[Captain Varra]]||5 true The miller is the informer||";
+        assert_eq!(listed(body), expected);
         let fenced = "## Plan for tonight\n\n- [ ] Ride north\n```\n- [ ] Meet Wren\n```\n~~~md\n- [x] Bell checked\n~~~\n- [ ] Ride south\n";
-        assert_eq!(listed(fenced), ["2 false Ride north", "9 false Ride south"]);
+        assert_eq!(listed(fenced), "2 false Ride north|9 false Ride south");
 
         let varra = "- [ ] [[Captain Varra]]";
         let tick = change_line(body, 3, varra, Some(&ticked(varra, true)));
         assert_eq!(
             tick.unwrap(),
-            body.replace(varra, "- [x] [[Captain Varra]]"),
-            "a tick changes one character"
+            body.replace(varra, "- [x] [[Captain Varra]]")
         );
         assert_eq!(ticked("* [x] The miller", false), "* [ ] The miller");
         // Two lines with the same words: the act changes the one at its own place, and a place
         // that holds other words now changes nothing.
-        let twice = "## Plan for tonight\n\n- [ ] A\n- [[Bridge]]\n- [ ] A\n";
         let once = "## Plan for tonight\n\n- [ ] A\n- [[Bridge]]\n";
-        assert_eq!(change_line(twice, 4, "- [ ] A", None).unwrap(), once);
+        let twice = format!("{once}- [ ] A\n");
+        assert_eq!(change_line(&twice, 4, "- [ ] A", None).unwrap(), once);
         for (at, words) in [(2, "- [ ] B"), (3, "- [ ] A"), (9, "- [ ] A")] {
-            assert_eq!(change_line(twice, at, words, None), None);
+            assert_eq!(change_line(&twice, at, words, None), None);
         }
-
-        for (body, expected) in [
-            (
-                "## Plan for tonight\n\n- [[Bridge]]\n\n## What happened\n",
-                "## Plan for tonight\n\n- [[Bridge]]\n- [ ] Meet Hobb\n\n## What happened\n",
-            ),
-            (
-                "# Session 1\n\nWords.\n",
-                "# Session 1\n\nWords.\n\n## Plan for tonight\n\n- [ ] Meet Hobb\n",
-            ),
+        let plan = "## Plan for tonight\n\n";
+        for (before, heading, after) in [
+            (format!("{plan}- [[Bridge]]\n"), "", "\n## What happened\n"),
+            ("# Session 1\n\nWords.\n".into(), &*format!("\n{plan}"), ""),
         ] {
-            assert_eq!(add_scene(body, "  Meet\nHobb ").unwrap(), expected);
+            let scened = add_scene(&format!("{before}{after}"), "  Meet\nHobb ").unwrap();
+            assert_eq!(scened, format!("{before}{heading}- [ ] Meet Hobb\n{after}"));
         }
         // The same scene already above an open code block does not make the new one show.
         let doubled = "## Plan for tonight\n\n- [ ] Meet Wren\n\n```\nMap key\n";

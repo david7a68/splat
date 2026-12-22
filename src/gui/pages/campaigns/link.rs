@@ -4,9 +4,7 @@ use crate::gui::pages::encounters::settings as forms;
 use crate::gui::pages::settings::{self, campaign_list};
 use crate::gui::theme::{Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
-};
+use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window};
 
 fn scope() -> kit::UndoScope {
     kit::UndoScope::new("campaign-link")
@@ -117,7 +115,7 @@ fn folder(
         timeline,
         ..
     } = &mut root.app;
-    let (state, text, disabled, focus, messages) = if let Some(k) = kind {
+    let (row, text, disabled, focus, messages) = if let Some(k) = kind {
         let Some(row) = encounters.folder_row(k, active) else {
             return block
                 .field(kit::status(&kit::Status::new(
@@ -137,21 +135,20 @@ fn folder(
         let acts = encounters.settings_results(Some(k));
         lines.extend(forms::acts(results, &scope(), acts, cx));
         (
-            row.state,
+            Err(row.state),
             encounters.folder(k).unwrap_or_default().to_owned(),
             encounters.folder_locked(k),
             k == CombatFolder::Runs && encounters.take_run_folder_focus(),
             lines,
         )
     } else {
-        let Some((state, _)) = sessions.folder_row(timeline, lock) else {
-            return div().into_any_element();
-        };
+        let save = sessions.folder_save(timeline, lock);
+        let bar = kit::SaveBar::new(form.id(), "Save session folder", &save);
         let question = sessions.folder_question();
         let question = question.filter(|_| lock.is_none());
         let text = sessions.folder_text().to_owned();
         (
-            state,
+            Ok(bar),
             text,
             lock.is_some(),
             std::mem::take(&mut root.pages.campaigns.focus_session_folder),
@@ -213,23 +210,36 @@ fn folder(
         },
     );
     let owner = active.clone();
-    let save = kit::SaveRow::new(form, format!("Save {label}"), &state)
-        .shared_key(campaign_list::campaign_save(root) == Some(form))
-        .discard_locked(disabled)
-        .reason_said_above(kind.is_none() && disabled)
-        .on_save(kit::clicked(cx, move |r| {
-            let app = &mut r.app;
-            match kind {
-                None => app
-                    .sessions
-                    .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save),
-                Some(k) => app.encounters.save_folder(k, &owner),
-            }
-        }))
-        .on_discard(kit::clicked(cx, move |r| match kind {
-            None => r.app.sessions.discard_folder(),
-            Some(k) => r.app.encounters.discard_folder(k),
-        }));
+    let on_save = kit::clicked(cx, move |r| {
+        let app = &mut r.app;
+        match kind {
+            None => app
+                .sessions
+                .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save),
+            Some(k) => app.encounters.save_folder(k, &owner),
+        }
+    });
+    let on_discard = kit::clicked(cx, move |r| match kind {
+        None => r.app.sessions.discard_folder(),
+        Some(k) => r.app.encounters.discard_folder(k),
+    });
+    let has_key = campaign_list::campaign_save(root) == Some(form);
+    let save = match row {
+        Ok(bar) => {
+            let bar = bar.key(has_key).on_save(on_save);
+            let bar = match disabled {
+                true => bar,
+                false => bar.on_discard(on_discard),
+            };
+            bar.into_any_element()
+        }
+        Err(state) => kit::SaveRow::new(form, format!("Save {label}"), &state)
+            .shared_key(has_key)
+            .discard_locked(disabled)
+            .on_save(on_save)
+            .on_discard(on_discard)
+            .into_any_element(),
+    };
     let field = kit::v_flex().gap(XS).child(input).child(kit::help(help));
     kit::v_flex()
         .id(gpui::ElementId::Name(

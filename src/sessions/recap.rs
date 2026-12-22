@@ -375,45 +375,36 @@ mod tests {
 
         let marked = "**The last boat** left [port](gate.md) with [[Mara Vale|Mara]] and a *key*.";
         let plain = "The last boat left port with Mara and a key.";
-        let summary = |words: &str| recap_preview("", || Some(words.to_owned()));
-        assert_eq!(summary(marked).as_deref(), Some(plain));
+        let summary = recap_preview("", || Some(marked.to_owned()));
+        assert_eq!(summary.as_deref(), Some(plain));
+        let secret = "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n";
+        // `@`: the heading What happened. `^`: Recap of last time.
         for (body, shown) in [
-            (
-                "## Recap of last time\n\n## What happened\n\n- [[Timeline#^t-1|Rest]]\n\nWe rode.\n",
-                Some("We rode."),
-            ),
-            ("## What happened\n- [[Bridge]]\n", None),
+            ("^\n@\n- [[Timeline#^t-1|Rest]]\n\nWe rode.\n", "We rode."),
+            ("@\n- [[Bridge]]\n", ""),
             // A secret is only the DM's.
-            (
-                "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n",
-                None,
-            ),
-            (
-                "## What happened \nThe heron slept.\n\n## What happened\nThe kite flew.\n",
-                Some("The heron slept."),
-            ),
-            (
-                "What happened\n---\nThe heron slept.\n",
-                Some("The heron slept."),
-            ),
-            ("## What happened\n\n```\nNorth signal\n```\n", None),
-            ("```\nNorth signal\n```\n\nWe rode.\n", Some("We rode.")),
+            (secret, ""),
+            ("@ \nThe heron slept.\n\n@\nA kite.\n", "The heron slept."),
+            ("What happened\n---\nThe heron slept.\n", "The heron slept."),
+            ("@\n\n```\nNorth signal\n```\n", ""),
+            ("```\nNorth signal\n```\n\nWe rode.\n", "We rode."),
             // No plan and no older recap is the last session's line.
             (
-                "## Plan for tonight\n\n- [ ] Meet Wren\n\n## What happened\n\n## Plan for tonight\n\n- [ ] Ring\n\n## Recap of last time\n\nWe lost.\n\n## Open threads\n\nThe ferry is gone.\n",
-                Some("The ferry is gone."),
+                "## Plan for tonight\n- [ ] A\n\n@\n\n^\nB.\n\n## Open threads\n\nC.\n",
+                "C.",
             ),
-            (
-                "## Recap of last time\nWe won.\n\n## What happened\nWe ran.",
-                Some("We ran."),
-            ),
-            ("## Recap of last time\nWe won.\n\n## What happened\n", None),
+            ("^\nWe won.\n\n@\nWe ran.", "We ran."),
+            ("^\nWe won.\n\n@\n", ""),
         ] {
-            assert_eq!(recap_preview(body, || None).as_deref(), shown, "{body:?}");
-            let processed = recap_preview(body, || Some("The wolves came.".into()));
-            assert!(processed.is_some(), "{body:?}");
+            let body = body.replace("[[Timeline#^", "[[Timeline#%");
+            let body = body
+                .replace('@', "## What happened")
+                .replace('^', "## Recap of last time");
+            let body = &body.replace('%', "^");
+            let found = recap_preview(body, || None);
+            assert_eq!(found.unwrap_or_default(), shown, "{body:?}");
+            assert!(recap_preview(body, || Some("The wolves came.".into())).is_some());
         }
-        let secret = "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n";
         let context = recording_context("Session 1", secret, &["- Bridge Ambush".into()]);
         assert!(!context.contains("miller") && context.contains("- Bridge Ambush"));
     }
@@ -454,32 +445,28 @@ mod tests {
 
     #[test]
     fn read_plan_compacts_what_the_plan_shows_and_keeps_other_words() {
-        let id = Uuid::new_v4();
-        let mut group =
-            crate::encounter_run::RunGroup::empty(id, "Group.md".into(), "Ash Pack".into());
+        use crate::encounter_run::RunGroup;
+        let mut group = RunGroup::empty(Uuid::new_v4(), "Group.md".into(), "Ash Pack".into());
         group.side = "enemies".into();
         let groups = [std::sync::Arc::new(group)];
-        let fights = [PlanFight::unprepared(
-            Uuid::nil(),
-            "Bridge Ambush".into(),
-            String::new(),
-        )];
+        let fight = PlanFight::unprepared(Uuid::nil(), "Bridge Ambush".into(), String::new());
+        let read = |source: &str, beside| {
+            compact_plan_for_reading(source, std::slice::from_ref(&fight), &groups, beside)
+        };
+        let varra = "- [ ] [[Captain Varra]]\n- [x] The miller is the informer";
         for (links, count) in [
             ("- [[Bridge Ambush]]\n- [[Bridge Ambush]]", "2 fights"),
             ("- [[ash pack|The wolves]]", "1 group"),
             (
-                "- [[Bridge Ambush]]\n- [ ] [[Captain Varra]]\n- [x] The miller is the informer\n- [[Ash Pack]]",
+                &format!("- [[Bridge Ambush]]\n{varra}\n- [[Ash Pack]]"),
                 "1 fight, 1 group and 2 scenes",
             ),
         ] {
             let after = "## What happened\n\nWe reached the mill.\n";
             let recap = format!("## Recap of last time\n\n{links}\n\n");
             let source = format!("{recap}## Plan for tonight\n\n{links}\n\n{after}");
-            assert_eq!(
-                compact_plan_for_reading(&source, &fights, &groups, true),
-                format!("{recap}{after}")
-            );
-            let summary = compact_plan_for_reading(&source, &fights, &groups, false);
+            assert_eq!(read(&source, true), format!("{recap}{after}"));
+            let summary = read(&source, false);
             assert!(
                 summary.contains(&format!("{count}, in the plan")),
                 "{summary}"
@@ -493,10 +480,7 @@ mod tests {
             "- [ ] [[Bridge Ambush]]",
         ] {
             let source = format!("## Plan for tonight\n\n{lines}\n");
-            assert_eq!(
-                compact_plan_for_reading(&source, &fights, &groups, true),
-                source
-            );
+            assert_eq!(read(&source, true), source);
         }
     }
 }

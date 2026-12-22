@@ -308,6 +308,21 @@ fn history_opens_a_run_in_place() {
     shell.capture("encounter-history__02b-final-state__1200x800");
     shell.click(&open);
     assert!(!shell.has_target("Copy rewards"));
+    // A delete shows its result, and Undo puts the exact file back.
+    let (target, name) = shell.read_app(|app| {
+        let row = &app.encounters.saved_runs()[0];
+        (row.target(), row.encounter.clone())
+    });
+    let path = target.path.clone();
+    let before = std::fs::read(&path).unwrap();
+    shell.update_app(|app| {
+        let active = app.campaigns.active_campaign().unwrap();
+        use splat_encounters_ui::encounters::ListAction;
+        app.encounters.list_act(ListAction::Delete(target), &active);
+    });
+    assert!(!path.exists());
+    shell.click(&format!("Undo delete run “{name}”"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     let unread_run = |shell: &mut Shell| {
         let folder = shell.read_app(|app| {
             let campaign = app.campaigns.active_campaign().unwrap();

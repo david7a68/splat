@@ -53,10 +53,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
                     let crate::Splat {
                         sessions, timeline, ..
                     } = &mut root.app;
-                    if sessions
-                        .folder_row(timeline, lock)
-                        .is_some_and(|(state, _)| state.can_save())
-                    {
+                    if sessions.folder_save(timeline, lock).can_save() {
                         sessions.folder_act(timeline, crate::sessions::page::FolderAct::Save);
                     }
                 }
