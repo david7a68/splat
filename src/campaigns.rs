@@ -95,7 +95,7 @@ pub struct Campaigns {
     pub links: design::Acts<Self>,
     pub packages: design::Acts<Self>,
     pub package_refresh: Option<PathBuf>,
-    /// The campaign that the form just opened, until the DM goes on from it.
+    /// The campaign that the form opened, until another one is open.
     pub added: Option<Uuid>,
     pub wants_encounters: bool,
 }
@@ -1198,12 +1198,23 @@ mod tests {
         campaigns.reload_from_disk();
         assert_eq!(campaigns.all().len(), 2);
         assert_eq!(campaigns.active_campaign(), Some(healthy.clone()));
-        assert!(format!("{:?}", campaigns.error).contains("Campaign.md"));
+        let broken = campaigns.all()[0].id;
+        assert!(
+            campaigns
+                .manifest_error(broken)
+                .unwrap()
+                .contains("Campaign.md")
+        );
         std::fs::write(&path, &valid).unwrap();
         std::fs::write(path.with_file_name("Campaign copy.md"), &valid).unwrap();
         let reopened = Campaigns::at(settings);
         assert_eq!(reopened.active_campaign(), Some(healthy));
-        assert!(format!("{:?}", reopened.error).contains("Campaign copy.md"));
+        assert!(
+            reopened
+                .manifest_error(broken)
+                .unwrap()
+                .contains("Campaign copy.md")
+        );
     }
     #[test]
     fn deleted_campaign_manifest_needs_explicit_repair_and_keeps_held_choices() {
@@ -1226,7 +1237,12 @@ mod tests {
         campaigns.reload_from_disk();
         assert!(!path.exists());
         assert!(CampaignDocument::load(&campaign).is_err());
-        assert!(format!("{:?}", campaigns.error).contains("Campaign.md is missing"));
+        assert!(
+            campaigns
+                .manifest_error(campaign.id)
+                .unwrap()
+                .contains("Campaign.md is missing")
+        );
         assert!(campaigns.holds_manifest(campaign.id));
         let missing = campaigns.active_campaign().unwrap();
         assert_eq!(missing.dndbeyond_campaign_id, None);
