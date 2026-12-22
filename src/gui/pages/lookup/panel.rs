@@ -142,18 +142,14 @@ pub(crate) fn view(
     {
         column = column.child(Message::new(Tone::Error, error.clone()));
     }
-    if let Some(name) = lookup.discarded_name() {
-        use crate::design::outcome::{UndoStep, Verb, discarded_draft};
-        let label = UndoStep::of(Verb::Discard, name).label();
-        column = column.child(
-            Message::new(Tone::Info, discarded_draft(name).to_string()).action(kit::Undo::new(
-                &root.pages.lookup.undo_scope(),
-                None,
-                Button::quiet("lookup-undo-discard-npc", label).density(Density::Read),
-                kit::on_act(cx, |root| root.app.lookup.undo_discard_generated()),
-            )),
-        );
-    }
+    column = column.children(kit::acts(
+        "lookup-npc-result",
+        &root.pages.lookup.undo_scope(),
+        lookup.acts.newest_first(),
+        cx,
+        |root| &mut root.app.lookup,
+        |lookup| &mut lookup.acts,
+    ));
     if lookup.offers_results() && lookup.match_count() > 1 {
         let count = crate::design::count(lookup.match_count(), "result", "results");
         column = column.child(kit::button::flush_line([Button::quiet(

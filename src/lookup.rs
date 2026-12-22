@@ -1,6 +1,5 @@
 //! Lookup: search and read any entry beside the current page. One index covers the built-in
 //! rules, the packages and the campaign's own notes.
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,

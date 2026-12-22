@@ -1175,7 +1175,7 @@ fn back_and_forward_return_to_what_was_on_screen() {
     assert_eq!(place(&lookup), "Bay");
     lookup.go(Step::Back);
     assert_eq!(place(&lookup), "Veldrin", "Back passes a card that is gone");
-    assert_eq!(lookup.discarded_name(), Some("Tally"));
+    assert!(lookup.acts.of("npc").unwrap().words.contains("Tally"));
     lookup.open_position(qorvax);
     assert!(
         !lookup.can_step(Step::Forward),
@@ -1420,16 +1420,17 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     second.discard_generated();
     second.recover(&mut drafts);
     assert!(drafts.is_empty());
-    second.undo_discard_generated();
+    let discarded = second.acts.of("npc").unwrap().id;
+    crate::design::acts::undo(&mut second, |lookup| &mut lookup.acts, discarded);
     assert_eq!(second.generated_card(), held.as_ref());
     // A failed save keeps the NPC, and says why.
     second.edit_generated(|card| card.npc.name = "???".into());
     second.save_generated(&mut Default::default());
     assert!(second.npc.is_some() && second.here.create_error.is_some());
     second.discard_generated();
-    second.leave_campaign(Some(stranger.id));
+    second.leave_campaign();
     assert!(
-        second.discarded_name().is_none(),
+        second.acts.is_empty(),
         "the discarded NPC belongs to its campaign"
     );
 }

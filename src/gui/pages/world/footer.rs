@@ -46,11 +46,7 @@ pub(super) fn protect(root: &mut SplatRoot, note: Option<Uuid>) {
     app.world_notes.texts().set_drafts(drafts, used);
     app.world_page.files.npc_waits = [
         app.world_page.has_generated(),
-        app.lookup
-            .generated()
-            .map(|npc| npc.name.as_str())
-            .or(app.lookup.discarded_name())
-            .is_some(),
+        app.lookup.npc.is_some() || !app.lookup.acts.is_empty(),
     ];
 }
 

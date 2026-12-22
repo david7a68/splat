@@ -3,7 +3,6 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use crate::Page;
-use crate::design::outcome::{UndoStep, Verb};
 use crate::fixtures::Seed;
 use crate::gui::harness::{Query, Shell};
 use crate::gui::kit::npc_card::UNDO_REROLL;
@@ -17,7 +16,7 @@ fn rows(lookup: &Lookup) -> Vec<ResultRow> {
 }
 
 fn undo_create(name: &str) -> String {
-    UndoStep::of(Verb::Create, name).label()
+    format!("Undo create {name}")
 }
 
 fn held(shell: &mut Shell) -> splat_content_ui::npc_generator::Generated {
@@ -312,7 +311,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     shell.update_app(|app| app.lookup.show_generated());
     shell.click("id:lookup-discard-npc");
     assert!(shell.read(|root| root.app.lookup.generated().is_none()));
-    let undo_discard = UndoStep::of(Verb::Discard, name.clone()).label();
+    let undo_discard = format!("Undo discard of {name}");
     shell.press("ctrl-t ctrl-t");
     shell.click(&undo_discard);
     assert_eq!(held(&mut shell), made);
@@ -361,7 +360,7 @@ fn an_unsaved_npc_is_held_until_the_dm_ends_it() {
     assert_eq!(held(&mut shell), made);
     shell.click("id:lookup-discard-npc");
     choose_other_campaign(&mut shell);
-    assert!(shell.read_app(|app| app.lookup.discarded_name().is_none()));
+    assert!(shell.read_app(|app| app.lookup.acts.is_empty()));
 }
 
 #[test]
@@ -508,7 +507,7 @@ fn a_new_note_keeps_its_place_and_its_undo() {
             Some(&written)
         );
     }
-    shell.update_app(|app| app.lookup.undo_discard_generated());
+    shell.click("Undo discard of Boatman");
     assert_eq!(held(&mut shell).name, "Boatman");
     shell.click("id:lookup-save-npc");
     shell.update_app(|app| app.lookup.open_id(id));

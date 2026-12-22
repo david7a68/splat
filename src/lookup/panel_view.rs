@@ -209,7 +209,7 @@ pub struct Lookup {
     pub focus_search: SearchFocus,
     pub reader: Reader,
     pub npc: Option<OpenCard<GeneratedCard>>,
-    discarded: Option<GeneratedCard>,
+    pub acts: design::Acts<Lookup>,
     index: Option<Arc<ContentIndex>>,
     pub error: Option<String>,
     campaign: Option<Campaign>,
@@ -291,7 +291,7 @@ impl Lookup {
         let active = campaigns.active_campaign();
         let id = active.as_ref().map(|campaign| campaign.id);
         if self.campaign.as_ref().map(|campaign| campaign.id) != id {
-            self.leave_campaign(id);
+            self.leave_campaign();
         }
         self.campaign = active;
         let scope = Some((id, campaigns.modules().iter().map(|m| m.id).collect()));
@@ -370,8 +370,8 @@ impl Lookup {
         self.files_written(Changed::Everything);
     }
 
-    fn leave_campaign(&mut self, to: Option<Uuid>) {
-        self.discarded.take_if(|card| Some(card.campaign) != to);
+    fn leave_campaign(&mut self) {
+        self.acts.clear();
         if self.load.scope.is_some() {
             self.index = None;
             self.error = None;
@@ -1411,7 +1411,7 @@ impl Lookup {
 
     fn hold(&mut self, card: GeneratedCard) {
         self.npc = Some(OpenCard::new(card));
-        self.discarded = None;
+        self.acts.clear();
         self.here.create_error = None;
     }
 
@@ -1452,19 +1452,19 @@ impl Lookup {
 
     pub fn discard_generated(&mut self) {
         self.here.create_error = None;
-        if let Some(card) = self.npc.take() {
-            self.discarded = Some(card.into_current());
-        }
-    }
-
-    pub fn discarded_name(&self) -> Option<&str> {
-        self.discarded.as_ref().map(|card| card.npc.name.as_str())
-    }
-
-    pub fn undo_discard_generated(&mut self) {
-        if let Some(card) = self.discarded.take() {
-            self.keep_generated(card);
-        }
+        let Some(card) = self.npc.take().map(OpenCard::into_current) else {
+            return;
+        };
+        let name = card.npc.name.clone();
+        self.acts.done(
+            "npc",
+            format!("Discarded the draft of “{name}”."),
+            format!("Undo discard of {name}"),
+            move |lookup| {
+                lookup.keep_generated(card.clone());
+                Ok(())
+            },
+        );
     }
 }
 
