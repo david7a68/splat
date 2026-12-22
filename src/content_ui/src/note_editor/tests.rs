@@ -531,11 +531,11 @@ fn a_task_box_changes_one_byte() {
 #[test]
 fn a_selection_follows_a_write() {
     let old = "The scout reached the red tower at noon.\n";
-    for (words, now) in [("noon", "noon"), ("ower at noon", "")] {
+    for (words, now) in [("reached", "reached"), ("ower at noon", "")] {
         let mut doc = Doc::new(old);
         let at = old.find(words).unwrap();
         doc.model.set_selection(select(at..at + words.len(), true));
-        let new = old.replace("red tower", "mill");
+        let new = old.replace("scout", "guard").replace("red tower", "mill");
         doc.words.own_words(&new, None);
         doc.follow();
         let selection = doc.model.selection().unwrap();

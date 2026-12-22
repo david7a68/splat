@@ -43,27 +43,42 @@ impl Change {
     }
 }
 
-pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
-    let lines = |words| str::split_inclusive(words, '\n').collect::<Vec<_>>();
-    let (a, b) = (lines(old), lines(new));
-    let bytes = |lines: &[&str]| lines.iter().map(|line| line.len()).sum::<usize>();
-    let deadline = Instant::now() + Duration::from_millis(100);
-    let (mut from, mut to) = (0, 0);
-    let mut changes = Vec::new();
-    for op in
-        similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline))
-    {
-        let (was, now) = (bytes(&a[op.old_range()]), bytes(&b[op.new_range()]));
+/// The ranges where two texts differ, by their `parts`.
+fn hunks(old: &str, new: &str, parts: fn(&str) -> Vec<&str>) -> Vec<[Range<usize>; 2]> {
+    let (a, b) = (parts(old), parts(new));
+    let end =
+        |from: usize, parts: &[&str]| from + parts.iter().map(|part| part.len()).sum::<usize>();
+    let deadline = Some(Instant::now() + Duration::from_millis(100));
+    let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, deadline);
+    let (mut was, mut now) = (0..0, 0..0);
+    let mut hunks = Vec::new();
+    for op in ops {
+        was = was.end..end(was.end, &a[op.old_range()]);
+        now = now.end..end(now.end, &b[op.new_range()]);
         if op.tag() != similar::DiffTag::Equal {
-            let (prefix, suffix) = common(&old[from..from + was], &new[to..to + now]);
+            hunks.push([was.clone(), now.clone()]);
+        }
+    }
+    hunks
+}
+
+/// The changed words of the changed lines.
+pub fn changes_between(old: &str, new: &str) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for [was, now] in hunks(old, new, |text| text.split_inclusive('\n').collect()) {
+        let (old, new) = (&old[was], &new[now.clone()]);
+        let words = hunks(old, new, |line| {
+            line.split_inclusive(|c: char| !c.is_alphanumeric())
+                .collect()
+        });
+        for [was, to] in words {
+            let (prefix, suffix) = common(&old[was.clone()], &new[to.clone()]);
             changes.push(Change {
-                at: to + prefix,
-                old: was - prefix - suffix,
-                new: now - prefix - suffix,
+                at: now.start + to.start + prefix,
+                old: was.len() - prefix - suffix,
+                new: to.len() - prefix - suffix,
             });
         }
-        from += was;
-        to += now;
     }
     changes
 }

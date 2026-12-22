@@ -147,7 +147,7 @@ impl Bench {
     fn load(&mut self, words: &str) {
         let now = {
             let mut draft = self.draft.borrow_mut();
-            draft.loaded(words);
+            draft.act(words);
             draft.snapshot()
         };
         let note = self.note.clone();
@@ -214,6 +214,10 @@ impl Bench {
     fn keys(&mut self, cases: &[(&str, &str, &str)]) {
         for (before, keys, after) in cases {
             self.set(before);
+            // A note that ends with a table opens its last cell, not the table's source.
+            let note = self.note.clone();
+            self.update(move |_, window, cx| note.move_to_end(window, cx));
+            self.select(unmark(before).1, false);
             self.press(keys);
             assert_eq!(self.marked(), *after, "{keys} on {before:?}");
             if !keys.contains(' ') && unmark(before).0 != unmark(after).0 {
@@ -795,7 +799,7 @@ fn the_pointer_places_selects_and_drags() {
     bench.expect_words(words);
     // The file already has the tick: the box on screen changes nothing.
     let ticked = words.replace("[ ]", "[x]");
-    bench.draft.borrow_mut().loaded(&ticked);
+    bench.draft.borrow_mut().act(&ticked);
     bench.click("Open task: Pay the ferryman");
     bench.expect_words(&ticked);
     // A press in the note takes the keyboard from another control.
