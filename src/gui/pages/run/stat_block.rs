@@ -5,7 +5,7 @@ use crate::encounter_run::{Participant, Run, view};
 use crate::gui::pages::reader::entry::{self, EntryView, Source};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::library::view::{NoLinks, RunValues};
-use crate::rolls::{self, ArmedView};
+use crate::rolls;
 use crate::state_context::StateContext;
 use gpui::{
     AnyElement, App, Context, ElementId, InteractiveElement, IntoElement, ParentElement,
@@ -129,10 +129,12 @@ pub(super) fn render(
     column
         .child(RunReader {
             view,
-            row: index,
-            armed: run.armed_view(),
-            inspired: run.can_buy_advantage(run.panel_row()),
-            changes: run.changes(index),
+            row: rolls::RunRow {
+                row: index,
+                armed: run.armed_view(),
+                inspired: run.can_buy_advantage(run.panel_row()),
+                changes: run.changes(index),
+            },
         })
         .into_any_element()
 }
@@ -208,34 +210,27 @@ pub(super) fn changes(p: &Participant, above_stat_block: bool) -> Option<AnyElem
 }
 
 /// The Reader's entry view as the run's row reads it. While it builds, the row is the roller in
-/// the app's state context (`rolls::set_roller`): its
+/// the app's state context (`rolls::set_run_row`): its
 /// tiles show their `Ctrl+n`, the armed action and the numbers the run rolls. A press inside it
 /// asks with the row as its roller, so the run rolls it (`Splat::route_rolls`); the same press in
 /// Lookup stays a preview.
 #[derive(IntoElement)]
 struct RunReader {
     view: EntryView,
-    row: usize,
-    armed: Option<ArmedView>,
-    inspired: bool,
-    changes: (i64, i64),
+    row: rolls::RunRow,
 }
 
 impl RenderOnce for RunReader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let ctx = host(cx);
-        let row = self.row;
+        let row = self.row.row;
         if let Some(ctx) = &ctx {
-            rolls::set_roller(ctx, Some(row));
-            rolls::set_armed(ctx, self.armed);
-            rolls::set_inspired(ctx, self.inspired);
-            rolls::set_changes(ctx, row, self.changes);
+            rolls::set_run_row(ctx, Some(self.row));
         }
         // The entry view builds its tiles now, while the row is the roller.
         let view = self.view.render(window, cx).into_any_element();
         if let Some(ctx) = &ctx {
-            rolls::set_roller(ctx, None);
-            rolls::set_inspired(ctx, false);
+            rolls::set_run_row(ctx, None);
         }
         div()
             .id("run-reader")
@@ -244,7 +239,7 @@ impl RenderOnce for RunReader {
             // up), the row becomes the roller again; the next frame's poll clears it.
             .capture_any_mouse_up(move |_, _, cx| {
                 if let Some(ctx) = host(cx) {
-                    rolls::set_roller(&ctx, Some(row));
+                    press_in(&ctx, row);
                 }
             })
             // Enter or Space on a tile, an ability number or a dice link does what its click
@@ -253,11 +248,19 @@ impl RenderOnce for RunReader {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space")
                     && let Some(ctx) = host(cx)
                 {
-                    rolls::set_roller(&ctx, Some(row));
+                    press_in(&ctx, row);
                 }
             })
             .child(view)
     }
+}
+
+fn press_in(ctx: &StateContext, row: usize) {
+    let row = rolls::RunRow {
+        row,
+        ..Default::default()
+    };
+    rolls::set_run_row(ctx, Some(row));
 }
 
 /// The app's state context, where rolls wait for the frame logic.
@@ -272,7 +275,7 @@ pub(super) fn poll(root: &mut SplatRoot, cx: &App) {
     let Some(ctx) = host(cx) else {
         return;
     };
-    rolls::set_roller(&ctx, None);
+    rolls::set_run_row(&ctx, None);
     if let Some(action) = rolls::take_armed_action(&ctx)
         && let Some(run) = root.app.encounters.run_mut()
     {

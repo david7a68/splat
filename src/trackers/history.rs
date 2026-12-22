@@ -1,11 +1,11 @@
 //! The history of each tracker and day mark, and the problems of the house rule notes.
 use super::view::result_words;
 use super::{
-    ChangeLookup, Definition, Refused, RestoreFault, Rules, Start, State, Trackers, ids, label,
-    ledger, place_name, removal, restore_op, touched_later, with_dependents,
+    ChangeLookup, Definition, Rules, Start, State, Trackers, checked_op, depends_on, ids, label,
+    ledger, place_name, removal, touched_later, with_dependents,
 };
 use crate::design::{Acts, count, signed};
-use ledger::{Action, Delta, Entry, Ledger, NoticeRef};
+use ledger::{Action, Delta, Entry, Ledger, NoticeRef, Op};
 use std::collections::HashMap;
 use std::slice::from_ref;
 use uuid::Uuid;
@@ -58,7 +58,7 @@ pub(super) fn rows(rules: &Rules, ledger: &Ledger, state: &State) -> HashMap<Str
         rows.entry(key.clone()).or_default().push(Row {
             entry: entry.clone(),
             words,
-            value: state.value_after(&entry.id),
+            value: state.effects.get(&entry.id).map(|effect| effect.value),
         });
     }
     rows
@@ -247,13 +247,9 @@ impl Trackers {
         let (undo, entries) = (format!("Undo delete {name}"), shown.entries.clone());
         store(self).done(object, words, undo, move |trackers| {
             let restored = trackers.commit(|rules, ledger, today| {
-                let op = restore_op(rules, today, ledger, placed.clone());
-                let op = op.map_err(|why| match why {
-                    RestoreFault::Stale(cause) => cause,
-                    RestoreFault::Dependent(name) => Refused::DependsOn(name),
-                })?;
+                let op = checked_op(rules, today, ledger, Op::Restore(placed.clone()))?;
                 match touched_later(&ledger.apply(&op)?, &entries, false) {
-                    Some(later) => Err(Refused::DependsOn(label(rules, ledger, from_ref(later)))),
+                    Some(later) => Err(depends_on(&label(rules, ledger, from_ref(later)))),
                     None => Ok(op),
                 }
             });

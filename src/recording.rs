@@ -1,9 +1,7 @@
-//! Audio capture for a session. The host's own recorder does the capture, as a child
-//! process: `pw-record`, then `parecord`, then `arecord`. It writes 16 kHz mono PCM, which
-//! is small enough for a long session and what speech services expect. The app reads the
-//! growing file to confirm that sound arrives, and the child stops if the app dies.
-//!
-//! Test builds never start a process or touch a microphone (see `Recorder::start`).
+//! Audio capture for a session. The host's own recorder writes 16 kHz mono PCM as a child process,
+//! and stops if the app dies. Test builds start no process and touch no microphone.
+use splat_campaign::file_batch::{self, wav};
+use splat_content::file_fault;
 use std::{
     fs,
     io::{self, Read, Seek, SeekFrom},
@@ -16,7 +14,7 @@ use std::{
 pub const SAMPLE_RATE: u32 = 16_000;
 const BYTES_PER_SECOND: u64 = SAMPLE_RATE as u64 * 2;
 /// A 16-bit peak below this is quiet room noise or a muted input.
-const SILENCE_PEAK: i32 = 180;
+const SILENCE_PEAK: u16 = 180;
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// A recorder buffers, so a file can pause briefly without anything being wrong.
 const STALLED_AFTER: Duration = Duration::from_secs(10);
@@ -24,7 +22,6 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 /// A table goes quiet often. Only this long a silence means the input can be wrong.
 const SILENT_AFTER: Duration = Duration::from_secs(60);
 const HEARD_FOR: Duration = Duration::from_secs(5);
-/// How far back from a part's limit to look for a quiet place to cut.
 const CUT_SEARCH_SECONDS: u64 = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,7 +29,6 @@ pub enum Tool {
     PwRecord,
     Parecord,
     Arecord,
-    /// Test builds only: a fixed file, and no process.
     #[cfg(any(test, feature = "test-support"))]
     Simulated,
 }
@@ -53,90 +49,52 @@ impl Tool {
         self != Self::Arecord
     }
 
-    fn command(self, input: Option<&str>, path: &Path) -> Command {
-        self.capture_command(input, Some(path))
-    }
-
-    /// A file gets WAV headers. The level check reads raw PCM from stdout only.
     fn capture_command(self, input: Option<&str>, path: Option<&Path>) -> Command {
-        let mut command = match self {
-            Self::PwRecord => {
-                let mut command = Command::new("pw-record");
-                command.args(["--rate", "16000", "--channels", "1", "--format", "s16"]);
-                if let Some(input) = input {
-                    // Without this, a missing input falls back to another microphone.
-                    command.arg("--target").arg(input);
-                    command.args(["--properties", "{ node.dont-fallback = true }"]);
-                }
-                command
-            }
-            Self::Parecord => {
-                let mut command = Command::new("parecord");
-                command.args([
-                    "--rate=16000",
-                    "--channels=1",
-                    "--format=s16le",
-                    if path.is_some() {
-                        "--file-format=wav"
-                    } else {
-                        "--raw"
-                    },
-                ]);
-                if let Some(input) = input {
-                    command.arg(format!("--device={input}"));
-                }
-                command
-            }
-            Self::Arecord => {
-                let mut command = Command::new("arecord");
-                command.args([
-                    "-q",
-                    "-f",
-                    "S16_LE",
-                    "-r",
-                    "16000",
-                    "-c",
-                    "1",
-                    "-t",
-                    if path.is_some() { "wav" } else { "raw" },
-                ]);
-                command
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            Self::Simulated => unreachable!("the simulated recorder starts no process"),
+        let wav = path.is_some();
+        let args = match self {
+            Self::Parecord if wav => "--rate=16000 --channels=1 --format=s16le --file-format=wav",
+            Self::Parecord => "--rate=16000 --channels=1 --format=s16le --raw",
+            Self::Arecord if wav => "-q -f S16_LE -r 16000 -c 1 -t wav",
+            Self::Arecord => "-q -f S16_LE -r 16000 -c 1 -t raw",
+            _ => "--rate 16000 --channels 1 --format s16",
         };
+        let mut command = host_command(self.name());
+        command.args(args.split(' '));
+        match (self, input) {
+            (Self::Parecord, Some(input)) => {
+                command.arg(format!("--device={input}"));
+            }
+            (Self::PwRecord, Some(input)) => {
+                // Without this, a missing input falls back to another microphone.
+                let stay = "{ node.dont-fallback = true }";
+                command.args(["--target", input, "--properties", stay]);
+            }
+            _ => {}
+        }
         if let Some(path) = path {
             command.arg(path);
         } else if self == Self::PwRecord {
-            // Otherwise stdout starts with an AU header, which sounds loud even in silence.
+            // Without `--raw`, stdout starts with a header that sounds loud even in silence.
             command.args(["--raw", "-"]);
         }
         command
     }
 
-    /// Read up to two seconds of sound on a worker. Even a device which opens
-    /// but never supplies samples must stop. Never write a recording or open a session.
+    /// A device can open and never supply samples, so this stops after three seconds.
     #[cfg(not(any(test, feature = "test-support")))]
     pub fn check_input(self, input: Option<&str>) -> Option<bool> {
         let mut command = self.capture_command(input, None);
         stop_with_parent(&mut command);
-        let mut child = command
-            .env_remove("LD_LIBRARY_PATH")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .ok()?;
+        let command = command.stdin(Stdio::null()).stderr(Stdio::null());
+        let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+        let mut stream = child.stdout.take()?;
         let (send, receive) = mpsc::channel();
-        if let Some(mut stream) = child.stdout.take() {
-            std::thread::spawn(move || {
-                let mut samples = vec![0; BYTES_PER_SECOND as usize * 2];
-                if stream.read_exact(&mut samples).is_ok() {
-                    let _ =
-                        send.send(amplitudes(&samples).any(|peak| i32::from(peak) >= SILENCE_PEAK));
-                }
-            });
-        }
+        std::thread::spawn(move || {
+            let mut samples = vec![0; BYTES_PER_SECOND as usize * 2];
+            if stream.read_exact(&mut samples).is_ok() {
+                let _ = send.send(amplitudes(&samples).any(|peak| peak >= SILENCE_PEAK));
+            }
+        });
         let result = receive.recv_timeout(Duration::from_secs(3)).ok();
         let _ = child.kill();
         let _ = child.wait();
@@ -149,18 +107,16 @@ impl Tool {
     }
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
+/// The development shell sets a library path to Nix, which host tools must not load.
 fn host_command(program: &str) -> Command {
     let mut command = Command::new(program);
-    // The development shell points this at Nix libraries, which host tools must not load.
     command.env_remove("LD_LIBRARY_PATH");
     command
 }
 
 pub fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|folder| folder.join(program).is_file())
-    })
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&paths).any(|folder| folder.join(program).is_file())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,17 +125,13 @@ pub struct Input {
     pub description: String,
 }
 
-/// `pactl list sources`, without anything that only captures what the computer plays.
 #[cfg(any(test, not(feature = "test-support")))]
 fn parse_sources(text: &str) -> Vec<Input> {
     let mut inputs: Vec<Input> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
+    for line in text.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix("Name: ") {
-            inputs.push(Input {
-                name: name.to_owned(),
-                description: name.to_owned(),
-            });
+            let (name, description) = (name.to_owned(), name.to_owned());
+            inputs.push(Input { name, description });
         } else if let Some(description) = line.strip_prefix("Description: ")
             && let Some(input) = inputs.last_mut()
         {
@@ -190,7 +142,6 @@ fn parse_sources(text: &str) -> Vec<Input> {
     inputs
 }
 
-/// What this computer can record with. It can block, so it runs on its own thread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Probe {
     pub tool: Option<Tool>,
@@ -198,29 +149,12 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// Keep the device key intact. Show the distinguishing part first, even in a narrow menu.
     pub(crate) fn label_inputs(&mut self) {
-        let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let all = self.inputs.clone();
         for input in &mut self.inputs {
-            groups
-                .entry(input.description.clone())
-                .or_default()
-                .push(input);
-        }
-        for group in groups.values_mut().filter(|group| group.len() > 1) {
-            group.sort_by(|a, b| a.name.cmp(&b.name));
-            let first = &group[0].name;
-            let last = &group[group.len() - 1].name;
-            let start = first
-                .bytes()
-                .zip(last.bytes())
-                .take_while(|(a, b)| a == b)
-                .enumerate()
-                .filter_map(|(i, (c, _))| matches!(c, b'.' | b'-' | b'_').then_some(i + 1))
-                .last()
-                .unwrap_or(0);
-            for input in group {
-                input.description = format!("{} · {}", &input.name[start..], input.description);
+            let same = |other: &&Input| other.description == input.description;
+            if all.iter().filter(same).count() > 1 {
+                input.description = format!("{} · {}", input.name, input.description);
             }
         }
     }
@@ -230,22 +164,14 @@ impl Probe {
 pub fn probe() -> mpsc::Receiver<Probe> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let tool = [
-            (Tool::PwRecord, "pw-record"),
-            (Tool::Parecord, "parecord"),
-            (Tool::Arecord, "arecord"),
-        ]
-        .into_iter()
-        .find_map(|(tool, program)| on_path(program).then_some(tool));
-        let inputs = host_command("pactl")
-            .env("LC_ALL", "C")
-            .args(["list", "sources"])
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| parse_sources(&String::from_utf8_lossy(&output.stdout)))
-            .unwrap_or_default();
+        let tools = [Tool::PwRecord, Tool::Parecord, Tool::Arecord];
+        let tool = tools.into_iter().find(|tool| on_path(tool.name()));
+        let mut pactl = host_command("pactl");
+        let pactl = pactl.env("LC_ALL", "C").args(["list", "sources"]);
+        let listed = pactl.stderr(Stdio::null()).output().ok();
+        let listed = listed.filter(|output| output.status.success());
+        let inputs = listed.map(|list| parse_sources(&String::from_utf8_lossy(&list.stdout)));
+        let inputs = inputs.unwrap_or_default();
         let _ = tx.send(Probe { tool, inputs });
     });
     rx
@@ -254,34 +180,26 @@ pub fn probe() -> mpsc::Receiver<Probe> {
 #[cfg(any(test, feature = "test-support"))]
 pub fn probe() -> mpsc::Receiver<Probe> {
     let (tx, rx) = mpsc::channel();
+    let input = |name: &str, description: &str| Input {
+        name: name.to_owned(),
+        description: description.to_owned(),
+    };
     let _ = tx.send(Probe {
         tool: Some(Tool::Simulated),
         inputs: vec![
-            Input {
-                name: "table.mic".into(),
-                description: "Table microphone".into(),
-            },
-            Input {
-                name: "desk.mic".into(),
-                description: "Desk microphone".into(),
-            },
+            input("table.mic", "Table microphone"),
+            input("desk.mic", "Desk microphone"),
         ],
     });
     rx
 }
 
-/// How the recording looks right now. Each state has words where the DM looks.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Health {
-    /// Just started. Nothing says yet whether sound arrives.
     Starting,
-    /// Sound in the last second.
     Hearing,
-    /// The file grows, but it has held only silence for a while. The input can be muted.
     Silent,
-    /// The file has not grown for some seconds.
     Stalled,
-    /// The recorder stopped by itself, with its own words if it gave any.
     Stopped(String),
 }
 
@@ -295,7 +213,6 @@ enum Capture {
         worker: std::thread::JoinHandle<()>,
         restart: Option<Restart>,
     },
-    /// The WAV has left the recorder.
     Done,
     #[cfg(any(test, feature = "test-support"))]
     Simulated,
@@ -303,16 +220,6 @@ enum Capture {
     Delayed(mpsc::Receiver<()>),
 }
 
-/// Keep the .wav suffix for the host tools and the recording list. After a crash the
-/// recording is still on that list. Only this private file ever reaches a recorder or
-/// the header repair. Its final name is a request, never a reservation.
-struct RecordingFile {
-    base: PathBuf,
-    private: tempfile::TempPath,
-    destination: PathBuf,
-}
-
-/// A result without audio still owns its recording name, both in the list and on disk.
 pub(crate) const EXTENSIONS: &[&str] = &[
     ".wav",
     ".transcript.md",
@@ -326,38 +233,43 @@ pub(crate) const EXTENSIONS: &[&str] = &[
 
 fn vacant_names(base: &Path) -> impl Iterator<Item = io::Result<PathBuf>> {
     let stem = base.file_stem().unwrap_or_default().to_string_lossy();
-    (1..=u64::MAX).filter_map(move |n| {
-        let name = if n == 1 {
-            stem.to_string()
+    (1_u64..).filter_map(move |n| {
+        let number = if n == 1 {
+            String::new()
         } else {
-            format!("{stem} ({n})")
+            format!(" ({n})")
         };
-        for suffix in EXTENSIONS {
-            match base.with_file_name(format!("{name}{suffix}")).try_exists() {
-                Ok(true) => return None,
-                Ok(false) => (),
-                Err(error) => return Some(Err(error)),
-            }
+        let named = |suffix: &str| base.with_file_name(format!("{stem}{number}{suffix}"));
+        let mut taken = EXTENSIONS.iter().map(|suffix| named(suffix).try_exists());
+        match taken.find(|taken| !matches!(taken, Ok(false))) {
+            Some(Ok(_)) => None,
+            Some(Err(error)) => Some(Err(error)),
+            None => Some(Ok(named(".wav"))),
         }
-        Some(Ok(base.with_file_name(format!("{name}.wav"))))
     })
+}
+
+/// Only the private file reaches a recorder or the header repair. Its final name is a request.
+struct RecordingFile {
+    base: PathBuf,
+    private: tempfile::TempPath,
+    destination: PathBuf,
 }
 
 impl RecordingFile {
     fn new(base: PathBuf) -> Result<Self, String> {
         let parent = base.parent().unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent).map_err(splat_content::file_fault::on_make_folder(parent))?;
-        let private = tempfile::Builder::new()
-            .prefix(".splat-recording-")
-            .suffix(".wav")
-            .tempfile_in(parent)
-            .map_err(splat_content::file_fault::on_write(&base))?
+        fs::create_dir_all(parent).map_err(file_fault::on_make_folder(parent))?;
+        let mut private = tempfile::Builder::new();
+        let private = private.prefix(".splat-recording-").suffix(".wav");
+        let private = private.tempfile_in(parent);
+        let private = private
+            .map_err(file_fault::on_write(&base))?
             .into_temp_path();
         let destination = vacant_names(&base)
             .next()
-            .transpose()
-            .map_err(splat_content::file_fault::on_write(&base))?
             .ok_or("No free recording name.")?;
+        let destination = destination.map_err(file_fault::on_write(&base))?;
         Ok(Self {
             base,
             private,
@@ -365,14 +277,14 @@ impl RecordingFile {
         })
     }
 
-    /// The child has closed its file. If a sync took the name, try the next numbered
-    /// name. On any other failure the private WAV itself stays in the recording list.
+    /// If a sync took the name, try the next one. On any other failure the private WAV itself
+    /// stays in the recording list.
     fn publish(&self) -> PathBuf {
         let _ = repair_header(&self.private);
         for path in vacant_names(&self.base).map_while(Result::ok) {
-            match splat_campaign::file_batch::move_new(&self.private, &path) {
+            match file_batch::move_new(&self.private, &path) {
                 Ok(()) => return path,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(_) => break,
             }
         }
@@ -380,8 +292,6 @@ impl RecordingFile {
     }
 }
 
-/// The input chosen when Record again was pressed. Only a retiring recorder can
-/// have a restart, and it returns it once, with its finished file.
 pub(crate) struct Restart {
     pub tool: Tool,
     pub input: Option<String>,
@@ -401,12 +311,7 @@ pub struct Recorder {
     size: u64,
     grew: Instant,
     heard: Instant,
-    /// When sound was last heard, on the frame clock (`crate::frame_clock`): `Hearing sound`
-    /// ends `HEARD_FOR` later by the frame clock, in the owner update (`expire`). `heard` stays
-    /// the wall clock for silence.
-    heard_at: f64,
-    /// `Hearing sound` stands: set when sound is heard, ended by `expire`.
-    hearing: bool,
+    hearing: Option<f64>,
     checked: Instant,
 }
 
@@ -425,61 +330,36 @@ fn stop_with_parent(command: &mut Command) {
     }
 }
 
-/// Why a recorder did not start: the call that failed, set where it failed, so the words name
-/// the file or the program that the system refused.
-#[derive(Debug)]
-enum StartFault {
-    /// The temporary file that keeps the recorder's own messages.
-    Log(std::io::Error),
-    /// The recorder program itself.
-    Program(std::io::Error),
-}
-
 impl Recorder {
-    /// Start a private capture beside the proposed path.
     pub fn start(tool: Tool, input: Option<&str>, path: PathBuf) -> Result<Self, String> {
         let file = RecordingFile::new(path)?;
         #[cfg(any(test, feature = "test-support"))]
         if tool == Tool::Simulated {
-            splat_campaign::file_batch::outside::write(
-                &file.private,
-                wav_bytes(&vec![1000_i16; SAMPLE_RATE as usize]),
-            )
-            .map_err(splat_content::file_fault::on_write(&file.destination))?;
+            let sound = wav_bytes(&vec![1000_i16; SAMPLE_RATE as usize]);
+            file_batch::outside::write(&file.private, sound)
+                .map_err(file_fault::on_write(&file.destination))?;
             let mut recorder = Self::with(Capture::Simulated, file);
             recorder.simulated_input = input.map(str::to_owned);
             return Ok(recorder);
         }
-        let command = tool.command(input, &file.private);
-        Self::spawn(command, file).map_err(|fault| match fault {
-            StartFault::Log(error) => {
-                splat_content::file_fault::FileFault::write("the recorder’s temporary log", &error)
-                    .message()
-            }
-            StartFault::Program(error) => splat_content::file_fault::program_fault(
-                &format!("{} did not start", tool.name()),
-                &error,
-            ),
-        })
+        Self::spawn(tool.capture_command(input, Some(&file.private)), file)
     }
 
-    fn spawn(mut command: Command, file: RecordingFile) -> Result<Self, StartFault> {
-        command.env_remove("LD_LIBRARY_PATH");
+    fn spawn(mut command: Command, file: RecordingFile) -> Result<Self, String> {
         stop_with_parent(&mut command);
-        let errors = tempfile::tempfile().map_err(StartFault::Log)?;
-        let log = errors.try_clone().map_err(StartFault::Log)?;
-        let child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(log)
-            .spawn()
-            .map_err(StartFault::Program)?;
+        let log = Path::new("the recorder’s temporary log");
+        let errors = tempfile::tempfile().map_err(file_fault::on_write(log))?;
+        let stderr = errors.try_clone().map_err(file_fault::on_write(log))?;
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let child = command.stderr(stderr).spawn().map_err(|error| {
+            let program = command.get_program().to_string_lossy();
+            file_fault::program_fault(&format!("{program} did not start"), &error)
+        })?;
         Ok(Self::with(Capture::Child { child, errors }, file))
     }
 
     fn with(capture: Capture, mut file: RecordingFile) -> Self {
-        // A failed start leaves no file. Once capture starts, a failed publication must
-        // never delete audio or a file that appeared at the old name after the move.
+        // Once capture starts, a failure must never delete audio.
         file.private.disable_cleanup(true);
         let now = Instant::now();
         Self {
@@ -491,8 +371,7 @@ impl Recorder {
             size: 0,
             grew: now,
             heard: now,
-            heard_at: crate::frame_clock::now(),
-            hearing: true,
+            hearing: Some(crate::frame_clock::now()),
             checked: now,
         }
     }
@@ -505,30 +384,21 @@ impl Recorder {
         &self.file.destination
     }
 
-    /// How much audio is in the file. It stops when the audio stops being saved, so that
-    /// a clock on screen cannot look healthy during a stall.
     pub fn seconds(&self) -> u64 {
-        self.size.saturating_sub(WAV_HEADER as u64) / BYTES_PER_SECOND
+        self.size.saturating_sub(WAV_HEADER) / BYTES_PER_SECOND
     }
 
-    /// Sound in the last few seconds, as of the last owner update (`expire`). It reads no clock.
     pub fn heard_just_now(&self) -> bool {
-        self.hearing
+        self.hearing.is_some()
     }
 
-    /// The owner update of `Hearing sound`, on every frame, outside `poll`'s wall-clock pause:
-    /// it ends `HEARD_FOR` after the last sound on the frame clock. While it stands, the frame
-    /// clock's time left, for a repaint at its end.
-    pub fn expire(&mut self) -> Option<std::time::Duration> {
-        if !self.hearing {
+    pub fn expire(&mut self) -> Option<Duration> {
+        let left = HEARD_FOR.as_secs_f64() - (crate::frame_clock::now() - self.hearing?);
+        if left <= 0.0 {
+            self.hearing = None;
             return None;
         }
-        if crate::frame_clock::passed(self.heard_at, HEARD_FOR) {
-            self.hearing = false;
-            return None;
-        }
-        let left = HEARD_FOR.as_secs_f64() - (crate::frame_clock::now() - self.heard_at);
-        Some(std::time::Duration::from_secs_f64(left.max(0.0)))
+        Some(Duration::from_secs_f64(left))
     }
 
     pub fn health(&self) -> &Health {
@@ -537,13 +407,16 @@ impl Recorder {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_health(&mut self, health: Health) {
-        self.heard = Instant::now();
-        self.heard_at = crate::frame_clock::now();
-        self.hearing = true;
+        self.hear(Instant::now());
         self.health = health;
     }
 
-    /// Look at the child and the file, about once a second.
+    fn hear(&mut self, now: Instant) {
+        self.heard = now;
+        self.hearing = Some(crate::frame_clock::now());
+        self.health = Health::Hearing;
+    }
+
     pub fn poll(&mut self) {
         let now = Instant::now();
         if now.duration_since(self.checked) < CHECK_EVERY {
@@ -558,17 +431,15 @@ impl Recorder {
                 let mut words = String::new();
                 let _ = errors.seek(SeekFrom::Start(0));
                 let _ = errors.read_to_string(&mut words);
-                let words = words.lines().last().unwrap_or_default().trim().to_owned();
-                self.health = Health::Stopped(if words.is_empty() {
-                    format!("The recorder ended: {status}.")
-                } else {
-                    words
-                });
+                let last = words.lines().last().map(str::trim);
+                let last = last.filter(|words| !words.is_empty()).map(str::to_owned);
+                let words = last.unwrap_or_else(|| format!("The recorder ended: {status}."));
+                self.health = Health::Stopped(words);
                 return;
             }
             Ok(None) => {}
             Err(error) => {
-                self.health = Health::Stopped(splat_content::file_fault::cause(&error));
+                self.health = Health::Stopped(file_fault::cause(&error));
                 return;
             }
         }
@@ -578,10 +449,7 @@ impl Recorder {
             self.grew = now;
             let peak = last_second_peak(self.path(), size);
             if peak.is_some_and(|peak| peak >= SILENCE_PEAK) {
-                self.heard = now;
-                self.heard_at = crate::frame_clock::now();
-                self.hearing = true;
-                self.health = Health::Hearing;
+                self.hear(now);
             } else if now.duration_since(self.heard) >= SILENT_AFTER {
                 self.health = Health::Silent;
             } else if self.health == Health::Stalled {
@@ -597,17 +465,11 @@ impl Recorder {
     }
 
     pub(crate) fn stalled(&self) -> bool {
-        !self.finishing() && matches!(self.health(), Health::Stalled | Health::Stopped(_))
+        !self.finishing() && matches!(self.health, Health::Stalled | Health::Stopped(_))
     }
 
     pub(crate) fn restarting(&self) -> bool {
-        matches!(
-            self.capture,
-            Capture::Finishing {
-                restart: Some(_),
-                ..
-            }
-        )
+        matches!(&self.capture, Capture::Finishing { restart, .. } if restart.is_some())
     }
 
     pub(crate) fn restart_after_stop(&mut self, next: Option<Restart>) {
@@ -624,64 +486,42 @@ impl Recorder {
         tx
     }
 
-    /// Ask for a stop. A slow child keeps its live row until the worker has reaped it.
-    /// Nothing can process, remove or repair a file the child is still writing.
+    /// A slow child keeps its live row: nothing can process or remove a file that it still writes.
     pub(crate) fn try_stop(&mut self) -> Option<Finished> {
         self.finish(false)
     }
 
-    /// A caller leaving the app waits for the child and publishes before returning.
     pub fn stop(mut self) -> PathBuf {
         self.finish(true).expect("a live recording").path
     }
 
     fn finish(&mut self, wait: bool) -> Option<Finished> {
-        let mut restart = None;
-        match std::mem::replace(&mut self.capture, Capture::Done) {
+        let (worker, restart) = match std::mem::replace(&mut self.capture, Capture::Done) {
             Capture::Child { mut child, .. } => {
                 interrupt(&mut child);
-                if wait {
-                    reap(child);
-                } else {
-                    self.capture = Capture::Finishing {
-                        worker: std::thread::spawn(move || reap(child)),
-                        restart: None,
-                    };
-                    return None;
-                }
+                (Some(std::thread::spawn(move || reap(child))), None)
             }
-            Capture::Finishing {
-                worker,
-                restart: next,
-            } => {
-                if !wait && !worker.is_finished() {
-                    self.capture = Capture::Finishing {
-                        worker,
-                        restart: next,
-                    };
-                    return None;
-                }
-                let _ = worker.join();
-                restart = next;
-            }
+            Capture::Finishing { worker, restart } => (Some(worker), restart),
             Capture::Done => return None,
             #[cfg(any(test, feature = "test-support"))]
-            Capture::Simulated => {}
+            Capture::Simulated => (None, None),
             #[cfg(test)]
             Capture::Delayed(rx) => {
-                self.capture = Capture::Finishing {
-                    worker: std::thread::spawn(move || {
-                        let _ = rx.recv_timeout(STOP_WAIT);
-                    }),
-                    restart: None,
-                };
-                return self.finish(wait);
+                let worker = std::thread::spawn(move || {
+                    let _ = rx.recv_timeout(STOP_WAIT);
+                });
+                (Some(worker), None)
             }
+        };
+        if let Some(worker) = worker {
+            if !wait && !worker.is_finished() {
+                self.capture = Capture::Finishing { worker, restart };
+                return None;
+            }
+            let _ = worker.join();
         }
-        Some(Finished {
-            path: self.file.publish(),
-            restart,
-        })
+        let path = self.file.publish();
+        Some(Finished { path, restart })
     }
 }
 
@@ -700,75 +540,58 @@ fn interrupt(child: &mut Child) {
     }
 }
 
-fn exited(child: &mut Child, limit: Duration) -> bool {
+fn reap(mut child: Child) {
     let waiting = Instant::now();
-    while matches!(child.try_wait(), Ok(None)) {
-        if waiting.elapsed() >= limit {
-            return false;
-        }
+    while matches!(child.try_wait(), Ok(None)) && waiting.elapsed() < STOP_WAIT {
         std::thread::sleep(Duration::from_millis(20));
     }
-    child.wait().is_ok()
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
-fn reap(mut child: Child) {
-    if !exited(&mut child, STOP_WAIT) {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
-
-fn last_second_peak(path: &Path, size: u64) -> Option<i32> {
+fn last_second_peak(path: &Path, size: u64) -> Option<u16> {
+    let start = size.saturating_sub(BYTES_PER_SECOND).max(WAV_HEADER);
+    // Stay on a sample boundary, counted from the end of a plain header.
+    let start = start + start % 2;
     let mut file = fs::File::open(path).ok()?;
-    let length = BYTES_PER_SECOND.min(size.saturating_sub(WAV_HEADER as u64)) & !1;
-    if length == 0 {
-        return None;
-    }
-    let start = (size - length).max(WAV_HEADER as u64);
-    // Stay on a sample boundary, counted from the end of a plain 44-byte header.
-    let start = start + (start - WAV_HEADER as u64) % 2;
     file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::with_capacity(length as usize);
-    file.take(length).read_to_end(&mut bytes).ok()?;
-    amplitudes(&bytes).max().map(i32::from)
+    let mut bytes = Vec::new();
+    file.take(BYTES_PER_SECOND).read_to_end(&mut bytes).ok()?;
+    amplitudes(&bytes).max()
 }
 
-/// Magnitudes of complete 16-bit PCM samples. A live recording can end mid-sample.
 fn amplitudes(bytes: &[u8]) -> impl Iterator<Item = u16> {
-    let (samples, _) = bytes.as_chunks::<2>();
-    samples
-        .iter()
-        .map(|&sample| i16::from_le_bytes(sample).unsigned_abs())
+    let samples = bytes.as_chunks::<2>().0.iter();
+    samples.map(|&sample| i16::from_le_bytes(sample).unsigned_abs())
 }
 
-const WAV_HEADER: usize = 44;
+const WAV_HEADER: u64 = 44;
 
-fn wav_header(data_length: u32, rate: u32, channels: u16, bits: u16) -> [u8; WAV_HEADER] {
+fn wav_header(data_length: u32, rate: u32, channels: u16, bits: u16) -> Vec<u8> {
     let align = channels * (bits / 8);
-    let mut header = [0; WAV_HEADER];
-    header[0..4].copy_from_slice(b"RIFF");
-    header[4..8].copy_from_slice(&(data_length + 36).to_le_bytes());
-    header[8..16].copy_from_slice(b"WAVEfmt ");
-    header[16..20].copy_from_slice(&16_u32.to_le_bytes());
-    header[20..22].copy_from_slice(&1_u16.to_le_bytes());
-    header[22..24].copy_from_slice(&channels.to_le_bytes());
-    header[24..28].copy_from_slice(&rate.to_le_bytes());
-    header[28..32].copy_from_slice(&(rate * u32::from(align)).to_le_bytes());
-    header[32..34].copy_from_slice(&align.to_le_bytes());
-    header[34..36].copy_from_slice(&bits.to_le_bytes());
-    header[36..40].copy_from_slice(b"data");
-    header[40..44].copy_from_slice(&data_length.to_le_bytes());
-    header
+    [
+        &b"RIFF"[..],
+        &(data_length + 36).to_le_bytes(),
+        b"WAVEfmt ",
+        &16_u32.to_le_bytes(),
+        &1_u16.to_le_bytes(),
+        &channels.to_le_bytes(),
+        &rate.to_le_bytes(),
+        &(rate * u32::from(align)).to_le_bytes(),
+        &align.to_le_bytes(),
+        &bits.to_le_bytes(),
+        b"data",
+        &data_length.to_le_bytes(),
+    ]
+    .concat()
 }
 
 pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
-    let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-    let mut bytes = wav_header(data.len() as u32, SAMPLE_RATE, 1, 16).to_vec();
-    bytes.extend(data);
+    let mut bytes = wav_header(samples.len() as u32 * 2, SAMPLE_RATE, 1, 16);
+    bytes.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
     bytes
 }
 
-/// Where a WAV file's sound is, whatever else its recorder put in the file.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     pub data_start: u64,
@@ -776,120 +599,106 @@ pub struct Layout {
     pub rate: u32,
     pub channels: u16,
     pub bits: u16,
-    /// The header gave the length as zero or past the file's end.
     pub header_wrong: bool,
-    data_length_offset: u64,
 }
+
+const HEAD: u64 = 64 * 1024;
 
 impl Layout {
     pub fn read(path: &Path) -> Result<Self, String> {
-        Self::of(
-            &mut fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?,
-            path,
-        )
+        let mut file = fs::File::open(path).map_err(file_fault::on_read(path))?;
+        Self::of(&mut file, path)
     }
 
-    /// The layout of the WAV bytes `file` reads, from its start to its end. `path` names the
-    /// file in a fault's words.
     fn of(file: &mut (impl Read + Seek), path: &Path) -> Result<Self, String> {
-        let fault = splat_content::file_fault::on_read(path);
+        let fault = file_fault::on_read(path);
         let size = file.seek(SeekFrom::End(0)).map_err(&fault)?;
         file.seek(SeekFrom::Start(0)).map_err(&fault)?;
-        let mut start = [0; 12];
-        file.read_exact(&mut start)
-            .map_err(|_| "The recording is too short to read.".to_owned())?;
-        if &start[0..4] != b"RIFF" || &start[8..12] != b"WAVE" {
+        let mut head = Vec::new();
+        file.take(HEAD).read_to_end(&mut head).map_err(&fault)?;
+        Self::parse(&head, size)
+    }
+
+    fn parse(head: &[u8], size: u64) -> Result<Self, String> {
+        let number = |at: usize, width: usize| {
+            let bytes = head.get(at..at + width)?.iter().rev();
+            Some(bytes.fold(0, |number, byte| number << 8 | u32::from(*byte)))
+        };
+        if head.len() < 12 {
+            return Err("The recording is too short to read.".into());
+        }
+        if !head.starts_with(b"RIFF") || &head[8..12] != b"WAVE" {
             return Err("The recording is not a WAV file.".into());
         }
         let mut format = None;
-        let mut position = 12;
-        while position + 8 <= size {
-            file.seek(SeekFrom::Start(position)).map_err(&fault)?;
-            let mut head = [0; 8];
-            file.read_exact(&mut head).map_err(&fault)?;
-            let length = u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
-            match &head[0..4] {
-                b"fmt " => {
-                    let mut body = [0; 16];
-                    file.read_exact(&mut body).map_err(&fault)?;
-                    format = Some((
-                        u16::from_le_bytes([body[0], body[1]]),
-                        u16::from_le_bytes([body[2], body[3]]),
-                        u32::from_le_bytes([body[4], body[5], body[6], body[7]]),
-                        u16::from_le_bytes([body[14], body[15]]),
-                    ));
+        let mut at = 12;
+        while let (Some(kind), Some(length)) = (head.get(at..at + 4), number(at + 4, 4)) {
+            at += 8;
+            if kind == b"fmt " {
+                format = Some(at);
+            } else if kind == b"data" {
+                let format = format.ok_or("The recording has no format before its sound.")?;
+                let field = |at, width| number(format + at, width).unwrap_or(0);
+                let (code, channels, rate, bits) =
+                    (field(0, 2), field(2, 2), field(4, 4), field(14, 2));
+                // 0xFFFE is the extensible form of the same PCM.
+                if !matches!(code, 1 | 0xFFFE) || bits == 0 || channels == 0 || rate == 0 {
+                    return Err("The recording is not plain PCM audio.".into());
                 }
-                b"data" => {
-                    let (code, channels, rate, bits) =
-                        format.ok_or("The recording has no format before its sound.")?;
-                    // 0xFFFE is the extensible form of the same PCM.
-                    if !matches!(code, 1 | 0xFFFE) || bits == 0 || channels == 0 || rate == 0 {
-                        return Err("The recording is not plain PCM audio.".into());
-                    }
-                    let data_start = position + 8;
-                    let rest = size - data_start;
-                    let header_wrong = length == 0 || length > rest;
-                    return Ok(Self {
-                        data_start,
-                        data_length: if header_wrong { rest } else { length },
-                        rate,
-                        channels,
-                        bits,
-                        header_wrong,
-                        data_length_offset: position + 4,
-                    });
-                }
-                _ => {}
+                let (data_start, length) = (at as u64, u64::from(length));
+                let rest = size - data_start;
+                let header_wrong = length == 0 || length > rest;
+                return Ok(Self {
+                    data_start,
+                    data_length: if header_wrong { rest } else { length },
+                    rate,
+                    channels: channels as u16,
+                    bits: bits as u16,
+                    header_wrong,
+                });
             }
-            position += 8 + length + (length & 1);
+            at += length.next_multiple_of(2) as usize;
         }
         Err("The recording has no sound in it.".into())
     }
 
     pub fn byte_rate(&self) -> u64 {
-        u64::from(self.rate) * u64::from(self.channels) * u64::from(self.bits / 8)
+        u64::from(self.rate) * self.block()
     }
 
     pub fn seconds(&self) -> u64 {
-        self.data_length / self.byte_rate().max(1)
+        self.data_length / self.byte_rate()
     }
 
     fn block(&self) -> u64 {
-        u64::from(self.channels) * u64::from(self.bits / 8)
+        (u64::from(self.channels) * u64::from(self.bits / 8)).max(1)
     }
 
-    /// Divide the sound into parts, each at most `seconds` long and `max_bytes` as a file.
-    /// A cut in a sentence loses words, so each cut goes to the quietest moment shortly
-    /// before the limit. The same file always gives the same parts, so a transcript resumes.
-    /// Parts are whole frames (`Part`): a trailing piece of a frame, which a cut-off recording
-    /// can end with, is no sound and is in no part's audio. It still counts where a cut is due,
-    /// as it always has: a saved transcript's part count is of these parts, and a resume that
-    /// counted otherwise would transcribe again over the DM's corrections.
+    /// A saved transcript counts these parts: the same file must always give the same ones.
     pub fn parts(&self, path: &Path, seconds: u64, max_bytes: u64) -> Result<Vec<Part>, String> {
-        let block = self.block().max(1);
-        let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER as u64));
+        let block = self.block();
+        let limit = (self.byte_rate() * seconds).min(max_bytes.saturating_sub(WAV_HEADER));
         let limit = (limit / block).max(1);
-        let frames = self.data_length / block;
-        let mut file = fs::File::open(path).map_err(splat_content::file_fault::on_read(path))?;
+        let mut file = fs::File::open(path).map_err(file_fault::on_read(path))?;
         let mut parts = Vec::new();
         let mut start = 0;
-        // Whether a cut is due is decided on the sound's bytes, the trailing piece too.
         while start * block < self.data_length {
-            if self.data_length - start * block <= limit * block {
-                parts.push(Part {
-                    start,
-                    length: frames - start,
-                });
+            let last = self.data_length - start * block <= limit * block;
+            let length = if last {
+                self.data_length / block - start
+            } else {
+                limit - self.quiet_offset(&mut file, path, start, limit)?
+            };
+            parts.push(Part { start, length });
+            if last {
                 break;
             }
-            let length = limit - self.quiet_offset(&mut file, path, start, limit)?;
-            parts.push(Part { start, length });
             start += length;
         }
         Ok(parts)
     }
 
-    /// How far before the limit to cut, in frames (`start` and `limit` are frames too).
+    /// Every number of `Part` and this one are in frames.
     fn quiet_offset(
         &self,
         file: &mut fs::File,
@@ -897,141 +706,89 @@ impl Layout {
         start: u64,
         limit: u64,
     ) -> Result<u64, String> {
-        let fault = splat_content::file_fault::on_read(path);
-        if self.bits != 16 {
-            return Ok(0);
-        }
+        let fault = file_fault::on_read(path);
         let block = self.block();
-        let (start, limit) = (start * block, limit * block);
-        let reach = (self.byte_rate() * CUT_SEARCH_SECONDS).min(limit / 2);
-        let reach = reach - reach % block;
-        let frame = (self.byte_rate() / 10).max(block);
-        let frame = frame - frame % block;
-        if reach < frame {
+        let reach = u64::from(self.rate) * CUT_SEARCH_SECONDS;
+        let reach = reach.min(limit / 2);
+        let step = (u64::from(self.rate) / 10).max(1);
+        if self.bits != 16 || reach < step {
             return Ok(0);
         }
-        file.seek(SeekFrom::Start(self.data_start + start + limit - reach))
-            .map_err(&fault)?;
-        let mut bytes = vec![0; reach as usize];
+        let from = self.data_start + (start + limit - reach) * block;
+        file.seek(SeekFrom::Start(from)).map_err(&fault)?;
+        let mut bytes = vec![0; (reach * block) as usize];
         file.read_exact(&mut bytes).map_err(&fault)?;
-        // The latest frame wins a tie, so that silence costs no length.
-        let quietest = bytes
-            .chunks_exact(frame as usize)
+        let steps = bytes.chunks_exact((step * block) as usize);
+        let loudness = steps.map(|samples| amplitudes(samples).map(u64::from).sum::<u64>());
+        // The latest one wins a tie, so that silence costs no length.
+        let quietest = loudness
             .enumerate()
-            .min_by_key(|(index, samples)| {
-                let loudness: u64 = amplitudes(samples).map(u64::from).sum();
-                (loudness, usize::MAX - index)
-            })
-            .map_or(0, |(index, _)| index as u64);
-        // Cut in the middle of the quiet frame. Each term is whole frames, so the cut is too.
-        Ok((reach - (quietest * frame + frame / 2 - (frame / 2) % block)) / block)
+            .min_by_key(|(at, sum)| (*sum, usize::MAX - at));
+        let quietest = quietest.map_or(0, |(at, _)| at as u64);
+        Ok(reach - quietest * step - step / 2)
     }
 
-    /// One part, as a complete WAV file of its own.
     pub fn read_part(&self, path: &Path, part: Part) -> Result<Vec<u8>, String> {
-        let fault = splat_content::file_fault::on_read(path);
+        let fault = file_fault::on_read(path);
         let mut file = fs::File::open(path).map_err(&fault)?;
-        let block = self.block().max(1);
-        let (start, length) = (part.start * block, part.length * block);
-        file.seek(SeekFrom::Start(self.data_start + start))
-            .map_err(&fault)?;
-        let mut bytes = wav_header(length as u32, self.rate, self.channels, self.bits).to_vec();
+        let (start, length) = (part.start * self.block(), part.length * self.block());
+        let start = SeekFrom::Start(self.data_start + start);
+        file.seek(start).map_err(&fault)?;
+        let mut bytes = wav_header(length as u32, self.rate, self.channels, self.bits);
         file.take(length).read_to_end(&mut bytes).map_err(&fault)?;
         Ok(bytes)
     }
 
-    /// When a part starts in the recording.
     pub fn seconds_at(&self, part: Part) -> u64 {
-        let rate = self.byte_rate().max(1);
-        (part.start * self.block().max(1) + rate / 2) / rate
+        (part.start * self.block() + self.byte_rate() / 2) / self.byte_rate()
     }
 }
 
-/// A stretch of a recording's sound, in whole frames (one sample of each channel) from the start
-/// of the sound. Only `Layout::parts` makes one, so no part starts or ends inside a sample:
-///
-/// ```compile_fail,E0451
-/// let _ = splat_sessions_ui::recording::Part { start: 0, length: 3 }; // <- three bytes: half a sample
-/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
     start: u64,
     length: u64,
 }
 
-impl Part {
-    /// How many frames the part holds.
-    pub fn frames(self) -> u64 {
-        self.length
-    }
-}
-
-/// Write the true lengths into a header that a recorder left wrong. The lengths are measured
-/// and written through one handle (`file_batch::wav`), so they reach only the file they were
-/// measured from: a recording that a sync puts at the path meanwhile keeps its bytes.
+/// Write the true lengths into a header that a recorder left wrong, only in the file that they
+/// were measured from.
 fn repair_header(path: &Path) -> Result<(), String> {
-    splat_campaign::file_batch::wav::repair_lengths(path, |file| {
+    wav::repair_lengths(path, |file| {
         let layout = Layout::of(file, path)?;
-        Ok((
-            (),
-            layout
-                .header_wrong
-                .then(|| splat_campaign::file_batch::wav::Lengths {
-                    riff: u32::try_from(layout.data_start - 8 + layout.data_length)
-                        .unwrap_or(u32::MAX),
-                    data_at: layout.data_length_offset,
-                    data: u32::try_from(layout.data_length).unwrap_or(u32::MAX),
-                }),
-        ))
+        let (start, length) = (layout.data_start, layout.data_length);
+        let number = |length| u32::try_from(length).unwrap_or(u32::MAX);
+        let lengths = wav::Lengths {
+            riff: number(start - 8 + length),
+            data_at: start - 4,
+            data: number(length),
+        };
+        Ok(((), layout.header_wrong.then_some(lengths)))
     })
 }
 
-/// The most bytes a recording with no audio has: a header, with room for extra chunks. A larger
-/// file is not read as empty, and stays.
-const EMPTY_AT_MOST: u64 = 64 * 1024;
-
-/// A recording file with no audio in it, as one check read it: its exact bytes (a few dozen).
-/// Its removal goes only while the file still holds them (`file_batch::write`), so audio that a
-/// sync puts at the path after the check stays.
 pub struct Empty {
     path: PathBuf,
     bytes: Vec<u8>,
 }
 
 impl Empty {
-    /// The file at `path`, when it holds no audio: no byte at all, or a WAV header that parses and
-    /// a data part with no whole frame. A file that does not parse, or is larger, is not empty and
-    /// stays. One open, and one read of at most `EMPTY_AT_MOST` bytes and one more (so a larger
-    /// file is known without reading it all). A missing file is not one.
+    /// A file that does not parse is not empty.
     pub fn check(path: &Path) -> Option<Self> {
         let mut bytes = Vec::new();
-        fs::File::open(path)
-            .ok()?
-            .take(EMPTY_AT_MOST + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() as u64 > EMPTY_AT_MOST {
-            return None;
-        }
-        // A recorder stopped before its first byte leaves a file with nothing in it.
-        if bytes.is_empty() {
-            return Some(Self {
-                path: path.to_owned(),
-                bytes,
-            });
-        }
-        let layout = Layout::of(&mut io::Cursor::new(&bytes), Path::new("")).ok()?;
-        let frame = u64::from(layout.channels) * u64::from(layout.bits).div_ceil(8);
-        (layout.data_length < frame.max(1)).then(|| Self {
-            path: path.to_owned(),
-            bytes,
-        })
+        let file = fs::File::open(path).ok()?;
+        file.take(HEAD + 1).read_to_end(&mut bytes).ok()?;
+        let size = bytes.len() as u64;
+        let empty = size <= HEAD
+            && (size == 0
+                || Layout::parse(&bytes, size).is_ok_and(|wav| wav.data_length < wav.block()));
+        let path = path.to_owned();
+        empty.then_some(Self { path, bytes })
     }
 
-    /// Removes the file while it holds the bytes the check read. Whether it went.
+    /// Remove the file while it holds the bytes that the check read: audio that a sync put at the
+    /// path since stays.
     pub fn remove(self) -> bool {
-        use splat_campaign::file_batch::remove_read;
-        remove_read(&self.path, &self.bytes).is_ok()
+        file_batch::remove_read(&self.path, &self.bytes).is_ok()
     }
 }
 
@@ -1228,11 +985,11 @@ mod tests {
                     }
                     let mut joined = Vec::new();
                     for &part in &parts {
-                        let samples = part.frames() as usize * frame;
+                        let samples = part.length as usize * frame;
                         let clip = layout.read_part(&path, part).unwrap();
                         assert_eq!(clip.len(), 44 + samples, "{case:?}");
                         assert!(clip.len() <= bytes, "{case:?}");
-                        assert!(part.frames() <= time_frames as u64, "{case:?}");
+                        assert!(part.length <= time_frames as u64, "{case:?}");
                         assert_eq!(
                             &clip[..44],
                             pcm16_header(rate, channels, samples).as_slice(),
@@ -1262,7 +1019,7 @@ mod tests {
         // Two complete stereo frames fit. The partial frame still made a second part
         // in a saved transcript's count. Its own WAV has no audio.
         let parts = layout.parts(&path, 1, 52).unwrap();
-        let frames: Vec<_> = parts.iter().copied().map(Part::frames).collect();
+        let frames: Vec<_> = parts.iter().copied().map(|part| part.length).collect();
         assert_eq!(frames, [2, 0]);
         assert_eq!(
             layout.read_part(&path, parts[1]).unwrap(),
@@ -1281,7 +1038,7 @@ mod tests {
         let parts = layout.parts(&path, 60, 24_000_000).unwrap();
         assert_eq!(parts.len(), 2);
         // One channel: a frame is a sample.
-        let cut = parts[0].frames();
+        let cut = parts[0].length;
         assert!(
             (16_000 * 50..16_000 * 51).contains(&cut),
             "cut at sample {cut}"
@@ -1298,7 +1055,7 @@ mod tests {
         let parts = layout.parts(&path, 60, 24_000_000).unwrap();
         // Within one 100 ms frame of the limit.
         let second = u64::from(SAMPLE_RATE);
-        assert!(parts[0].frames() >= 60 * second - second / 10);
+        assert!(parts[0].length >= 60 * second - second / 10);
     }
 
     #[test]

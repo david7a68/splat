@@ -2216,7 +2216,7 @@ fn session_recording_during_processing() {
             shell.update_and_notify(|root| {
                 root.app
                     .sessions
-                    .simulate_job(crate::processing::Progress::Writing {
+                    .simulate_job(crate::processing::Progress::Asking {
                         pass: crate::processing::Pass::Review,
                         seconds: 734,
                     });

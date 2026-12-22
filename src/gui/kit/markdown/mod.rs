@@ -1054,13 +1054,8 @@ impl RenderOnce for Markdown {
             },
             prose_measure: self.measure.filter(|_| self.wide_tables),
             table_width,
-            reader: crate::roll_table::Reader::new(
-                crate::state_context::Key::new("gpui_reader").with(format!("{:?}", self.id)),
-                self.rolls.or(self.note()).map_or(
-                    crate::roll_table::Document::HostWords,
-                    crate::roll_table::Document::Note,
-                ),
-            ),
+            reader: crate::state_context::Key::new("gpui_reader")
+                .with((format!("{:?}", self.id), self.rolls.or(self.note()))),
             kept: kept.clone(),
             version,
             presses: presses.clone(),

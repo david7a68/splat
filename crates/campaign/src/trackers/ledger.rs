@@ -1,17 +1,16 @@
-use serde::{Deserialize, Serialize};
+//! `Trackers.md`: one ordered list of acts in the campaign's root. Its one reader and writer.
+use super::LEDGER_CHANGED;
+use crate::file_batch::write;
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_yaml_ng::Value;
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 pub const FILE: &str = "Trackers.md";
-const VERSION: u32 = 1;
 
 fn version() -> u32 {
-    VERSION
+    1
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,6 +21,7 @@ pub struct Ledger {
     pub changes: Vec<Entry>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: BTreeMap<String, String>,
+    /// Keys this version does not know stay in the file.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -29,7 +29,7 @@ pub struct Ledger {
 impl Default for Ledger {
     fn default() -> Self {
         Self {
-            trackers_version: VERSION,
+            trackers_version: version(),
             changes: Vec::new(),
             notes: BTreeMap::new(),
             extra: BTreeMap::new(),
@@ -109,8 +109,7 @@ pub enum NoticeAct {
 }
 
 impl Serialize for NoticeAct {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(1))?;
         match self {
             Self::Roll(roll) => map.serialize_entry("roll", roll)?,
@@ -149,89 +148,59 @@ struct Fields {
 impl TryFrom<Fields> for Entry {
     type Error = String;
 
-    fn try_from(fields: Fields) -> Result<Self, String> {
-        let Fields {
-            id,
-            tracker,
-            instance,
-            add,
-            set,
-            was,
-            why,
-            notice,
-            roll,
-            row,
-            press,
-            done,
-            dismissed,
-            session,
-            event,
-            extra,
-        } = fields;
-        let action = match (tracker, notice) {
-            (Some(tracker), None) if !done && !dismissed => {
-                let amount = match (add, set, was) {
+    fn try_from(f: Fields) -> Result<Self, String> {
+        let change_only = f.instance.is_some()
+            || f.why.is_some()
+            || f.row.is_some()
+            || f.add.is_some()
+            || f.set.is_some()
+            || f.was.is_some();
+        let wrong = || {
+            let act =
+                "one tracker change (add or set), or one notice action (roll, done or dismissed)";
+            format!("Entry {} needs {act}.", f.id)
+        };
+        let action = match (f.tracker, f.notice) {
+            (Some(tracker), None) if !f.done && !f.dismissed => Action::Change(ValueChange {
+                tracker,
+                instance: f.instance,
+                amount: match (f.add, f.set, f.was) {
                     (Some(add), None, None) => Delta::Add { add },
                     (None, Some(set), was) => Delta::Set { set, was },
-                    _ => {
-                        return Err(format!(
-                            "Entry {id} needs either add or set. Only set can have was."
-                        ));
-                    }
-                };
-                let roll = match roll {
-                    Some(Roll::Dice(text)) => Some(text),
+                    _ => return Err(wrong()),
+                },
+                why: f.why,
+                roll: match f.roll {
                     None => None,
-                    Some(Roll::Table(_)) => {
-                        return Err(format!("Entry {id} needs a notice for a table roll."));
-                    }
-                };
-                Action::Change(ValueChange {
-                    tracker,
-                    instance,
-                    amount,
-                    why,
-                    roll,
-                    row,
-                })
-            }
-            (None, Some(notice))
-                if instance.is_none()
-                    && add.is_none()
-                    && set.is_none()
-                    && was.is_none()
-                    && why.is_none()
-                    && row.is_none() =>
-            {
-                let act = match (roll, done, dismissed) {
+                    Some(Roll::Dice(text)) => Some(text),
+                    Some(Roll::Table(_)) => return Err(wrong()),
+                },
+                row: f.row,
+            }),
+            (None, Some(notice)) if !change_only => {
+                let act = match (f.roll, f.done, f.dismissed) {
                     (Some(Roll::Table(roll)), false, false) => NoticeAct::Roll(roll),
                     (None, true, false) => NoticeAct::Done,
                     (None, false, true) => NoticeAct::Dismissed,
-                    _ => {
-                        return Err(format!(
-                            "Entry {id} needs one notice action. Choose roll, done or dismissed."
-                        ));
-                    }
+                    _ => return Err(wrong()),
                 };
                 Action::Notice { notice, act }
             }
-            _ => {
-                return Err(format!(
-                    "Entry {id} must be a tracker change or a notice action."
-                ));
-            }
+            _ => return Err(wrong()),
         };
         Ok(Entry {
-            id,
+            id: f.id,
             action,
-            press,
-            session,
-            event,
-            extra,
+            press: f.press,
+            session: f.session,
+            event: f.event,
+            extra: f.extra,
         })
     }
 }
 
+/// A notice's identity: the change that crossed a mark with the mark's value, or a day mark with
+/// the day it comes due on.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum NoticeRef {
@@ -274,35 +243,25 @@ impl Entry {
         amount: Delta,
         why: Option<String>,
     ) -> Self {
-        Entry {
+        let change = ValueChange {
+            tracker: tracker.to_owned(),
+            instance: line.map(str::to_owned),
+            amount,
+            why,
+            roll: None,
+            row: None,
+        };
+        Self {
             id: id.into(),
-            ..Self::new(Action::Change(ValueChange {
-                tracker: tracker.to_owned(),
-                instance: line.map(str::to_owned),
-                amount,
-                why,
-                roll: None,
-                row: None,
-            }))
+            ..Action::Change(change).into()
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_notice(id: impl Into<String>, notice: NoticeRef, act: NoticeAct) -> Self {
-        Entry {
-            id: id.into(),
-            ..Self::new(Action::Notice { notice, act })
-        }
-    }
-
-    pub(super) fn new(action: Action) -> Self {
         Self {
-            id: String::new(),
-            action,
-            press: None,
-            session: None,
-            event: None,
-            extra: BTreeMap::new(),
+            id: id.into(),
+            ..Action::Notice { notice, act }.into()
         }
     }
 
@@ -322,45 +281,42 @@ impl Entry {
 
     pub fn ended(&self) -> Option<&NoticeRef> {
         match &self.action {
-            Action::Notice {
-                notice,
-                act: NoticeAct::Done | NoticeAct::Dismissed,
-            } => Some(notice),
+            Action::Notice { notice, act } if !matches!(act, NoticeAct::Roll(_)) => Some(notice),
             _ => None,
         }
     }
 
     pub fn dismissed(&self) -> bool {
-        matches!(
-            self.action,
-            Action::Notice {
-                act: NoticeAct::Dismissed,
-                ..
-            }
-        )
+        matches!(&self.action, Action::Notice { act, .. } if *act == NoticeAct::Dismissed)
     }
 
     pub fn same_press(&self, other: &Entry) -> bool {
-        match (&self.press, &other.press) {
-            (Some(a), Some(b)) => a == b,
-            _ => self.id == other.id,
+        self.id == other.id || self.press.is_some() && self.press == other.press
+    }
+}
+
+impl From<Action> for Entry {
+    fn from(action: Action) -> Self {
+        Self {
+            id: String::new(),
+            action,
+            press: None,
+            session: None,
+            event: None,
+            extra: BTreeMap::new(),
         }
     }
 }
 
-pub(super) fn new_id(prefix: &str, id: Uuid) -> String {
-    let id = id.simple().to_string();
-    format!("{prefix}-{}", &id[id.len() - 8..])
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
+    /// An entry whose ID is already in the file is not added again.
     Append(Vec<Entry>),
     Remove(Vec<Entry>),
-    Restore(Placed),
+    /// Removed entries go back, each after the entry it followed then (`None`: at the top), in
+    /// the list's order.
+    Restore(Vec<(Option<Entry>, Entry)>),
 }
-
-pub type Placed = Vec<(Option<Entry>, Entry)>;
 
 impl Ledger {
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -369,15 +325,14 @@ impl Ledger {
         }
         let (front, _) = crate::note::split_note(text)
             .ok_or("Trackers.md has no properties block at its top.")?;
-        let value = properties(front)?;
-        let ledger: Self = serde_yaml_ng::from_value(value).map_err(|error| error.to_string())?;
-        let mut seen = std::collections::HashSet::new();
-        for entry in &ledger.changes {
-            if !seen.insert(entry.id.as_str()) {
-                return Err(format!("The ID {} is on two entries.", entry.id));
-            }
+        let ledger: Self =
+            serde_yaml_ng::from_value(properties(front)?).map_err(|error| error.to_string())?;
+        let mut seen = HashSet::new();
+        let mut entries = ledger.changes.iter();
+        match entries.find(|entry| !seen.insert(entry.id.as_str())) {
+            Some(entry) => Err(format!("The ID {} is on two entries.", entry.id)),
+            None => Ok(ledger),
         }
-        Ok(ledger)
     }
 
     pub fn render(&self, old: &str) -> Result<String, String> {
@@ -386,76 +341,47 @@ impl Ledger {
         Ok(format!("---\n{yaml}---\n{body}"))
     }
 
-    pub fn position_as_read(
-        &self,
-        entry: &Entry,
-        part: super::Part,
-    ) -> Result<Option<usize>, super::Refused> {
-        let at = self.changes.iter().position(|old| old.id == entry.id);
-        if at.is_some_and(|at| self.changes[at] != *entry) {
-            return Err(super::Refused::Changed(part));
-        }
-        Ok(at)
-    }
-
-    pub fn apply(&self, op: &Op) -> Result<Self, super::Refused> {
-        use super::{Part, Refused};
-        use std::collections::{HashMap, HashSet};
+    pub fn apply(&self, op: &Op) -> Result<Self, String> {
+        let changed = || Err(LEDGER_CHANGED.to_owned());
         let mut next = self.clone();
+        let mut held: HashMap<_, _> = self.changes.iter().map(|old| (&old.id, old)).collect();
         match op {
             Op::Append(entries) => {
-                let mut seen: HashSet<_> = self.changes.iter().map(|old| &old.id).collect();
-                next.changes.extend(
-                    entries
-                        .iter()
-                        .filter(|entry| seen.insert(&entry.id))
-                        .cloned(),
-                );
+                for entry in entries {
+                    if held.insert(&entry.id, entry).is_none() {
+                        next.changes.push(entry.clone());
+                    }
+                }
             }
             Op::Remove(entries) => {
-                let mut held: HashMap<_, _> =
-                    self.changes.iter().map(|old| (&old.id, old)).collect();
                 for entry in entries {
                     if held.remove(&entry.id).is_some_and(|old| old != entry) {
-                        return Err(Refused::Changed(Part::Entry));
+                        return changed();
                     }
                 }
                 next.changes.retain(|entry| held.contains_key(&entry.id));
             }
             Op::Restore(placed) => {
-                let mut held: HashMap<_, _> =
-                    self.changes.iter().map(|old| (&old.id, old)).collect();
-                let mut links = HashMap::new();
-                let mut previous = None;
-                for old in &self.changes {
-                    links.insert(previous, old);
-                    previous = Some(&old.id);
-                }
+                let mut missing = Vec::new();
                 for (after, entry) in placed {
-                    if let Some(&old) = held.get(&entry.id) {
-                        if old != entry {
-                            return Err(Refused::Changed(Part::Entry));
-                        }
-                        continue;
-                    }
-                    if let Some(after) = after {
-                        let old = held
-                            .get(&after.id)
-                            .ok_or(Refused::Gone(Part::EntryBefore))?;
-                        if *old != after {
-                            return Err(Refused::Changed(Part::EntryBefore));
-                        }
-                    }
-                    held.insert(&entry.id, entry);
-                    if let Some(following) = links.insert(after.as_ref().map(|e| &e.id), entry) {
-                        links.insert(Some(&entry.id), following);
+                    match held.get(&entry.id) {
+                        Some(old) if *old != entry => return changed(),
+                        Some(_) => {}
+                        None => missing.push((after.as_ref(), entry)),
                     }
                 }
+                let mut missing = missing.into_iter().peekable();
                 next.changes.clear();
-                let mut previous = None;
-                while let Some(&entry) = links.get(&previous) {
-                    next.changes.push(entry.clone());
-                    previous = Some(&entry.id);
+                for old in std::iter::once(None).chain(self.changes.iter().map(Some)) {
+                    next.changes.extend(old.cloned());
+                    let mut last = old;
+                    while let Some((_, entry)) = missing.next_if(|(after, _)| *after == last) {
+                        next.changes.push(entry.clone());
+                        last = Some(entry);
+                    }
+                }
+                if missing.next().is_some() {
+                    return changed();
                 }
             }
         }
@@ -463,24 +389,19 @@ impl Ledger {
     }
 }
 
-fn front_yaml(front: &str) -> &str {
-    let inner = front
-        .trim_start_matches('\u{feff}')
-        .strip_prefix("---")
-        .unwrap_or(front);
-    let inner = inner.trim_start_matches(['\r', '\n']);
-    inner.rsplit_once("---").map_or(inner, |(yaml, _)| yaml)
-}
-
+/// A ledger's properties have `trackers_version`. A note of the DM's with this name is no ledger,
+/// and is never written over.
 fn properties(front: &str) -> Result<Value, String> {
-    let value: Value =
-        serde_yaml_ng::from_str(front_yaml(front)).map_err(|error| error.to_string())?;
-    if value.get("trackers_version").is_none() {
-        return Err(
+    let inner = front.trim_start_matches('\u{feff}');
+    let inner = inner.strip_prefix("---").unwrap_or(front);
+    let yaml = inner.rsplit_once("---").map_or(inner, |(yaml, _)| yaml);
+    let value: Value = serde_yaml_ng::from_str(yaml).map_err(|error| error.to_string())?;
+    match value.get("trackers_version") {
+        Some(_) => Ok(value),
+        None => Err(
             "Trackers.md is not a tracker ledger: its properties have no trackers_version.".into(),
-        );
+        ),
     }
-    Ok(value)
 }
 
 pub fn is_ledger(file_name: &str, front: Option<&str>) -> bool {
@@ -491,15 +412,8 @@ pub fn path(campaign_root: &Path) -> PathBuf {
     campaign_root.join(FILE)
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Fault {
-    NotRead(String),
-    Refused(super::Refused),
-    NotSaved(String),
-}
-
 pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match fs::read(path) {
+    match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(splat_content::file_fault::on_read(path)(error)),
@@ -507,30 +421,24 @@ pub fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 
 pub fn parse_bytes(bytes: Option<&[u8]>) -> Result<Ledger, String> {
-    match bytes {
-        None => Ok(Ledger::default()),
-        Some(bytes) => Ledger::parse(&String::from_utf8_lossy(bytes)),
-    }
+    Ledger::parse(&String::from_utf8_lossy(bytes.unwrap_or_default()))
 }
 
+/// Read the file now, build the act from what it holds, and write the result as one atomic save.
+/// Returns the bytes now on disk and the list they hold, or why nothing was written.
 pub fn commit(
     path: &Path,
-    build: impl FnOnce(&Ledger) -> Result<Op, super::Refused>,
-) -> Result<(Vec<u8>, Ledger, Op), Fault> {
-    let before = read_bytes(path).map_err(Fault::NotRead)?;
-    let ledger = parse_bytes(before.as_deref()).map_err(Fault::NotRead)?;
-    let op = build(&ledger).map_err(Fault::Refused)?;
-    let next = ledger.apply(&op).map_err(Fault::Refused)?;
-    let old = before
-        .as_deref()
-        .map(String::from_utf8_lossy)
-        .unwrap_or_default();
-    let text = match next.render(&old) {
-        Ok(text) => text,
-        Err(error) => return Err(Fault::NotSaved(error)),
-    };
-    let written = crate::file_batch::write(path, before.as_deref(), text.as_bytes());
-    written.map_err(|why| Fault::NotSaved(why.words(path)))?;
+    build: impl FnOnce(&Ledger) -> Result<Op, String>,
+) -> Result<(Vec<u8>, Ledger, Op), String> {
+    let not_read = |error| format!("{FILE} cannot be read: {error}");
+    let not_saved = |error| format!("{FILE} was not saved: {error}");
+    let before = read_bytes(path).map_err(not_read)?;
+    let ledger = parse_bytes(before.as_deref()).map_err(not_read)?;
+    let op = build(&ledger)?;
+    let next = ledger.apply(&op)?;
+    let old = String::from_utf8_lossy(before.as_deref().unwrap_or_default());
+    let text = next.render(&old).map_err(not_saved)?;
+    write(path, before.as_deref(), text.as_bytes()).map_err(|why| not_saved(why.words(path)))?;
     Ok((text.into_bytes(), next, op))
 }
 
@@ -541,6 +449,7 @@ mod tests {
         reason = "a test writes its fixtures and outside changes in a temporary folder"
     )]
     use super::*;
+    use std::fs;
 
     const DESIGN: &str = "---\ntrackers_version: 1\nchanges:\n- id: c-1a2b3c4d\n  tracker: seals\n  for: Old Guard\n  add: 1\n  session: 070eca36-331c-46cc-b5a6-32a6e35265da\n- id: c-5e6f7a8b\n  tracker: favor\n  add: -1\n  use: u-77aa01\n  roll: \"1d6: [4]\"\n  row: A healing potion\n  event: t-08a07eb0ec\n- id: c-6f7a8b9c\n  notice: {change: c-1a2b3c4d, at: 1}\n  roll: {table: rival_track, for: Old Guard, value: 4, row: Takes a seal.}\n  session: 070eca36-331c-46cc-b5a6-32a6e35265da\n- id: c-7a8b9c0d\n  notice: {change: c-1a2b3c4d, at: 1}\n  done: true\n  session: 070eca36-331c-46cc-b5a6-32a6e35265da\n- id: c-8b9c0d1e\n  notice: {mark: month_end, day: 32}\n  dismissed: true\nnotes:\n  seals/Old Guard: Coming for the party\n---\n\nThe DM's own words.\n";
 
@@ -588,6 +497,8 @@ mod tests {
         let undone = once.apply(&Op::Remove(vec![entry.clone()])).unwrap();
         assert_eq!(undone, ledger);
         assert_eq!(undone.apply(&Op::Remove(vec![entry])).unwrap(), ledger);
+        // Remove's Undo puts entries back after the entry each followed, also after a newer
+        // act, and once only; it refuses when that entry or its own changed on disk.
         let second = ledger.changes[1].clone();
         let placed = vec![(Some(ledger.changes[0].clone()), second.clone())];
         let removed = once.apply(&Op::Remove(vec![second.clone()])).unwrap();
@@ -600,14 +511,10 @@ mod tests {
         gone = once.clone();
         edit(&mut gone.changes[1], 9);
         assert!(gone.apply(&Op::Restore(placed.clone())).is_err());
+        // The entry before it was edited on disk: the place it names is not the place read.
         let mut moved = removed.clone();
         edit(&mut moved.changes[0], 20);
-        assert_eq!(
-            moved.apply(&Op::Restore(placed)),
-            Err(crate::trackers::Refused::Changed(
-                crate::trackers::Part::EntryBefore
-            ))
-        );
+        assert!(moved.apply(&Op::Restore(placed)).is_err());
     }
 
     #[test]
@@ -616,14 +523,12 @@ mod tests {
         let path = path(dir.path());
         fs::write(&path, "---\nchanges: [\n---\n").unwrap();
         let fault = commit(&path, |_| Ok(Op::Append(Vec::new()))).unwrap_err();
-        assert!(matches!(fault, Fault::NotRead(_)), "{fault:?}");
+        assert!(fault.starts_with("Trackers.md cannot be read: "), "{fault}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "---\nchanges: [\n---\n");
+        // A note of the DM's with the ledger's name.
         let note = "---\ntags: [race]\n---\n\n# Trackers\n";
         fs::write(&path, note).unwrap();
-        assert!(matches!(
-            commit(&path, |_| Ok(Op::Append(Vec::new()))),
-            Err(Fault::NotRead(_))
-        ));
+        assert!(commit(&path, |_| Ok(Op::Append(Vec::new()))).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), note);
         for (was, invalid) in [
             ("add: 1", "add: 1\n  set: 2"),
@@ -636,18 +541,12 @@ mod tests {
             let text = DESIGN.replace(was, invalid);
             fs::write(&path, &text).unwrap();
             assert!(
-                matches!(
-                    commit(&path, |_| Ok(Op::Append(Vec::new()))),
-                    Err(Fault::NotRead(_))
-                ),
+                commit(&path, |_| Ok(Op::Append(Vec::new()))).is_err(),
                 "{invalid}"
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
         fs::write(&path, DESIGN.replace("c-5e6f7a8b", "c-1a2b3c4d")).unwrap();
-        assert!(matches!(
-            commit(&path, |_| Ok(Op::Append(Vec::new()))),
-            Err(Fault::NotRead(_))
-        ));
+        assert!(commit(&path, |_| Ok(Op::Append(Vec::new()))).is_err());
     }
 }
