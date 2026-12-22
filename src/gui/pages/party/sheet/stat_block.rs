@@ -406,17 +406,14 @@ impl<'a> Sheet<'a> {
             .child(kit::markdown::select::entry(part("text"), None))
             .child(text.max_w(READER_MEASURE))
             .child(kit::markdown::select::end());
+        let reveal = self.run && self.root.pages.party.reveals(&spell.key);
         let title = action_tile::spell_heading(name.clone(), level)
+            .relative()
+            .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
             .children(lookup)
             .child(close);
         let reader = action_tile::spell_reader(part("reader"), title, words);
-        let reader = if self.run {
-            let reveal = self.root.pages.party.reveals(&spell.key);
-            let reveal = reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least));
-            reader.relative().children(reveal)
-        } else {
-            reader.max_h(gpui::relative(0.4))
-        };
+        let reader = reader.when(!self.run, |reader| reader.max_h(gpui::relative(0.4)));
         kit::target(reader, "Spell reader").into_any_element()
     }
 
