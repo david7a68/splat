@@ -1216,393 +1216,169 @@ the first difference, with context above, and follows the draft as the DM types.
 
 ### Reader parts
 
-The Reader parts (`src/gui/kit/markdown/`, `src/gui/pages/reader/`) give every page its Markdown and entry
-views. Pressed links, rolls and roll tables go through the app's state context (`StateContext`, which
-`kit::markdown::Host` holds, installed by `pages::reader::init`), and the frame logic routes them (`Splat::route`,
-`poll_background`). So a page calls the same state methods after a reader (`markdown_view::take_lookup_link`,
-`rolls::take_ask`, …) and needs no handler for them.
+The Reader parts (`src/gui/kit/markdown/`, `src/gui/pages/reader/`) give every page its Markdown and its entry
+views. Links, rolls and roll tables that the DM presses go through the app's state context, so a page needs
+no handler for them.
 
-When a Markdown link contains only a creature ID, show the creature’s name if exactly one file
-supplies that ID. Keep explicit aliases. Leave missing or ambiguous IDs as written. This applies
-in every reader, including encounter rosters and group members in pinned entries.
+**Markdown** (`kit::Markdown`) draws headings, paragraphs, emphasis, code, quotes, callouts, rules, lists, task
+boxes, tables and figures. The note editor's parse is the one parse (`note_editor::parse`), so a reader and
+the editor cannot disagree about a block. The Reader never changes the words to resolve a link.
 
-**Markdown** (`kit::Markdown`) draws headings, paragraphs, emphasis, code, block quotes, callouts, rules, lists (each
-mark in its own column, nested levels, #949), task boxes, tables, roll tables (`<!-- splat:rolls … -->`, or
-a table with no marker whose first column reads as a die's ranges, `roll_table::implied_marker`: **Roll** and a
-typed roll under the table, the rolled row marked; under the Roll row, one `Read` control high, the result
-with `Copy`, and `Add to Log` where the host gives `on_table`. The result is its table's: it ends at the
-table's next roll or a change of that table (its words, marker or rows), and stays through any other change of
-the note (typing elsewhere, a Log line, a save); a table with no marker also offers `Add to roll
-tables`, which writes its marker through `roll_table::mark_table`, and the host's guarded note write), inventory and `Field`/`Value` tables,
-figures (local art in place; an embedded image is found as Obsidian finds it, `world::Images::find`, and one
-that shows nothing says why in its place: `(Image not found: x.png)`, two images of the name, or, for an
-image in the vault's attachment folder outside the campaign, `(Image outside the campaign: x.png. Move it
-into the campaign folder to show it here.)`; a press, or Enter with the keyboard on it, opens one full size over a
-rail-coloured backdrop, at its own size or shrunk to fit, with zoom, pan and `Close` (`Esc`)) and links.
+- **Roll tables.** A table with a `<!-- splat:rolls … -->` marker, or whose first column reads as the ranges
+  of a die, has **Roll** and a field for a physical roll below it. The rolled row is marked. The result has
+  `Copy`, and `Add to Log` where the page takes it. It ends at the table's next roll or a change of that
+  table, and stays through any other change of the note. A table with no marker also offers `Add to roll
+  tables`, which writes the marker.
+- **Figures.** Local art stands in place, found as Obsidian finds it. A press, or Enter, opens it full size.
+  When no image shows, the words say why: it is not found, several files have its name, or it lies outside the
+  campaign folder.
+- **Callouts** (`> [!kind] Title`). A quote bar, the kind in muted words, then the title in strong prose
+  (`Warning · Bridge out`). `[!kind]-` starts closed and `[!kind]+` starts open, each with a fold arrow before
+  the title. In source, the marker shows.
+- **Heading folds.** In the note editor and in a plain note, a heading with content has an arrow at its right.
+  A fold hides everything down to the next heading of the same or a higher level. A folded child stays closed
+  when its parent opens.
+- **Folds in general.** Each view keeps its own. A fold ends when its marker changes, the view shows other
+  words, or the view closes. Folding never writes the file. Tab and Copy skip hidden words. Find opens the
+  parts that hold a match, and closes them again with its bar. A jump opens the sections above its place.
+- **Embeds.** A paragraph that holds only `![[Note]]` or `![[Note#Heading]]` shows a read-only preview, inset
+  by `S` from a hairline, with a `From` link and `Read only`. When the note or heading is missing, the name is
+  ambiguous or the note already stands around the preview, a warning says so and names the correction. Embeds
+  expand up to three levels (`lookup::embed::DEPTH`), and deeper ones stay links.
+- **Comments** (`%% … %%`) can span blocks, and one with no end runs to the end of the note. Readers, titles
+  and previews leave them out. The note editor shows one muted mark. Edit them in source.
+- **Hidden data.** Readers hide Splat's own data, and any heading or rule that would then stand over nothing.
+  A cell past a table's head shows in a column of its own, so no words are hidden.
 
-A callout (`> [!kind] Title`, parsed by `note_editor::callout`) has a quote bar and a title line.
-Show the kind in muted words, then the title in strong prose (`Warning · Bridge out`). Omit the
-separator if there is no title. In readers and formatted notes, put a fold control before a
-foldable title. `[!kind]-` starts closed with a right arrow and only the title in view.
-`[!kind]+` starts open with a down arrow. Click the arrow or Tab to it and press Enter or Space.
-In source, show the full callout with its marker.
+**Links.**
 
-Each reader keeps its own callout folds (`controls::Controls`). A fold ends when the marker changes
-or goes away, the reader shows other words or the reader closes. Lay out the rows below again.
-When Find matches hidden words, open the callout and count its matches. Close it when the bar
-closes or the DM presses the control.
+- A note link opens Lookup. In Library it opens in place, and in World its host decides. A web link opens the
+  browser. A dice link asks for its roll, with Shift for advantage and Ctrl for disadvantage. A bold name links
+  to Lookup only when it resolves to one entry. Other bold words keep the prose colour.
+- `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]` resolve against World notes and the entries that the
+  campaign can use. `[[Note#^id]]` opens the note at a block. The block id ends a paragraph or a list item, and
+  readers hide it. A relative Markdown link starts from the folder of its file, and `./` and `../` name only
+  that place. In a table row, write `\|` for the bar in a link, as in Obsidian.
+- A link to a heading of its own note stays in that file, also when a sync copy has the same id. When one
+  creature id is all the words of a link, the reader shows the creature's name.
+- While the campaign loads, a pressed link waits and opens its exact match when it is ready. A new search, or
+  closing Lookup, cancels it. With no match, Lookup shows suggestions.
+- When a name fits several notes, a chooser opens. A missing name keeps its words, with a warning icon, a
+  dotted underline and `Not found in this campaign` on hover. In an editable note, a press or Ctrl+Enter on it
+  offers **Choose existing** and **Create**, with the path of the new file. Splat refuses a path outside the
+  campaign, a hidden file and an empty name.
+- Each link is its own Tab stop, in reading order, with its own ring. Its accessible name is its words and
+  where it goes (`the bell keeper (opens Oskar)`). A view's links are Tab stops only where the view knows its
+  scroll column (`jump_in`): a focus that the DM cannot see is worse than none.
+- Every link target is at least 24 × 24 px, stays on its own line, and overlaps no other. A shorter link
+  reserves the room in the layout, and its punctuation stays close to its words. Every line of a paragraph with
+  a link has the 24 px pitch, so the baselines stay even. Links wider than that change no layout. The
+  underline covers only the words. In a stat block's Skills row, the target of a bonus covers its skill's name.
 
-In World, Lookup or an entry reader, a paragraph that contains only `![[Note]]` or
-`![[Note#Heading]]` outside lists and quotes shows a read-only preview (`kit::markdown::embedded`).
-Show the words below `From` and a link to the note (`kit::Link::object`, with its card).
-For a section, label the link `Note · Heading`. The note keeps its own name for rolls.
-Mark the preview `Read only`. Inset its header and text by `S` from a hairline in `rule` that
-ends with the last line of the preview. Use the same boundary for a session recap.
-Use `lookup::embed` to resolve the note and heading. These readers use the words in the index
-and refresh when it changes. Warn when the note or heading is missing, the name is ambiguous,
-or the note already appears around the preview. Expand up to three levels (`embed::DEPTH`).
-Deeper embeds stay links. The index keeps the original Markdown.
+**Pressing and selecting.** A control in a reader acts at the release, or on Enter or Space. A press that moves
+more than 3 px is a drag, and opens or rolls nothing. A sync between the press and the release does not end
+the press, unless the control itself changed. Drag across the text to select it. Ctrl+C copies the words in
+reading order, with a tab between cells. The selection belongs to one entry in one reader, and keeps its
+characters through a scroll or a resize. Another press, other words or a raised layer clears it.
 
-Find Obsidian comments (`%% … %%`) once for the whole note with `note_editor::comments`.
-A comment can span blocks and an unclosed one runs to the end. Omit its words from readers,
-callout titles, session previews and plan lines for Carry over. In written spacing keep the
-lines and use one muted mark, as for an HTML comment. An active formatted paragraph hides
-inline comments. Use source to edit them.
+**Work.** A document builds and paints only the rows near its view, places its own rows, and keeps its parse
+until its words, its links or its width change. Give an unchanged text as the same `SharedString`, so a quiet
+frame reads none of it. Consecutive `##` sections are one document (`sections`), so a long note costs only the
+rows in view.
 
-A note link (`[[Name]]`) opens Lookup. If the campaign is still loading, open the exact
-match when it is ready. If there is no match, show suggestions. Keep the keyboard in the
-editor. A new search or closing Lookup cancels the request. Timeline links open immediately.
-Keep the source file for heading links and for relative paths while the campaign loads.
-Resolve relative Markdown links such as
-`[door](../Places/Gate%20House.md#Door)` from the folder that holds the link.
-A path starting with `./` or `../` names only that location. A path outside the campaign
-is missing. For any other path with no match there, try the campaign root and then the name.
-A block link (`[[Note#^id]]`) opens the note at the block. A block id (` ^id`) must end a
-paragraph or list item, in plain text after the last link, code or mark. A reader hides it
-and accepts it as a jump target like a heading.
-A bold name that resolves to one entry goes to Lookup. A missing link shows a warning.
-In an editable note, click its words or press Ctrl+Enter in the link for **Choose existing**
-and **Create**. Escape keeps the original link. Keep its label and heading or block target.
-Show the proposed file path before creation. Resolve `./` and `../` from the source folder.
-Reject a path outside the campaign, hidden files and empty file names. A read-only warning
-has no action. A web link opens the browser. A dice link asks for its roll (Shift for
-advantage, Ctrl for disadvantage).
-
-In the note editor and in a plain note in World, Lookup or a DM screen tile, put an arrow
-on the right of a heading with content. Click it or Tab to it and press Enter or Space. A fold
-keeps its heading and hides everything down to the next heading of the same or a higher level.
-Opening a parent leaves any folded child closed. Tab and Copy skip hidden words. Find still searches
-them and opens the sections that contain matches, including matches inside embedded notes. A jump
-to a hidden heading or excerpt opens the sections above it.
-
-Each editor keeps its own heading folds for the open note. A section can include an embed, a warning or
-the plan count. Each preview keeps the source range it replaces. A hidden title cannot
-fold away the whole note. Each read-only view keeps its own folds until it closes or the indexed
-note changes. Folding never writes the file. When the first block is a foldable callout, Tab
-offers a line before it so the next Tab can reach the arrow. Only typing adds the line to the file.
-
-Drag across Reader text to select it. Ctrl+C copies the selected words in reading order. A table or
-field row uses a tab between cells and a line break between rows. Copy includes the words of links
-and skips hidden markup and the padding around small links. The selection belongs to one entry in
-one reader. An embedded note has its own reader. A resize or scroll keeps the same characters
-selected. Another press, a change of entry or words, or a layer such as the picture viewer clears
-the selection. Text fields and the note editor keep their own selection and copy commands.
-
-A reader link, number, tile or figure acts on a click (down and up on it), or on Enter or Space with
-the keyboard on it. A press that moves more than 3 px on either axis is a drag, even if it returns
-to the same spot. A drag never opens a link or picture, arms an attack or rolls dice. Shift+click
-and Ctrl+click still choose advantage and disadvantage.
-
-A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
-there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
-mouse only (a focus the DM cannot see is worse than none).
-Each link has its own target over its words. The paragraph's words element places it from its own layout
-(`kit::markdown::words`), so no frame draws a link without its target: while the paragraph keeps the size its
-link boxes were measured at, the targets are built from the kept boxes and laid out with the words in the
-window's one layout pass; only a frame that measures them (after new words, a new index or art, or a resize)
-lays them out as a layout root of their own. A press held on a
-link acts at its release while the words stay the same: a new link index or new art between the press and
-the release (a saved note, a sync) does not end it, and the link goes where the index at the release says.
-A held press names its link, figure, task box or Roll button by the source byte it starts at (`parse::Control`;
-two controls never share one), not by its count among the others. The release is a mouse up on the control
-under the pointer, which keeps nothing from the press under an element id: it acts when that control and the
-words are the held ones, even when a new index or new art adds or takes away other controls; else nothing acts.
-What a control keeps (its element ids, its keyboard focus, a roll table's typed roll, result and pending roll)
-follows the control, never a count: one function (`controls::Controls::carry`) carries it through each new
-preparation. A control is the same one only when both hold: its place is certain (the change did not touch
-its own words, no equal text around the change could put the change on its other side, and no other old
-control comes to the same place; a table's own words end at its last row, without the line break after it),
-and it acts on the same thing (a link's resolved target, a figure's file, a
-task box's line without its mark, a roll table's marker and rows). A task box's own words are its `[`, so its
-own tick keeps its keyboard. Any other control starts again with nothing: no control keeps the keyboard, and
-its result and pending roll go. A new index or new art keeps the words, so a control keeps its state while
-it acts on the same thing. A roll table's kept state is keyed by its place and its act, so a table that a
-sync replaced while its note was closed finds none of the old one's state. Every element id of the view
-comes from one maker (`part_id`), from the control's identity and, for a link, its wrapped line.
-Short links get `XL` of width. Long words break between graphemes. Parsed blocks and table columns are kept
-under the element id, and made again only when the words, mode, document, link index, art or width change.
-The words are compared by their string first: a caller that keeps its words in one `SharedString` (the note
-editor, an entry's text) costs a quiet frame no pass over them. A `SharedString` holds words of 23 bytes or
-fewer in itself, so each copy of them has its own address: those are compared byte for byte, at a fixed cost. The document draws by rows: a row is the blocks of one segment of
-the note (`note_editor::segments`: a paragraph, a heading, one list item, a table, a code block, a blank run),
-made with the blocks, and each row draws its own piece of the bars of the quotes that hold it. The document
-places its rows itself (`kit::markdown::placed`): it keeps each row's height, and builds, lays out and paints
-only the rows near what is visible of it (the part the content mask shows, and one view height above and below
-it), the open block's rows in the note editor, the row whose control has the keyboard, the row of the figure
-the viewer shows, and the rows whose Tab stops the keyboard can reach next. A host passes nothing for this. A
-row whose height is not known yet (a load, an edit, a new width) is laid out in the document's flow, so the
-document is as tall as its rows in every frame. A link or figure in a row that is not built has no target that
-frame; Tab still reaches it (the rows that hold the next and previous Tab stop are built), but two Tab presses in
-one frame can pass over stops between two far rows. What a row keeps for the DM lives in the document's kept
-state (a typed roll, the open figure); a wide table's sideways scroll is the row's own, and goes back to its
-start when the row has been out of the built rows. The cost of a frame is bounded for one document. A note's or
-an entry's plain sections that follow one another are one document (`.sections(look, at_top)`): each `##`
-heading is a block of it, drawn as the reader's section heading (`SectionLook::Note` or `Entry`), so the
-sections have one placement and one Tab order, and a note of many sections builds only the rows near the view.
-A typed jump to a heading belongs to the pane whose navigation asked for it (`kit::markdown::PaneJump`, one for
-World's reader, Lookup's and the Library's). The pane holds what it showed when it asked (World and Lookup the
-note's id; the Library a `Reading`: the entry's id and its file by owner and path, so a sync conflict's copy
-with the same id is another reading). It gives its readers its `Landing` (`.lands(..)`), and only those readers
-take its jump: a reader of the same note in another pane does not. The jump is one state (`jump::State`:
-asked, waiting for the heights above the heading, landed, ended) moved by one function (`State::step`). It
-lands on the first heading of that name in the part shown, even when the caret is in that heading. It waits while
-a row above it has no known height. It ends when it has landed with every height above known, when the pane's
-first complete frame finds no such heading, or when the DM scrolls the column: the DM's scroll always wins.
-Each frame, before anything draws, World, Lookup and the Library say from their state what their reader shows
-(`pages::end_heading_asks`); a jump for anything else ends, so another note, another view in the reader's place
-(a found note, a session's text, a repair, a form), another page or a closed panel ends it. Another jump
-replaces it. A jump for a note that no document paints lives until its pane ends it. A figure whose image is
-still loading counts as complete: when the image comes, the heading moves down by the image's height.
+**Jumps.** A pane that shows a note holds one `markdown::PaneJump`, and gives its readers `lands(landing)`. A
+jump goes to the first heading with its name, waits for images above it, and ends when it has landed, when the
+heading is not there, or when the pane shows something else. The DM's own scroll always wins.
 
 | Call | Use |
 | --- | --- |
-| `Markdown::new(id, source)` | Reader prose at `READER_MEASURE`; `ProseCompact` below `READER_MEASURE - 60` |
-| `.read_note()` | The previous session, embedded passages, World notes and encounter prep. Keep single line breaks in paragraphs and quotes. Use the Reader's gap between paragraphs. In book prose a single line break still reads as a space. |
-| `.document(NoteFile::of(&entry))` | The file shown: its links resolve from it, and a followed note link says where it came from. A link to a heading of its own note (`[[#Ford]]`) stays in this file, also when a sync copy (another file) has its id: `ContentIndex::resolve_link` takes the file, never the id alone |
-| `.compact()` | `ProseCompact` at any width |
-| `.fields()` | `Stat` field rows; `Field`/`Value` tables become label/value rows |
-| `.skills()` | A stat block's Skills row: each bonus's target covers its skill's name |
-| `.row_words(muted)` | A plan row's words: `Body` on `XL` lines, no space after |
-| `.full_width()` / `.wide_tables()` | Fill the parent / tables take the parent while prose keeps the measure |
-| `.jump_in(&handle)` | The scroll column the document is in: its links and figures are Tab stops, and a typed jump scrolls it |
-| `.lands(&landing)` | The pane's side of its typed jump (`PaneJump::landing`): only this pane's jump lands on the document's headings |
-| `.sections(look, at_top)` | The words are plain `##` sections: each heading draws as a section heading (`SectionLook`) in the one document |
-| `.on_note(f)` | A note link goes to the caller with the note's words; web links, bold names and dice keep the reader's routing (World's and the Library's readers) |
-| `markdown::jump_here(landing, document, heading)` | A heading drawn outside a document (an entry's part with its own heading): put it before the heading when `Landing::wants` says the jump is for it |
-| `.on_link(f)` / `.on_target(f)` | Replace the reader's routing (a note's `splat-note:…`, a URL, a bold name / any `LinkTarget`) |
-| `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
-| `.hole(range, element)` | Replace the rows that start in the source range with an element at their left edge, as one row |
-| `.written()` | Keep source line breaks and blank lines for the note editor |
-| `.visual(Visual)` | In a formatted note, enable callout folds and show the host's previews for the current revision |
-| `.on_task_press(f)` | A task box takes the press and, at the next draw, gives the caller what it does (`TaskAct`: the source byte of its opening bracket in the words shown then, and the state the DM saw), only while the box is the same item in the state it was painted in (`Controls::task`) |
-| `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |
-| `.end(at)` | Draws only the blocks whose source starts before byte `at` (a section tile's window); an end at the source's end draws to the end. A hole wholly below the end draws nothing |
-| `.source_probe(&probe)` | With `on_press_source`: fill a `SourceProbe` at each layout, so the source byte at a point and the drawn rows (`DrawnRow`) can be asked outside a mouse event (the note editor's Up and Down) |
-| `.selection(Some(range))` | Shows the source range selected on the drawn rows, in `selection` behind the words: each drawn character whose source is in it (hidden markup has none, so an end inside it starts or stops the tint at the next drawn character); a one-space cell at the end of a drawn line whose line break is in it, and on a blank line, as the text area shows a selected line break; a list item's mark when it holds the line's start; a figure, a managed block, a rule and a table row whole when it holds any of their bytes (a table by whole rows, not cells). A quote's bar is never tinted. The hole shows its own selection. Only the rows built for the view are tinted (`source::tint`): a frame with no range does nothing more, one with a range costs the rows built. A limit: a table is one row of the document and is built whole, so a paint whose range touches a table of 2,000 rows visits 2,000 of them |
+| `Markdown::new(id, source)` | Reader prose at `READER_MEASURE`, compact in a narrow column |
+| `.document(NoteFile::of(&entry))` | The file shown: its links resolve from it |
+| `.read_note()` | A DM's note: single line breaks stay. In book prose they read as spaces |
+| `.compact()`, `.full_width()`, `.wide_tables()` | Compact type at any width; fill the parent; give only tables the parent's width |
+| `.fields()`, `.skills()`, `.row_words(muted)` | A stat block's field rows; its Skills row; a plan row's words |
+| `.sections(look, at_top)` | Each `##` heading draws as a section heading (`SectionLook`) |
+| `.jump_in(&handle)`, `.lands(&landing)` | The scroll column the document is in; the pane's jump |
+| `.find(&handle)`, `.excerpt(excerpt)` | Find's marks; a passage that a result opened |
+| `.on_note(f)`, `.on_link(f)`, `.on_target(f)`, `.destinations(f)` | The page follows links, or says where they go |
+| `.on_task_press(f)` | A task box gives the caller its byte and the state that the DM saw |
+| `.selection(range)`, `.hole(range, element)`, `.start(at)`, `.end(at)` | Mark a range; put an element in place of rows; draw only a part of the source |
+| `.written()`, `.on_press_source(f)`, `.source_probe(&probe)` | Used by the note editor, which keeps the line breaks as typed and maps a point to a byte |
 
-**Entry view** (`pages::reader::entry`) is the one reader of a content entry, for the Library, Lookup, the
-run's side panel and campaign entries:
+**Entry view** (`pages::reader::entry::EntryView`) is the one reader of a content entry, for Library, Lookup, the
+run's panel, the DM screen and campaign entries:
 
 ```rust
-use crate::gui::pages::reader::entry::{self, EntryView, Source};
-// Links: what related, feature and spell links open (`entry::index_links(index)` or `Rc::new(NoLinks)`).
-// The text is made once per revision of the words (an index item's, a draft's parse, a run's step).
-EntryView::new(id, (revision, revision), move || EntryText::new(&name, Some(&entry), &entry.body, source), links)
-EntryView::of_item(id, index, at, links)  // an index's item, kept by its revision
-    .empty_value_block(false)                // the value block above drew no row
-    .run(RunValues { .. })                   // live vitals, printed values under them
-    .related(element)                        // the related entries
-    .on_open(|index: usize, window, cx| …)   // a followed related, feature or spell link
-    .on_note(|note: &str, window, cx| …)     // a note link in its words (else it goes to Lookup)
-    .jump_in(&scroll)                        // its scroll column: Tab stops
-    .lands(pane_jump.landing());             // the pane's typed jumps to section headings
-// `.render_with(&links, window, cx)` returns the view and whether a wide table needs the whole pane.
-entry::title_with_art(title, subtitle, Some(&entry), cx)  // name, subtitle and picture
+// An entry of the index, kept by its revision.
+EntryView::of_item(id, index, at).jump_in(&scroll).lands(&landing).find(&find)
+// Other words, such as a draft. The text is made once for each revision.
+EntryView::new(id, (revision, revision), move || EntryText::read(..), links)
+    .run(RunValues { .. })        // the live values in a fight
+    .related(element)             // the related entries
+    .on_open(|link, window, cx| …) // a related, feature or spell link
 ```
 
-It draws line warnings, a reading's summary, a creature's stat block (identity, vitals, the ability table
-whose modifiers and saves roll, detail rows, rules prose with actions as tiles and Spellcasting lists as
-spell tiles), or the common layout (item summary, spell or encounter facts, source facts and prose, sections
-under headings), class traits and features, related entries, then the closed end sections. Its parts are
-public for pages that draw pieces of an entry: `entry::parts::{title, subtitle, heavy_rule, identity,
-section_heading, detail, stat_detail, detail_row, help, source_prose, item}` and
-`entry::tiles::tile_row` (action tiles from `rolls::plain::roll_tiles`). World's note reader is one view for
-two hosts (`pages::world::reader::Host`: World's page and Lookup's compact panel), each with its own
-`world::Reader`.
+World's note reader is one view for two hosts (`pages::world::reader::Host`): World's page and Lookup's
+panel.
 
 ### Entry reader rules
 
-The Library and Lookup share a rule entry’s title, art and kind line. Include the full SRD name
-once. In Lookup, append the campaign or package to that line and keep the picture inside the
-reader measure. Use the same `XL` line height for spell and creature facts. Wrap Senses between
-the individual senses to keep the score with Passive Perception.
-Find marks and reveals stat rows, facts and action tiles as whole controls. Keep the compact
-fight card’s saves and details open at first. Show a linked creature’s CR, AC, HP and speed in
-one wrapping line. In the end sections, say what the DM must apply by hand.
+**The head.** Show the title, the kind line and a 64 px picture beside them. The kind line has the full SRD
+name once. Lookup adds the campaign or package to it. Library adds only the folder that tells two packages
+with one name apart (`Creature · CR 1 · ashen-marches/`), because its owner line names the package.
 
-The entry view is the only entry reader. Library, Lookup, the run panel and campaign entries use it
-(T6.4). A caller that draws a value block above the entry tells the reader when that block drew no row
-(`empty_value_block`). The reader then leaves out its own gap before the prose, unless line warnings sit
-above it. World uses this, so a typed note with no set values starts its prose where a plain note's does.
-Lookup has no file line: there an empty value block draws nothing, and the prose keeps the reader's gap below
-the kind line, as a spell's does, and so does a plain note's prose. Lookup's reader keeps the app's row spacing whether a search or a link
-opened the entry. Library draws no value block. `design::reader` holds the typographic parts. Library uses the window's Back and Forward controls. A link, a list row, About and the issues menu
-open a history entry. The first match the list shows while the DM types is a preview. Keep one
-step for these previews until the DM selects, scrolls or edits an entry.
+**The owner line** in Library has the state (`Chosen for this campaign`, `Cannot be read`), the path, `Edit in
+Obsidian` where the folder is a vault, and `Show file`. A long path shortens, with the whole path on hover, and
+the links wrap in a narrow pane.
 
-The Library toolbar fits one row. Start with `Read` and `Source` for every entry. Put the fight
-action before `Pin…`. Give available actions priority when no campaign is open. Move actions
-that do not fit into `More` at the right. At the narrowest widths, More also holds the two modes.
-Always put Delete entry last in More, in red. Alt+Left and Alt+Right close More and follow the
-window history. Changing file or entry id also closes More.
+**The tools** in Library fit one row: `Read` and `Source`, the fight action, `Pin…`, then the other actions.
+What does not fit goes into the menu at the right, and at the narrowest widths the two modes too. `Delete
+entry` is always last in that menu, in red. Back, Forward and another entry close the menu. `Source` is
+read only for a book, and says how to make a copy to edit.
 
-Explain a blocked action on the control itself. Give the reason on hover, on keyboard focus and
-in the accessible description. In More, show it below the item. The save row names the state of
-the draft. Under `Unsaved`, show `Draft only`. Explain that Splat keeps a local draft and
-Save updates the file. Reserve that line before typing. After Discard, show its result and
-Undo in that same row so typing keeps the editor in place. Keep the unsaved mark on its
-list row only. Built-in Source explains how to make a copy to edit.
+**While a draft is open,** Back, a link or a press in the list opens the other file in Lookup, and the draft
+stays.
 
-Lookup has its own Back and Forward. Both use Alt+Left for Back and Alt+Right for Forward. Lookup takes
-the keys while the keyboard is inside it. The mouse’s side buttons follow the pointer.
+**An entry that Splat cannot read.** Say what is wrong and give the file line. `Fix in editor` opens the editor
+at the line of the error. A flagged value and a broken link have the same way to their line. A file that is
+not text, or that the system refuses, has no text to repair: the message names the cause and offers `Try
+again`, and there is no Source and no `Edit in Obsidian`. Splat never changes that file. When it stops reading
+under a draft, the draft stays, and no choice writes over the file.
 
-Library omits `Library / <kind>` above the title. Its kind line does not repeat the package name: where two
-packages share a name, it adds only the folder that tells them apart (`Creature · CR 1 · ashen-marches/`). Owner status
-stays on one line in Read and Source. Shorten the path from the front, with the full path on
-hover. On a narrow pane let the links wrap. Keep Show file and, for a vault, Edit in Obsidian.
-During a draft, Back, a link or a list press opens the requested file in Lookup. Resolve it
-by owner, path and ID. Explain if the file cannot be shown. An unreadable entry keeps `Cannot be read` on its owner line, in place of `Chosen for this campaign`, with the error
-icon in the error tone; `Manifest deleted` has the warning icon and tone. The fault's kind gives both
-(`Severity::status`), as for its row and its message: one fault, one tone.
-A file that the system will not read at all (not UTF-8 text, or no permission) has no text to repair, in a package
-or a campaign. Library keeps why the read failed, from the error's kind, as World does. Its row's cause is short
-(`Not a text file`). Its reader keeps the title and a file line with only `Show file`: no Edit in
-Obsidian, because no editor can open the file either. Below the title, an error names the file (`Splat cannot read
-Notes/Broken.md as text.`), then the recovery in plain words, then quiet `Try again` at the message words.
-Technical details holds the system's words. Source is blocked with its reason, and the reader offers no
-`Fix in editor` or manifest replacement, until a read succeeds. Try again reads every file again. When an
-open entry's file stops reading, a draft stays: the message names the file and says the draft is safe, with
-`Copy my draft`, `Use disk version` (with Undo discard) and `Try again`, never a save over the file. With a draft
-open, the reader's `Try again` reads the file at once and compares it with the draft, as any outside change. Splat never
-changes that file. Until the DM chooses, the header counts that file and its owner line says `Cannot be read`,
-as without a draft.
-Below its title, show only the kind when known and the specific error with its file line.
-Offer bordered `Fix in editor` below an unreadable entry's error, at the text edge.
-It opens the editor at the error line. Show the correction beside Invalid on the save row,
-with the complete reason on hover. A flagged value and a missing link also have a direct way
-to reach their line. Returning to Edit after reading a preview keeps the selection and position.
-Ctrl+F finds words in both the reader and the source editor. Keep front matter out of prose. Empty readers say `No entry open` or
-`No note open`, then “Choose one from the list, or make a
-new one.” Library omits the creation offer without a campaign or package destination.
+**The body.**
 
-Ordinary bold and bold italic keep the prose colour and emphasis. A bold phrase links to Lookup only when
-it resolves to one entry. Explicit Markdown and wiki links stay interactive.
-Reader links use accent text and an underline. Library links open in place; other readers open them in Lookup.
-Each link in a paragraph is its own control: Tab reaches the links in reading order, a focus ring shows on that
-link only, and Enter or Space follows it. Its accessible name is its words and where it goes (`the bell keeper
-(opens Oskar)`). A missing link is a Tab stop when its editor offers repair. A short link reserves its target in the layout: a link whose
-words are narrower than 24 px gets 24 px of layout width. Inside a line, its words sit in the middle of that
-space, so the spare width is split before and after them and its target is centred on them. A link that starts
-a line (at the start of the paragraph, after a line break, or where it wraps) keeps its words at the text edge,
-with all the space after them. Punctuation that follows a short link (`,` `.` `;` `:` `!` `?`, closing brackets
-and quotes) sits directly after its words, so `Deception +2, Religion +2` has no space before the comma. The
-words stay where the text puts them, the spare width goes after the punctuation (the punctuation and a blank
-after it count toward it), and the target grows right from the words. A short link that ends its line does the same.
-A stat block's Skills row is the one exception: each bonus ends an entry with its skill's name (`Insight +8`), so
-the row keeps the text's own layout, and the bonus's target extends left over its own entry (see stat blocks).
-Prose keeps this rule, also after a no-break space. A link right after another short link gets as much space after it as before it,
-so the pair reads evenly. The text after a link starts after its space, and the line wraps if it must. Two links
-side by side have a blank between them, so each keeps its own underline. Where the body line is shorter than
-24 px (compact prose and compact rows), every line of a paragraph that holds a link is 24 px, the first line
-too. Each line keeps its words where an unlinked line has them and adds the extra height below them. So every
-line has the same baseline offset, the baselines are 24 px apart, and the first line starts as an unlinked
-paragraph's first line does. A paragraph without a link keeps its own line height. A link's underline
-sits 2 px below its words' baseline and covers only its words, never at the bottom of a taller line. So every
-link target is at least 24 × 24 px, stays on its own line, and never overlaps another link's target. Links 24 px
-or wider keep their layout, and the paragraph's words do not change. The focus ring sits `XS / 2` outside the
-link's words, so it never covers a letter, even at the start of a line, and it stays inside the reader's visible
-area (World and Library keep an `L` gutter beside the text). Focus stays on the link when the layout around it changes, and another reader with the same words, or
-a reader with a document beside one without (Lookup beside a Sessions note), does not take it.
-Every reader resolves `[[Name]]`, `[[Name#Heading]]` and `[[Name|text]]` against World notes and entries the
-campaign can use. Duplicate names open a chooser. Missing names keep their words, a dotted underline and `Not
-found in this campaign` on hover. Broken campaign and package links also have a warning icon before the dotted
-text and a list-row warning. The page header counts each file with a broken link once in its `N files need
-fixing` (Library) or `N notes need fixing` (World) link, and its menu opens that file. Reference keys still work. There is one parse of
-a note's words (`note_editor::parse`, with `[[links]]` read as links), and the Reader draws its blocks from
-it: the note model's segments, the headings and the Markdown keys read the same parse, so they cannot
-disagree with what is drawn. The Reader resolves each wiki link at its own link in that parse
-(`ContentIndex::wiki_link`), never by a rewrite of the words, so the index cannot change a block: a `|`
-inside a link in a table row is a table cell's bar, as Obsidian reads it (write `\|` there). A row's cells
-past the head's, which the parse drops, get columns of their own (`note_editor::excess_cells`), so no
-words are hidden: they show as written (a link cut by the bar is no link), without comments, and Find
-reaches them. A roll table rolls from the head's columns only; a `Field`/`Value` or inventory table shows
-only the columns it names. Read-only views in World and Lookup get the words with links the index wrote when it loaded
-(`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
-line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that
-runs over a line break shows its source. While the campaign index loads, notes show each wiki
-link's own label. Find and Replace use the same label in prose and table cells. A reader outside
-a campaign shows the literal syntax. In
-`[old](splat-note:Gone) and [[Lost]]` both links are marked missing (each wiki link is marked by its own
-target). Hidden SRD provenance does not count as broken links; SRD page targets count as
-found.
+- A page that draws a value block above the entry says when that block has no row (`empty_value_block`), so
+  the prose starts where a plain note's does.
+- In Library, a creature's stats stand at the left and its rules and actions at the right when two
+  `READER_MEASURE` columns and an `XL` gap fit. A long entry with no stat block can use two or three columns. A
+  split falls at a section or a paragraph, never after a heading. Keep short passages, reference definitions
+  and marked data together. A wide table takes the available width. Other readers keep one column.
+- After the body, in its scroll area, come the closed sections `Source text`, `Automatic and manual rules`
+  and `File and source`. The second says what Splat applies and what the DM must apply by hand. The third says
+  only where the entry comes from. Omit an empty section. Related entries, Here and Mentioned in stay above.
+- Empty readers say `No entry open` or `No note open` and the first step.
 
-Readers hide reserved Splat data and any heading or rule whose filtered body is empty. Hidden source headings
-and comments take no space. A stat block ends with its own gap: after it, the reader adds no lead gap, so a
-creature with no source text to style (a converted or hand-written one) starts its first heading as far below the
-closing rule as a styled creature does. Collapsed Source text, Automatic and manual rules, and File and source follow
-the body in its scroll area, with one leading `M` gap. Automatic and manual rules tells the DM what Splat handles
-and what to apply by hand. It also includes an item's fields and the data sections. File and source
-holds only where the entry comes from. Unreadable files omit empty end sections. Related entries, Here
-and Mentioned in stay above them at reader measure. In narrow creature readers, each vital keeps its label and
-value together when wrapping. Pictures are 64 px thumbnails beside the title and meta line. Use one `L` gap
-after the kind line, also before a warning or error that follows it, and one `M` gap after a spell's fact table. A standalone bold caption above a table is
-plain text.
+**A stat block** has a heavy rule, the identity, AC, HP and initiative, and a tight attribute table with
+right-aligned numbers. No card surrounds it.
 
-In Library, put a creature's stats on the left and its rules and actions on the right when
-two `READER_MEASURE` columns and an `XL` gap fit. In less space, let the rules follow the stats.
-Long entries without a stat block can use two or three columns at the same measure and gap.
-Split at a section or paragraph. Keep a heading with its text and a table with its introduction.
-Keep short passages, reference definitions and marked Splat data together. Use fewer columns
-when a split would leave one nearly empty. Keep one scroll area and the same Tab order.
-Span the end rule and reference sections across the columns. Put the scroll bar after the
-last column. Give large tables the available width. Other readers keep a single column.
+- A detail row's value keeps at least `VALUE_LEAST` beside its label. In a narrower column it goes under the
+  label. Labels stand on the baseline of the value's first line, and every line has the 24 px pitch. A skill
+  and its bonus wrap as one unit, and so does each sense.
+- Vitals come once, from the stat block table of the note. The printed source text stays separate. A bad cell
+  warns with its line, and the other values still show, also in the run panel. A rejected vital keeps its
+  original text. An absent saving throw leaves an empty cell. Unknown rows stay readable.
+- CR gives a missing XP and proficiency bonus. A value that disagrees with them gets a warning, except for
+  lair values.
+- New creatures keep identity, CR, speed and ability scores in the table. A creature template omits HP and AC
+  until the DM sets them.
 
-A stat block has a heavy rule, identity, labelled AC, HP and initiative, then a tight attribute table with
-physical and mental abilities side by side and right-aligned numbers. Detail rows follow. A detail row's value
-keeps at least `VALUE_LEAST` (160 px) beside its label; in a narrower column (an entry in a narrow DM screen
-tile) the value goes under its label, as AC, HP and initiative stand (the row wraps: the layout decides, and
-no caller passes a width). Each detail row's
-label sits on the baseline of its value's first line, also when the value has dice links and a taller line
-(`Skills`): the label reads where the value's words are painted. Every line of every detail row has the link
-pitch (24 px), whether or not the row holds a link, so no row looks grouped with another; the extra height
-goes below the words. A skill and its bonus wrap as one unit (`Sleight of Hand +5` never splits), and the
-bonus keeps its own link target. The row keeps one normal blank between each name and its bonus and one after
-each comma (`Insight +8, Perception +14`), whatever the bonus's width. A bonus's target is at least 24 × 24 px: it
-extends left from the bonus over its own skill's name (the name and bonus are one entry), stays inside that entry,
-and never meets another target. A bonus that must start a line keeps the short-link rule above. No card surrounds
-it. Serif section headings sit over hairlines. Vitals come once from the schema-2 Stat block table. New
-creatures store identity, CR, speed and ability scores there; printed source text stays separate. An absent
-saving throw leaves an empty cell. Bad cells warn with their file line; valid values still lead in the reader
-and run panel. Rejected vitals keep their original text and warning in the vitals area. Unknown rows remain
-readable. Stat warnings name the field, bad value, line and repair. List rows and the file warning count
-include flagged stat cells. The editor warns when prose AC or HP disagrees with the table, in the DM's words
-(`Hit Points line says 24; stat block says 22. The fight uses 22.`), and offers `Use <value>` with Undo. In Edit
-Markdown's two-line message space a warning that wraps scrolls there, with its action.
+**Spells and items** show each fact once, with no empty rows. Spells follow the book's order: Casting Time,
+Range, Components, Duration. Concentration and Ritual stand in those values, and only when true. An item's
+attunement is in its identity line.
 
-Spells and items show facts once, with no empty rows or machine lines. Spells use Casting Time,
-Range, Components, Duration in book order; Concentration and Ritual appear in those values only when true.
-Magic items use book case and put attunement in their identity line. Creature types use book case and keep
-tags. CR supplies missing XP and PB; explicit mismatches warn by line, except lair values. Ability modifiers
-and passive initiative follow their score or bonus. Printed creature headers stay in a folded
-record quote outside the reading view. Run copy notices compare model and readable words, so a rewrite of the
-same values alone does not report changed creatures. Copied creature fields use template book order, one flow line per stat.
-Copies write schema-2 stat tables and keep prose. Creature templates use inline stat values and omit HP and AC
-until the author sets them.
-
-Imported rules reflow for reading without changing stored notes. `design::reader::run_in_title` bolds only a
-named paragraph such as `Acid Breath (Recharge 5–6).` A title-case line above prose is a heading. Three or
-more rows of numbers, or names and numbers, become a table. `presentation::reading_tests` checks every
-built-in note. Sheet tabs use `Small` as a second level; later pages move into More so tabs stay on one line.
+**Imported rules** reflow for reading, and the stored note does not change. Only a named paragraph such as
+`Acid Breath (Recharge 5–6).` gets a bold title (`design::reader::run_in_title`). Rows of numbers become a
+table.
 
 ## The catalogue
 
