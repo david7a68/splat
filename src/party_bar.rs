@@ -268,7 +268,7 @@ mod tests {
         shown + count <= width
     }
 
-    /// FT3 and its repair: the optional stats drop first, then the portraits go together, then
+    /// The optional stats drop first, then the portraits go together, then
     /// AC. Then first names shorten to an initial, then the state word to its icon.
     #[test]
     fn no_item_is_cut_off_and_ac_stays_until_the_portraits_have_gone() {

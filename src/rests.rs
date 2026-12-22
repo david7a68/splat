@@ -587,19 +587,19 @@ mod tests {
         assert!(app.rest_on_sheets(&party));
         expect(&mut app, "ready", None, None, None);
 
-        // The question holds what it asked. A roster that empties under it asks again.
+        // The question holds what it asked. A sign-out under it asks again.
         let here = AskedIn::Plan(live);
         app.page = crate::Page::Sessions;
         app.ask_rest(Rest::Long, Who::Party, here.clone());
         let asked = app.rests.asked(&here).unwrap().words();
-        let members = std::mem::take(&mut app.party.reader.members);
+        connect(&mut app, Account::NotConnected);
         app.answer_rest(false, &ctx);
         assert!(app.rests.done.is_none(), "nothing was taken");
         let again = app.rests.asked(&here).unwrap().words();
         assert_ne!(asked, again);
         assert!(again.contains("No sheet is linked now."), "{again}");
         app.rests.cancel();
-        app.party.reader.members = members;
+        connect(&mut app, Account::Connected);
 
         app.party.reader.sheets.remove(first.id).unwrap();
         let unread = Some("Brannoch Vale’s sheet: Splat has not read it yet.");

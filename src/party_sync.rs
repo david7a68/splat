@@ -427,7 +427,7 @@ impl Reader {
         self.sheets.get(id).map(|sheet| &**sheet)
     }
 
-    pub(crate) fn remote_campaign(&self) -> Option<&str> {
+    pub fn remote_campaign(&self) -> Option<&str> {
         self.scope.as_ref().map(|scope| scope.remote.as_str())
     }
 

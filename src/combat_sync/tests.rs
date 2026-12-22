@@ -882,79 +882,41 @@ fn new_groups_write_exact_payloads_and_read_back_each_change() {
     let out = exchange(&mut fake, Some(&old), &desired, &BTreeSet::new(), false).unwrap();
     assert!(out.blocked.is_empty(), "{:?}", out.blocked);
     assert_eq!(out.remote.groups, desired);
-    let sent: Vec<_> = fake
-        .writes
-        .iter()
-        .map(|w| (w.route.as_str(), w.body.clone()))
-        .collect();
-    assert_eq!(
-        sent,
-        vec![
-            (
-                "/creature/hp",
-                json!({"characterId": 123, "id": 9, "removedHitPoints": 11, "temporaryHitPoints": 4})
-            ),
-            (
-                "/inventory/currency/gold",
-                json!({"characterId": 123, "amount": 35, "destinationEntityId": 123, "destinationEntityTypeId": CHARACTER_ENTITY_TYPE})
-            ),
-            (
-                "/inventory/currency/platinum",
-                json!({"characterId": 123, "amount": 1, "destinationEntityId": 123, "destinationEntityTypeId": CHARACTER_ENTITY_TYPE})
-            ),
-            (
-                "/life/hp/bonus",
-                json!({"characterId": 123, "bonusHitPoints": -5})
-            ),
-            (
-                "/character/inspiration",
-                json!({"characterId": 123, "inspiration": true})
-            ),
-            (
-                "/inventory/item/charge",
-                json!({"characterId": 123, "id": 8, "charges": 3})
-            ),
-            (
-                "/inventory/item/quantity",
-                json!({"characterId": 123, "id": 8, "quantity": 2})
-            ),
-        ]
-    );
+    let coin = |amount: i64| json!({"amount": amount, "destinationEntityId": 123, "destinationEntityTypeId": CHARACTER_ENTITY_TYPE});
+    let grit = json!({"id": 9, "removedHitPoints": 11, "temporaryHitPoints": 4});
+    let sent = [
+        ("/creature/hp", grit),
+        ("/inventory/currency/gold", coin(35)),
+        ("/inventory/currency/platinum", coin(1)),
+        ("/life/hp/bonus", json!({"bonusHitPoints": -5})),
+        ("/character/inspiration", json!({"inspiration": true})),
+        ("/inventory/item/charge", json!({"id": 8, "charges": 3})),
+        ("/inventory/item/quantity", json!({"id": 8, "quantity": 2})),
+    ];
+    assert_eq!(fake.writes.len(), sent.len());
     // Each write is read back before the next.
     assert_eq!(fake.read_count, 1 + sent.len());
+    for (write, (route, mut body)) in fake.writes.iter().zip(sent) {
+        body["characterId"] = 123.into();
+        assert_eq!((write.route.as_str(), &write.body), (route, &body));
+    }
 }
 #[test]
 fn new_groups_refuse_values_the_sheet_cannot_hold() {
     let r = full_remote(true);
     // The sheet works maximums out itself, so the stat block's numbers are not limits.
+    let item =
+        |id: u64, quantity, charges| json!({"id": id, "quantity": quantity, "charges": charges});
+    let hurt = json!({"id": 9, "removedHitPoints": 12, "temporaryHitPoints": 0});
+    let owed = json!({"pp": 0, "gp": -1, "ep": 0, "sp": 2, "cp": 1});
     for (key, value, fits) in [
-        (
-            "item/8",
-            json!({"id": 8, "quantity": 0, "charges": 2}),
-            false,
-        ),
-        (
-            "item/8",
-            json!({"id": 99, "quantity": 1, "charges": 2}),
-            false,
-        ),
-        (
-            "item/8",
-            json!({"charges": 8, "id": 8, "quantity": 1}),
-            true,
-        ),
-        (
-            "creature/9",
-            json!({"id": 9, "removedHitPoints": 12, "temporaryHitPoints": 0}),
-            true,
-        ),
+        ("item/8", item(8, 0, 2), false),
+        ("item/8", item(99, 1, 2), false),
+        ("item/8", item(8, 1, 8), true),
+        ("creature/9", hurt, true),
         ("hp_bonus", json!({"bonusHitPoints": 1000}), false),
         ("inspiration", json!({"inspiration": 1}), false),
-        (
-            "currency",
-            json!({"pp": 0, "gp": -1, "ep": 0, "sp": 2, "cp": 1}),
-            false,
-        ),
+        ("currency", owed, false),
     ] {
         assert_eq!(mutations(&r, key, &value).is_ok(), fits, "{key} {value}");
     }
@@ -1022,17 +984,14 @@ fn rests_and_restore_send_once_with_the_sheets_own_values() {
     assert!(fake.writes.is_empty());
     let mut fake = Fake::new(r.clone());
     let _ = act(&mut fake, &SheetAction::RestoreLife { full: false }).unwrap();
+    let w = &fake.writes[0];
     assert_eq!(
-        (
-            fake.writes[0].method.clone(),
-            fake.writes[0].route.as_str(),
-            fake.writes[0].body.clone()
-        ),
-        (
-            Method::PUT,
-            "/life/restore",
-            json!({"characterId": 123, "totalHp": 30, "restoreType": 2})
-        )
+        (&w.method, w.route.as_str()),
+        (&Method::PUT, "/life/restore")
+    );
+    assert_eq!(
+        w.body,
+        json!({"characterId": 123, "totalHp": 30, "restoreType": 2})
     );
 
     // A party rest sent outside a sync gets one write and a fresh read.
@@ -1091,7 +1050,7 @@ fn a_rest_waits_for_unsent_changes_and_conflicts_and_goes_only_once() {
     let review = StopSync::review(std::iter::once(("Mira".into(), &sync))).unwrap();
     assert_eq!(review.queued, ["Mira · long rest"]);
     assert!(review.sent.is_empty());
-    // #1099: stopping sync drops a rest that has not gone, and the panel says so.
+    // Stopping sync drops a rest that has not gone, and the panel says so.
     sync.stop();
     assert!(matches!(sync.action, ActionState::Idle));
     assert_eq!(

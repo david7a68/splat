@@ -114,7 +114,7 @@ fn rich_note() -> String {
     rich
 }
 
-/// Finding 1 of the review of PR 1110: Save changes only what the DM changed, each value in
+/// Save changes only what the DM changed, each value in
 /// its place, and every other byte of the note stays. Two classes are shown and cannot
 /// change here.
 #[test]
@@ -366,14 +366,15 @@ fn an_outside_change_stays_until_the_dm_chooses() {
     let ana = add(&mut party, "Ana");
     party.edit(Field::Level, "5");
     let text = std::fs::read_to_string(&file).unwrap();
-    let outside = format!(
-        "{}\nA promise to Bex.\n",
-        text.replace("value: 15", "value: 17")
-    );
-    std::fs::write(&file, &outside).unwrap();
-    party.save();
-    assert!(party.dirty() && party.save_state().unwrap().conflict);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    // The form cannot show the first change. Save still leaves it alone.
+    let unseen = format!("{text}\nA promise to Bex.\n");
+    let outside = unseen.replace("value: 15", "value: 17");
+    for outside in [&unseen, &outside] {
+        std::fs::write(&file, outside).unwrap();
+        party.save();
+        assert!(party.dirty() && party.save_state().unwrap().conflict);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), *outside);
+    }
     party.discard();
     assert_eq!(
         (

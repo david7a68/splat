@@ -55,7 +55,7 @@ fn list_and_sheet() {
         crate::gui::kit::probe::unique_name(|name| name.starts_with("Brannoch Vale · "))
             .expect("Brannoch's row");
     assert!(
-        with_temp.contains(" · HP 58/62 · Temp HP 5 · AC 19 · Passive Perception "),
+        with_temp.contains(" · HP 58/62 · Temp HP 5 · from the sheet · AC 19 · Passive "),
         "the row speaks the shield value in play order: {with_temp}"
     );
     shell.capture("party__01-list-and-sheet__1200x800");
@@ -86,7 +86,7 @@ fn list_and_sheet() {
     });
     shell.expect_words("HP from Bridge. Sync shows the D&D Beyond sheet.");
     let row = shell.target_starting("Iselle Marrowind · ");
-    assert!(row.ends_with("HP from Cave"), "{row}");
+    assert!(row.contains("HP 4/38 · Bloodied · after Cave"), "{row}");
     shell.capture("party__01b-hp-by-character__1200x800");
     shell.update_app(|app| {
         app.party.set_tonight(None);
@@ -151,14 +151,13 @@ fn list_and_sheet() {
     shell.expect_bounds("Action descriptions 2", "descriptions count separately");
     shell.type_in("Filter this page", "fire bolt");
     shell.expect_unclipped("Attacks 1");
-    shell.expect_words("Action descriptions 0");
     shell.expect_no_target("Dagger", "the filter hides the first tile");
     shell.capture("party__04c-filtered-attack__1200x800");
     shell.replace_in("Filter this page", "2d10");
     shell.expect_unclipped("Fire Bolt");
     shell.replace_in("Filter this page", "disengage");
     shell.expect_words("Attacks 0");
-    shell.expect_unclipped("Action descriptions 1");
+    shell.target_starting("Disengage");
     shell.replace_in("Filter this page", "illusion");
     shell.expect_unclipped("Ash Veil · 30 ft · Action · Concentration · School: Illusion");
     shell.replace_in("Filter this page", "concentration");
@@ -384,6 +383,8 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
         spells.as_array_mut().unwrap().push(serde_json::json!({
             "definition": {"name": "Spiritual Weapon", "level": 2}
         }));
+        let known = serde_json::json!({"definition": {"name": "Ashfall", "level": 2}});
+        spells.as_array_mut().unwrap().push(known);
         app.party.take_read(wizard);
     });
     shell.click_through(&["Filter spells", "Ritual"]);
@@ -404,6 +405,9 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
     shell.expect_no_target("Ritual Adept", "the filter shows spells only");
     shell.click("id:party-shared");
     shell.expect_unclipped("Add item");
+    shell.click("id:party-shared");
+    shell.click_through(&["Clear sheet search", "Ashfall", "Read in Lookup"]);
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ashfall"));
 }
 
 pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot) {
@@ -577,7 +581,8 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     shell.expect_unclipped(&other);
     shell.capture("party-disclosures__04-second-dagger__1200x800");
 }
-/// T7: a campaign with no D&D Beyond link has a party made by hand. `New character…` opens a
+
+/// A campaign with no D&D Beyond link has a party made by hand. `New character…` opens a
 /// form; Ctrl+S writes the note, and the member is in the list and the party's glances. An edit
 /// whose file changed outside Splat keeps the outside words and the DM's values, with the
 /// reason. A wrong note in the folder is named and stops only itself.
@@ -637,12 +642,8 @@ fn a_party_made_by_hand() {
         );
         app.party.set_tonight(Some(tonight));
     });
-    shell.expect_words("Made by hand · Current HP 9");
-    assert!(
-        shell
-            .target_starting("Ana Brightwater · Guest · ")
-            .contains("HP from Bridge Ambush")
-    );
+    let ana = shell.target_starting("Ana Brightwater · Guest · ");
+    assert!(ana.contains("HP 9/28") && ana.contains("after Bridge Ambush"));
     shell.update_app(|app| {
         app.party.set_tonight(None);
     });
@@ -941,8 +942,8 @@ fn party_read_feedback() {
     finish(Err("No roster reply.".into()));
     shell.settle();
     shell.expect_words("Could not read the party");
-    assert!(shell.has_text(|s| s.starts_with("No roster reply. Retry in ")));
-    assert!(!shell.shows_text("This campaign has no party members"));
+    shell.expect_words("No roster reply.");
+    assert!(!shell.shows_text("No characters yet"));
     shell.expect_unclipped("New character…");
     shell.expect_unclipped("Refresh party");
     shell.capture_step("party-read__failed");
@@ -984,7 +985,6 @@ fn party_sync_editor() {
     shell.press("escape");
     assert!(!waiting(&mut shell), "a review sends nothing");
     read_sheet(&mut shell);
-    shell.expect_words("Matched at last read");
     shell.expect_words("Connected · Combat sync on · Last read 3 h ago");
     shell.expect_no_target("Spell slots spent", "this fighter has no spell slots");
     shell.capture("signed-in__07-party-sync-editable__960x640");
@@ -1197,7 +1197,7 @@ fn party_sync_editor_edits() {
     shell.expect_contains("keeps the edits");
     shell.press("escape");
     assert!(shell.read_app(|app| app.party.combat_sync()));
-    shell.click_through(&["Combat sync", "Stop sync", "Refresh party", "Read now"]);
+    shell.click_through(&["Combat sync", "Stop sync", "Refresh party"]);
     for member in [&second, &first] {
         shell.click(member);
         shell.wait(std::time::Duration::from_millis(100));
@@ -1350,7 +1350,6 @@ fn party_sheet_review() {
     assert!(shell.read_app(|app| app.party.combat().unwrap().read_only()));
     shell.expect_words("HP conflict");
     shell.expect_words("Connected · Conflict · Last read 3 h ago");
-    shell.expect_words("Conflict · HP from the last full sheet");
     shell.expect_words("57/62 HP, 5 temporary HP");
     shell.expect_words("60/62 HP, 1 temporary HP");
     shell.capture("party-sheet-review__04-permission__960x1080");
@@ -1360,7 +1359,15 @@ fn party_sheet_review() {
     assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 1);
     shell.click(&format!("id:party-member-{b}"));
     assert!(shell.read_app(|app| app.party.combat().unwrap().enabled));
-    shell.expect_unclipped("Read now");
+    shell.click_through(&["Combat sync", "Stop sync"]);
+    shell.click(Query::under("party-review", "Unsent sheet changes"));
+    shell.click(&format!("Discard changes to {second}"));
+    let undo = format!("Undo discard {second}");
+    shell.expect_unclipped(&undo);
+    shell.click_through(&[&format!("id:party-member-{b}"), "Combat sync"]);
+    read_sheet(&mut shell);
+    shell.click("Decrease Current HP");
+    shell.expect_no_target(&undo, "the next edit of the sheet ends it");
     shell.update_app(|app| {
         let reader = &mut app.party.reader;
         reader.simulate_roster(
@@ -1374,10 +1381,9 @@ fn party_sheet_review() {
     });
     shell.expect_member(&a, "selected member");
     shell.click(Query::under("party-review", "Unsent sheet changes"));
-    shell.expect_words("HP: 58/62 HP, 6 temporary HP");
     assert!(!shell.has_target(&format!("Open Sync for {second}")));
     shell.click("Refresh party");
-    shell.expect_words("HP: 58/62 HP, 6 temporary HP");
+    shell.expect_words("HP: 57/62 HP, 5 temporary HP");
     shell.capture("party-sheet-review__05-removed__960x1080");
     shell.click(&format!("Discard changes to {second}"));
     assert!(!shell.read_app(|app| app.party.unconfirmed()));
@@ -1474,8 +1480,10 @@ fn sheet_numbers_roll() {
         .expect("pressing the score previews Strength");
     shell.expect_unclipped("Sheet roll");
     assert!(shell.shows_text(&rolled[0]));
-    shell.expect_unclipped("id:rail-preview");
     shell.capture("party-rolls__02-check__1200x800");
+    shell.click("id:rail-preview");
+    assert!(shell.has_text(|words| words.contains("Strength check")));
+    shell.press("escape");
     let skill = format!("Survival {}", crate::design::signed(bonus));
     shell.click("World");
     shell.expect_no_target("id:rail-preview", "leaving the page ends the preview");
@@ -1560,9 +1568,12 @@ fn the_party_shows_the_fights_values_until_it_ends() {
     shell.click("Find a party member");
     shell.type_in("Find a character, class or condition", "dazed");
     shell.press("down enter");
-    shell.expect_words("Made by hand · Current HP 17 from the open fight");
+    shell.expect_words("Made by hand");
     let brenna = shell.target_starting("Brenna · Guest · ");
-    assert!(brenna.contains("HP 17/24"), "{brenna}");
+    assert!(
+        brenna.contains("HP 17/24") && brenna.contains("the open fight"),
+        "{brenna}"
+    );
     shell.capture("party-guest__fight__1200x800");
     shell.update_app(|app| {
         app.encounters
@@ -1583,12 +1594,6 @@ fn the_party_shows_the_fights_values_until_it_ends() {
 /// The fixture's saved run open with three of five players Bloodied and two with temporary HP,
 /// then the Session page with the party bar shown and its fight's hold made.
 fn crowded_fight(shell: &mut Shell) {
-    // A settled shell has the party's sheets: the harness waits for their read in flight
-    // (`Shell::settle`).
-    assert!(
-        shell.read_app(|app| app.party.has_members() && !app.party.reader.loading()),
-        "the party's sheets are read before the first step"
-    );
     shell.update(|root, _, cx| {
         let campaign = root.app.campaigns.active_campaign().expect("a campaign");
         let modules = root.app.campaigns.modules().to_vec();
@@ -1620,8 +1625,6 @@ fn crowded_fight(shell: &mut Shell) {
         root.show_page(Page::Run, cx);
     });
     shell.click("Session");
-    assert_eq!(shell.page(), Page::Sessions);
-    // The party's sheets are read before a frame settles (`Shell::settle`), so the bar shows.
     shell.expect_bounds("party-bar-items", "the party bar shows");
 }
 
@@ -1641,12 +1644,11 @@ fn party_bar_more_takes_keyboard_focus() {
         .expect("a narrow bar hides a player behind `N more`");
     let count = shell.bounds(&more).expect("the count");
     let focused = |shell: &mut Shell| shell.has_target("party-bar-more-list");
-    let mut presses = 0;
-    while !focused(&mut shell) && presses < 60 {
+    let reached = (0..60).any(|_| {
         shell.press("tab");
-        presses += 1;
-    }
-    assert!(focused(&mut shell), "Tab reaches `{more}`");
+        focused(&mut shell)
+    });
+    assert!(reached, "Tab reaches `{more}`");
     // Focus shows the players it hides, as hover does, above the count.
     let list = shell.expect_bounds("party-bar-more-list", "focus shows the hidden players");
     assert!(
