@@ -440,7 +440,7 @@ impl<const ICON: bool> RenderOnce for ActionButton<ICON> {
             })
             .text_color(if quiet && focused { c.text } else { words })
             .whitespace_nowrap()
-            .overflow_hidden()
+            .when(!ICON, |s| s.overflow_hidden())
             .when(
                 self.ring_always
                     && keyboard.is_focused(window)

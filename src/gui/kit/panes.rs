@@ -401,16 +401,46 @@ struct Columns {
 impl RenderOnce for Columns {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use super::edge::{EdgeColumn, Side};
-        let mut group = super::flex_row().size_full().id(self.id.clone());
+        // Fields must take focus during layout, before the accessibility tree is drawn.
+        let room = window.use_keyed_state((self.id.clone(), "room"), cx, |window, _| {
+            window.viewport_size().width
+        });
+        let width = *room.read(cx);
+        let mut group = super::flex_row()
+            .relative()
+            .size_full()
+            .id(self.id.clone())
+            .child(super::on_prepaint(move |bounds, window, cx| {
+                if width != bounds.size.width {
+                    room.update(cx, |room, _| *room = bounds.size.width);
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            }));
         let mut side = Side::Left;
+        // Reserve the other lists' minimum widths before fitting each splitter.
+        let mut spare = self
+            .columns
+            .iter()
+            .filter_map(|c| c.size.as_ref())
+            .fold(width, |room, size| room - size.range.start);
         for (at, column) in self.columns.into_iter().enumerate() {
             let name = format!("{}-column-{at}", self.id);
             if let Some(size) = column.size {
+                let room = (spare + size.range.start).max(Pixels::ZERO);
+                let content = column.content;
+                #[cfg(test)]
+                let content = match size.key {
+                    Some(key) => super::target(
+                        div().size_full().child(content),
+                        format!("column {}", key.key),
+                    )
+                    .into_any_element(),
+                    None => content,
+                };
                 let panel =
                     EdgeColumn::panel(name, size.key, side, size.natural, size.range, window, cx);
-                let content =
-                    panel.render(window.viewport_size().width, column.content, window, cx);
-                group = group.child(content);
+                spare = room - panel.width(room, cx);
+                group = group.child(panel.render(room, content, window, cx));
             } else {
                 side = Side::Right;
                 group = group.child(
