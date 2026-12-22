@@ -310,7 +310,8 @@ fn history_opens_a_run_in_place() {
     assert!(!shell.has_target("Copy rewards"));
     // A delete shows its result, and Undo puts the exact file back.
     let (target, name) = shell.read_app(|app| {
-        let row = &app.encounters.saved_runs()[0];
+        let runs = app.encounters.saved_runs();
+        let row = runs.iter().next().unwrap();
         (row.target(), row.encounter.clone())
     });
     let path = target.path.clone();

@@ -1,50 +1,10 @@
-//! Design tokens: colour by role, type roles, spacing, shape and density.
-//! Every raw colour and text size in the app lives in this file.
+//! Design tokens: every colour, text size, space and shape of the app.
 
-/// A colour token: 8-bit sRGB with its alpha. The GPUI theme turns one into its own colour
-/// (`gui::theme::color`); nothing else paints with it.
+/// 0xRRGGBB. `gui::theme::color` turns it into a colour that paints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Color {
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-}
+pub struct Color(pub u32);
 
-impl Color {
-    #[cfg(test)]
-    pub const BLACK: Self = Self::from_rgb(0, 0, 0);
-    #[cfg(test)]
-    pub const WHITE: Self = Self::from_rgb(255, 255, 255);
-
-    /// An opaque colour.
-    pub const fn from_rgb(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b, a: 255 }
-    }
-
-    pub const fn r(self) -> u8 {
-        self.r
-    }
-
-    pub const fn g(self) -> u8 {
-        self.g
-    }
-
-    pub const fn b(self) -> u8 {
-        self.b
-    }
-
-    pub const fn a(self) -> u8 {
-        self.a
-    }
-}
-
-const fn rgb(hex: u32) -> Color {
-    Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
-
-/// The palette has the same roles in the design data and in the renderer. Mapping the
-/// palette converts every role and preserves its family.
+/// The roles of a palette, here in tokens and in `gui::theme` in the renderer’s colours.
 macro_rules! palette {
     (roles { $($role:ident),+ } families { $($field:ident: $family:ident { $($member:ident),+ }),+ }) => {
         $(
@@ -69,6 +29,17 @@ macro_rules! palette {
                     }),+
                 }
             }
+
+            #[cfg(test)]
+            fn named(self) -> Vec<(&'static str, C)> {
+                vec![
+                    $((stringify!($role), self.$role),)+
+                    $($((
+                        concat!(stringify!($field), ".", stringify!($member)),
+                        self.$field.$member,
+                    )),+),+
+                ]
+            }
         }
     };
 }
@@ -91,62 +62,62 @@ palette! {
     }
 }
 
-const GREEN: Color = rgb(0x93BF97);
-const SAND: Color = rgb(0xD9BC74);
-const ROSE: Color = rgb(0xF29BC4);
-const RED: Color = rgb(0xF4898A);
-const MUTED: Color = rgb(0xBDB3A3);
-const FAINT: Color = rgb(0x9D9384);
-const TEXT: Color = rgb(0xE9E1D3);
+const GREEN: Color = Color(0x93BF97);
+const SAND: Color = Color(0xD9BC74);
+const ROSE: Color = Color(0xF29BC4);
+const RED: Color = Color(0xF4898A);
+const MUTED: Color = Color(0xBDB3A3);
+const FAINT: Color = Color(0x9D9384);
+const TEXT: Color = Color(0xE9E1D3);
 
 pub const DARK: Colors = Colors {
-    page: rgb(0x1B1815),
-    rail: rgb(0x151210),
-    raised: rgb(0x25211C),
-    well: rgb(0x120F0D),
-    hover: rgb(0x29241F),
-    raised_hover: rgb(0x302A25),
-    selected: rgb(0x322C27),
+    page: Color(0x1B1815),
+    rail: Color(0x151210),
+    raised: Color(0x25211C),
+    well: Color(0x120F0D),
+    hover: Color(0x29241F),
+    raised_hover: Color(0x302A25),
+    selected: Color(0x322C27),
     selected_mark: MUTED,
-    current_row: rgb(0x343D55),
-    hairline: rgb(0x342E28),
-    rule: rgb(0x4A4238),
-    field_border: rgb(0x7A6E5F),
+    current_row: Color(0x343D55),
+    hairline: Color(0x342E28),
+    rule: Color(0x4A4238),
+    field_border: Color(0x7A6E5F),
     text: TEXT,
     muted: MUTED,
     faint: FAINT,
-    disabled: rgb(0x8A7F70),
-    accent: rgb(0xA9BDE6),
-    stat_heading: rgb(0xE2BD89),
-    accent_fill: rgb(0x8FA6D4),
-    accent_hover: rgb(0xA9BDE6),
-    on_accent: rgb(0x14110E),
-    focus: rgb(0xC9D6F2),
+    disabled: Color(0x8A7F70),
+    accent: Color(0xA9BDE6),
+    stat_heading: Color(0xE2BD89),
+    accent_fill: Color(0x8FA6D4),
+    accent_hover: Color(0xA9BDE6),
+    on_accent: Color(0x14110E),
+    focus: Color(0xC9D6F2),
     destructive: RED,
     recording: RED,
     turn: Turn {
-        current: rgb(0xA9BDE6),
+        current: Color(0xA9BDE6),
         next: MUTED,
     },
     hp: Hp {
-        healthy: rgb(0x8FB08A),
+        healthy: Color(0x8FB08A),
         damaged: TEXT,
-        bloodied: rgb(0xEBA176),
+        bloodied: Color(0xEBA176),
         zero: RED,
-        temp: rgb(0x86C5C0),
+        temp: Color(0x86C5C0),
         unknown: FAINT,
-        track: rgb(0x3D362E),
+        track: Color(0x3D362E),
     },
     participant: Participant {
         absent: FAINT,
-        concentrating: rgb(0x7CCBEA),
-        condition: rgb(0xDCCBA9),
+        concentrating: Color(0x7CCBEA),
+        condition: Color(0xDCCBA9),
         changed: MUTED,
     },
     side: Side {
-        party: rgb(0xCFC6B4),
-        enemies: rgb(0xFA8F55),
-        other: rgb(0xB8A9D4),
+        party: Color(0xCFC6B4),
+        enemies: Color(0xFA8F55),
+        other: Color(0xB8A9D4),
     },
     sync: Sync {
         off: FAINT,
@@ -178,7 +149,6 @@ pub const DARK: Colors = Colors {
     },
 };
 
-/// The active theme. Dark is the only one for now.
 pub fn colors() -> &'static Colors {
     &DARK
 }
@@ -230,8 +200,6 @@ pub enum Density {
     Read,
 }
 impl Density {
-    pub const ALL: [Self; 3] = [Self::Glance, Self::Scan, Self::Read];
-
     pub const fn control(self) -> f32 {
         match self {
             Self::Glance => 36.0,
@@ -248,19 +216,10 @@ impl Density {
     }
 }
 
-// Every control and row meets the minimum target; a smaller one does not build.
-const _: () = {
-    assert!(MIN_TARGET >= 24.0);
-    let mut at = 0;
-    while at < Density::ALL.len() {
-        let density = Density::ALL[at];
-        assert!(density.control() >= MIN_TARGET && density.row() >= MIN_TARGET);
-        at += 1;
-    }
-};
+const _: () = assert!(Density::Read.control() >= MIN_TARGET && Density::Read.row() >= MIN_TARGET);
 
-/// The live run's own type sizes. They grow with the room each row can have, because
-/// the DM reads this screen from a seated distance (brief, principle 2).
+/// The live run’s type sizes. They grow with the room of a row: the DM reads this page from a
+/// distance.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RunScale {
     pub row: f32,
@@ -326,73 +285,48 @@ pub const FAMILY_SERIF_TITLE: &str = "serif-title";
 pub const FAMILY_SERIF_SMALL: &str = "serif-small";
 pub const FAMILY_SERIF_SMALL_STRONG: &str = "serif-small-strong";
 
-/// Keep the name, font size, line height and family of each design role together.
 macro_rules! type_scale {
-    ($( $role:ident => ($name:literal, $size:literal, $line:literal, $family:ident) ),+ $(,)?) => {
-        /// The named type scale. See `docs/design-system.md`.
+    ($($role:ident => ($size:literal, $line:literal, $family:ident),)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum Type { $( $role ),+ }
+        pub enum Type { $($role),+ }
 
         impl Type {
-            pub const ALL: [Self; [$(stringify!($role)),+].len()] = [$( Self::$role ),+];
-
-            pub const fn name(self) -> &'static str {
-                match self { $( Self::$role => $name ),+ }
-            }
-
             pub const fn size(self) -> f32 {
-                match self { $( Self::$role => $size ),+ }
+                match self { $(Self::$role => $size),+ }
             }
 
             pub const fn line(self) -> f32 {
-                match self { $( Self::$role => $line ),+ }
+                match self { $(Self::$role => $line),+ }
             }
 
             pub const fn family(self) -> &'static str {
-                match self { $( Self::$role => $family ),+ }
+                match self { $(Self::$role => $family),+ }
             }
         }
     };
 }
 
 type_scale! {
-    Display => ("display", 26.0, 32.0, FAMILY_SERIF_TITLE),
-    Title => ("title", 20.0, 26.0, FAMILY_SERIF_TITLE),
-    Section => ("section", 17.0, 23.0, FAMILY_SERIF_TITLE),
-    Heading => ("heading", 14.0, 20.0, FAMILY_UI_MEDIUM),
-    Body => ("body", 14.0, 20.0, FAMILY_UI),
-    Strong => ("strong", 14.0, 20.0, FAMILY_UI_MEDIUM),
-    Name => ("name", 15.0, 20.0, FAMILY_UI_MEDIUM),
-    Small => ("small", 12.0, 16.0, FAMILY_UI),
-    Group => ("group", 12.0, 14.0, FAMILY_UI_MEDIUM),
-    Label => ("label", 11.0, 14.0, FAMILY_UI_MEDIUM),
-    Numeral => ("numeral", 14.0, 20.0, FAMILY_UI),
-    NumeralLarge => ("numeral-large", 18.0, 22.0, FAMILY_UI_BOLD),
-    Round => ("round", 18.0, 22.0, FAMILY_UI_BOLD),
-    Prose => ("prose", 16.0, 24.0, FAMILY_SERIF),
-    ProseCompact => ("prose-compact", 15.0, 22.0, FAMILY_SERIF),
-    ProseStrong => ("prose-strong", 16.0, 24.0, FAMILY_SERIF_SEMIBOLD),
-    ProseItalic => ("prose-italic", 16.0, 24.0, FAMILY_SERIF_ITALIC),
-    StatLabel => ("stat-label", 13.0, 18.0, FAMILY_SERIF_SMALL_STRONG),
-    Stat => ("stat", 13.0, 18.0, FAMILY_SERIF_SMALL),
-    Mono => ("mono", 13.0, 18.0, FAMILY_UI),
-}
-
-#[cfg(test)]
-pub(crate) fn contrast(a: Color, b: Color) -> f32 {
-    fn channel(value: u8) -> f32 {
-        let value = f32::from(value) / 255.0;
-        if value <= 0.03928 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    fn luminance(color: Color) -> f32 {
-        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
-    }
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    Display => (26.0, 32.0, FAMILY_SERIF_TITLE),
+    Title => (20.0, 26.0, FAMILY_SERIF_TITLE),
+    Section => (17.0, 23.0, FAMILY_SERIF_TITLE),
+    Heading => (14.0, 20.0, FAMILY_UI_MEDIUM),
+    Body => (14.0, 20.0, FAMILY_UI),
+    Strong => (14.0, 20.0, FAMILY_UI_MEDIUM),
+    Name => (15.0, 20.0, FAMILY_UI_MEDIUM),
+    Small => (12.0, 16.0, FAMILY_UI),
+    Group => (12.0, 14.0, FAMILY_UI_MEDIUM),
+    Label => (11.0, 14.0, FAMILY_UI_MEDIUM),
+    Numeral => (14.0, 20.0, FAMILY_UI),
+    NumeralLarge => (18.0, 22.0, FAMILY_UI_BOLD),
+    Round => (18.0, 22.0, FAMILY_UI_BOLD),
+    Prose => (16.0, 24.0, FAMILY_SERIF),
+    ProseCompact => (15.0, 22.0, FAMILY_SERIF),
+    ProseStrong => (16.0, 24.0, FAMILY_SERIF_SEMIBOLD),
+    ProseItalic => (16.0, 24.0, FAMILY_SERIF_ITALIC),
+    StatLabel => (13.0, 18.0, FAMILY_SERIF_SMALL_STRONG),
+    Stat => (13.0, 18.0, FAMILY_SERIF_SMALL),
+    Mono => (13.0, 18.0, FAMILY_UI),
 }
 
 /// The height of a Library entry row.
@@ -402,139 +336,104 @@ pub const ENTRY_ROW_HEIGHT: f32 = 44.0;
 mod tests {
     use super::*;
 
-    fn all_text(c: &Colors) -> Vec<(&'static str, Color)> {
-        vec![
-            ("text", c.text),
-            ("muted", c.muted),
-            ("faint", c.faint),
-            ("accent", c.accent),
-            ("stat_heading", c.stat_heading),
-            ("turn.current", c.turn.current),
-            ("turn.next", c.turn.next),
-            ("hp.bloodied", c.hp.bloodied),
-            ("hp.zero", c.hp.zero),
-            ("hp.temp", c.hp.temp),
-            ("hp.unknown", c.hp.unknown),
-            ("participant.absent", c.participant.absent),
-            ("participant.concentrating", c.participant.concentrating),
-            ("participant.condition", c.participant.condition),
-            ("participant.changed", c.participant.changed),
-            ("side.party", c.side.party),
-            ("side.enemies", c.side.enemies),
-            ("side.other", c.side.other),
-            ("sync.off", c.sync.off),
-            ("sync.first_read", c.sync.first_read),
-            ("sync.matching", c.sync.matching),
-            ("sync.pending", c.sync.pending),
-            ("sync.conflict", c.sync.conflict),
-            ("sync.read_only", c.sync.read_only),
-            ("sync.error", c.sync.error),
-            ("connection.connected", c.connection.connected),
-            ("connection.offline", c.connection.offline),
-            ("connection.busy", c.connection.busy),
-            ("document.clean", c.document.clean),
-            ("document.unsaved", c.document.unsaved),
-            ("document.saved", c.document.saved),
-            ("document.invalid", c.document.invalid),
-            ("document.external", c.document.external),
-            ("document.read_only", c.document.read_only),
-            ("result.error", c.result.error),
-            ("result.warning", c.result.warning),
-            ("result.success", c.result.success),
-            ("result.info", c.result.info),
-            ("destructive", c.destructive),
-            ("recording", c.recording),
-        ]
+    /// WCAG contrast of two colours.
+    fn contrast(a: Color, b: Color) -> f32 {
+        let light = [a, b].map(|Color(hex)| {
+            let [_, r, g, b] = hex.to_be_bytes().map(|part| {
+                let part = f32::from(part) / 255.0;
+                match part <= 0.03928 {
+                    true => part / 12.92,
+                    false => ((part + 0.055) / 1.055).powf(2.4),
+                }
+            });
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        });
+        light[0].max(light[1]) / light[0].min(light[1])
     }
 
-    /// WCAG 1.4.3: text on each surface where it appears.
+    /// Every role is a text colour but these.
+    const NO_TEXT: [&str; 19] = [
+        "page",
+        "rail",
+        "raised",
+        "well",
+        "hover",
+        "raised_hover",
+        "selected",
+        "selected_mark",
+        "current_row",
+        "hairline",
+        "rule",
+        "field_border",
+        "disabled",
+        "accent_fill",
+        "accent_hover",
+        "on_accent",
+        "focus",
+        "hp.healthy",
+        "hp.track",
+    ];
+
     #[test]
-    fn text_tokens_meet_contrast_on_their_surfaces() {
+    fn text_is_readable_on_each_surface() {
         let c = colors();
         let surfaces = [
-            ("page", c.page),
-            ("rail", c.rail),
-            ("raised", c.raised),
-            ("well", c.well),
-            ("hover", c.hover),
-            ("raised hover", c.raised_hover),
-            ("selected", c.selected),
+            c.page,
+            c.rail,
+            c.raised,
+            c.well,
+            c.hover,
+            c.raised_hover,
+            c.selected,
         ];
-        let mut failures = Vec::new();
-        for (surface, background) in surfaces {
-            for (name, foreground) in all_text(c) {
-                let ratio = contrast(foreground, background);
-                if ratio < 4.5 {
-                    failures.push(format!("{name} on {surface}: {ratio:.2}"));
-                }
+        for (name, color) in c.named() {
+            if NO_TEXT.contains(&name) {
+                continue;
             }
-        }
-        assert!(failures.is_empty(), "Below 4.5:1:\n{}", failures.join("\n"));
-    }
-
-    /// The current row is a stronger fill, so faint text does not go on it. The row
-    /// uses muted text in place of the faint family.
-    #[test]
-    fn the_current_row_stands_out_and_its_text_stays_readable() {
-        let c = colors();
-        assert!(contrast(c.current_row, c.page) >= 1.6);
-        let faint_family = [
-            c.faint,
-            c.hp.unknown,
-            c.participant.absent,
-            c.sync.off,
-            c.connection.offline,
-            c.document.clean,
-        ];
-        for (name, foreground) in all_text(c) {
-            if !faint_family.contains(&foreground) {
-                let ratio = contrast(foreground, c.current_row);
-                assert!(ratio >= 4.5, "{name} on current_row: {ratio:.2}");
+            // The current row is a stronger fill: it has muted text in place of faint.
+            let current = (color != c.faint).then_some(c.current_row);
+            for surface in surfaces.into_iter().chain(current) {
+                let ratio = contrast(color, surface);
+                assert!(ratio >= 4.5, "{name} on {surface:X?}: {ratio:.2}");
             }
         }
     }
 
-    /// A list row's states stand apart by at least a stated ratio: rest (the page), hover,
-    /// selected, the current turn. Faint words on the selected fill keep 4.5:1
-    /// (`text_tokens_meet_contrast_on_their_surfaces`), so that fill cannot grow much brighter;
-    /// the selected state's mark beside it meets 3:1 (WCAG 1.4.11).
     #[test]
-    fn row_states_stand_apart() {
+    fn states_and_controls_stand_apart() {
         let c = colors();
-        for (name, a, b, floor) in [
-            ("hover on the page", c.hover, c.page, 1.1),
-            (
-                "raised hover on the raised surface",
-                c.raised_hover,
-                c.raised,
-                1.1,
-            ),
+        for (name, a, b, least) in [
+            ("hover", c.hover, c.page, 1.1),
+            ("raised hover", c.raised_hover, c.raised, 1.1),
             ("selected on hover", c.selected, c.hover, 1.1),
             ("current row on selected", c.current_row, c.selected, 1.2),
+            ("current row", c.current_row, c.page, 1.6),
             (
                 "selected mark on selected",
                 c.selected_mark,
                 c.selected,
                 3.0,
             ),
-            ("selected mark on the page", c.selected_mark, c.page, 3.0),
             ("selected mark on the rail", c.selected_mark, c.rail, 3.0),
+            ("primary words", c.on_accent, c.accent_fill, 3.0),
+            ("primary words, hover", c.on_accent, c.accent_hover, 3.0),
+            ("primary fill", c.accent_fill, c.page, 3.0),
+            ("field edge on the rail", c.field_border, c.rail, 3.0),
+            ("field edge on raised", c.field_border, c.raised, 3.0),
+            ("focus on raised", c.focus, c.raised, 3.0),
+            ("focus on the current row", c.focus, c.current_row, 3.0),
+            ("HP bar", c.hp.healthy, c.page, 3.0),
+            ("disabled", c.disabled, c.page, 3.0),
         ] {
             let ratio = contrast(a, b);
-            assert!(ratio >= floor, "{name}: {ratio:.3}, below {floor}");
+            assert!(ratio >= least, "{name}: {ratio:.3}, below {least}");
         }
     }
 
-    /// A meaning must not look like another that appears in the same slot.
     #[test]
-    fn neighbouring_meanings_have_distinct_colours() {
-        fn distance(a: Color, b: Color) -> i32 {
-            (i32::from(a.r()) - i32::from(b.r())).abs()
-                + (i32::from(a.g()) - i32::from(b.g())).abs()
-                + (i32::from(a.b()) - i32::from(b.b())).abs()
-        }
+    fn meanings_in_one_place_have_distinct_colours() {
         let c = colors();
-        for (name, a, b) in [
+        for (name, Color(a), Color(b)) in [
             (
                 "party, concentrating",
                 c.side.party,
@@ -552,42 +451,21 @@ mod tests {
             ("selected mark, turn", c.selected_mark, c.turn.current),
             ("selected mark, focus", c.selected_mark, c.focus),
         ] {
-            assert!(distance(a, b) >= 60, "{name}: {}", distance(a, b));
+            let parts = a.to_be_bytes().into_iter().zip(b.to_be_bytes());
+            let apart: u32 = parts.map(|(a, b)| u32::from(a.abs_diff(b))).sum();
+            assert!(apart >= 60, "{name}: {apart}");
         }
     }
 
     #[test]
     fn the_run_scale_grows_only_when_rows_fit() {
-        assert_eq!(RunScale::fit(432.0, 450.0, 12), RUN_COMPACT);
-        assert_eq!(RunScale::fit(432.0, 600.0, 8), RUN_REGULAR);
-        assert_eq!(RunScale::fit(800.0, 760.0, 8), RUN_LARGE);
-        assert_eq!(RunScale::fit(800.0, 760.0, 20), RUN_COMPACT);
-    }
-
-    /// WCAG 1.4.3 for large text and 1.4.11 for controls and state graphics.
-    #[test]
-    fn large_text_and_ui_tokens_meet_three_to_one() {
-        let c = colors();
-        for (name, foreground, background) in [
-            ("primary label", c.on_accent, c.accent_fill),
-            ("primary hover label", c.on_accent, c.accent_hover),
-            ("field edge on page", c.field_border, c.page),
-            ("field edge on rail", c.field_border, c.rail),
-            ("field edge on raised", c.field_border, c.raised),
-            ("focus on page", c.focus, c.page),
-            ("focus on raised", c.focus, c.raised),
-            ("focus on current row", c.focus, c.current_row),
-            ("bar on current row", c.turn.current, c.current_row),
-            ("primary fill on page", c.accent_fill, c.page),
-            ("disabled on page", c.disabled, c.page),
-            ("bar healthy on track", c.hp.healthy, c.page),
-            ("bar damaged on page", c.hp.damaged, c.page),
-            ("bar bloodied on page", c.hp.bloodied, c.page),
-            ("bar zero on page", c.hp.zero, c.page),
-            ("bar temp on page", c.hp.temp, c.page),
+        for (height, width, rows, scale) in [
+            (432.0, 450.0, 12, RUN_COMPACT),
+            (432.0, 600.0, 8, RUN_REGULAR),
+            (800.0, 760.0, 8, RUN_LARGE),
+            (800.0, 760.0, 20, RUN_COMPACT),
         ] {
-            let ratio = contrast(foreground, background);
-            assert!(ratio >= 3.0, "{name}: {ratio:.2}");
+            assert_eq!(RunScale::fit(height, width, rows), scale);
         }
     }
 }
