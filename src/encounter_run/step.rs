@@ -18,6 +18,16 @@ pub(super) struct Step {
     pub rest: [State; 2],
     /// The row that waits for the end of its turn to move.
     pub waits: [Option<usize>; 2],
+    /// The total of each row.
+    pub totals: [Vec<Option<i64>>; 2],
+}
+
+fn totals(state: &State) -> Vec<Option<i64>> {
+    state
+        .participants
+        .iter()
+        .map(|row| row.initiative)
+        .collect()
 }
 
 fn turn(state: &State) -> (Phase, u64, Option<usize>) {
@@ -28,6 +38,7 @@ fn turn(state: &State) -> (Phase, u64, Option<usize>) {
 impl Step {
     pub fn between(mut before: State, mut after: State) -> Self {
         let waits = [before.moves_after_turn(), after.moves_after_turn()];
+        let totals = [totals(&before), totals(&after)];
         let mut was = std::mem::take(&mut before.participants).into_iter();
         let rows = std::mem::take(&mut after.participants).into_iter();
         let rows = rows.map(|now| [was.next(), Some(now)]).enumerate();
@@ -37,6 +48,7 @@ impl Step {
             log: (log, std::mem::take(&mut after.log).split_off(log)),
             rest: [before, after],
             waits,
+            totals,
             ..Self::default()
         }
     }
@@ -78,7 +90,12 @@ impl Step {
             (state.phase, state.round, row) = turn(to);
         }
         let moved = from.order != to.order;
-        if moved || !placed.is_empty() || row != current {
+        if row == turn(to).2 && totals(state) == self.totals[side] {
+            // The totals are those of that time, so a tie that the DM settled stands too.
+            if moved {
+                state.order.clone_from(&to.order);
+            }
+        } else if moved || !placed.is_empty() || row != current {
             // The act's own rows go back beside the rows that they stood after.
             let own = |row: &usize| placed.contains(row) || (moved && placed.is_empty());
             let mut ties = std::mem::take(&mut state.order);

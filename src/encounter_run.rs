@@ -4084,6 +4084,21 @@ mod tests {
             run.apply(Command::MoveArrivalBefore(5, 2)).is_err(),
             "no tie"
         );
+        // Where ties go by the roster, the DM's move outlives Undo and Redo of other acts.
+        let mut run = started();
+        run.initiative.roster_ties = true;
+        run.add_group(guard_group("Late", 1), Some(15)).unwrap();
+        run.say_added("run");
+        arrived(&run).2(&mut run);
+        for act in [Command::Next, Command::Initiative(2, Some(12))] {
+            run.play(act);
+            run.undo();
+            assert_eq!(run.state().order, [0, 3, 1, 2]);
+        }
+        run.undo();
+        assert_eq!(run.state().order, [0, 1, 3, 2]);
+        run.redo();
+        assert_eq!(run.state().order, [0, 3, 1, 2]);
     }
 
     #[test]

@@ -260,6 +260,19 @@ fn quick_actions_amounts_and_values() {
     expect_focus(&mut shell, "Enter room");
     shell.press("ctrl-z");
     assert_eq!(value(&mut shell, "race_clock", None), 0, "Ctrl+Z: its Undo");
+    // A sync gives the actions another order. Ctrl+T comes back to the action, not to its place.
+    shell.press("ctrl-t");
+    let words = fs::read_to_string(shell.campaign().path.join("Tournament.md")).unwrap();
+    let [first, second] = [("Enter room", 10), ("Cistern or Sands", 20)]
+        .map(|(label, add)| format!(">     - label: {label}\n>       add: {add}\n"));
+    let swapped = words.replace(&format!("{first}{second}"), &format!("{second}{first}"));
+    assert_ne!(words, swapped);
+    let rules = |root: &crate::gui::SplatRoot| format!("{:?}", root.app.trackers.rules.trackers);
+    let before = shell.read_app(|app| format!("{:?}", app.trackers.rules.trackers));
+    let read = move |root: &crate::gui::SplatRoot| rules(root) != before;
+    shell.outside_change_of("Tournament.md", swapped.as_bytes(), read);
+    shell.press("ctrl-t");
+    expect_focus(&mut shell, "Enter room");
 
     // An action that asks: a typo keeps the field, Escape closes it, Enter applies it.
     let ledger = ledger_file(&mut shell);
@@ -280,7 +293,11 @@ fn quick_actions_amounts_and_values() {
         Some("40"),
         "a typed amount stays"
     );
-    shell.click("Fight minute words");
+    shell.type_in("Find a tracker", "favor");
+    assert_eq!(typed(&mut shell), None, "a search can hide the field");
+    shell.click("Clear tracker search");
+    shell.click("Fight minute…");
+    shell.type_text("40");
     // A ledger that cannot be read keeps the typed words through Try again.
     fs::write(&ledger, "unreadable ledger").unwrap();
     shell.press("enter");

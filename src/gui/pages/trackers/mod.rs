@@ -276,6 +276,8 @@ pub(crate) fn render_view(
             words.clone_into(&mut state.find);
             state.last.take();
             state.hold = Rc::default();
+            // The search can hide the field of an amount, which holds the number keys.
+            root.app.trackers.end_asking(&HERE, false);
         },
     )
     .focus_selected(root.pages.trackers.resume.take())
@@ -897,10 +899,11 @@ impl View<'_> {
         cx: &mut Context<SplatRoot>,
     ) -> Vec<AnyElement> {
         let actions = line_actions(&self.trackers.rules, key, def, line);
-        let one = |(at, action): (usize, crate::trackers::view::QuickAction)| {
-            let name = format!("trackers-action-{key}-{}-{at}", line.unwrap_or(""));
-            let id = name_id(name);
+        let one = |action: crate::trackers::view::QuickAction| {
             let reference = action.reference;
+            // By its name: a sync can change the order, and the keyboard comes back to this id.
+            let (line, label) = (line.unwrap_or(""), &reference.label);
+            let id = name_id(format!("trackers-action-{key}-{line}-{label}"));
             let mut label = reference.label.clone();
             if action.asks {
                 label.push('…');
@@ -930,7 +933,7 @@ impl View<'_> {
             };
             quick_button(button, width)
         };
-        actions.into_iter().enumerate().map(one).collect()
+        actions.into_iter().map(one).collect()
     }
 }
 

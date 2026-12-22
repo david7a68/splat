@@ -730,6 +730,8 @@ fn the_run_folder_form_counts_before_it_moves() {
             .clone()
     });
     let folder = path.parent().unwrap();
+    // The folder's list knows a run that is old enough: a written file is read again on any machine.
+    outside::write(&path, std::fs::read(&path).unwrap()).unwrap();
     let mut foreign = read_saved(&path, campaign.id).unwrap();
     foreign.campaign = uuid::Uuid::new_v4();
     let bytes = serde_json::to_vec(&foreign).unwrap();

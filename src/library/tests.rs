@@ -759,7 +759,13 @@ fn a_choice_and_a_copied_package_give_back_only_their_own_words() {
     let own = format!("## Packages\n- [ ] My rules ^{id}\n");
     let own = before.replace("## Packages\n", &own);
     assert_ne!(own, before);
-    for (before, outside) in [(&own, prose), (&own, ""), (&before, prose), (&before, "")] {
+    // An entry of the package is chosen, and the DM wrote a line of their own above it.
+    bench.open("Ash.md");
+    bench.library.choose_open(&bench.campaigns);
+    let entry = read(&file).replace("  - Only:", "  %% Mine %%\n  - Only:");
+    assert!(entry.contains("Mine"));
+    let rows = [&own, &before, &entry].map(|row| [(row, prose), (row, "")]);
+    for (before, outside) in rows.into_iter().flatten() {
         fs::write(&file, before).unwrap();
         bench.frame();
         bench.open("Package.md");
