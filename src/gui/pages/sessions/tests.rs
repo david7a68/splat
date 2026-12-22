@@ -3525,7 +3525,7 @@ fn recording_shortcut_keeps_the_active_field_and_pending_choice() {
     shell.type_text("Ash");
     shell.press("ctrl-q");
     assert!(
-        shell.has_target("Keep recording"),
+        shell.has_target("Stay here"),
         "recording holds the close prompt"
     );
     shell.press("ctrl-shift-r");
@@ -3911,7 +3911,7 @@ fn recording_banner_priority() {
     assert!(shell.read(|root| root.app.sessions.processing_label().is_none()));
     shell.press("ctrl-q");
     assert!(
-        shell.bounds("Keep processing").is_some(),
+        shell.bounds("Stop and close").is_some(),
         "a running job counts even when its note is gone"
     );
 }

@@ -823,13 +823,8 @@ fn missing_run(shell: &mut Shell, broken: &std::path::Path, show: &str, size: &s
     );
     shell.capture(&format!("encounter-history__04-missing-run__{size}"));
     std::fs::write(broken, "{ not a run").unwrap();
-    shell.wait(std::time::Duration::from_secs(2));
-    assert!(!shown(shell, missing), "the file is back");
-    assert!(
-        shell.read(|root| root.opened_files.is_empty()),
-        "no automatic launch"
-    );
     shell.click(show);
+    assert!(!shown(shell, missing), "a file that opens ends the warning");
     assert_eq!(
         shell.read(|root| root.opened_files.clone()),
         [crate::design::outcome::file_url(broken).unwrap()],

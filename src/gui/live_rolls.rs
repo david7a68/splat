@@ -1,5 +1,4 @@
-//! One read-only list for the DM screen and the on-demand recent rolls layer.
-//! Receiving a message never opens the layer or changes a selection in the fight.
+//! The recent D&D Beyond rolls: the layer, the latest roll, and the DM screen's tile.
 use super::theme::{Density, S, Type, XS, colors};
 use super::{SplatRoot, icons, kit};
 use gpui::prelude::FluentBuilder as _;
@@ -23,15 +22,12 @@ pub(crate) struct History {
     rail: bool,
 }
 
-pub(super) fn toggle_rail(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    toggle_from(root, true, window, cx);
-}
-
-pub(super) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    toggle_from(root, false, window, cx);
-}
-
-fn toggle_from(root: &mut SplatRoot, rail: bool, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn toggle(
+    root: &mut SplatRoot,
+    rail: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     if open(window, cx) {
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
@@ -41,7 +37,6 @@ fn toggle_from(root: &mut SplatRoot, rail: bool, window: &mut Window, cx: &mut C
     cx.notify();
 }
 
-/// An explicitly opened history shares the Keys panel's reading, scroll and return-focus rules.
 pub(super) fn layer(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -85,14 +80,8 @@ pub(super) fn layer(
     )
 }
 
-/// Leave room for a die, the total and a short name even before the first roll.
-/// Otherwise a roll on a narrow screen could displace the names in the turn strip.
 pub(crate) fn space(reader: &Reader, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let width = if reader.signed_in() {
-        px(120.0)
-    } else {
-        px(0.0)
-    };
+    let width = px(if reader.signed_in() { 120.0 } else { 0.0 });
     kit::h_flex()
         .flex_1()
         .min_w(width)
@@ -115,7 +104,6 @@ fn summary(entry: &Entry) -> String {
     }
 }
 
-/// The rail and the latest result both disclose the entire report on hover.
 pub(super) fn hint(reader: &Reader) -> String {
     let action = "Show recent D&D Beyond rolls (Alt+R)";
     let Some(entry) = reader.rolls.entries().front() else {
@@ -131,28 +119,25 @@ pub(super) fn hint(reader: &Reader) -> String {
     format!("{text}\n{action}")
 }
 
-/// Privacy and total lead so a long label gives way first.
 pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let entry = reader.rolls.entries().front()?;
     let label = summary(entry);
     let private = matches!(&entry.report, Report::Roll(roll) if roll.private);
     Some(
         kit::Button::quiet("latest-beyond-roll", label)
-            .name(if private {
-                "Private roll. Show recent D&D Beyond rolls"
-            } else {
-                "Show recent D&D Beyond rolls"
-            })
+            .name(format!(
+                "{}Show recent D&D Beyond rolls",
+                if private { "Private roll. " } else { "" }
+            ))
             .hint(hint(reader))
             .density(Density::Scan)
             .when(!private, |button| button.icon(icons::DICE))
             .fit()
-            .on_click(cx.listener(|root, _, window, cx| toggle(root, window, cx)))
+            .on_click(cx.listener(|root, _, window, cx| toggle(root, false, window, cx)))
             .into_any_element(),
     )
 }
 
-/// Keep totals in a column beside the names, even across a wide tile.
 fn report_row(entry: &Entry, newest: bool) -> gpui::Div {
     let c = colors();
     let row = || kit::flex_row().w_full().gap(S).py(XS).pr(XS);
@@ -181,13 +166,12 @@ fn report_row(entry: &Entry, newest: bool) -> gpui::Div {
         .min_w_0()
         .child(kit::text(Type::Name, c.text, roll.who.clone()).min_w_0())
         .child(kit::body_text(roll.label.clone()).min_w_0());
-    let mut info = kit::v_flex()
+    let detail = Some(&roll.detail).filter(|detail| !detail.is_empty());
+    let info = kit::v_flex()
         .flex_1()
         .min_w_0()
-        .child(kit::flex_row().gap(S).child(labels).child(time()));
-    if !roll.detail.is_empty() {
-        info = info.child(kit::secondary_text(roll.detail.clone()));
-    }
+        .child(kit::flex_row().gap(S).child(labels).child(time()))
+        .children(detail.map(|detail| kit::secondary_text(detail.clone())));
     row().child(total).child(info)
 }
 
@@ -209,8 +193,8 @@ pub(crate) fn empty(reader: &Reader, connected: bool) -> (&'static str, Option<c
     }
 }
 
-/// The tile and the layer both show receipt order. An older page of results stays put
-/// until the DM scrolls to the top. A new message takes no keyboard or pointer action.
+/// The newest first. The rows stay put until the DM scrolls to the top. `None` shows a preview
+/// that marks nothing read.
 pub(crate) fn history(
     reader: &Reader,
     connected: bool,
@@ -218,7 +202,6 @@ pub(crate) fn history(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut list = kit::v_flex().min_w_0().w_full();
-    // Arrange previews the latest rows without moving the reader or marking a roll read.
     let (entries, at_top) = match reading {
         Some((reading, top)) => (reading.rows(&reader.rolls, top), top),
         None => (reader.rolls.entries(), false),

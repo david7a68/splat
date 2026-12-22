@@ -1,53 +1,47 @@
-//! The rail keeps one place per section. Encounters owns the list, builder and fight.
-//! The status list scrolls between the fixed page and panel controls.
-use super::draft_links::{self, follow_status, switch_drafts};
-use super::{SplatRoot, icons, kit, pages::settings::Reveal, theme};
-use crate::gui::kit::{WithTooltip as _, v_flex};
+//! The rail: the campaign switcher, one place per page, the statuses, and the side panels.
+use super::{SplatRoot, draft_links, icons, keys, kit, live_rolls, pages, theme};
+use crate::gui::kit::{
+    Dropdown, IconButton, NavItem, NavToggle, Popover, Status, WithTooltip as _,
+};
+use crate::gui::kit::{button, clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::unsaved::RailAction;
-use crate::{Page, SettingsTab, settings::Account};
-use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use crate::{CampaignTab, Page, PageTab, SettingsTab, settings::Account};
+use gpui::{AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role};
+use gpui::{Styled, Window, div, prelude::*, px};
+use pages::settings::Reveal;
+use splat_party::party_sync::live_rolls::Connection;
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
 
-/// The campaign switcher's slot: two `Small` lines of a long name and its frame.
 const SELECTOR_HEIGHT: f32 = 44.0;
 
-/// All pages keep the same rail. The minimum page width already allows for the run roster.
 pub fn column(window: &Window) -> kit::EdgeColumn {
-    let natural = if window.viewport_size().width >= theme::RAIL_WIDE_FROM {
-        theme::RAIL_WIDE_WIDTH
-    } else {
-        theme::RAIL_WIDTH
+    let natural = match window.viewport_size().width >= theme::RAIL_WIDE_FROM {
+        true => theme::RAIL_WIDE_WIDTH,
+        false => theme::RAIL_WIDTH,
     };
-    kit::EdgeColumn::new(
-        kit::edge::NAVIGATION,
-        kit::edge::Side::Left,
-        natural,
-        theme::RAIL_WIDTH..=theme::RAIL_DRAG_MAX_WIDTH,
-    )
-    .page_keeps(theme::RAIL_LEAVES_WINDOW)
+    let range = theme::RAIL_WIDTH..=theme::RAIL_DRAG_MAX_WIDTH;
+    kit::EdgeColumn::new(kit::edge::NAVIGATION, kit::edge::Side::Left, natural, range)
+        .page_keeps(theme::RAIL_LEAVES_WINDOW)
 }
 
-/// The rail's width now: its natural width, or the one the DM dragged it to.
-pub fn width(window: &Window, cx: &gpui::App) -> gpui::Pixels {
+pub fn width(window: &Window, cx: &gpui::App) -> Pixels {
     column(window).width(window.viewport_size().width, cx)
 }
 
 /// A pointer press starts work on the page. Keyboard users can continue along the rail.
-fn activate_page(
-    root: &mut SplatRoot,
-    page: Page,
-    event: &gpui::ClickEvent,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) {
-    root.show_page(page, cx);
-    if !matches!(event, gpui::ClickEvent::Keyboard(_)) {
-        window.focus(&root.focus, cx);
-    }
+fn go(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut SplatRoot) -> Page + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |root, event, window, cx| {
+        let page = act(root);
+        root.show_page(page, cx);
+        if !matches!(event, ClickEvent::Keyboard(_)) {
+            window.focus(&root.focus, cx);
+        }
+    })
 }
 
-/// Draw the rail.
 pub fn render(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -58,67 +52,47 @@ pub fn render(
         return div().id("rail").size_full();
     }
     let c = colors();
-    let page = match root.app.page {
+    let shown = match root.app.page {
         Page::Run => Page::Encounters,
         other => other,
     };
-    let mut top = v_flex()
+    let title = kit::h_flex()
+        .justify_between()
+        .gap(XS)
+        .child(kit::text(Type::Title, c.text, "Splat"))
+        .child(super::places::history(root, window, cx));
+    let nav = keys::PAGE_KEYS.iter().map(|row| {
+        let page = row.action;
+        let id = match page {
+            Page::Screen => "nav-screen".to_owned(),
+            _ => format!("nav-{}", page.name()),
+        };
+        NavItem::new(id, page.icon(), page.name())
+            .hint(keys::page_hint(page))
+            .selected(page == shown)
+            .on_click(go(cx, move |_| page))
+    });
+    let nav: Vec<_> = nav.collect();
+    let review = root.app.campaign_content.review_detail().map(|review| {
+        let link = kit::Link::new("rail-campaign-review", review).small();
+        kit::h_flex().pl(S).child(link.on_click(go(cx, |root| {
+            root.pages.campaigns.review_start = 0;
+            root.app.open_tab(PageTab::Campaign(CampaignTab::Packages));
+            Page::Campaign
+        })))
+    });
+    let switcher = switcher(root, window, cx);
+    let (live, slot) = statuses(root, window, cx);
+    let top = v_flex()
         .gap(RAIL_ITEM_GAP)
-        .child(
-            kit::h_flex()
-                .justify_between()
-                .gap(XS)
-                .child(kit::text(Type::Title, c.text, "Splat"))
-                .child(super::places::history(root, window, cx)),
-        )
+        .child(title)
         .child(kit::gap(XS))
-        .child(switcher(root, window, cx))
+        .child(switcher)
         .child(kit::gap(S))
-        .child(
-            kit::NavItem::new("nav-screen", icons::SCREEN, Page::Screen.name())
-                .hint(super::keys::page_hint(Page::Screen))
-                .selected(page == Page::Screen)
-                .on_click(cx.listener(|root, event, window, cx| {
-                    activate_page(root, Page::Screen, event, window, cx)
-                })),
-        );
-    for (item, icon) in [
-        (Page::Encounters, icons::ENCOUNTERS),
-        (Page::Sessions, icons::SESSIONS),
-        (Page::Timeline, icons::TIMELINE),
-        (Page::World, icons::WORLD),
-        (Page::Party, icons::PARTY),
-        (Page::Library, icons::LIBRARY),
-        (Page::Campaign, icons::CAMPAIGN),
-    ] {
-        top = top.child(
-            kit::NavItem::new(
-                gpui::ElementId::Name(format!("nav-{}", item.name()).into()),
-                icon,
-                item.name(),
-            )
-            .hint(super::keys::page_hint(item))
-            .selected(page == item)
-            .on_click(cx.listener(move |root, event, window, cx| {
-                activate_page(root, item, event, window, cx)
-            })),
-        );
-    }
-    if let Some(review) = root.app.campaign_content.review_detail() {
-        top = top.child(
-            kit::h_flex().pl(S).child(
-                kit::Link::new("rail-campaign-review", review)
-                    .small()
-                    .on_click(cx.listener(|root, event, window, cx| {
-                        activate_page(root, Page::Campaign, event, window, cx);
-                        root.app.set_campaign_tab(crate::CampaignTab::Packages);
-                        root.pages.campaigns.review_start = 0;
-                    })),
-            ),
-        );
-    }
-    let (live, slot) = status_slot(root, window, cx);
-    let lower = lower_group(root, page, window, cx);
+        .children(nav)
+        .children(review)
+        .children(live);
+    let statuses = div().flex_1().min_h_0();
     div()
         .id("rail")
         .flex()
@@ -128,402 +102,279 @@ pub fn render(
         .bg(c.rail)
         .border_r(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
-        .child(top.children(live).flex_none())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(kit::scroll_column("rail-statuses", slot)),
-        )
-        .child(lower.flex_none())
+        .child(top.flex_none())
+        .child(statuses.child(kit::scroll_column("rail-statuses", slot)))
+        .child(lower_group(root, shown, window, cx).flex_none())
 }
 
-/// The campaign switcher (`Campaigns::selector`): the active campaign's name, a lock while the
-/// campaign cannot change. Its menu lists the campaigns, one line each, then after a rule
-/// `Close campaign` when a campaign is open and `Add campaign` (its last item).
 fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
     let lock = campaigns.switcher_lock(blocked).map(str::to_owned);
-    let all = campaigns.all();
     let active = campaigns.active_id();
-    let options: Vec<_> = campaigns
+    let mut options: Vec<_> = campaigns
         .labeled_campaigns()
         .map(|(campaign, label)| (Some(campaign.id), label))
-        .chain(active.map(|_| (None, "Close campaign".to_owned())))
         .collect();
-    let label = options
-        .iter()
-        .find(|(id, _)| id.is_some() && *id == active)
-        .map_or_else(
-            || campaigns.switcher_label().to_owned(),
-            |(_, label)| label.clone(),
-        );
-    let mut dropdown = kit::Dropdown::keyed(
-        "active-campaign",
-        format!("Active campaign: {label}"),
-        options,
-        active.map(Some),
-    )
-    .group_at(all.len())
-    .when_some(campaigns.switch_error().and(active), |menu, id| {
-        menu.trigger_label(Some(id), format!("Still open · {label}"))
-    })
-    .one_line()
-    .placeholder(label)
-    .small()
-    .blocked(lock)
-    .lock_when_blocked()
-    .on_select(
-        cx.listener(move |root, chosen: &Option<uuid::Uuid>, _, cx| {
-            let id = *chosen;
-            if id != root.app.campaigns.active_id()
-                && id.is_none_or(|id| {
-                    root.app
-                        .campaigns
-                        .all()
-                        .iter()
-                        .any(|campaign| campaign.id == id)
-                })
-                && root
-                    .app
-                    .campaigns
-                    .switcher_lock(root.app.blocked_switch())
-                    .is_none()
+    let group = options.len();
+    let open = options.iter().find(|(id, _)| id.is_some() && *id == active);
+    let label = open.map_or_else(
+        || campaigns.switcher_label().to_owned(),
+        |open| open.1.clone(),
+    );
+    options.extend(active.map(|_| (None, "Close campaign".to_owned())));
+    let name = format!("Active campaign: {label}");
+    let failed = campaigns.switch_error().and(active);
+    let mut menu = Dropdown::keyed("active-campaign", name, options, active.map(Some))
+        .group_at(group)
+        .when_some(failed, |menu, id| {
+            menu.trigger_label(Some(id), format!("Still open · {label}"))
+        })
+        .one_line()
+        .placeholder(label)
+        .small()
+        .blocked(lock)
+        .lock_when_blocked()
+        .on_select(cx.listener(|root, id: &Option<uuid::Uuid>, _, cx| {
+            let campaigns = &root.app.campaigns;
+            let known = |id| campaigns.all().iter().any(|campaign| campaign.id == id);
+            if *id != campaigns.active_id()
+                && id.is_none_or(known)
+                && campaigns.switcher_lock(root.app.blocked_switch()).is_none()
                 && root.can_leave_campaign()
             {
-                root.app.campaigns.choose(id);
+                root.app.campaigns.choose(*id);
             }
             cx.notify();
-        }),
-    );
+        }));
     if kit::menu::is_open(&"active-campaign".into(), window, cx) {
-        dropdown = dropdown.compact_choices(
-            (window.viewport_size().width * 0.55).min(theme::READER_MEASURE * 1.5),
-            all.iter()
-                .map(|campaign| format!("{}\n{}", campaign.name, campaign.path.display())),
-        );
+        let width = (window.viewport_size().width * 0.55).min(theme::READER_MEASURE * 1.5);
+        let all = root.app.campaigns.all().iter();
+        let lines = all.map(|campaign| format!("{}\n{}", campaign.name, campaign.path.display()));
+        menu = menu.compact_choices(width, lines);
         if blocked.is_some() {
-            dropdown = dropdown.remedies(switch_drafts(root, cx));
+            let ways = root.app.ways_back(&root.pages);
+            menu = menu.remedies(draft_links::items(ways, root, cx));
         }
     }
-    // The last item, with or without campaigns: it opens the add form.
-    dropdown = dropdown.command(
-        kit::MenuItem::new("Add campaign")
-            .on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx))),
-    );
-    div()
-        .h(px(SELECTOR_HEIGHT))
-        .flex_none()
-        .child(kit::layer::in_window(
-            dropdown.density(theme::Density::Read),
-        ))
+    let add = kit::MenuItem::new("Add campaign");
+    let add = add.on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx)));
+    let menu = layer::in_window(menu.command(add).density(theme::Density::Read));
+    div().h(px(SELECTOR_HEIGHT)).flex_none().child(menu)
 }
 
-/// The status slot above Lookup: a recording, the rail's statuses, the trackers' sign, and words
-/// that could not be saved, each leading to where the DM can act.
-fn status_slot(
+/// The recording line, which stays in view, and everything else that needs the DM.
+fn statuses(
     root: &mut SplatRoot,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> (Option<kit::status::StatusLink>, Div) {
-    let mut live = None;
+    let c = colors();
     let app = &root.app;
-    let mut slot = v_flex()
-        .gap(RAIL_ITEM_GAP)
-        .children(root.app.campaigns.switch_error().map(|reason| {
-            let status = kit::Status::new(icons::ERROR, "Switch failed", colors().result.error);
-            kit::status_link("rail-switch-error", status)
-                .hint(format!("{reason} Open Settings to review the campaigns."))
-                .show_hint_on_focus()
-                .on_click(cx.listener(|root, event, window, cx| {
-                    root.app.settings_tab = SettingsTab::Account;
-                    root.pages.settings.reveal = Some(Reveal::CampaignResults);
-                    activate_page(root, Page::Settings, event, window, cx);
-                }))
-        }));
-    if app.party.reader.connection == splat_party::party_sync::live_rolls::Connection::Interrupted {
-        slot = slot.child(
-            kit::status_link(
-                "rail-rolls-offline",
-                kit::Status::new(icons::WARN, "Rolls offline", colors().result.error),
-            )
-            .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
-            .details(super::live_rolls::open(window, cx))
-            .on_click(
-                cx.listener(|root, _, window, cx| super::live_rolls::toggle_rail(root, window, cx)),
-            ),
-        );
+    let mut faults = v_flex().gap(RAIL_ITEM_GAP);
+    let mut facts = v_flex().gap(RAIL_ITEM_GAP);
+    if let Some(reason) = app.campaigns.switch_error() {
+        let status = Status::new(icons::ERROR, "Switch failed", c.result.error);
+        let line = status_link("rail-switch-error", status)
+            .hint(format!("{reason} Open Settings to review the campaigns."))
+            .show_hint_on_focus();
+        faults = faults.child(line.on_click(go(cx, |root| {
+            root.app.settings_tab = SettingsTab::Account;
+            root.pages.settings.reveal = Some(Reveal::CampaignResults);
+            Page::Settings
+        })));
     }
-    let mut information = v_flex().gap(RAIL_ITEM_GAP);
+    if app.party.reader.connection == Connection::Interrupted {
+        let status = Status::new(icons::WARN, "Rolls offline", c.result.error);
+        let line = status_link("rail-rolls-offline", status)
+            .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
+            .details(live_rolls::open(window, cx));
+        faults = faults.child(line.on_click(cx.listener(|root, _, window, cx| {
+            live_rolls::toggle(root, true, window, cx);
+        })));
+    }
+    let mut live = None;
     if let (Some(status), Some(words)) = (
         app.sessions.rail_recording_status(),
         app.sessions.recording_detail(),
     ) {
-        let state = status.word;
-        let full = if state == "Processed" && app.sessions.job_warned() {
-            crate::sessions::page::processed_warning().word.to_owned()
-        } else {
-            app.sessions
+        let warned = app.sessions.job_warned();
+        let state = match status.word {
+            "Processed" if warned => crate::sessions::page::processed_warning().word.to_owned(),
+            word => app
+                .sessions
                 .recording_hover()
-                .unwrap_or_else(|| state.to_owned())
+                .unwrap_or_else(|| word.to_owned()),
         };
-        let shown = kit::Status::new(status.icon, words, theme::color(status.word_color()))
-            .icon_color(theme::color(status.icon_color()));
         let recording = app.sessions.recording_label();
         let hint = match recording {
             Some(session) => format!(
-                "{session} · {full} · Ctrl+Shift+R to stop recording. Open the recording in Session."
+                "{session} · {state} · Ctrl+Shift+R to stop recording. Open the recording in Session."
             ),
-            None => format!("{full} · Open the recording in Session."),
+            None => format!("{state} · Open the recording in Session."),
         };
-        let line = kit::status_link("rail-recording", shown)
+        let shown = Status::new(status.icon, words, theme::color(status.word_color()))
+            .icon_color(theme::color(status.icon_color()));
+        let line = status_link("rail-recording", shown)
             .hint(hint)
-            .show_hint_on_focus()
-            .on_click(cx.listener(|root, _, _, cx| {
-                root.app.sessions.open_live_recording();
-                root.show_page(Page::Sessions, cx);
-            }));
+            .show_hint_on_focus();
+        let line = line.on_click(cx.listener(|root, _, _, cx| {
+            root.app.sessions.open_live_recording();
+            root.show_page(Page::Sessions, cx);
+        }));
         if recording.is_some() {
             live = Some(line);
-        } else if app.sessions.job_warned() || state == "Failed" {
-            slot = slot.child(line);
+        } else if warned || status.word == "Failed" {
+            faults = faults.child(line);
         } else {
-            information = information.child(line);
+            facts = facts.child(line);
         }
     }
     let mut menu = None;
-    if let Some(state) = app.recovery.status() {
-        let status = kit::Status::of(&state);
-        let reasons: Vec<_> = app.recovery.errors().map(str::to_owned).collect();
-        if !reasons.is_empty() {
-            let advice = app.recovery.advice();
-            let link = kit::status_link("rail-draft-error", status)
-                .hint(format!("{advice} {}", reasons.join(" ")))
+    let failed: Vec<_> = app.recovery.errors().collect();
+    let sole = app.recovery.sole_saved_form();
+    if let Some(status) = app.recovery.status().map(|state| Status::of(&state)) {
+        if !failed.is_empty() {
+            let hint = format!("{} {}", app.recovery.advice(), failed.join(" "));
+            let link = status_link("rail-draft-error", status)
+                .hint(hint)
                 .show_hint_on_focus();
             let mut details = super::recovery::fault_details(app, root.copied_draft.as_ref(), cx);
             if !app.recovery.at_risk.is_empty() || root.has_discarded_drafts() {
-                menu = Some(kit::Status::new(
-                    icons::DRAFT,
-                    "Local drafts",
-                    colors().muted,
-                ));
-                details = details.child(kit::button::line([kit::Button::secondary(
-                    "fault-review-drafts",
-                    "Review drafts",
-                )
-                .on_click(|_, window, cx| {
-                    kit::menu::open_popup("rail-saved-drafts", window, cx);
+                menu = Some(Status::new(icons::DRAFT, "Local drafts", c.muted));
+                let review = kit::Button::secondary("fault-review-drafts", "Review drafts");
+                details = details.child(button::line([review.on_click(|_, window, cx| {
+                    kit::menu::open_popup(draft_links::SAVED_DRAFTS, window, cx);
                     window.refresh();
                 })]));
             }
-            slot = slot.child(kit::layer::in_window(kit::Popover::on_status(
-                "rail-draft-help",
-                link,
-                move |_, _| details.w(theme::READER_MEASURE).p(S).into_any_element(),
-            )));
-        } else if !app
-            .recovery
-            .sole_saved_form()
-            .is_some_and(|form| form.unsaved(app))
-        {
-            if app.recovery.slow_write() {
-                information = information.child(kit::status(&status).pl(XS));
-            } else {
-                menu = Some(status);
-            }
+            faults = faults.child(details_on("rail-draft-help", link, details));
+        } else if app.recovery.slow_write() {
+            facts = facts.child(kit::status(&status).pl(XS));
+        } else if !sole.is_some_and(|form| form.unsaved(app)) {
+            menu = Some(status);
         }
     }
-    if let Some(status) = menu {
-        information = information.child(draft_links::saved_drafts(root, status, window, cx));
-    } else if root.has_discarded_drafts() {
-        let status = kit::Status::new(icons::DRAFT, "Discarded drafts", colors().muted);
-        information = information.child(
-            kit::status_link("discarded-drafts", status)
-                .hint("Review discarded drafts")
-                .on_click(kit::clicked(cx, SplatRoot::show_discarded_drafts)),
-        );
+    if root.has_discarded_drafts() && menu.is_none() {
+        let status = Status::new(icons::DRAFT, "Discarded drafts", c.muted);
+        let line = status_link("discarded-drafts", status).hint("Review discarded drafts");
+        facts = facts.child(line.on_click(clicked(cx, SplatRoot::show_discarded_drafts)));
     }
-    if matches!(root.state_retry, Some(super::StateRetry::Repeated(_))) {
-        let link = kit::status_link(
-            "rail-window-error",
-            kit::Status::new(icons::WARN, "Window layout not saved", colors().muted),
-        )
-        .hint("Splat will try to save the window layout again automatically.");
-        slot = slot.child(kit::layer::in_window(kit::Popover::on_status(
-            "rail-window-help",
-            link,
-            |_, _| {
-                kit::body_text("Splat will try to save the window layout again automatically.")
-                    .max_w(theme::READER_MEASURE)
-                    .p(S)
-                    .into_any_element()
-            },
-        )));
+    if root.state_retry.is_some_and(|(_, again)| again) {
+        let words = "Splat will try to save the window layout again automatically.";
+        let status = Status::new(icons::WARN, "Window layout not saved", c.muted);
+        let link = status_link("rail-window-error", status).hint(words);
+        faults = faults.child(details_on("rail-window-help", link, kit::body_text(words)));
     }
-    let (mut slot, waiting) = draft_links::draft_links(root, slot, window, cx);
-    if let Some(fault) = trackers_fault(root, cx) {
-        slot = slot.child(fault);
-    }
-    let app = &root.app;
-    let slot = draft_links::file_links(root, slot, cx);
-    if let Some(roll) = app.rail_roll(&root.ctx) {
-        let detail = roll.detail;
-        let status = kit::Status::new(icons::DICE, roll.total, colors().accent);
-        let link = kit::status_link("rail-preview", status)
-            .hint(format!("Show the roll for {}. {detail}", roll.entry));
-        information = information.child(
-            v_flex()
-                .min_w_0()
-                .child(kit::secondary_text(format!("Roll · {}", roll.entry)).pl(XS))
-                .child(kit::layer::in_window(kit::Popover::on_status(
-                    "rail-roll-detail",
-                    link,
-                    move |_, _| {
-                        kit::body_text(detail)
-                            .max_w(theme::READER_MEASURE)
-                            .p(S)
-                            .into_any_element()
-                    },
-                ))),
-        );
-    }
-    (live, slot.child(waiting).child(information))
-}
-
-/// Read failures stay with the file faults. The Due count belongs to Trackers.
-fn trackers_fault(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
-    let trackers = &root.app.trackers;
-    if !trackers.in_play() {
-        return None;
-    }
-    let (status, reason) = if trackers.unreadable.is_some() || trackers.rules.unreadable.is_some() {
-        let file = if trackers.unreadable.is_some() {
-            crate::trackers::ledger::FILE
-        } else {
-            "A house rule file"
-        };
-        (
-            kit::Status::new(icons::ERROR, "Trackers not read", colors().result.error),
-            format!("{file} cannot be read."),
-        )
-    } else if trackers.due_incomplete() {
-        (
-            kit::Status::new(icons::WARN, "Check rules", colors().result.warning),
-            "Some notices may be missing.".to_owned(),
-        )
-    } else {
-        return None;
-    };
-    Some(
-        kit::status_link("rail-trackers", status)
+    if let Some((word, reason, color)) = trackers_fault(&app.trackers) {
+        let status = Status::new(icons::WARN, word, color);
+        let line = status_link("rail-trackers", status)
             .hint(format!("{reason} Open Trackers (Ctrl+T)."))
-            .on_click(kit::clicked(cx, |root| {
-                super::pages::trackers::show(root, None);
-            })),
-    )
+            .on_click(clicked(cx, |root| pages::trackers::show(root, None)));
+        faults = faults.child(line);
+    }
+    let roll = app.rail_roll(&root.ctx);
+    let lines = app.rail_lines();
+    if let Some(status) = menu {
+        facts = facts.child(draft_links::saved_drafts(root, status, window, cx));
+    }
+    let mut drafts = v_flex().gap(RAIL_ITEM_GAP);
+    for line in lines {
+        let slot = match line.is_draft() {
+            true => &mut drafts,
+            false => &mut faults,
+        };
+        slot.extend([draft_links::rail_line(line, root, window, cx)]);
+    }
+    if let Some(roll) = roll {
+        let status = Status::new(icons::DICE, roll.total, c.accent);
+        let hint = format!("Show the roll for {}. {}", roll.entry, roll.detail);
+        let link = status_link("rail-preview", status).hint(hint);
+        let shown = v_flex()
+            .min_w_0()
+            .child(secondary_text(format!("Roll · {}", roll.entry)).pl(XS))
+            .child(details_on(
+                "rail-roll-detail",
+                link,
+                kit::body_text(roll.detail),
+            ));
+        facts = facts.child(shown);
+    }
+    (live, faults.child(drafts).child(facts))
 }
 
-/// One status line in the rail (`Splat::rail_status`). Some lead to where the DM can act on them;
-/// the account line also says while the party is being read.
-pub(super) fn rail_status(
-    root: &mut SplatRoot,
-    id: impl Into<gpui::ElementId>,
-    state: crate::design::Status<'static>,
-    action: Option<RailAction>,
-    account: Option<Account>,
-    cx: &mut Context<SplatRoot>,
-) -> gpui::AnyElement {
-    let app = &root.app;
+fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> impl IntoElement {
+    layer::in_window(Popover::on_status(id, link, move |_, _| {
+        details.max_w(theme::READER_MEASURE).p(S).into_any_element()
+    }))
+}
 
-    let word = state.word;
-    let full = match (&action, account) {
-        (Some(action), _) => action.hint(app, word),
-        (_, Some(Account::Failed)) if app.settings.signed_out() => Some("Signed out of D&D Beyond".to_owned()),
-        (_, Some(Account::NotConnected)) => Some("Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party.".to_owned()),
-        (_, Some(Account::Connected)) => Some("Connected to D&D Beyond".to_owned()),
-        _ => None,
-    }.unwrap_or_else(|| word.to_owned());
-    let updating = account.is_some() && app.party.connected() && app.party.busy();
-    let full = if updating {
-        format!("{full} · Updating the party")
-    } else {
-        full
+fn trackers_fault(
+    trackers: &crate::trackers::Trackers,
+) -> Option<(&'static str, String, gpui::Hsla)> {
+    let c = colors();
+    let file = match (&trackers.unreadable, &trackers.rules.unreadable) {
+        (Some(_), _) => crate::trackers::ledger::FILE,
+        (_, Some(_)) => "A house rule file",
+        _ => "",
     };
-    if account == Some(Account::KeyringWarning) {
-        // Two lines: the connection, then `Not remembered` under its word.
-        let status = kit::Status::of(&crate::design::Status {
-            word: "Connected",
-            ..state
-        });
-        return v_flex()
-            .id(id.into())
-            .pl(XS)
-            .role(gpui::Role::Label)
-            .aria_label(word)
-            .aria_description(full.clone())
-            .with_tooltip(full)
-            .min_h(theme::Type::Small.line_px() * 2.0)
-            .child(kit::status(&status))
-            .child(
-                div()
-                    .pl(theme::ICON_SLOT - XS)
-                    .child(kit::secondary_text("Not remembered")),
-            )
-            .into_any_element();
+    if !trackers.in_play() || file.is_empty() && !trackers.due_incomplete() {
+        None
+    } else if file.is_empty() {
+        let reason = "Some notices may be missing.".to_owned();
+        Some(("Check rules", reason, c.result.warning))
+    } else {
+        let reason = format!("{file} cannot be read.");
+        Some(("Trackers not read", reason, c.result.error))
     }
-    let status = kit::Status::of(&state);
-    if account == Some(Account::RemovalFailed) {
-        return kit::status_link(id, status)
-            .hint("Open Campaigns and account to try disconnecting again.")
-            .on_click(cx.listener(|root, event, window, cx| {
-                root.app.settings_tab = SettingsTab::Account;
-                root.pages.settings.reveal = Some(Reveal::Connect);
-                activate_page(root, Page::Settings, event, window, cx);
-            }))
-            .into_any_element();
-    }
-    if account == Some(Account::Failed) && !app.settings.signed_out() {
-        return kit::status_link(id, status)
-            .hint("Open Campaigns and account to see why the connection failed.")
+}
+
+/// The account's line: two rows high, so a longer status never moves the others.
+fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let app = &root.app;
+    let (account, state) = (app.settings.account(), app.settings.rail_status());
+    let out = app.settings.signed_out();
+    if account == Account::RemovalFailed || account == Account::Failed && !out {
+        return status_link("rail-account", Status::of(&state))
+            .hint("Open Campaigns and account to see what failed and try again.")
             .on_click(cx.listener(|root, _, window, cx| root.open_account(window, cx)))
             .into_any_element();
     }
-    let Some(action) = action else {
-        let line = v_flex()
-            .pl(XS)
-            .child(kit::status(&status))
-            .when(updating, |line| {
-                line.child(kit::status(&kit::Status::new(
-                    icons::BUSY,
-                    "Updating",
-                    colors().connection.busy,
-                )))
-            });
-        return if account.is_some() {
-            div()
-                .id(id.into())
-                .role(gpui::Role::Label)
-                .aria_label(word)
-                .aria_description(full.clone())
-                .with_tooltip(full)
-                .min_h(theme::Type::Small.line_px() * 2.0)
-                .child(line)
-                .into_any_element()
-        } else {
-            line.into_any_element()
-        };
+    let hint = match account {
+        Account::Failed => "Signed out of D&D Beyond",
+        Account::NotConnected => {
+            "Not connected to D&D Beyond. Splat works without it. Connect in Settings to read a party."
+        }
+        Account::Connected => "Connected to D&D Beyond",
+        _ => state.word,
     };
-    kit::status_link(id, status)
-        .hint(full)
-        .on_click(cx.listener(move |root, _, _, cx| {
-            follow_status(root, action.clone(), cx);
-            cx.notify();
-        }))
+    let updating = app.party.connected() && app.party.busy();
+    let shown = match account {
+        Account::KeyringWarning => crate::design::Status {
+            word: "Connected",
+            ..state
+        },
+        _ => state,
+    };
+    let second = match (account, updating) {
+        (Account::KeyringWarning, _) => Some("Not remembered"),
+        (_, true) => Some("Updating"),
+        _ => None,
+    };
+    let indent = theme::ICON_SLOT - XS;
+    v_flex()
+        .id("rail-account")
+        .pl(XS)
+        .role(Role::Label)
+        .aria_label(state.word)
+        .aria_description(hint)
+        .with_tooltip(hint)
+        .min_h(Type::Small.line_px() * 2.0)
+        .child(kit::status(&Status::of(&shown)))
+        .children(second.map(|words| div().pl(indent).child(secondary_text(words))))
         .into_any_element()
 }
 
-/// Lookup, Trackers, Notes, Settings and the account line, at the rail's bottom edge.
 fn lower_group(
     root: &mut SplatRoot,
     page: Page,
@@ -531,129 +382,92 @@ fn lower_group(
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let app = &mut root.app;
-    let trackers = app.lookup.on_trackers();
+    let on_trackers = app.lookup.on_trackers();
+    let lookup = app.lookup.drawn() && !on_trackers;
+    let lookup = NavToggle::new("nav-lookup", icons::SEARCH, "Lookup", "Ctrl+K", lookup)
+        .hint("Search everything, beside this page (Ctrl+K)")
+        .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx)));
     let due = app.trackers.due();
-    let waiting = app.notes_gave_way && app.page != Page::Sessions;
-    let mut lower = v_flex()
+    let count = (due > 0).then(|| {
+        let count = match due {
+            100.. => "99+".to_owned(),
+            _ => due.to_string(),
+        };
+        let due = crate::design::count(due, "notice is", "notices are");
+        kit::Button::quiet("nav-first-due", count)
+            .name("First due notice")
+            .density(theme::Density::Read)
+            .compact()
+            .reserve_label("0")
+            .hint(format!("{due} due. Show the first notice."))
+            .on_click(clicked(cx, |root| {
+                let first = root.app.trackers.state.due.first();
+                if let Some(id) = first.map(|first| first.id.clone()) {
+                    pages::trackers::show(root, Some(id));
+                }
+            }))
+    });
+    let trackers = NavToggle::new(
+        "nav-trackers",
+        icons::BELL,
+        "Trackers",
+        "Ctrl+T",
+        on_trackers,
+    )
+    .count(count)
+    .hint(match (app.lookup.place(), on_trackers) {
+        (crate::lookup::Place::Arranged, _) => "Finish arranging to open Trackers (Ctrl+T)",
+        (_, true) => "Close Trackers (Ctrl+T)",
+        _ => "The house rules’ trackers, beside this page (Ctrl+T)",
+    })
+    .on_click(cx.listener(|root, _, window, cx| {
+        root.trackers_key(window, cx);
+    }));
+    let on_session = app.page == Page::Sessions;
+    let waiting = app.notes_gave_way && !on_session;
+    let open = app.sessions.notes_open && !on_session;
+    let notes = NavToggle::new("nav-notes", icons::DRAFT, "Notes", "Ctrl+J", open)
+        .waiting(waiting)
+        .hint(if app.campaigns.active_id().is_none() {
+            format!("{} (Ctrl+J)", keys::NOTES_SETUP)
+        } else if on_session {
+            app.sessions.notes_hint()
+        } else if waiting {
+            "Return to Notes (Ctrl+J)".to_owned()
+        } else {
+            "Open or close this session’s notes beside the page (Ctrl+J)".to_owned()
+        })
+        .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx)));
+    let settings = NavItem::new("nav-settings", Page::Settings.icon(), Page::Settings.name())
+        .hint(Some("Open Settings (Ctrl+,)".to_owned()))
+        .selected(page == Page::Settings)
+        .on_click(go(cx, |_| Page::Settings));
+    let keys = IconButton::new("nav-keys", icons::KEYS, "Keys")
+        .hint("Keys of this page and of every page (F1)")
+        .toggled(keys::open(window, cx))
+        .on_click(cx.listener(|root, _, window, cx| keys::toggle(root, window, cx)));
+    let reader = &app.party.reader;
+    let connected = reader.signed_in() && app.settings.account() == Account::Connected;
+    let rolls = connected.then(|| {
+        IconButton::new("nav-rolls", icons::DICE, "Recent rolls")
+            .hint(live_rolls::hint(reader))
+            .on_click(cx.listener(|root, _, window, cx| live_rolls::toggle(root, true, window, cx)))
+    });
+    let wide = || div().flex_1().min_w_0();
+    let account = kit::h_flex()
+        .child(wide().child(account(root, cx)))
+        .children(rolls);
+    v_flex()
         .gap(RAIL_ITEM_GAP)
         .pt(XS)
+        .child(lookup)
+        .child(trackers)
+        .child(notes)
+        .child(kit::h_flex().child(wide().child(settings)).child(keys))
         .child(
-            kit::NavToggle::new(
-                "nav-lookup",
-                icons::SEARCH,
-                "Lookup",
-                "Ctrl+K",
-                app.lookup.drawn() && !trackers,
-            )
-            .hint("Search everything, beside this page (Ctrl+K)")
-            .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx))),
+            div()
+                .pt(XS)
+                .h(Type::Small.line_px() * 2.0 + XS)
+                .child(account),
         )
-        .child(
-            kit::NavToggle::new("nav-trackers", icons::BELL, "Trackers", "Ctrl+T", trackers)
-                .count((due > 0).then(|| {
-                    let count = if due > 99 {
-                        "99+".to_owned()
-                    } else {
-                        due.to_string()
-                    };
-                    kit::Button::quiet("nav-first-due", count)
-                        .name("First due notice")
-                        .density(theme::Density::Read)
-                        .compact()
-                        .reserve_label("0")
-                        .hint(format!(
-                            "{} due. Show the first notice.",
-                            crate::design::count(due, "notice is", "notices are")
-                        ))
-                        .on_click(kit::clicked(cx, |root| {
-                            if let Some(first) = root.app.trackers.state.due.first() {
-                                let notice = first.id.clone();
-                                super::pages::trackers::show(root, Some(notice));
-                            }
-                        }))
-                }))
-                .hint(if app.lookup.place() == crate::lookup::Place::Arranged {
-                    "Finish arranging to open Trackers (Ctrl+T)"
-                } else if trackers {
-                    "Close Trackers (Ctrl+T)"
-                } else {
-                    "The house rules’ trackers, beside this page (Ctrl+T)"
-                })
-                .on_click(cx.listener(|root, _, window, cx| {
-                    root.toggle_trackers(&super::ToggleTrackers, window, cx);
-                })),
-        )
-        .child(
-            kit::NavToggle::new(
-                "nav-notes",
-                icons::DRAFT,
-                "Notes",
-                "Ctrl+J",
-                app.sessions.notes_open && app.page != Page::Sessions,
-            )
-            .waiting(waiting)
-            .hint(if app.campaigns.active_id().is_none() {
-                format!("{} (Ctrl+J)", super::keys::NOTES_SETUP)
-            } else if app.page == Page::Sessions {
-                app.sessions.notes_hint()
-            } else if waiting {
-                "Return to Notes (Ctrl+J)".to_owned()
-            } else {
-                "Open or close this session’s notes beside the page (Ctrl+J)".to_owned()
-            })
-            .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
-        )
-        .child(
-            kit::h_flex()
-                .child(
-                    div().flex_1().min_w_0().child(
-                        kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())
-                            .hint(Some("Open Settings (Ctrl+,)".to_owned()))
-                            .selected(page == Page::Settings)
-                            .on_click(cx.listener(|root, event, window, cx| {
-                                activate_page(root, Page::Settings, event, window, cx)
-                            })),
-                    ),
-                )
-                .child(
-                    kit::IconButton::new("nav-keys", icons::KEYS, "Keys")
-                        .hint("Keys of this page and of every page (F1)")
-                        .toggled(super::keys::open(window, cx))
-                        .on_click(cx.listener(|root, _, window, cx| {
-                            super::keys::toggle(root, window, cx);
-                        })),
-                ),
-        );
-    // The account slot holds two `Small` lines, so a status that wraps never moves the others.
-    let account = rail_status(
-        root,
-        "rail-account",
-        root.app.settings.rail_status(),
-        None,
-        Some(root.app.settings.account()),
-        cx,
-    );
-    lower = lower.child(
-        div()
-            .pt(XS)
-            .h(theme::Type::Small.line_px() * 2.0 + XS)
-            .child(
-                kit::h_flex()
-                    .child(div().flex_1().min_w_0().child(account))
-                    .when(
-                        root.app.party.reader.signed_in()
-                            && root.app.settings.account() == Account::Connected,
-                        |line| {
-                            line.child(
-                                kit::IconButton::new("nav-rolls", icons::DICE, "Recent rolls")
-                                    .hint(super::live_rolls::hint(&root.app.party.reader))
-                                    .on_click(cx.listener(|root, _, window, cx| {
-                                        super::live_rolls::toggle_rail(root, window, cx)
-                                    })),
-                            )
-                        },
-                    ),
-            ),
-    );
-    lower
 }

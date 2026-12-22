@@ -1,21 +1,15 @@
-//! Touchpad scrolling speed. A toolkit moves content one point for each unit the system sends,
-//! as macOS expects, where the system adds speed and momentum itself. On Linux it does not:
-//! Firefox moves about 4 pixels for each unit and Chromium-based apps about 12, so Splat
-//! scrolled far less than they did for the same swipe. The DM chooses the factor; the GPUI app
-//! applies it (`gui::touchpad`).
-use serde::{Deserialize, Deserializer, Serialize};
+//! How far the content moves for each unit of touchpad scrolling. On Linux the system adds no speed
+//! itself: Firefox scrolls about 4 pixels for each unit and Chromium about 12. A mouse wheel keeps
+//! its speed.
+use serde::{Deserialize, Serialize};
 
-/// How far content moves for each unit of touchpad scrolling. Mouse wheels keep their speed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub enum TouchpadSpeed {
-    /// As the system sends it.
     One,
     Two,
-    /// About as far as Firefox scrolls.
     #[default]
     Four,
     Eight,
-    /// About as far as Obsidian and other Chromium-based apps scroll.
     Twelve,
 }
 
@@ -36,21 +30,6 @@ impl TouchpadSpeed {
             Self::Eight => 8.0,
             Self::Twelve => 12.0,
         }
-    }
-}
-
-/// Any value this version does not know, of any type, reads as the default, so the rest of
-/// the file still opens.
-impl<'de> Deserialize<'de> for TouchpadSpeed {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        Ok(match value.as_str() {
-            Some("One") => Self::One,
-            Some("Two") => Self::Two,
-            Some("Eight") => Self::Eight,
-            Some("Twelve") => Self::Twelve,
-            _ => Self::Four,
-        })
     }
 }
 
@@ -80,13 +59,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_is_four_and_an_unknown_speed_reads_as_it() {
+    fn the_default_is_four() {
         assert_eq!(TouchpadSpeed::default(), TouchpadSpeed::Four);
         assert_eq!(TouchpadSpeed::Four.factor(), 4.0);
-        for unknown in [r#""Twenty""#, "4", "null", "{}", "[1]"] {
-            let read: TouchpadSpeed = serde_json::from_str(unknown).unwrap();
-            assert_eq!(read, TouchpadSpeed::Four, "{unknown}");
-        }
         let saved = serde_json::to_string(&TouchpadSpeed::Twelve).unwrap();
         assert_eq!(
             serde_json::from_str::<TouchpadSpeed>(&saved).unwrap(),
