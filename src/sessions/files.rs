@@ -77,6 +77,10 @@ fn template_key(name: &str) -> String {
 impl Sessions {
     pub fn act_here(&self, act: &design::acts::Act<Self>) -> bool {
         let (kind, id) = act.object.split_once(':').unwrap_or(("", &act.object));
+        if matches!(kind, "rewards" | "road") {
+            let note = id.split(':').next().unwrap_or_default();
+            return Uuid::parse_str(note).ok() == self.selected;
+        }
         let id = Uuid::parse_str(id).ok();
         matches!(kind, "" | "form")
             && act.object != "folder"
@@ -376,7 +380,7 @@ impl Sessions {
             self.left.remove(&id.to_string());
             let scene = RefCell::new(self.scene_drafts.delete(id, fault.is_none()));
             self.selected = None;
-            self.scenes = plan::Scenes::default();
+            self.scenes = Default::default();
             self.refresh();
             if self.explicit_play() == Some(id) && self.gv_note_of(id).is_none() {
                 self.gv_end_play();

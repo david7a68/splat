@@ -1308,8 +1308,8 @@ impl Splat {
         }
     }
 
-    /// Does an act of the plan that belongs to another page. Gives back an act of the session.
-    fn plan_act(&mut self, act: PlanAct) -> Option<PlanAct> {
+    /// A press in the plan that another page answers.
+    pub(crate) fn plan_act(&mut self, act: PlanAct) {
         use encounters::ListAction;
         let session = self.sessions.selected_id();
         match act {
@@ -1350,9 +1350,7 @@ impl Splat {
             PlanAct::BackToRun => self.page = Page::Run,
             PlanAct::ReadEntry(id) => self.open_in_lookup(id),
             PlanAct::OpenEventOnTimeline(id) => self.show_event(&id),
-            act => return Some(act),
         }
-        None
     }
 
     fn edit_plan_group(&mut self, path: &str) {

@@ -23,7 +23,6 @@ src/link_rename.rs ban-allow 1
 src/note_draft.rs ban-allow 2
 src/party_support/members.rs ban-allow 1
 src/sessions.rs ban-allow 3
-src/sessions/plan.rs ban-allow 1
 src/timeline/page.rs ban-allow 1
 src/ui_state.rs ban-allow 2
 src/world.rs ban-allow 1

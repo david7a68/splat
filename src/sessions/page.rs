@@ -39,6 +39,8 @@ mod carry;
 mod files;
 #[path = "forms.rs"]
 mod forms;
+#[path = "journey.rs"]
+mod journey;
 #[path = "links.rs"]
 mod links;
 #[path = "list.rs"]
@@ -51,28 +53,29 @@ mod panel;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
-#[path = "plan_view.rs"]
-mod plan_view;
 #[path = "play.rs"]
 pub mod play;
 #[path = "recap.rs"]
 mod recap;
 #[path = "recordings.rs"]
 mod recordings;
+#[path = "rewards.rs"]
+mod rewards;
 #[path = "threads.rs"]
 pub mod threads;
 pub use files::{DraftAct, FolderAct, SessionRemoval};
 pub use forms::{CampaignForm, CloseWork, Form, FormField};
+pub use journey::RoadFight;
 pub use links::{LinkOffer, WrittenRead, event_key};
 pub use list::{ListModel, Titles};
 pub use note::{EmbedFrom, NotePreview, NotePreviews, PreviewContent};
 use panel::PanelState;
 pub use panel::{Notebook, NotesPanel, Panel};
 pub use plan::{
-    FIGHT_SEARCH_FROM, RewardOffer, RewardRow, RewardStatus, RoadFight, RunRewards, SessionAct,
+    AddFile, AddNames, FIGHT_SEARCH_FROM, PlanAct, PlayedFault, Reveal, Row, Rows, Scene, What,
+    fight_words, in_party_order,
 };
-pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
-pub use plan_view::*;
+pub use plan_order::RowId;
 #[cfg(test)]
 pub(super) use recap::compact_plan_for_reading;
 pub use recap::{Comparison, LastTimeView};
@@ -83,6 +86,7 @@ pub use recordings::{
     Alert, AlertKind, Live, Made, ProcessBlock, ReadMarker, Reading, RecordRequest,
     RecordingStatus, clock, processing_llm, recording_destination,
 };
+pub use rewards::{RewardOffer, RewardRow, RewardStatus, RunRewards};
 
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 const SCAN_EVERY: Duration = Duration::from_secs(5);
@@ -170,14 +174,8 @@ struct Processed {
     warned: bool,
 }
 
-#[derive(PartialEq, Eq)]
-enum TonightRead {
-    Draft(Uuid, u64),
-    Disk(u64),
-}
-
 struct TonightLinks {
-    read: TonightRead,
+    read: (Uuid, plan::NoteSource),
     files: design::memo::Revision,
     groups: PlannedGroups,
 }
@@ -275,28 +273,15 @@ pub struct Sessions {
     pub confirm_again: Option<processing::Replace>,
 
     agenda: Agenda,
-    row_reveal: Option<(String, u8, u64)>,
-    pub deleted_run: crate::encounter_run::RunDeletions,
-    open_event: Option<String>,
-    reveal_event: bool,
-    open_planned: std::collections::HashMap<Uuid, (usize, String)>,
-    show_fight_log: bool,
-    travel: plan::Travel,
-    deletion_folder: Option<PathBuf>,
+    travel: journey::Travel,
     scenes: plan::Scenes,
     scene_drafts: plan::SceneDrafts,
-    rewards: plan::Rewards,
-    plan_model: plan::PlanModelCache,
-    plan_projection: plan::ProjectionCache,
-    played_plan: Option<plan::PlayedPlan>,
-    played_reads: u64,
-    coming: Option<(ComingKey, design::memo::Revised<Arc<Coming>>)>,
-    fight: Option<plan::KeptFight>,
+    rewards: rewards::Rewards,
+    reads: plan::Reads,
     add_names: design::memo::Memo<design::memo::Revision, Arc<plan::AddNames>>,
     plan_row_focus: Option<plan_order::RowId>,
     pub group_session: Option<Uuid>,
     pub plan_group_refused: Option<(Option<Uuid>, Uuid)>,
-    rename_problem: Option<String>,
     tonight_links: Option<TonightLinks>,
     no_groups: PlannedGroups,
 
@@ -370,9 +355,6 @@ impl Sessions {
             {
                 draft.follow_disk();
             }
-            if let Some(read) = &mut self.played_plan {
-                read.follow_disk(&mut self.played_reads);
-            }
         }
         if let Some(id) = self.draft.as_mut().and_then(|draft| draft.restored.take()) {
             self.refresh();
@@ -387,8 +369,6 @@ impl Sessions {
             self.scan_folder();
         }
         self.link_book(book);
-        self.follow_plan_line();
-        self.end_plan_answers_of_lost_journeys(book);
         book.poll(ctx);
     }
 
@@ -442,13 +422,11 @@ impl Sessions {
         self.reading = None;
         self.form = None;
         self.other_forms.clear();
-        self.deletion_folder = None;
-        self.scenes = plan::Scenes::default();
-        self.scene_drafts = plan::SceneDrafts::default();
-        self.open_planned.clear();
-        self.rewards = plan::Rewards::default();
-        self.deleted_run = Default::default();
-        self.travel = plan::Travel::default();
+        self.scenes = Default::default();
+        self.scene_drafts = Default::default();
+        self.rewards = Default::default();
+        self.reads = Default::default();
+        self.travel = Default::default();
         self.threads = threads::State::default();
         self.event_act = None;
         self.wants_move_run = None;
@@ -703,11 +681,11 @@ impl Sessions {
         }
         if self.selected != session {
             self.scene_drafts.select(session);
-            self.scenes = plan::Scenes::default();
+            self.scenes = Default::default();
             self.end_refusal();
         }
         self.deleting = None;
-        self.played_plan = None;
+        self.reads.forget();
         self.tonight_links = None;
         if let (Some(id), Some(draft)) = (self.selected, self.draft.take()) {
             self.rewards.park(id, draft);
@@ -719,8 +697,8 @@ impl Sessions {
             .and_then(|note| self.rewards.open(note).ok())
             .map(|draft| draft.in_campaign(self.campaign_root().as_deref()));
         self.reading = None;
-        self.open_event = None;
-        self.fight = None;
+        self.scenes.open = None;
+        self.reads.forget_fight();
         self.asks_to_record = false;
         self.confirm_again = None;
         self.refresh_recordings();
@@ -924,12 +902,12 @@ impl Sessions {
         file: &plan::AddFile,
         plan: &Plan<'_>,
     ) -> Result<(), String> {
-        let link = plan::plan_link_to(plan, group, file)?;
+        let link = plan::plan_link_to(&plan.targets, group, file)?;
         self.add_link_to_plan(&link)
     }
 
     pub fn forget_fight(&mut self) {
-        self.fight = None;
+        self.reads.forget_fight();
     }
 
     pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
@@ -943,7 +921,7 @@ impl Sessions {
     }
 
     pub fn gv_event_open(&self) -> bool {
-        self.open_event.is_some()
+        self.scenes.open.is_some()
     }
 
     pub fn gv_take_plan_focus(&mut self) -> bool {
@@ -968,23 +946,14 @@ impl Sessions {
         let Some(id) = self.gv_list_playing() else {
             return self.no_groups.clone();
         };
-        let (read, body) = if let Some(draft) = self.played_draft(id) {
-            (
-                TonightRead::Draft(id, draft.revision()),
-                draft.body.as_str(),
-            )
-        } else {
-            self.load_played_plan(id);
-            let Some((plan, Ok(body))) = self.played_plan.as_ref().map(|plan| (plan, plan.body()))
-            else {
-                return self.no_groups.clone();
-            };
-            (TonightRead::Disk(plan.revision()), body)
-        };
+        let read = (id, self.note_source(id));
         let kept = self.tonight_links.as_ref();
         if let Some(kept) = kept.filter(|kept| kept.read == read && kept.files == files) {
             return kept.groups.clone();
         }
+        let Ok(body) = self.source_words(id, read.1) else {
+            return self.no_groups.clone();
+        };
         let names = super::linked_names_in(&super::headings(body));
         let targets = targets();
         let groups = names.iter().filter_map(|link| targets.one_group(link));
@@ -1517,7 +1486,12 @@ mod tests {
             sessions.draft.as_ref().unwrap().body.as_str(),
             "[[Ash Pack#Members]]\n"
         );
-        assert!(sessions.rename_problem.is_some());
+        assert!(
+            sessions
+                .acts
+                .newest_first()
+                .any(design::acts::Acts::is_refusal)
+        );
         fs::remove_file(dir.path().join("Ash Pack.md")).unwrap();
         sessions.rename_links("Ash Pack", "Cinder Pack");
         assert_eq!(

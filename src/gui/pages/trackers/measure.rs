@@ -26,16 +26,3 @@ pub(crate) fn amount_width(window: &Window) -> Pixels {
 pub(crate) fn amount_slot(window: &Window, words: &str) -> Pixels {
     width(window, Type::Strong, words).ceil() + S + amount_width(window)
 }
-
-/// `words` cut at a whole word with `…` when `room` cannot hold them.
-pub(crate) fn fit_words(window: &Window, ty: Type, words: &str, room: Pixels) -> String {
-    if width(window, ty, words) <= room {
-        return words.to_owned();
-    }
-    let parts: Vec<&str> = words.split_whitespace().collect();
-    (1..parts.len())
-        .map(|count| format!("{}…", parts[..count].join(" ")))
-        .take_while(|cut| width(window, ty, cut) <= room)
-        .last()
-        .unwrap_or_else(|| "…".to_owned())
-}
