@@ -70,7 +70,7 @@ pub(super) fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
         .on_action(cx.listener(|root, _: &LeaveForm, _, cx| {
             let sessions = &mut root.app.sessions;
             if sessions.gv_templates_shown() {
-                sessions.leave_template_name();
+                sessions.new_template = None;
             } else {
                 sessions.leave_form();
             }
@@ -96,21 +96,8 @@ pub(super) fn metadata(
         let date = input(&id.to_string(), FormField::Date, "Date", words, cx)
             .placeholder("YYYY-MM-DD")
             .focus_selected(focus.is_some());
-        let mut row = kit::wrapping_row()
-            .flex_1()
-            .min_w_0()
-            .gap(S)
-            .child(controls(cx).w(L * 9.).max_w_full().child(date));
-        if sessions.gv_date_only() {
-            row = row.flex_none().max_w_full().child(fields(root, cx));
-        }
-        return row.into_any_element();
+        return controls(cx).w(L * 9.).child(date).into_any_element();
     }
-    let date = if sessions.gv_parked_date() {
-        format!("{date} · Unsaved date")
-    } else {
-        date
-    };
     let date = kit::Button::quiet("session-date", date)
         .density(theme::Density::Read)
         .icon_after(icons::DAY)
@@ -195,19 +182,18 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .child(kit::Message::new(kit::Tone::Error, words))
     });
     if details {
-        let date_only = form.date_only;
-        let line = if date_only {
-            kit::h_flex()
-        } else {
-            let title = title.placeholder("Title (optional)");
-            kit::h_flex()
-                .gap(S)
-                .child(kit::secondary_text("#"))
-                .child(div().flex_none().w(L * 4.).child(number))
-                .child(div().min_w_0().flex_1().child(title))
-        };
+        let line = kit::h_flex()
+            .gap(S)
+            .child(kit::secondary_text("#"))
+            .child(div().flex_none().w(L * 4.).child(number))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(title.placeholder("Title (optional)")),
+            );
         return controls(cx)
-            .when(!date_only, |form| form.w(FORM_WIDTH))
+            .w(FORM_WIDTH)
             .max_w_full()
             .child(line.child(buttons))
             .children(kept)
@@ -275,23 +261,9 @@ pub(super) fn delete_dialog(
     let keep = |root: &mut SplatRoot| root.app.sessions.deleting = None;
     let mut dialog = kit::Dialog::new("delete-session", format!("Delete “{}”?", ask.label))
         .child(kit::body_text(words));
-    let session = ask.id;
-    let note = root.app.sessions.gv_selected_note();
-    let copies = note.map_or(&[][..], |note| &note.also);
-    for (at, (path, _)) in ask.files.iter().enumerate() {
+    for (path, _) in &ask.files {
         let name = crate::sessions::path_name(path);
-        let separate = copies.contains(path).then(|| {
-            let path = path.clone();
-            let button = kit::Button::quiet(("session-separate-copy", at - 1), "Separate copy")
-                .name(format!("Separate copy {name}"))
-                .on_click(kit::clicked(cx, move |root| {
-                    keep(root);
-                    root.app.sessions.separate_copy(session, &path);
-                }));
-            kit::button::line([button])
-        });
-        let file = kit::v_flex().pl(S).items_start();
-        dialog = dialog.child(file.child(kit::secondary_text(name)).children(separate));
+        dialog = dialog.child(kit::secondary_text(name).pl(S));
     }
     let delete =
         kit::Button::destructive("delete-session-confirm", confirm)

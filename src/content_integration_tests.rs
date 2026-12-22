@@ -10,8 +10,7 @@ fn package_copy_keeps_original_entries_encounters_and_byte_exact_undo() {
         &temp.path().join("cache"),
         "copy-test",
         Seed::Campaign,
-    )
-    .unwrap();
+    );
     let app = world.app();
     content_workspace::package_copy_keeps_original_entries_encounters_and_byte_exact_undo(
         &temp,
@@ -39,7 +38,7 @@ fn each_window_has_one_world_store() {
     use world::texts::Place;
     let temp = tempfile::tempdir().unwrap();
     let cache = temp.path().join("cache");
-    let window = World::build(temp.path(), &cache, "world-store", Seed::Campaign).unwrap();
+    let window = World::build(temp.path(), &cache, "world-store", Seed::Campaign);
     let mut app = window.app();
     app.restore();
     let campaign = app.campaigns.active_campaign().unwrap();

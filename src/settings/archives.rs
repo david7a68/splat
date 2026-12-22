@@ -44,6 +44,12 @@ pub(crate) struct Preview {
     pub faults: Vec<String>,
 }
 
+pub(crate) enum Line {
+    Fault(String),
+    Folder(String),
+    File(String),
+}
+
 #[derive(Default)]
 pub(crate) struct Report {
     pub deleted: usize,
@@ -203,18 +209,26 @@ impl Preview {
         self.files.len()
     }
 
-    /// The campaign-relative folder and the filename with its destination, if needed.
-    pub fn entry(&self, at: usize) -> (&Path, String) {
-        let file = &self.files[at];
-        let name = &file.name;
-        let label = if self.permanent == 0 || self.permanent == self.count() {
-            name.clone()
-        } else if file.bin.is_trash() {
-            format!("{name} (Trash)")
-        } else {
-            format!("{name} (permanent)")
-        };
-        (&file.folder, label)
+    /// The faults, then each folder and its files, with the destination where it differs.
+    pub fn lines(&self) -> Vec<Line> {
+        let mut lines: Vec<_> = self.faults.iter().cloned().map(Line::Fault).collect();
+        let mixed = self.permanent > 0 && self.permanent < self.count();
+        for (at, file) in self.files.iter().enumerate() {
+            if at == 0 || self.files[at - 1].folder != file.folder {
+                lines.push(Line::Folder(if file.folder.as_os_str().is_empty() {
+                    "Campaign folder".to_owned()
+                } else {
+                    file.folder.display().to_string()
+                }));
+            }
+            let name = &file.name;
+            lines.push(Line::File(match file.bin.is_trash() {
+                _ if !mixed => name.clone(),
+                true => format!("{name} (Trash)"),
+                false => format!("{name} (permanent)"),
+            }));
+        }
+        lines
     }
 
     pub fn delete(self, campaign: &Campaign) -> Report {

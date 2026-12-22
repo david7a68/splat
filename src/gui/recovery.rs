@@ -15,7 +15,8 @@ pub(super) fn fault_details(
 ) -> gpui::Div {
     let copied = copied.and_then(kit::Copied::owner);
     let faults = app.recovery.files().filter_map(|file| {
-        let (reason, _) = file.failure()?;
+        let fault = file.failure().map(|(reason, _)| reason);
+        let reason = fault.or(file.unread.as_deref())?;
         let (name, key) = match file.drafts.campaign() {
             Some(_) => (app.campaigns.switcher_label(), "campaign"),
             None => ("Settings", "global"),

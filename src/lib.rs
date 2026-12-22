@@ -176,7 +176,7 @@ impl Default for Splat {
             copy_dialog: None,
             copy_drafts: Default::default(),
             settings: Default::default(),
-            campaigns: Default::default(),
+            campaigns: campaigns::Campaigns::user(),
             dndbeyond: Default::default(),
             party: Default::default(),
             roll_session: sessions::page::Played::No,
@@ -593,7 +593,7 @@ impl Splat {
         self.open_tab(PageTab::Campaign(tab));
     }
 
-    fn open_sign_in(&mut self) {
+    pub(crate) fn open_sign_in(&mut self) {
         self.open_tab(PageTab::Settings(SettingsTab::Account));
         self.settings.focus_sign_in();
     }
@@ -807,12 +807,17 @@ impl Splat {
 
     /// The path comes before the id: two packages can hold one id.
     pub(crate) fn open_library_file(&mut self, file: &lookup::EntryFile) {
-        let wait = || format!("Wait for Lookup to load before opening {}.", file.path);
-        let index = self.lookup.index().ok_or_else(wait);
-        match index.and_then(|index| index.at_entry_file(file)) {
-            Ok(at) => self.in_lookup(|lookup| lookup.open_position(at)),
-            Err(reason) => self.library.report_error(reason),
+        if let Err(reason) = self.open_entry_file(file) {
+            self.library.report_error(reason);
         }
+    }
+
+    pub(crate) fn open_entry_file(&mut self, file: &lookup::EntryFile) -> Result<(), String> {
+        let wait = || format!("Wait for Lookup to load before opening {}.", file.path);
+        let index = self.lookup.index().ok_or_else(wait)?;
+        let at = index.at_entry_file(file)?;
+        self.in_lookup(|lookup| lookup.open_position(at));
+        Ok(())
     }
 
     fn notes_give_way(&mut self) {
@@ -845,7 +850,7 @@ impl Splat {
         let copy = self.encounters.run_copy_label();
         if let Some(run) = self.encounters.run_mut() {
             run.copy_label = copy;
-            run.account_status = Some(self.settings.connection_status());
+            run.account_status = Some(self.settings.status());
             run.recording_notice = self.sessions.run_notice();
             let notes = self.sessions.notes_open;
             let panel = self.lookup.place() == lookup::Place::Panel || notes;
@@ -946,11 +951,7 @@ impl Splat {
     }
 
     pub fn begin_draw(&mut self) {
-        // A write from another page or a worker ends an Undo before it shows.
         let written = self.file_writes.changed();
-        if written {
-            self.campaigns.end_superseded();
-        }
         let campaign = self.campaigns.active_campaign();
         let (campaign, index) = (campaign.as_ref(), self.lookup.index());
         for reader in [&mut self.world_page.reader, &mut self.lookup.reader] {
@@ -988,7 +989,10 @@ impl Splat {
             &mut self.timeline.asks,
         ];
         // Only a reader's request can be refused.
-        for ask in asks.map(take).into_iter().flatten() {
+        let asks = asks.map(take).into_iter().flatten();
+        let run = self.encounters.run_mut();
+        let run = run.map(|run| take(&mut run.page.asks));
+        for ask in asks.chain(run.into_iter().flatten()) {
             let _ = self.answer(ask, ctx);
         }
         self.follow_world(ctx);
@@ -1007,7 +1011,7 @@ impl Splat {
         if self.page != Page::Encounters {
             self.encounters.end_session_route();
         }
-        self.route_run(ctx);
+        self.follow_run_refusal();
         if let Some(entry) = self.encounters.go_to_run.take() {
             match entry {
                 encounters::RunEntry::FromSession => self.run_origin = Page::Sessions,
@@ -1109,6 +1113,19 @@ impl Splat {
                 }
             }
             Ask::ReadFiles => self.read_files_again(),
+            Ask::ContinueRun => {
+                self.continue_run();
+                ctx.request_repaint();
+            }
+            Ask::File(file) => return self.open_entry_file(&file),
+            Ask::Packages => self.open_campaign(CampaignTab::Packages),
+            Ask::RunGroup(path) => {
+                if let Some(campaign) = active {
+                    let open = encounters::ListAction::OpenGroup(path);
+                    self.encounters.list_act(open, &campaign);
+                    self.page = Page::Encounters;
+                }
+            }
             Ask::ReadRuns => {
                 if let Some(campaign) = active {
                     self.encounters.read_runs_again(&campaign);
@@ -1262,50 +1279,29 @@ impl Splat {
         }
     }
 
-    /// What the open run asked for.
-    fn route_run(&mut self, ctx: &StateContext) {
+    /// The words name the draft that is unsaved now.
+    fn follow_run_refusal(&mut self) {
         use encounter_run::PrepRefusal;
-        let refused = self
-            .encounters
-            .run()
-            .is_some_and(|run| matches!(run.prep_refusal, Some(PrepRefusal::Draft(_))));
-        let draft = refused.then(|| self.encounters.first_unsaved());
-        let Some(run) = self.encounters.run_mut() else {
-            return;
-        };
-        if let Some(draft) = draft {
-            run.prep_refusal = draft.map(PrepRefusal::Draft);
-        }
-        if std::mem::take(&mut run.page.wants_unend) {
-            run.unend(&mut self.timeline);
-            ctx.request_repaint();
-        }
-        let page = &mut run.page;
-        let sign_in = std::mem::take(&mut page.wants_sign_in);
-        let packages = std::mem::take(&mut page.wants_packages);
-        let (group, file) = (page.wants_group_editor.take(), page.wants_lookup.take());
-        let new_group = std::mem::take(&mut page.wants_new_group);
-        let new_group = new_group.then(|| page.group_search.clone());
-        if let Some(file) = file
-            && let Some(index) = self.lookup.index()
-            && let Ok(position) = index.at_entry_file(&file)
+        let draft = self.encounters.first_unsaved().map(PrepRefusal::Draft);
+        if let Some(run) = self.encounters.run_mut()
+            && matches!(run.prep_refusal, Some(PrepRefusal::Draft(_)))
         {
-            self.in_lookup(|lookup| lookup.open_position(position));
+            run.prep_refusal = draft;
         }
-        if sign_in {
-            self.open_sign_in();
+    }
+
+    pub(crate) fn continue_run(&mut self) {
+        if let Some(run) = self.encounters.run_mut() {
+            run.unend(&mut self.timeline);
         }
-        if packages {
-            self.open_campaign(CampaignTab::Packages);
+    }
+
+    pub(crate) fn new_run_group(&mut self, name: &str) {
+        if let Some(run) = self.encounters.run_mut() {
+            run.page.group_search = name.into();
         }
-        if let Some((path, campaign)) = group.zip(self.campaigns.active_campaign()) {
-            let _ = self.encounters.open_group_in_plan(&path, &campaign);
-            self.page = Page::Encounters;
-        }
-        if let Some(name) = new_group {
-            self.encounters.new_group_from_run(&name);
-            self.page = Page::Encounters;
-        }
+        self.encounters.new_group_from_run(name);
+        self.page = Page::Encounters;
     }
 
     /// A press in the plan that another page answers.
@@ -1418,10 +1414,9 @@ impl Splat {
 
     fn poll_background(&mut self, ctx: &StateContext) {
         self.settings.poll(ctx);
-        self.dndbeyond.begin_frame();
         let epoch = self.settings.account_epoch();
         let login = self.settings.login();
-        self.dndbeyond.poll(ctx, epoch, login, &mut self.campaigns);
+        self.dndbeyond.poll(epoch, login, &mut self.campaigns);
         self.art.poll(ctx, self.campaigns.modules());
         let activated = ctx.take(requests::WINDOW_ACTIVATED).is_some();
         if activated {

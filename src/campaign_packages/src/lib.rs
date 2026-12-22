@@ -6,7 +6,7 @@ use splat_content::content;
 use splat_content_ui::hermetic;
 use splat_content_ui::requests;
 use splat_content_ui::{
-    campaigns, content_actions, content_workspace, design, library, persistence, world,
+    campaigns, content_actions, content_workspace, design, library, persistence,
 };
 use splat_design::state_context;
 

@@ -225,8 +225,7 @@ pub struct Backup {
     source: String,
     displaced: bool,
     words: String,
-    /// A displaced note of an earlier version has none: it is all head.
-    head_end: Option<usize>,
+    head_end: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     proposed_header: Option<String>,
 }
@@ -241,7 +240,7 @@ impl<F: NoteFile> FileDraft<F> {
             source: self.base.bytes.clone(),
             displaced: self.base.displaced,
             words: self.body.as_str().to_owned(),
-            head_end: Some(self.base.head),
+            head_end: self.base.head,
             proposed_header: (self.base.head() != self.head).then(|| self.head.clone()),
         }
     }
@@ -251,7 +250,7 @@ impl<F: NoteFile> FileDraft<F> {
     pub fn recover(path: &Path, file: F, owner: Option<Uuid>, backup: Backup) -> Self {
         let bytes = backup.source;
         let disk = OnDisk {
-            head: floor_boundary(&bytes, backup.head_end.unwrap_or(bytes.len())),
+            head: floor_boundary(&bytes, backup.head_end),
             bytes,
             displaced: backup.displaced,
         };

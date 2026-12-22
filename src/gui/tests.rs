@@ -337,28 +337,6 @@ fn the_rail_shows_every_fault_and_draft() {
     }
 }
 
-/// Leave two matching titles, pick the older by keyboard and revisit the newer.
-pub(super) fn history_pair<T: PartialEq + std::fmt::Debug>(
-    shell: &mut Shell,
-    title: &str,
-    [(older, first), (newer, second)]: [(&str, T); 2],
-    current: impl Fn(&mut Shell) -> T,
-) {
-    let page = shell.page().name();
-    shell.show_page(Page::Settings);
-    shell.screen_reader();
-    shell.right_click("id:nav-back");
-    shell.capture_layout(&format!("history-{}", page.to_lowercase()));
-    for detail in [newer, older] {
-        assert!(shell.shows_text(detail), "{page} shows {detail}");
-        shell.accessible("MenuItem", &format!("{title} · {page}. {detail}"));
-    }
-    shell.press("home down enter");
-    assert_eq!(current(shell), first, "{page} opens {older}");
-    shell.click("id:nav-forward");
-    assert_eq!(current(shell), second, "{page} keeps {newer} on Forward");
-}
-
 #[test]
 fn the_keys_panel_reads_by_keyboard() {
     let mut setup = Shell::small("setup-keys", Seed::Empty);
@@ -647,7 +625,7 @@ fn the_switcher_lists_and_changes_the_campaign() {
     std::fs::write(&settings, &outside).unwrap();
     assert_eq!(switch(&mut shell, EMBERFALL), harbor);
     assert_eq!(std::fs::read(&settings).unwrap(), outside);
-    let why = shell.read_app(|app| app.campaigns.switch_error().map(str::to_owned));
+    let why = shell.read_app(|app| app.campaigns.switch_error.clone());
     assert!(why.is_some_and(|why| why.contains(EMBERFALL) && why.contains(HARBOR)));
     shell.capture("gpui-switcher__02-switch-failed__960x640");
     shell.click("Switch failed");
@@ -697,12 +675,7 @@ fn each_campaign_keeps_its_own_drafts() {
     ]);
     assert!(!locked(&mut shell));
     shell.type_in("New template", "Winter");
-    assert!(locked(&mut shell));
-    shell.click_through(&["Library", "Template draft"]);
-    let template = shell.read_app(|app| app.sessions.gv_new_template_name().map(str::to_owned));
-    assert_eq!(template.as_deref(), Some("Winter"));
-    shell.click("Template name");
-    shell.press("ctrl-a backspace");
+    assert!(!locked(&mut shell), "a short name holds nothing");
 
     shell.click_through(&["Party", "id:party-empty-add"]);
     shell.type_in("Name", "Taryn");
