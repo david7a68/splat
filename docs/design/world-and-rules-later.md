@@ -69,7 +69,7 @@ The first dormant gate is the test. A daily leak also makes hundreds of due rows
 ## Voyage handling
 
 **Run all in order**, same-hour order, a batch undo, and **Review** on periods that no longer match the clock. Today a voyage is
-one Travel event and one **Next** per month. A mark for Home's calls also stops a voyage every 14 days on a ship that cannot
+one Travel event. A mark for Home's calls also stops a voyage every 14 days on a ship that cannot
 take calls, so it needs a way to pause one mark.
 
 ## Local time
