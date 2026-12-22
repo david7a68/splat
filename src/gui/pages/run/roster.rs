@@ -920,7 +920,9 @@ fn row(
 
     let mut hover = vec![shown, p.side.clone(), state_words.join(" · ")];
     if live {
-        let words = if run.armed().is_some() {
+        let words = if run.save_caster().is_some() && run.is_target(index) {
+            "Click to take it out of the targets."
+        } else if run.armed().is_some() {
             "Click to use the armed action on it. Shift+click: advantage. Ctrl+click: disadvantage."
         } else {
             "Ctrl+click adds it to the targets, or takes it back."

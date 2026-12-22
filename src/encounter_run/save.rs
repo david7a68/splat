@@ -7,6 +7,8 @@ pub(super) struct Storage {
     pub hold: Option<splat_campaign::changes::Live>,
     pub campaign: Uuid,
     pub baseline: Option<(Arc<[u8]>, Print)>,
+    /// The lines of the Log that are in the file.
+    pub logged: usize,
 }
 
 #[derive(Clone)]
@@ -37,6 +39,7 @@ impl Storage {
             hold: None,
             campaign,
             baseline: None,
+            logged: 0,
         }
     }
 
@@ -112,6 +115,7 @@ impl Run {
         }
         if let Some(storage) = &mut self.storage {
             storage.holds(bytes);
+            storage.logged = state.log.len();
         }
         if self.fault.take().is_some() {
             self.error = None;
@@ -139,6 +143,22 @@ impl Run {
 
     pub fn needs_save(&self) -> bool {
         self.unsaved
+    }
+
+    /// What the file does not hold, with the newest acts, for a question that can lose them.
+    pub fn unsaved_acts(&self) -> String {
+        let logged = self.storage.as_ref().map_or(0, |file| file.logged);
+        let lost = self.steps.iter().filter(|step| step.log.0 >= logged);
+        let lost: Vec<_> = lost.rev().map(|step| step.label.as_str()).collect();
+        let more = lost.len().saturating_sub(3);
+        let more = (more > 0).then(|| format!("{more} more"));
+        let named = lost.iter().take(3).map(|label| (*label).to_owned());
+        let named: Vec<_> = named.chain(more).collect();
+        let since = "everything since the last save";
+        match named.is_empty() {
+            true => since.to_owned(),
+            false => format!("{since}: {}", named.join("; ")),
+        }
     }
 
     pub fn has_disk_conflict(&self) -> bool {
@@ -232,6 +252,7 @@ impl Run {
         .into();
         copy.write(&bytes).map_err(|fault| fault.words())?;
         copy.holds(bytes);
+        copy.logged = self.state.log.len();
         self.copied = copy.path.parent().map(|folder| {
             splat_campaign::changes::Seen::begin([(folder, splat_campaign::changes::ANY)])
         });

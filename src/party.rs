@@ -24,11 +24,14 @@ pub fn page_status(
         (icons::ONLINE, "Connected")
     };
     let shown = party.selected_sheet().filter(|_| showing_sheet);
-    let read = shown.and_then(|id| party.sheet(id));
-    let read = read.map(|record| format!("Last read {}", record_age(record)));
+    let sheet = shown.and_then(|id| party.sheet(id));
+    let locked = sheet.filter(|record| record.source.raw["canEdit"] == false);
+    let locked = locked.map(|_| "Read only".to_owned());
+    let read = sheet.map(|record| format!("Last read {}", record_age(record)));
     let writer = reader.writer_elsewhere.as_ref();
     let writer = writer.map(|name| format!("Sheets save on {name}"));
-    let words = std::iter::once(word.to_owned()).chain(read).chain(writer);
+    let words = std::iter::once(word.to_owned()).chain(read);
+    let words = words.chain(locked).chain(writer);
     (icon, words.collect::<Vec<_>>().join(" · "))
 }
 

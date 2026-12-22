@@ -180,9 +180,7 @@ fn close_dialog(
     let mut words: Vec<String> = Vec::new();
     if let Some(problem) = &not_saved {
         words.extend(run.copy_failure.clone());
-        words.push(format!(
-            "{problem} {closing} loses everything since the last save."
-        ));
+        words.push(format!("{problem} {closing} loses {}.", run.unsaved_acts()));
     } else if !stranded.is_empty() {
         words.push(format!(
             "Changes for {} were not sent to D&D Beyond. The saved fight keeps HP, death saves and conditions for the next sync.",

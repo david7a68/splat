@@ -1742,6 +1742,9 @@ fn the_encounters_loot_list() {
         .visible_words()
         .find(|words| words.ends_with(" gp)"))
         .expect("the rolled gem above the table");
+    // A second press does not roll the waiting result away.
+    shell.click_starting("Roll gems now for the encounter loot line");
+    shell.expect_words(&gem);
     shell.click("Replace roll");
     assert_eq!(loot(&mut shell).last(), Some(&gem));
     shell.click("Undo change loot");

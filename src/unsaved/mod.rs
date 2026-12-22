@@ -448,8 +448,9 @@ impl Splat {
         }
         if let Some(name) = page.run_not_saved() {
             let problem = run.save_problem().unwrap_or_default();
-            let line = format!("Run “{name}” could not be saved. {problem}");
-            row(Kind::Run, true, line.trim_end().to_owned(), "", None);
+            let acts = run.unsaved_acts();
+            let line = format!("Run “{name}” could not be saved. {problem} You can lose {acts}.");
+            row(Kind::Run, true, line, "", None);
         }
     }
 

@@ -88,7 +88,8 @@ pub(super) fn list(
         },
     )
     .start_at(chosen.clone())
-    .rows(move |_| menus.clone(), commands);
+    .rows(move |_| menus.clone(), commands)
+    .menus_on(|id| id.parse::<Uuid>().is_ok());
     let selected_row = chosen.as_deref().and_then(|id| index.row_of(id));
     if changed && let Some(at) = selected_row {
         keys.set_active(root, at);
@@ -204,7 +205,10 @@ impl<'a> Member<'a> {
         let conditions = id
             .map(|id| super::conditions(root, id, record))
             .unwrap_or_default();
-        let source = glance.hp_from.words();
+        let conflict = party.combat_for(&glance.id);
+        let conflict = conflict.is_some_and(|sync| matches!(sync.state(), SyncState::Conflict));
+        let sheet = conflict.then_some("the last full sheet");
+        let source = glance.hp_from.words().or(sheet);
         let source = source.map(|source| format!("HP from {source}"));
         let class = splat_party_page::classes_and_level;
         let summary = match (by_hand, record) {

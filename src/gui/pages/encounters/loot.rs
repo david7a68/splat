@@ -373,6 +373,8 @@ fn row(
         .clone()
         .filter(|(row, ..)| *row == at);
     let mut below = None;
+    let waits = list.roll(root).is_some_and(|roll| !roll.results.is_empty());
+    let waits = waits.then_some("Finish or clear the pending roll first.");
     match (&parsed, catalogue) {
         (Loot::Roll { times, key }, _) if editing.is_none() => {
             let table = catalogue.and_then(|catalogue| catalogue.table(key));
@@ -402,6 +404,7 @@ fn row(
                 .icon(icons::DICE)
                 .icon_after(icons::DOWN)
                 .name(format!("Table for {name}"))
+                .blocked(waits)
                 .on_click(open(false, cx));
             row = row.child(div().flex_1().min_w_0().child(choose));
             row = match &below {
@@ -410,9 +413,9 @@ fn row(
                         .density(Density::Read)
                         .name(format!("Roll {key} now for {name}"))
                         .blocked(
-                            table
+                            waits.or(table
                                 .is_none()
-                                .then_some("Splat is reading the roll tables."),
+                                .then_some("Splat is reading the roll tables.")),
                         )
                         .on_click(open(true, cx)),
                 ),

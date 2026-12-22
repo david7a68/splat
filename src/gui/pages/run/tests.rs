@@ -344,6 +344,8 @@ fn a_changed_run_file_is_kept_at_every_close() {
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
     // The folder went: nothing is written, and the fight stays open with the reason.
     shell.click("Pause fight");
+    let lost = format!("loses everything since the last save: 1 damage to {HERO}.");
+    shell.expect_contains(&lost);
     let directory = path.parent().unwrap();
     let moved = directory.with_file_name("Moved runs");
     sessions::move_run_outside(directory, &moved);
@@ -381,6 +383,7 @@ fn a_changed_run_file_is_kept_at_every_close() {
     let files = || fs::read_dir(path.parent().unwrap()).unwrap().count();
     let before = files();
     assert!(!shell.close_window());
+    shell.expect_contains(&format!("since the last save: 1 damage to {HERO}."));
     shell.capture("run-close-copy__01-changed-file__1200x800");
     assert!(shell.click_to_close("id:close-save-new"));
     assert_eq!(
@@ -1027,7 +1030,12 @@ fn a_group_joins_at_its_total_by_key_and_by_drag() {
     shell.press("enter");
     let after = count(&mut shell);
     assert!(after > before);
-    let mover = unique_name(|name| name.starts_with("Move ") && name.contains(" before "));
+    let mover = unique_name(|name| name.starts_with(&format!("Move {first} before ")));
+    let undo = shell.expect_unclipped("id:run-undo");
+    assert!(
+        undo.size.width > gpui::px(190.0),
+        "its name shows whole: {undo:?}"
+    );
     shell.capture("run-arrivals__02-tie-move__1200x800");
     shell.click(&mover.expect("the tie offers Move"));
     assert!(last_log(&mut shell).starts_with("Move "));

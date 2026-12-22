@@ -305,18 +305,17 @@ fn notices(
         let line = kit::text::one_line(Type::Small, c.turn.next, words.clone());
         super::cut("run-next-up", line, words)
     });
+    let alert = sync_alert(run, width * 0.55 - theme::ICON_SLOT - theme::XL, window, cx);
+    // A long name of the step takes the room that a short left side leaves.
+    let crowded = recording.is_some() || alert.is_some() || reminder.is_some();
+    let share = if crowded { 0.45 } else { 0.7 };
     let left = kit::h_flex()
         .flex_wrap()
         .gap_x(theme::S)
         .flex_1()
         .min_w_0()
         .children(recording)
-        .children(sync_alert(
-            run,
-            width * 0.55 - theme::ICON_SLOT - theme::XL,
-            window,
-            cx,
-        ))
+        .children(alert)
         .children(reminder)
         .children(next);
     kit::h_flex()
@@ -326,7 +325,7 @@ fn notices(
         .child(left)
         .child(
             div()
-                .max_w(width * 0.45)
+                .max_w(width * share)
                 .child(history(run, Density::Read, cx)),
         )
 }

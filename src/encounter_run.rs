@@ -693,10 +693,31 @@ impl Run {
 
     /// The result of the last step, for the page `from` that made it.
     pub fn say_added(&mut self, from: &'static str) {
-        let (Some(step), Some(line)) = (self.steps.last(), self.state.log.last().cloned()) else {
+        let (Some(step), Some(mut line)) = (self.steps.last(), self.state.log.last().cloned())
+        else {
             return;
         };
         let (id, start) = (step.id, step.added().unwrap_or(self.rows().len()));
+        let tie = self.arrival_tie(start).map(|(first, before)| {
+            let (rows, state) = (self.rows(), &self.state);
+            let (arrival, other) = (&rows[first], rows[before].shown_name());
+            let from = arrival.added_from.as_ref().map(|from| from.group.clone());
+            let mut tied = rows[first + 1..].iter();
+            let one = !tied.any(|row| row.initiative == arrival.initiative);
+            let one = if one {
+                arrival.shown_name()
+            } else {
+                "them".into()
+            };
+            let who = from.filter(|group| !group.is_empty()).unwrap_or(one);
+            let total = arrival.initiative.unwrap_or_default();
+            line.push_str(&format!(" Tied with {other} at {total}, placed after."));
+            let acted = state.order[..=state.cursor].contains(&before);
+            if acted && state.phase == Phase::Running {
+                line.push_str(&format!(" If you move {who}, the turn comes next round."));
+            }
+            (first, before, format!("Move {who} before {other}"))
+        });
         let label = self.undo_label();
         self.added.done(from, line, label, move |run: &mut Run| {
             if run.steps.last().map(|step| step.id) != Some(id) {
@@ -704,14 +725,11 @@ impl Run {
             }
             run.travel(false)
         });
-        let Some((first, before)) = self.arrival_tie(start) else {
-            return;
-        };
-        let name = |row: usize| self.rows()[row].shown_name();
-        let label = format!("Move {} before {}", name(first), name(before));
-        self.added.offer(label, move |run: &mut Run| {
-            run.arrives(from, Command::MoveArrivalBefore(first, before));
-        });
+        if let Some((first, before, label)) = tie {
+            self.added.offer(label, move |run: &mut Run| {
+                run.arrives(from, Command::MoveArrivalBefore(first, before));
+            });
+        }
     }
 
     fn arrives(&mut self, from: &'static str, command: Command) -> bool {
@@ -1073,6 +1091,7 @@ impl Run {
         let mut run = Self::from_state(saved.id, saved.source, saved.name, state, details);
         let mut storage = Storage::new(path.into(), saved.campaign);
         storage.holds(bytes.into());
+        storage.logged = run.state.log.len();
         run.storage = Some(storage);
         run.unsaved = false;
         run.recovery = saved.recovery;
@@ -4087,10 +4106,12 @@ mod tests {
         run.say_added("run");
         let (said, words, press) = arrived(&run);
         assert!(
-            said.ends_with("entered by the DM."),
+            said.ends_with(
+                "entered by the DM. Tied with Guard 4 at 15, placed after. If you move Second, the turn comes next round."
+            ),
             "they act after this turn: {said}"
         );
-        assert_eq!(words, "Move Guard 6 before Guard 4");
+        assert_eq!(words, "Move Second before Guard 4");
         press(&mut run);
         assert_eq!(
             (run.state().order.as_slice(), run.current()),

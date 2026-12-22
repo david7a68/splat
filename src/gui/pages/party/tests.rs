@@ -192,6 +192,13 @@ fn list_and_sheet() {
     shell.expect_unclipped("Connect D&D Beyond");
     shell.expect_no_target("Refresh party", "one way to connect");
     shell.expect_words("Not connected · Last read 3 h ago");
+    shell.update_app(|app| {
+        let id = app.party.selected_sheet().unwrap().to_owned();
+        let mut locked = app.party.sheet(&id).unwrap().clone();
+        locked.source.raw["canEdit"] = false.into();
+        app.party.take_read(locked);
+    });
+    shell.expect_words("Not connected · Last read 3 h ago · Read only");
     shell = shell.reopen("party");
     shell.wait_until("the roster on restart", sheet_ready);
     shell.expect_member(&members[1], "the second sheet opens again after a restart");
@@ -1327,6 +1334,7 @@ fn party_sheet_review() {
     shell.expect_words("HP conflict");
     shell.expect_words("57/62 HP, 5 temporary HP");
     shell.expect_words("60/62 HP, 1 temporary HP");
+    shell.expect_words("HP from the last full sheet");
     shell.capture("party-sheet-review__04-permission__960x1080");
     let choice = shell.target_starting(&format!("{first} · HP conflict · Use "));
     shell.click(&choice);
@@ -1532,11 +1540,14 @@ fn the_party_shows_the_fights_values_until_it_ends() {
         "the sheet identifies the open fight"
     );
     shell.capture("party-bar-crowded__02-open-sheet__1200x800");
+    // Only a character made by hand has commands.
+    shell.expect_no_target("More actions for the selected row", "nothing to choose");
     // Find a member by a condition of the fight.
     shell.click("Find a party member");
     shell.type_in("Find a character, class or condition", "dazed");
     shell.press("down enter");
     shell.expect_words("Made by hand");
+    shell.expect_unclipped("More actions for the selected row");
     let brenna = shell.target_starting("Brenna · Guest · ");
     assert!(
         brenna.contains("HP 17/24") && brenna.contains("the open fight"),

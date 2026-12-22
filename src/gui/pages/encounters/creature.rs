@@ -70,6 +70,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElem
         .on_save(kit::clicked(cx, |root| {
             super::save(root, SaveTarget::Creature)
         }))
+        .discard_words("Discard creature changes")
         .on_discard(close(cx));
     let done = (!changed).then(|| {
         kit::Button::quiet("creature-done", "Done")

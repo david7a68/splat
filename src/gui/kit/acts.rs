@@ -143,6 +143,12 @@ impl SaveBar {
         /// `Draft only` under `Unsaved`: the file has none of these words yet.
         local_draft,
     }
+    /// The words of Discard where another save bar can be on screen too.
+    pub fn discard_words(mut self, words: &'static str) -> Self {
+        self.discard = self.discard.map(|_| words.into());
+        self
+    }
+
     event_handler!(on_save(&gpui::ClickEvent));
     event_handler!(on_discard(&gpui::ClickEvent));
     event_handler!(on_cancel(&gpui::ClickEvent));

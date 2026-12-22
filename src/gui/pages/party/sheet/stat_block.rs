@@ -256,7 +256,12 @@ impl<'a> Sheet<'a> {
         if levels.is_empty() && (self.filtered() || !casts) {
             return None;
         }
-        let numbers = (!self.filtered()).then(|| kit::secondary_text(casting_facts(self.record)));
+        let numbers = (!self.filtered()).then(|| {
+            let facts = kit::secondary_text(casting_facts(self.record));
+            facts.id("party-casting-facts").with_tooltip(
+                "Spell text shows the printed numbers. Splat does not work out upcasting or this character’s own bonuses.",
+            )
+        });
         let header = title("Spellcasting").children(numbers);
         let mut list = kit::v_flex().gap(L);
         let mut reader = None;
@@ -387,20 +392,33 @@ impl<'a> Sheet<'a> {
         link.on_click(move |_, window, cx| show(&!open, window, cx))
     }
 
-    fn traits(&self, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
+    /// A few traits in a wide sheet have the start of their text beside the name.
+    fn traits(&self, room: Pixels, cx: &Context<SplatRoot>) -> Option<gpui::Div> {
         let entries = self.entries(4);
         if entries.is_empty() {
             return None;
         }
+        let starts = room >= READER_MEASURE && entries.len() <= 8;
+        let mut column = kit::v_flex().child(title("Traits"));
         let mut links = kit::wrapping_row().gap_x(M);
         let mut texts = Vec::new();
         for (key, entry) in entries {
             let words = entry.body.words();
             let label = format!("{} · {}", entry.name, entry.meta);
-            texts.extend(self.open(&key).then(|| prose(Some(&label), words)));
-            links = links.child(self.fold_link(key, &entry.name, cx).hint(words.to_owned()));
+            let text = self.open(&key).then(|| prose(Some(&label), words));
+            let link = self.fold_link(key, &entry.name, cx).hint(words.to_owned());
+            if starts {
+                let start =
+                    kit::text::one_line(Type::ProseCompact, colors().text, words.to_owned());
+                let line = kit::h_flex().gap(S).child(link);
+                column = column
+                    .child(line.child(start.flex_1().min_w_0()))
+                    .children(text);
+            } else {
+                links = links.child(link);
+                texts.extend(text);
+            }
         }
-        let column = kit::v_flex().child(title("Traits"));
         Some(column.child(links).children(texts))
     }
 
@@ -502,7 +520,7 @@ pub(super) fn body(
     let (attacks, levels) = sheet.groups(&spells);
     let actions = sheet.actions(attacks, cx);
     let (casting, reader) = sheet.casting(levels, cx).unzip();
-    let traits = sheet.traits(cx);
+    let traits = sheet.traits(room, cx);
     let equipped = sheet.equipped(cx);
     let content = kit::v_flex().gap(S);
     let content = if room >= LIST_MEASURE && casting.is_some() && actions.is_some() {
