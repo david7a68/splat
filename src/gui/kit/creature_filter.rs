@@ -1,4 +1,4 @@
-use super::{Button, Checkbox, Popover};
+use super::{Button, Checkbox, MenuButton};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::{Density, ICON_SLOT, S, SCROLL_BAR_WIDTH, Type, XS, colors};
@@ -161,7 +161,7 @@ impl RenderOnce for FilterBar {
                 cx,
             )
         });
-        let trigger = Popover::new(Self::menu_id(&self.id), trigger, div().children(menu));
+        let trigger = MenuButton::popover(Self::menu_id(&self.id), trigger, div().children(menu));
         let (top, mut bar) = if let Some(controls) = self.beside {
             (
                 Some(wrapping_row().gap(XS).child(trigger).child(controls)),

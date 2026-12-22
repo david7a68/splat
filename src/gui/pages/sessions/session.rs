@@ -504,7 +504,7 @@ pub(super) fn record_control(
         }))
     });
     let content = div().children(question.flatten());
-    let popover = kit::Popover::new(RECORD_POPUP, record_button().blocked(blocked), content);
+    let popover = kit::MenuButton::popover(RECORD_POPUP, record_button().blocked(blocked), content);
     kit::h_flex().gap(S).child(popover).children(settings)
 }
 

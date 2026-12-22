@@ -189,7 +189,7 @@ pub(super) fn pane(
         keys = keys.indexed(move |_| definitions.clone());
     } else if !adding {
         let (shown, items) = inv.stacks();
-        let (index, changed) = state.stacks.of_changed(shown, |shown| {
+        let (index, changed) = state.stacks.of(shown, |shown| {
             let id = |place: &Option<usize>| Some(items[(*place)?].id.to_string().into());
             shown.iter().map(id).collect()
         });

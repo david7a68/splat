@@ -404,7 +404,7 @@ fn add_menu(
         (sessions.add_names(plan), blocked.map(str::to_owned))
     });
     let Some((names, blocked)) = read.filter(|_| open) else {
-        return kit::Popover::new(key, trigger, div()).into_any_element();
+        return kit::MenuButton::popover(key, trigger, div()).into_any_element();
     };
     let icon = [icons::ENCOUNTERS, icons::GROUP][at];
     let kept = root.pages.sessions.add_menu[at].take();
@@ -417,7 +417,11 @@ fn add_menu(
         });
         let host = cx.weak_entity();
         // A refusal keeps the menu, its words and its rows, and the picker shows why.
-        let pick = move |_: &mut AddView, pick, window: &mut Window, cx: &mut Context<AddView>| {
+        let pick = move |_: &mut AddView,
+                         pick,
+                         _: &str,
+                         window: &mut Window,
+                         cx: &mut Context<AddView>| {
             let kit::picker::Pick::Row(file) = pick else {
                 return kit::Answer::Took;
             };
@@ -477,7 +481,7 @@ fn add_menu(
         .children(search)
         .children(list.map(|list| kit::v_flex().child(kit::rule().my(XS)).child(list)));
     root.pages.sessions.add_menu[at] = Some((view, picker));
-    kit::Popover::new(key, trigger, content).into_any_element()
+    kit::MenuButton::popover(key, trigger, content).into_any_element()
 }
 
 /// The place of a row among the rows that it can change places with.

@@ -273,24 +273,24 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
             .blocked(Some("Paste your sign-in cookie first."))
             .on_click(press(cx, "Connect")),
     ]);
-    const KINDS: [(&str, &str); 17] = [
-        ("Creature", "A monster or ally"),
-        ("Spell", "A magical effect"),
-        ("Item", "Equipment or treasure"),
-        ("Condition", "An effect on a creature"),
-        ("Action", "A move during a turn"),
-        ("Feat", "A special talent"),
-        ("Background", "Life before adventuring"),
-        ("Class", "A character’s calling"),
-        ("Species", "A character’s ancestry"),
-        ("NPC", "Someone in the world"),
-        ("Location", "A place to visit"),
-        ("Organization", "A group in the world"),
-        ("Storyline", "A thread to follow"),
-        ("Encounter", "A planned fight"),
-        ("Group", "Creatures that act together"),
-        ("Session", "A day of play"),
-        ("Event", "A moment on the timeline"),
+    const KINDS: [&str; 17] = [
+        "Creature",
+        "Spell",
+        "Item",
+        "Condition",
+        "Action",
+        "Feat",
+        "Background",
+        "Class",
+        "Species",
+        "NPC",
+        "Location",
+        "Organization",
+        "Storyline",
+        "Encounter",
+        "Group",
+        "Session",
+        "Event",
     ];
     let field = |label: &'static str, width, control: AnyElement| {
         div()
@@ -303,9 +303,8 @@ fn controls<V: Host>(gallery: &Gallery, window: &mut Window, cx: &mut Context<V>
         .on_change(kit::on_edit(cx, |root, words: &str| {
             words.clone_into(&mut root.gallery_mut().name)
         }));
-    let kind = kit::Dropdown::new("g-kind", "Kind", KINDS.map(|(kind, _)| kind), gallery.kind)
+    let kind = kit::Dropdown::new("g-kind", "Kind", KINDS, gallery.kind)
         .placeholder("Choose a kind")
-        .compact_choices(px(220.), KINDS.map(|(_, detail)| detail.to_owned()))
         .on_select(kit::on_edit(cx, |root, kind: &&str| {
             root.gallery_mut().kind = Some(*kind)
         }));

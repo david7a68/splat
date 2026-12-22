@@ -301,6 +301,7 @@ fn follow(root: &mut SplatRoot, index: &ContentIndex, key: Key, place: &kit::Pla
         Some(_) if cache.key.as_ref().map(|old| old.generation) == Some(key.generation) => {}
         _ => cache.state.splice(0..made.len(), made.len()),
     }
+    cache.keys.forget_copy();
     cache.rows = Rc::new(Rows {
         ids,
         all: made,
@@ -317,11 +318,6 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    root.pages.world.list.keys.retain_copy(|id, link| {
-        let id = Uuid::parse_str(id.strip_prefix("title:").unwrap_or(id)).ok();
-        let at = id.and_then(|id| index.position(id));
-        at.is_some_and(|at| index.link_to(at) == link)
-    });
     let reveal = root.app.world_page.take_reveal(index);
     let page = &root.app.world_page;
     let (layout, search, filter) = (

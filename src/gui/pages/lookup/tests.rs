@@ -196,10 +196,10 @@ fn a_long_list_keeps_its_choice_and_its_place() {
     shell.press("ctrl-k");
     shell.expect_index();
     shell.type_text("a");
-    let indexed = crate::gui::kit::key_list::ROWS_INDEXED.get();
+    crate::gui::kit::key_list::take_visits();
     shell.click("id:lookup-show-all");
     let count = shell.read_app(|app| app.lookup.result_count());
-    assert!(count > 512 && crate::gui::kit::key_list::ROWS_INDEXED.get() - indexed < 200);
+    assert!(count > 512 && crate::gui::kit::key_list::take_visits() < 200);
     assert!(!shell.has_target(&format!("id:lookup-result-{}", count - 1)));
     shell.update_and_notify(|root| {
         let lookup = &mut root.app.lookup;

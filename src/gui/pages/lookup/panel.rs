@@ -599,7 +599,9 @@ fn result_keys(root: &mut SplatRoot, page: usize, focus: SearchFocus) -> kit::Ke
     let state = &mut root.pages.lookup;
     if state.result_index.replace(shown) != Some(shown) || requested {
         let keys = &mut state.result_keys;
-        keys.replace_results(lookup.highlighted(), Some(&shown), requested);
+        let row = lookup.highlighted().filter(|&row| row < shown.count);
+        let id = row.and_then(|row| kit::RowIds::id(&shown, row));
+        keys.replace_results(row, id, requested);
     }
     let rows = std::rc::Rc::new(shown);
     kit::Keys::new(

@@ -366,12 +366,10 @@ fn header(
         actions.push(new_menu("world-new", index.is_none(), false, cx).into());
     }
     if let (Some(fixing), Some(index)) = (fixing, index) {
-        let mut menu = kit::StatusMenu::new(
-            "world-fixing",
-            kit::Status::new(icons::WARN, fixing, c.result.warning),
-        );
-        let open = kit::menu::is_open(&gpui::ElementId::from("world-fixing"), window, cx);
-        if open {
+        let id = "world-fixing";
+        let status = kit::Status::new(icons::WARN, fixing, c.result.warning);
+        let mut menu = kit::MenuButton::status(id, kit::status_link(id, status));
+        if kit::menu::is_open(&id.into(), window, cx) {
             for at in index.note_faults().listed() {
                 let id = index.items[at].entry.id;
                 menu = menu.item(
@@ -399,7 +397,7 @@ fn header(
                     .into(),
             );
         } else {
-            let mut menu = kit::StatusMenu::new(id, status);
+            let mut menu = kit::MenuButton::status(id, kit::status_link(id, status));
             if kit::menu::is_open(&id.into(), window, cx) {
                 for (path, _) in index.broken_world.iter() {
                     menu = menu

@@ -286,7 +286,9 @@ fn index(root: &mut SplatRoot, roster: Roster) -> Rc<kit::RowIndex> {
     let found = found(root, roster);
     let id = |row: &ResultRow| Some(format!("{}:{}", row.id, row.party).into());
     let index = &mut root.pages.encounters.finder.index;
-    index.of(&found, |found| found.rows.iter().map(id).collect())
+    index
+        .of(&found, |found| found.rows.iter().map(id).collect())
+        .0
 }
 
 fn commands(root: &mut SplatRoot, roster: Roster, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
@@ -425,17 +427,12 @@ fn result(
             .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
                 root.app.encounters.add_creature(roster, id, false);
             }));
-        // Beside the button, clear of the rows around it.
         let mut add = div().id(name_id(format!("xp:{id}"))).relative().child(add);
         if let Some(hint) = hint.map(SharedString::from) {
             if focus.is_focused(window) && window.last_input_was_keyboard() {
                 add = add.child(kit::tooltip::anchored("fight-preview", hint.clone()));
             }
-            let place = Rc::new(Cell::default());
-            let measured = Rc::clone(&place);
-            add = add
-                .child(kit::on_prepaint(move |bounds, _, _| measured.set(bounds)))
-                .tooltip(move |_, cx| kit::tooltip::beside(place.get(), hint.clone(), cx));
+            add = add.tooltip(kit::tooltip::tip(hint));
         }
         let world = row.unavailable.is_some().then(|| {
             kit::Button::quiet(name_id(format!("open-in-world:{id}")), "Open in World")

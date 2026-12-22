@@ -36,36 +36,6 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
-pub fn beside(target: Bounds<Pixels>, words: SharedString, cx: &mut App) -> AnyView {
-    cx.new(|_| Beside { target, words }).into()
-}
-
-struct Beside {
-    target: Bounds<Pixels>,
-    words: SharedString,
-}
-
-impl Render for Beside {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        side_box(self.words.clone()).attach(self.target, gpui::Anchor::BottomRight)
-    }
-}
-
-fn side_box(words: SharedString) -> gpui::Anchored {
-    gpui::anchored()
-        .offset(gpui::point(S * 2., XS))
-        .snap_to_window_with_margin(S)
-        .child(tip_box(words).whitespace_normal())
-}
-
-pub(super) fn beside_focus(words: SharedString) -> gpui::Div {
-    div()
-        .absolute()
-        .right_0()
-        .bottom_0()
-        .child(gpui::deferred(side_box(words)).with_priority(4))
-}
-
 pub(super) fn show_at(rect: Bounds<Pixels>, tip: gpui::Div, window: &mut Window, cx: &mut App) {
     if rect.intersects(&window.content_mask().bounds) {
         div()

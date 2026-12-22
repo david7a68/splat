@@ -178,10 +178,6 @@ pub(super) fn undo_scope(window: &Window, cx: &App) -> Option<super::UndoScope> 
         .clone()
 }
 
-pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
-    close_layer(window, cx)
-}
-
 pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
 }
@@ -239,7 +235,7 @@ pub(crate) fn keyboard_inside(window: &Window, cx: &App) -> bool {
         .is_some_and(|frame| frame.contains_focused(window, cx))
 }
 
-fn close_layer(window: &mut Window, cx: &mut App) -> bool {
+pub fn close_open_popup(window: &mut Window, cx: &mut App) -> bool {
     let popup = state(window, cx);
     if popup.open.is_none() {
         return false;
@@ -254,7 +250,7 @@ fn close_layer(window: &mut Window, cx: &mut App) -> bool {
 
 pub(super) fn toggle(id: &ElementId, window: &mut Window, cx: &mut App) {
     if is_open(id, window, cx) {
-        close_layer(window, cx);
+        close_open_popup(window, cx);
     } else {
         open_layer(id.clone(), window, cx);
     }
@@ -291,45 +287,24 @@ fn menu_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     let count = rows.len();
-    use super::{ListCommand, ListEffect};
-    let command = ListCommand::from_key(keystroke, false);
-    let to = match command {
-        Some(key @ (ListCommand::PageUp | ListCommand::PageDown)) => {
-            let height = state(window, cx).scroll.bounds().size.height;
-            let from = rows[at].bounds.get();
-            if key == ListCommand::PageDown {
-                rows.partition_point(|row| row.bounds.get().bottom() <= from.top() + height)
-                    .saturating_sub(1)
-                    .max(at + 1)
-                    .min(count - 1)
-            } else {
-                rows.partition_point(|row| row.bounds.get().top() < from.bottom() - height)
-                    .min(at.saturating_sub(1))
+    use super::ListCommand;
+    let to = match ListCommand::from_key(keystroke, false) {
+        // GPUI sends Enter and Space to the focused row's click handler on release.
+        Some(ListCommand::Open) => return false,
+        Some(command) => {
+            let view = state(window, cx).scroll.bounds().size.height;
+            let row = rows[at].bounds.get().size.height.max(px(1.0));
+            let wrap = command.is_arrow();
+            match command.step(
+                Some(at),
+                count,
+                ((view / row) as usize).saturating_sub(1),
+                wrap,
+            ) {
+                Some(to) => to,
+                None => return false,
             }
         }
-        Some(ListCommand::Open) => {
-            let popup = state(window, cx);
-            let scroll = &popup.scroll;
-            let offset = scroll.offset().y;
-            let reveal = super::reveal::offset_for(
-                rows[at].bounds.get(),
-                scroll.bounds(),
-                offset,
-                scroll.max_offset().y,
-                super::reveal::Align::Least,
-            );
-            if (reveal - offset).abs() > HAIRLINE_WIDTH {
-                popup.reveal = true;
-                window.refresh();
-                return true;
-            }
-            // GPUI sends Enter and Space to the focused row's click handler on release.
-            return false;
-        }
-        Some(command) => match command.navigate(Some(at).into(), count, 1, true) {
-            Some(ListEffect::Select(to)) => to,
-            _ => return false,
-        },
         None => match super::focus::type_ahead(keystroke, at, count, |i| rows[i].initial) {
             Some(next) if next != at => next,
             Some(_) => return true,
@@ -492,7 +467,7 @@ fn frame(
         })
         .child(dismiss_outside(move |window, cx| {
             if is_open(&layer, window, cx) {
-                close_layer(window, cx);
+                close_open_popup(window, cx);
             }
         }));
     let frame = match focus {
@@ -562,7 +537,7 @@ pub fn layer_for(
 #[derive(IntoElement)]
 pub struct LayerMenu {
     id: ElementId,
-    trigger: Option<Box<Div>>,
+    trigger: Div,
     height_limit: Option<Pixels>,
     top: Option<AnyElement>,
     items: Vec<MenuItem>,
@@ -572,7 +547,7 @@ impl LayerMenu {
     pub fn new(id: ElementId) -> Self {
         Self {
             id,
-            trigger: None,
+            trigger: div().w_full().h(px(0.)),
             height_limit: None,
             top: None,
             items: Vec::new(),
@@ -595,12 +570,8 @@ impl LayerMenu {
             .child(self.on_trigger(div().size_full()))
     }
 
-    pub(super) fn on_line(self, height: Pixels) -> Self {
-        self.on_trigger(div().w_full().h(height))
-    }
-
     pub(crate) fn on_trigger(mut self, trigger: Div) -> Self {
-        self.trigger = Some(Box::new(trigger));
+        self.trigger = trigger;
         self
     }
 
@@ -619,14 +590,11 @@ impl LayerMenu {
 
 impl RenderOnce for LayerMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let height_limit = self.height_limit;
         let column = v_flex()
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
-        let trigger = self
-            .trigger
-            .map_or_else(|| div().w_full().h(px(0.)), |trigger| *trigger);
-        open_capped(trigger, &self.id, false, column, height_limit, window, cx)
+        let limit = self.height_limit;
+        open_capped(self.trigger, &self.id, false, column, limit, window, cx)
     }
 }
 
@@ -643,8 +611,6 @@ pub struct MenuItem {
     destructive: bool,
     rule_before: bool,
     one_line: bool,
-    choice_hint: Option<SharedString>,
-    choice_limit: Option<Pixels>,
     small: bool,
     heading_before: Option<SharedString>,
     key: Option<SharedString>,
@@ -717,12 +683,10 @@ impl MenuItem {
                 room.size.width
             })
             - (XS + HAIRLINE_WIDTH) * 2.;
-        let room = self.choice_limit.map_or(room, |limit| limit.min(room));
-        let reading = (self.choice_hint.is_some() || natural.is_some_and(|width| width > room))
+        let reading = natural.is_some_and(|width| width > room)
             && focus.is_focused(window)
             && window.last_input_was_keyboard();
-        let beside = self.choice_hint.is_some();
-        let hint = self.choice_hint.unwrap_or_else(|| self.label.clone());
+        let hint = self.label.clone();
         let bounds = Rc::new(std::cell::Cell::default());
         let words_color = if !enabled {
             c.disabled
@@ -765,14 +729,7 @@ impl MenuItem {
                         }),
                 )
             })
-            .when(self.one_line, |row| {
-                if beside {
-                    let (bounds, hint) = (bounds.clone(), hint.clone());
-                    row.tooltip(move |_, cx| super::tooltip::beside(bounds.get(), hint.clone(), cx))
-                } else {
-                    row.tooltip(tip(hint.clone()))
-                }
-            })
+            .when(self.one_line, |row| row.tooltip(tip(hint.clone())))
             .child(
                 super::v_flex()
                     .flex_1()
@@ -803,11 +760,7 @@ impl MenuItem {
                         reveal_row(rect, window, cx);
                     }
                     if reading {
-                        let tip = if beside {
-                            super::tooltip::beside_focus(hint)
-                        } else {
-                            super::tooltip::anchored("menu-label", hint)
-                        };
+                        let tip = super::tooltip::anchored("menu-label", hint);
                         super::tooltip::show_at(rect, tip, window, cx);
                     }
                 }
@@ -818,7 +771,7 @@ impl MenuItem {
             row = row.cursor_pointer().on_click(move |event, window, cx| {
                 let opener = state(window, cx).opener.clone();
                 let place = super::layer::trigger_of(&menu, window, cx);
-                close_layer(window, cx);
+                close_open_popup(window, cx);
                 click(event, window, cx);
                 let popup = state(window, cx);
                 if popup.open.is_some() {
@@ -892,7 +845,7 @@ fn items(menu: &ElementId, mut items: Vec<MenuItem>, window: &mut Window, cx: &m
             && let Some(active) = before.iter().find(|row| row.focus.is_focused(window))
             && !rows.iter().any(|row| row.focus == active.focus)
         {
-            close_layer(window, cx);
+            close_open_popup(window, cx);
             super::refresh_next_frame(window);
         } else {
             popup.mode = PopupMode::Menu(rows.into());
@@ -929,17 +882,12 @@ pub struct MenuButton {
     id: ElementId,
     trigger: MenuTrigger,
     undo: Option<super::UndoScope>,
-    field: Option<Box<super::TextField>>,
+    field: Option<super::TextField>,
     heading: Option<SharedString>,
     items: Vec<MenuItem>,
     made: Option<Box<dyn FnOnce() -> Vec<MenuItem>>>,
-    popover: Option<MakeContent>,
+    popover: Option<Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>>,
     match_width: bool,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static ITEMS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 enum MenuTrigger {
@@ -994,13 +942,41 @@ impl MenuButton {
         Self::from_trigger(id, MenuTrigger::Icon(trigger))
     }
 
+    /// A layer of any content, on a button.
+    pub fn popover(
+        id: impl Into<ElementId>,
+        trigger: super::Button,
+        content: impl IntoElement,
+    ) -> Self {
+        let content = content.into_any_element();
+        let mut button = Self::new(id, trigger);
+        button.popover = Some(Box::new(move |_, _| content));
+        button
+    }
+
+    /// A menu on a line that shows a status.
+    pub fn status(id: impl Into<ElementId>, trigger: super::status::StatusLink) -> Self {
+        Self::from_trigger(id, MenuTrigger::Status(trigger))
+    }
+
+    /// A layer of any content, on a line that shows a status.
+    pub fn details(
+        id: impl Into<ElementId>,
+        trigger: super::status::StatusLink,
+        make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        let mut button = Self::status(id, trigger);
+        button.popover = Some(Box::new(make));
+        button
+    }
+
     pub fn undo_in(mut self, scope: super::UndoScope) -> Self {
         self.undo = Some(scope);
         self
     }
 
     pub fn in_field(mut self, field: super::TextField) -> Self {
-        self.field = Some(Box::new(field));
+        self.field = Some(field);
         self.match_width = true;
         self
     }
@@ -1026,12 +1002,9 @@ impl RenderOnce for MenuButton {
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| toggle(&id, window, cx);
         let trigger = match self.trigger {
             MenuTrigger::Status(link) => {
-                let link = if self.popover.is_some() {
-                    link.details(open)
-                } else {
-                    link.choices(open)
-                };
-                link.on_click(toggle).into_any_element()
+                let details = self.popover.is_some();
+                let glyph = if details { icons::INFO } else { icons::DOWN };
+                link.opens(open, glyph).on_click(toggle).into_any_element()
             }
             MenuTrigger::Link(link) => link.expanded(open).on_click(toggle).into_any_element(),
             MenuTrigger::Button(button) => {
@@ -1052,12 +1025,7 @@ impl RenderOnce for MenuButton {
             }
             state(window, cx).undo = self.undo;
             let mut shown = self.items;
-            if let Some(make) = self.made {
-                let made = make();
-                #[cfg(test)]
-                ITEMS_MADE.with(|count| count.set(count.get() + made.len()));
-                shown.extend(made);
-            }
+            shown.extend(self.made.into_iter().flat_map(|make| make()));
             open_from(
                 menu,
                 &self.id,
@@ -1083,25 +1051,13 @@ pub fn side_options(sides: Vec<String>) -> impl Iterator<Item = (String, String)
 
 #[derive(IntoElement)]
 pub struct Dropdown<K: Eq + Hash + Clone + 'static> {
-    id: ElementId,
+    frame: ChoiceFrame,
     options: Vec<(K, SharedString)>,
     chosen: Option<K>,
-    trigger_label: Option<SharedString>,
-    placeholder: SharedString,
-    name: SharedString,
-    blocked: Option<SharedString>,
-    width: Option<Pixels>,
-    density: Density,
     extra: Vec<MenuItem>,
     remedies: Vec<MenuItem>,
     groups: Vec<usize>,
     locks: HashMap<K, SharedString>,
-    choice_hints: Vec<SharedString>,
-    choice_limit: Option<Pixels>,
-    locked_look: bool,
-    focus: bool,
-    small: bool,
-    one_line: bool,
     on_select: Option<super::OnSelect<K>>,
 }
 
@@ -1128,36 +1084,33 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
         options: impl IntoIterator<Item = (K, impl Into<SharedString>)>,
         chosen: Option<K>,
     ) -> Self {
+        let options: Vec<(K, SharedString)> = options
+            .into_iter()
+            .map(|(key, words)| (key, words.into()))
+            .collect();
+        let mut frame = ChoiceFrame::new(id.into(), name.into());
+        let shown = options.iter().find(|(key, _)| Some(key) == chosen.as_ref());
+        frame.words = shown.map(|(_, words)| words.clone());
         Self {
-            id: id.into(),
-            options: options
-                .into_iter()
-                .map(|(key, words)| (key, words.into()))
-                .collect(),
+            frame,
+            options,
             chosen,
-            trigger_label: None,
-            placeholder: SharedString::default(),
-            name: name.into(),
-            blocked: None,
-            width: None,
-            density: Density::Read,
             extra: Vec::new(),
             remedies: Vec::new(),
             groups: Vec::new(),
             locks: HashMap::new(),
-            choice_hints: Vec::new(),
-            choice_limit: None,
-            locked_look: false,
-            focus: false,
-            small: false,
-            one_line: false,
             on_select: None,
         }
     }
 
-    properties! {
-        small,
-        one_line,
+    pub fn small(mut self) -> Self {
+        self.frame.ty = Type::Small;
+        self
+    }
+
+    pub fn one_line(mut self) -> Self {
+        self.frame.one_line = true;
+        self
     }
 
     pub fn group_at(mut self, index: usize) -> Self {
@@ -1165,20 +1118,10 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
         self
     }
 
-    pub fn compact_choices(
-        mut self,
-        width: Pixels,
-        hints: impl IntoIterator<Item = String>,
-    ) -> Self {
-        self.choice_limit = Some(width);
-        self.choice_hints = hints.into_iter().map(SharedString::from).collect();
-        self.one_line = true;
-        self
-    }
-
+    /// The trigger's own words for one choice.
     pub fn trigger_label(mut self, key: K, label: impl Into<SharedString>) -> Self {
-        if self.chosen.as_ref() == Some(&key) {
-            self.trigger_label = Some(label.into());
+        if self.chosen.as_ref() == Some(&key) && self.frame.words.is_some() {
+            self.frame.trigger_label = Some(label.into());
         }
         self
     }
@@ -1188,16 +1131,34 @@ impl<K: Eq + Hash + Clone + 'static> Dropdown<K> {
         self
     }
 
-    properties! { placeholder(impl Into<SharedString>), blocked(reason), width(Pixels), }
-
-    pub fn lock_when_blocked(mut self) -> Self {
-        self.locked_look = true;
+    pub fn placeholder(mut self, words: impl Into<SharedString>) -> Self {
+        self.frame.placeholder = words.into();
         self
     }
 
-    properties! {
-        focus(bool),
-        density(Density),
+    pub fn blocked(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.frame.blocked = reason.map(Into::into);
+        self
+    }
+
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.frame.width = Some(width);
+        self
+    }
+
+    pub fn lock_when_blocked(mut self) -> Self {
+        self.frame.locked_look = true;
+        self
+    }
+
+    pub fn focus(mut self, focus: bool) -> Self {
+        self.frame.focus = focus;
+        self
+    }
+
+    pub fn density(mut self, density: Density) -> Self {
+        self.frame.density = density;
+        self
     }
 
     properties! { remedies(Vec<MenuItem>), }
@@ -1242,11 +1203,31 @@ pub fn title_width(window: &Window, words: &str) -> Pixels {
 }
 
 impl ChoiceFrame {
+    pub(super) fn new(id: ElementId, name: SharedString) -> Self {
+        Self {
+            id,
+            name,
+            words: None,
+            trigger_label: None,
+            placeholder: SharedString::default(),
+            blocked: None,
+            width: None,
+            density: Density::Read,
+            locked_look: false,
+            focus: false,
+            one_line: false,
+            shortcut: None,
+            ty: Type::Body,
+        }
+    }
+
     pub(super) fn column(self, window: &mut Window, cx: &mut App) -> Div {
         let c = colors();
         let title = self.ty == Type::Title;
-        let short = self.trigger_label.filter(|_| self.words.is_some());
-        let clipped = title || self.ty == Type::Small || self.one_line || short.is_some();
+        let short = self.trigger_label;
+        let small = self.ty == Type::Small;
+        let one_line = title || self.one_line && !small;
+        let clipped = one_line || small || short.is_some();
         let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
         let keyboard = super::focus::own_stop(&self.id, window, cx);
@@ -1285,10 +1266,8 @@ impl ChoiceFrame {
                     .min_w_0()
                     .ty(self.ty)
                     .text_color(words_color)
-                    .when(self.ty == Type::Small, |text| {
-                        text.line_clamp(2).text_ellipsis()
-                    })
-                    .when(title || self.one_line, |text| text.truncate())
+                    .when(small, |text| text.line_clamp(2).text_ellipsis())
+                    .when(one_line, |text| text.truncate())
                     .map(|text| match short {
                         Some(label) => target(text, label.clone()).child(label),
                         None => {
@@ -1351,34 +1330,16 @@ impl ChoiceFrame {
 
 impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_open(&self.id, window, cx);
-        let column = ChoiceFrame {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            trigger_label: self.trigger_label,
-            words: self
-                .chosen
-                .as_ref()
-                .and_then(|chosen| self.options.iter().find(|(key, _)| key == chosen))
-                .map(|(_, words)| words.clone()),
-            placeholder: self.placeholder.clone(),
-            blocked: self.blocked.clone(),
-            width: self.width,
-            density: self.density,
-            locked_look: self.locked_look,
-            focus: self.focus,
-            one_line: self.one_line && !self.small,
-            shortcut: None,
-            ty: if self.small { Type::Small } else { Type::Body },
-        }
-        .column(window, cx);
+        let (id, blocked) = (self.frame.id.clone(), self.frame.blocked.clone());
+        let (one_line, small) = (self.frame.one_line, self.frame.ty == Type::Small);
+        let open = is_open(&id, window, cx);
+        let column = self.frame.column(window, cx);
         if !open {
             return column;
         }
-        let ids =
-            window.use_keyed_state(ElementId::from((self.id.clone(), "choices")), cx, |_, _| {
-                RefCell::new(HashMap::new())
-            });
+        let ids = window.use_keyed_state(ElementId::from((id.clone(), "choices")), cx, |_, _| {
+            RefCell::new(HashMap::new())
+        });
         let mut ids = ids.read(cx).borrow_mut();
         let mut choices: Vec<MenuItem> = self
             .options
@@ -1391,9 +1352,7 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
                 let mut item = MenuItem::keyed(format!("choice-{id}"), words)
                     .checked(self.chosen.as_ref() == Some(&key));
                 item.rule_before = index > 0 && self.groups.contains(&index);
-                item.one_line = self.one_line;
-                item.choice_limit = self.choice_limit;
-                item.choice_hint = self.choice_hints.get(index).cloned();
+                item.one_line = one_line;
                 item.blocked = self.locks.get(&key).cloned();
                 item.on_click(move |_, window, cx| {
                     if let Some(on_select) = &on_select {
@@ -1404,7 +1363,7 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
             .collect();
         drop(ids);
         choices.extend(self.extra);
-        if self.blocked.is_some() {
+        if blocked.is_some() {
             for item in &mut choices {
                 item.held = true;
             }
@@ -1416,68 +1375,11 @@ impl<K: Eq + Hash + Clone + 'static> RenderOnce for Dropdown<K> {
             }
         }
         for item in &mut choices {
-            item.small = self.small;
+            item.small = small;
         }
         let list = super::v_flex()
-            .when_some(self.choice_limit, |list, width| list.max_w(width))
-            .children(self.blocked.clone().map(blocked_reason))
-            .child(items(&self.id, choices, window, cx));
-        open_from(column, &self.id, true, list, window, cx)
-    }
-}
-
-type MakeContent = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
-
-#[derive(IntoElement)]
-pub struct Popover(MenuButton);
-impl Popover {
-    pub fn new(
-        id: impl Into<ElementId>,
-        trigger: super::Button,
-        content: impl IntoElement,
-    ) -> Self {
-        let mut button = MenuButton::new(id, trigger);
-        let content = content.into_any_element();
-        button.popover = Some(Box::new(move |_, _| content));
-        Self(button)
-    }
-
-    pub fn on_status(
-        id: impl Into<ElementId>,
-        trigger: super::status::StatusLink,
-        make: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
-    ) -> Self {
-        let mut button = MenuButton::from_trigger(id, MenuTrigger::Status(trigger));
-        button.popover = Some(Box::new(make));
-        Self(button)
-    }
-}
-
-#[derive(IntoElement)]
-pub struct StatusMenu(MenuButton);
-impl StatusMenu {
-    pub fn new(id: impl Into<ElementId>, status: super::Status) -> Self {
-        let id = id.into();
-        let link = super::status_link((id.clone(), "trigger"), status);
-        Self(MenuButton::from_trigger(id, MenuTrigger::Status(link)))
-    }
-    pub fn hint(mut self, words: impl Into<SharedString>) -> Self {
-        if let MenuTrigger::Status(link) = self.0.trigger {
-            self.0.trigger = MenuTrigger::Status(link.hint(words));
-        }
-        self
-    }
-    pub fn item(self, item: MenuItem) -> Self {
-        Self(self.0.item(item))
-    }
-}
-impl RenderOnce for Popover {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.0
-    }
-}
-impl RenderOnce for StatusMenu {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.0
+            .children(blocked.map(blocked_reason))
+            .child(items(&id, choices, window, cx));
+        open_from(column, &id, true, list, window, cx)
     }
 }

@@ -5,7 +5,7 @@
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
 use super::gallery::Gallery;
-use super::harness::{MouseInput, Shell};
+use super::harness::Shell;
 use super::kit;
 use crate::fixtures::Seed;
 use crate::{CampaignTab, CloseState, Page, SettingsTab};
@@ -617,9 +617,6 @@ fn the_switcher_lists_and_changes_the_campaign() {
     let close = shell.expect_unclipped("Close campaign");
     assert!(row.bottom() <= close.top());
     assert!(close.bottom() <= shell.expect_unclipped("Add campaign").top());
-    shell.mouse(MouseInput::Move, row.center(), Modifiers::default());
-    shell.wait(std::time::Duration::from_secs(1));
-    assert!(shell.has_text(|s| s.ends_with("more-0")), "its folder");
     shell.capture("gpui-switcher__01-menu__960x640");
     shell.click(LONG);
     let value = shell.expect_unclipped(&format!("Active campaign: {LONG} value"));

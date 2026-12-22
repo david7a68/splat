@@ -65,7 +65,7 @@ fn issues(
     root: &SplatRoot,
     index: Option<&Arc<ContentIndex>>,
     cx: &Context<SplatRoot>,
-) -> Option<kit::Popover> {
+) -> Option<kit::MenuButton> {
     let library = &root.app.library;
     let loaded = library.loaded.as_ref()?;
     let issues = loaded.issues(index);
@@ -92,7 +92,7 @@ fn issues(
         .filter(|_| library.disk.is_none())
         .or_else(|| library.page_locked().map(str::to_owned));
     let words = crate::design::count(count, "file needs fixing", "files need fixing");
-    Some(kit::Popover::on_status(
+    Some(kit::MenuButton::details(
         "library-issues",
         kit::status_link("library-issues-link", kit::Status::new(icon, words, color)),
         issues_menu(issues, stopped.map(|(words, _)| words), lock, cx),

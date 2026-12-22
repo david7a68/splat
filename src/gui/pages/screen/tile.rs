@@ -1020,8 +1020,7 @@ pub(super) fn step_rows(
     let state = root.pages.screen.tab(key, cx);
     let rows = &state.row_focus;
     let held = rows.held(window, cx);
-    let Some(kit::ListEffect::Select(next)) = command.effect(held.into(), rows.handles.len(), 1)
-    else {
+    let Some(next) = command.step(held, rows.handles.len(), 1, false) else {
         return false;
     };
     rows.reveal(&state.body, next);

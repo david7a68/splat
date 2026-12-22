@@ -1,7 +1,7 @@
 //! The rail: the campaign switcher, one place per page, the statuses, and the side panels.
 use super::{SplatRoot, draft_links, icons, keys, kit, live_rolls, pages, theme};
 use crate::gui::kit::{
-    Dropdown, IconButton, NavItem, NavToggle, Popover, Status, WithTooltip as _,
+    Dropdown, IconButton, MenuButton, NavItem, NavToggle, Status, WithTooltip as _,
 };
 use crate::gui::kit::{button, clicked, layer, secondary_text, status_link, v_flex};
 use crate::gui::theme::TypeFace;
@@ -148,14 +148,8 @@ fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) 
             cx.notify();
         }));
     if kit::menu::is_open(&"active-campaign".into(), window, cx) {
-        let width = (window.viewport_size().width * 0.55).min(theme::READER_MEASURE * 1.5);
-        let all = root.app.campaigns.all().iter();
-        let lines = all.map(|campaign| format!("{}\n{}", campaign.name, campaign.path.display()));
-        menu = menu.compact_choices(width, lines);
-        if blocked.is_some() {
-            let ways = root.app.ways_back(&root.pages);
-            menu = menu.remedies(draft_links::items(ways, root, cx));
-        }
+        let ways = blocked.is_some().then(|| root.app.ways_back(&root.pages));
+        menu = menu.remedies(draft_links::items(ways.unwrap_or_default(), root, cx));
     }
     let add = kit::MenuItem::new("Add campaign");
     let add = add.on_click(cx.listener(|root, _, _, cx| root.add_campaign_in_settings(cx)));
@@ -188,7 +182,7 @@ fn statuses(
         let status = Status::new(icons::WARN, "Rolls offline", c.result.error);
         let line = status_link("rail-rolls-offline", status)
             .hint("Lost the D&D Beyond connection. Show recent rolls (Alt+R)")
-            .details(live_rolls::open(window, cx));
+            .opens(live_rolls::open(window, cx), icons::INFO);
         faults = faults.child(line.on_click(cx.listener(|root, _, window, cx| {
             live_rolls::toggle(root, true, window, cx);
         })));
@@ -293,7 +287,7 @@ fn statuses(
 }
 
 fn details_on(id: &'static str, link: kit::status::StatusLink, details: Div) -> impl IntoElement {
-    layer::in_window(Popover::on_status(id, link, move |_, _| {
+    layer::in_window(MenuButton::details(id, link, move |_, _| {
         details.max_w(theme::READER_MEASURE).p(S).into_any_element()
     }))
 }

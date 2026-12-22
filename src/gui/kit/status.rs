@@ -107,20 +107,13 @@ fn status_line(status: &Status, underlined: bool) -> Div {
         })
 }
 
-#[derive(Clone, Copy)]
-enum Destination {
-    Link,
-    Choices(bool),
-    Details(bool),
-}
-
 #[derive(IntoElement)]
 pub struct StatusLink {
     id: ElementId,
     status: Status,
     hint: Option<SharedString>,
     show_hint_on_focus: bool,
-    destination: Destination,
+    opens: Option<(bool, &'static str)>,
     on_click: Option<OnClick>,
 }
 
@@ -130,19 +123,15 @@ pub fn status_link(id: impl Into<ElementId>, state: Status) -> StatusLink {
         status: state,
         hint: None,
         show_hint_on_focus: false,
-        destination: Destination::Link,
+        opens: None,
         on_click: None,
     }
 }
 
 impl StatusLink {
-    pub(super) fn choices(mut self, open: bool) -> Self {
-        self.destination = Destination::Choices(open);
-        self
-    }
-
-    pub(crate) fn details(mut self, open: bool) -> Self {
-        self.destination = Destination::Details(open);
+    /// The link opens a layer, which its glyph shows.
+    pub(crate) fn opens(mut self, open: bool, glyph: &'static str) -> Self {
+        self.opens = Some((open, glyph));
         self
     }
 
@@ -166,22 +155,15 @@ impl RenderOnce for StatusLink {
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
             .aria_label(self.status.word.clone());
-        link = match self.destination {
-            Destination::Link => link
+        link = match self.opens {
+            None => link
                 .role(gpui::Role::Link)
                 .child(status_line(&self.status, true)),
-            Destination::Choices(open) | Destination::Details(open) => {
-                let glyph = if matches!(self.destination, Destination::Choices(_)) {
-                    crate::gui::icons::DOWN
-                } else {
-                    crate::gui::icons::INFO
-                };
-                super::menu::trigger(link, open)
-                    .role(gpui::Role::Button)
-                    .gap(XS)
-                    .child(status(&self.status))
-                    .child(super::icon(glyph, Type::Small, self.status.color))
-            }
+            Some((open, glyph)) => super::menu::trigger(link, open)
+                .role(gpui::Role::Button)
+                .gap(XS)
+                .child(status(&self.status))
+                .child(super::icon(glyph, Type::Small, self.status.color)),
         };
         link = super::focus::tab_stop(link, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {

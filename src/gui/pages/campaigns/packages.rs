@@ -1033,7 +1033,7 @@ fn entries(
                 })),
         );
     }
-    let index = root.pages.campaigns.entries_index.of(&ids, |ids| {
+    let (index, _) = root.pages.campaigns.entries_index.of(&ids, |ids| {
         ids.iter()
             .map(|id| Some(SharedString::from(id.to_string())))
             .collect()

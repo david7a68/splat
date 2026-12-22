@@ -56,7 +56,7 @@ fn context(mut context: gpui::KeyContext, row: ElementId) -> gpui::KeyContext {
 
 impl Row {
     fn step(&self, forward: bool, window: &mut Window, cx: &mut App) -> bool {
-        use super::{ListCommand, ListEffect};
+        use super::ListCommand;
         let from = self
             .focus
             .iter()
@@ -67,8 +67,7 @@ impl Row {
         } else {
             ListCommand::Up
         };
-        let Some(ListEffect::Select(to)) = command.navigate(Some(from).into(), self.count, 1, true)
-        else {
+        let Some(to) = command.step(Some(from), self.count, 1, true) else {
             return false;
         };
         if let Some(tab) = self.focus.get(to) {

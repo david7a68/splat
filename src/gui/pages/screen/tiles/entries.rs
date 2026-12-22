@@ -94,8 +94,7 @@ impl Search {
         let command = kit::ListCommand::from_key(key, true).filter(|key| key.is_arrow());
         let at = ids.iter().position(|id| Some(*id) == chosen);
         if let Some((command, at)) = command.zip(at)
-            && let Some(kit::ListEffect::Select(next)) =
-                command.effect(kit::ListCursor::Active(at), ids.len(), 1)
+            && let Some(next) = command.step(Some(at), ids.len(), 1, false)
         {
             self.chosen = Some(ids[next]);
             return true;

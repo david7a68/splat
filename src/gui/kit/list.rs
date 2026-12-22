@@ -22,10 +22,6 @@ struct TreeItem {
 }
 
 impl Listed {
-    pub(super) fn made() -> Self {
-        Self::in_list(false, None)
-    }
-
     pub(super) fn in_list(tree: bool, menu: Option<MenuSlot>) -> Self {
         Self {
             tree: tree.then_some(TreeItem {
@@ -36,8 +32,9 @@ impl Listed {
         }
     }
 
+    /// A row of a list that does not use `Keys`.
     pub fn by_hand() -> Self {
-        Self::made()
+        Self::in_list(false, None)
     }
 }
 

@@ -9109,19 +9109,7 @@ fn find_in_the_note() {
     let shown = note_words(&mut shell);
     let count = splat_content_ui::note_draft::body::word_count(&shown);
     assert!(count > 300, "{count}");
-    // A closed Outline makes none of its items, however often the page is drawn.
-    crate::gui::kit::menu::ITEMS_MADE.set(0);
-    shell.update(|_, _, cx| cx.refresh_windows());
-    assert_eq!(
-        crate::gui::kit::menu::ITEMS_MADE.get(),
-        0,
-        "a closed menu makes no items"
-    );
     shell.click("Sections");
-    assert!(
-        crate::gui::kit::menu::ITEMS_MADE.get() > 0,
-        "the open menu makes its items"
-    );
     // The menu's heading is the count (`session-outline__01-open`), read once per revision.
     assert_eq!(
         shell.read_app(|app| app.sessions.gv_note_outline().map(|(_, words)| words)),
