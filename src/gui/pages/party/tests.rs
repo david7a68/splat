@@ -908,7 +908,7 @@ pub(crate) fn read_cantrip(shell: &mut Shell) {
 #[derive(Debug)]
 pub(crate) struct CantripLayout {
     pub height: gpui::Pixels,
-    pub fireball: bool,
+    pub second_level: bool,
 }
 
 /// The imported cantrip must read the same in Party and in the linked sheet beside a fight.
@@ -942,7 +942,7 @@ pub(crate) fn cantrip_layout(shell: &mut Shell) -> CantripLayout {
     let next = shell.expect_bounds("Magic Missile", "the level one spell after the cantrips");
     CantripLayout {
         height: next.top() - spell.top(),
-        fireball: shell.shows_text("Fireball"),
+        second_level: shell.shows_text("Web"),
     }
 }
 
