@@ -5698,7 +5698,7 @@ fn the_world_draft_link_opens_its_reader() {
         shell.screen_reader();
         assert_eq!(
             shell.accessible("Link", "World draft")["description"],
-            "Resume editing the note in Lookup."
+            "World draft. Open Lookup."
         );
         let change = shell.expect_unclipped("id:lookup-world-change-home");
         let value = shell

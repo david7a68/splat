@@ -2,8 +2,8 @@
 use super::{SplatRoot, kit, theme};
 use crate::design::memo::Revision;
 use crate::unsaved::{CloseWork, Effect, Lines, resume};
-use crate::{CloseState, Page, PageTab, SettingsTab, Splat};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use crate::{CloseState, Page, Splat};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Window, div};
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -84,17 +84,16 @@ impl CloseReview {
             a.1.remedy.is_some() && a.1.remedy == b.1.remedy
         };
         for rows in self.items.chunk_by(same) {
-            let remedy = rows[0].1.remedy.as_deref();
-            let shared = remedy.filter(|_| rows.len() > 1);
-            lines.extend(shared.map(|remedy| (remedy.to_owned(), None)));
-            for (line, work) in rows {
-                let line = match remedy.filter(|_| shared.is_none()) {
-                    Some(remedy) => format!("{line} {remedy}"),
-                    None => line.clone(),
-                };
-                let links = self.items.len() > 1 && work.effect == Effect::Edit;
-                lines.push((line, links.then_some(work)));
+            let remedy = rows[0].1.remedy.as_deref().unwrap_or_default();
+            let shared = rows.len() > 1;
+            if shared {
+                lines.push((remedy.to_owned(), None));
             }
+            lines.extend(rows.iter().map(|(line, work)| {
+                let own = if shared { "" } else { remedy };
+                let line = format!("{line} {own}").trim_end().to_owned();
+                (line, Some(work).filter(|work| work.place.is_some()))
+            }));
         }
         lines
     }
@@ -152,23 +151,19 @@ pub fn prompt(
         return div().into_any_element();
     };
     let loses = shown.loses();
-    let run = app.encounters.run();
-    let conflict = run.and_then(|run| run.strip().conflict);
-    let sync = shown.any(|effect| matches!(effect, Effect::Sync { .. }));
-    let sheets = shown.any(|effect| effect == Effect::Sheet);
     let run_only = shown.items.len() == 1 && first.effect == Effect::Run;
     let can_save = shown.items.iter().all(|(_, work)| work.can_save(app));
-    let title = match &conflict {
-        Some(name) if sync => format!("{name} has a sync conflict"),
-        _ if loses => "Unsaved changes".to_owned(),
-        _ => "Before you close".to_owned(),
+    let title = if loses {
+        "Unsaved changes"
+    } else {
+        "Before you close"
     };
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if can_save {
         dialog = dialog.wide(theme::FORM_WIDTH + theme::XXL * 4.);
     }
-    // An answer counts only while the prompt still says what the DM read.
     let stay = cancel_close(window, cx);
+    // An answer counts only while the prompt still says what the DM read.
     let answer = |act: Answer, work: &CloseWork| {
         let (shown, work) = (shown.clone(), work.clone());
         cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
@@ -178,24 +173,28 @@ pub fn prompt(
             cx.notify();
         })
     };
-    let go = |work| {
-        answer(
-            |root, work, _, _| leave_for(root, |root| resume(root, work)),
-            work,
-        )
+    let leave: Answer = |root, work, _, _| {
+        root.app.close_state = CloseState::Open;
+        resume(root, work);
     };
     for (at, (line, work)) in shown.lines().into_iter().enumerate() {
         dialog = match work {
             Some(work) => {
                 let link = kit::Link::new(format!("close-editor-{at}"), line);
-                dialog.child(link.wrap().on_click(go(work)))
+                dialog.child(link.wrap().on_click(answer(leave, work)))
             }
             None => dialog.child(kit::body_text(line)),
         };
     }
-    for saved in &root.close_saved {
-        dialog = dialog.child(kit::secondary_text(format!("Saved “{saved}”.")));
+    let sends = |effect| matches!(effect, Effect::Sync { .. } | Effect::Sheet);
+    if shown.any(sends) && app.settings.signed_out() {
+        let link = kit::Link::new("close-connect", "Connect to D&D Beyond in Settings");
+        let connect = CloseWork::new("Settings", None, |root| root.app.open_sign_in());
+        dialog = dialog.child(link.on_click(answer(leave, &connect)));
     }
+    let saved = root.close_saved.iter();
+    dialog = dialog
+        .children(saved.map(|saved| kit::secondary_text(format!("Saved “{saved}”."))));
     if app.recovery.failed() {
         let copied = root.copied_draft.as_ref();
         dialog = dialog.child(super::recovery::fault_details(app, copied, cx));
@@ -205,73 +204,20 @@ pub fn prompt(
             "Splat keeps unsent sheet changes on this computer and asks before sending them when you return.",
         ));
     }
-    let failure = run
-        .filter(|_| run_only)
-        .and_then(|run| run.copy_failure.clone());
-    dialog = dialog.children(failure.map(kit::body_text));
-    let connect = ((sync || sheets) && app.settings.signed_out()).then(|| {
-        kit::Button::secondary("close-connect", "Open Settings").on_click(kit::clicked(
-            cx,
-            |root| {
-                leave_for(root, |root| {
-                    root.app.open_tab(PageTab::Settings(SettingsTab::default()));
-                    root.app.settings.focus_sign_in();
-                })
-            },
-        ))
-    });
-    let review = (sync && conflict.is_some()).then(|| {
-        kit::Button::secondary("close-review", "Review conflict").on_click(kit::clicked(
-            cx,
-            |root| {
-                leave_for(root, |root| {
-                    super::pages::run::review_conflict(root, None);
-                    root.app.lookup.open = false;
-                    root.app.sessions.notes_open = false;
-                    root.app.page = Page::Run;
-                })
-            },
-        ))
-    });
-    if connect.is_some() || review.is_some() {
-        let row = kit::flex_row().gap(theme::S).pt(theme::S);
-        dialog = dialog.child(row.children(connect).children(review));
-    }
+    let run = app.encounters.run().filter(|_| run_only);
+    let failure = run.and_then(|run| run.copy_failure.clone());
     let escape = stay.clone();
-    dialog = dialog.on_escape(move |window, cx| escape(window, cx));
-    let edit = kit::Button::secondary("close-keep", "Keep editing");
-    let (stay_label, go_on) = match (first.effect, first.place) {
-        (Effect::Edit, Some(place)) => {
-            let what = match shown.items.len() {
-                1 => place.to_owned(),
-                _ => format!("the first item at risk in {place}"),
-            };
-            dialog = dialog.child(kit::secondary_text(format!(
-                "Keep editing opens {what}. Press Escape to stay here."
-            )));
-            (
-                Some("Stay here"),
-                Some(edit.name(format!("Keep editing in {place}"))),
-            )
-        }
-        (Effect::Sheet, _) => {
-            let review = kit::Button::secondary("close-keep", "Review sheet changes");
-            (None, Some(review))
-        }
-        (Effect::Run | Effect::Sync { .. }, _) => (
-            None,
-            Some(kit::Button::secondary("close-keep", "Keep running")),
-        ),
-        (Effect::Job, _) if app.sessions.recording() => (Some("Keep recording"), None),
-        (Effect::Job, _) => (Some("Keep processing"), None),
-        _ => (Some("Stay open"), None),
-    };
-    if let Some(label) = stay_label {
-        let button = kit::Button::secondary("close-stay", label);
-        dialog = dialog.action(button.on_click(move |_, window, cx| stay(window, cx)));
-    }
-    if let Some(button) = go_on {
-        dialog = dialog.action(button.on_click(go(&first)));
+    dialog = dialog
+        .children(failure.map(kit::body_text))
+        .on_escape(move |window, cx| escape(window, cx))
+        .action(
+            kit::Button::secondary("close-stay", "Stay here")
+                .on_click(move |_, window, cx| stay(window, cx)),
+        );
+    if let (Effect::Edit, Some(place)) = (first.effect, first.place) {
+        let edit = kit::Button::secondary("close-keep", "Keep editing");
+        let edit = edit.name(format!("Keep editing in {place}"));
+        dialog = dialog.action(edit.on_click(answer(leave, &first)));
     }
     if run_only {
         let save = kit::Button::primary("close-save-new", "Save as a new file and close");
@@ -299,11 +245,6 @@ pub fn prompt(
 }
 
 type Answer = fn(&mut SplatRoot, &CloseWork, &mut Window, &mut Context<SplatRoot>);
-
-fn leave_for(root: &mut SplatRoot, go: impl FnOnce(&mut SplatRoot)) {
-    root.app.close_state = CloseState::Open;
-    go(root);
-}
 
 fn save_and_close(
     root: &mut SplatRoot,

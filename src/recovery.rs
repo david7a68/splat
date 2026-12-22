@@ -3,7 +3,7 @@ use crate::design::{Status, colors, icons};
 use crate::{SettingsForm, StateContext, ui_state::Store};
 use splat_campaign::{campaign::Campaign, file_batch};
 use splat_content::recovery::{Drafts, key};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use uuid::Uuid;
 
@@ -46,15 +46,8 @@ fn held(drafts: &Drafts) -> Held {
 pub(crate) const NOT_SAVED: &str = "Draft not saved";
 pub(crate) const NOT_READ: &str = "Draft not read";
 
-pub(crate) struct DraftFault<'a> {
-    pub campaign: bool,
-    pub writing: bool,
-    pub path: &'a Path,
-    pub reason: &'a str,
-}
-
 pub(crate) struct File {
-    path: PathBuf,
+    pub path: PathBuf,
     before: Option<Vec<u8>>,
     pub drafts: Drafts,
     /// The write that runs now, and whether it outlasted a check.
@@ -262,29 +255,15 @@ impl Recovery {
         self.errors().next().is_some()
     }
 
-    pub fn faults(&self) -> impl Iterator<Item = DraftFault<'_>> {
-        self.files().filter_map(|file| {
-            let (reason, _) = file.failure()?;
-            Some(DraftFault {
-                campaign: file.drafts.campaign().is_some(),
-                writing: file.write_error.is_some(),
-                path: &file.path,
-                reason,
-            })
-        })
-    }
-
     fn write_failed(&self) -> bool {
         self.files().any(|file| file.write_error.is_some())
     }
 
     pub fn advice(&self) -> &'static str {
-        if !self.write_failed() {
-            "Save your open edits. Keep a copy of the draft file, check its contents and permissions, then reopen Splat."
-        } else if self.files().any(|file| file.read_error.is_some()) {
-            "Keep Splat open. Save your edits or copy them elsewhere while Splat retries. Keep a copy of the unreadable file and check its contents and permissions."
+        if self.write_failed() {
+            "Keep Splat open. Save your edits or copy them elsewhere. Splat retries the draft files automatically."
         } else {
-            "Keep Splat open. Save your edits or copy them elsewhere. Splat retries the local draft automatically."
+            "Save your open edits. Keep a copy of the draft file, check its contents and permissions, then reopen Splat."
         }
     }
 
@@ -517,7 +496,7 @@ mod tests {
             .update(&mut unread.drafts, "local edit");
         unread.save(None);
         window.campaign = Some(unread);
-        assert!(window.advice().contains("unreadable file"));
+        assert!(window.advice().contains("Keep Splat open"));
         let unread = window.campaign.as_mut().unwrap();
         first(&mut unread.drafts).0.resolved(&mut unread.drafts);
         unread.save(None);

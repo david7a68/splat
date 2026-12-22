@@ -55,7 +55,7 @@ impl PartialEq for CloseWork {
 }
 
 impl CloseWork {
-    fn new(
+    pub(crate) fn new(
         place: &'static str,
         draft: impl Into<Option<&'static str>>,
         open: impl Fn(&mut SplatRoot) + 'static,
@@ -170,19 +170,11 @@ pub(crate) fn matches_key(name: &str, key: &str) -> bool {
     key == name || (name.ends_with('/') && key.starts_with(name))
 }
 
-/// A form with values that no file holds.
-struct Form {
-    word: &'static str,
-    reason: &'static str,
-    ways: Lines,
-}
-
 /// One line in the rail. More than one way on makes it a menu.
 pub(crate) struct RailLine {
     pub icon: &'static str,
     pub word: String,
     pub color: Color,
-    pub hint: String,
     pub ways: Lines,
 }
 
@@ -192,15 +184,10 @@ impl RailLine {
     }
 
     fn draft(word: impl Into<String>, ways: Lines) -> Self {
-        let word = word.into();
         Self {
             icon: icons::DRAFT,
-            hint: match &*ways {
-                [_] => format!("{word}. Return to your edits."),
-                _ => format!("{word}. Choose one to return to."),
-            },
+            word: word.into(),
             color: colors().document.unsaved,
-            word,
             ways,
         }
     }
@@ -209,19 +196,13 @@ impl RailLine {
         Self::draft(word, vec![(format!("Resume {word}"), work)])
     }
 
-    fn state(status: Status<'static>, hint: String, work: CloseWork) -> Self {
+    fn fault(status: Status<'static>, work: CloseWork) -> Self {
         Self {
             icon: status.icon,
             word: status.word.to_owned(),
             color: status.color,
-            hint,
             ways: vec![(status.word.to_owned(), work)],
         }
-    }
-
-    fn review(status: Status<'static>, page: Page, work: CloseWork) -> Self {
-        let hint = format!("{}. Open {} to review it.", status.word, page.name());
-        Self::state(status, hint, work)
     }
 }
 
@@ -373,75 +354,45 @@ impl Splat {
         self.timeline.save();
     }
 
-    fn forms(&self) -> Vec<Form> {
-        let mut forms = Vec::new();
-        for form in self.sessions.campaign_forms() {
-            let (word, reason, ways) = match form {
-                CampaignForm::Session(_) => (
-                    "Session draft",
-                    "Finish the session details before changing campaigns.",
-                    self.session_forms(),
-                ),
-                CampaignForm::Template => (
-                    "Template draft",
-                    "Finish the new template before changing campaigns.",
-                    vec![(
-                        "Resume Template draft".into(),
-                        session(Session::NewTemplate),
-                    )],
-                ),
-                CampaignForm::Scene => (
-                    "Scene draft",
-                    "Finish the new scene before changing campaigns.",
-                    vec![("Resume Scene draft".into(), session(Session::Scene))],
-                ),
-            };
-            forms.push(Form { word, reason, ways });
-        }
+    /// The forms with values that no file holds.
+    fn forms(&self) -> Vec<RailLine> {
+        let sessions = self.sessions.campaign_forms().into_iter();
+        let mut forms: Vec<_> = sessions
+            .map(|form| match form {
+                CampaignForm::Session(_) => RailLine::draft("Session draft", self.session_forms()),
+                CampaignForm::Template => {
+                    RailLine::resume("Template draft", session(Session::NewTemplate))
+                }
+                CampaignForm::Scene => RailLine::resume("Scene draft", session(Session::Scene)),
+            })
+            .collect();
         if self.party.by_hand.dirty() {
-            let ways = vec![("Resume Character draft".to_owned(), character())];
-            let reason = "Save or discard the character before changing campaigns.";
-            forms.push(Form {
-                word: "Character draft",
-                reason,
-                ways,
-            });
+            forms.push(RailLine::resume("Character draft", character()));
         }
-        let library = self.library_forms().into_iter();
-        forms.extend(library.map(|(word, reason, work)| {
-            let ways = vec![(format!("Resume {word}"), work)];
-            Form { word, reason, ways }
-        }));
+        forms.extend(self.library_forms());
         forms
     }
 
-    /// The Library's new package and new entry: word, reason, and way back.
-    pub(crate) fn library_forms(&self) -> Vec<(&'static str, &'static str, CloseWork)> {
+    /// The Library's new package and new entry.
+    pub(crate) fn library_forms(&self) -> impl Iterator<Item = RailLine> {
         let form = |open: fn(&mut crate::library::Library)| {
             CloseWork::new("Library", key::LIBRARY_FORMS, move |root| {
                 root.app.page = Page::Library;
                 open(&mut root.app.library);
             })
         };
-        let mut forms = Vec::new();
-        if self.library.package_draft() {
+        let package = self.library.package_draft().then(|| {
             let open = form(|library| {
                 if !library.forms().0 {
                     library.toggle_package_form();
                 }
             });
-            let reason = "Finish the package form before changing campaigns.";
-            forms.push(("Package draft", reason, open));
-        }
-        if self.library.entry_draft() {
-            let reason = "Finish the new entry before changing campaigns.";
-            forms.push((
-                "Entry draft",
-                reason,
-                form(crate::library::Library::open_new_entry),
-            ));
-        }
-        forms
+            RailLine::resume("Package draft", open)
+        });
+        let entry = self.library.entry_draft().then(|| {
+            RailLine::resume("Entry draft", form(crate::library::Library::open_new_entry))
+        });
+        package.into_iter().chain(entry)
     }
 
     fn session_forms(&self) -> Lines {
@@ -461,48 +412,28 @@ impl Splat {
             });
         }
         let (sessions, party) = (&self.sessions, &self.party);
-        let waits = [
-            (
-                sessions.recording(),
-                "Stop the recording to change campaigns.",
-            ),
-            (
-                sessions.processing(),
-                "Wait for processing to finish, or cancel it, to change campaigns.",
-            ),
-            (
-                self.campaign_content.applying(),
-                "Wait until Apply has finished.",
-            ),
-            (
-                party.unconfirmed() && self.recovery.campaign.is_none(),
-                "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",
-            ),
-            (
-                party.reader.inventory.writing(),
-                "Wait for D&D Beyond to confirm the inventory change before changing campaigns.",
-            ),
-            (
-                party.sheet_actions().next().is_some(),
-                "Wait for D&D Beyond to confirm the sheet action before changing campaigns.",
-            ),
-            (
-                self.rests.waiting(),
-                "Wait for D&D Beyond to answer the rest to change campaigns.",
-            ),
-            (
-                sessions.busy_with_edit(),
-                "Resolve the unsaved session file to change campaigns.",
-            ),
-            (
-                self.timeline.not_saved(),
-                "Resolve the unsaved Timeline file to change campaigns.",
-            ),
-        ];
-        if let Some((_, reason)) = waits.into_iter().find(|(waits, _)| *waits) {
-            return Some(reason);
+        let beyond = party.reader.inventory.writing()
+            || party.sheet_actions().next().is_some()
+            || self.rests.waiting();
+        let wait = if sessions.recording() {
+            "Stop the recording to change campaigns."
+        } else if sessions.processing() {
+            "Wait for processing to finish, or cancel it, to change campaigns."
+        } else if self.campaign_content.applying() {
+            "Wait until Apply has finished."
+        } else if party.unconfirmed() && self.recovery.campaign.is_none() {
+            "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy."
+        } else if beyond {
+            "Wait for D&D Beyond to answer before changing campaigns."
+        } else if sessions.busy_with_edit() || self.timeline.not_saved() {
+            "Resolve the file that is not saved to change campaigns."
+        } else {
+            ""
+        };
+        if !wait.is_empty() {
+            return Some(wait);
         }
-        let held = self.forms().into_iter().find(|form| {
+        let held = self.forms().iter().any(|form| {
             let mut works = form.ways.iter().map(|(_, work)| work);
             if switching {
                 !works.all(|work| work.parked(self))
@@ -510,16 +441,11 @@ impl Splat {
                 !works.any(|work| matches!(work.save, Some(Save::Session(_))))
             }
         });
-        if let Some(form) = held {
-            return Some(form.reason);
-        }
-        let changed = self.library.dirty()
+        let changed = held
+            || self.library.dirty()
             || self.world_page.dirty()
-            || self.world_page.has_generated()
-            || self.lookup.generated_name().is_some()
-            || READERS
-                .iter()
-                .any(|reader| (reader.of)(self).has_unsaved_edits())
+            || self.npcs().next().is_some()
+            || self.world_edits().next().is_some()
             || self.campaign_content.dirty()
             || self.encounters.draft_dirty()
             || switching
@@ -575,66 +501,38 @@ impl Splat {
 
     pub(crate) fn rail_lines(&self) -> Vec<RailLine> {
         let c = colors();
-        let mut lines: Vec<_> = self
-            .forms()
-            .into_iter()
-            .map(|form| RailLine::draft(form.word, form.ways))
-            .collect();
+        let mut lines = self.forms();
+        let mut drafts = |word: &str, ways: Lines| {
+            if !ways.is_empty() {
+                lines.push(RailLine::draft(word, ways));
+            }
+        };
         let party = &self.party;
         if party.unconfirmed() && !party.connected() && !party.sync_stopped {
             let ways = vec![(REVIEW_SHEETS.to_owned(), sheets())];
-            lines.push(RailLine {
-                hint: "Review unsent sheet changes in Party".to_owned(),
-                ..RailLine::draft(UNSENT_SHEET_CHANGES, ways)
-            });
+            drafts(UNSENT_SHEET_CHANGES, ways);
         }
         let edits = self.world_edits();
-        let edits: Lines = edits
-            .map(|(reader, name, work)| (format!("{name} · {reader}"), work))
-            .collect();
-        if !edits.is_empty() {
-            let mut line = RailLine::draft("World draft", edits);
-            if let [(_, work)] = &*line.ways {
-                let place = work.place.unwrap_or_default();
-                line.hint = format!("Resume editing the note in {place}.");
-            }
-            lines.push(line);
-        }
+        let edits = edits.map(|(reader, name, work)| (format!("{name} · {reader}"), work));
+        drafts("World draft", edits.collect());
         if self.library.dirty() {
-            lines.push(RailLine::resume("Library draft", library()));
+            drafts("Library draft", vec![("Resume Library draft".to_owned(), library())]);
         }
         let repairs = self.campaign_content.dirty_repairs();
-        let repairs: Lines = repairs
-            .map(|path| (path.to_owned(), campaign_repair(path)))
-            .collect();
-        if let [(path, _)] = &*repairs {
-            let file = path.rsplit('/').next().unwrap_or_default();
-            lines.push(RailLine::draft(format!("Repair draft · {file}"), repairs));
-        } else if !repairs.is_empty() {
-            lines.push(RailLine::draft("Repair drafts", repairs));
-        }
+        let repairs = repairs.map(|path| (path.to_owned(), campaign_repair(path)));
+        drafts("Repair draft", repairs.collect());
         let repairs = self.world_page.dirty_repairs();
-        let repairs: Lines = repairs
-            .map(|path| (path.to_owned(), world_repair(path)))
-            .collect();
-        if !repairs.is_empty() {
-            lines.push(RailLine::draft("World repair draft", repairs));
-        }
+        let repairs = repairs.map(|path| (path.to_owned(), world_repair(path)));
+        drafts("World repair draft", repairs.collect());
         let npcs = self.npcs();
-        let npcs: Lines = npcs
-            .map(|(name, place, work)| (format!("{name} · {place}"), work))
-            .collect();
-        if !npcs.is_empty() {
-            lines.push(RailLine::draft(world::UNSAVED_NPC, npcs));
-        }
+        let npcs = npcs.map(|(name, place, work)| (format!("{name} · {place}"), work));
+        drafts(world::UNSAVED_NPC, npcs.collect());
         if self.encounters.encounter_dirty() {
             lines.push(RailLine::resume(self.encounters.draft_word(), encounter()));
         }
         if self.encounters.creature_dirty() {
-            lines.push(RailLine::resume(
-                crate::encounters::CREATURE_DRAFT,
-                encounter(),
-            ));
+            let word = crate::encounters::CREATURE_DRAFT;
+            lines.push(RailLine::resume(word, encounter()));
         }
         let settings = self.settings_forms();
         lines.extend(settings.map(|form| RailLine::resume(form.draft_word(), form.work())));
@@ -644,26 +542,22 @@ impl Splat {
             word,
             color,
         };
+        let sessions = || CloseWork::page(Page::Sessions, None);
         if self.sessions.folder_missing() {
             let status = warning("Session folder not found", c.result.warning);
-            let work = CloseWork::page(Page::Sessions, None);
-            lines.push(RailLine::review(status, Page::Sessions, work));
+            lines.push(RailLine::fault(status, sessions()));
         }
         if self.timeline.unreadable().is_some() {
-            let status = Status {
-                icon: icons::ERROR,
-                word: "Timeline not readable",
-                color: c.document.invalid,
-            };
-            lines.push(RailLine::review(status, Page::Timeline, timeline()));
+            let icon = icons::ERROR;
+            let status = warning("Timeline not readable", c.document.invalid);
+            let status = Status { icon, ..status };
+            lines.push(RailLine::fault(status, timeline()));
         }
         let fight = self.timeline.open_fight.as_ref();
         if self.old_session && fight.is_some_and(|fact| !matches!(fact.state, RunState::Ended(_))) {
-            let work = CloseWork::page(Page::Sessions, None);
-            lines.push(RailLine::review(NotTonight::rail(), Page::Sessions, work));
+            lines.push(RailLine::fault(NotTonight::rail(), sessions()));
         }
         if party.sync_stopped {
-            let hint = crate::party::SyncStopped::hover().to_owned();
             let work = CloseWork::new(Page::Party.name(), None, |root| {
                 if root.app.party.unconfirmed() {
                     return pages::party::review_changes(root);
@@ -671,30 +565,23 @@ impl Splat {
                 root.app.party.wants_combat_sync = true;
                 root.app.page = Page::Party;
             });
-            lines.push(RailLine::state(
-                crate::party::SyncStopped::rail(),
-                hint,
-                work,
-            ));
+            lines.push(RailLine::fault(crate::party::SyncStopped::rail(), work));
         }
         if let Some(owner) = party.conflicted_sheet() {
             let word = match party.unconfirmed() {
                 true => UNSENT_SHEET_CHANGES,
                 false => "Combat sync conflict",
             };
-            let hint = "Review conflicting sheet changes in Party.".to_owned();
             let status = warning(word, c.sync.conflict);
-            lines.push(RailLine::state(status, hint, sync_conflict(owner)));
+            lines.push(RailLine::fault(status, sync_conflict(owner)));
         }
-        for (owner, status, word, hint) in self.sessions.attention_files() {
-            let status = Status { word, ..status };
-            let hint = format!("{hint}. Open it in Session.");
-            lines.push(RailLine::state(status, hint, session(owner)));
-        }
+        let files = self.sessions.attention_files().into_iter();
+        lines.extend(files.map(|(owner, status, word, _)| {
+            RailLine::fault(Status { word, ..status }, session(owner))
+        }));
         if let Some(status) = self.timeline.attention_status() {
-            let hint = format!("{}. Open Timeline to review the file.", status.word);
             let word = self.timeline.rail_word();
-            lines.push(RailLine::state(Status { word, ..status }, hint, timeline()));
+            lines.push(RailLine::fault(Status { word, ..status }, timeline()));
         }
         lines
     }
@@ -740,7 +627,7 @@ impl Splat {
     fn close_rows(&self) -> Lines {
         let mut rows = Lines::new();
         if let Some((name, owner)) = self.library.draft_place() {
-            let line = format!("\u{201c}{name}\u{201d} in {owner} has unsaved changes.");
+            let line = format!("“{name}” in {owner} has unsaved changes.");
             rows.push((line, library()));
         }
         for form in SettingsForm::ALL {
@@ -770,23 +657,23 @@ impl Splat {
             rows.push((line, world_repair(path)));
         }
         rows.extend(self.npcs().map(|(name, _, work)| {
-            let line = format!("The generated NPC \u{201c}{name}\u{201d} is not saved.");
+            let line = format!("The generated NPC “{name}” is not saved.");
             (line, work)
         }));
         rows.extend(self.world_edits().map(|(_, name, work)| {
             (
-                format!("Edits to \u{201c}{name}\u{201d} are not saved."),
+                format!("Edits to “{name}” are not saved."),
                 work,
             )
         }));
         let name = self.encounters.draft_name().unwrap_or_default();
         if self.encounters.encounter_dirty() {
             let kind = self.encounters.draft_kind();
-            let line = format!("{kind} \u{201c}{name}\u{201d} has unsaved changes.");
+            let line = format!("{kind} “{name}” has unsaved changes.");
             rows.push((line, encounter()));
         }
         if self.encounters.creature_dirty() {
-            let line = format!("A creature in \u{201c}{name}\u{201d} has unsaved changes.");
+            let line = format!("A creature in “{name}” has unsaved changes.");
             rows.push((line, encounter()));
         }
         self.close_run(&mut rows);
@@ -811,14 +698,21 @@ impl Splat {
         let Some(run) = self.encounters.run() else {
             return;
         };
-        let to_run = |effect| CloseWork::page(Page::Run, None).effect(effect);
+        let to_run = |effect| {
+            let work = CloseWork::new(Page::Run.name(), None, |root| {
+                pages::run::review_conflict(root, None);
+                root.app.lookup.open = false;
+                root.app.sessions.notes_open = false;
+                root.app.page = Page::Run;
+            });
+            work.effect(effect)
+        };
         if run.pending_sync() {
             let loss = run.sync_loss();
             let loses = loss.is_some();
-            let conflict = !loses && run.strip().conflict.is_some();
-            let advice = run.conflict_advice(false).filter(|_| conflict);
-            let mut words: Vec<_> = loss.into_iter().collect();
-            words.extend(advice.map(str::to_owned));
+            let conflict = run.strip().conflict.filter(|_| !loses);
+            let advice = conflict.and_then(|_| run.conflict_advice(false));
+            let mut words: Vec<_> = loss.into_iter().chain(advice.map(str::to_owned)).collect();
             let kept = run.sync_names(|sync| sync.unconfirmed() && !sync.unsent_only_here());
             if !kept.is_empty() && advice.is_none() {
                 let names = kept.join(", ");
@@ -831,12 +725,9 @@ impl Splat {
             rows.push((words.join(" "), to_run(Effect::Sync { loses })));
         }
         if let Some(name) = self.encounters.run_not_saved() {
-            let mut words = format!("Run \u{201c}{name}\u{201d} could not be saved.");
-            if let Some(problem) = run.save_problem() {
-                words.push(' ');
-                words.push_str(&problem);
-            }
-            rows.push((words, to_run(Effect::Run)));
+            let problem = run.save_problem().unwrap_or_default();
+            let words = format!("Run “{name}” could not be saved. {problem}");
+            rows.push((words.trim_end().to_owned(), to_run(Effect::Run)));
         }
     }
 

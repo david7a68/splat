@@ -128,7 +128,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             });
             Case {
                 key: key::SESSION_FORM,
-                lock: Some("Finish the session details before changing campaigns."),
+                lock: Some(CHANGES),
                 close: &["The new session “Winter” is not made yet."],
                 rail: &["Session draft"],
             }
@@ -142,7 +142,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             });
             Case {
                 key: key::TIMELINE_FAILED,
-                lock: Some("Resolve the unsaved Timeline file to change campaigns."),
+                lock: Some("Resolve the file that is not saved to change campaigns."),
                 close: &["The timeline is not saved."],
                 rail: &["Timeline changed"],
             }
@@ -246,7 +246,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             shell.type_in("Name", "Taryn");
             Case {
                 key: key::PARTY_CHARACTER,
-                lock: Some("Save or discard the character before changing campaigns."),
+                lock: Some(CHANGES),
                 close: &["A character on the Party page has unsaved changes."],
                 rail: &["Character draft"],
             }

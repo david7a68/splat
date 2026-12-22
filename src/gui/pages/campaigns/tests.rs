@@ -528,7 +528,7 @@ fn packages_repair_an_invalid_note() {
     shell.press("ctrl-a");
     shell.insert_text(&valid);
     shell.capture("campaign-content__13-repair-dirty__1200x800");
-    shell.click_through(&["Close repair", "Rules and runs", "Repair draft · Broken.md"]);
+    shell.click_through(&["Close repair", "Rules and runs", "Repair draft"]);
     shell.expect_unclipped("Save repaired note");
     assert_eq!(draft(&mut shell), valid);
     shell.click("Discard");

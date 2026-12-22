@@ -82,8 +82,9 @@ pub(super) fn rail_line(
     let status = kit::Status::new(line.icon, line.word.clone(), color);
     if let [(_, work)] = &*line.ways {
         let work = work.clone();
+        let place = work.place.unwrap_or_default();
         return kit::status_link(format!("rail-{}", line.word), status)
-            .hint(line.hint)
+            .hint(format!("{}. Open {place}.", line.word))
             .on_click(kit::clicked(cx, move |root| resume(root, &work)))
             .into_any_element();
     }
@@ -92,11 +93,12 @@ pub(super) fn rail_line(
         "Session draft" => "rail-session-forms",
         "World draft" => "rail-world-drafts",
         "World repair draft" => "rail-repairs",
-        "Repair drafts" => "rail-campaign-repairs",
+        "Repair draft" => "rail-campaign-repairs",
         _ => "rail-npcs",
     };
+    let hint = format!("{}. Choose one to open.", line.word);
     let ways = line.ways;
-    menu(id, status, line.hint, window, cx, || items(ways, root, cx))
+    menu(id, status, hint, window, cx, || items(ways, root, cx))
 }
 
 impl Splat {
@@ -111,8 +113,7 @@ impl Splat {
                 .files()
                 .any(|file| counts(file) && forms(file))
         {
-            let forms = self.library_forms().into_iter();
-            rows.extend(forms.map(|(word, _, work)| (format!("Resume {word}"), work)));
+            rows.extend(self.library_forms().flat_map(|form| form.ways));
         }
         rows.extend(self.library_drafts(failed_only));
         let campaign_file = self.recovery.campaign.as_ref();

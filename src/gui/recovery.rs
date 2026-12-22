@@ -1,51 +1,44 @@
 //! When the window writes local drafts: once a second, after a submit, and before it leaves.
 use super::{SplatRoot, kit, theme};
 use crate::state_context::Slot;
-use gpui::{InteractiveElement, ParentElement, Styled, div};
-use kit::WithTooltip;
+use gpui::{ParentElement, Styled};
+use kit::v_flex;
 use splat_design::frame_clock;
 use std::time::Duration;
 
 pub(super) const SUBMITTED: Slot<()> = Slot::new("checkpoint-after-action");
 
-/// Each draft file that failed, its path and what the DM can do.
+/// Each draft file that failed, and what the DM can do.
 pub(super) fn fault_details(
     app: &crate::Splat,
     copied: Option<&kit::Copied<String>>,
     cx: &gpui::Context<SplatRoot>,
 ) -> gpui::Div {
     let copied = copied.and_then(kit::Copied::owner);
-    let faults = app.recovery.faults().map(|fault| {
-        let (name, key) = match fault.campaign {
-            true => (app.campaigns.switcher_label(), "campaign"),
-            false if app.recovery.campaign.is_some() => ("Settings", "global"),
-            false => ("Settings and the Library", "global"),
+    let faults = app.recovery.files().filter_map(|file| {
+        let (reason, _) = file.failure()?;
+        let (name, key) = match file.drafts.campaign() {
+            Some(_) => (app.campaigns.switcher_label(), "campaign"),
+            None => ("Settings", "global"),
         };
-        let does = if fault.writing { "save" } else { "read" };
-        let path = fault.path.display().to_string();
-        let reason = format!("{path} · {}", fault.reason);
-        let line = kit::text::path_line(theme::Type::Small, theme::colors().muted, path.clone())
-            .id(format!("draft-path-{key}"))
-            .with_tooltip(reason.clone());
+        let path = file.path.display().to_string();
         let copy = kit::Button::secondary(format!("copy-{key}-draft"), "Copy path")
             .copied(copied == Some(&path))
             .name(format!("Copy {key} draft path"))
-            .hint(reason)
             .density(theme::Density::Read)
             .on_click(cx.listener(move |root, _, window, cx| {
                 let copied = kit::Copied::write(path.clone(), path.clone(), window, cx);
                 root.copied_draft = Some(copied);
                 cx.notify();
             }));
-        let line = div().flex_1().min_w_0().child(line);
-        kit::v_flex()
+        let words = v_flex()
+            .flex_1()
             .min_w_0()
-            .child(kit::body_text(format!(
-                "Splat cannot {does} drafts for {name}."
-            )))
-            .child(kit::h_flex().gap(theme::S).child(line).child(copy))
+            .child(kit::body_text(format!("Drafts for {name}")))
+            .child(kit::secondary_text(reason.to_owned()));
+        Some(kit::h_flex().gap(theme::S).child(words).child(copy))
     });
-    kit::v_flex()
+    v_flex()
         .min_w_0()
         .gap(theme::S)
         .children(faults)

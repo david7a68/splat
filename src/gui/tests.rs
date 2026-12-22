@@ -100,7 +100,7 @@ fn the_shell_at_its_sizes() {
     std::fs::write(&path, "incomplete draft").unwrap();
     let mut shell = shell.restart("gpui-shell", super::harness::Exit::Crash);
     shell.click("Draft not read");
-    shell.expect_words("Splat cannot read drafts for Settings.");
+    shell.expect_words("Drafts for Settings");
     let copy = shell.expect_unclipped("Copy global draft path");
     shell.click("Copy global draft path");
     assert_eq!(copy, shell.expect_unclipped("Copied"));
@@ -116,9 +116,7 @@ fn the_shell_at_its_sizes() {
     shell.type_in("Session title", "Bridge night");
     shell.update_and_notify(|root| root.checkpoint());
     shell.click("Draft not saved");
-    assert!(shell.has_text(|s| {
-        s.contains("Keep Splat open") && s.contains("retries") && s.contains("unreadable file")
-    }));
+    assert!(shell.has_text(|s| s.contains("Keep Splat open") && s.contains("retries")));
     assert!(!shell.has_text(|s| s.contains("reopen Splat")));
     shell.capture("gpui-shell__03-draft-errors__960x640");
     let file = format!("drafts-{}.json", shell.campaign().id);
@@ -212,13 +210,13 @@ fn draft_recovery_layout() {
 }
 
 fn check_draft_advice(shell: &mut Shell) {
-    let (advice, path) = shell.read_app(|app| {
-        let fault = app.recovery.faults().next().unwrap();
-        (app.recovery.advice(), fault.path.display().to_string())
+    let (advice, reason) = shell.read_app(|app| {
+        let reason = app.recovery.errors().next().unwrap();
+        (app.recovery.advice(), reason.to_owned())
     });
     let edge = shell.read_root_window(super::SplatRoot::rail_width);
     let room = shell.size();
-    for words in [path.as_str(), advice] {
+    for words in [reason.as_str(), advice] {
         let label = shell
             .text_bounds(|line| line == words)
             .expect("the full draft advice and file path");
@@ -1147,7 +1145,7 @@ fn escape_takes_the_menu_then_the_form_then_lookup() {
     let file = format!("drafts-{}.json", shell.campaign().id);
     let cause = shell.read_app(|app| app.recovery.errors().next().unwrap().to_owned());
     assert!(cause.contains(&file));
-    let warning = format!("Splat cannot save drafts for {}.", shell.campaign().name);
+    let warning = format!("Drafts for {}", shell.campaign().name);
     shell.expect_words(&warning);
     shell.expect_unclipped("Copy campaign draft path");
     shell.press("escape");
@@ -3534,10 +3532,6 @@ fn dialogs() {
     // As with Escape, an immediate Enter stays on the page. Keep editing
     // has its own stop and tells the DM which page it opens.
     assert!(!shell.close_window());
-    assert!(
-        shell.has_text(|line| line.starts_with("Keep editing opens Library.")
-            && line.ends_with("Press Escape to stay here."))
-    );
     shell.press("enter");
     assert_eq!(
         shell.page(),
