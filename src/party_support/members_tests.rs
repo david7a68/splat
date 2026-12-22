@@ -388,7 +388,6 @@ fn an_outside_change_stays_until_the_dm_chooses() {
             }
         }
         party.save();
-        party.keep_edits();
         assert!(party.dirty() && party.save_state().unwrap().conflict);
         party.discard();
         assert!(party.form.is_none());
@@ -397,6 +396,15 @@ fn an_outside_change_stays_until_the_dm_chooses() {
     }
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), after);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+    // Both are gone: the DM keeps the typed values, and Save makes the note again.
+    std::fs::remove_file(&copy).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    party.save();
+    assert!(!file.exists());
+    party.keep_edits();
+    party.save();
+    assert!(!party.dirty() && file.exists());
+    assert_eq!(party.members()[0].form.level, "6");
 }
 
 /// An unfinished form survives a restart, and a finished Save retires it. A note with `\r\n`

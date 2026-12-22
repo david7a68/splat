@@ -18,8 +18,8 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
-        mpsc::{self, Receiver},
+        Arc, Weak,
+        mpsc::{self, Receiver, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -127,41 +127,24 @@ fn portrait_request(url: &str) -> Option<String> {
     Some(url.into())
 }
 
-/// Download a portrait that the cache does not have, with no session. False while a failed
-/// address waits for its next try.
+/// Download the portrait at `url` into the cache, unless it is there.
 fn store_portrait(
     client: &Client,
-    gate: &Mutex<Gate>,
-    failures: &Mutex<BTreeMap<String, Instant>>,
     local: Uuid,
     record: &EntitySnapshot,
-) -> Result<bool, String> {
-    let Some(url) = record.portrait_url() else {
-        return Ok(true);
-    };
+    url: &str,
+) -> Result<(), String> {
     let (remote, id) = (&record.source.campaign_id, &record.source.character_id);
     let cache = hermetic::character_cache()?;
     if cache.portrait_path(local, remote, id, url)?.exists() {
-        return Ok(true);
-    }
-    let failures = &mut *failures.lock().map_err(|_| "The portraits stopped.")?;
-    if (failures.get(url)).is_some_and(|failed| failed.elapsed() < PORTRAIT_RETRY) {
-        return Ok(false);
+        return Ok(());
     }
     let bytes = portrait_request(url).and_then(|url| send(client.get(url)).ok());
-    let saved = bytes.is_some_and(|bytes| {
-        // A slow download must not write into a campaign the DM has left.
-        let save = |_: &Gate| cache.save_portrait(local, remote, id, url, &bytes).is_ok();
-        while_open(gate, save).unwrap_or(true)
-    });
-    if !saved {
-        failures.insert(url.to_owned(), Instant::now());
+    let saved = bytes.and_then(|bytes| cache.save_portrait(local, remote, id, url, &bytes).ok());
+    saved.map(drop).ok_or_else(|| {
         let name = &record.definition.splat_name;
-        return Err(format!(
-            "No portrait saved for {name}. The download failed."
-        ));
-    }
-    Ok(true)
+        format!("No portrait saved for {name}. The download failed.")
+    })
 }
 
 /// Where the cached portrait of a character is, with no file-system call.
@@ -259,12 +242,13 @@ enum Event {
     Cache(Result<Vec<EntitySnapshot>, String>),
     Roster(Result<Vec<Member>, Failure>),
     Sheet(String, Box<Result<EntitySnapshot, Failure>>),
-    /// A newer sheet arrived before the requested replacement had written anything.
-    RetryReplacement(String),
     Turn(Turn),
     /// The character's note is saved, with the edited notes that moved aside.
     Copy(String, Result<Vec<PathBuf>, CampaignCopyError>),
     Stored(Stored, Result<(), String>),
+    NoPortrait(String),
+    /// The saver finished one sheet.
+    Saved,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -279,6 +263,8 @@ enum SheetRead {
     Replace,
 }
 
+type Job = (Arc<EntitySnapshot>, SheetRead);
+
 #[derive(Clone, PartialEq)]
 struct Scope {
     epoch: Option<u64>,
@@ -288,16 +274,15 @@ struct Scope {
 }
 
 impl Scope {
-    /// Save the sheet and its campaign note. False while another computer saves the notes.
+    /// Save the sheet and its campaign note, unless another computer saves the notes.
     fn publish(
         &self,
-        record: &EntitySnapshot,
-        read: SheetRead,
+        (record, read): &Job,
         routes: &mut Option<Destinations>,
-        mut tell: impl FnMut(Event),
-    ) -> bool {
+        tell: &dyn Fn(Event),
+    ) {
         let id = &record.source.character_id;
-        if read != SheetRead::Cached {
+        if *read != SheetRead::Cached {
             let cache = hermetic::character_cache();
             let saved = cache.and_then(|cache| cache.save(self.local, record));
             tell(Event::Stored(Stored::Sheet(id.clone()), saved.map(drop)));
@@ -309,17 +294,15 @@ impl Scope {
             let mine = turn == Turn::Mine;
             tell(Event::Turn(turn));
             if !mine {
-                return false;
+                return;
             }
         }
         let routes = routes.get_or_insert_with(|| {
             let settings = crate::persistence::Store::user().and_then(|mut store| store.load());
-            let modules = settings
-                .map(|settings| settings.modules)
-                .unwrap_or_default();
-            crate::content_workspace::destinations(&self.path, &modules)
+            let modules = settings.map(|settings| settings.modules);
+            crate::content_workspace::destinations(&self.path, &modules.unwrap_or_default())
         });
-        let saved = if read == SheetRead::Replace {
+        let saved = if *read == SheetRead::Replace {
             record.overwrite_campaign_copy_to(&self.path, routes)
         } else {
             let saved = record.save_campaign_copy_to(&self.path, routes);
@@ -330,63 +313,56 @@ impl Scope {
             sheet_writer::release(&self.path, device, hermetic::now());
         }
         tell(Event::Copy(id.clone(), saved));
-        true
     }
 }
 
-/// Save the campaign notes of cached sheets while this computer has the turn.
-fn save_cached<'a>(
-    records: impl IntoIterator<Item = &'a EntitySnapshot>,
-    scope: &Scope,
-    gate: &Mutex<Gate>,
-    send: &dyn Fn(Event) -> bool,
-) {
-    let mut routes = None;
-    for record in records {
-        // The gate stays locked through the save.
-        let saved = while_open(gate, |gate| {
-            gate.superseded.contains(&record.source.character_id)
-                || scope.publish(record, SheetRead::Cached, &mut routes, |event| {
-                    send(event);
-                })
+/// The one thread that writes a campaign's sheets, in the order that the reader took them.
+struct Saver {
+    jobs: Sender<Job>,
+    events: Receiver<Event>,
+    left: usize,
+}
+
+impl Saver {
+    fn start(scope: Scope, alive: Weak<()>, ctx: &StateContext) -> Self {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        let (tx, events) = mpsc::channel();
+        let wake = ctx.waker();
+        thread::spawn(move || {
+            while let Ok(first) = queue.recv() {
+                let mut routes = None;
+                for job in std::iter::once(first).chain(queue.try_iter()) {
+                    // The DM left this campaign.
+                    if alive.strong_count() == 0 {
+                        return;
+                    }
+                    let tell = |event| drop(tx.send(event));
+                    scope.publish(&job, &mut routes, &tell);
+                    tell(Event::Saved);
+                }
+                wake.request_repaint();
+            }
         });
-        if saved != Some(true) {
-            break;
-        }
-    }
-}
-
-/// Locked through each save. Closing it retires the whole campaign. A newer sheet read
-/// retires only that character from the running batch.
-#[derive(Default)]
-pub(crate) struct Gate {
-    pub(crate) open: bool,
-    superseded: BTreeSet<String>,
-}
-
-impl Gate {
-    pub(crate) fn opened() -> Self {
         Self {
-            open: true,
-            ..Self::default()
+            jobs,
+            events,
+            left: 0,
         }
     }
-}
-
-fn while_open<R>(gate: &Mutex<Gate>, act: impl FnOnce(&Gate) -> R) -> Option<R> {
-    let gate = gate.lock().ok()?;
-    gate.open.then(|| act(&gate))
 }
 
 #[derive(Default)]
 pub struct Reader {
     pub inventory: crate::inventory::Inventory,
-    portrait_failures: Arc<Mutex<BTreeMap<String, Instant>>>,
+    /// The portrait addresses that failed, each with the time.
+    no_portraits: BTreeMap<String, Instant>,
     scope: Option<Scope>,
+    /// A thread of an earlier campaign or sign-in finds this gone, and stops.
+    pub(crate) alive: Arc<()>,
+    saver: Option<Saver>,
     pending: Option<Receiver<Event>>,
     #[cfg(any(test, feature = "test-support"))]
-    held_roster: std::sync::Weak<()>,
-    pub(crate) gate: Arc<Mutex<Gate>>,
+    held_roster: Weak<()>,
     pub members: Vec<Member>,
     pub sheets: BTreeMap<String, Arc<EntitySnapshot>>,
     pub errors: BTreeMap<String, String>,
@@ -398,8 +374,6 @@ pub struct Reader {
     pub archived: BTreeMap<String, PathBuf>,
     /// The characters whose next read replaces those edits.
     force: BTreeSet<String>,
-    /// The characters that the running read replaces edits for.
-    forcing: BTreeSet<String>,
     pub selected: Option<String>,
     /// The campaign's saved choice, until the roster has it.
     preferred: Option<String>,
@@ -413,6 +387,8 @@ pub struct Reader {
     reconnect_at: Option<Instant>,
     stream_failures: u32,
     refresh_requested: bool,
+    /// The DM asked for the read in flight.
+    by_hand: bool,
     /// The Party page shows: with no stream, it reads each 15 seconds.
     pub on_page: bool,
     /// The members that changed on D&D Beyond, each with the reads still owed.
@@ -428,14 +404,6 @@ pub struct Reader {
     pub writer_elsewhere: Option<String>,
     /// When to save the cached sheets again, after a new claim settles.
     cache_saves_at: Option<Instant>,
-}
-
-impl Drop for Reader {
-    fn drop(&mut self) {
-        if let Ok(mut gate) = self.gate.lock() {
-            gate.open = false;
-        }
-    }
 }
 
 impl Reader {
@@ -454,12 +422,11 @@ impl Reader {
             path,
         });
         if scope != self.scope {
-            // The assignment drops the old reader, which closes its gate.
-            let mut next = Self::default();
-            next.scope = scope;
-            next.preferred = preferred.map(str::to_owned);
-            next.gate = Arc::new(Mutex::new(Gate::opened()));
-            *self = next;
+            *self = Self {
+                scope,
+                preferred: preferred.map(str::to_owned),
+                ..Self::default()
+            };
             self.load_cache(ctx);
         }
         self.on_page = visible;
@@ -525,7 +492,11 @@ impl Reader {
         let Some(scope) = self.scope.clone() else {
             return;
         };
-        let gate = self.gate.clone();
+        self.saver = Some(Saver::start(
+            scope.clone(),
+            Arc::downgrade(&self.alive),
+            ctx,
+        ));
         self.background(ctx, move |send| {
             let records = hermetic::character_cache().and_then(|cache| {
                 cache.load_with(scope.local, &scope.remote, |id, error| {
@@ -533,9 +504,22 @@ impl Reader {
                     Ok(())
                 })
             });
-            save_cached(records.iter().flatten(), &scope, &gate, send);
             send(Event::Cache(records));
         });
+    }
+
+    fn save(&mut self, record: Arc<EntitySnapshot>, read: SheetRead) {
+        if let Some(saver) = &mut self.saver
+            && saver.jobs.send((record, read)).is_ok()
+        {
+            saver.left += 1;
+        }
+    }
+
+    fn save_cached(&mut self) {
+        for sheet in self.sheets.values().cloned().collect::<Vec<_>>() {
+            self.save(sheet, SheetRead::Cached);
+        }
     }
 
     fn tick(&mut self, session: Option<Session>, ctx: &StateContext) {
@@ -544,16 +528,9 @@ impl Reader {
         if let Some(due) = self.cache_saves_at {
             let left = due.saturating_duration_since(Instant::now());
             ctx.request_repaint_after(left.max(Duration::from_millis(250)));
-            if left.is_zero()
-                && self.pending.is_none()
-                && let Some(scope) = self.scope.clone()
-            {
-                // The accepted sheets, not the disk cache: a save of that can have failed.
+            if left.is_zero() {
                 self.cache_saves_at = None;
-                let (sheets, gate) = (self.sheets.clone(), self.gate.clone());
-                return self.background(ctx, move |send| {
-                    save_cached(sheets.values().map(Arc::as_ref), &scope, &gate, send);
-                });
+                self.save_cached();
             }
         }
         if !self.cache_loaded && self.pending.is_none() {
@@ -628,18 +605,18 @@ impl Reader {
     }
 
     pub fn refresh(&mut self, session: Session, ctx: &StateContext, full: bool) {
-        self.read_sheets(session, ctx, full, SheetRead::Automatic);
+        self.read_sheets(session, ctx, full, false);
     }
 
     /// The DM asked to read the party now. It saves the sheets on this computer.
     pub fn refresh_by_hand(&mut self, session: Session, ctx: &StateContext) {
         if self.refresh_wait().is_none() {
             self.inventory.invalidate();
-            self.read_sheets(session, ctx, true, SheetRead::Refresh);
+            self.read_sheets(session, ctx, true, true);
         }
     }
 
-    fn read_sheets(&mut self, session: Session, ctx: &StateContext, full: bool, read: SheetRead) {
+    fn read_sheets(&mut self, session: Session, ctx: &StateContext, full: bool, by_hand: bool) {
         let current = self.connection().map(|(epoch, _)| epoch) == Some(session.epoch());
         let Some(scope) = self.scope.clone().filter(|_| current) else {
             return;
@@ -650,22 +627,23 @@ impl Reader {
         self.refresh_requested = false;
         self.last_check = Some(Instant::now());
         self.next = Some(Instant::now() + INTERVAL);
-        let force = std::mem::take(&mut self.force);
         // Test builds have no route to D&D Beyond.
         if cfg!(any(test, feature = "test-support")) {
-            for id in force {
+            for id in std::mem::take(&mut self.force) {
                 if let Some(record) = self.sheets.get(&id).cloned() {
-                    self.publish(&record, SheetRead::Replace);
+                    self.save(record, SheetRead::Replace);
                 }
             }
             return;
         }
-        let mut ids: BTreeSet<_> = force.iter().cloned().collect();
+        let mut ids = self.force.clone();
         ids.extend(self.take_changed());
         ids.extend(self.selected.clone());
         let full = full || self.selected.is_none();
-        self.forcing.clone_from(&force);
-        let (gate, failures) = (self.gate.clone(), self.portrait_failures.clone());
+        self.by_hand = by_hand;
+        self.no_portraits
+            .retain(|_, failed| failed.elapsed() < PORTRAIT_RETRY);
+        let skip = self.no_portraits.clone();
         self.background(ctx, move |send| {
             let mut ids: Vec<_> = ids.into_iter().collect();
             let started = client().and_then(|client| {
@@ -674,12 +652,9 @@ impl Reader {
                     ids = members.iter().map(|member| member.id.clone()).collect();
                     send(Event::Roster(Ok(members)));
                     // The saved roster keeps removed members from returning offline.
-                    while_open(&gate, |_| {
-                        let cache = hermetic::character_cache();
-                        let saved = cache
-                            .and_then(|cache| cache.save_roster(scope.local, &scope.remote, &ids));
-                        send(Event::Stored(Stored::Roster, saved));
-                    });
+                    let saved = hermetic::character_cache()
+                        .and_then(|cache| cache.save_roster(scope.local, &scope.remote, &ids));
+                    send(Event::Stored(Stored::Roster, saved));
                 }
                 Ok(client)
             });
@@ -692,34 +667,8 @@ impl Reader {
             };
             let mut portraits = Vec::new();
             for id in ids {
-                if while_open(&gate, |_| ()).is_none() {
-                    return;
-                }
                 let result = fetch(&client, &session, &id, &scope.remote);
                 let limited = result.as_ref().is_err_and(|error| error.message == LIMITED);
-                // One lock for the check and the saves: a correction that arrives during
-                // them publishes after them.
-                let kept = while_open(&gate, |gate| {
-                    let forced = force.contains(&id);
-                    if gate.superseded.contains(&id) {
-                        if forced {
-                            send(Event::RetryReplacement(id.clone()));
-                        }
-                        return false;
-                    }
-                    if let Ok(record) = &result {
-                        let read = if forced { SheetRead::Replace } else { read };
-                        scope.publish(record, read, &mut None, |event| {
-                            send(event);
-                        });
-                    }
-                    true
-                });
-                match kept {
-                    None => return,
-                    Some(false) => continue,
-                    Some(true) => {}
-                }
                 portraits.extend(result.as_ref().ok().cloned());
                 if !send(Event::Sheet(id, Box::new(result))) || limited {
                     break;
@@ -727,24 +676,21 @@ impl Reader {
             }
             // After the sheets, so that a slow image never holds a sheet back.
             for record in portraits {
-                let stored = store_portrait(&client, &gate, &failures, scope.local, &record);
-                if stored != Ok(false) {
-                    let what = Stored::Portrait(record.source.character_id.clone());
-                    send(Event::Stored(what, stored.map(drop)));
+                let url = record.portrait_url().filter(|url| !skip.contains_key(*url));
+                let Some(url) = url else { continue };
+                let stored = store_portrait(&client, scope.local, &record, url);
+                if stored.is_err() {
+                    send(Event::NoPortrait(url.to_owned()));
+                }
+                let what = Stored::Portrait(record.source.character_id.clone());
+                if !send(Event::Stored(what, stored)) {
+                    return;
                 }
             }
         });
     }
 
-    /// The batch owns membership and order. A sheet read since it started owns its row.
-    fn install_members(&mut self, mut members: Vec<Member>) {
-        for row in &mut members {
-            if self.superseded(&row.id)
-                && let Some(sheet) = self.sheet(&row.id)
-            {
-                *row = sheet.into();
-            }
-        }
+    fn install_members(&mut self, members: Vec<Member>) {
         self.members = members;
         let contains = |id: &String| self.members.iter().any(|m| m.id == *id);
         if self.preferred.as_ref().is_some_and(contains) {
@@ -752,11 +698,6 @@ impl Reader {
         } else if !self.selected.as_ref().is_some_and(contains) {
             self.selected = self.members.first().map(|m| m.id.clone());
         }
-    }
-
-    fn superseded(&self, id: &str) -> bool {
-        let gate = self.gate.lock();
-        gate.is_ok_and(|gate| gate.superseded.contains(id))
     }
 
     fn retry_after(&mut self, delay: Duration) {
@@ -767,16 +708,16 @@ impl Reader {
     }
 
     fn poll(&mut self) {
+        let saved = self.saver.iter().flat_map(|saver| saver.events.try_iter());
+        for event in saved.collect::<Vec<_>>() {
+            self.take(event);
+        }
         while let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(event) => self.take(event),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
-                    if let Ok(mut gate) = self.gate.lock() {
-                        gate.superseded.clear();
-                    }
-                    self.forcing.clear();
                     if !self.refresh_requested && self.next.is_none_or(|t| t < Instant::now()) {
                         self.next = Some(Instant::now() + INTERVAL);
                     }
@@ -794,11 +735,17 @@ impl Reader {
                 self.next = None;
                 match result {
                     Ok(records) => {
-                        self.install_members(records.iter().map(Member::from).collect());
-                        for sheet in records {
+                        for sheet in &records {
                             let id = sheet.source.character_id.clone();
-                            self.sheets.entry(id).or_insert_with(|| Arc::new(sheet));
+                            self.sheets
+                                .entry(id)
+                                .or_insert_with(|| Arc::new(sheet.clone()));
                         }
+                        let row = |sheet: &EntitySnapshot| {
+                            Member::from(&*self.sheets[&sheet.source.character_id])
+                        };
+                        self.install_members(records.iter().map(row).collect());
+                        self.save_cached();
                     }
                     Err(error) => self.stored(Stored::SavedSheets, Err(error)),
                 }
@@ -825,18 +772,29 @@ impl Reader {
                 self.error = Some(error.message);
                 self.loaded = true;
             }
-            Event::RetryReplacement(id) => self.force_read_character(&id),
-            Event::Sheet(id, _) if self.superseded(&id) => {}
-            Event::Sheet(id, result) => match *result {
-                Ok(record) => {
-                    self.accept_live(Arc::new(record));
-                    self.backoff = 0;
+            Event::Sheet(id, result) => {
+                let read = match (self.force.remove(&id), self.by_hand) {
+                    (true, _) => SheetRead::Replace,
+                    (_, true) => SheetRead::Refresh,
+                    _ => SheetRead::Automatic,
+                };
+                match *result {
+                    Ok(record) => {
+                        self.accept(record.into(), Some(read));
+                        self.backoff = 0;
+                    }
+                    Err(error) => {
+                        self.retry_after(error.retry_after);
+                        self.errors.insert(id, error.message);
+                    }
                 }
-                Err(error) => {
-                    self.retry_after(error.retry_after);
-                    self.errors.insert(id, error.message);
+            }
+            Event::NoPortrait(url) => drop(self.no_portraits.insert(url, Instant::now())),
+            Event::Saved => {
+                if let Some(saver) = &mut self.saver {
+                    saver.left -= 1;
                 }
-            },
+            }
             Event::Turn(turn) => {
                 if turn == Turn::Settling {
                     let settled = Duration::from_secs(sheet_writer::SETTLE + 1);
@@ -892,48 +850,42 @@ impl Reader {
         });
     }
 
-    fn accept_live(&mut self, record: Arc<EntitySnapshot>) {
+    /// Take a live read. A reply that comes after a newer one changes nothing.
+    fn accept(&mut self, mut record: Arc<EntitySnapshot>, save: Option<SheetRead>) {
         let id = record.source.character_id.clone();
+        if self.online_ids.contains(&id)
+            && let Some(now) = self.sheets.get(&id)
+            && now.source.raw_fetched_at > record.source.raw_fetched_at
+        {
+            if save != Some(SheetRead::Replace) {
+                return;
+            }
+            record = now.clone();
+        }
         self.errors.remove(&id);
         if let Some(row) = self.members.iter_mut().find(|m| m.id == id) {
             *row = Member::from(&*record);
         }
         self.online_ids.insert(id.clone());
-        self.sheets.insert(id, record);
+        self.sheets.insert(id, record.clone());
+        if let Some(read) = save {
+            self.save(record, read);
+        }
         self.glances_changed();
     }
 
-    /// Save a sheet on this thread.
-    fn publish(&mut self, record: &EntitySnapshot, read: SheetRead) {
-        let mut events = Vec::new();
-        if let Some(scope) = &self.scope {
-            scope.publish(record, read, &mut None, |event| events.push(event));
-        }
-        for event in events {
-            self.take(event);
-        }
-    }
-
-    /// A confirmed read outside the batch replaces this character in it. If the batch
-    /// already wrote, both copies are written again.
+    /// A sheet that combat sync or a rest read. A save reads the campaign's folder, so an
+    /// equal sheet needs none.
     pub(crate) fn take_read(&mut self, record: Arc<EntitySnapshot>) {
         let source = &record.source;
-        let id = &source.character_id;
-        let elsewhere = |remote: &str| remote != source.campaign_id;
-        let now = self.sheet(id);
-        // Another live read can finish while this one waits.
-        let late = self.online_ids.contains(id)
-            && now.is_some_and(|now| now.source.raw_fetched_at > source.raw_fetched_at);
-        if late || self.remote_campaign().is_some_and(elsewhere) {
-            return;
+        if self
+            .remote_campaign()
+            .is_none_or(|remote| remote == source.campaign_id)
+        {
+            let now = self.sheet(&source.character_id);
+            let changed = now.is_none_or(|now| !now.same_sheet(&record));
+            self.accept(record, changed.then_some(SheetRead::Automatic));
         }
-        let changed = now.is_none_or(|now| !now.same_sheet(&record));
-        let raced = self.pending.is_some()
-            && (self.gate.lock()).is_ok_and(|mut gate| gate.superseded.insert(id.clone()));
-        if raced || changed {
-            self.publish(&record, SheetRead::Automatic);
-        }
-        self.accept_live(record);
     }
 
     /// Replace the edits in the note `shown`, if it still is the one that stops the save.
@@ -953,7 +905,7 @@ impl Reader {
     }
 
     pub fn force_waiting(&self) -> bool {
-        !self.force.is_empty() || !self.forcing.is_empty()
+        !self.force.is_empty()
     }
 
     pub fn member_name<'a>(&'a self, id: &'a str) -> &'a str {
@@ -973,8 +925,12 @@ impl Reader {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Reader {
-    /// Block until the read in flight has sent all it has. The next poll takes its events.
+    /// Block until the read and the saves in flight have sent all they have.
     pub fn wait_for_load(&mut self) {
+        while let Some(saver) = self.saver.as_ref().filter(|saver| saver.left > 0) {
+            let event = saver.events.recv().expect("the saver ends each save");
+            self.take(event);
+        }
         if let Some(rx) = self.pending.take() {
             let (tx, ready) = mpsc::channel();
             rx.iter().for_each(|event| drop(tx.send(event)));
@@ -1001,16 +957,8 @@ impl Reader {
 
     /// The harness must not wait for a reply that the test still holds.
     pub fn loading_in_background(&self) -> bool {
-        self.loading() && self.held_roster.strong_count() == 0
-    }
-
-    pub fn forced(&self) -> Vec<&str> {
-        self.force.iter().map(String::as_str).collect()
-    }
-
-    pub fn end_forced_read(&mut self) {
-        self.force.clear();
-        self.forcing.clear();
+        let saving = self.saver.as_ref().is_some_and(|saver| saver.left > 0);
+        saving || (self.loading() && self.held_roster.strong_count() == 0)
     }
 }
 

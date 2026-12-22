@@ -7,7 +7,7 @@ use crate::{auth::Session, party_sync::Reader, state_context::StateContext};
 use splat_content::matching::{NameList, Shown};
 use std::{
     collections::HashSet,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
 
@@ -206,11 +206,7 @@ enum Reply {
 const CHANGED: &str =
     "The item or container changed on D&D Beyond. Check the inventory and try again.";
 
-fn run(
-    service: &mut impl Service,
-    request: Request,
-    gate: &Mutex<crate::party_sync::Gate>,
-) -> Result<Reply, String> {
+fn run(service: &mut impl Service, request: Request, alive: &Weak<()>) -> Result<Reply, String> {
     let (character, change) = match request {
         Request::Refresh => return Ok(Reply::Items(service.read()?, None)),
         Request::Catalog => {
@@ -225,7 +221,7 @@ fn run(
     if !change.allowed(&before) {
         return Ok(Reply::Items(before, Some(Err(CHANGED.into()))));
     }
-    if !gate.lock().is_ok_and(|active| active.open) {
+    if alive.strong_count() == 0 {
         return Err("The campaign or sign-in changed.".into());
     }
     // An add is not idempotent. Read again even if the reply was lost. Never replay it.
@@ -645,15 +641,15 @@ impl Reader {
         }
         let (tx, rx) = mpsc::channel();
         self.inventory.pending = Some((request.clone(), rx));
-        let (gate, wake) = (self.gate.clone(), ctx.waker());
+        let (alive, wake) = (Arc::downgrade(&self.alive), ctx.waker());
         #[cfg(any(test, feature = "test-support"))]
         if let Some(shop) = &mut self.inventory.fixture {
-            let _ = tx.send(run(shop, request, &gate));
+            let _ = tx.send(run(shop, request, &alive));
             return;
         }
         std::thread::spawn(move || {
             let live = wire::Live::new(session, campaign);
-            let _ = tx.send(live.and_then(|mut live| run(&mut live, request, &gate)));
+            let _ = tx.send(live.and_then(|mut live| run(&mut live, request, &alive)));
             wake.request_repaint();
         });
     }
@@ -834,7 +830,8 @@ mod tests {
         renamed.iter_mut().find(|i| i.id == bag.id).unwrap().name = "Other".into();
         assert!(!add.allowed(&renamed), "the target changed");
 
-        let gate = Mutex::new(crate::party_sync::Gate::opened());
+        let alive = Arc::new(());
+        let gate = Arc::downgrade(&alive);
         shop.lose_reply = true;
         let send = Request::Send(1, add);
         let reply = run(shop, send.clone(), &gate);
@@ -967,7 +964,8 @@ mod tests {
     #[test]
     fn one_write_even_when_the_reply_is_lost() {
         let mut shop = fixture::Shop::new(&["Rope", "Rope"]);
-        let gate = Mutex::new(crate::party_sync::Gate::opened());
+        let alive = Arc::new(());
+        let gate = Arc::downgrade(&alive);
         let mut inv = Inventory::default();
         inv.show();
         inv.accept(run(&mut shop, Request::Refresh, &gate));
@@ -1025,14 +1023,7 @@ mod tests {
         );
         assert_eq!(inv.stack(0).unwrap().quantity, 5);
         let remove = Change::remove(inv.stack(0).unwrap().clone());
-        assert!(
-            run(
-                &mut shop,
-                Request::Send(1, remove),
-                &Mutex::new(crate::party_sync::Gate::default())
-            )
-            .is_err()
-        );
+        assert!(run(&mut shop, Request::Send(1, remove), &Weak::new()).is_err());
         assert_eq!(shop.writes, 2, "a closed campaign cannot write");
     }
 }

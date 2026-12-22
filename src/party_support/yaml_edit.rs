@@ -40,110 +40,62 @@ fn set(at: &mut Value, path: &[&str], value: Option<&Value>) -> Option<()> {
     Some(())
 }
 
-/// One line that is not blank or a comment.
+/// One line that is not blank or a comment. Its key, if it has one, starts at `col`.
 struct Line<'a> {
-    /// The callout's `> `, then the words.
+    span: Range<usize>,
+    /// The callout's `> `.
     prefix: &'a str,
     indent: usize,
+    /// It starts a row of a list, and its key is inside the row.
     row: bool,
-    span: Range<usize>,
-}
-
-struct Key<'a> {
-    path: Vec<&'a str>,
-    line: usize,
     col: usize,
-    /// The value on the key's own line, without its comment.
+    key: &'a str,
+    /// The value on the line, without its comment. [`patch`] reads a wrong guess back.
     value: Range<usize>,
 }
 
-/// The bytes of `value` in the words after a key's colon.
-fn inline(raw: &str) -> Range<usize> {
-    let mut quote = None;
-    let mut previous = ' ';
-    let end = raw.char_indices().find(|(_, ch)| {
-        let comment = quote.is_none() && *ch == '#' && previous.is_whitespace();
-        match quote {
-            None if matches!(ch, '\'' | '"') => quote = Some(*ch),
-            Some(open) if open == *ch => quote = None,
-            _ => {}
-        }
-        previous = *ch;
-        comment
-    });
-    let value = &raw[..end.map_or(raw.len(), |(at, _)| at)];
-    let start = value.len() - value.trim_start().len();
-    start..value.trim_end().len().max(start)
-}
-
-/// The keys in `span`, whose lines are under `root`. A line that is part of a long text can
-/// look like a key: [`patch`] reads the result back.
-fn scan<'a>(
-    text: &'a str,
-    span: Range<usize>,
-    root: Option<&'a str>,
-) -> (Vec<Line<'a>>, Vec<Key<'a>>) {
-    let (mut lines, mut keys) = (Vec::new(), Vec::new());
-    // Each open key or row, with twice its column. A row is inside the key of its own column.
-    let mut open: Vec<(usize, &str)> = Vec::new();
+fn lines(text: &str, span: Range<usize>) -> Vec<Line<'_>> {
     let mut start = span.start;
-    for whole in text[span].split_inclusive('\n') {
-        let bare = whole.trim_end_matches('\n');
-        let words = bare.strip_prefix('>').unwrap_or(bare);
-        let words = words
-            .strip_prefix(' ')
-            .filter(|_| words.len() < bare.len())
-            .unwrap_or(words);
-        let prefix = &bare[..bare.len() - words.len()];
+    let read = |whole: &'_ str| {
         let line_start = start;
         start += whole.len();
-        let mut rest = words.trim_start_matches(' ');
-        if rest.trim().is_empty() || rest.starts_with('#') {
-            continue;
+        (line_start, whole.len())
+    };
+    let spans: Vec<_> = text[span].split_inclusive('\n').map(read).collect();
+    let line = |(start, len): (usize, usize)| {
+        let bare = text[start..start + len].trim_end_matches('\n');
+        let prefix = ["> ", ">", ""].into_iter().find(|p| bare.starts_with(p))?;
+        let words = bare[prefix.len()..].trim_start_matches(' ');
+        if words.trim().is_empty() || words.starts_with('#') {
+            return None;
         }
-        let indent = words.len() - rest.len();
-        let row = rest.starts_with('-');
-        lines.push(Line {
+        let inside = words
+            .strip_prefix("- ")
+            .map(|inside| inside.trim_start_matches(' '));
+        let rest = inside.unwrap_or(words);
+        let after = |at: &usize| matches!(rest[at + 1..].chars().next(), None | Some(' '));
+        let colon = rest.find(':').filter(after);
+        let raw = &rest[colon.map_or(rest.len(), |at| at + 1)..];
+        let value = raw[..raw.find(" #").unwrap_or(raw.len())].trim();
+        let at = start + bare.len() - raw.trim_start().len();
+        Some(Line {
+            span: start..start + len,
             prefix,
-            indent,
-            row,
-            span: line_start..start,
-        });
-        let mut col = indent;
-        if let Some(inside) = rest.strip_prefix("- ") {
-            let first = !open.iter().any(|(at, _)| *at == col * 2 + 1);
-            open.retain(|(at, _)| *at <= col * 2);
-            open.push((col * 2 + 1, if first { "0" } else { "" }));
-            rest = inside.trim_start_matches(' ');
-            col = words.len() - rest.len();
-        }
-        open.retain(|(at, _)| *at < col * 2);
-        let colon = rest
-            .find(':')
-            .filter(|at| matches!(rest[at + 1..].chars().next(), None | Some(' ')));
-        let Some(colon) = colon else { continue };
-        open.push((col * 2, &rest[..colon]));
-        let base = line_start + bare.len() - rest.len() + colon + 1;
-        let value = inline(&rest[colon + 1..]);
-        keys.push(Key {
-            path: root
-                .into_iter()
-                .chain(open.iter().map(|(_, key)| *key))
-                .collect(),
-            line: lines.len() - 1,
-            col,
-            value: base + value.start..base + value.end,
-        });
-    }
-    (lines, keys)
+            indent: bare.len() - prefix.len() - words.len(),
+            row: words.starts_with('-'),
+            col: bare.len() - prefix.len() - rest.len(),
+            key: &rest[..colon.unwrap_or(0)],
+            value: at..at + value.len(),
+        })
+    };
+    spans.into_iter().filter_map(line).collect()
 }
 
-/// Where the data with the key `root` is, and `root` when the lines are its value: a fence of
-/// its own, the properties, or the payload fence.
-fn data<'a>(text: &str, root: &'a str) -> Option<(Range<usize>, Option<&'a str>)> {
+/// The lines with the data of `root`, and whether they are its value: a fence of its own, the
+/// properties, or the payload fence.
+fn data<'a>(text: &'a str, root: &str) -> Option<(Range<usize>, Vec<Line<'a>>, bool)> {
     let fence = |name: &str| {
-        let marker = format!("<!-- splat:yaml path={name} -->");
-        let at = text.find(&marker)?;
+        let at = text.find(&format!("<!-- splat:yaml path={name} -->"))?;
         let open = at + text[at..].find("```yaml")?;
         let start = open + text[open..].find('\n')? + 1;
         let close = |end| text[start..].find(end);
@@ -151,21 +103,16 @@ fn data<'a>(text: &str, root: &'a str) -> Option<(Range<usize>, Option<&'a str>)
         Some(start..start + stop + 1)
     };
     if let Some(span) = fence(root) {
-        return Some((span, Some(root)));
+        return Some((span.clone(), lines(text, span), true));
     }
-    let properties = || {
-        text.strip_prefix("---\n")?
-            .find("\n---")
-            .map(|end| 4..end + 5)
-    };
-    let holds = |span: &Range<usize>| {
-        let (_, keys) = scan(text, span.clone(), None);
-        keys.iter().any(|key| key.path == [root])
-    };
-    let span = properties()
-        .filter(holds)
-        .or_else(|| fence("splat_payload").filter(holds))?;
-    Some((span, None))
+    let properties = text.strip_prefix("---\n").and_then(|t| t.find("\n---"));
+    let spans = [properties.map(|end| 4..end + 5), fence("splat_payload")];
+    let mut spans = spans.into_iter().flatten();
+    spans.find_map(|span| {
+        let lines = lines(text, span.clone());
+        let holds = lines.iter().any(|line| line.col == 0 && line.key == root);
+        holds.then_some((span, lines, false))
+    })
 }
 
 /// One replacement in the note.
@@ -174,58 +121,68 @@ fn change(
     path: &[&'static str],
     value: Option<&Value>,
 ) -> Option<(Range<usize>, String)> {
-    let (span, root) = data(text, path.first()?)?;
-    let (lines, keys) = scan(text, span.clone(), root);
-    // The byte after the last line under a key.
-    let end = |key: &Key| {
-        let under = lines[key.line + 1..].iter();
-        let under = under.take_while(|l| l.indent > key.col || (l.indent == key.col && l.row));
-        lines[key.line + under.count()].span.end
+    let (span, lines, own) = data(text, path.first()?)?;
+    let mut path = &path[usize::from(own)..];
+    // Go down the path to the deepest key that the note has.
+    let mut inside = 0..lines.len();
+    let mut above: Option<&Line> = None;
+    while let (Some((key, rest)), Some(first)) = (path.split_first(), lines[inside.clone()].first())
+    {
+        let below = &lines[inside.start + 1..inside.end];
+        if *key == "0" {
+            let next = below
+                .iter()
+                .position(|line| line.row && line.indent == first.indent);
+            inside.end = next.map_or(inside.end, |next| inside.start + 1 + next);
+        } else {
+            let mut here = inside.clone();
+            let found = here.find(|at| lines[*at].col == first.col && lines[*at].key == *key);
+            let Some(at) = found else { break };
+            let col = lines[at].col;
+            let under = lines[at + 1..inside.end].iter();
+            let under = under.take_while(|l| l.indent > col || (l.indent == col && l.row));
+            inside = at + 1..at + 1 + under.count();
+            above = Some(&lines[at]);
+        }
+        path = rest;
+    }
+    let end = match (lines[inside.clone()].last(), above) {
+        (Some(line), _) | (None, Some(line)) => line.span.end,
+        (None, None) => span.end,
     };
-    let written = |names: &[&str], value: &Value, col: usize, prefix: &str| {
-        let nested = names.iter().rev().fold(value.clone(), |value, name| {
+    let write = |path: &[&str], value: &Value, col: usize, prefix: &str| {
+        let nested = path.iter().rev().fold(value.clone(), |value, name| {
             Value::Mapping(std::iter::once(((*name).into(), value)).collect())
         });
         let yaml = serde_yaml_ng::to_string(&nested).ok()?;
-        let lines = yaml
-            .lines()
-            .map(|line| format!("{prefix}{:col$}{line}\n", ""));
+        let lines = yaml.lines();
+        let lines = lines.map(|line| format!("{prefix}{:col$}{line}\n", ""));
         Some(lines.collect::<String>())
     };
-    if let Some(key) = keys.iter().find(|key| key.path == path) {
-        let line = &lines[key.line];
-        let block = line.span.start..end(key);
-        let own_line = line.indent == key.col;
+    if !path.is_empty() {
+        // A new value goes after the last one under the key above it.
         let Some(value) = value else {
-            return own_line.then(|| (block, String::new()));
+            return Some((end..end, String::new()));
         };
-        let scalar = serde_yaml_ng::to_string(value).ok()?;
-        let scalar = scalar.trim_end();
-        let old = &text[key.value.clone()];
-        if !old.is_empty() && !scalar.contains('\n') && !old.starts_with(['|', '>']) {
-            return Some((key.value.clone(), scalar.to_owned()));
+        if above.is_some_and(|key| !key.value.is_empty()) {
+            return None;
         }
-        let names = &path[path.len() - 1..];
-        return Some((block, written(names, value, key.col, line.prefix)?)).filter(|_| own_line);
+        let col = lines[inside].first().map(|first| first.col);
+        let col = col.unwrap_or_else(|| above.map_or(0, |key| key.col + 2));
+        let prefix = above.or(lines.first()).map_or("", |line| line.prefix);
+        return Some((end..end, write(path, value, col, prefix)?));
     }
-    let Some(value) = value else {
-        return Some((span.start..span.start, String::new()));
+    let key = above?;
+    let old = &text[key.value.clone()];
+    if let Some(value) = value.filter(|_| !old.is_empty() && !old.starts_with(['|', '>'])) {
+        let scalar = serde_yaml_ng::to_string(value).ok()?;
+        if !scalar.trim_end().contains('\n') {
+            return Some((key.value.clone(), scalar.trim_end().to_owned()));
+        }
+    }
+    let words = match value {
+        Some(value) => write(&[key.key], value, key.col, key.prefix)?,
+        None => String::new(),
     };
-    // A new value goes after the last one under the nearest key that the note has.
-    let depth = (1..path.len()).rev();
-    let above = depth
-        .filter_map(|n| keys.iter().find(|key| key.path == path[..n]))
-        .next();
-    let depth = above.map_or(usize::from(root.is_some()), |key| key.path.len());
-    let child = keys
-        .iter()
-        .find(|k| k.path.len() == depth + 1 && k.path[..depth] == path[..depth]);
-    let col = child.map_or(above.map_or(0, |key| key.col + 2), |key| key.col);
-    let (at, line) = match above {
-        Some(key) if !key.value.is_empty() => return None,
-        Some(key) => (end(key), key.line),
-        None => (lines.last().map_or(span.end, |line| line.span.end), 0),
-    };
-    let prefix = lines.get(line).map_or("", |line| line.prefix);
-    Some((at..at, written(&path[depth..], value, col, prefix)?))
+    (!key.row).then_some((key.span.start..end, words))
 }

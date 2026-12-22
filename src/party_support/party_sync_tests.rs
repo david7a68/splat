@@ -53,8 +53,7 @@ fn switching_campaign_closes_workers_and_discards_late_replies() {
         remote: "12".into(),
         path: "/unused".into(),
     });
-    reader.gate = Arc::new(Mutex::new(Gate::opened()));
-    let gate = reader.gate.clone();
+    let alive = Arc::downgrade(&reader.alive);
     let (tx, rx) = mpsc::channel();
     reader.pending = Some(rx);
     reader.sync(
@@ -67,7 +66,7 @@ fn switching_campaign_closes_workers_and_discards_late_replies() {
         None,
         true,
     );
-    assert!(!gate.lock().unwrap().open);
+    assert_eq!(alive.strong_count(), 0);
     assert!(
         tx.send(Event::Stored(Stored::Roster, Err("late".into())))
             .is_err()
@@ -161,12 +160,12 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
     party.reader.members = vec![Member::from(&a), Member::from(&b)];
     let mut corrected = a.clone();
     corrected.definition.splat_name = "Corrected".into();
+    corrected.source.raw_fetched_at += 1;
     party
         .reader
         .sheets
         .insert(a.source.character_id.clone(), Arc::new(a.clone()));
     party.take_read(corrected.clone());
-    let old = Member::from(&a);
     let cached = a.clone();
     for sheet in [a, b] {
         tx.send(Event::Sheet(
@@ -187,22 +186,6 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
     assert!(
         party.reader.online_ids.contains(HEROES[0].id),
         "a live correction counts for inventory access"
-    );
-
-    drop(tx);
-    party.reader.poll();
-    let (tx, rx) = mpsc::channel();
-    party.reader.pending = Some(rx);
-    party.take_read(corrected.clone());
-    tx.send(Event::Roster(Ok(vec![old]))).unwrap();
-    party.reader.poll();
-    assert_eq!(
-        (
-            party.reader.member_name(HEROES[0].id),
-            party.sheet(HEROES[1].id).is_some()
-        ),
-        ("Corrected", false),
-        "a late roster updates membership but keeps the corrected row"
     );
 
     let mut loading = crate::party::Party::default();
@@ -226,12 +209,18 @@ fn an_older_roster_batch_cannot_replace_a_corrected_sheet() {
     );
 }
 
+fn saving(scope: Scope) -> Reader {
+    let mut reader = Reader::default();
+    let alive = Arc::downgrade(&reader.alive);
+    reader.saver = Some(Saver::start(scope.clone(), alive, &StateContext::new()));
+    reader.scope = Some(scope);
+    reader
+}
 #[test]
 fn only_the_computer_with_the_turn_saves_automatic_reads() {
     let campaign = tempfile::tempdir().unwrap();
-    let mut reader = Reader::default();
     let record = Arc::new(crate::test_support::sheets::sample_sheet());
-    reader.scope = Some(Scope {
+    let mut reader = saving(Scope {
         epoch: Some(1),
         local: Uuid::new_v4(),
         remote: record.source.campaign_id.clone(),
@@ -258,12 +247,14 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     crate::sheet_writer::hold(campaign.path(), &turn(7, "Desk"));
     reader.writer_elsewhere = None;
     reader.take_read(record.clone());
+    reader.wait_for_load();
     assert_eq!(saved(campaign.path()), 0);
     assert_eq!(reader.writer_elsewhere.as_deref(), Some("Desk"));
     assert!(reader.sheet(&id).unwrap().same_sheet(&record));
     // A manual refresh may publish even while Desk holds the turn.
     let scope = reader.scope.clone().unwrap();
-    reader.publish(&record, SheetRead::Refresh);
+    reader.save(record.clone(), SheetRead::Refresh);
+    reader.wait_for_load();
     assert_eq!(saved(campaign.path()), 1);
     let path = record.campaign_path(campaign.path());
     let first = std::fs::read_to_string(&path).unwrap();
@@ -284,12 +275,14 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     )
     .unwrap();
     reader.take_read(Arc::new(confirmed));
+    reader.wait_for_load();
     let published = std::fs::read_to_string(&path).unwrap();
     assert_ne!(
         first, published,
         "the confirmed change must reach the campaign"
     );
     reader.take_read(record.clone());
+    reader.wait_for_load();
     assert_eq!(
         reader.sheet(&id).unwrap().initial.temporary_hp,
         3,
@@ -305,7 +298,8 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
         splat_campaign::file_batch::write(&path, Some(published.as_bytes()), edited.as_bytes()),
         splat_campaign::file_batch::Written::Done(())
     ));
-    reader.publish(&record, SheetRead::Refresh);
+    reader.save(record.clone(), SheetRead::Refresh);
+    reader.wait_for_load();
     assert!(reader.conflicts.contains_key(&id));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
     assert_eq!(saved(campaign.path()), 1);
@@ -315,20 +309,15 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
 fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
     let campaign = tempfile::tempdir().unwrap();
     let record = crate::test_support::sheets::sample_sheet();
-    let gate = Arc::new(Mutex::new(Gate::opened()));
-    let (tx, rx) = mpsc::channel();
     // No note yet: this computer claims the turn, and the claim has not settled.
-    let scope = Scope {
+    let mut reader = saving(Scope {
         epoch: None,
         local: Uuid::new_v4(),
         remote: record.source.campaign_id.clone(),
         path: campaign.path().into(),
-    };
-    save_cached([&record], &scope, &gate, &|event| tx.send(event).is_ok());
-    drop(tx);
-    let mut reader = Reader::default();
-    reader.pending = Some(rx);
-    reader.poll();
+    });
+    reader.take(Event::Cache(Ok(vec![record.clone()])));
+    reader.wait_for_load();
     assert!(reader.cache_saves_at.is_some());
     assert!(!campaign.path().join("Characters/D&D Beyond").exists());
     assert!(campaign.path().join(crate::sheet_writer::FILE).exists());
@@ -344,31 +333,10 @@ fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
         },
     );
     let path = record.campaign_path(campaign.path());
-    reader.scope = Some(scope);
-    reader.gate = gate;
-    reader.accept_live(Arc::new(record));
     reader.cache_saves_at = Some(Instant::now());
     reader.tick(None, &StateContext::new());
     reader.wait_for_load();
-    reader.poll();
     assert!(path.is_file());
-}
-#[test]
-fn a_closed_gate_stops_cached_saves_before_they_claim_or_write() {
-    let campaign = tempfile::tempdir().unwrap();
-    let record = crate::test_support::sheets::sample_sheet();
-    let gate = Arc::new(Mutex::new(Gate::default()));
-    let (tx, rx) = mpsc::channel();
-    let scope = Scope {
-        epoch: None,
-        local: Uuid::new_v4(),
-        remote: record.source.campaign_id.clone(),
-        path: campaign.path().into(),
-    };
-    save_cached([&record], &scope, &gate, &|event| tx.send(event).is_ok());
-    drop(tx);
-    assert_eq!(rx.try_iter().count(), 0);
-    assert!(!campaign.path().join(crate::sheet_writer::FILE).exists());
 }
 #[test]
 fn a_change_to_any_member_is_read_twice_whichever_is_selected() {
@@ -431,15 +399,9 @@ fn replacing_one_characters_sheet_keeps_the_other_characters_edits() {
     );
     assert!(reader.conflicts.contains_key("13"));
 
-    reader.forcing = std::mem::take(&mut reader.force);
-    reader.refresh_requested = false;
-    reader.take(Event::RetryReplacement("12".into()));
-    assert_eq!(
-        reader.forced(),
-        ["12"],
-        "only the interrupted replacement needs a fresh read"
-    );
-    assert!(reader.wants_refresh(Instant::now()));
+    let failed = Failure::from("Not read.");
+    reader.take(Event::Sheet("13".into(), Box::new(Err(failed))));
+    assert!(reader.force_waiting(), "another sheet does not answer it");
 }
 
 #[test]

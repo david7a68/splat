@@ -1,5 +1,6 @@
 use super::*;
 use reqwest::Method;
+use serde_json::json;
 use splat::character::EntitySnapshot;
 use wire::*;
 fn remote() -> Remote {
