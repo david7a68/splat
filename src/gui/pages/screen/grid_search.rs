@@ -56,10 +56,10 @@ pub(super) fn dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let grid = match &root.pages.screen.grid_search.as_ref()?.dest {
-        Destination::Tile(key, _) => key.grid.clone(),
-        Destination::NewTile(grid) => grid.clone(),
+        Destination::Tile(key, _) => root.app.screen.tile(key).map(|_| key.grid.clone()),
+        Destination::NewTile(grid) => Some(grid.clone()),
     };
-    if !acts_on(root, &grid, true) {
+    if !grid.is_some_and(|grid| acts_on(root, &grid, true)) {
         root.pages.screen.grid_search = None;
         return None;
     }

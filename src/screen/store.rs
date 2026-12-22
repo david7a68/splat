@@ -243,8 +243,8 @@ pub struct DmScreen {
     follow: Follow,
     revision: Revised<u64>,
     pub acts: Acts<DmScreen>,
-    /// The tab that an Undo shows again. The page takes it.
-    pub select: Option<Selection>,
+    /// The tab that an Undo shows again, and whether the Undo put it back. The page takes it.
+    pub select: Option<(TileKey, Option<String>, bool)>,
 }
 
 impl Default for DmScreen {
@@ -486,6 +486,11 @@ impl DmScreen {
             Err(why) => return Err(format!("Splat could not put DM screen.json back. {why}")),
             Ok(()) => {}
         }
+        let shows = shows.map(|(key, tab)| {
+            let shown = tab.as_ref().map(|tab| key.with(tab));
+            let restored = shown.is_some_and(|key| self.tab(&key).is_none());
+            (key, tab, restored)
+        });
         let mut next = self.read.clone().map_err(|why| why.headline())?;
         match was {
             Was::Name(name) => next.grid_mut(id)?.name.clone_from(name),

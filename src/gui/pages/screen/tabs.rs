@@ -348,7 +348,7 @@ pub(super) fn strip(
     let control = kit::IconButton::SIZE;
     let share = (width - marks_width(tile)) / count.max(1) as f32;
     let fits = count <= 4 && share >= MIN_TARGET + S * 2.;
-    let arrows = !fits && width >= control * 3. + MIN_TARGET + S * 2.;
+    let arrows = !fits && width >= control * 2. + MIN_TARGET + S * 2. + XS;
     if fits {
         handle.set_offset(Default::default());
         state.revealed = None;

@@ -1,4 +1,5 @@
 //! The DM screen page: tiles on a grid of 12 columns, the band under them, and their keys.
+use crate::design::acts::Acts;
 use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::rests::AskedIn;
@@ -135,12 +136,22 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     root.app.sessions.gv_composing(session);
     root.pages.screen.composing = composing;
     follow(root);
-    if let Some((tile, tab)) = root.app.screen.select.take()
+    if let Some((tile, tab, restored)) = root.app.screen.select.take()
+        && (restored || !shows_kept_tab(root, &tile))
         && tabs::can_leave(root, &tile, window, cx)
     {
         select_tab(root, &tile, tab, window, cx);
     }
     settings::open_draft(root, window, cx);
+}
+
+/// Whether the tab that the DM chose is still in the tile.
+fn shows_kept_tab(root: &SplatRoot, key: &TileKey) -> bool {
+    let campaign = root.app.campaigns.active_id();
+    let kept = campaign.and_then(|campaign| root.app.screen_kept.tab(campaign, key));
+    let tile = root.app.screen.tile(key);
+    tile.zip(kept)
+        .is_some_and(|(tile, kept)| tile.tab(kept).is_some())
 }
 
 /// Match the page's state to the campaign and to the file as read.
@@ -230,7 +241,14 @@ fn on_grid<E: ?Sized + 'static>(
 /// The answer of an act on the file. The page shows the reason of a refusal.
 fn taken<T>(root: &mut SplatRoot, result: Result<T, String>) -> Option<T> {
     match result {
-        Ok(done) => Some(done),
+        Ok(done) => {
+            let acts = &mut root.app.screen.acts;
+            let refusal = acts.newest_first().find(|act| Acts::is_refusal(act));
+            if let Some(id) = refusal.map(|act| act.id) {
+                acts.dismiss(id);
+            }
+            Some(done)
+        }
         Err(why) => {
             root.app.screen.acts.refuse(why);
             None
@@ -751,7 +769,7 @@ fn unreadable(
 
 fn words_of(fault: &screen::Unreadable) -> String {
     match fault.line {
-        Some(line) => format!("{} line {line}: {}", screen::FILE, fault.reason),
+        Some(line) => format!("{} · line {line}: {}", screen::FILE, fault.reason),
         None => format!("{}: {}", screen::FILE, fault.reason),
     }
 }
@@ -898,15 +916,18 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         return None;
     }
     let row = Density::Read.control() + S;
+    // Older results open over the bottom of the grid. No tile moves.
+    let over = lines.len() > 2;
     let content = kit::scroll::fitting_column_with(
         "screen-result-scroll",
         &root.pages.screen.result_scroll,
-        kit::v_flex().gap(S).pt(S).children(lines),
+        kit::v_flex().gap(S).pt(S).px(XS).children(lines),
     );
     let name = "DM screen results";
     let footer = kit::v_flex()
         .flex_none()
         .max_h(row * 4. + S * 2.)
+        .mx(-XS)
         .pb(S)
         .border_t(theme::HAIRLINE_WIDTH)
         .border_color(colors().hairline)
@@ -914,7 +935,14 @@ fn footer(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElemen
         .role(gpui::Role::Group)
         .aria_label(name)
         .child(content);
-    Some(kit::target(footer, name).into_any_element())
+    let footer = kit::target(footer, name);
+    if !over {
+        return Some(footer.into_any_element());
+    }
+    let footer = footer.absolute().bottom_0().left_0().right_0();
+    let footer = footer.bg(colors().page).occlude();
+    let room = div().relative().flex_none().h(row * 2. + S);
+    Some(room.child(footer).into_any_element())
 }
 
 /// The boxes of a grid's tiles at its full size, and its height.

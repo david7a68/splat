@@ -1334,7 +1334,7 @@ pub(super) fn key(
     }
     let now = source(root, &section.target, None);
     if matches!(now, Ok(now) if !now.editable) {
-        let why = "This section is read-only. Open the note in Lookup to edit it.";
+        let why = "This section is read-only. Open the note in Lookup.";
         root.app.screen.acts.refuse(why);
         cx.notify();
     } else {

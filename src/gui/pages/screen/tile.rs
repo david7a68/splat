@@ -8,7 +8,7 @@ use gpui::{
     Pixels, SharedString, Styled, Window, div, prelude::*, px,
 };
 use kit::WithTooltip as _;
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 pub(crate) use crate::screen::TabKey;
 
@@ -161,7 +161,7 @@ fn title_width(window: &Window, title: &Title) -> Pixels {
 }
 
 /// The width of a control in the title line, with its gap.
-const CONTROL: Pixels = px(24.0 + crate::design::S);
+const CONTROL: Pixels = px(28.0 + crate::design::S);
 
 pub(super) fn render(
     root: &mut SplatRoot,
@@ -183,10 +183,13 @@ pub(super) fn render(
     let active = super::selected(root, key, tile);
     let active = active.map(|tab| (key.with(&tab.id), tab.kind.clone()));
     let kind = active.as_ref().map(|(_, kind)| kind);
-    let title = kind.map_or_else(|| tile.title(), |kind| super::live_title(root, kind));
     let focus = root.pages.screen.tile(key, cx).focus.clone();
     let focused = focus.contains_focused(window, cx);
     let has_strip = tile.tabs.len() > 1;
+    let title = match kind.filter(|_| !has_strip) {
+        Some(kind) => super::live_title(root, kind),
+        None => tile.title(),
+    };
     let (width, height) = (px(rect.width), px(rect.height));
     let line = width - theme::SCROLL_BAR_WIDTH;
     let title_width = match has_strip {
@@ -668,6 +671,7 @@ pub(super) struct RowControls {
     key: TabKey,
     name: String,
     link: Option<FocusHandle>,
+    linked: Cell<bool>,
 }
 
 impl RowControls {
@@ -680,6 +684,7 @@ impl RowControls {
         cx: &mut Context<SplatRoot>,
     ) -> Option<AnyElement> {
         let focus = self.link.clone()?;
+        self.linked.set(true);
         let link = kit::Link::object(row_id("link", &self.name), words, to);
         let link = link
             .cut()
@@ -747,6 +752,7 @@ pub(super) fn rows(
                 key: key.clone(),
                 name: String::new(),
                 link: None,
+                linked: Cell::default(),
             };
             let content = row(root, at, &controls, window, cx).content;
             let line = kit::v_flex().h(*height).flex_none().justify_center();
@@ -773,6 +779,7 @@ pub(super) fn rows(
             key: key.clone(),
             name: format!("{element}-{}", ids[at]),
             link: Some(handles[2].clone()),
+            linked: Cell::default(),
         };
         let given = row(root, at, &controls, window, cx);
         row_element(
@@ -901,7 +908,7 @@ fn row_element(
     let drawn = [
         true,
         given.button.is_some(),
-        true,
+        controls.linked.get(),
         !given.asides.is_empty(),
         given.asides.len() > 1,
     ];
