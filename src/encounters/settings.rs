@@ -807,14 +807,12 @@ impl Encounters {
             return;
         };
         self.settings.edited(label);
-        let words = design::outcome::discarded_draft(label);
+        let words = design::discarded_draft(label);
         let undo = format!("Undo discard of {}", label.to_lowercase());
-        self.settings
-            .acts
-            .done(label, words.as_str(), undo, move |world| {
-                world.settings.folders.0.insert(label.into(), edit.clone());
-                Ok(())
-            });
+        self.settings.acts.done(label, words, undo, move |world| {
+            world.settings.folders.0.insert(label.into(), edit.clone());
+            Ok(())
+        });
     }
 
     pub fn folder_notes(&mut self, kind: CombatFolder, active: &Campaign) -> Vec<Note> {

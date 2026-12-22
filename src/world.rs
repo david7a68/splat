@@ -998,7 +998,6 @@ pub fn start_fight(item: &Item, index: &ContentIndex) -> Option<StartFight> {
             name: entry.name.clone(),
             creature: index
                 .world_target(entry, "creature")
-                .filter(|at| index.items[*at].entry.kind == "creature")
                 .map(|at| index.items[at].entry.id),
             npc: true,
         });
@@ -1196,7 +1195,7 @@ fn campaign_template<'a>(index: &'a ContentIndex, kind: &WorldType) -> Option<&'
         return None;
     }
     index
-        .world_lists()
+        .world_lists
         .templates
         .get(&type_label(kind).to_ascii_lowercase())
         .map(String::as_str)
@@ -1345,7 +1344,7 @@ fn note_fault(at: usize, index: &ContentIndex) -> Option<String> {
         Some(link_problem_words(&problems))
     } else {
         let stem = renamed_file(item, index)?;
-        Some(match index.shares_name(at) {
+        Some(match index.shared_folder(at).is_some() {
             true => format!("File name differs · {stem}.md"),
             false => "File name differs".into(),
         })
@@ -1364,7 +1363,11 @@ impl NoteFaults {
     pub fn of(index: &ContentIndex) -> Self {
         let mut faults = Self::default();
         let mut rows = HashMap::new();
-        for &(at, _) in index.world_groups("").values().flatten() {
+        for &(at, _) in index
+            .world_groups_filtered("", &Default::default())
+            .values()
+            .flatten()
+        {
             rows.insert(at, faults.notes);
             faults.notes += 1;
             if let Some(fault) = note_fault(at, index) {

@@ -3,7 +3,7 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
-use super::{EntryView, Source, index_links, title_with_art};
+use super::{EntryView, Source, title_with_art};
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::gui::kit::link_card::WAIT;
@@ -40,7 +40,7 @@ fn show(shell: &mut Shell, width: f32, entries: Vec<Entry>) -> (ScrollHandle, Op
     let words = crate::design::memo::Revised::new(()).revision();
     let preview: Preview = Rc::new(move |root, _, cx| {
         let index = root.app.lookup.index();
-        let links = index.map_or_else(|| Arc::new(NoLinks) as Arc<dyn Links>, index_links);
+        let links = index.map_or_else(|| Arc::new(NoLinks) as Arc<dyn Links>, |index| index as _);
         let reader = div().id("entry-column").w(px(width)).h_full();
         let mut reader = reader.overflow_y_scroll().track_scroll(&column);
         for entry in &entries {
@@ -406,46 +406,12 @@ fn the_reader_hides_storage_and_machine_lines() {
     }
 }
 
-/// A followed entry link opens its entry by id and file in the index at the press (World,
-/// Lookup and the Run use `EntryLink::place_in`): after a reload that deleted a note before it,
-/// the same note; a note whose file is no longer the link's, nothing.
-#[test]
-fn an_entry_link_finds_its_entry_by_id_and_file() {
-    use crate::lookup::ContentIndex;
-    let dir = tempfile::tempdir().unwrap();
-    let campaign = crate::persistence::Campaign::local(uuid::Uuid::new_v4(), "Sample", dir.path());
-    for name in ["Amber Gate", "Cinder Well"] {
-        crate::world::create_entry(&campaign, name, &crate::world::WorldType::LOCATION).unwrap();
-    }
-    let drawn = ContentIndex::load(&[], Some(&campaign)).unwrap();
-    let named = |index: &ContentIndex, name: &str| {
-        index
-            .items
-            .iter()
-            .position(|item| item.entry.name == name)
-            .expect(name)
-    };
-    let cinder = &drawn.items[named(&drawn, "Cinder Well")].entry;
-    let link = super::EntryLink {
-        id: cinder.id,
-        path: cinder.path.clone(),
-        owner: None,
-    };
-    let amber = &drawn.items[named(&drawn, "Amber Gate")].entry;
-    std::fs::remove_file(dir.path().join(&amber.path)).unwrap();
-    let now = ContentIndex::load(&[], Some(&campaign)).unwrap();
-    let at = link.place_in(&now).expect("the same note");
-    assert_eq!(now.items[at].entry.name, "Cinder Well");
-    let moved = super::EntryLink {
-        path: "Locations/Elsewhere.md".into(),
-        ..link
-    };
-    assert_eq!(moved.place_in(&now), None, "another file opens nothing");
-}
-
+/// A printed die rolls itself: each damage link of a card holds the dice and the type that its
+/// words print.
 #[test]
 fn combat_saves_distinguish_targets_from_independent_rolls() {
     use crate::rolls::{link_label, plain};
+    use splat::content::dice_text::plain_dice;
     let ctx = crate::state_context::StateContext::new();
     let text = |source: &str| {
         let chips = plain::actions_of(source);
@@ -460,4 +426,35 @@ fn combat_saves_distinguish_targets_from_independent_rolls() {
     );
     assert!(claw.contains("[+4]"), "{claw}");
     assert!(claw.contains("DC 10 ([Choose a target]"), "{claw}");
+    let two = "Bite. Melee Attack Roll: +5, reach 5 ft. Hit: 7 (2d6) Piercing damage. A wet target takes 3 (1d6) Cold damage plus 2 (1d4) Acid damage.".to_owned();
+    let index = crate::lookup::ContentIndex::load(&[], None).unwrap();
+    let creatures = index.items.iter().map(|item| &item.entry);
+    let creatures = creatures.filter(|entry| entry.kind == "creature");
+    let mut damage = 0;
+    for body in creatures.map(|entry| entry.body.to_string()).chain([two]) {
+        for (_, chip) in plain::actions_of(&body).iter() {
+            let words = super::combat::action_text(&ctx, chip, link_label(&chip.link));
+            for (at, _) in words.match_indices("](<splat-roll:") {
+                let shown = &words[words[..at].rfind('[').unwrap() + 1..at];
+                let (link, after) = words[at + 3..].split_once(">)").unwrap();
+                let Some(RollLink::Damage { parts, .. }) = RollLink::from_destination(link) else {
+                    continue;
+                };
+                let dice = shown.split_once('(').map_or(shown, |(_, dice)| dice);
+                assert_eq!(
+                    parts[0].dice,
+                    plain_dice(dice).trim_end_matches(')'),
+                    "{words}"
+                );
+                let kind = parts[0].kind.iter().flat_map(|kind| kind.split(' ')).next();
+                let kind = kind.map_or("damage".into(), str::to_lowercase);
+                assert!(
+                    after.trim_start().to_lowercase().starts_with(&*kind),
+                    "{words}"
+                );
+                damage += 1;
+            }
+        }
+    }
+    assert!(damage > 500, "{damage}");
 }

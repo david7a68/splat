@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|(_, item)| item.entry.kind == "creature")
     {
         let entry = &item.entry;
-        let owner = match index.folder_of(at) {
+        let owner = match index.items[at].folder {
             Folder::Package(id) => names.get(&id).copied(),
             Folder::Builtin | Folder::Campaign => None,
         }

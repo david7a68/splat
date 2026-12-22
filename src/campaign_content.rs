@@ -481,7 +481,7 @@ fn package_count(ticked: usize, required: usize, total: usize, whole: bool) -> S
             _ => format!("{choice} · {}", design::count(total, "entry", "entries")),
         };
     }
-    let mut detail = design::outcome::chosen_count(ticked.saturating_sub(required), total, "");
+    let mut detail = design::chosen_count(ticked.saturating_sub(required), total, "");
     if required > 0 {
         detail.push_str(&format!(
             " · {}",

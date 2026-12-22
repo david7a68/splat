@@ -991,7 +991,7 @@ fn party_sync_editor() {
     });
     assert!(follow_up.is_none(), "Party never replays the lost rest");
     read_sheet(&mut shell);
-    shell.click(crate::design::outcome::DISMISS_NAME);
+    shell.click("Dismiss this message");
     shell.click("Short rest…");
     shell.expect_words("This spends no Hit Dice.");
     shell.replace_in("Fighter (d10)", "12");

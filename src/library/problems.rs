@@ -175,7 +175,7 @@ impl Loaded {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let broken = &mut *broken;
-        let generation = index.map(|index| index.link_generation());
+        let generation = index.map(|index| index.link_generation);
         if broken.generation != generation {
             match index
                 .zip(broken.generation)

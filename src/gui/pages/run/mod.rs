@@ -350,7 +350,7 @@ fn loses_draft(root: &SplatRoot) -> bool {
             .recovery
             .campaign
             .as_ref()
-            .is_none_or(|file| file.drafts.changed() || file.drafts.invalid())
+            .is_none_or(|file| file.drafts.changed())
 }
 
 fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {

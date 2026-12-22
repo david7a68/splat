@@ -12,6 +12,12 @@ const KIND_TAGS: [&str; 5] = [
     " [hazard]",
 ];
 
+/// One Latin letter is in almost every text, so it finds names. Another script can have a word
+/// of one character.
+fn one_letter(words: &str) -> bool {
+    words.len() == 1
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Hit {
     Entry(usize),
@@ -131,8 +137,7 @@ impl Snapshot {
         } else if query.is_empty() {
             Vec::new()
         } else {
-            // One letter is in almost every text. It finds names and the World's own words.
-            let entries = index.ranked(&query, query.chars().nth(1).is_some());
+            let entries = index.ranked(&query, !one_letter(&query));
             let notes = self.written.ranks(&Typed::new(&query));
             let title = notes.first().map(|(rank, _)| *rank);
             new_name = title != Some(Rank::typed(0)) && !index.names_exactly(&query);
@@ -149,8 +154,7 @@ impl Snapshot {
                 && matches!(index.items[*at].name_match(text), Some((0, _))))
         };
         Matches {
-            ambiguous: index.shared_link_name(text)
-                && hits.iter().take(2).filter(named).count() == 2,
+            ambiguous: index.shared_link_name(text) && hits.iter().filter(named).nth(1).is_some(),
             made: next_made(),
             terms: matching::search_terms(text, false),
             source: self,
@@ -186,7 +190,7 @@ impl ContentIndex {
     pub fn world_files(&self, words: &str) -> Vec<usize> {
         let query = Query::parse(words);
         let name = query.text.trim().to_lowercase();
-        let mut rows = if !query.filtered() && name.chars().count() == 1 {
+        let mut rows = if !query.filtered() && one_letter(&name) {
             self.first(self.names_starting(&name), usize::MAX)
         } else {
             self.filtered_hits(&query)
@@ -216,8 +220,7 @@ impl ContentIndex {
         }
         let lower = value.trim().to_lowercase();
         let path = lower.strip_suffix(".md");
-        let named = self.tables.link_names.get(path.unwrap_or(&lower))?;
-        let mut found = named.iter().copied().filter(|at| {
+        let mut found = self.named_items(path.unwrap_or(&lower)).filter(|at| {
             self.filter_options(op).place(at).is_some()
                 && (path.is_none() || self.items[*at].entry.path.to_lowercase() == lower)
         });
@@ -304,9 +307,7 @@ impl ContentIndex {
             let item = &self.items[at];
             for (n, (heading, _)) in item.headings().iter().enumerate() {
                 let rank = typed.name(&heading.to_lowercase());
-                if let Some(rank) = rank.filter(|rank| !rank.typo) {
-                    hits.push((rank, true, Hit::Heading(at, n)));
-                }
+                hits.extend(rank.map(|rank| (rank, true, Hit::Heading(at, n))));
             }
             if item.searched() {
                 hits.push((rank, false, hit));
@@ -317,15 +318,9 @@ impl ContentIndex {
     }
 
     pub(crate) fn names_exactly(&self, query: &str) -> bool {
-        let named = |at: &usize| matches!(self.items[*at].name_match(query), Some((0, _)));
-        let tagged = |tag| self.tables.by_lower.contains_key(&format!("{query}{tag}"));
-        self.tables.by_lower.contains_key(query)
-            || self
-                .tables
-                .link_names
-                .get(query)
-                .is_some_and(|rows| rows.iter().any(named))
-            || KIND_TAGS.into_iter().any(tagged)
+        let named = |at: usize| matches!(self.items[at].name_match(query), Some((0, _)));
+        let tagged = |tag| self.titled(&format!("{query}{tag}")).next().is_some();
+        self.named_items(query).any(named) || KIND_TAGS.into_iter().any(tagged)
     }
 
     pub fn search(&self, query: &str) -> Vec<usize> {
@@ -334,7 +329,7 @@ impl ContentIndex {
             return self.filtered_hits(&parsed);
         }
         let query = query.trim().to_lowercase();
-        self.searched(self.ranked(&query, query.chars().nth(1).is_some()))
+        self.searched(self.ranked(&query, !one_letter(&query)))
     }
 
     /// The search by names and World words only.
@@ -379,19 +374,23 @@ impl ContentIndex {
 
     /// The items with a name or alias that starts with `prefix`. An exact name is `false`.
     fn names_starting(&self, prefix: &str) -> Vec<(bool, Origin, usize)> {
-        let starts = &self.tables.starts;
-        let from = starts.partition_point(|(name, _)| name.as_str() < prefix);
+        let names = self.tables.names.range(prefix.to_owned()..);
+        let names = names.take_while(|(name, _)| name.starts_with(prefix));
         let mut found = BTreeMap::new();
-        for (name, at) in starts[from..]
-            .iter()
-            .take_while(|(name, _)| name.starts_with(prefix))
-        {
-            let partial = found.entry(*at).or_insert(true);
-            *partial &= name != prefix;
+        for (name, &at) in names.flat_map(|(name, rows)| rows.iter().map(move |at| (name, at))) {
+            let item = &self.items[at];
+            let aliases = || world::aliases(&item.entry).into_iter();
+            if item.note_role() != Some(Role::Transcript)
+                && (item.lower == *name
+                    || item.in_world() && aliases().any(|alias| alias.to_lowercase() == *name))
+            {
+                let partial = found.entry(at).or_insert(true);
+                *partial &= name != prefix;
+            }
         }
         let found = found.into_iter();
         found
-            .map(|(at, partial)| (partial, self.items[at].origin(), at))
+            .map(|(at, partial)| (partial, self.items[at].origin, at))
             .collect()
     }
 
@@ -405,7 +404,7 @@ impl ContentIndex {
                 *rank = bodies.remove(at).map_or(*rank, |body| body.min(*rank));
             }
             let bodies = bodies.into_iter();
-            found.extend(bodies.map(|(at, rank)| (rank, self.items[at].origin(), at)));
+            found.extend(bodies.map(|(at, rank)| (rank, self.items[at].origin, at)));
         }
         found.sort_unstable_by(|a, b| self.compare_hits(a, b));
         found
@@ -438,11 +437,7 @@ impl ContentIndex {
             let name = item.name_rank(typed);
             let section = || item.section.label().to_lowercase() == query;
             let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
-            Some((
-                typed.with_text(name, &item.lower_body, 7)?,
-                item.origin(),
-                at,
-            ))
+            Some((typed.with_text(name, &item.lower_body, 7)?, item.origin, at))
         });
         found.collect()
     }
