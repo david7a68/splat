@@ -1,0 +1,154 @@
+//! The Lookup tile: the window's one Lookup, in the grid in place of the side panel.
+use super::*;
+use crate::gui::pages::reader::entry::assert_quiet_frame;
+use crate::lookup::{Place, SEARCH_NAME};
+
+#[test]
+fn the_lookup_tile_is_the_windows_lookup() {
+    let mut shell = at("screen-lookup", SIZES[1]);
+    playing(&mut shell);
+    shell.expect_index();
+    let look = tile(&mut shell, "Lookup");
+    shell.expect_lookup(Place::Tile, "the built-in grid has it");
+    shell.press("ctrl-k");
+    shell.expect_tile_focus("lookup", "Ctrl+K gives the tile the keyboard");
+    assert!(
+        !side_panel(&mut shell) && !shell.lookup_open(),
+        "no panel opens"
+    );
+    shell.type_text("goblin");
+    let goblin = shell.lookup_entry_name().expect("the best match opens");
+    assert_quiet_frame(&mut shell, "the Lookup tile");
+    shell.capture("screen-lookup__01-entry__1920x1080");
+    shell.press("f6 ctrl-k");
+    shell.type_text("minion");
+    assert_eq!(shell.lookup_query(), "minion", "Ctrl+K selects the search");
+    let minion = shell.lookup_entry_name().unwrap();
+
+    // Back and Forward: the tile's own buttons, Alt+Left, and the mouse over the tile.
+    let other = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let mut entries = index.items.iter().map(|item| &item.entry);
+        entries.find(|entry| entry.name == "Ashfall").unwrap().id
+    });
+    shell.update_app(|app| app.lookup.open_id(other));
+    shell.click("id:lookup-tile-back");
+    shell.expect_entry(&minion, "the tile's Back");
+    shell.click("id:lookup-tile-forward");
+    shell.expect_entry("Ashfall", "the tile's Forward");
+    shell.press("alt-3 alt-left");
+    shell.expect_entry(&minion, "Alt+Left is Lookup's Back in the tile");
+    let title = gpui::point(look.left() + px(40.), look.top() + px(12.));
+    let forward = gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward);
+    shell.button_at(title, forward, Modifiers::default());
+    shell.expect_entry("Ashfall", "the side button over the tile steps Lookup");
+    assert_eq!(shell.page(), Page::Screen, "not the window");
+
+    // Trackers show in the same tile, and Lookup comes back with its entry.
+    shell.press("ctrl-t");
+    assert!(shell.trackers_open() && !side_panel(&mut shell));
+    shell.press("ctrl-t escape");
+    shell.expect_entry(
+        "Ashfall",
+        "Ctrl+T again goes back, and Escape closes nothing",
+    );
+    shell.click("id:nav-trackers");
+    shell.click("id:nav-lookup");
+    assert!(!shell.trackers_open() && !side_panel(&mut shell));
+    shell.expect_lookup(Place::Tile, "the rail's Lookup is the tile");
+
+    // Arrange shows the entry only. The shortcuts offer a way back to Play.
+    shell.click("Arrange");
+    shell.expect_lookup(Place::Arranged, "a preview");
+    assert!(painted_in(&mut shell, "Lookup").contains("Ashfall"));
+    shell.expect_no_target("id:lookup-tile-back", "the preview has no Back");
+    shell.press("ctrl-k");
+    shell.expect_unclipped("Done and open Lookup");
+    shell.press("ctrl-t");
+    assert!(!shell.trackers_open() && !side_panel(&mut shell));
+    shell.click("Done and open Trackers");
+    assert!(shell.trackers_open() && !arranging(&mut shell));
+    assert_ne!(goblin, minion);
+}
+
+#[test]
+fn lookup_follows_the_grid_and_the_page() {
+    let mut shell = playing_screen("screen-lookup-grids", SIZES[1], LOOKUP_GRIDS);
+    shell.expect_index();
+    shell.press("ctrl-k");
+    shell.type_text("goblin");
+    let goblin = shell.lookup_entry_name().expect("an entry");
+    shell.press("ctrl-2");
+    shell.expect_lookup(Place::Closed, "no tile, no panel");
+    shell.press("ctrl-k");
+    shell.expect_lookup(Place::Panel, "Ctrl+K opens the panel");
+    assert_eq!(shell.lookup_query(), "goblin", "with the tile's search");
+    shell.expect_entry(&goblin, "and its entry");
+    shell.press("ctrl-1");
+    shell.expect_lookup(Place::Tile, "the tile's grid");
+    assert!(!side_panel(&mut shell), "has no panel");
+    shell.press("ctrl-2");
+    shell.expect_lookup(Place::Panel, "the panel comes back as the DM left it");
+    shell.press("ctrl-k ctrl-k");
+    shell.expect_lookup(Place::Closed, "from inside it, Ctrl+K closes it");
+    shell.press("ctrl-1");
+    shell.click("Session");
+    shell.expect_lookup(Place::Closed, "no panel on another page");
+    shell.click("DM screen");
+    assert_eq!(shell.lookup_query(), "goblin");
+    shell.expect_entry(&goblin, "the search and the entry stay");
+
+    // A found session note keeps its reading place when Lookup changes its host.
+    new_session(&mut shell);
+    let line = |at| format!("Line {at}: the ferry waits at the Quillback ford.\n\n");
+    let long: String = (1..=80).map(line).collect();
+    load_session(&mut shell, &format!("# Session\n\n{long}"));
+    shell.press("ctrl-2 ctrl-1");
+    shell.update_and_notify(|root| root.app.lookup.set_query("quillback"));
+    let scroll = |shell: &mut Shell| {
+        shell.read(|root| root.pages.lookup.written.as_ref().unwrap().scroll.clone())
+    };
+    scroll(&mut shell).set_offset(gpui::point(px(0.), px(-240.)));
+    shell.update_and_notify(|_| {});
+    shell.press("ctrl-2 ctrl-k");
+    shell.expect_lookup(Place::Panel, "the found note is in the panel");
+    assert_eq!(scroll(&mut shell).offset().y, px(-240.));
+    let work = || crate::gui::pages::lookup::FOUND_LINES.get();
+    let before = work();
+    shell.update(|_, _, cx| cx.notify());
+    assert_eq!(work(), before, "an unchanged frame reads no words");
+    shell.capture("screen-lookup-grids__01-panel__1920x1080");
+}
+
+#[test]
+fn a_second_lookup_tile_says_so_and_can_go() {
+    const TWO: &str = r#"{ "version": 2, "grids": [ { "id": "t", "name": "Table", "tiles": [
+        { "id": "look", "col": 0, "row": 0, "cols": 4, "rows": 6, "tabs": [{ "id": "view", "kind": "lookup" }] },
+        { "id": "more", "col": 4, "row": 0, "cols": 8, "rows": 8, "tabs": [
+            { "id": "second", "kind": "lookup" }, { "id": "other", "kind": "party" }] } ] } ] }"#;
+    let small = crate::gui::WINDOW_MIN_SIZE;
+    let mut shell = playing_screen("screen-lookup-second", small, TWO);
+    shell.expect_index();
+    shell.press("ctrl-k");
+    shell.type_text("goblin");
+    shell.expect_tile_focus("look", "the first tile is the live one");
+    shell.press("down down down");
+    shell.expect_unclipped("id:lookup-result-3");
+    let words = "This grid has another Lookup tile. A grid shows one.";
+    shell.expect_painted(words, "the second says so");
+    let chosen = shell.lookup_entry_name().unwrap();
+    let file = shell.screen_file();
+    shell.click("Remove this tab");
+    shell.expect_unclipped("Tab actions for Party");
+    shell.click("Undo remove tab “Lookup”");
+    file.expect_bytes(TWO.as_bytes(), "Undo gives the exact bytes back");
+
+    let alone = TWO.replace(r#", { "id": "other", "kind": "party" }"#, "");
+    write_screen(&mut shell, &alone);
+    shell.click("Remove this tile");
+    shell.expect_absent(words, "the second tile is gone");
+    shell.click("Undo remove tile “Lookup”");
+    file.expect_bytes(alone.as_bytes(), "its Undo");
+    shell.expect_entry(&chosen, "the live tile keeps its entry");
+    assert!(shell.lookup_query() == "goblin" && shell.has_target(SEARCH_NAME));
+}

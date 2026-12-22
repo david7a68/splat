@@ -9,7 +9,7 @@ use crate::trackers::ActionRef;
 use crate::trackers::view::{Asked, QuickAction};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div};
 
-pub(crate) const NONE_CHOSEN: &str = "No quick actions chosen";
+const NONE_CHOSEN: &str = "No quick actions chosen";
 
 fn more_line(chosen: usize) -> Option<String> {
     let more = chosen.checked_sub(QUICK_MOST + 1)? + 1;
