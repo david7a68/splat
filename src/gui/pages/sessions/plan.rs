@@ -289,6 +289,16 @@ pub(super) fn render(
     let rests = rests.into_iter().flatten().map(|(_, line)| line);
     let rests = rests.collect::<Vec<_>>();
     let mut footer = footer::lines(history, &plan_scope(), lines, on_press, cx);
+    if root.app.sessions.group_session == root.app.sessions.gv_selected() {
+        footer.extend(kit::acts(
+            "plan-group-discard",
+            &plan_scope(),
+            root.app.encounters.group_discard_in_plan(),
+            cx,
+            |root| &mut root.app.encounters,
+            |page| &mut page.acts,
+        ));
+    }
     footer.extend(timeline::file_messages(root, cx));
     let session = root.app.sessions.selected();
     let mine = root.app.timeline.acts_in(session).map(|act| act.id);

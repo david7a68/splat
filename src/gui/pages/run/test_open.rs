@@ -62,7 +62,7 @@ pub(crate) fn start(shell: &mut Shell, path: &str) {
             .expect("the fixture’s campaign");
         let modules = root.app.campaigns.modules().to_vec();
         root.app.encounters.refresh_now(&campaign, &modules);
-        root.app.encounters.run_path(path, &campaign, &modules);
+        root.app.encounters.run_path(path, &campaign).unwrap();
         root.show_page(Page::Run, cx);
     });
     assert!(

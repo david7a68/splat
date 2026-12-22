@@ -20,9 +20,8 @@ fn tonight(name: &str, window: (f32, f32)) -> Shell {
     for name in [RUN, SHRINE] {
         shell.update_and_notify(|root| {
             let campaign = root.app.campaigns.active_campaign().unwrap();
-            let modules = root.app.campaigns.modules().to_vec();
             let path = planned_path(root, name);
-            root.app.encounters.run_path(&path, &campaign, &modules);
+            root.app.encounters.run_path(&path, &campaign).unwrap();
             begin(root.app.encounters.run_mut().unwrap());
         });
         shell.update_and_notify(|root| {

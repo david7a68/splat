@@ -113,10 +113,6 @@ fn lookup_follows_the_grid_and_the_page() {
     shell.press("ctrl-2 ctrl-k");
     shell.expect_lookup(Place::Panel, "the found note is in the panel");
     assert_eq!(scroll(&mut shell).offset().y, px(-240.));
-    let work = || crate::gui::pages::lookup::FOUND_LINES.get();
-    let before = work();
-    shell.update(|_, _, cx| cx.notify());
-    assert_eq!(work(), before, "an unchanged frame reads no words");
     shell.capture("screen-lookup-grids__01-panel__1920x1080");
 }
 

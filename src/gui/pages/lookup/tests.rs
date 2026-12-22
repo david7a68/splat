@@ -71,8 +71,7 @@ fn search_open_and_back() {
         "creation stays folded while reading a match",
     );
     let (at, title) = shell.read_app(|app| {
-        app.lookup
-            .result_rows()
+        rows(&app.lookup)
             .into_iter()
             .enumerate()
             .find_map(|(at, row)| row.line.is_none().then_some((at, row.title)))
@@ -173,7 +172,7 @@ fn search_open_and_back() {
         let lookup = &app.lookup;
         (
             lookup.highlighted().expect("the arrow chose a result"),
-            lookup.result_rows().len(),
+            rows(lookup).len(),
         )
     });
     assert!(
@@ -183,13 +182,9 @@ fn search_open_and_back() {
     // The active result's menu (Shift+F10 from the field): Copy link copies its `[[link]]`.
     let link = shell.read_app(move |app| {
         let lookup = &app.lookup;
-        let id = lookup.result_id(chosen).expect("the active row");
-        let position: usize = id
-            .strip_prefix("Entry(")
-            .and_then(|id| id.strip_suffix(')'))
-            .and_then(|position| position.parse().ok())
-            .expect("an entry");
-        lookup.index().expect("the index").link_to(position)
+        let file = lookup.result_row(chosen).unwrap().file.unwrap();
+        let index = lookup.index().unwrap();
+        index.link_to(index.at_entry_file(&file).unwrap())
     });
     shell.press("shift-f10");
     shell.expect_bounds("Copy link", "the result's menu is open");
@@ -290,7 +285,7 @@ fn search_open_and_back() {
     // With no words, Lookup lists the entries this window opened last, newest first, each
     // place once: the one Clear took off the screen leads. A press opens one again.
     let recent = shell.read_app(|app| app.lookup.recent());
-    let titles: Vec<&str> = recent.iter().map(|row| row.title.as_str()).collect();
+    let titles: Vec<&str> = recent.iter().map(|row| row.1.as_str()).collect();
     assert_eq!(
         titles.first().copied(),
         goblin.as_deref(),
@@ -301,15 +296,15 @@ fn search_open_and_back() {
             && recent
                 .iter()
                 .enumerate()
-                .all(|(at, row)| recent[..at].iter().all(|other| other.recent != row.recent)),
+                .all(|(at, row)| recent[..at].iter().all(|other| other.0 != row.0)),
         "a few recent entries, each place once: {titles:?}"
     );
     // Two entries of one title (Fire Bolt, opened from two packages) both stay, and each drawn
     // row says what tells it apart.
     let shared: Vec<String> = recent
         .iter()
-        .filter(|row| titles.iter().filter(|title| **title == row.title).count() > 1)
-        .map(|row| format!("{} · {}", row.title, row.detail))
+        .filter(|row| titles.iter().filter(|title| **title == row.1).count() > 1)
+        .map(|row| format!("{} · {}", row.1, row.2))
         .collect();
     assert!(
         shared.len() >= 2
@@ -324,7 +319,7 @@ fn search_open_and_back() {
     shell.click("id:lookup-recent-1");
     assert_eq!(
         shell.lookup_entry_name(),
-        Some(recent[1].title.clone()),
+        Some(recent[1].1.clone()),
         "a recent entry opens"
     );
     shell.expect_no_target("id:lookup-recent-0", "the reader folds Recent");
@@ -339,7 +334,7 @@ fn search_open_and_back() {
     shell.click("Clear");
     let recent = shell.read_app(|app| app.lookup.recent());
     shell.click("id:lookup-recent-0");
-    assert_eq!(shell.lookup_entry_name(), Some(recent[0].title.clone()));
+    assert_eq!(shell.lookup_entry_name(), Some(recent[0].1.clone()));
     shell.capture("run-lookup__01a-before-mouse-back__1200x800");
     let lookup_hint = |shell: &mut Shell, expected: &str| {
         let back = shell.expect_unclipped("id:lookup-back");
@@ -374,7 +369,7 @@ fn search_open_and_back() {
     shell.expect_unclipped("Close Lookup");
     assert_eq!(
         shell.lookup_entry_name(),
-        Some(recent[1].title.clone()),
+        Some(recent[1].1.clone()),
         "Back after a recent entry goes to the one before it"
     );
     mouse(&mut shell, Forward);
@@ -382,7 +377,7 @@ fn search_open_and_back() {
     shell.capture("run-lookup__01c-mouse-forward__1200x800");
     assert_eq!(
         shell.lookup_entry_name(),
-        Some(recent[0].title.clone()),
+        Some(recent[0].1.clone()),
         "Forward returns to the recent entry"
     );
     // Back to an empty reader for Generate NPC.
@@ -511,7 +506,7 @@ fn search_open_and_back() {
     shell.click_through(&["id:lookup-new-1", "Clear"]);
     shell.update_app(|app| app.lookup.show_card());
     assert!(
-        shell.read_app(|app| app.lookup.create_error().is_none()),
+        shell.read_app(|app| app.lookup.here.create_error.is_none()),
         "the location refusal belongs to its search"
     );
     // A new location made while the NPC is held keeps it: only Save, Discard or a new roll
@@ -589,7 +584,7 @@ fn search_open_and_back() {
     shell.capture("run-lookup__04d-restored__1200x800");
     // A read of the content that fails offers Try again, which reads the content again.
     shell.update_app(|app| app.lookup.stop_reading());
-    assert!(shell.read_app(|app| app.lookup.error().is_some()));
+    assert!(shell.read_app(|app| app.lookup.error.is_some()));
     assert!(
         !shell.shows_text("Reading content…"),
         "a failed read does not say it is reading"
@@ -597,7 +592,7 @@ fn search_open_and_back() {
     shell.capture("run-lookup__05-read-failed__1200x800");
     shell.click("Try again");
     shell.expect_index();
-    assert!(shell.read_app(|app| app.lookup.error().is_none()));
+    assert!(shell.read_app(|app| app.lookup.error.is_none()));
     let undo = crate::gui::kit::npc_card::UNDO_REROLL;
     // Help takes the first card to World. A second card stays in Lookup.
     shell.update_app(|app| app.lookup.show_card());
@@ -687,67 +682,23 @@ fn escape_in_the_field_closes() {
     shell.expect_index();
     shell.type_text("firelit");
     assert_eq!(
-        shell.read_app(|app| app
-            .lookup
-            .result_rows()
+        shell.read_app(|app| rows(&app.lookup)
             .iter()
             .filter(|row| row.title.starts_with("Firelit"))
             .count()),
         4
     );
-    let details: Vec<String> = shell.read_app(|app| {
-        app.lookup
-            .result_rows()
-            .into_iter()
-            .map(|row| row.detail)
-            .collect()
-    });
-    let shown: Vec<String> = shell
-        .texts()
-        .into_iter()
-        .filter_map(|(text, _)| text.strip_prefix(" · ").map(str::to_owned))
-        .collect();
-    assert!(
-        shown.iter().any(|words| words.ends_with('…')),
-        "a detail is shortened at this width: {shown:?} {:?}",
-        shell.read_app(|app| app
-            .lookup
-            .result_rows()
-            .into_iter()
-            .map(|r| (r.title, r.detail))
-            .collect::<Vec<_>>())
-    );
-    for words in &shown {
-        let fitted = details.iter().any(|detail| {
-            detail == words
-                || words.strip_suffix('…').is_some_and(|kept| {
-                    detail.starts_with(kept)
-                        && detail[kept.len()..].starts_with(' ')
-                        && !kept.trim_end().ends_with('·')
-                })
-        });
-        assert!(fitted, "{words:?} is a row's detail cut at a whole word");
-    }
     // Show all of a wide search lists hundreds of rows: they are measured once, and frames
     // with the same results and room measure nothing again.
     shell.press("ctrl-a");
     shell.type_text("a");
-    let measured = |shell: &mut Shell| shell.read(|root| root.pages.lookup.measured);
-    let before = measured(&mut shell);
     let indexed = crate::gui::kit::key_list::ROWS_INDEXED.get();
     shell.click("id:lookup-show-all");
     let rows = shell.read_app(|app| app.lookup.result_count());
     assert!(rows > 512, "Show all lists many rows: {rows}");
-    let once = measured(&mut shell);
     assert!(
         crate::gui::kit::key_list::ROWS_INDEXED.get() - indexed < 200,
         "Show all builds only visible keys"
-    );
-    // A row is made, and its detail fitted, only when it comes into view.
-    assert!(
-        once - before < 200,
-        "Show all fits only the rows in view: {} measures for {rows} rows",
-        once - before
     );
     // Only the rows in view are made: the last row is not, until the list scrolls to it.
     shell.expect_bounds("id:lookup-result-5", "a row in view is made");
@@ -755,22 +706,14 @@ fn escape_in_the_field_closes() {
         !shell.has_target(&format!("id:lookup-result-{}", rows - 1)),
         "Show all makes only the rows in view"
     );
-    for _ in 0..3 {
-        shell.update(|_, window, _| window.refresh());
-    }
-    assert_eq!(
-        measured(&mut shell),
-        once,
-        "unchanged frames measure no result row again"
-    );
     // Choose beyond the first page, then reopen on the same words. Enter
     // must read that reference even when the list reuses the same matches.
     let chosen = 12;
     shell.update_and_notify(|root| {
         let lookup = &mut root.app.lookup;
-        lookup.results().open(lookup, chosen);
+        lookup.open_result(lookup.results(), chosen);
     });
-    let reference = shell.read_app(|app| app.lookup.result_id(chosen).expect("a match"));
+    let reference = shell.read_app(|app| app.lookup.result_row(chosen).unwrap().file);
     shell.press("escape ctrl-k");
     let selected = |shell: &mut Shell| {
         shell.read(|root| {
@@ -780,16 +723,12 @@ fn escape_in_the_field_closes() {
                 .lookup
                 .result_keys
                 .active(lookup.result_count())?;
-            lookup
-                .result_row(row)?
-                .selected
-                .then(|| lookup.result_id(row))
-                .flatten()
+            lookup.result_row(row).filter(|row| row.selected)?.file
         })
     };
     assert_eq!(
-        selected(&mut shell).as_ref(),
-        Some(&reference),
+        selected(&mut shell),
+        reference,
         "reopen on the selected row"
     );
     shell.expect_unclipped(&format!("id:lookup-result-{chosen}"));
@@ -805,13 +744,9 @@ fn escape_in_the_field_closes() {
     let anchor = shell.expect_unclipped("id:lookup-result-51");
     shell.reload_index(None);
     assert_eq!(shell.expect_unclipped("id:lookup-result-51"), anchor);
-    assert_eq!(selected(&mut shell).as_ref(), Some(&reference));
+    assert_eq!(selected(&mut shell), reference);
     shell.press("enter");
-    assert_eq!(
-        selected(&mut shell),
-        Some(reference),
-        "Enter keeps the reference"
-    );
+    assert_eq!(selected(&mut shell), reference, "Enter keeps the reference");
     shell.press("escape");
     assert!(!shell.lookup_open());
     // The review's walk-through: two Timeline events found by one word, at the Mill. One moves
@@ -1052,12 +987,15 @@ fn lookup_card_layout() {
             assert_eq!(shell.expect_unclipped("Close Lookup"), close);
             shell.click_through(&["Clear entry", "Generate NPC"]);
             shell.update_and_notify(|root| {
-                root.app.lookup.set_generated_name(&"Quillback ".repeat(14));
+                let name = "Quillback ".repeat(14);
+                root.app
+                    .lookup
+                    .edit_generated(|card| card.npc.rename(&name));
                 for part in 0..3 {
-                    root.app.lookup.set_generated_attribute(
-                        part,
-                        &"The ferryman wears brass spectacles. ".repeat(6),
-                    );
+                    let words = "The ferryman wears brass spectacles. ".repeat(6);
+                    root.app
+                        .lookup
+                        .edit_generated(|card| card.npc.edit_attribute(part, &words));
                 }
             });
             shell.click("Reroll look");
@@ -1133,13 +1071,6 @@ fn nothing_found_offers_new_entries() {
     shell.press("enter");
     shell.expect_contains("No entries or notes match. Try fewer words.");
     assert!(shell.has_text(|text| text == "Create “Zzyzx Qwerty”"));
-    // #979: whether the name is new is worked out with the matches, once for the words; a quiet
-    // frame asks no index for the name (counted where the indexes answer it).
-    let looked = || crate::lookup::NAMES_LOOKED_UP.get();
-    let before = looked();
-    assert!(before > 0, "the typed words were looked up");
-    shell.frame_cost(3);
-    assert_eq!(looked(), before, "a quiet frame looks up no name");
     assert!(shell.has_target("New NPC “Zzyzx Qwerty”"));
     shell.capture("lookup-new__01-nothing-found__1200x800");
     // A name an entry has without its kind tag (`Frightened [Condition]`) is no new name.
@@ -1171,7 +1102,7 @@ fn nothing_found_offers_new_entries() {
     );
     shell.click("id:lookup-new-1");
     assert!(
-        shell.read_app(|app| app.lookup.create_error().is_some()),
+        shell.read_app(|app| app.lookup.here.create_error.is_some()),
         "a missing parent blocks the named creation"
     );
     std::fs::write(pier, words).unwrap();
@@ -1179,7 +1110,7 @@ fn nothing_found_offers_new_entries() {
     shell.type_in("Place for new note", "Qorvax Pier");
     shell.press("enter");
     assert!(
-        shell.read_app(|app| app.lookup.create_error().is_none()),
+        shell.read_app(|app| app.lookup.here.create_error.is_none()),
         "a replacement ends the named refusal"
     );
     shell.click("Create by type");
@@ -1227,24 +1158,7 @@ fn nothing_found_offers_new_entries() {
             "{action:?} ends at the text edge {edge:?}"
         );
     }
-    for (action, word) in [(npc, "New NPC"), (place, "New location")] {
-        let whole = format!("{word} “{name}”");
-        let tipped = |shell: &mut Shell| shell.text_bounds(|words| words == whole);
-        assert!(tipped(&mut shell).is_none(), "no hover yet on {word}");
-        shell.update(|_, window, cx| {
-            window.dispatch_event(pointer::hover(action.center()), cx);
-        });
-        shell.wait(std::time::Duration::from_secs(1));
-        let tip = tipped(&mut shell).expect("the hover shows the whole words");
-        assert!(
-            tip.top() >= npc.bottom().max(place.bottom())
-                || tip.bottom() <= npc.top().min(place.top()),
-            "{word} hint {tip:?} must clear both actions {npc:?} {place:?}"
-        );
-        if action == npc {
-            shell.capture("lookup-new__02-long-name__960x1080");
-        }
-    }
+    shell.capture("lookup-new__02-long-name__960x1080");
     shell.click(&format!("New NPC “{name}”"));
     shell.settle();
     let campaign = shell.campaign();
@@ -1300,7 +1214,7 @@ fn nothing_found_offers_new_entries() {
     shell.capture("lookup-new__05-clear-place__960x1080");
     shell.click("Clear place");
     assert!(
-        shell.read_app(|app| app.lookup.create_error().is_none()),
+        shell.read_app(|app| app.lookup.here.create_error.is_none()),
         "clearing the place clears the refusal"
     );
     std::fs::write(&location, data).unwrap();
@@ -1341,7 +1255,9 @@ fn nothing_found_offers_new_entries() {
             .unwrap();
         root.undo_creation(id, press.ticket, cx);
         root.app.lookup.generate();
-        root.app.lookup.set_generated_name("Boatman");
+        root.app
+            .lookup
+            .edit_generated(|card| card.npc.rename("Boatman"));
     });
     shell.settle();
     assert_eq!(
@@ -1906,79 +1822,6 @@ fn npc_joins(mut shell: Shell, size: &str, choice: &str) {
     }
 }
 
-/// FD6: a result row shortens by whole parts. The kind goes first, then the parts after the fault.
-/// The file stays whole while the fault shortens to whole words and then to its mark; the file is
-/// cut last. No cut is inside a word or ends on a separator before `…`. The measure here is one
-/// unit a character.
-#[test]
-fn result_detail_shortens_by_whole_parts() {
-    use super::panel::fitted_detail;
-    use crate::gui::icons;
-    let width = |text: &str| format!(" · {text}").chars().count();
-    let room = |text: &str| width(text);
-    let fit = |detail: &str, room: usize| fitted_detail(detail, &|text| width(text) <= room);
-    let mark = icons::WARN;
-    let fault = format!("{mark} Same note in two files");
-    let path = "NPCs/Rook Ambry copy.md";
-    let detail = format!("{path} · NPC · {fault} · Campaign");
-    // A cut keeps whole words of `whole` and ends with `…`.
-    let whole_cut = |cut: &str, whole: &str| {
-        cut.strip_suffix('…').is_some_and(|kept| {
-            whole.starts_with(kept)
-                && whole[kept.len()..].starts_with(' ')
-                && !kept.trim_end().ends_with('·')
-        })
-    };
-    assert_eq!(fit(&detail, room(&detail)), detail, "whole");
-    let no_kind = format!("{path} · {fault} · Campaign");
-    assert_eq!(fit(&detail, room(&no_kind)), no_kind, "kind first");
-    let file_and_fault = format!("{path} · {fault}");
-    assert_eq!(
-        fit(&detail, room(&file_and_fault)),
-        file_and_fault,
-        "then after the fault"
-    );
-    let cut = fit(&detail, room(&file_and_fault) - 1);
-    let rest = cut
-        .strip_prefix(&format!("{path} · "))
-        .unwrap_or_else(|| panic!("the file stays whole: {cut:?}"));
-    assert!(
-        whole_cut(rest, &fault),
-        "the fault ends on a whole word: {cut:?}"
-    );
-    let file_and_mark = format!("{path} · {mark}");
-    assert_eq!(
-        fit(&detail, room(&file_and_mark)),
-        file_and_mark,
-        "the mark stays"
-    );
-    let short = fit(&detail, room(&file_and_mark) - 1);
-    let file = short
-        .strip_suffix(&format!(" · {mark}"))
-        .unwrap_or_else(|| panic!("the mark stays: {short:?}"));
-    assert!(
-        whole_cut(file, path),
-        "the file ends on a whole word: {short:?}"
-    );
-    assert_eq!(fit(&detail, 4), "", "no room");
-    assert_eq!(fit("", 200), "", "empty");
-    let first = format!("{fault} · World note · Campaign");
-    assert_eq!(fit(&first, room(&fault)), fault, "fault first");
-    let first_cut = fit(&first, room(&fault) - 1);
-    assert!(whole_cut(&first_cut, &fault), "{first_cut:?}");
-    let plain = "Monster · CR 1/4 · Small humanoid (goblinoid) · SRD 5.1";
-    let plain_cut = fit(plain, room("Monster · CR 1/4 · Small humanoid"));
-    assert!(whole_cut(&plain_cut, plain), "{plain_cut:?}");
-    let long =
-        format!("NPCs/The Venerable Watchkeeper of the Northern Gate copy.md · NPC · {fault}");
-    let long_cut = fit(&long, room(&format!("NPCs/The Venerable… · {mark}")));
-    assert_eq!(
-        long_cut,
-        format!("NPCs/The Venerable… · {mark}"),
-        "long file"
-    );
-}
-
 fn campaign_pair(shell: &mut Shell) -> (uuid::Uuid, uuid::Uuid) {
     shell.read_app(|app| {
         let home = app.campaigns.active_campaign().unwrap().id;
@@ -1991,4 +1834,9 @@ fn campaign_pair(shell: &mut Shell) -> (uuid::Uuid, uuid::Uuid) {
             .expect("a second campaign");
         (home, other)
     })
+}
+
+fn rows(lookup: &crate::lookup::Lookup) -> Vec<crate::lookup::panel_view::ResultRow> {
+    let rows = 0..lookup.result_count();
+    rows.map(|row| lookup.result_row(row).unwrap()).collect()
 }

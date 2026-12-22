@@ -293,17 +293,6 @@ impl Bodies {
         }
     }
 
-    pub fn initial_letters(&self, count: usize) -> Vec<u64> {
-        debug_assert!(!self.has_edits());
-        let mut masks = vec![0; count];
-        for source in self.sources() {
-            for &(_, at, mask) in &source.positions {
-                masks[at] = mask;
-            }
-        }
-        masks
-    }
-
     fn sources(&self) -> impl Iterator<Item = &Source> {
         self.sources.iter().filter_map(|load| load.as_ref())
     }

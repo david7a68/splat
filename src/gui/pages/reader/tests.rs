@@ -2070,7 +2070,7 @@ fn a_drag_copies_the_rows_of_a_sectioned_entry() {
                 words,
                 ("Rooms", None, &body),
                 Source::default(),
-                Rc::new(NoLinks),
+                std::sync::Arc::new(NoLinks),
             )
             .jump_in(column)
             .into_any_element()
