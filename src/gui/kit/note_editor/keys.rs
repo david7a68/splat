@@ -1,7 +1,8 @@
 //! The keys of a note. A key at the edge of the open block opens the next block before the text
 //! area acts on it. Up and Down keep their column over the whole note.
 use super::field;
-use super::state::{Ed, Goal, NoteState, edit};
+use super::pointer::Pointer;
+use super::state::{Ed, Goal, NoteState, edit, event};
 use super::{NoteKeyAct, links};
 use crate::gui::kit::markdown::{KeyReader, table};
 use crate::gui::kit::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong, paste_plain};
@@ -57,7 +58,6 @@ type Beside = (Option<NoteByte>, Option<Pixels>, Option<(Cell, usize)>);
 impl Ed<'_, '_> {
     /// `true`: the text area does not act on the key too.
     pub(super) fn key(&mut self, key: Key) -> bool {
-        self.end_hold();
         self.last_click = None;
         self.hint = None;
         let escaped = std::mem::take(&mut self.escape_armed);
@@ -67,6 +67,8 @@ impl Ed<'_, '_> {
             Key::Markdown(_) if self.composing() => return true,
             key => key,
         };
+        self.settle();
+        self.pointer = Pointer::Idle;
         let cell = self.model.active_cell();
         match key {
             Key::Menu => {
@@ -80,7 +82,7 @@ impl Ed<'_, '_> {
             }
             Key::Table(how) => {
                 let Some(cell) = cell else { return false };
-                self.table_action(self.model.stamp(()), cell, table::Action::Insert(how));
+                self.table_action(Some(cell), table::Action::Insert(how));
                 true
             }
             Key::FollowLink => {
@@ -88,7 +90,6 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Fold(fold) => {
-                self.settle();
                 self.fold_key(fold);
                 true
             }
@@ -135,7 +136,6 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Page(toward) => {
-                self.settle();
                 let line = Type::Prose.line_px();
                 let step = (self.scroll.bounds().size.height - line).max(line);
                 let (at, lowest) = (self.scroll.offset(), -self.scroll.max_offset().y);
@@ -147,7 +147,6 @@ impl Ed<'_, '_> {
             }
             Key::Swallow => true,
             Key::Copy => {
-                self.settle();
                 let hidden = self.drag_folds().into_iter().flat_map(|sections| {
                     let bodies = sections.iter().map(|(_, body)| body.clone());
                     bodies.collect::<Vec<_>>()
@@ -160,7 +159,6 @@ impl Ed<'_, '_> {
                 true
             }
             Key::Cut => {
-                self.settle();
                 let Some(markdown) = self.model.cut_markdown() else {
                     return false;
                 };
@@ -177,13 +175,16 @@ impl Ed<'_, '_> {
                 if let Some(text) = text
                     && !self.offer_cell_paste(&text)
                 {
-                    self.settle();
                     paste_plain(&self.s.input, &text, self.window, self.cx);
                 }
                 true
             }
             Key::Markdown(MarkdownKey::Enter) if cell.is_some() => {
-                self.dm(|model| model.move_cell(Move::Enter))
+                let took = self.dm(|model| model.move_cell(Move::Enter));
+                if took && self.model.active_cell() == cell {
+                    self.say_at_caret("Ctrl+Alt+Down adds a row.");
+                }
+                took
             }
             Key::Markdown(key) => self.markdown_key(key) || key != MarkdownKey::Enter,
             Key::Tab(_) if escaped || self.picker.open.is_some() => false,
@@ -229,7 +230,6 @@ impl Ed<'_, '_> {
             };
         }
         if let Some(images) = rich_paste::images(clipboard, text.as_deref()) {
-            self.settle();
             self.attach_at(self.model.insert_place(), images);
             return true;
         }
@@ -249,17 +249,25 @@ impl Ed<'_, '_> {
         text.is_some_and(|words| self.offer_cell_paste(&words))
     }
 
-    pub(super) fn table_action(&mut self, drawn: Stamped<()>, cell: Cell, action: table::Action) {
-        use table::Action::{Delete, Fallback, Insert, Source};
-        if matches!(action, Fallback) {
-            if self.model.read(&drawn).is_some() && self.model.active_cell() == Some(cell) {
+    /// An act on a cell drawn for the words of `drawn`. Its row's number holds in those words only,
+    /// or with the DM's own composition in them.
+    pub(super) fn table_press(&mut self, drawn: Stamped<()>, cell: Cell, action: table::Action) {
+        let same = self.model.read(&drawn).is_some();
+        if matches!(action, table::Action::Fallback) {
+            if same && self.model.active_cell() == Some(cell) {
                 self.program(NoteModel::table_source);
             }
             return;
         }
+        self.settle();
+        self.table_action(self.now_cell(cell).filter(|_| same), action);
+    }
+
+    fn table_action(&mut self, cell: Option<Cell>, action: table::Action) {
+        use table::Action::{Delete, Fallback, Insert, Source};
         let mut blocked = None;
         let edit = self.dm(|model| {
-            model.read(&drawn)?;
+            let cell = cell?;
             Some(match action {
                 Insert(how) => model.insert_cell(cell, how).or_else(|| {
                     blocked = how.blocked(cell, model.table_at(cell.table)?.rectangular());
@@ -289,8 +297,8 @@ impl Ed<'_, '_> {
     }
 
     pub(super) fn toggle_task(&mut self, at: usize) {
-        let at = self.model.stamp(self.model.byte(at));
-        let edit = self.dm(|model| model.toggle_task(model.carry(&at)?));
+        let at = self.now(at);
+        let edit = at.and_then(|at| self.dm(|model| model.toggle_task(at)));
         self.edited(edit);
         self.keyboard_to_note_soon();
     }
@@ -302,9 +310,8 @@ impl Ed<'_, '_> {
     }
 
     /// Selects a range drawn in the note: an embed as source, a link's label as formatted words.
-    pub(super) fn edit_range(&mut self, range: &Stamped<Range<usize>>, source: bool) {
+    pub(super) fn edit_range(&mut self, range: Range<usize>, source: bool) {
         let opened = self.dm(|model| {
-            let range = model.read(range)?.clone();
             if source && model.is_source() {
                 return None;
             }
@@ -370,7 +377,6 @@ impl Ed<'_, '_> {
     }
 
     fn follow_link_at_caret(&mut self) {
-        self.settle();
         let written = self.picker.just_written(&self.model);
         let at = written.and_then(|end| end.checked_sub(1));
         let caret = self.model.selection().map(|now| now.head.get());
@@ -386,14 +392,13 @@ impl Ed<'_, '_> {
     }
 
     fn vertical(&mut self, toward: Toward, shift: bool, goal: Option<Goal>) -> bool {
-        self.settle();
         let Some(selection) = self.model.selection() else {
             return false;
         };
         let now = self.model.stamp(Some(selection));
         let collapse = !shift && !selection.range().is_empty();
-        let goal = goal.filter(|goal| goal.1 == now && !collapse);
-        let to = self.beside_row(toward, shift, goal.map(|goal| goal.0), self.cx);
+        let goal = goal.filter(|goal| goal.at == now && !collapse);
+        let to = self.beside_row(toward, shift, goal, self.cx);
         let (head, x, cell) = to.unwrap_or_else(|| (hard_line(&self.model, toward), None, None));
         self.dm(|model| {
             if let Some((cell, at)) = cell
@@ -415,8 +420,9 @@ impl Ed<'_, '_> {
                 model.set_selection(model.caret(head.get()));
             }
         });
-        let now = self.model.stamp(self.model.selection());
-        self.goal = x.filter(|_| cell.is_none()).map(|x| (x, now));
+        let at = self.model.stamp(self.model.selection());
+        let back = (selection.head, toward);
+        self.goal = x.filter(|_| cell.is_none()).map(|x| Goal { x, at, back });
         true
     }
 }
@@ -427,7 +433,7 @@ impl NoteState {
         &self,
         toward: Toward,
         shift: bool,
-        goal: Option<Pixels>,
+        goal: Option<Goal>,
         cx: &App,
     ) -> Option<Beside> {
         let (model, input) = (&self.model, self.input.read(cx));
@@ -444,11 +450,21 @@ impl NoteState {
             .map(|caret| caret.cursor_bounds())
             .or_else(|| input.range_to_bounds(&(head..head)))?;
         let (area, line) = (input.input_bounds(), input.line_height()?);
-        let x = goal.unwrap_or(caret.left());
+        let x = goal.map_or(caret.left(), |goal| goal.x);
+        let back = goal.filter(|goal| goal.back.1 != toward);
+        let back = back.map(|goal| goal.back.0);
         let row = ((caret.top() - area.top()) / line).round();
         let next = if up { row - 1. } else { row + 1. };
         if next >= 0. && next < input.display_map().display_row_count() as f32 {
             let y = area.top() + line * (next + 0.5);
+            let back = back.filter(|at| {
+                let at = seat.seat(*at).map(|at| model.shown(at));
+                let caret = at.and_then(|at| input.range_to_bounds(&(at..at)));
+                caret.is_some_and(|caret| caret.top() <= y && y < caret.bottom())
+            });
+            if back.is_some() {
+                return Some((back, Some(x), None));
+            }
             let (mut at, line_end) = input.index_for_mouse_position(point(x, y));
             if line_end {
                 // The end of a wrapped row is the start of the next one.
@@ -466,7 +482,8 @@ impl NoteState {
         let stop = row.as_ref().and_then(|row| {
             let stops = row.stops.iter();
             let stops = stops.filter(|(at, _)| model.byte(*at).get() == *at);
-            stops.min_by(|a, b| away(a).total_cmp(&away(b)))
+            let same = back.and_then(|at| stops.clone().find(|stop| stop.0 == at.get()));
+            same.or_else(|| stops.min_by(|a, b| away(a).total_cmp(&away(b))))
         });
         let table = !shift && beside.kind == BlockKind::Table;
         let cell = row.as_ref().zip(stop).filter(|_| table);
@@ -542,7 +559,7 @@ fn on_key(state: &Entity<NoteState>, key: Key, window: &mut Window, cx: &mut App
     let editor = state.read(cx);
     let owns = editor.owns_keys(window, cx)
         || (key == Key::Menu && editor.probe.context_link(None, window).is_some());
-    if owns && (links::key(state, key, window, cx) || edit(state, window, cx, |ed| ed.key(key))) {
+    if owns && (links::key(state, key, window, cx) || event(state, window, cx, |ed| ed.key(key))) {
         cx.stop_propagation();
     }
 }
@@ -568,7 +585,7 @@ fn escape(state: &Entity<NoteState>, window: &mut Window, cx: &mut App) {
     if !state.read(cx).owns_keys(window, cx) {
         return;
     }
-    let closed = edit(state, window, cx, |ed| {
+    let closed = event(state, window, cx, |ed| {
         if ed.composing() {
             ed.settle();
             return false;
@@ -613,8 +630,15 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
             });
             cx.stop_propagation();
         })
-        .capture_key_down(move |event, window, cx| {
-            let (key, held) = (&event.keystroke.key, &event.keystroke.modifiers);
+        .capture_key_down(move |down, window, cx| {
+            let (key, held) = (&down.keystroke.key, &down.keystroke.modifiers);
+            let typed = down.keystroke.key_char.as_ref();
+            let typed = typed.filter(|_| inserts.read(cx).model.holding());
+            // In a drag, the text area holds a part of the selected words, or is not there.
+            if let Some(typed) = typed.filter(|_| !held.control && !held.alt && !held.platform) {
+                event(&inserts, window, cx, |ed| ed.type_over(typed));
+                return cx.stop_propagation();
+            }
             let found = key_table::find(super::KEYS, key, *held, held.secondary(cx));
             if let Some(how) = table::insertion(key).filter(|_| found == Some(NoteKeyAct::Insert)) {
                 on_key(&inserts, Key::Table(how), window, cx);
@@ -622,7 +646,7 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
         })
         .capture_action(move |_: &library::Escape, window, cx| escape(&escapes, window, cx))
         .capture_action(move |_: &crate::gui::ToggleLookup, window, cx| {
-            let took = edit(&selects, window, cx, |ed| {
+            let took = event(&selects, window, cx, |ed| {
                 ed.owns_keys(ed.window, ed.cx) && (ed.composing() || ed.links_selection(false))
             });
             if took {
