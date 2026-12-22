@@ -78,6 +78,7 @@ fn keys_change_only_what_they_say() {
         (Strong, "[[Ford|«Bridge»]]", Some("[[Ford|**«Bridge»**]]")),
         (Strong, "D&«amp»;D", None),
         (Strong, "«Gate\n---»", None),
+        (Strong, "«word\n\n#   \n»", Some("**«word**\n\n#   \n»")),
     ];
     let faults: Vec<_> = cases
         .iter()

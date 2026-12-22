@@ -1106,11 +1106,8 @@ impl NoteModel {
             }
             keep
         });
-        let kept_links = if self.source_view {
-            0
-        } else {
-            projection::adjust_matches(&self.source, &mut kept, &with)
-        };
+        let literal = self.source_view;
+        let kept_links = projection::adjust_matches(&self.source, &mut kept, &with, literal);
         let mut safe = Vec::with_capacity(kept.len());
         for group in kept.chunk_by(|a, b| self.owner(a.start) == self.owner(b.start)) {
             if self.owner(group[0].start).kind != BlockKind::Table {

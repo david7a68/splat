@@ -483,14 +483,23 @@ impl Projection {
     }
 }
 
-pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with: &str) -> usize {
+/// `literal` words show their syntax: only a link that has its name as its target is protected.
+pub(super) fn adjust_matches(
+    source: &str,
+    ranges: &mut Vec<Range<usize>>,
+    with: &str,
+    literal: bool,
+) -> usize {
     let marks = Marks::read(source, None);
     let mut protected = marks.unlabelled;
+    protected.retain(|_| !literal);
     for pair in &marks.pairs {
         let Some(kind) = pair.link else { continue };
-        if implicit_target(kind) || matches!(kind, LinkType::Autolink | LinkType::Email) {
+        if implicit_target(kind)
+            || !literal && matches!(kind, LinkType::Autolink | LinkType::Email)
+        {
             protected.push(pair.outer.clone());
-        } else {
+        } else if !literal {
             protected.push(pair.outer.start..pair.inner.start);
             protected.push(pair.inner.end..pair.outer.end);
         }
@@ -498,6 +507,9 @@ pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with:
     let before = ranges.len();
     keep_outside(ranges, protected);
     let kept_links = before - ranges.len();
+    if literal {
+        return kept_links;
+    }
     let mut protected = Vec::new();
     for pair in marks.pairs {
         let style = pair.emphasis(source);

@@ -677,8 +677,8 @@ fn toggle_marks(
         from = next;
     }
     loop {
-        let start = line_start(words, to);
         to = from + words[from..to].trim_end().len();
+        let start = line_start(words, to);
         if to > reading.words_start(to) || start <= from {
             break;
         }
