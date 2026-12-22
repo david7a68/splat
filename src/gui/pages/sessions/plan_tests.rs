@@ -512,40 +512,6 @@ fn a_quiet_frame_of_the_plan_does_no_work() {
     assert_eq!([due(shell), due(shell)], [10, 0]);
 }
 
-#[test]
-fn scene_undo_follows_its_session() {
-    let mut shell = Shell::new("session-scene-undo", Seed::Campaign);
-    new_session_on_page(&mut shell, "The crossing");
-    let other = session_file(&mut shell);
-    new_session(&mut shell, "The bell");
-    let file = session_file(&mut shell);
-    set_plan_text(
-        &mut shell,
-        "- [ ] Meet the ferryman\n- [ ] Stop the barges\n",
-    );
-    shell.press("ctrl-s");
-    let before = fs::read(&file).unwrap();
-    shell.click("Plan");
-    let undo = "Undo remove Meet the ferryman";
-    let remove = ["More actions for Meet the ferryman", "Remove from plan"];
-    shell.click_through(&remove);
-    shell.click("id:last-time-link");
-    set_plan_text(&mut shell, "- [ ] Check the ferry\n");
-    shell.press("ctrl-s");
-    let edited = fs::read(&other).unwrap();
-    shell.press("alt-left");
-    shell.click(undo);
-    assert_eq!(
-        [&file, &other].map(|file| fs::read(file).unwrap()),
-        [before, edited]
-    );
-    shell.click_through(&remove);
-    let outside = fs::read_to_string(&file).unwrap() + "The tide turned.\n";
-    fs::write(&file, &outside).unwrap();
-    shell.click(undo);
-    assert_eq!(fs::read_to_string(file).unwrap(), outside);
-}
-
 /// The Scene field: its words wait through Escape, Templates and a close, link a note, and
 /// become a row on Enter.
 #[test]

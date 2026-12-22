@@ -182,30 +182,23 @@ fn place_event(book: &mut Book, session: Uuid, id: &str, target: &str) -> Result
 mod tests {
     use super::*;
 
-    fn items(items: &[(usize, &str)]) -> Vec<(usize, String)> {
-        items
-            .iter()
-            .map(|(at, line)| (*at, (*line).to_owned()))
-            .collect()
-    }
-
     #[test]
     fn an_item_moves_whole_and_no_other_byte_changes() {
         // A nested bullet and an indented line belong to Gate; the blank line and the paragraph
         // between Ford and Mill stay where they are.
         let body = "## Plan\n\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n- [[Ford fight]]\n\n- [ ] Mill\n\n## What happened\n- [ ] Gate\n";
-        let plan = items(&[
+        let plan = [
             (2, "- [ ] Gate"),
             (5, "- [[Ford fight]]"),
             (7, "- [ ] Mill"),
-        ]);
+        ];
+        let plan = plan.map(|(at, line)| (at, line.to_owned()));
         // Gate down: it takes Ford's place with its nested lines.
         assert_eq!(
             reorder(body, &plan, &[1, 0, 2]).as_deref(),
             Some(
                 "## Plan\n\n- [[Ford fight]]\n- [ ] Gate\n  - the bridge is out\n    keep the toll\n\n- [ ] Mill\n\n## What happened\n- [ ] Gate\n"
-            ),
-            "Gate moves with its nested lines, and no other byte changes"
+            )
         );
         // Mill to the top (a drop): the rows between step aside; the Log's Gate is not touched.
         assert_eq!(
