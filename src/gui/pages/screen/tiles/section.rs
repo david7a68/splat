@@ -13,7 +13,7 @@ use crate::screen::{Kind, Section, TabKey, Target, Tile, TileKey};
 use crate::sessions::{HeadingKey, Headings};
 use crate::world::texts::{Place, TextState};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
-use splat_content_ui::note_editor::history::{BodyRevision, Edit, Exact, Snapshot};
+use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -572,10 +572,7 @@ fn tick_scene(
     if now.revision != revision && now.words != seen.words {
         return None;
     }
-    let edit = Edit::Exact(Exact::SetTask {
-        at: act.at(),
-        done: !act.done(),
-    });
+    let edit = Edit::task(act.at(), !act.done());
     let answer = NoteDraft::Session(session).edited(root, now.revision, edit, cx)?;
     if answer.now.revision != now.revision {
         root.pages.screen.loaded.as_mut()?.task = Some(answer.now.revision);

@@ -292,10 +292,13 @@ pub(crate) fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<
         let frame = PaneFrame::new();
         let mut messages = Messages::new();
         let (campaign, asked_in) = (campaign.as_deref(), asked_in(&key));
-        let rests = root
-            .app
-            .rests
-            .lines(&frame, campaign, &asked_in, |press| press, |_| None);
+        let rests = root.app.rests.lines(
+            &frame,
+            campaign,
+            &asked_in,
+            |press| press,
+            &root.app.timeline,
+        );
         let known = lines.len();
         for line in rests.kept {
             messages.kept(line);

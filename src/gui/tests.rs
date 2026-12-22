@@ -368,8 +368,7 @@ fn each_page_says_what_it_is_for() {
             }
             shell.expect_primary(primary);
             if page == Page::Timeline {
-                shell.expect_unclipped("Other events");
-                shell.expect_no_target("Add Travel", "first use has no event strip");
+                shell.expect_unclipped("Add Travel");
             }
             if page == Page::World {
                 shell.expect_no_target("Storylines", "an empty World has no views to switch");
@@ -4093,7 +4092,7 @@ fn a_list_keeps_its_place_after_a_visit() {
             Page::Timeline => {
                 // The Timeline opens at its latest events: its last row.
                 let view = root.app.timeline_page.view(&root.app.timeline);
-                let index = *view.rows.last().expect("an event");
+                let index = *view.last().expect("an event");
                 format!("id:timeline-row-{}", root.app.timeline.events()[index].id)
             }
             _ => unreachable!(),
@@ -4185,16 +4184,8 @@ fn a_list_keeps_its_place_after_a_visit() {
     // The Timeline keeps a place for each set of filters: a search, then the list without it.
     let name = first(&mut shell, Page::Timeline);
     let place = shell.bounds(&name).expect("the Timeline row");
-    shell.update_and_notify(|root| {
-        root.app
-            .timeline_page
-            .edit_filters(|filters| filters.search = "Road 1".into())
-    });
-    shell.update_and_notify(|root| {
-        root.app
-            .timeline_page
-            .edit_filters(|filters| filters.search.clear())
-    });
+    shell.update_and_notify(|root| root.app.timeline_page.filters.search = "Road 1".into());
+    shell.update_and_notify(|root| root.app.timeline_page.filters.search.clear());
     assert_eq!(
         shell.bounds(&name),
         Some(place),

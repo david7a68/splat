@@ -1,12 +1,8 @@
-//! The same spell in a reader, a link card or an expanded combat action.
-//! A reader places the two parts in its own columns and supplies Find and link handling.
-//! Compact panels keep actions outside the document, including rolls at the cast level.
 use super::{Markdown, fact, text, v_flex, wrapping_row};
 use crate::gui::theme::{S, Type, XS, colors};
 use crate::library::reader::SpellDisplay;
 use gpui::{AnyElement, Div, ElementId, ParentElement, Styled};
 
-/// What pressing the trigger does. A preview never rolls dice itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Read,
@@ -24,7 +20,6 @@ impl Action {
     }
 }
 
-/// The action and the numbers that apply to this specific cast or sheet attack.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preview {
     pub action: Action,
@@ -59,12 +54,10 @@ fn row<'a>(
         }))
 }
 
-/// The full reference and the DM screen excerpt use the source order.
 pub fn facts(spell: &SpellDisplay, mark: impl FnMut(&str) -> Option<AnyElement>) -> Div {
     row(spell.facts.iter(), colors().text, mark)
 }
 
-/// Keep the document separate so its reader can own navigation, selection and wide tables.
 pub fn parts(
     id: impl Into<ElementId>,
     spell: &SpellDisplay,
@@ -76,8 +69,6 @@ pub fn parts(
     )
 }
 
-/// A sheet is a reference. Hover shows the actual roll as text, and a live
-/// action offers the separate controls for targeting and rolling the dice.
 pub enum Mode<'a> {
     Reference,
     Preview(Option<&'a Preview>),
@@ -108,8 +99,6 @@ pub fn compact(id: impl Into<ElementId>, spell: &SpellDisplay, mode: Mode<'_>) -
         Mode::Preview(None) => {}
         Mode::Combat(controls) => casting = casting.children(controls),
     }
-    // Reading time, range and concentration must not depend on the length of
-    // a material component or the number of classes that can learn the spell.
     let secondary = |(label, _): &&(String, String)| {
         matches!(label.as_str(), "School" | "Classes") || (!combat && label == "Components")
     };

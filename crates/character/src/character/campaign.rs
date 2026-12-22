@@ -344,11 +344,11 @@ fn answer(
     path: &Path,
     written: splat_campaign::file_batch::Written,
 ) -> Result<bool, CampaignCopyError> {
-    use splat_campaign::file_batch::{Refusal, Written};
+    use splat_campaign::file_batch::Refusal;
     match written {
-        Written::Done(()) => Ok(true),
-        Written::Refused(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
-        outcome => Err(outcome.words(path).unwrap_or_default().into()),
+        Ok(()) => Ok(true),
+        Err(Refusal::Changed | Refusal::Exists | Refusal::Unreadable(_)) => Ok(false),
+        Err(why) => Err(why.words(path).into()),
     }
 }
 pub(super) fn archive_copy(

@@ -146,6 +146,16 @@ fn publishing_a_moved_character_updates_its_identity_and_keeps_notes() {
             .count(),
         1
     );
+    // A sync copy of the sheet: nothing says which one is current.
+    let moved = dir.path().join("Moved character.md");
+    let copy = dir.path().join("Moved character (conflict).md");
+    std::fs::copy(&moved, &copy).unwrap();
+    let before = std::fs::read(&moved).unwrap();
+    record.initial.temporary_hp = 4;
+    let refused = record.save_campaign_copy(dir.path()).unwrap_err();
+    assert!(refused.to_string().contains("(conflict).md"), "{refused}");
+    assert_eq!(std::fs::read(&moved).unwrap(), before);
+    assert_eq!(std::fs::read(&copy).unwrap(), before);
 }
 #[test]
 fn containers_are_structured_and_dependency_edits_block_the_whole_refresh() {

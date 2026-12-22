@@ -1,7 +1,9 @@
-//! Marked roll tables and their results.
 use crate::content::ROLLS_MARKER;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use splat_content::dice::{Dice, Random};
+use splat_content::{
+    content::links::Inside,
+    dice::{Dice, Random},
+};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RollRow {
@@ -10,7 +12,6 @@ pub struct RollRow {
     pub text: String,
 }
 
-/// A roll on a marked table. `typed` is a result the DM read off a player's own dice.
 #[derive(Clone, Debug, Default)]
 pub struct TableRoll {
     pub key: String,
@@ -19,22 +20,10 @@ pub struct TableRoll {
     pub rows: Vec<RollRow>,
 }
 
-/// The same lookup supplies both the Log line and the row in the checked table.
-/// A typed number outside the table has a line but no row.
 #[derive(Clone, Debug)]
 pub struct ResolvedRoll {
-    line: String,
-    row: Option<usize>,
-}
-
-impl ResolvedRoll {
-    pub fn line(&self) -> &str {
-        &self.line
-    }
-
-    pub fn into_parts(self) -> (String, Option<usize>) {
-        (self.line, self.row)
-    }
+    pub line: String,
+    pub row: Option<usize>,
 }
 
 impl TableRoll {
@@ -51,7 +40,6 @@ impl TableRoll {
             .position(|row| (row.min..=row.max).contains(&value))
     }
 
-    /// The number and its row's words, rolled on this stream or typed.
     pub fn draw(&self, random: &mut Random) -> Result<(i64, String), String> {
         let value = self.value(random)?;
         let at = self
@@ -60,7 +48,6 @@ impl TableRoll {
         Ok((value, self.rows[at].text.clone()))
     }
 
-    /// Roll, or take the typed result, on this stream of dice.
     pub fn resolve(&self, random: &mut Random) -> Result<ResolvedRoll, String> {
         let value = self.value(random)?;
         let row = self.matching_row(value);
@@ -77,21 +64,15 @@ impl TableRoll {
     }
 }
 
-/// How often a table rolls on a journey: the marker's optional `per` word. A day is the value
-/// when there is none.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Per {
     #[default]
     Day,
-    /// Eight hours.
     Watch,
     Hours(u64),
-    /// A word that Splat cannot read. A journey then rolls one check each day.
     NotRead(String),
 }
 
-/// The warning on a table whose `per` word Splat cannot read: it quotes the word the DM wrote,
-/// says what a journey does instead, and names the words that work (round 27 FE13).
 pub fn per_not_read(word: &str) -> String {
     format!(
         "Splat cannot read how often to check (“per {word}”). It rolls one check each day. Use day, watch or hours such as 4h."
@@ -113,7 +94,6 @@ impl Per {
         }
     }
 
-    /// The warning for a word Splat cannot read; none for a word it reads.
     pub fn warning(&self) -> Option<String> {
         match self {
             Self::NotRead(word) => Some(per_not_read(word)),
@@ -121,7 +101,6 @@ impl Per {
         }
     }
 
-    /// The hours between two checks.
     pub fn hours(&self) -> u64 {
         match self {
             Self::Day | Self::NotRead(_) => 24,
@@ -130,7 +109,6 @@ impl Per {
         }
     }
 
-    /// How often, in the words after the dice: `each day`, `each watch`, `every 4 hours`.
     pub fn words(&self) -> String {
         match self {
             Self::Day | Self::NotRead(_) => "each day".to_owned(),
@@ -141,7 +119,6 @@ impl Per {
     }
 }
 
-/// What a `splat:rolls` marker says: the table's key, its dice and how often a journey rolls it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
     pub key: String,
@@ -149,10 +126,15 @@ pub struct Marker {
     pub per: Per,
 }
 
-/// A marker, or why it has none, and the table's rows.
-pub type MarkedTable = (Result<Marker, String>, Vec<Vec<String>>);
+/// A table under a marker, with its header row.
+pub struct MarkedTable {
+    pub heading: Option<String>,
+    pub marker: Result<Marker, String>,
+    pub rows: Vec<Vec<String>>,
+    /// The rows with their links as `[[Name]]`.
+    pub markup: Vec<Vec<String>>,
+}
 
-/// The key, dice and interval of a `splat:rolls` marker.
 pub fn rolls_marker(html: &str) -> Option<Result<Marker, String>> {
     let inner = html.trim().strip_prefix(ROLLS_MARKER)?;
     let inner = inner.strip_suffix("-->").unwrap_or(inner);
@@ -172,39 +154,19 @@ pub fn rolls_marker(html: &str) -> Option<Result<Marker, String>> {
     })
 }
 
-/// Each marked table in a note, with its marker and its rows, heading row first. A marker
-/// belongs to the table right after it, as the reader draws it.
-pub fn marked_tables(body: &str) -> Vec<MarkedTable> {
-    marked_tables_under_headings(body)
-        .into_iter()
-        .map(|(_, table, _)| table)
-        .collect()
-}
-
-/// One marked table, as a place outside its own note names it: its source note, its heading,
-/// its key, its dice and its interval, and its rows checked against the dice. A table's
-/// identity is its key; its heading is for reading.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Table {
     pub key: String,
     pub dice: String,
-    /// The note that holds it.
     pub path: String,
-    /// The note's last heading above it, when there is one.
     pub heading: Option<String>,
-    /// How often a journey rolls it.
     pub per: Per,
-    /// Why it cannot roll, when it cannot.
     pub problem: Option<String>,
-    /// Its rows, checked against its dice. Empty when it cannot roll.
     pub rows: Vec<RollRow>,
-    /// Each row's words with their links as `[[…]]`, in the order of `rows`, so a result kept
-    /// in a file can still name what it links.
     pub markup: Vec<String>,
 }
 
 impl Table {
-    /// Its name for reading: its heading, or else its note's name.
     pub fn name(&self) -> &str {
         self.heading.as_deref().unwrap_or_else(|| {
             let file = self.path.rsplit('/').next().unwrap_or(&self.path);
@@ -212,7 +174,6 @@ impl Table {
         })
     }
 
-    /// A roll on this table, or why it cannot roll.
     pub fn roll(&self, typed: Option<i64>) -> Result<TableRoll, String> {
         match self.fault() {
             Some(fault) => Err(fault),
@@ -225,7 +186,6 @@ impl Table {
         }
     }
 
-    /// The words, with their links, of the row that has this result.
     pub fn linked_words(&self, value: i64) -> Option<&str> {
         let at = self
             .rows
@@ -234,7 +194,6 @@ impl Table {
         self.markup.get(at).map(String::as_str)
     }
 
-    /// Why it cannot roll, with the note that holds it.
     pub fn fault(&self) -> Option<String> {
         let path = &self.path;
         self.problem
@@ -243,147 +202,104 @@ impl Table {
     }
 }
 
-/// The marked tables with a key in `(path, body)` notes, in that order. The first table with a
-/// key decides it, so a bad one says why and no later table takes its place by surprise.
 pub fn tables_in<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Table> {
     let mut tables: Vec<Table> = Vec::new();
     for (path, body) in notes {
-        for (heading, (marker, rows), linked) in marked_tables_under_headings(body) {
-            let Ok(Marker { key, dice, per }) = marker else {
+        for found in marked_tables(body) {
+            let Ok(Marker { key, dice, per }) = found.marker else {
                 continue;
             };
             if tables.iter().any(|table| table.key == key) {
                 continue;
             }
-            let (rows, problem) = match table_rows(&dice, &rows) {
+            let (rows, problem) = match table_rows_at(&dice, &found.rows) {
                 Ok(rows) => (rows, None),
                 Err(error) => (Vec::new(), Some(error)),
             };
-            // A row's words with links, found by its range, as the rows are in dice order.
             let markup = rows
                 .iter()
-                .map(|row| {
-                    linked
-                        .iter()
-                        .skip(1)
-                        .find(|cells| {
-                            cells
-                                .first()
-                                .and_then(|cell| parse_range(cell))
-                                .is_some_and(|range| range == (row.min, row.max))
-                        })
-                        .map_or_else(|| row.text.clone(), |cells| cells[1..].join(" · "))
-                })
-                .collect();
+                .map(|(at, _)| found.markup[*at][1..].join(" · "));
             tables.push(Table {
                 key,
                 dice,
                 path: path.to_owned(),
-                heading,
+                heading: found.heading,
                 per,
                 problem,
-                rows,
-                markup,
+                markup: markup.collect(),
+                rows: rows.into_iter().map(|(_, row)| row).collect(),
             });
         }
     }
     tables
 }
 
-/// `marked_tables`, with the last heading above each table, and its cells again with each link
-/// to a note as `[[…]]`. A note in the campaign's index has its links as Markdown links.
-type Headed = (Option<String>, MarkedTable, Vec<Vec<String>>);
-fn marked_tables_under_headings(body: &str) -> Vec<Headed> {
-    // Only a literal HTML comment can supply the marker. An unmarked
-    // table can be offered for marking but never enters this list.
-    if !body.contains(ROLLS_MARKER) {
-        return Vec::new();
-    }
+pub fn marked_tables(body: &str) -> Vec<MarkedTable> {
     let mut found = Vec::new();
-    let mut marker = None;
-    let mut rows: Option<Vec<Vec<String>>> = None;
-    let mut linked: Vec<Vec<String>> = Vec::new();
+    if !body.contains(ROLLS_MARKER) {
+        return found;
+    }
+    let (mut heading, mut in_heading, mut marker) = (None::<String>, false, None);
+    let mut table: Option<Vec<Vec<String>>> = None;
     let mut link: Option<(String, usize)> = None;
-    let mut heading: Option<String> = None;
-    let mut in_heading = false;
     for event in Parser::new_ext(body, Options::ENABLE_TABLES) {
+        let outside = table.is_none();
+        let cell = table.as_mut().and_then(|rows| rows.last_mut()?.last_mut());
         match event {
-            Event::Start(Tag::Heading { .. }) if rows.is_none() => {
+            Event::Start(Tag::Heading { .. }) if outside => {
                 marker = None;
                 in_heading = true;
                 heading = Some(String::new());
             }
             Event::End(TagEnd::Heading(_)) => {
                 in_heading = false;
-                heading = heading
-                    .map(|words| words.trim().to_owned())
-                    .filter(|words| !words.is_empty());
+                heading = heading.map(|words| words.trim().to_owned());
+                heading = heading.filter(|words| !words.is_empty());
             }
-            Event::Text(ref text) | Event::Code(ref text) if in_heading => {
-                if let Some(words) = &mut heading {
-                    words.push_str(text);
+            Event::Text(text) | Event::Code(text) => {
+                let heading = heading.as_mut().filter(|_| in_heading);
+                if let Some(words) = heading.or(cell) {
+                    words.push_str(&text);
                 }
             }
-            Event::Html(ref text) if rolls_marker(text).is_some() => marker = rolls_marker(text),
+            Event::Html(text) if rolls_marker(&text).is_some() => marker = rolls_marker(&text),
             Event::Start(
                 Tag::Paragraph | Tag::List(_) | Tag::CodeBlock(_) | Tag::BlockQuote(_),
-            ) if rows.is_none() => marker = None,
-            Event::Start(Tag::Table(_)) => {
-                rows = Some(Vec::new());
-                linked.clear();
-            }
+            ) if outside => marker = None,
+            Event::Start(Tag::Table(_)) => table = Some(Vec::new()),
             Event::Start(Tag::TableHead | Tag::TableRow) => {
-                if let Some(rows) = &mut rows {
-                    rows.push(Vec::new());
-                    linked.push(Vec::new());
-                }
+                table.iter_mut().for_each(|rows| rows.push(Vec::new()));
             }
             Event::Start(Tag::TableCell) => {
-                if let Some(row) = rows.as_mut().and_then(|rows| rows.last_mut()) {
-                    row.push(String::new());
-                    if let Some(row) = linked.last_mut() {
-                        row.push(String::new());
-                    }
-                }
+                let row = table.as_mut().and_then(|rows| rows.last_mut());
+                row.into_iter().for_each(|row| row.push(String::new()));
             }
-            Event::Start(Tag::Link { ref dest_url, .. }) if rows.is_some() => {
-                if let (Some(target), Some(cell)) = (
-                    dest_url.strip_prefix(crate::note::NOTE_LINK),
-                    linked.last().and_then(|row| row.last()),
-                ) {
-                    link = Some((target.to_owned(), cell.len()));
-                }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let target = dest_url.strip_prefix(crate::note::NOTE_LINK);
+                link = target.zip(cell).map(|(to, cell)| (to.into(), cell.len()));
             }
             Event::End(TagEnd::Link) => {
-                if let (Some((target, start)), Some(cell)) = (
-                    link.take(),
-                    linked.last_mut().and_then(|row| row.last_mut()),
-                ) {
+                if let (Some((target, start)), Some(cell)) = (link.take(), cell) {
                     let words = cell.split_off(start);
-                    if words == target {
-                        cell.push_str(&format!("[[{target}]]"));
+                    let label = if words == target {
+                        ""
                     } else {
-                        cell.push_str(&format!("[[{target}|{words}]]"));
-                    }
-                }
-            }
-            Event::Text(ref text) | Event::Code(ref text) => {
-                if let Some(cell) = rows
-                    .as_mut()
-                    .and_then(|rows| rows.last_mut())
-                    .and_then(|row| row.last_mut())
-                {
-                    cell.push_str(text);
-                    if let Some(cell) = linked.last_mut().and_then(|row| row.last_mut()) {
-                        cell.push_str(text);
-                    }
+                        &format!("|{words}")
+                    };
+                    cell.push_str(&format!("[[{target}{label}]]"));
                 }
             }
             Event::End(TagEnd::Table) => {
-                if let (Some(marker), Some(rows)) = (marker.take(), rows.take()) {
-                    found.push((heading.clone(), (marker, rows), std::mem::take(&mut linked)));
+                if let (Some(marker), Some(markup)) = (marker.take(), table.take()) {
+                    let row = |row: &Vec<String>| row.iter().map(|cell| plain(cell)).collect();
+                    found.push(MarkedTable {
+                        heading: heading.clone(),
+                        marker,
+                        rows: markup.iter().map(row).collect(),
+                        markup,
+                    });
                 }
-                rows = None;
+                table = None;
             }
             _ => {}
         }
@@ -391,16 +307,19 @@ fn marked_tables_under_headings(body: &str) -> Vec<Headed> {
     found
 }
 
-/// The table warnings the reader shows, by the reader's checks: a table that cannot roll, and
-/// a `per` word Splat cannot read (the table still rolls, but the DM must change the note; round
-/// 28 FE3). A table with both has two.
+/// The words of a cell, with each link as its label.
+fn plain(cell: &str) -> String {
+    let label = |link| Inside::of(link).label.unwrap_or(Inside::of(link).target);
+    splat_content::content::uses::map_link_words(cell, label)
+}
+
 pub fn fault_count(body: &str) -> usize {
     marked_tables(body)
         .into_iter()
-        .map(|(marker, rows)| match marker {
+        .map(|table| match table.marker {
             Err(_) => 1,
             Ok(marker) => {
-                usize::from(table_rows(&marker.dice, &rows).is_err())
+                usize::from(table_rows(&marker.dice, &table.rows).is_err())
                     + usize::from(marker.per.warning().is_some())
             }
         })
@@ -414,7 +333,6 @@ fn fault_count_keeps_valid_tables_and_counts_each_invalid_table_once() {
     let broken = valid.replace("1-4", "2-4");
     assert_eq!(fault_count(valid), 0);
     assert_eq!(fault_count(&format!("{valid}\n{broken}\n{broken}")), 2);
-    // An unreadable `per` word is a warning too; a word Splat reads is not.
     let fortnight = valid.replace("dice=1d4", "dice=1d4 per=fortnight");
     assert_eq!(
         fault_count(&valid.replace("dice=1d4", "dice=1d4 per=watch")),
@@ -424,14 +342,8 @@ fn fault_count_keeps_valid_tables_and_counts_each_invalid_table_once() {
     assert_eq!(fault_count(&fortnight.replace("1-4", "2-4")), 2);
 }
 
-/// The die sizes a table's first column alone can imply (`implied_marker`).
 const DIE_SIZES: [i64; 7] = [4, 6, 8, 10, 12, 20, 100];
 
-/// A table with no marker that rolls as it stands, and the marker it reads as: its first
-/// column's header names its dice (`d6`, `2d6`) and its rows cover them, or its first column is
-/// numbers and ranges that cover 1 to a die's size (4, 6, 8, 10, 12, 20 or 100) with no gap and
-/// no overlap. It needs two rows at least. Any other table is a plain table: Splat makes no
-/// guess. Its key comes from its second column's header (`implied_key`).
 pub fn implied_marker(rows: &[Vec<String>]) -> Option<Marker> {
     if rows.len() < 3 {
         return None;
@@ -439,13 +351,9 @@ pub fn implied_marker(rows: &[Vec<String>]) -> Option<Marker> {
     let dice = match header_dice(rows.first()?.first()?) {
         Some(dice) => dice,
         None => {
-            let high = rows
-                .iter()
-                .skip(1)
-                .map(|row| Some(parse_range(row.first()?)?.1))
-                .collect::<Option<Vec<i64>>>()?
-                .into_iter()
-                .max()?;
+            let high = |row: &Vec<String>| Some(parse_range(row.first()?)?.1);
+            let highs = rows.iter().skip(1).map(high);
+            let high = highs.collect::<Option<Vec<i64>>>()?.into_iter().max()?;
             if !DIE_SIZES.contains(&high) {
                 return None;
             }
@@ -460,41 +368,26 @@ pub fn implied_marker(rows: &[Vec<String>]) -> Option<Marker> {
     })
 }
 
-/// A header cell that names plain dice, `d6`, `1d6` or `2d6`, as the marker writes them.
 fn header_dice(cell: &str) -> Option<String> {
     let cell = cell.trim().to_lowercase();
     let (count, sides) = cell.split_once('d')?;
-    let count = if count.is_empty() {
-        1
-    } else {
-        count.parse::<u32>().ok()?
-    };
+    let count = if count.is_empty() { "1" } else { count };
+    let count = count.parse::<u32>().ok()?;
     let sides = sides.parse::<u32>().ok()?;
     (count > 0 && sides > 1).then(|| format!("{count}d{sides}"))
 }
 
-/// A table's key from its second column's header: its letters and digits in lower case, with
-/// `_` between words (`Gifts on the road` is `gifts_on_the_road`), or `table`.
 pub fn implied_key(rows: &[Vec<String>]) -> String {
-    let words = rows
-        .first()
-        .and_then(|row| row.get(1))
-        .map(|cell| {
-            cell.split(|c: char| !c.is_alphanumeric())
-                .filter(|word| !word.is_empty())
-                .map(str::to_lowercase)
-                .collect::<Vec<_>>()
-                .join("_")
-        })
-        .unwrap_or_default();
-    if words.is_empty() {
-        "table".to_owned()
-    } else {
-        words
+    let cell = rows.first().and_then(|row| row.get(1));
+    let words = cell.map_or("", String::as_str).to_lowercase();
+    let words = words.split(|c: char| !c.is_alphanumeric());
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    match words.is_empty() {
+        true => "table".to_owned(),
+        false => words.join("_"),
     }
 }
 
-/// The marker line that makes the table under it a roll table, as a note keeps it.
 pub fn marker_line(marker: &Marker) -> String {
     format!("{ROLLS_MARKER}key={} dice={} -->", marker.key, marker.dice)
 }
@@ -508,7 +401,6 @@ fn parse_range(cell: &str) -> Option<(i64, i64)> {
     Some((min.trim().parse().ok()?, max.trim().parse().ok()?))
 }
 
-/// The rows of a marked table, checked against what its dice can roll.
 pub fn table_rows(dice: &str, rows: &[Vec<String>]) -> Result<Vec<RollRow>, String> {
     Ok(table_rows_at(dice, rows)?
         .into_iter()
@@ -516,8 +408,6 @@ pub fn table_rows(dice: &str, rows: &[Vec<String>]) -> Result<Vec<RollRow>, Stri
         .collect())
 }
 
-/// `table_rows`, each with its row in the table as written (0 is the header), in the order of
-/// their results.
 pub fn table_rows_at(dice: &str, rows: &[Vec<String>]) -> Result<Vec<(usize, RollRow)>, String> {
     let (low, high) = Dice::parse(dice)?.range();
     let mut parsed = Vec::new();
@@ -574,7 +464,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        // Two d4s give totals 2 through 8. The table puts those rows in another order.
         let actual = table_rows_at("2d4", &rows(&["8", "4–5", "2-3", "6—7"])).unwrap();
         let actual: Vec<_> = actual
             .iter()

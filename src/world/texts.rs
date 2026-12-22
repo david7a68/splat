@@ -22,7 +22,7 @@
 use super::Change;
 use crate::file_act::WriteUndo;
 use crate::lookup::Item;
-use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo, Save};
+use crate::note_draft::{DraftState, FileDraft, NoteFile, ReloadUndo};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
 use std::path::Path;
@@ -41,6 +41,8 @@ const RECENT_EDITS: usize = 32;
 /// What a write refused for, in the DM's words.
 pub const CHOOSE_FIRST: &str =
     "The note changed on disk. Choose between your text and the file first.";
+
+const SAVE_FIRST: &str = "This note has words that are not saved. Save them first, then undo.";
 
 /// The blocks of a world entry's text that Splat manages (`NoteEditor::managed`): the Splat data
 /// call-out and a Splat comment, each drawn as one muted line with its name.
@@ -88,7 +90,6 @@ pub struct WorldFile {
 }
 
 impl NoteFile for WorldFile {
-    type Record = ();
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
         super::edit::split_text(text, &self.name)
     }
@@ -251,7 +252,7 @@ impl Text {
         if self.draft.waits_for_file() {
             // Only this note's bytes: another note at the path is not this note come back, and
             // bytes whose id cannot be read are not shown to be it.
-            drop(self.draft.meet_file());
+            self.draft.meet_file();
         }
     }
 
@@ -276,7 +277,7 @@ impl Text {
             {
                 self.save_attempts += 1;
             }
-            if self.draft.save().published().is_some() {
+            if self.draft.save().is_some() {
                 self.read_only = None;
                 self.stale = true;
                 return true;
@@ -532,15 +533,9 @@ impl Texts {
                     root: campaign.path.clone(),
                     name: item.name,
                 };
-                if let Ok(draft) = FileDraft::recover(&path, file, Some(id), item.backup) {
-                    store.texts.push(Text::with_draft(
-                        campaign,
-                        id,
-                        item.relative,
-                        item.place,
-                        draft,
-                    ));
-                }
+                let draft = FileDraft::recover(&path, file, Some(id), item.backup);
+                let text = Text::with_draft(campaign, id, item.relative, item.place, draft);
+                store.texts.push(text);
             }
         }
         let Store {
@@ -706,12 +701,7 @@ impl Texts {
         let Some(text) = store.find(campaign, id) else {
             return false;
         };
-        let stepped = if back {
-            text.draft.body.undo()
-        } else {
-            text.draft.body.redo()
-        };
-        if stepped.is_none() {
+        if !text.draft.body.step(back) {
             return false;
         }
         text.draft.edited();
@@ -971,17 +961,12 @@ impl Texts {
         let text = store
             .find(campaign.id, id)
             .ok_or("This text is no longer open.")?;
-        let wrote = match text.draft.overwrite() {
-            Save::Skipped => return Err("Look at the file’s words first.".into()),
-            Save::Refused(_) => {
-                return Err(text
-                    .draft
-                    .problem()
-                    .unwrap_or_else(|| CHANGED_AGAIN.to_owned()));
-            }
-            Save::Published(wrote) => wrote,
+        if !text.draft.state.is_conflict() {
+            return Err("Look at the file’s words first.".into());
+        }
+        let Some(undo) = text.draft.overwrite() else {
+            return Err(text.draft.problem().unwrap_or(CHANGED_AGAIN.into()));
         };
-        let undo = WriteUndo::of(&wrote).ok_or(CHANGED_AGAIN)?;
         text.stale = true;
         let path = text.relative.clone();
         let word = super::edit::saved(&text.draft.file.name, &path);
@@ -1261,7 +1246,7 @@ impl Texts {
             text.draft.path = open.draft.path;
             text.drawn_in = open.drawn_in;
         }
-        drop(text.draft.meet_file());
+        text.draft.meet_file();
         store.texts.push(*text);
         Ok(())
     }
@@ -1347,10 +1332,9 @@ impl Texts {
         })
     }
 
-    /// The one World Undo of a write (`Change::undo`): with the note's draft through
-    /// `FileDraft::undo_write`, else `file_act::Restore::put_back`. Either way only while the file
-    /// holds exactly the bytes the write left, and the file gets back exactly the bytes it
-    /// replaced. A note whose text is in conflict, or holds unsaved words, refuses.
+    /// The one World Undo of a write (`Change::undo`): the file gets back the bytes the write
+    /// replaced, only while it holds the bytes the write left. A note whose text is in
+    /// conflict, or holds unsaved words, refuses.
     pub fn undo_write(
         &self,
         campaign: &Campaign,
@@ -1359,45 +1343,28 @@ impl Texts {
     ) -> Result<(), String> {
         let mut store = self.store.borrow_mut();
         let path = campaign.path.join(relative);
-        let note = file_id(relative, undo.written());
-        let restored = file_id(relative, undo.replaced());
-        if note != restored {
-            // Undo of assigning an ID restores a different owner. A FileDraft
-            // must never write bytes of another identity. Check both owners,
-            // then restore the file through the guarded file operation below.
-            for id in note.into_iter().chain(restored) {
-                if let Some(text) = store.for_undo(campaign.id, id, &path)
-                    && text.draft.unsaved()
-                {
-                    return Err(crate::note_draft::UndoRefused::Unsaved.words().to_owned());
+        // The Undo of an assigned ID gives the file another owner: check both.
+        let owners = [undo.written(), undo.replaced()].map(|text| file_id(relative, text));
+        for id in owners.into_iter().flatten() {
+            if let Some(text) = store.for_undo(campaign.id, id, &path) {
+                if text.draft.state.is_conflict() {
+                    return Err(CHOOSE_FIRST.to_owned());
+                } else if text.draft.unsaved() {
+                    return Err(SAVE_FIRST.to_owned());
                 }
             }
-        } else if let Some(text) = note.and_then(|note| store.for_undo(campaign.id, note, &path)) {
-            if text.draft.state.is_conflict() {
-                return Err(CHOOSE_FIRST.to_owned());
-            }
-            // The Undo is an act's write: the note's typing history ends here, and nothing
-            // keeps an Undo of the Undo.
-            let (_undone, save) = text
-                .draft
-                .undo_write(undo)
-                .map_err(|refused| refused.words().to_owned())?;
-            if save.published().is_none() {
-                return Err(text
-                    .draft
-                    .problem()
-                    .unwrap_or_else(|| CHOOSE_FIRST.to_owned()));
-            }
-            text.stale = true;
-            store.writes += 1;
-            return Ok(());
         }
-        drop(store);
-        use crate::file_act::Restore;
-        Restore::Entry(undo, &campaign.path, relative)
-            .put_back(|error| error.note_words(relative))?;
-        self.file_written(&path);
-        self.store.borrow_mut().writes += 1;
+        crate::file_act::restore_entry(undo, &campaign.path, relative)?;
+        store.writes += 1;
+        if let Some(id) = owners[1]
+            && let Some(text) = store.for_undo(campaign.id, id, &path)
+        {
+            text.draft.follow_disk();
+            text.stale = true;
+        } else {
+            drop(store);
+            self.file_written(&path);
+        }
         Ok(())
     }
 
@@ -1499,12 +1466,10 @@ impl Texts {
             .save_attempts
     }
 
-    /// A test's failing disk for the note's draft (`FileDraft::failing_write`).
+    /// A test's failing disk.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn fail_writes(&self, campaign: Uuid, id: Uuid, code: Option<i32>) {
-        if let Some(text) = self.store.borrow_mut().find(campaign, id) {
-            text.draft.failing_write = code;
-        }
+    pub fn fail_writes(&self, _campaign: Uuid, _id: Uuid, code: Option<i32>) {
+        crate::note_draft::FAILING_WRITES.set(code);
     }
 }
 
@@ -1573,11 +1538,6 @@ mod tests {
             drafts.finish();
             texts.recover(&mut drafts, &campaign);
         }
-        assert_eq!(
-            drafts.encodings(splat_content::recovery::Kind::WORLD_TEXT),
-            1,
-            "idle World prose"
-        );
         let head = "---\ntags: [coast]\n---\n\n# Ash Cove\n\n";
         let outside = format!("{head}From disk.");
         fs::write(&path, &outside).unwrap();

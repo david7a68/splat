@@ -5,7 +5,7 @@ use crate::design::{
 };
 use crate::saved_runs::{Observations, SavedRuns};
 use splat_campaign::encounter_run::{read_saved, read_saved_bytes};
-use splat_campaign::file_batch::{self, Action, Print, Refusal, Written};
+use splat_campaign::file_batch::{self, Print, Refusal};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -148,10 +148,7 @@ impl RunFolderFault {
     }
 
     pub fn tone(&self) -> design::Tone {
-        match self {
-            Self::Missing(_) | Self::Setting(_) => design::Tone::Warning,
-            Self::Unreadable { .. } => design::Tone::Error,
-        }
+        self.severity().tone()
     }
 
     pub fn list_words(&self, ended: bool) -> String {
@@ -173,7 +170,6 @@ impl RunFolderFault {
 pub struct SavedRunInfo {
     pub path: PathBuf,
     pub id: Option<Uuid>,
-    /// The encounter it came from.
     pub source: Uuid,
     pub encounter: String,
     pub label: String,
@@ -181,7 +177,6 @@ pub struct SavedRunInfo {
     pub round: u64,
     pub outcome: String,
     pub saved_at: Option<u64>,
-    /// Who holds values not sent to D&D Beyond.
     pub unsent: Vec<String>,
     /// The bytes the row was drawn from, when the list could read them.
     pub seen: Option<Print>,
@@ -210,7 +205,6 @@ impl SavedRunInfo {
     }
 }
 
-/// The run that a press saw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunTarget {
     pub path: PathBuf,
@@ -276,7 +270,6 @@ pub struct DeletedRun {
     path: PathBuf,
     bytes: Vec<u8>,
     saved_at: Option<std::time::SystemTime>,
-    replaces: Option<u64>,
     pub encounter: String,
     pub unsent: Vec<String>,
 }
@@ -316,20 +309,16 @@ impl DeletedRun {
 
     /// Remove the file that the row was drawn from, and no other bytes.
     pub fn delete(info: &SavedRunInfo) -> Result<Self, String> {
-        let changed = || Refusal::Changed.explain(&info.path, Action::DeleteRun);
+        let changed = || Refusal::Changed.words(&info.path);
         let seen = info.seen.as_ref().ok_or_else(changed)?;
         let meta = fs::metadata(&info.path);
         let saved_at = meta.and_then(|meta| meta.modified()).ok();
-        let bytes = match file_batch::remove_seen(&info.path, seen) {
-            Written::Done(removed) => removed.into_undo(),
-            Written::Refused(reason) => return Err(reason.explain(&info.path, Action::DeleteRun)),
-            outcome => return Err(outcome.words(&info.path).unwrap_or_default()),
-        };
+        let bytes = file_batch::remove_seen(&info.path, seen);
+        let bytes = bytes.map_err(|why| why.words(&info.path))?;
         Ok(Self {
             path: info.path.clone(),
             bytes,
             saved_at,
-            replaces: None,
             encounter: info.encounter.clone(),
             unsent: info.unsent.clone(),
         })
@@ -368,8 +357,7 @@ struct Deletions {
 }
 
 impl RunDeletions {
-    pub fn record(&self, mut deleted: DeletedRun, replaces: Option<u64>) {
-        deleted.replaces = replaces;
+    pub fn record(&self, deleted: DeletedRun) {
         self.0.borrow_mut().files.record(deleted);
     }
 
@@ -384,12 +372,6 @@ impl RunDeletions {
 
     pub fn revision(&self) -> design::memo::Revision {
         self.0.borrow().files.revision()
-    }
-
-    pub fn replaces(&self, action: u64) -> bool {
-        let held = self.0.borrow();
-        let mut rows = held.files.newest_first(&());
-        rows.any(|row| row.value().replaces == Some(action))
     }
 
     pub fn visible(

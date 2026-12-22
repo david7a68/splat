@@ -283,7 +283,7 @@ impl<'a> FileEvent<'a> {
 
     pub fn ends<B: FileBytes, A: FileBytes>(&self, act: &FileAct<B, A>) -> bool {
         match self {
-            Self::Reload => act.superseded() || act.file_state().changed_file().is_some(),
+            Self::Reload => act.superseded() || act.changed_file().is_some(),
             Self::Superseded => act.superseded(),
             Self::Written(paths) => act
                 .files()

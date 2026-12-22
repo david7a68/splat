@@ -1116,10 +1116,10 @@ fn write_plain(campaign: &Campaign, module: &Path, party: &Party) -> Result<(), 
     book.record_run(&older, Some(last), false);
     book.record_run(&fact, Some(last), false);
     let road = book.add(crate::timeline::Kind::Travel, Some(tonight));
-    if let Some(event) = book.events_mut().iter_mut().find(|event| event.id == road) {
+    book.edit_event(&road, |event| {
         event.title = "Road to the ford".into();
         event.duration = "half a day".into();
-    }
+    });
     book.save();
     Ok(())
 }

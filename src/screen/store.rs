@@ -4,7 +4,7 @@ use super::{Clash, Grid, Kept, Kind, Pin, Place, Tab, Tile, new_id};
 use crate::design::Acts;
 use crate::design::memo::{Changed, Revised, Revision};
 use crate::state_context::StateContext;
-use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read, write};
+use splat_campaign::file_batch::{remove_read, write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -394,22 +394,17 @@ impl DmScreen {
         let path = self.file().ok_or("No campaign is open.")?;
         let written = match (&bytes, &self.bytes) {
             (Some(bytes), was) => write(&path, was.as_deref(), bytes),
-            (None, Some(was)) => remove_read(&path, was).forget_own(OwnFile::Undone),
-            (None, None) => Written::Done(()),
+            (None, Some(was)) => remove_read(&path, was).map(drop),
+            (None, None) => Ok(()),
         };
-        let error = written.words(&path);
-        let changed = matches!(
-            written,
-            Written::Refused(Refusal::Changed | Refusal::Exists)
-        );
-        let Some(error) = error else {
+        let Err(refusal) = written else {
             self.take(bytes);
             return Ok(());
         };
         self.read_file();
-        Err(match changed {
+        Err(match refusal.changed() {
             true => CHANGED.to_owned(),
-            false => format!("{NOT_SAVED} {error}"),
+            false => format!("{NOT_SAVED} {}", refusal.words(&path)),
         })
     }
 

@@ -1,5 +1,3 @@
-//! Results leave at least two thirds of a long body, a repair section half. A short form
-//! lets its results use all the space below it, without moving the body.
 use crate::gui::kit;
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, colors};
 use gpui::{
@@ -10,13 +8,10 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 pub(super) const SHARE: f32 = 1. / 3.;
 
-/// Room for the actual message, clear of the keyboard outline and the bar.
 pub fn footer_width(width: Pixels) -> Pixels {
     (width - SCROLL_BAR_WIDTH - (FOCUS_WIDTH + HAIRLINE_WIDTH) * 2.).max(px(0.))
 }
 
-/// A form scroll exposes its content's natural height. That stays the same
-/// while we give the room under it to the footer, so the layout settles once.
 pub(super) struct Room {
     body: ScrollHandle,
     space: Rc<Cell<Space>>,
@@ -52,8 +47,6 @@ impl Room {
     pub(super) fn watch(self, share: f32) -> impl IntoElement {
         kit::on_paint(move |pane, window, _| {
             let body = self.body.bounds();
-            // A menu can cover results whenever the whole form fits. Only
-            // the footer's height depends on its share of the pane.
             let space = Space {
                 menu: if self.body.max_offset().y > px(0.) {
                     px(0.)
@@ -73,7 +66,6 @@ impl Room {
     }
 }
 
-/// An editor, a virtual list or another fixed body keeps the results at its foot.
 pub fn message_footer(id: impl Into<ElementId>, lines: Vec<AnyElement>) -> Option<Div> {
     footer(id.into(), lines, SHARE, None)
 }
