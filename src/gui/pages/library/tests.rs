@@ -3127,6 +3127,24 @@ fn package_about() {
     );
     shell.capture("package-about__06-manifest-replaced-in-campaign__1200x800");
     // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
+    let first = shell.campaign().id;
+    let other = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != first)
+            .unwrap()
+            .id
+    });
+    for id in [other, first] {
+        shell.update_and_notify(|root| root.app.campaigns.choose(Some(id)));
+        shell.expect_campaign_content();
+        assert_eq!(shell.campaign().id, id);
+    }
+    shell.expect_target(
+        "Undo write Package.md",
+        "the package is shared across campaigns",
+    );
     shell.click("Undo write Package.md");
     shell.expect_campaign_content();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
@@ -3493,6 +3511,13 @@ fn package_rename() {
     );
     assert_eq!(package_folder(&mut shell), moved);
     shell.capture("package-rename__10-package-correct-folder-picked__1200x800");
+    let id = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
+    shell.click(&format!("id:content-use-{id}"));
+    shell.click(undo);
+    let reason = "Save or discard your changes first.";
+    shell.expect_words(reason);
+    shell.click("id:content-discard");
+    assert!(!shell.shows_text(reason));
     // Undo, then Use this folder: the same recovery.
     shell.click(undo);
     shell.expect_campaign_content();
@@ -5570,7 +5595,7 @@ A new paragraph from outside.
     );
     std::fs::write(&file, &changed).unwrap();
     shell.click("Try again to choose for this campaign");
-    shell.expect_contains("River Watch.md changed since the copy was saved.");
+    shell.expect_contains("River Watch.md changed on disk. No outside edit was replaced.");
     assert_eq!(std::fs::read(&manifest).unwrap(), campaign);
     assert_eq!(std::fs::read(&file).unwrap(), changed);
     shell.expect_unclipped("Try again to choose for this campaign");

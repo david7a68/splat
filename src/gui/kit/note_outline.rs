@@ -10,15 +10,10 @@ pub(crate) fn button(
     words: usize,
 ) -> MenuButton {
     let noun = if words == 1 { "word" } else { "words" };
-    MenuButton::icon(
-        id,
-        IconButton::new(trigger, crate::gui::icons::OUTLINE, "Sections")
-            .hint("Sections and word count"),
-    )
-    .heading(format!(
-        "{} {noun}",
-        crate::design::components::grouped_number(words)
-    ))
+    let count = crate::design::components::grouped_number(words);
+    let trigger = IconButton::new(trigger, crate::gui::icons::OUTLINE, "Sections");
+    let trigger = trigger.hint("Sections and word count");
+    MenuButton::icon(id, trigger).heading(format!("{count} {noun}"))
 }
 
 /// Build on demand. The caller validates the note and its revision on activation.

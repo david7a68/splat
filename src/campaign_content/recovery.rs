@@ -1,16 +1,11 @@
-//! Local drafts for the three independent parts of Campaign → Packages. A background review
-//! can belong to the open campaign before the page has loaded that campaign, or vice versa.
 use super::{CampaignContent, CampaignDocument, PackageSelection, Repair, Selection, note_path};
 use crate::content_workspace::{Catalogue, WorkingChoices};
 use splat_content::recovery::Drafts;
+use splat_content::recovery::Kind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use uuid::Uuid;
-
-use splat_content::recovery::Kind;
-
 pub(super) const CHANGED: &str = "Package selections changed on disk. Review your selections, then discard them to see the file.";
-
 type Choices = (
     Vec<PackageSelection>,
     Vec<PackageSelection>,
@@ -18,8 +13,6 @@ type Choices = (
 );
 type Repairs = BTreeMap<String, (String, String)>;
 
-/// The file holds the saved baseline. Bulk operations replace the working
-/// list. An entry tick only changes the sparse overlay.
 pub(super) struct Document {
     file: CampaignDocument,
     pub(super) choices: WorkingChoices,
@@ -73,16 +66,11 @@ impl Document {
         self.replace(catalogue, self.file.selections.clone());
         Ok(())
     }
-
-    #[cfg(test)]
-    pub(super) fn into_inner(mut self) -> CampaignDocument {
-        self.file.selections = self.ordered();
-        self.file
-    }
 }
 
 impl std::ops::Deref for Document {
     type Target = CampaignDocument;
+
     fn deref(&self) -> &CampaignDocument {
         &self.file
     }
@@ -97,9 +85,7 @@ impl CampaignContent {
             if let Some(declined) = review_work {
                 self.set_check_owner(Some(id));
                 self.reconcile.declined = declined;
-                if let super::LastCheck::Changes(changes) = &mut self.reconcile.latest {
-                    changes.rows = None;
-                }
+                self.reconcile.match_choices();
             }
             let declined = &self.reconcile.declined;
             if review.can_write(drafts) {
@@ -111,13 +97,10 @@ impl CampaignContent {
                 }
             }
         }
-
         let Some(active) = self.active.as_ref().filter(|c| c.id == id) else {
             return;
         };
         if self.loading() && self.snapshot.is_none() && self.repairs.is_empty() {
-            // Only Save, Discard or an explicit Reload can replace a dirty page.
-            // A first load leaves the unopened drafts alone.
             for kind in [Kind::PACKAGE_CHOICES, Kind::PACKAGE_REPAIRS] {
                 if let Some(claim) = drafts.open(&self.draft_editor, kind) {
                     claim.resolved(drafts);
@@ -155,7 +138,6 @@ impl CampaignContent {
                 snapshot.document.checkpointed = true;
             }
         }
-
         let (editing, editing_work) =
             drafts.claim::<Repairs>(&self.draft_editor, Kind::PACKAGE_REPAIRS);
         if let Some(mut recovered) = editing_work {
@@ -163,16 +145,11 @@ impl CampaignContent {
                 if let Some((before, words)) = recovered.remove(&repair.path)
                     && repair.baseline.as_str() != words
                 {
-                    // Save compares against what the DM edited, even if another editor
-                    // changed the file while Splat was closed.
                     repair.baseline = crate::design::memo::Revised::new(before);
                     repair.draft.replace(words);
                     repair.check(active);
                 }
             }
-            // An external repair or a move can take a file out of the list of broken notes.
-            // Keep the old draft available for copying. A successful Save just before a
-            // crash needs no recovery, even if the checkpoint still has it.
             for (path, (before, words)) in recovered {
                 if note_path(&active.path, &path)
                     .ok()

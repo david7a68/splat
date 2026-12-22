@@ -2,8 +2,6 @@
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, sync::Mutex};
 
-/// The last few results of one pure function. The key is a SHA-256 of everything the result
-/// depends on, so a hit returns exactly what a new build would return.
 pub struct Memo<T> {
     capacity: usize,
     entries: Mutex<VecDeque<([u8; 32], T)>>,
@@ -17,7 +15,6 @@ impl<T: Clone> Memo<T> {
         }
     }
 
-    /// The remembered result for these inputs, or a new one from `build`.
     pub fn get_or(&self, inputs: &[&[u8]], build: impl FnOnce() -> T) -> T {
         let mut hasher = Sha256::new();
         for input in inputs {

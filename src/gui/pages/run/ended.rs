@@ -290,7 +290,7 @@ pub(crate) fn reward_row(
         Ok(Some(RewardRow::Ready(shown, choices))) => (Some(shown), choices),
         Ok(Some(RewardRow::Choose(choices))) => (None, Some(choices)),
         Ok(None) => {
-            let event = book.run_events().of_run(id).next()?.1.id.clone();
+            let event = book.of_run(id).next()?.1.id.clone();
             return Some(
                 kit::wrapping_row()
                     .gap(theme::S)

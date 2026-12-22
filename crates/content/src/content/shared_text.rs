@@ -1,7 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, ops::Deref, sync::Arc};
 
-/// Text that can share the original file with a parsed view of its body.
 #[derive(Clone)]
 pub struct SharedText(Storage);
 
@@ -23,7 +22,6 @@ impl SharedText {
         }
     }
 
-    /// A suffix of the original bytes. The parser supplies a length at a character boundary.
     pub(super) fn suffix(&self, len: usize) -> Self {
         match &self.0 {
             Storage::Embedded(text) => Self::embedded(&text[text.len() - len..]),

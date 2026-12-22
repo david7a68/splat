@@ -255,7 +255,7 @@ impl Sessions {
             act(draft)
         } else {
             let mut draft = Draft::open_for(&path, Some(session))
-                .map_err(|error| ActFault::opening(&error))?
+                .map_err(ActFault::from)?
                 .in_campaign(self.campaign_root().as_deref());
             let result = act(&mut draft);
             self.read_note_again(session, &path);
@@ -295,9 +295,12 @@ impl Sessions {
             draft.apply(session, Apply::Now, |body| change.patch(body))
         });
         match result {
-            Ok(undo) | Err(ActFault::NotSaved(_, undo))
-                if undo.written() || self.session_draft(session).is_some() =>
-            {
+            // Words that wait for a save need the open draft that holds them.
+            Err(ActFault::NotSaved(why, _)) if self.session_draft(session).is_none() => {
+                self.threads.error = Some((session, subject, why.to_string()));
+                false
+            }
+            Ok(undo) | Err(ActFault::NotSaved(_, undo)) => {
                 let label = self
                     .gv_note_of(session)
                     .map(Note::label)
@@ -340,7 +343,8 @@ impl Sessions {
             .get(&owner)
             .filter(|shown| shown.value().subjects.contains(&subject))
         {
-            let saved = result.value().undo.written();
+            let undo = &result.value().undo;
+            let saved = !(self.draft.as_ref()).is_some_and(|draft| undo.waits(draft));
             messages.kept(result.outcome(frame, |change| {
                 Done::new(change.verb, "thread")
                     .within(change.label.clone())

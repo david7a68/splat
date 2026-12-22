@@ -1,6 +1,6 @@
 //! The saved runs of a campaign, read again only where their files changed.
 use super::{Run, RunFolder, RunFolderFault, UnreadRunFile};
-use crate::file_batch::BytesPrint;
+use crate::file_batch::Print;
 use splat_campaign::encounter_run::party_hp;
 use splat_session_records::{saved_runs::Observation, stamp::Stamp};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,7 +115,7 @@ impl Files {
             seen.id = Some(run.id);
             seen.party = party_hp(run.state());
             let bytes = run.storage.as_ref().and_then(|file| file.bytes());
-            seen.print = bytes.map(|bytes| BytesPrint::of(bytes));
+            seen.print = bytes.map(|bytes| Print::of(bytes));
             let row = Row {
                 id: run.id,
                 source: run.source,

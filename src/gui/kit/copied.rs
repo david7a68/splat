@@ -1,4 +1,3 @@
-//! A short receipt for a clipboard write. The caller keeps it with the object that was copied.
 use gpui::{App, ClipboardItem, Window};
 use std::time::{Duration, Instant};
 
@@ -18,8 +17,6 @@ impl<T> Copied<T> {
         Self::receipt(owner, window, cx)
     }
 
-    /// Offer the saved file to a file manager. GPUI's desktop backends
-    /// read external paths but do not write them as a native file list.
     pub fn file(
         owner: T,
         path: std::path::PathBuf,

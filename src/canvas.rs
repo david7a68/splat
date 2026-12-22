@@ -316,7 +316,7 @@ pub struct Board {
     name: String,
     path: PathBuf,
     bytes: Vec<u8>,
-    receipt: Arc<Receipt>,
+    receipt: Receipt,
     layout: Revised<Layout>,
     saved: Undos<Saved>,
 }

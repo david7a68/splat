@@ -525,14 +525,14 @@ impl Run {
     }
 
     pub fn remove_untouched_setup(&self, pending_forms: bool) -> Option<String> {
-        use splat_campaign::file_batch::{OwnFile, Refusal, Written, remove_read};
+        use splat_campaign::file_batch::{Refusal, remove_read};
         if !self.untouched_setup(pending_forms) {
             return None;
         }
         let storage = self.storage.as_ref()?;
-        match remove_read(&storage.path, storage.bytes()?).forget_own(OwnFile::Generated) {
-            Written::Done(()) | Written::Refused(Refusal::Changed | Refusal::Exists) => None,
-            outcome => outcome.words(&storage.path),
+        match remove_read(&storage.path, storage.bytes()?) {
+            Ok(_) | Err(Refusal::Changed | Refusal::Exists) => None,
+            Err(why) => Some(why.words(&storage.path)),
         }
     }
 
@@ -679,7 +679,7 @@ impl Run {
         self.apply(Command::TableRoll(TableStep {
             dice: roll.dice,
             random,
-            line: result.line().to_owned(),
+            line: result.line.clone(),
         }))?;
         Ok(result)
     }
@@ -751,7 +751,7 @@ impl Run {
     }
 
     pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        use splat_content::recovery::{Kind, RunField};
+        use splat_content::recovery::key;
         let storage = self.storage.as_ref();
         if storage.is_none_or(|file| Some(file.campaign) != drafts.campaign()) {
             return;
@@ -764,9 +764,9 @@ impl Run {
         for index in 0..self.rows().len() {
             let p = &self.state.participants[index];
             let row = format!("{owner}/{}/{}", p.definition.id, p.key);
-            let field = |field| Kind::run(&row, field);
+            let field = |field| key::run(&row, field);
             let (claim, saved) =
-                drafts.claim::<(String, String)>(&self.draft_editor, field(RunField::Note));
+                drafts.claim::<(String, String)>(&self.draft_editor, field("note"));
             if let Some((mut before, words)) = saved {
                 command::append_note(&mut before, &words);
                 if p.notes != before {
@@ -784,7 +784,7 @@ impl Run {
                     note.map(|words| (&p.notes, words))
                 });
             }
-            let (claim, saved) = drafts.claim(&self.draft_editor, field(RunField::Effect));
+            let (claim, saved) = drafts.claim(&self.draft_editor, field("effect"));
             if let Some(words) = saved.filter(|_| typed(Field::Effect).is_none()) {
                 let effect = (p.key.clone(), Field::Effect);
                 self.typed.insert(effect, words);
@@ -796,14 +796,14 @@ impl Run {
                 sync.recover_rest(drafts, &row);
             }
         }
-        let arrival = Kind::run(&owner, RunField::Arrival);
+        let arrival = key::run(&owner, "arrival");
         let saved = !self.unsaved;
         self.ad_hoc
             .recover(drafts, &self.draft_editor, arrival, &self.state, saved);
         if self.ended() && self.unsaved {
             return;
         }
-        let outcome = Kind::run(&owner, RunField::Outcome);
+        let outcome = key::run(&owner, "outcome");
         let (claim, saved) = drafts.claim(&self.draft_editor, outcome);
         let open = !self.ended();
         if let Some(words) = saved.filter(|_| open && self.outcome.is_empty()) {
@@ -1208,7 +1208,7 @@ impl Run {
         self.syncs.retain(|i, _| *i == row);
     }
     pub fn fixture_disk_conflict(&mut self, on: bool) {
-        self.fault = on.then_some(Fault::Changed(None));
+        self.fault = on.then_some(Fault::Changed);
     }
     #[cfg(test)]
     pub fn hurt_for_test(&mut self, index: usize, amount: i64, condition: &str) {

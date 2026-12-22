@@ -3423,7 +3423,7 @@ impl Snapshot {
             directory
                 .as_deref()
                 .ok()
-                .map(|path| (path, &splat_campaign::changes::ANY)),
+                .map(|path| (path, splat_campaign::changes::ANY)),
         );
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
@@ -3856,8 +3856,7 @@ impl Duplicated {
         {
             return Err("The campaign changed. Nothing was undone.".into());
         }
-        self.made
-            .undo_with(|_, _| splat_campaign::file_batch::Action::RemoveEncounter(&self.name))
+        self.made.undo()
     }
 }
 
@@ -4461,7 +4460,6 @@ pub struct Encounters {
     /// and the encounter editor also shows creatures made this visit.
     removals: design::Results<KeptOwner, KeptMark>,
     removal_index: design::results::FooterIndex<(std::path::PathBuf, RemovalView)>,
-    separation_names: splat_content_ui::file_act::SeparationIndex<std::path::PathBuf>,
     /// The store's revision, the held data of each other kind and the campaign at the last end
     /// of `kept` (`kept_results`): a frame where none changed ends nothing and visits no entry.
     kept_seen: Option<(design::memo::Revision, [bool; 9], std::path::PathBuf)>,
@@ -4499,7 +4497,7 @@ pub use splat_session_records::encounters::PlanFight;
 /// What the page needs from the story: where each run's event is, and which sessions exist.
 pub struct Story<'a> {
     /// The Timeline's events, with each run's looked up (`Book::events_by_run`).
-    pub events: crate::timeline::RunEvents<'a>,
+    pub events: &'a crate::timeline::Book,
     /// The session notes' links (`Sessions::links`), made only when the ledger is made again:
     /// a frame whose `revision` is the kept one makes none.
     pub sessions: &'a dyn Fn() -> Vec<crate::timeline::SessionLink>,
@@ -4720,7 +4718,6 @@ impl Encounters {
             made_creatures: BTreeMap::new(),
             removals: Default::default(),
             removal_index: Default::default(),
-            separation_names: Default::default(),
             kept_seen: None,
             kept: Default::default(),
             separations: Default::default(),
@@ -6978,7 +6975,7 @@ impl Encounters {
             directory
                 .as_deref()
                 .ok()
-                .map(|directory| (directory, &splat_campaign::changes::ANY)),
+                .map(|directory| (directory, splat_campaign::changes::ANY)),
         );
         let read = directory
             .map_err(crate::encounter_run::RunFolderFault::Setting)
@@ -7401,19 +7398,18 @@ impl Encounters {
                     .templates
                     .first_with_id(id.0)
                     .is_none_or(|row| row.path == kept.path && row.repeatable)
-                && kept.act.file_state().changed_file().is_none()
+                && kept.act.changed_file().is_none()
         });
         let keep_copy = |id: &Removal, copy: &mut Duplicated| {
-            !reused(id.0, &copy.path) && copy.made.file_state().changed_file().is_none()
+            !reused(id.0, &copy.path) && copy.made.changed_file().is_none()
         };
         self.duplicated.retain(keep_copy);
         self.made_creatures.retain(keep_copy);
         let listed = |id| {
             snapshot.templates.first_with_id(id).is_some() || snapshot.groups.by_id(id).is_some()
         };
-        self.removed.retain(|_, removed| {
-            !listed(removed.id) && removed.act.file_state().changed_file().is_none()
-        });
+        self.removed
+            .retain(|_, removed| !listed(removed.id) && removed.act.changed_file().is_none());
         self.end_gone_removals();
     }
 
@@ -7757,13 +7753,12 @@ impl Encounters {
     ) -> Vec<design::outcome::KeptLine<'f, FooterPress>> {
         splat_content_ui::file_act::named_separations(
             frame,
-            &self.separation_names,
-            root.to_owned(),
             &self.separations,
             root,
             |_| Some(root),
             None,
         )
+        .into_iter()
         .map(|(shown, file, step)| {
             shown.outcome(frame, |result| {
                 design::outcome::Said::new(outcome_words(
@@ -7944,10 +7939,8 @@ impl Encounters {
                 else {
                     return false;
                 };
-                use splat_content_ui::file_act::Restore;
-                match Restore::Ready(&kept.act, &active.path, &kept.path)
-                    .put_back(|error| error.note_words(&kept.path))
-                {
+                use splat_content_ui::file_act::restore_files;
+                match restore_files(&kept.act, &active.path, &kept.path) {
                     Ok(()) => {
                         self.kept_ready.remove(&id);
                         self.refresh_after_write(active, modules);
@@ -8371,7 +8364,7 @@ impl Encounters {
                     .and_then(crate::encounter_run::DeletedRun::delete)
                 {
                     Ok(deleted) => {
-                        self.deleted_run.record(deleted, None);
+                        self.deleted_run.record(deleted);
                         self.error = None;
                         self.read_runs_again(active);
                     }
@@ -9500,7 +9493,6 @@ mod tests {
             None,
             Some(&session),
         )])
-        .done()
         .unwrap();
         held.release();
         assert!(
@@ -9517,7 +9509,6 @@ mod tests {
             None,
             Some(&note),
         )])
-        .done()
         .unwrap();
         held.poll();
         assert!(held.page.busy(), "the idle page reads again");
@@ -9619,7 +9610,6 @@ mod tests {
             Some(&text),
             None,
         )])
-        .done()
         .unwrap();
         held.poll();
         assert_eq!(
@@ -9707,7 +9697,6 @@ mod tests {
         })
         .join()
         .unwrap()
-        .done()
         .unwrap();
         held.release();
         held.settle();
@@ -12428,7 +12417,7 @@ mod tests {
         // No action can pair the old summary with the ID of the file now at its path.
         let history_id = |editor: &mut Encounters, played: &mut crate::timeline::Book| {
             let story = Story {
-                events: played.run_events(),
+                events: played,
                 sessions: &Vec::new,
                 planned: &Default::default(),
                 revision: None,
@@ -12551,7 +12540,7 @@ mod tests {
         // The save asks too. The DM's choice (here the file's version) settles it.
         timeline.save();
         assert!(timeline.conflict(), "a save merges nothing");
-        timeline.reload_keeping_undo();
+        timeline.use_disk();
         editor.follow_continue_rule(&timeline);
         assert_eq!(
             reason(&editor),
@@ -12621,7 +12610,7 @@ mod tests {
         };
         let seen = splat_campaign::changes::Seen::begin([(
             path.parent().unwrap(),
-            &splat_campaign::changes::ANY,
+            splat_campaign::changes::ANY,
         )]);
         assert_eq!(steps(&mut editor), 1, "one step, which Undo takes back");
         // The same action on the open run does nothing more to a fight that is live.
@@ -12750,12 +12739,12 @@ mod tests {
         let mut copies: Vec<_> = (0..50)
             .map(|n| paused(n, id, crate::encounter_run::Standing::Unfinished))
             .collect();
-        copies.push(paused(
-            50,
-            Uuid::new_v4(),
-            crate::encounter_run::Standing::Ended,
-        ));
         let first = copies[0].path.clone();
+        // The newest runs of this encounter have ended.
+        copies.splice(
+            0..0,
+            (50..100).map(|n| paused(n, id, crate::encounter_run::Standing::Ended)),
+        );
         let read = editor.snapshot.take();
         editor.snapshot = Some(Snapshot {
             runs: runs::Rows::new(copies),
@@ -12769,6 +12758,10 @@ mod tests {
             walked <= 1,
             "the editor's head walks one run row, not every run of its name: {walked}"
         );
+        let before = rows_walked();
+        assert_eq!(editor.paused_run_count(), 50);
+        assert_eq!(rows_walked(), before, "a count is not a walk");
+        assert_eq!(editor.saved_runs().iter().count(), rows_walked() - before);
         editor.snapshot = read;
         editor
             .draft
@@ -13076,7 +13069,7 @@ mod tests {
         page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
         let book = crate::timeline::Book::default();
         let story = Story {
-            events: book.run_events(),
+            events: &book,
             sessions: &Vec::new,
             planned: &Default::default(),
             revision: None,

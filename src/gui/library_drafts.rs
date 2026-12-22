@@ -85,9 +85,9 @@ impl SplatRoot {
                             .is_some_and(|file| waiting.vacant(&file.drafts, &app.library))
                     },
                     move |app, _| {
-                        app.recovery
-                            .active_or_global_mut()
-                            .is_some_and(|file| file.drafts.restore_source(&saved))
+                        let file = app.recovery.active_or_global_mut();
+                        file.map(|file| file.drafts.restore_source(&saved))
+                            .is_some()
                     },
                 ))
             },

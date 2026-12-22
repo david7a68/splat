@@ -1,56 +1,21 @@
-//! The one rename of `[[links]]` across a campaign's notes, for every page that renames a note:
-//! the Library (an entry's name) and World (a note's name or its file's).
-//!
-//! - **The caller gives the files.** Each with the bytes it read: the Library its loaded notes,
-//!   World the notes its link index says link to the renamed one. Nothing here lists a folder.
-//! - **Each file is its own write.** A file is replaced only while it holds the bytes that were
-//!   read (`file_act::replace`), whole (a temporary file, then a rename). A file that
-//!   changed, or that the system refused, is kept as it is and named (`LinkEdits::report`); the
-//!   others are written. The whole rename is not one unit after a kill (AGENTS.md, Not
-//!   guaranteed).
-//! - **Undo puts back the exact bytes** of each file it changed that still holds what it wrote,
-//!   and names each file that changed since, which keeps its words (`LinkEdits::undo`).
+//! The one rename of `[[links]]` across a campaign's notes. Each file is its own guarded write;
+//! a file that changed or cannot be written is kept and named.
 use crate::design::results::FileEvent;
+use crate::file_act::{self, WriteUndo};
 use std::path::{Path, PathBuf};
 
-/// A file that a rename looks at: its root, its path in the root, and the bytes read.
 pub struct Linking {
     pub root: PathBuf,
     pub path: String,
     pub text: String,
 }
 
-struct Written {
-    root: PathBuf,
-    path: String,
-    undo: crate::file_act::WriteUndo,
-}
-
-struct Planned {
-    root: PathBuf,
-    path: String,
-    before: String,
-    after: String,
-}
-
-/// A file the rename or its Undo left as it is: its path and why, in the DM's words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Kept {
     pub path: String,
     pub reason: String,
 }
 
-/// What a rename of links wrote, for its result and its Undo.
-pub struct LinkEdits {
-    written: Vec<Written>,
-    /// Kept with the file count so the footer never scans the affected files.
-    canvases: usize,
-    pub report: LinkReport,
-    /// Files it changed that left its Undo (`check`), with why.
-    left: Vec<Kept>,
-}
-
-/// Files a link change or its Undo had to leave alone.
 #[derive(Default, Debug)]
 pub struct LinkReport {
     pub kept: Vec<Kept>,
@@ -72,58 +37,35 @@ impl LinkReport {
     }
 }
 
-/// What a rename changes in the notes that link to it. Each rule is the caller's, by the
-/// reader's own rules where it has an index: the Library's by name, World's by where a link
-/// leads (`ContentIndex::resolve_link`, `ContentIndex::relative_link`).
+/// Whether a Markdown link in a note leads to the renamed file.
+type LeadsTo<'a> = &'a dyn Fn(&str, &str) -> bool;
+
 #[derive(Clone, Copy)]
 pub struct Renames<'a> {
-    /// The new name part of a `[[link]]` or `![[embed]]` (`name` in `[[name#heading|words]]`)
-    /// in the file at a path, when it changes. Asked for its words and its properties.
     pub link: &'a dyn Fn(&str, &str) -> Option<String>,
-    /// The new file name (no `.md`) of a relative Markdown link (`[words](Old.md)`) in the file
-    /// at a path, when its destination leads to the moved file. Its folder part, extension and
-    /// heading stay.
     pub markdown: Option<(LeadsTo<'a>, &'a str)>,
 }
 
-/// Whether a relative Markdown link's destination in the file at a path leads to the moved file.
-pub type LeadsTo<'a> = &'a dyn Fn(&str, &str) -> bool;
-
-/// The Library's rule: a link whose name is `old`, in any case, names `new`.
 pub fn by_name<'a>(old: &'a str, new: &'a str) -> impl Fn(&str, &str) -> Option<String> + 'a {
     move |_, name| name.eq_ignore_ascii_case(old).then(|| new.to_owned())
 }
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// The notes `renamed_in` parsed for their links on this thread.
-    pub static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// A rename's link changes, made from the files' bytes and not written yet (`LinkEdits::plan`):
-/// each file that changes with its exact bytes before and after, and the files kept as they
-/// are. It holds no index, so it can be made on one thread and written on another.
 pub struct PlannedEdits {
-    changes: Vec<Planned>,
+    changes: Vec<(Linking, String)>,
     kept: Vec<Kept>,
 }
 
 impl PlannedEdits {
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
-        self.changes.iter().map(|file| file.path.as_str())
+        self.changes.iter().map(|(file, _)| file.path.as_str())
     }
 
-    /// A note that changes title takes its own link edits in the title write.
     pub(crate) fn take_after(&mut self, root: &Path, path: &str) -> Option<String> {
-        let at = self
-            .changes
-            .iter()
-            .position(|file| file.root == root && file.path == path)?;
-        Some(self.changes.remove(at).after)
+        let own = |(file, _): &(Linking, String)| file.root == root && file.path == path;
+        let at = self.changes.iter().position(own)?;
+        Some(self.changes.remove(at).1)
     }
 
-    /// A file with its own format (the Timeline or a canvas) supplies its edit. It shares the
-    /// same guarded write, refusal and Undo as a note.
     pub(crate) fn include(
         &mut self,
         root: &Path,
@@ -131,65 +73,45 @@ impl PlannedEdits {
         edit: Result<Option<(String, String)>, String>,
     ) {
         match edit {
-            Ok(Some((before, after))) => self.changes.push(Planned {
-                root: root.to_owned(),
-                path,
-                before,
-                after,
-            }),
+            Ok(Some((text, after))) => {
+                let root = root.to_owned();
+                self.changes.push((Linking { root, path, text }, after));
+            }
             Ok(None) => {}
             Err(reason) => self.kept.push(Kept { path, reason }),
         }
     }
 
-    /// The files that change.
     pub fn files(&self) -> usize {
         self.changes.len()
     }
 
-    /// Write each change, only while its file holds the bytes read. `check` runs once, directly
-    /// before the first write; its refusal writes nothing. A file that cannot be written is kept
-    /// and named; the others are written. Nothing is parsed here.
     pub fn write(self, check: impl FnOnce() -> Result<(), String>) -> Result<LinkEdits, String> {
+        check()?;
         let mut edits = LinkEdits {
             written: Vec::new(),
-            canvases: 0,
             report: LinkReport { kept: self.kept },
             left: Vec::new(),
         };
-        check()?;
-        for change in self.changes {
-            match write(&change.root, &change.path, &change.before, &change.after) {
-                Ok(undo) => {
-                    edits.canvases += usize::from(change.path.ends_with(".canvas"));
-                    edits.written.push(Written {
-                        root: change.root,
-                        path: change.path,
-                        undo,
-                    });
-                }
-                Err(reason) => edits.report.kept.push(Kept {
-                    path: change.path,
-                    reason,
-                }),
+        for (Linking { root, path, text }, after) in self.changes {
+            match write(&root, &path, &text, &after) {
+                Ok(undo) => edits.written.push(Written { root, path, undo }),
+                Err(reason) => edits.report.kept.push(Kept { path, reason }),
             }
         }
         Ok(edits)
     }
 }
 
-/// What a rename makes of one note.
-pub struct Renamed {
-    pub text: String,
-    /// How many links changed.
-    pub count: usize,
-    /// Its properties have a link that changes, and the changed lines would not read (a quote
-    /// in the new name): they stay as they are, and the result names the note.
-    pub properties_stay: bool,
+struct Renamed {
+    text: String,
+    count: usize,
+    /// The changed properties would not read (a quote in the new name), so they stay.
+    properties_stay: bool,
 }
 
-/// Index the same two regions the writer parses. Code fences in one
-/// region cannot hide a link in the other.
+/// The byte order mark's length, the properties and the body. A code fence in one region cannot
+/// hide a link in the other.
 fn parts(text: &str) -> (usize, &str, &str) {
     let words = text.strip_prefix('\u{feff}').unwrap_or(text);
     let (front, body) = crate::session_notes::split_note(words).unwrap_or(("", words));
@@ -204,27 +126,18 @@ pub(crate) fn targets(text: &str) -> impl Iterator<Item = String> {
         .flat_map(crate::world::links_in)
 }
 
-/// `text` (the note at `path`) with each link that `renames` changes naming the moved note anew:
-/// in its words; in its properties, only when they still read after the change. A byte order
-/// mark stays in place. Saved lines end with LF.
-pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
-    #[cfg(any(test, feature = "test-support"))]
-    PARSED.with(|count| count.set(count.get() + 1));
+fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
+    use crate::world::{properties::Properties, rename_links_with};
     let text = &*splat_content::normalise_line_endings(text);
     let (bom, front, body) = parts(text);
-    let (mut words, mut count) =
-        crate::world::rename_links_with(body, |name| (renames.link)(path, name));
-    if let Some((names_moved, new_stem)) = renames.markdown {
-        let (after, changed) = moved_links(&words, new_stem, |destination| {
-            names_moved(path, destination)
-        });
+    let link = |name: &str| (renames.link)(path, name);
+    let (mut words, mut count) = rename_links_with(body, link);
+    if let Some((leads, new_stem)) = renames.markdown {
+        let (after, changed) = moved_links(&words, new_stem, |to| leads(path, to));
         words = after;
         count += changed;
     }
-    let (mut properties, in_properties) =
-        crate::world::rename_links_with(front, |name| (renames.link)(path, name));
-    // Properties whose lines no longer read after the change keep their bytes.
-    use crate::world::properties::Properties;
+    let (mut properties, in_properties) = rename_links_with(front, link);
     let properties_stay = in_properties > 0
         && matches!(
             Properties::read(Some(&properties)),
@@ -242,8 +155,6 @@ pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     }
 }
 
-/// The inline destinations we can change in place, by the Markdown reader's parse.
-/// Keep the offset of the written destination so a title or a nested image stays untouched.
 fn inline_links(words: &str) -> impl Iterator<Item = (usize, &str, bool)> {
     use pulldown_cmark::{Event, LinkType, Tag};
     crate::note_editor::parse(words).filter_map(|(event, _)| {
@@ -261,7 +172,6 @@ fn inline_links(words: &str) -> impl Iterator<Item = (usize, &str, bool)> {
     })
 }
 
-/// Add the decoded paths too, so a search for the old file name reaches an escaped link.
 pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
     if words.contains('%') && words.contains("](") {
         for (_, destination, _) in inline_links(words) {
@@ -274,56 +184,32 @@ pub(crate) fn escaped_paths(words: &str, add: &mut dyn FnMut(&str)) {
     }
 }
 
-/// The relative Markdown links in `words` whose destination `names_moved` says leads to the
-/// moved file, each with its file name now `new_stem`: its folder part, extension, heading and
-/// words stay. Escape `%` in the new name, and spaces and brackets outside `<…>`.
-fn moved_links(
-    words: &str,
-    new_stem: &str,
-    mut names_moved: impl FnMut(&str) -> bool,
-) -> (String, usize) {
+fn moved_links(words: &str, new_stem: &str, leads: impl Fn(&str) -> bool) -> (String, usize) {
+    let in_angles = new_stem.replace('%', "%25");
+    let mut bare = in_angles.clone();
+    for c in [' ', '(', ')', '<', '>'] {
+        bare = bare.replace(c, &format!("%{:02X}", c as u8));
+    }
     let mut out = String::with_capacity(words.len());
-    let mut copied = 0;
-    let mut count = 0;
+    let (mut copied, mut count) = (0, 0);
     for (start, destination, angled) in inline_links(words) {
-        if !names_moved(destination) {
-            continue;
+        if let Some(stem) = splat::content::links::RelativePath::stem_range(destination)
+            && leads(destination)
+        {
+            out.push_str(&words[copied..start + stem.start]);
+            out.push_str(if angled { &in_angles } else { &bare });
+            copied = start + stem.end;
+            count += 1;
         }
-        let Some(stem) = splat::content::links::RelativePath::stem_range(destination) else {
-            continue;
-        };
-        let shown: String = if angled {
-            new_stem.replace('%', "%25")
-        } else {
-            new_stem
-                .chars()
-                .map(|c| match c {
-                    ' ' => "%20".to_owned(),
-                    '(' => "%28".to_owned(),
-                    ')' => "%29".to_owned(),
-                    '%' => "%25".to_owned(),
-                    '<' => "%3C".to_owned(),
-                    '>' => "%3E".to_owned(),
-                    other => other.to_string(),
-                })
-                .collect()
-        };
-        out.push_str(&words[copied..start + stem.start]);
-        out.push_str(&shown);
-        copied = start + stem.end;
-        count += 1;
     }
     out.push_str(&words[copied..]);
     (out, count)
 }
 
-/// The words for a note whose properties keep their links (`Renamed::properties_stay`).
-pub const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat could not change them so that they still read. Change them in Obsidian.";
+const PROPERTIES_STAY: &str = "Its properties name the old name, and Splat could not change them so that they still read. Change them in Obsidian.";
 
-/// The words for a file that changed on disk after the rename: Undo leaves it as it is.
-pub const LEFT_UNDO: &str = "It changed on disk after the rename, so Undo leaves it as it is.";
+const LEFT_UNDO: &str = "It changed on disk after the rename, so Undo leaves it as it is.";
 
-/// Write `after` over `before` at `path` in `root`, only while the file holds `before`.
 #[allow(
     clippy::disallowed_methods,
     reason = "update links at a checked path against the text read for the rename"
@@ -333,14 +219,25 @@ pub(crate) fn write(
     path: &str,
     before: &str,
     after: &str,
-) -> Result<crate::file_act::WriteUndo, String> {
+) -> Result<WriteUndo, String> {
     let file = crate::library::note_path(root, path)?;
-    crate::file_act::replace(Some(root), &file, before, after)
-        .map_err(|refusal| refusal.link_words(path))
+    file_act::replace(Some(root), &file, before, after)
+        .map_err(|refusal| refusal.words(Path::new(path)))
+}
+
+struct Written {
+    root: PathBuf,
+    path: String,
+    undo: WriteUndo,
+}
+
+pub struct LinkEdits {
+    written: Vec<Written>,
+    pub report: LinkReport,
+    left: Vec<Kept>,
 }
 
 impl LinkEdits {
-    /// How many links `renames` would change in `files` (each its path and text).
     pub fn count<'a>(
         files: impl IntoIterator<Item = (&'a str, &'a str)>,
         renames: Renames<'_>,
@@ -351,35 +248,22 @@ impl LinkEdits {
             .sum()
     }
 
-    /// The link changes in `files`, not written yet: each file's bytes after the rename, by
-    /// `renames`. A file whose properties keep their links is kept and named. `kept` are files
-    /// the caller could not read, named in the result too.
-    pub fn plan(files: Vec<Linking>, kept: Vec<Kept>, renames: Renames<'_>) -> PlannedEdits {
-        let mut planned = PlannedEdits {
-            changes: Vec::new(),
-            kept,
-        };
+    pub fn plan(files: Vec<Linking>, mut kept: Vec<Kept>, renames: Renames<'_>) -> PlannedEdits {
+        let mut changes = Vec::new();
         for file in files {
             let renamed = renamed_in(&file.text, &file.path, renames);
             if renamed.properties_stay {
-                planned.kept.push(Kept {
-                    path: file.path.clone(),
-                    reason: PROPERTIES_STAY.to_owned(),
-                });
+                let (path, reason) = (file.path.clone(), PROPERTIES_STAY.to_owned());
+                kept.push(Kept { path, reason });
             }
             if renamed.count > 0 {
-                planned.changes.push(Planned {
-                    root: file.root,
-                    path: file.path,
-                    before: file.text,
-                    after: renamed.text,
-                });
+                changes.push((file, renamed.text));
             }
         }
-        planned
+        PlannedEdits { changes, kept }
     }
 
-    /// Change the links in `files`: `plan`, then its guarded writes (`PlannedEdits::write`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn write(
         files: Vec<Linking>,
         kept: Vec<Kept>,
@@ -389,39 +273,29 @@ impl LinkEdits {
         Self::plan(files, kept, renames).write(check)
     }
 
-    /// Tests only: edits that wrote `after` over `before` in each file.
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture(files: Vec<(PathBuf, String, String, String)>) -> Self {
-        PlannedEdits {
-            changes: files
-                .into_iter()
-                .map(|(root, path, before, after)| Planned {
-                    root,
-                    path,
-                    before,
-                    after,
-                })
-                .collect(),
-            kept: Vec::new(),
-        }
-        .write(|| Ok(()))
-        .unwrap()
+        let changes = files
+            .into_iter()
+            .map(|(root, path, text, after)| (Linking { root, path, text }, after))
+            .collect();
+        let kept = Vec::new();
+        PlannedEdits { changes, kept }.write(|| Ok(())).unwrap()
     }
 
-    /// How many files the rename changed and its Undo still owns.
     pub fn files(&self) -> usize {
         self.written.len()
     }
 
     pub(crate) fn canvases(&self) -> usize {
-        self.canvases
+        let canvas = |path: &&str| path.ends_with(".canvas");
+        self.paths().filter(canvas).count()
     }
 
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.written.iter().map(|file| file.path.as_str())
     }
 
-    /// What the rename wrote in the file at `path`, while its Undo owns that file.
     pub fn wrote(&self, root: &Path, path: &str) -> Option<&str> {
         self.written
             .iter()
@@ -433,52 +307,38 @@ impl LinkEdits {
         self.written.iter().map(|file| file.undo.path())
     }
 
-    /// Each file written again or found to hold other bytes on reload
-    /// leaves its Undo for good, even if it later holds what the rename wrote again (another
-    /// rename's Undo, a sync), and is named with why. True while its Undo still owns a file.
+    /// A file written again, or that holds other bytes on reload, leaves the Undo for good.
+    /// True while the Undo still owns a file.
     pub fn check(&mut self, event: &FileEvent<'_>) -> bool {
         self.written.retain(|file| {
-            let invalid = matches!(event, FileEvent::Reload)
+            let moved = matches!(event, FileEvent::Reload)
                 && crate::library::note_path_changed(&file.root, &file.path);
-            let holds = !invalid && !event.ends(file.undo.act());
+            let holds = !moved && !event.ends(file.undo.act());
             if !holds {
-                self.canvases -= usize::from(file.path.ends_with(".canvas"));
-                self.left.push(Kept {
-                    path: file.path.clone(),
-                    reason: LEFT_UNDO.to_owned(),
-                });
+                let (path, reason) = (file.path.clone(), LEFT_UNDO.to_owned());
+                self.left.push(Kept { path, reason });
             }
             holds
         });
         !self.written.is_empty()
     }
 
-    /// Put back the bytes of each file its Undo still owns. A file that changed since keeps its
-    /// words and is named, with why, and so is each file that left the Undo (`check`). Err: no
-    /// file could be put back.
     pub fn undo(&self) -> Result<(Vec<PathBuf>, LinkReport), LinkReport> {
-        let mut report = LinkReport {
-            kept: self.left.clone(),
-        };
+        let mut kept = self.left.clone();
         let mut restored = Vec::new();
         for file in &self.written {
-            use crate::file_act::Restore;
-            match Restore::Entry(&file.undo, &file.root, &file.path)
-                .put_back(|error| error.link_words(&file.path))
-            {
+            match file_act::restore_entry(&file.undo, &file.root, &file.path) {
                 Ok(()) => restored.push(file.undo.path().to_owned()),
-                Err(reason) => {
-                    report.kept.push(Kept {
-                        path: file.path.clone(),
-                        reason,
-                    });
-                }
+                Err(reason) => kept.push(Kept {
+                    path: file.path.clone(),
+                    reason,
+                }),
             }
         }
         if restored.is_empty() && !self.written.is_empty() {
-            return Err(report);
+            return Err(LinkReport { kept });
         }
-        Ok((restored, report))
+        Ok((restored, LinkReport { kept }))
     }
 }
 

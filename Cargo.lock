@@ -6767,7 +6767,6 @@ dependencies = [
  "sha2 0.10.9",
  "splat-campaign",
  "splat-content",
- "splat-execution",
  "tempfile",
  "uuid",
 ]
@@ -6781,7 +6780,6 @@ dependencies = [
  "serde_yaml_ng",
  "splat-character",
  "splat-content",
- "splat-execution",
 ]
 
 [[package]]
@@ -6789,7 +6787,6 @@ name = "splat-content"
 version = "0.1.0"
 dependencies = [
  "fst",
- "image",
  "imbl",
  "include_dir",
  "levenshtein_automata",
@@ -6819,6 +6816,7 @@ dependencies = [
  "imbl",
  "indexmap",
  "inotify",
+ "jiff 1.0.2",
  "libc",
  "memchr",
  "petgraph",
@@ -6831,6 +6829,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
+ "similar",
  "spellbook",
  "splat-campaign",
  "splat-character",
@@ -6843,7 +6842,6 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "unicode-properties",
- "unicode-segmentation",
  "uuid",
  "zeroize",
 ]
@@ -6861,7 +6859,6 @@ dependencies = [
  "splat-design",
  "syn 2.0.119",
  "tempfile",
- "unicode-segmentation",
  "url",
  "uuid",
 ]
@@ -6892,14 +6889,7 @@ dependencies = [
 name = "splat-execution"
 version = "0.1.0"
 dependencies = [
- "include_dir",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2 0.10.9",
- "splat-assets",
  "splat-content",
- "uuid",
 ]
 
 [[package]]

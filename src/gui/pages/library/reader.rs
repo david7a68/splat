@@ -88,7 +88,10 @@ pub(super) fn pane(
                 .expect("the fight that shows its result")
         },
         |run| &mut run.added,
-        |root| root.app.encounters.run().is_some(),
+        kit::acts::Guard {
+            blocked: None,
+            allow: |root| root.app.encounters.run().is_some(),
+        },
     ));
     entry(root, view, width, footer, index, window, cx)
 }

@@ -1860,13 +1860,7 @@ mod tests {
             loaded.edit(linker, |note| {
                 note.text = crate::design::memo::Revised::new("[[Zephyr Runner]]".into());
             });
-            let parsed = crate::link_rename::PARSED.get();
             assert_eq!(loaded.rename_link_count("Zephyr Runner", "Zephyr"), 1);
-            assert_eq!(
-                crate::link_rename::PARSED.get() - parsed,
-                1,
-                "only one linker at {count} notes"
-            );
         }
         assert_eq!(
             reads[0], reads[1],

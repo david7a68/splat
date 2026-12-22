@@ -1,9 +1,3 @@
-//! Compare aligned text and copy one group of changed lines from either side.
-//! Previous and Next wrap. The selected group owns the count, accent and clipboard actions.
-//!
-//! The alignment (`design::aligned`) is kept under the part's id and made
-//! again only when either text changes; the rows are a measured virtual list, so a long note
-//! costs a frame no more than a short one.
 use super::WithTooltip as _;
 use super::text::{label, text};
 use super::{Button, Copied, IconButton};
@@ -15,15 +9,13 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, M, READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
 };
 use gpui::{
-    App, Bounds, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement,
-    PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, div, point, prelude::*, px,
+    App, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels,
+    RenderOnce, SharedString, Styled, Window, div, prelude::*, px,
 };
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The snapshot requested in one editor. A new disk revision ends the comparison.
-/// Typing keeps the snapshot in view without realigning two documents on every key.
 #[derive(Default)]
 pub struct Review(Option<Compared>);
 
@@ -65,7 +57,6 @@ impl Compare {
         Button::quiet(id, words).density(Density::Read)
     }
 
-    /// Leave enough context around a short change without taking half the screen.
     pub fn apply(
         self,
         seen_at: u64,
@@ -98,11 +89,6 @@ impl Compare {
     }
 }
 
-/// The draft and the file now, side by side.
-///
-/// ```ignore
-/// kit::DraftComparison::new(("note-conflict", note.id), &draft, &disk)
-/// ```
 #[derive(IntoElement)]
 pub struct DraftComparison {
     id: ElementId,
@@ -113,8 +99,6 @@ pub struct DraftComparison {
 }
 
 impl DraftComparison {
-    /// `draft` is the DM's words, `disk` the file's now. Its state is kept under `id`: give it
-    /// the identity of what it compares.
     pub fn new(
         id: impl Into<ElementId>,
         draft: impl Into<SharedString>,
@@ -129,19 +113,13 @@ impl DraftComparison {
         }
     }
 
-    /// A domain comparison may recognise alternate spellings of one reference.
     pub fn compare_with(mut self, compare: fn([&str; 2]) -> Aligned) -> Self {
         self.compare = compare;
         self
     }
 
-    /// Markdown source in `Mono` (a repair, an entry's source), not the note's prose.
-    pub fn source(mut self) -> Self {
-        self.source = true;
-        self
-    }
+    properties! { source, }
 
-    /// The two columns' headings (default `Your draft`, `In the file now`).
     pub fn headings(
         mut self,
         draft: impl Into<SharedString>,
@@ -152,19 +130,14 @@ impl DraftComparison {
     }
 }
 
-/// What the part keeps between frames.
 struct Kept {
     compare: fn([&str; 2]) -> Aligned,
-    /// The texts the alignment was made for.
     texts: [SharedString; 2],
     aligned: Rc<Aligned>,
     list: ListState,
-    /// The change shown (a row), and whether the list still has to scroll to it.
     current: Option<usize>,
     summary: SharedString,
     copied: Option<Copied<(usize, usize)>>,
-    scroll: bool,
-    /// The list's room in the last frame: a new room shows the change again.
     room: Option<gpui::Size<Pixels>>,
 }
 
@@ -177,27 +150,19 @@ impl Kept {
             texts,
             compare,
             current,
-            summary: summary(&aligned, current).into(),
+            summary: aligned.summary_at(current.unwrap_or_default()).into(),
             copied: None,
             aligned,
             list,
-            scroll: true,
             room: None,
         }
     }
 
     fn show_change(&mut self, current: Option<usize>) {
         self.current = current;
-        self.summary = summary(&self.aligned, current).into();
-        self.scroll = true;
+        self.summary = self.aligned.summary_at(current.unwrap_or_default()).into();
+        self.room = None;
     }
-}
-
-/// Navigation uses the same group boundaries as the counter and the copy buttons.
-fn next_change(groups: &[usize], current: Option<usize>, back: bool) -> Option<usize> {
-    let at = groups.binary_search(&current?).ok()?;
-    let step = if back { groups.len() - 1 } else { 1 };
-    Some(groups[(at + step) % groups.len()])
 }
 
 fn change_text(aligned: &Aligned, start: usize, side: usize) -> String {
@@ -207,12 +172,6 @@ fn change_text(aligned: &Aligned, start: usize, side: usize) -> String {
         .filter_map(|row| row.sides[side].as_deref())
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The count, and the heading the change is under (the last `#` line of the draft's side at or
-/// above it), in one sentence.
-fn summary(aligned: &Aligned, current: Option<usize>) -> String {
-    aligned.summary_at(current.unwrap_or(0))
 }
 
 impl RenderOnce for DraftComparison {
@@ -229,37 +188,21 @@ impl RenderOnce for DraftComparison {
                     kept.show_change(current);
                 }
             }
-        });
-        let (aligned, list, summary) = {
-            let kept = state.read(cx);
-            (
-                kept.aligned.clone(),
-                kept.list.clone(),
-                kept.summary.clone(),
-            )
-        };
-        // Target the change itself. A single preceding paragraph can wrap past
-        // the viewport. At the end GPUI fills spare space with earlier rows.
-        let ty = if self.source { Type::Mono } else { Type::Prose };
-        let room = list.viewport_bounds().size;
-        state.update(cx, |kept, _| {
-            if kept.room != Some(room) {
-                kept.room = Some(room);
-                kept.scroll = true;
-            }
-            if std::mem::take(&mut kept.scroll) {
+            let room = kept.list.viewport_bounds().size;
+            if kept.room.replace(room) != Some(room) {
                 kept.list.scroll_to(ListOffset {
                     item_ix: kept.current.unwrap_or(0),
-                    offset_in_item: px(0.0),
+                    offset_in_item: Pixels::ZERO,
                 });
             }
         });
+        let ty = if self.source { Type::Mono } else { Type::Prose };
         let kept = state.read(cx);
+        let aligned = &kept.aligned;
+        let summary = kept.summary.clone();
         let current = kept.current;
         let copied = kept.copied.as_ref().and_then(Copied::owner).copied();
-        let child = |name: &'static str| {
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), name.into())
-        };
+        let child = |name: &'static str| ElementId::from((self.id.clone(), name));
         let mut line = flex_row().gap(S).min_h(Density::Read.control());
         if let Some(start) = current
             && aligned.groups.len() > 1
@@ -274,7 +217,9 @@ impl RenderOnce for DraftComparison {
                 };
                 IconButton::new(child(id), icon, name).on_click(move |_, _, cx| {
                     state.update(cx, |kept, cx| {
-                        kept.show_change(next_change(&kept.aligned.groups, kept.current, back));
+                        let groups = &kept.aligned.groups;
+                        let step = if back { groups.len() - 1 } else { 1 };
+                        kept.show_change(groups.get((at + step) % groups.len()).copied());
                         cx.notify();
                     });
                 })
@@ -329,15 +274,12 @@ impl RenderOnce for DraftComparison {
             headings = headings.child(column);
         }
         let rows = aligned.clone();
-        let body = super::virtual_list::measured_column(
-            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "rows".into()),
-            &list,
-            move |at, _, _| row(&rows, at, current, ty),
-        );
+        let body =
+            super::virtual_list::measured_column(child("rows"), &kept.list, move |at, _, _| {
+                row(&rows, at, current, ty)
+            });
         v_flex()
             .size_full()
-            // Keep matching prose lines close enough to compare. Each side
-            // gets one reading width plus its cell padding. Source uses the pane.
             .when(!self.source, |view| {
                 let column = READER_MEASURE + M + XS;
                 view.max_w(column * 2.0 + S + SCROLL_BAR_WIDTH)
@@ -349,8 +291,6 @@ impl RenderOnce for DraftComparison {
     }
 }
 
-/// One aligned row: the two sides, each on the selection fill with an accent edge when they
-/// differ, a missing line hatched.
 fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::AnyElement {
     let c = colors();
     let row = &aligned.rows[at];
@@ -376,7 +316,11 @@ fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::
                     .role(gpui::Role::Label)
                     .aria_label("No line")
                     .with_tooltip("No line")
-                    .child(hatch()),
+                    .child(div().absolute().inset_0().bg(gpui::pattern_slash(
+                        c.rule,
+                        HAIRLINE_WIDTH.into(),
+                        S.into(),
+                    ))),
                 "No line",
             )
             .into_any_element(),
@@ -389,23 +333,4 @@ fn row(aligned: &Aligned, at: usize, current: Option<usize>, ty: Type) -> gpui::
         .child(cell(0))
         .child(cell(1))
         .into_any_element()
-}
-
-/// A missing line's hatch: rule-coloured diagonals `S` apart across the cell.
-fn hatch() -> impl IntoElement {
-    super::on_paint(|bounds: Bounds<Pixels>, window, _| {
-        let height = bounds.size.height;
-        let mut x = bounds.left() - height;
-        while x < bounds.right() {
-            let mut path = PathBuilder::stroke(HAIRLINE_WIDTH);
-            path.move_to(point(x, bounds.bottom()));
-            path.line_to(point(x + height, bounds.top()));
-            if let Ok(path) = path.build() {
-                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    window.paint_path(path, colors().rule);
-                });
-            }
-            x += S;
-        }
-    })
 }

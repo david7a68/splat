@@ -1,9 +1,11 @@
 //! Human-readable stat tables. The table is the sole source of printed values.
-//! Non-printing mechanics can remain in an extras fence; table-owned keys there
-//! are ignored. All edits use the shared cell editor and check the complete model.
 use super::{
     Entry, Mapping, Value,
     layout::{self, Document, Flag, FlagKind, Section, Table},
+};
+use super::{
+    Yaml,
+    creature_filter::{RARITIES, SIZES, TYPES},
 };
 use crate::markdown_events::offset_events;
 use pulldown_cmark::{Event, HeadingLevel, Options, Tag, TagEnd};
@@ -59,17 +61,27 @@ fn creature_rows() -> impl Iterator<Item = &'static str> {
         .chain([CHALLENGE_NAMES[0]])
 }
 
-const SPELL_ROWS: &[&str] = &[
-    "Level",
-    "School",
-    "Classes",
-    "Casting Time",
-    "Range",
-    "Components",
-    "Duration",
+const SPELL_ROWS: &[(&str, &str)] = &[
+    ("Level", "level"),
+    ("School", "school"),
+    ("Classes", "classes"),
+    ("Casting Time", "casting_time"),
+    ("Range", "range"),
+    ("Components", "components"),
+    ("Duration", "duration"),
 ];
-const ITEM_ROWS: &[&str] = &["Type", "Rarity", "Attunement"];
-
+const ITEM_ROWS: &[(&str, &str)] = &[
+    ("Type", "category"),
+    ("Rarity", "rarity"),
+    ("Attunement", "equipment"),
+];
+fn row_names(kind: &str) -> Vec<&'static str> {
+    match kind {
+        "creature" => creature_rows().chain(DETAILS.iter().map(|r| r.0)).collect(),
+        "spell" => SPELL_ROWS.iter().map(|r| r.0).collect(),
+        _ => ITEM_ROWS.iter().map(|r| r.0).collect(),
+    }
+}
 pub fn owns(kind: &str, character: bool) -> bool {
     !character && ["creature", "spell", "item"].contains(&kind)
 }
@@ -103,10 +115,7 @@ fn stat_table(source: &str, kind: &str, head: &[&str]) -> Option<Table> {
 }
 
 fn stat(map: &mut Mapping, key: &str, value: i64) {
-    map.insert(
-        key.into(),
-        Value::Mapping([("value".into(), value.into())].into_iter().collect()),
-    );
+    map.insert(key.into(), super::map([("value", value.into())]));
 }
 fn number(raw: &str, signed: bool) -> Result<i64, String> {
     let token = raw.split_whitespace().next().unwrap_or("");
@@ -125,7 +134,9 @@ fn read(table: &Table, names: &[&str], flags: &mut Vec<Flag>) -> Option<String> 
         .filter(|v| !v.is_empty())
 }
 fn printed_row<'a>(table: &'a Table, name: &str) -> Option<&'a [layout::Cell]> {
-    let alias = aliases().find_map(|(label, alias)| (label == name).then_some(alias));
+    let alias = aliases()
+        .chain(ABILITIES.iter().map(|r| (r.0, r.1)))
+        .find_map(|(label, alias)| (label == name).then_some(alias));
     table.row_any(&[name, alias.unwrap_or(name)])
 }
 
@@ -182,7 +193,7 @@ fn string(fields: &Mapping, root: &str, key: &str) -> String {
         .unwrap_or("")
         .into()
 }
-/// The value as written, including a value an editor must show for repair.
+
 pub fn stat_value<'a>(fields: &'a Mapping, key: &str) -> Option<&'a Value> {
     val(fields, "splat_stats", key)?.get("value")
 }
@@ -191,8 +202,6 @@ pub(super) fn numeric(fields: &Mapping, key: &str) -> Option<i64> {
     stat_value(fields, key)?.as_i64()
 }
 
-/// Remove marked data blocks for the stat roots, and the headings they leave empty.
-/// The stat table owns these values, so stale marked data cannot mask it.
 pub(super) fn without_marked_stats(text: &str, kind: &str) -> String {
     // Only a marker naming one of these roots changes the text. Most notes have none,
     // and two full Markdown parses would find nothing.
@@ -252,7 +261,6 @@ pub(super) fn without_marked_stats(text: &str, kind: &str) -> String {
 
 const PRINTED_BLOCK: &str = "> [!quote]- Printed stat block (not read; edit the table above)";
 
-/// Keep the book's printed header as a record, separate from the editable table.
 pub(super) fn fold_printed_stats(text: &str) -> String {
     let Some(source) =
         Document::new(text).section_at_level("Source text", Some(pulldown_cmark::HeadingLevel::H2))
@@ -319,7 +327,14 @@ pub(super) fn fold_printed_stats(text: &str) -> String {
 
 pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
     let mut parsed = Mapping::new();
-    let table = stat_table(source, kind, headers(kind));
+    let block = stat_section(source, kind);
+    let markers: Vec<_> = block
+        .as_ref()
+        .filter(|_| source.contains("%% splat "))
+        .into_iter()
+        .flat_map(|s| metadata(source, s))
+        .map(|(_, k, v)| (k, v))
+        .collect();
     for root in roots(kind) {
         if fields.remove(*root).is_some()
             || (source.contains(&format!("path={root} "))
@@ -333,11 +348,25 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
         }
         parsed.insert((*root).into(), Value::Mapping(Mapping::new()));
     }
-    if let Some(ref table) = table {
+    if let Some(block) = block
+        && let Some(ref table) = block.table(headers(kind))
+    {
+        let has = |key: &str| {
+            markers
+                .iter()
+                .any(|&(k, v)| k == "shape" && v.split(',').any(|word| word == key))
+        };
         match kind {
-            "creature" => creature(table, source, &mut parsed, flags),
-            "spell" => spell(table, &mut parsed, flags),
-            _ => item(table, &mut parsed, flags),
+            "creature" => creature(
+                table,
+                block.table(ABILITY_HEADERS),
+                markers.contains(&("reward", "printed")),
+                &mut parsed,
+                flags,
+                has,
+            ),
+            "spell" => spell(table, &mut parsed, flags, has),
+            _ => item(table, &mut parsed, flags, has),
         }
     } else {
         flags.push(Flag::new(
@@ -347,116 +376,6 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
                 .map_or(1, |i| i + 1),
             format!("{} table not found; values not set", section(kind)),
         ));
-    }
-    for shape in metadata(source, kind, "shape") {
-        if shape.split(',').any(|s| s == "size_literal")
-            && let Some(creature) = parsed
-                .get_mut("splat_creature")
-                .and_then(Value::as_mapping_mut)
-            && let Some(raw) = creature
-                .remove("size_options_text")
-                .and_then(|v| v.as_str().map(str::to_owned))
-        {
-            creature.insert("size".into(), raw.to_lowercase().into());
-        }
-        if shape.split(',').any(|s| s == "type_literal")
-            && let Some(creature) = parsed
-                .get_mut("splat_creature")
-                .and_then(Value::as_mapping_mut)
-            && let Some(raw) = table
-                .as_ref()
-                .and_then(|t| read(t, &["Type"], &mut Vec::new()))
-        {
-            creature.remove("type_options_text");
-            creature.remove("tags_text");
-            creature.insert("type".into(), raw.into());
-            for (row, key) in [
-                ("Type Tags", "tags_text"),
-                ("Type Options", "type_options_text"),
-            ] {
-                if let Some(raw) = table
-                    .as_ref()
-                    .and_then(|t| read(t, &[row], &mut Vec::new()))
-                {
-                    creature.insert(key.into(), raw.into());
-                }
-            }
-        }
-        if shape.split(',').any(|s| s == "rarity_text")
-            && let Some(item) = parsed.get_mut("splat_item").and_then(Value::as_mapping_mut)
-            && let Some(raw) = table
-                .as_ref()
-                .and_then(|t| read(t, &["Rarity"], &mut Vec::new()))
-        {
-            item.insert("rarity".into(), raw.to_lowercase().replace(' ', "_").into());
-            if let Some(row) = table.as_ref().and_then(|t| t.row("Rarity")) {
-                flags.retain(|f| {
-                    f.line != row[0].line || f.kind != FlagKind::Unread(layout::Field::Rarity)
-                });
-            }
-        }
-        if let Some(spell) = parsed
-            .get_mut("splat_spell")
-            .and_then(Value::as_mapping_mut)
-        {
-            if shape.split(',').any(|s| s == "range_text")
-                && let Some(raw) = table
-                    .as_ref()
-                    .and_then(|t| read(t, &["Range"], &mut Vec::new()))
-            {
-                spell.remove("range");
-                spell.insert("range_text".into(), raw.into());
-            }
-            // Keep the model used by the rules, even though Self and Touch are
-            // printed in the same cell as a distance. A new distance still reads as feet.
-            if shape.split(',').any(|s| s == "range_mode")
-                && let Some(Value::String(raw)) = spell.remove("range_text")
-            {
-                spell.insert(
-                    "range".into(),
-                    Value::Mapping(
-                        [("mode".into(), raw.to_lowercase().into())]
-                            .into_iter()
-                            .collect(),
-                    ),
-                );
-            }
-            if shape.split(',').any(|s| s == "casting_time")
-                && let Some(raw) = spell
-                    .remove("casting_time")
-                    .and_then(|v| v.as_str().map(str::to_owned))
-            {
-                let (amount, unit) = raw
-                    .split_once(' ')
-                    .and_then(|(a, u)| a.parse::<u64>().ok().map(|n| (Value::from(n), u)))
-                    .unwrap_or((Value::Null, &raw));
-                spell.insert(
-                    "casting_time".into(),
-                    Value::Mapping(
-                        [("amount".into(), amount), ("unit".into(), unit.into())]
-                            .into_iter()
-                            .collect(),
-                    ),
-                );
-            }
-            if shape.split(',').any(|s| s == "duration_plain")
-                && let Some(raw) = spell.get_mut("duration")
-                && let Some(text) = raw.as_str().map(str::to_owned)
-            {
-                *raw = text
-                    .strip_prefix("Concentration,")
-                    .unwrap_or(&text)
-                    .trim_start()
-                    .into();
-            }
-            if shape.split(',').any(|s| s == "material_text")
-                && let Some(raw) = spell
-                    .remove("material")
-                    .and_then(|v| v.get("description").cloned())
-            {
-                spell.insert("material".into(), raw);
-            }
-        }
     }
     // Extras hold only mechanics the printed tables cannot express. A stale
     // copy of a table-owned key is flagged, never used as a fallback.
@@ -468,84 +387,59 @@ pub fn read_tables(kind: &str, source: &str, fields: &mut Mapping, flags: &mut V
             merge_extra(target, extra);
         }
     }
-    for paths in metadata(source, kind, "omit") {
-        {
-            for path in paths.split(',') {
-                if OPTIONAL_PATHS.contains(&path) {
-                    remove_optional(&mut parsed, path);
-                }
+    for (k, paths) in markers {
+        if k == "omit" {
+            for path in paths.split(',').filter(|p| OPTIONAL_PATHS.contains(p)) {
+                remove_optional(&mut parsed, path);
             }
         }
     }
     fields.extend(parsed);
 }
 
-fn metadata<'a>(source: &'a str, kind: &str, key: &str) -> Vec<&'a str> {
-    let prefix = format!("%% splat {key}=");
-    // Most notes have no metadata. Finding the section needs a full Markdown parse.
-    if !source.contains(&prefix) {
-        return Vec::new();
-    }
-    let Some(section) = stat_section(source, kind) else {
-        return Vec::new();
-    };
-    let range = section.range();
-    offset_events(&source[range.clone()], Options::empty())
-        .filter_map(|(event, span)| {
-            if matches!(event, Event::Start(Tag::Paragraph)) {
-                source[range.start + span.start..range.start + span.end]
-                    .trim()
-                    .strip_prefix(&prefix)
-                    .and_then(|s| s.strip_suffix(" %%"))
-            } else {
-                None
-            }
-        })
-        .collect()
+fn metadata<'a>(
+    source: &'a str,
+    block: &Section<'_>,
+) -> impl Iterator<Item = (std::ops::Range<usize>, &'a str, &'a str)> + use<'a> {
+    let range = block.range();
+    offset_events(&source[range.clone()], Options::empty()).filter_map(move |(event, span)| {
+        if !matches!(event, Event::Start(Tag::Paragraph)) {
+            return None;
+        }
+        let at = range.start + span.start..range.start + span.end;
+        let (key, value) = source[at.clone()]
+            .trim()
+            .strip_prefix("%% splat ")?
+            .strip_suffix(" %%")?
+            .split_once('=')?;
+        Some((at, key, value))
+    })
 }
 
-const IDENTITY: &[(&str, &str, &[&str])] = &[
-    (
-        "Size",
-        "size",
-        &["tiny", "small", "medium", "large", "huge", "gargantuan"],
-    ),
-    (
-        "Type",
-        "type",
-        &[
-            "aberration",
-            "beast",
-            "celestial",
-            "construct",
-            "dragon",
-            "elemental",
-            "fey",
-            "fiend",
-            "giant",
-            "humanoid",
-            "monstrosity",
-            "ooze",
-            "plant",
-            "undead",
-        ],
-    ),
+const IDENTITY: &[(&str, &str)] = &[("Size", "size"), ("Type", "type")];
+const TYPE_EXTRAS: &[(&str, &str)] = &[
+    ("Type Tags", "tags_text"),
+    ("Type Options", "type_options_text"),
 ];
-
 pub(super) fn identity_value(key: &str, raw: &str) -> Option<Mapping> {
-    let (_, _, allowed) = IDENTITY.iter().find(|(_, k, _)| *k == key)?;
+    let allowed: &[&str] = match key {
+        "size" => &SIZES,
+        "type" => &TYPES,
+        _ => return None,
+    };
+    let known = |s: &str| allowed.iter().any(|item| item.eq_ignore_ascii_case(s));
     let lower = raw.to_lowercase();
     let valid = if key == "size" {
         let lower = lower
             .replace(" swarm of ", " or ")
             .replace(" or smaller", "");
-        lower.split(" or ").all(|s| allowed.contains(&s))
+        lower.split(" or ").all(known)
     } else {
         let head = lower.split(" (").next().unwrap_or("");
         head.replace(", or ", ", ")
             .replace(" or ", ", ")
             .split(", ")
-            .all(|s| allowed.contains(&s))
+            .all(known)
     };
     if !valid {
         return None;
@@ -556,12 +450,9 @@ pub(super) fn identity_value(key: &str, raw: &str) -> Option<Mapping> {
         .next()
         .unwrap_or("")
         .trim_end_matches(',');
-    if key == "size" && lower != first {
-        creature.insert("size".into(), first.into());
-        creature.insert("size_options_text".into(), raw.into());
-    } else if key == "type" && lower.contains(" or ") {
-        creature.insert("type".into(), first.into());
-        creature.insert("type_options_text".into(), raw.into());
+    if (key == "size" && lower != first) || (key == "type" && lower.contains(" or ")) {
+        creature.insert(key.into(), first.into());
+        creature.insert(format!("{key}_options_text").into(), raw.into());
     } else if key == "type"
         && let Some((kind, tags)) = raw.split_once(" (")
     {
@@ -594,7 +485,6 @@ fn speed(raw: &str) -> Result<(i64, &str), String> {
     Ok((n, tail))
 }
 
-/// Standard CR rewards. Explicit printed values still take precedence.
 fn challenge_defaults(raw: &str) -> Option<(&str, u64, i64)> {
     const XP: &[u64] = &[
         10, 200, 450, 700, 1100, 1800, 2300, 2900, 3900, 5000, 5900, 7200, 8400, 10000, 11500,
@@ -616,20 +506,11 @@ fn challenge_defaults(raw: &str) -> Option<(&str, u64, i64)> {
 
 fn printed_xp(raw: &str) -> Option<u64> {
     let raw = raw.to_uppercase();
+    let separator = |c: char| !c.is_ascii_digit() && c != ',';
     let digits = if let Some((_, tail)) = raw.split_once("XP ") {
-        tail.chars()
-            .take_while(|c| c.is_ascii_digit() || *c == ',')
-            .collect::<String>()
+        tail.split(separator).next()?
     } else {
-        raw.split_once(" XP")?
-            .0
-            .chars()
-            .rev()
-            .take_while(|c| c.is_ascii_digit() || *c == ',')
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect()
+        raw.split_once(" XP")?.0.rsplit(separator).next()?
     };
     digits.replace(',', "").parse().ok()
 }
@@ -651,8 +532,6 @@ pub fn challenge_xp(raw: &str) -> Option<u64> {
     printed_xp(raw).or_else(|| challenge_defaults(raw).map(|(_, xp, _)| xp))
 }
 
-/// `raw` with its XP and proficiency bonus added where it gives a challenge rating without them
-/// (`2` → `2 (XP 450; PB +2)`): the form a saved note keeps.
 pub fn complete_challenge(raw: &str) -> String {
     let Some((_, xp, pb)) = challenge_defaults(raw) else {
         return raw.into();
@@ -674,10 +553,6 @@ pub fn complete_challenge(raw: &str) -> String {
     }
 }
 
-/// A creature's challenge text `old` with its rating changed to `cr`, keeping the words a CR field
-/// does not show: the text after the rating stays, without the XP and proficiency bonus of the
-/// old rating, and the new rating's are added (`complete_challenge`): `None (see the lair)` with
-/// `2` is `2 (see the lair; XP 450; PB +2)`. `None` for an empty `cr`: the DM cleared it.
 pub fn with_challenge(old: &str, cr: &str) -> Option<String> {
     let cr = cr.trim();
     if cr.is_empty() {
@@ -718,18 +593,14 @@ pub fn with_challenge(old: &str, cr: &str) -> Option<String> {
 }
 
 pub(crate) fn complete_challenge_fields(fields: &mut Mapping) {
-    if let Some(creature) = fields
-        .get_mut("splat_creature")
-        .and_then(Value::as_mapping_mut)
-        && let Some(raw) = creature.get("cr_text").and_then(Value::as_str)
+    if let Some(creature) = fields.mapping_mut("splat_creature")
+        && let Some(raw) = creature.field("cr_text").as_str()
     {
         let completed = complete_challenge(raw);
         creature.insert("cr_text".into(), completed.into());
     }
 }
 
-/// A formula is a JSON object, whether it came from a YAML cell or a model edit.
-/// Preserve integers and reject keys or numbers that JSON would silently change.
 fn formula(value: &Value) -> Option<serde_json::Value> {
     use serde_json::Value as Json;
     fn operand(value: &Value) -> Option<Json> {
@@ -759,16 +630,36 @@ fn formula(value: &Value) -> Option<serde_json::Value> {
         .map(Json::Object)
 }
 
-fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
-    let shapes = metadata(source, "creature", "shape");
+fn creature(
+    table: &Table,
+    abilities: Option<Table>,
+    reward_printed: bool,
+    fields: &mut Mapping,
+    flags: &mut Vec<Flag>,
+    has: impl Fn(&str) -> bool,
+) {
     let mut creature = Mapping::new();
     let mut stats = Mapping::new();
-    for (name, key, _) in IDENTITY {
+    for &(name, key) in IDENTITY {
         let raw = read(table, &[name], flags);
         if let Some(identity) = checked(raw, name, table, flags, |s| {
             identity_value(key, s).ok_or_else(|| "needs a known size or creature type".into())
         }) {
             creature.extend(identity);
+            if key == "size"
+                && has("size_literal")
+                && let Some(Value::String(raw)) = creature.remove("size_options_text")
+            {
+                creature.insert("size".into(), raw.to_lowercase().into());
+            }
+        }
+        if key == "type" && has("type_literal") {
+            creature.remove("type_options_text");
+            creature.remove("tags_text");
+            text(&mut creature, key, read(table, &[name], &mut vec![]));
+            for &(row, key) in TYPE_EXTRAS {
+                text(&mut creature, key, read(table, &[row], &mut vec![]));
+            }
         }
     }
     text(
@@ -788,18 +679,11 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
                     .and_then(|object| serde_yaml_ng::to_value(object).ok())
                     .ok_or_else(|| "a formula with unique text keys and finite numbers".into())
             }) {
-                stats.insert(
-                    key.into(),
-                    Value::Mapping([("derive".into(), expression)].into_iter().collect()),
-                );
+                stats.insert(key.into(), super::map([("derive", expression)]));
             }
             continue;
         }
-        if shapes.iter().any(|s| {
-            s.split(',').any(|s| {
-                (key == "max_hp" && s == "hp_text") || (key == "armor_class" && s == "ac_text")
-            })
-        }) {
+        if (key == "max_hp" && has("hp_text")) || (key == "armor_class" && has("ac_text")) {
             text(&mut creature, prose, raw);
             continue;
         }
@@ -820,16 +704,10 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
     let raw = read(table, speed_names, flags);
     if let Some(raw) = checked(raw, speed_names[0], table, flags, |s| {
         let (n, tail) = speed(s)?;
-        if shapes
-            .iter()
-            .any(|s| s.split(',').any(|s| s == "speed_text"))
-        {
+        if has("speed_text") {
             return Ok(s.to_owned());
         }
-        let n = if shapes
-            .iter()
-            .any(|s| s.split(',').any(|s| s == "speed_max"))
-        {
+        let n = if has("speed_max") {
             s.split(',')
                 .filter_map(|part| {
                     speed(
@@ -844,20 +722,15 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
         } else {
             n
         };
-        let speed = Mapping::from_iter([("value".into(), n.into()), ("unit".into(), "ft".into())]);
-        stats.insert(speed_key.into(), speed.into());
-        Ok(
-            if shapes
-                .iter()
-                .any(|s| s.split(',').any(|s| s == "speed_max"))
-            {
-                s.to_owned()
-            } else if s.parse::<i64>().is_ok() {
-                n.to_string()
-            } else {
-                format!("{n} ft.{tail}")
-            },
-        )
+        let speed = super::map([("value", n.into()), ("unit", "ft".into())]);
+        stats.insert(speed_key.into(), speed);
+        Ok(if has("speed_max") {
+            s.to_owned()
+        } else if s.parse::<i64>().is_ok() {
+            n.to_string()
+        } else {
+            format!("{n} ft.{tail}")
+        })
     }) && raw.parse::<i64>().is_err()
     {
         creature.insert(speed_prose.into(), raw.into());
@@ -865,9 +738,7 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
     let raw = read(table, CHALLENGE_NAMES, flags);
     if let Some(raw) = checked(raw, CHALLENGE_NAMES[0], table, flags, |s| {
         let cr = s.split_whitespace().next().unwrap_or("");
-        let valid = cr.eq_ignore_ascii_case("none")
-            || ["1/8", "1/4", "1/2"].contains(&cr)
-            || cr.parse::<u8>().is_ok_and(|n| n <= 30);
+        let valid = cr.eq_ignore_ascii_case("none") || challenge_defaults(s).is_some();
         valid
             .then(|| s.to_owned())
             .ok_or_else(|| "needs a challenge rating first".into())
@@ -879,7 +750,7 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
             let line = row[0].line;
             if let Some(printed) = printed_xp(&raw)
                 && printed != xp
-                && !metadata(source, "creature", "reward").contains(&"printed")
+                && !reward_printed
                 // CR 0 can award either 0 or 10 XP in the books.
                 && !(cr == "0" && printed == 0)
             {
@@ -904,7 +775,7 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
     for (name, key) in DETAILS {
         text(&mut creature, key, read(table, &[*name], flags));
     }
-    if let Some(table) = stat_table(source, "creature", ABILITY_HEADERS) {
+    if let Some(table) = abilities {
         for &(short, key, save) in ABILITIES {
             let names = &[short, key];
             let score = table
@@ -939,176 +810,167 @@ fn creature(table: &Table, source: &str, fields: &mut Mapping, flags: &mut Vec<F
     fields.insert("splat_creature".into(), creature.into());
     fields.insert("splat_stats".into(), stats.into());
 }
-fn spell(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>) {
-    let mut map = Mapping::new();
-    let raw = read(table, &["Level"], flags);
-    if let Some(n) = checked(raw, "Level", table, flags, |s| {
-        if s.eq_ignore_ascii_case("cantrip") {
-            return Ok(0);
-        }
-        s.parse::<u8>()
-            .ok()
-            .filter(|n| *n <= 9)
-            .ok_or_else(|| "needs a number from 0 to 9".into())
-    }) {
-        map.insert("level".into(), n.into());
-    }
-    let raw = read(table, &["School"], flags);
-    text(
-        &mut map,
-        "school",
-        checked(raw, "School", table, flags, |s| {
-            let s = s.to_lowercase();
-            [
-                "abjuration",
-                "conjuration",
-                "divination",
-                "enchantment",
-                "evocation",
-                "illusion",
-                "necromancy",
-                "transmutation",
-            ]
-            .contains(&s.as_str())
-            .then_some(s)
-            .ok_or_else(|| "needs a known school".into())
-        }),
-    );
-    if let Some(raw) = read(table, &["Classes"], flags) {
-        map.insert(
-            "classes".into(),
-            Value::Sequence(
-                raw.split(',')
-                    .map(|s| Value::from(s.trim().to_lowercase()))
-                    .collect(),
-            ),
-        );
-    }
-    if let Some(raw) = read(table, &["Casting Time"], flags) {
-        if raw.to_lowercase().contains("ritual") {
-            map.insert("ritual".into(), true.into());
-        }
-        map.entry(Value::from("ritual")).or_insert(false.into());
-        map.insert(
-            "casting_time".into(),
-            raw.trim_end_matches(" (Ritual)").into(),
-        );
-    }
-    if let Some(raw) = read(table, &["Range"], flags) {
-        if let Some(n) = raw
-            .strip_suffix(" feet")
-            .or_else(|| raw.strip_suffix(" ft."))
-            .and_then(|s| s.parse::<u64>().ok())
-        {
-            map.insert(
-                "range".into(),
-                Value::Mapping([("feet".into(), n.into())].into_iter().collect()),
-            );
-        } else {
-            map.insert("range_text".into(), raw.into());
+const SPELL_FLAGS: &[(&str, &str)] = &[("Ritual", "ritual"), ("Concentration", "concentration")];
+const COMPONENTS: &[(&str, &str)] = &[("V", "verbal"), ("S", "somatic"), ("M", "material")];
+fn spell(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>, has: impl Fn(&str) -> bool) {
+    let mut spell = Mapping::new();
+    for &(name, key) in SPELL_ROWS.iter().chain(SPELL_FLAGS) {
+        let Some(raw) = read(table, &[name], flags) else {
+            continue;
+        };
+        let mut material_value = None;
+        let value = checked(Some(raw), name, table, flags, |s| {
+            let lower = s.to_lowercase();
+            Ok(match key {
+                "level" if lower == "cantrip" => 0.into(),
+                "level" => s
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| *n <= 9)
+                    .ok_or("needs a number from 0 to 9")?
+                    .into(),
+                "school" => match lower.as_str() {
+                    "abjuration" | "conjuration" | "divination" | "enchantment" | "evocation"
+                    | "illusion" | "necromancy" | "transmutation" => lower.into(),
+                    _ => return Err("needs a known school".into()),
+                },
+                "classes" => Value::Sequence(lower.split(',').map(|s| s.trim().into()).collect()),
+                "casting_time" => {
+                    spell.insert("ritual".into(), lower.contains("ritual").into());
+                    let time = s.trim_end_matches(" (Ritual)");
+                    time.into()
+                }
+                "range" => {
+                    let feet = s
+                        .strip_suffix(" feet")
+                        .or_else(|| s.strip_suffix(" ft."))
+                        .and_then(|s| s.parse::<u64>().ok());
+                    if let Some(n) = feet {
+                        super::map([("feet", n.into())])
+                    } else {
+                        spell.insert("range_text".into(), s.into());
+                        return Ok(None);
+                    }
+                }
+                "components" => {
+                    let head = if let Some((head, tail)) = s.split_once('(') {
+                        let material = tail
+                            .strip_suffix(')')
+                            .ok_or("needs a closing parenthesis")?;
+                        material_value = Some(super::map([("description", material.into())]));
+                        head.trim_end_matches([' ', ','])
+                    } else {
+                        s
+                    };
+                    let mut parts = vec![];
+                    for token in head.split(',') {
+                        let (_, word) = COMPONENTS
+                            .iter()
+                            .find(|(code, _)| token.trim().eq_ignore_ascii_case(code))
+                            .ok_or("needs V, S, or M, with optional material in parentheses")?;
+                        parts.push((*word).into());
+                    }
+                    Value::Sequence(parts)
+                }
+                "duration" => {
+                    spell.insert(
+                        "concentration".into(),
+                        lower.starts_with("concentration").into(),
+                    );
+                    if has("duration_plain") {
+                        s.strip_prefix("Concentration,")
+                            .unwrap_or(s)
+                            .trim_start()
+                            .into()
+                    } else {
+                        s.into()
+                    }
+                }
+                _ => match lower.as_str() {
+                    "yes" | "true" => true.into(),
+                    "no" | "false" => false.into(),
+                    _ => return Err("needs Yes or No".into()),
+                },
+            }
+            .into())
+        });
+        if let Some(Some(value)) = value {
+            spell.insert(key.into(), value);
+            if let Some(material) = material_value {
+                spell.insert("material".into(), material);
+            }
         }
     }
     if let Some(raw) = read(table, &["Range Text"], flags) {
-        map.insert("range_text".into(), raw.into());
+        spell.insert("range_text".into(), raw.into());
     }
-    let raw = read(table, &["Components"], flags);
-    if let Some((components, material)) = checked(raw, "Components", table, flags, |s| {
-        let (head, material) = s.split_once('(').map_or((s, None), |(head, tail)| {
-            (head.trim_end_matches([' ', ',']), tail.strip_suffix(')'))
-        });
-        let mut components = Vec::new();
-        for word in head.split(',').map(str::trim) {
-            components.push(match word.to_uppercase().as_str() {
-                "V" => "verbal".into(),
-                "S" => "somatic".into(),
-                "M" => "material".into(),
-                _ => return Err("needs V, S, or M, with optional material in parentheses".into()),
-            });
-        }
-        if s.contains('(') && material.is_none() {
-            return Err("needs a closing parenthesis".into());
-        }
-        Ok((components, material.map(str::to_owned)))
-    }) {
-        map.insert("components".into(), Value::Sequence(components));
-        if let Some(material) = material {
-            map.insert(
-                "material".into(),
-                Value::Mapping(
-                    [("description".into(), material.into())]
-                        .into_iter()
-                        .collect(),
-                ),
-            );
-        }
+    // Removing a YAML key swaps the last field into its place. Preserve the saved order.
+    if has("range_text")
+        && let Some(raw) = read(table, &["Range"], &mut vec![])
+    {
+        spell.remove("range");
+        spell.insert("range_text".into(), raw.into());
     }
-    if let Some(raw) = read(table, &["Duration"], flags) {
-        if raw.to_lowercase().starts_with("concentration") {
-            map.insert("concentration".into(), true.into());
-        }
-        map.entry(Value::from("concentration"))
-            .or_insert(false.into());
-        map.insert("duration".into(), raw.into());
-    }
-    for (row, key) in [("Ritual", "ritual"), ("Concentration", "concentration")] {
-        let raw = read(table, &[row], flags);
-        if let Some(value) = checked(raw, row, table, flags, |s| {
-            match s.to_ascii_lowercase().as_str() {
-                "yes" | "true" => Ok(true),
-                "no" | "false" => Ok(false),
-                _ => Err("needs Yes or No".into()),
-            }
-        }) {
-            map.insert(key.into(), value.into());
-        }
-    }
-    fields.insert("splat_spell".into(), map.into());
-}
-fn item(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>) {
-    let mut map = Mapping::new();
-    text(
-        &mut map,
-        "category",
-        read(table, &["Type"], flags).map(|s| s.to_lowercase().replace(' ', "_")),
-    );
-    let raw = read(table, &["Rarity"], flags);
-    text(
-        &mut map,
-        "rarity",
-        checked(raw, "Rarity", table, flags, |s| {
-            let s = s.to_lowercase().replace('_', " ");
-            [
-                "common",
-                "uncommon",
-                "rare",
-                "very rare",
-                "legendary",
-                "artifact",
-                "varies",
-                "rarity varies",
-                "same",
-            ]
-            .contains(&s.as_str())
-            .then(|| s.replace(' ', "_"))
-            .ok_or_else(|| "needs a known rarity".into())
-        }),
-    );
-    if let Some(raw) = read(table, &["Attunement"], flags) {
-        let value = if raw.eq_ignore_ascii_case("no") || raw.eq_ignore_ascii_case("none") {
-            "none".into()
-        } else if raw.eq_ignore_ascii_case("yes") || raw.eq_ignore_ascii_case("required") {
-            "required".into()
-        } else {
-            raw
-        };
-        map.insert(
-            "equipment".into(),
-            Value::Mapping([("attunement".into(), value.into())].into_iter().collect()),
+    if has("range_mode")
+        && let Some(Value::String(raw)) = spell.remove("range_text")
+    {
+        spell.insert(
+            "range".into(),
+            super::map([("mode", raw.to_lowercase().into())]),
         );
     }
-    fields.insert("splat_item".into(), map.into());
+    if has("casting_time")
+        && let Some(Value::String(raw)) = spell.remove("casting_time")
+    {
+        let (n, unit) = raw
+            .split_once(' ')
+            .and_then(|(a, u)| Some((Value::from(a.parse::<u64>().ok()?), u)))
+            .unwrap_or((Value::Null, &raw));
+        spell.insert(
+            "casting_time".into(),
+            super::map([("amount", n), ("unit", unit.into())]),
+        );
+    }
+    if has("material_text")
+        && let Some(raw) = spell.remove("material")
+    {
+        spell.insert("material".into(), raw["description"].clone());
+    }
+    fields.insert("splat_spell".into(), spell.into());
 }
 
+fn rarity(raw: &str) -> bool {
+    raw == "rarity_varies"
+        || RARITIES
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&raw.replace('_', " ")))
+}
+fn item(table: &Table, fields: &mut Mapping, flags: &mut Vec<Flag>, has: impl Fn(&str) -> bool) {
+    let mut item = Mapping::new();
+    for &(name, key) in ITEM_ROWS {
+        let raw = read(table, &[name], flags);
+        if let Some(value) = checked(raw, name, table, flags, |s| {
+            let word = s.to_lowercase().replace(' ', "_");
+            match key {
+                "equipment" => {
+                    let attune = match word.as_str() {
+                        "no" | "none" => "none",
+                        "yes" | "required" => "required",
+                        _ => s,
+                    };
+                    Ok(super::map([("attunement", attune.into())]))
+                }
+                "rarity" if !has("rarity_text") && !rarity(&word) => {
+                    Err("needs a known rarity".into())
+                }
+                _ => Ok(word.into()),
+            }
+        }) {
+            item.insert(key.into(), value);
+        }
+    }
+    fields.insert("splat_item".into(), item.into());
+}
 fn owned_keys(root: &str) -> Vec<&'static str> {
     match root {
         "splat_creature" => [
@@ -1130,35 +992,14 @@ fn owned_keys(root: &str) -> Vec<&'static str> {
             .map(|(_, key, _)| key)
             .chain(ABILITIES.iter().flat_map(|&(_, key, save)| [key, save]))
             .collect(),
-        "splat_spell" => vec![
-            "level",
-            "school",
-            "classes",
-            "casting_time",
-            "range",
-            "range_text",
-            "components",
-            "material",
-            "duration",
-            "ritual",
-            "concentration",
-        ],
-        _ => vec!["category", "rarity", "equipment"],
+        "splat_spell" => SPELL_ROWS
+            .iter()
+            .chain(SPELL_FLAGS)
+            .map(|r| r.1)
+            .chain(["range_text", "material"])
+            .collect(),
+        _ => ITEM_ROWS.iter().map(|r| r.1).collect(),
     }
-}
-
-/// The execution adapter ignores known reader text, while retaining unknown
-/// keys for its strict mechanics validator to reject.
-pub fn creature_mechanics(fields: &Mapping) -> Mapping {
-    let display = owned_keys("splat_creature");
-    fields
-        .iter()
-        .filter(|(key, _)| {
-            key.as_str()
-                .is_none_or(|key| ["size", "type"].contains(&key) || !display.contains(&key))
-        })
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
 }
 
 fn printed_identity(value: String) -> String {
@@ -1178,89 +1019,61 @@ fn title_words(raw: String) -> String {
 
 fn literal_type(fields: &Mapping) -> bool {
     let raw = string(fields, "splat_creature", "type");
-    identity_value("type", &raw)
-        .is_some_and(|m| m.get("type").and_then(Value::as_str) != Some(raw.as_str()))
+    identity_value("type", &raw).is_some_and(|m| m.field("type").as_str() != Some(raw.as_str()))
 }
 
-/// Both the saved table and the reader use these spell values, before Markdown escaping.
 pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
     let mut rows = Vec::new();
-    let word = |name: &str| {
-        spell
-            .get(name)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
+    let word = |name: &str| spell[name].as_str().unwrap_or_default().to_owned();
     let list = |key: &str| super::sequence(spell, key).iter().filter_map(Value::as_str);
-    for &name in SPELL_ROWS {
-        let value = match name {
-            "Level" => spell
-                .get("level")
-                .and_then(Value::as_u64)
-                .map_or_else(String::new, |n| {
-                    if n == 0 {
-                        "Cantrip".into()
-                    } else {
-                        n.to_string()
-                    }
-                }),
-            "School" => title_words(word("school")),
-            "Classes" => list("classes")
+    for &(name, key) in SPELL_ROWS {
+        let value = match key {
+            "level" => spell["level"].as_u64().map_or_else(String::new, |n| {
+                if n == 0 {
+                    "Cantrip".into()
+                } else {
+                    n.to_string()
+                }
+            }),
+            "school" => title_words(word("school")),
+            "classes" => list("classes")
                 .map(|value| title_words(value.into()))
                 .collect::<Vec<_>>()
                 .join(", "),
-            "Casting Time" => {
+            "casting_time" => {
                 let mut s = word("casting_time");
-                if let Some(time) = spell.get("casting_time").and_then(Value::as_mapping) {
+                if let Some(time) = spell["casting_time"].as_mapping() {
                     let amount = time
-                        .get("amount")
-                        .and_then(Value::as_u64)
+                        .field("amount")
+                        .as_u64()
                         .map(|n| format!("{n} "))
                         .unwrap_or_default();
-                    s = format!(
-                        "{amount}{}",
-                        time.get("unit").and_then(Value::as_str).unwrap_or("")
-                    );
+                    s = format!("{amount}{}", time.field("unit").as_str().unwrap_or(""));
                 }
-                if spell.get("ritual").and_then(Value::as_bool) == Some(true)
-                    && !s.to_lowercase().contains("ritual")
-                {
+                if spell["ritual"].as_bool() == Some(true) && !s.to_lowercase().contains("ritual") {
                     s.push_str(" (Ritual)");
                 }
                 s
             }
-            "Range" => {
-                let range = spell.get("range");
-                if let Some(n) = range.and_then(|r| r.get("feet")).and_then(Value::as_u64) {
+            "range" => {
+                let range = &spell["range"];
+                if let Some(n) = range["feet"].as_u64() {
                     format!("{n} feet")
-                } else if let Some(text) = spell
-                    .get("range_text")
-                    .and_then(Value::as_str)
-                    .or_else(|| range.and_then(Value::as_str))
-                {
+                } else if let Some(text) = spell["range_text"].as_str().or_else(|| range.as_str()) {
                     text.to_owned()
                 } else {
-                    let mode = range.and_then(|r| r.get("mode")).and_then(Value::as_str);
+                    let mode = range["mode"].as_str();
                     printed_identity(mode.unwrap_or_default().to_owned())
                 }
             }
-            "Components" => {
+            "components" => {
                 let mut s = list("components")
-                    .map(|s| match s {
-                        "verbal" => "V",
-                        "somatic" => "S",
-                        "material" => "M",
-                        _ => s,
-                    })
+                    .map(|s| COMPONENTS.iter().find(|c| c.1 == s).map_or(s, |c| c.0))
                     .collect::<Vec<_>>()
                     .join(", ");
                 if let Some(description) = spell
                     .get("material")
-                    .and_then(|m| {
-                        m.as_str()
-                            .or_else(|| m.get("description").and_then(Value::as_str))
-                    })
+                    .and_then(|m| m.as_str().or_else(|| m["description"].as_str()))
                     .filter(|s| !s.is_empty())
                 {
                     s.push_str(&format!(" ({description})"));
@@ -1269,7 +1082,7 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
             }
             _ => {
                 let raw = word("duration");
-                if spell.get("concentration").and_then(Value::as_bool) == Some(true)
+                if spell["concentration"].as_bool() == Some(true)
                     && !raw.to_lowercase().starts_with("concentration")
                 {
                     format!("Concentration, {raw}")
@@ -1280,17 +1093,13 @@ pub(super) fn spell_rows(spell: &Value) -> Vec<(&'static str, String)> {
         };
         rows.push((name, value));
     }
-    for (name, key) in [("Ritual", "ritual"), ("Concentration", "concentration")] {
-        if let Some(value) = spell.get(key).and_then(Value::as_bool) {
+    for &(name, key) in SPELL_FLAGS {
+        if let Some(value) = spell[key].as_bool() {
             rows.push((name, if value { "Yes" } else { "No" }.into()));
         }
     }
-    if spell
-        .get("range")
-        .and_then(|v| v.get("feet"))
-        .and_then(Value::as_u64)
-        .is_some()
-        && let Some(raw) = spell.get("range_text").and_then(Value::as_str)
+    if spell["range"]["feet"].as_u64().is_some()
+        && let Some(raw) = spell["range_text"].as_str()
     {
         rows.push(("Range Text", raw.into()));
     }
@@ -1301,42 +1110,28 @@ pub fn render(fields: &Mapping, kind: &str) -> Result<String, String> {
     let mut rows: Vec<(&str, String)> = Vec::new();
     match kind {
         "creature" => {
-            for (name, key) in [
-                ("Size", "size"),
-                ("Type", "type"),
-                ("Alignment", "alignment"),
-            ] {
-                let value = if name == "Size" {
-                    val(fields, "splat_creature", "size_options_text")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| printed_identity(string(fields, "splat_creature", key)))
-                } else if name == "Type" && literal_type(fields) {
-                    string(fields, "splat_creature", "type")
-                } else if name == "Type" {
-                    let mut value = val(fields, "splat_creature", "type_options_text")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| printed_identity(string(fields, "splat_creature", key)));
-                    let tags = string(fields, "splat_creature", "tags_text");
-                    if !tags.is_empty() {
+            let c = fields.field("splat_creature");
+            for &(name, key) in IDENTITY {
+                let mut value = c[format!("{key}_options_text").as_str()]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| printed_identity(string(fields, "splat_creature", key)));
+                if key == "type" {
+                    if literal_type(fields) {
+                        value = string(fields, "splat_creature", key)
+                    } else if let Some(tags) = c["tags_text"].as_str().filter(|s| !s.is_empty()) {
                         value.push(' ');
-                        value.push_str(&tags);
+                        value.push_str(tags);
                     }
-                    value
-                } else {
-                    string(fields, "splat_creature", key)
-                };
-                if name != "Alignment" || !value.is_empty() {
-                    rows.push((name, value));
                 }
+                rows.push((name, value));
+            }
+            if let Some(raw) = c["alignment"].as_str().filter(|s| !s.is_empty()) {
+                rows.push(("Alignment", raw.into()));
             }
             if literal_type(fields) {
-                for (row, key) in [
-                    ("Type Tags", "tags_text"),
-                    ("Type Options", "type_options_text"),
-                ] {
-                    if let Some(raw) = val(fields, "splat_creature", key).and_then(Value::as_str) {
+                for &(row, key) in TYPE_EXTRAS {
+                    if let Some(raw) = c[key].as_str() {
                         rows.push((row, raw.into()));
                     }
                 }
@@ -1381,27 +1176,20 @@ pub fn render(fields: &Mapping, kind: &str) -> Result<String, String> {
         }
         "spell" => rows = spell_rows(fields.get("splat_spell").unwrap_or(&Value::Null)),
         _ => {
-            rows.push((
-                "Type",
-                title_words(string(fields, "splat_item", "category")),
-            ));
-            rows.push((
-                "Rarity",
-                title_words(string(fields, "splat_item", "rarity")),
-            ));
-            rows.push((
-                "Attunement",
-                val(fields, "splat_item", "equipment")
-                    .and_then(|m| m.get("attunement"))
-                    .and_then(Value::as_str)
-                    .map(|value| match value {
+            let item = fields.field("splat_item");
+            for &(name, key) in ITEM_ROWS {
+                let value = if key == "equipment" {
+                    match item[key]["attunement"].as_str().unwrap_or("") {
                         "none" => "No",
                         "required" => "Yes",
-                        _ => value,
-                    })
-                    .unwrap_or("")
-                    .into(),
-            ));
+                        s => s,
+                    }
+                    .into()
+                } else {
+                    title_words(string(fields, "splat_item", key))
+                };
+                rows.push((name, value));
+            }
         }
     }
     let head = headers(kind);
@@ -1499,7 +1287,6 @@ fn remove_optional(fields: &mut Mapping, path: &str) {
     }
 }
 
-/// The stat section for the table-owned data, and all other mechanics for an end fence.
 pub(super) fn section_and_extras(
     fields: &Mapping,
     kind: &str,
@@ -1509,22 +1296,9 @@ pub(super) fn section_and_extras(
     if literal_type(fields) {
         shapes.push("type_literal");
     }
-    if val(fields, "splat_item", "rarity")
-        .and_then(Value::as_str)
-        .is_some_and(|raw| {
-            ![
-                "common",
-                "uncommon",
-                "rare",
-                "very_rare",
-                "legendary",
-                "artifact",
-                "varies",
-                "rarity_varies",
-                "same",
-            ]
-            .contains(&raw)
-        })
+    if fields.field("splat_item")["rarity"]
+        .as_str()
+        .is_some_and(|s| !rarity(s) || s != s.to_lowercase().replace(' ', "_"))
     {
         shapes.push("rarity_text");
     }
@@ -1533,21 +1307,14 @@ pub(super) fn section_and_extras(
     {
         shapes.push("size_literal");
     }
-    if val(fields, "splat_spell", "range_text").is_some()
-        && val(fields, "splat_spell", "range")
-            .and_then(|v| v.get("feet"))
-            .and_then(Value::as_u64)
-            .is_none()
-    {
-        shapes.push("range_text");
-    } else if at_path(fields, "splat_spell/range/mode").is_some_and(Value::is_string)
-        && at_path(fields, "splat_spell/range/feet")
-            .and_then(Value::as_u64)
-            .is_none()
-    {
-        shapes.push("range_mode");
+    let spell = fields.field("splat_spell");
+    if spell["range"]["feet"].as_u64().is_none() {
+        if spell.get("range_text").is_some() {
+            shapes.push("range_text");
+        } else if spell["range"]["mode"].is_string() {
+            shapes.push("range_mode");
+        }
     }
-
     if kind == "creature" {
         if numeric(fields, "max_hp").is_none()
             && val(fields, "splat_creature", "hit_points_text").is_some()
@@ -1570,13 +1337,13 @@ pub(super) fn section_and_extras(
             shapes.push("speed_max");
         }
     }
-    if val(fields, "splat_spell", "casting_time").is_some_and(Value::is_mapping) {
+    if spell["casting_time"].is_mapping() {
         shapes.push("casting_time");
     }
-    if val(fields, "splat_spell", "material").is_some_and(Value::is_string) {
+    if spell["material"].is_string() {
         shapes.push("material_text");
     }
-    if val(fields, "splat_spell", "concentration").and_then(Value::as_bool) == Some(true)
+    if spell["concentration"].as_bool() == Some(true)
         && !string(fields, "splat_spell", "duration")
             .to_lowercase()
             .starts_with("concentration")
@@ -1604,17 +1371,12 @@ pub(super) fn section_and_extras(
     }
     let mut extras = Vec::new();
     for root in roots(kind) {
-        let mut extra = fields
-            .get(*root)
-            .and_then(Value::as_mapping)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(map) = parsed.get(*root).and_then(Value::as_mapping) {
+        let mut extra = fields.field(root).as_mapping().cloned().unwrap_or_default();
+        if let Some(map) = parsed.field(root).as_mapping() {
             subtract(&mut extra, map, root)?;
         }
         let mut invalid = Vec::new();
-        let mut checked = extra.clone();
-        reject_owned(&mut checked, root, &mut invalid);
+        reject_owned(&mut extra.clone(), root, &mut invalid);
         if !invalid.is_empty() {
             return Err(format!(
                 "Review unsupported {root} values before writing: {}",
@@ -1681,7 +1443,7 @@ fn reject_owned(extra: &mut Mapping, root: &str, flags: &mut Vec<Flag>) {
             _ => &[][..],
         };
         if !nested.is_empty()
-            && let Some(map) = extra.get_mut(key).and_then(Value::as_mapping_mut)
+            && let Some(map) = extra.mapping_mut(key)
         {
             for part in nested {
                 if !map.get(*part).is_some_and(empty_value) && map.remove(*part).is_some() {
@@ -1728,8 +1490,6 @@ pub(super) fn insert_section(text: &str, body: &str, kind: &str) -> String {
     out
 }
 
-/// Apply a model edit through individual cells, without rendering the saved table.
-/// HP/AC formulas follow their number. A score edit also corrects its printed Mod.
 pub(super) fn patch(
     entry: &Entry,
     mut after: String,
@@ -1753,68 +1513,110 @@ pub(super) fn patch(
         }
     }
     let (rendered, new_extras) = section_and_extras(expected, kind)?;
-    let desired = stat_table(&rendered, kind, headers(kind)).ok_or("Missing stat table")?;
     let (old_rendered, old_extras) = section_and_extras(&entry.fields, kind)?;
-    let old = stat_table(&old_rendered, kind, headers(kind)).ok_or("Missing stat table")?;
-    for row in &desired.rows {
-        let name = &row[0].value;
-        let derived_changed = kind == "creature"
-            && ["Challenge", "Initiative", "Speed"].contains(&name.as_str())
-            && stat_table(&after, kind, headers(kind))
-                .as_ref()
-                .and_then(|t| t.row(name)?.get(1))
-                .is_some_and(|cell| {
-                    cell.value != row[1].value
-                        && !cell.value.is_empty()
-                        && !entry.flags.iter().any(|flag| flag.line == cell.line)
-                });
-        if derived_changed
-            || old.row(name).and_then(|r| r.get(1)).map(|c| &c.value) != Some(&row[1].value)
-        {
-            after = set_cell(&after, kind, headers(kind), name, 1, &row[1].value)?;
-        }
-    }
-    if kind == "creature" {
-        for (name, _) in DETAILS {
-            if old.row(name).is_some() && desired.row(name).is_none() {
-                after = set_cell(&after, kind, headers(kind), name, 1, "")?;
-            }
-        }
-        let desired = stat_table(&rendered, kind, ABILITY_HEADERS).unwrap();
-        for row in &desired.rows {
-            let short = &row[0].value;
-            let actual = stat_table(&after, kind, ABILITY_HEADERS);
-            let &(_, full, save) = ABILITIES.iter().find(|(name, ..)| name == short).unwrap();
-            let current = actual.as_ref().and_then(|t| t.row_any(&[full, short]));
-            let name = current.map_or(short.as_str(), |r| r[0].value.as_str());
-            let old_score = numeric(&entry.fields, full);
-            let new_score = numeric(expected, full);
-            for column in [1, 2, 3] {
-                let previous = current
-                    .and_then(|r| r.get(column))
-                    .map(|c| c.value.as_str());
-                let should_edit = if column == 2 {
-                    new_score.is_some()
-                        && previous.and_then(|raw| number(raw, true).ok())
-                            != number(&row[2].value, true).ok()
-                } else if column == 3 {
-                    numeric(&entry.fields, save) != numeric(expected, save)
-                } else {
-                    old_score != new_score
+    let mut edits = Vec::new();
+    let section = stat_section(&after, kind);
+    let desired = stat_section(&rendered, kind).ok_or("Missing stat table")?;
+    let old = stat_section(&old_rendered, kind).ok_or("Missing stat table")?;
+    for head in [headers(kind)]
+        .into_iter()
+        .chain((kind == "creature").then_some(ABILITY_HEADERS))
+    {
+        let desired = desired.table(head).ok_or("Missing stat table")?;
+        let old = old.table(head).ok_or("Missing stat table")?;
+        let actual = section.as_ref().and_then(|s| s.table(head));
+        let mut additions = String::new();
+        let abilities = head == ABILITY_HEADERS;
+        let order = if abilities {
+            ABILITIES.iter().map(|r| r.0).collect()
+        } else {
+            row_names(kind)
+        };
+        let rank = |s: &str| {
+            order
+                .iter()
+                .position(|n| layout::same_label(n, s))
+                .unwrap_or(order.len())
+        };
+        for row in desired.rows.iter().chain(old.rows.iter().filter(|r| {
+            kind == "creature"
+                && DETAILS.iter().any(|d| d.0 == r[0].value)
+                && desired.row(&r[0].value).is_none()
+        })) {
+            let name = &row[0].value;
+            let before = old.row(name);
+            let next = desired.row(name);
+            let current = actual.as_ref().and_then(|table| printed_row(table, name));
+            let mut added = vec![String::new(); head.len()];
+            added[0] = name.clone();
+            let mut missing = false;
+            for (column, slot) in added.iter_mut().enumerate().skip(1) {
+                let cell = current.and_then(|r| r.get(column));
+                let value = match next {
+                    Some(r) => r
+                        .get(column)
+                        .ok_or("Missing field in written row")?
+                        .value
+                        .as_str(),
+                    None => "",
                 };
-                if should_edit && previous != Some(&row[column].value) {
-                    after = set_cell(
-                        &after,
-                        kind,
-                        ABILITY_HEADERS,
-                        name,
-                        column,
-                        &row[column].value,
-                    )?;
+                let changed =
+                    before.and_then(|r| r.get(column)).map(|c| c.value.as_str()) != Some(value);
+                let edit = if abilities && column == 2 {
+                    !value.is_empty()
+                        && cell.and_then(|c| number(&c.value, true).ok())
+                            != number(value, true).ok()
+                } else {
+                    changed
+                        || kind == "creature"
+                            && matches!(name.as_str(), "Challenge" | "Initiative" | "Speed")
+                            && cell.is_some_and(|c| {
+                                !c.value.is_empty()
+                                    && !entry.flags.iter().any(|flag| flag.line == c.line)
+                            })
+                };
+                if !edit || cell.is_some_and(|c| c.value == value) {
+                    continue;
+                }
+                if let Some(cell) = cell {
+                    edits.push((cell.range.clone(), layout::replacement(value)?));
+                } else if current.is_some() {
+                    return Err("Cell not found".into());
+                } else {
+                    *slot = layout::replacement(value)?;
+                    missing = true;
                 }
             }
+            if !missing {
+                continue;
+            }
+            let line = format!("| {} |\n", added.join(" | "));
+            if let Some(table) = &actual {
+                let at = table
+                    .rows
+                    .iter()
+                    .find(|r| r.first().is_some_and(|c| rank(&c.value) > rank(name)))
+                    .map_or_else(|| table.end(&after), |r| r[0].line_range(&after).start);
+                edits.push((at..at, line));
+            } else {
+                additions.push_str(&line);
+            }
+        }
+        if !additions.is_empty() {
+            let at = section
+                .as_ref()
+                .ok_or("Stat section not found")?
+                .range()
+                .end;
+            let header = head.join(" | ");
+            let separator = vec!["---"; head.len()].join(" | ");
+            edits.push((
+                at..at,
+                format!("\n| {header} |\n| {separator} |\n{additions}\n"),
+            ));
         }
     }
+    layout::apply(&mut after, edits);
     for root in roots(kind) {
         let key = format!("{root}_extras");
         let empty = Value::Mapping(Mapping::new());
@@ -1833,7 +1635,6 @@ pub(super) fn patch(
     Ok(after)
 }
 
-/// Setting a number can also supply its printed text. Allow only those linked fields.
 pub(super) fn include_printed_vitals(entry: &Entry, checked: &Entry, expected: &mut Mapping) {
     if entry.kind == "creature" {
         for (_, key, prose) in vitals().filter(|(_, _, prose)| !prose.is_empty()) {
@@ -1847,82 +1648,6 @@ pub(super) fn include_printed_vitals(entry: &Entry, checked: &Entry, expected: &
         }
     }
 }
-fn set_cell(
-    text: &str,
-    kind: &str,
-    head: &[&str],
-    name: &str,
-    column: usize,
-    value: &str,
-) -> Result<String, String> {
-    let table = stat_table(text, kind, head);
-    if let Some(row) = table.as_ref().and_then(|table| printed_row(table, name)) {
-        let mut value = value.to_owned();
-        if kind == "creature"
-            && name == "Initiative"
-            && let Some(old) = row.get(column)
-            && old.value.contains('(')
-            && !value.contains('(')
-            && let Ok(n) = number(&value, true)
-            && let Some(passive) = n.checked_add(10)
-        {
-            value = format!("{value} ({passive})");
-        }
-        return layout::replace_cell_at_level(
-            text,
-            section(kind),
-            head,
-            &row[0].value,
-            column,
-            &value,
-            Some(pulldown_cmark::HeadingLevel::H2),
-        );
-    }
-    let mut cells = vec![String::new(); head.len()];
-    cells[0] = name.into();
-    cells[column] = value.into();
-    let row = format!("| {} |\n", cells.join(" | "));
-    let (at, insertion) = if let Some(table) = table {
-        // Insert in fixed order. Existing rows and their bytes never move relative
-        // to each other. A missing ability table is handled below.
-        let order: Vec<_> = if head.len() == 4 {
-            ABILITIES.iter().map(|(short, ..)| *short).collect()
-        } else if kind == "creature" {
-            creature_rows()
-                .chain(DETAILS.iter().map(|(name, _)| *name))
-                .collect()
-        } else if kind == "spell" {
-            SPELL_ROWS.to_vec()
-        } else {
-            ITEM_ROWS.to_vec()
-        };
-        let rank = |name: &str| {
-            order
-                .iter()
-                .position(|n| layout::same_label(n, name))
-                .unwrap_or(order.len())
-        };
-        let next = table
-            .rows
-            .iter()
-            .find(|r| r.first().is_some_and(|c| rank(&c.value) > rank(name)));
-        let at = next.map_or_else(|| table.end(text), |row| row[0].line_range(text).start);
-        (at, row)
-    } else {
-        let section = stat_section(text, kind).ok_or("Stat section not found")?;
-        let header = head.join(" | ");
-        let separator = vec!["---"; head.len()].join(" | ");
-        (
-            section.range().end,
-            format!("\n| {header} |\n| {separator} |\n{row}\n"),
-        )
-    };
-    let mut after = text.to_owned();
-    after.insert_str(at, &insertion);
-    Ok(after)
-}
-
-/// Rejected vitals are display text only. The model still has no numeric value.
 pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
     if entry.kind != "creature" || entry.stat(key).is_some() {
         return None;
@@ -1950,7 +1675,6 @@ fn without_printed_record(body: &str) -> String {
     out
 }
 
-/// Compare the words and model, independent of the on-disk layout.
 pub fn comparison_body(entry: &Entry) -> String {
     let mut body = entry.body.to_string();
     for root in roots(&entry.kind) {
@@ -1966,13 +1690,10 @@ pub fn comparison_body(entry: &Entry) -> String {
         .join(" ")
 }
 
-/// Model values that can change which printed rows remain in `reading_body`.
 pub fn reading_vitals(entry: &Entry) -> impl Iterator<Item = Option<i64>> {
     vitals().map(|(_, key, _)| entry.stat(key))
 }
 
-/// Omit model-backed rows and rejected vitals shown in the reader's stat area.
-/// Unknown rows remain visible as text.
 pub fn reading_body(entry: &Entry, body: &str) -> String {
     let clean_body = without_printed_record(body);
     let body = clean_body.as_str();
@@ -1980,92 +1701,56 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
     let Some(stat_section) = stat_section(body, kind) else {
         return body.into();
     };
-    let mut ranges = Vec::new();
-    let section_range = stat_section.range();
-    for (event, range) in offset_events(&body[section_range.clone()], Options::empty()) {
-        if matches!(event, Event::Start(Tag::Paragraph)) {
-            let range = section_range.start + range.start..section_range.start + range.end;
-            let raw = body[range.clone()].trim();
-            if (raw.starts_with("%% splat omit=") || raw.starts_with("%% splat shape="))
-                && raw.ends_with(" %%")
-            {
-                ranges.push(range);
-            }
-        }
+    let mut ranges: Vec<_> = metadata(body, &stat_section)
+        .filter_map(|(r, key, _)| matches!(key, "omit" | "shape").then_some(r))
+        .collect();
+    let mut names = row_names(kind);
+    match kind {
+        "spell" => names.extend(SPELL_FLAGS.iter().map(|r| r.0).chain(["Range Text"])),
+        "creature" => names.extend(TYPE_EXTRAS.iter().map(|r| r.0)),
+        _ => (),
     }
-    let heads = if kind == "creature" {
-        vec![headers(kind), ABILITY_HEADERS]
-    } else {
-        vec![headers(kind)]
-    };
-    for head in heads {
-        if let Some(table) = stat_section.table(head) {
-            let extra_rows: &[&str] = match kind {
-                "spell" => &["Ritual", "Concentration", "Range Text"],
-                "creature" => &["Type Tags", "Type Options"],
-                _ => &[],
-            };
-            let known = |name: &str| {
-                let main_rows = match kind {
-                    "spell" => SPELL_ROWS,
-                    "item" => ITEM_ROWS,
-                    _ => &[],
+    names.extend(aliases().map(|r| r.1));
+    names.extend(DETAILS.iter().map(|r| r.0));
+    names.extend(ABILITIES.iter().flat_map(|&(short, key, _)| [short, key]));
+    if layout::label(body[stat_section.heading.clone()].trim_start_matches('#'))
+        == layout::label(section(kind))
+    {
+        ranges.push(stat_section.heading.clone());
+    }
+    for head in [headers(kind)]
+        .into_iter()
+        .chain((kind == "creature").then_some(ABILITY_HEADERS))
+    {
+        let Some(table) = stat_section.table(head) else {
+            continue;
+        };
+        ranges.push(table.header_range(body));
+        for row in &table.rows {
+            let matches = |name: &&str| layout::same_label(name, &row[0].value);
+            if row.len() != head.len() || !names.iter().any(matches) {
+                continue;
+            }
+            let raw = &row[1].value;
+            if let Some((_, key, _)) = vitals().find(|(names, ..)| names.iter().any(matches))
+                && !raw.is_empty()
+                && invalid_vital(entry, key).as_ref() != Some(raw)
+            {
+                let parsed = if key == "speed" {
+                    speed(raw).map(|v| v.0)
+                } else {
+                    number(raw, key == "initiative")
                 };
-                main_rows
-                    .iter()
-                    .chain(extra_rows)
-                    .any(|n| layout::same_label(n, name))
-                    || (main_rows.is_empty()
-                        && creature_rows().any(|n| layout::same_label(n, name)))
-                    || aliases().any(|(_, alias)| layout::same_label(alias, name))
-                    || DETAILS.iter().any(|(n, _)| layout::same_label(n, name))
-                    || ABILITIES.iter().any(|&(short, key, _)| {
-                        layout::same_label(name, short) || layout::label(name) == key
-                    })
-            };
-            ranges.push(table.header_range(body));
-            for row in &table.rows {
-                if row.len() == head.len() && known(&row[0].value) {
-                    let raw = &row[1].value;
-                    let key = vitals()
-                        .find(|(names, _, _)| {
-                            names
-                                .iter()
-                                .any(|name| layout::same_label(name, &row[0].value))
-                        })
-                        .map(|(_, key, _)| key);
-                    if key.is_none_or(|key| {
-                        raw.is_empty()
-                            || invalid_vital(entry, key).as_deref() == Some(raw)
-                            || (if key == "speed" {
-                                speed(raw).map(|(n, _)| n)
-                            } else {
-                                number(raw, key == "initiative")
-                            })
-                            .ok()
-                            .is_some_and(|n| Some(n) == entry.stat(key))
-                    }) {
-                        ranges.push(row[0].line_range(body));
-                    }
+                if parsed.is_err() || parsed.ok() != entry.stat(key) {
+                    continue;
                 }
             }
+            ranges.push(row[0].line_range(body));
         }
     }
     let mut out = body.to_owned();
     ranges.sort_by_key(|range| range.start);
     for range in ranges.into_iter().rev() {
-        out.replace_range(range, "");
-    }
-    if let Some((_, range)) = offset_events(&out, Options::empty()).find(|(event, range)| {
-        matches!(
-            event,
-            Event::Start(Tag::Heading {
-                level: pulldown_cmark::HeadingLevel::H2,
-                ..
-            })
-        ) && layout::label(out[range.clone()].trim_start_matches('#'))
-            == layout::label(section(kind))
-    }) {
         out.replace_range(range, "");
     }
     out

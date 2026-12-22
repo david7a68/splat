@@ -1,5 +1,3 @@
-//! Review the same frame as the PNG. Only collect findings while preparing a capture.
-//! A clipped label or a popup outside its room gets a closer look during review.
 use gpui::{Bounds, Pixels, TextAlign, TextLayout, Window, px};
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -18,7 +16,6 @@ thread_local! {
     static WANTED: Cell<Option<(&'static str, Bounds<Pixels>)>> = const { Cell::new(None) };
 }
 
-/// Check the text GPUI shaped, including the mask inside a control with a different name.
 pub(crate) fn whole_label(
     text: &'static str,
     control: Bounds<Pixels>,
@@ -33,8 +30,6 @@ pub(crate) fn begin() {
     REVIEW.set(Some(Vec::new()));
 }
 
-/// One shared output directory per test process. Reject the second writer before
-/// it opens the first test's PNG, even when the tests run on different threads.
 #[track_caller]
 pub(crate) fn reserve(name: &str) {
     static NAMES: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
@@ -49,11 +44,7 @@ pub(crate) fn take() -> Vec<Finding> {
 
 pub(crate) fn clear() {
     MENU.set(None);
-    REVIEW.with_borrow_mut(|review| {
-        if let Some(issues) = review {
-            issues.clear();
-        }
-    });
+    REVIEW.with_borrow_mut(|review| review.iter_mut().for_each(Vec::clear));
 }
 
 fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
@@ -74,7 +65,6 @@ pub(crate) fn unclipped(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> bool {
     !bounds.is_empty() && overflow(bounds, room) == [0.; 4]
 }
 
-/// The open menu's whole frame, including its border and padding.
 pub(crate) fn menu_bounds() -> Option<Bounds<Pixels>> {
     MENU.get()
 }
@@ -95,8 +85,6 @@ pub(crate) fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pi
     });
 }
 
-/// Compare the width GPUI actually shaped (including an ellipsis) with the mask.
-/// A vertical scroll may show part of a row, so check horizontal edges only.
 pub(crate) fn label(layout: &TextLayout, window: &Window) {
     REVIEW.with_borrow_mut(|review| {
         let wanted = WANTED.get();

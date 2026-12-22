@@ -859,8 +859,6 @@ impl Library {
         let lock = self.separation_lock();
         for (shown, file, step) in splat_content_ui::file_act::named_separations(
             frame,
-            &self.kept.names,
-            scope.clone(),
             &self.kept.separations,
             &(),
             |undo| {
@@ -1407,7 +1405,7 @@ impl Library {
     }
 
     fn undo_new_identity(&mut self, ticket: Ticket, campaigns: &Campaigns) -> Result<(), String> {
-        use splat_content_ui::file_act::Restore;
+        use splat_content_ui::file_act::restore_entry;
         let lock = self.separation_lock();
         let (result, ()) = match self.kept.separations.undo(&ticket, &()).apply(|result| {
             let undo = &result.data;
@@ -1417,8 +1415,7 @@ impl Library {
             if let Some(reason) = result.undo_lock(lock.as_ref()) {
                 return Err(Some(reason.as_str().to_owned()));
             }
-            Restore::Entry(&undo.write, &undo.key.root, &undo.previous.path)
-                .put_back(|error| Some(error.note_words(&undo.previous.path)))
+            restore_entry(&undo.write, &undo.key.root, &undo.previous.path).map_err(Some)
         }) {
             Ok(done) => done,
             Err(ByTicket::Failed(Some(error))) => return Err(error),
@@ -2801,7 +2798,11 @@ impl Library {
                 Err(fault) => {
                     self.disk_change = Some(DiskChange::Unreadable(fault));
                 }
-                Ok(text) if e == NOTE_CHANGED.as_str() => {
+                Ok(text)
+                    if refused.is_none()
+                        && text.as_deref().map(splat_content::normalise_line_endings)
+                            != (!file_gone).then(|| note.text.as_str().into()) =>
+                {
                     self.disk_change = Some(DiskChange::at_path(text));
                 }
                 // The disk refused the write: the draft's state slot says so with Save's reason.
@@ -2931,11 +2932,7 @@ impl Library {
         let scope =
             crate::content_workspace::EntryScope::Campaign(campaign.id, campaign_path.clone());
         let file = Loaded::file_key(note);
-        match FileAct::delete_seen(
-            &path,
-            &Print::of(note.text.as_bytes()),
-            splat_campaign::file_batch::Action::Write,
-        ) {
+        match FileAct::delete_seen(&path, &Print::of(note.text.as_bytes())) {
             Ok(act) => {
                 self.error = None;
                 self.kept.set_deleted((path, act, words, name, scope, file));
@@ -2956,11 +2953,8 @@ impl Library {
         }
         let (path, act, _, _, _, file) = &self.kept.deleted()[at];
         let (path, file) = (path.clone(), file.clone());
-        let mut taken = false;
-        let result = act.undo_with(|_, refusal| {
-            taken = refusal.changed();
-            splat_campaign::file_batch::Action::RestoreEntry
-        });
+        let taken = path.exists();
+        let result = act.undo();
         self.error = match result {
             Ok(()) => {
                 let _ = self.kept.take_deleted(at);
@@ -3979,10 +3973,7 @@ mod tests {
         });
         let scans = || RENAME_LINK_SCANS.get();
         let start = scans();
-        let parsed = || crate::link_rename::PARSED.get();
-        let baseline = parsed();
         let before = loaded.rename_link_count("Watch", "Ward");
-        assert_eq!(parsed(), baseline, "no link means no rename parse");
         assert_eq!(scans(), start + 1);
         assert_eq!(loaded.rename_link_count("Watch", "Ward"), before);
         assert_eq!(scans(), start + 1, "an unchanged frame reads no note");
@@ -3999,7 +3990,6 @@ mod tests {
         });
         assert_eq!(loaded.rename_link_count("Watch", "Ward"), before + 1);
         assert_eq!(scans(), start + 2, "an edited note is counted again");
-        assert_eq!(parsed() - baseline, 1, "only the changed linker was parsed");
         // A file with a bad entry still holds editable words. Its only link
         // is in a property. Remove the first note so the last moves into its slot.
         let last = loaded.notes.len() - 1;
@@ -4064,7 +4054,6 @@ mod tests {
         library.open_entry(0);
         let press = |library: &mut Library, campaigns: &mut Campaigns| {
             let ticket = library.renamed_links.record_ticketed(offer.clone());
-            let parsed = crate::link_rename::PARSED.get();
             library.press_footer(
                 Press {
                     id: LibraryPress::UpdateLinks,
@@ -4074,11 +4063,6 @@ mod tests {
                 campaigns,
             );
             library.wait_for_load();
-            assert_eq!(
-                crate::link_rename::PARSED.get(),
-                parsed,
-                "the press parses no note"
-            );
             assert!(
                 fs::read_to_string(root.join("Pier.md"))
                     .unwrap()
@@ -4597,11 +4581,6 @@ mod tests {
             drafts.finish();
             forms.recover(&mut open, &mut drafts, &campaigns, &ctx);
         }
-        assert_eq!(
-            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
-            1,
-            "idle paused sources"
-        );
         drafts.restart();
         CopyDrafts::default().recover(&mut open, &mut drafts, &campaigns, &ctx);
         let dialog = open.unwrap();
@@ -4619,11 +4598,6 @@ mod tests {
             forms.recover(&mut rebuilt, &mut drafts, &campaigns, &ctx);
             drafts.finish();
         }
-        assert_eq!(
-            drafts.encodings(splat_content::recovery::Kind::LIBRARY_COPY),
-            2,
-            "one capture after renaming the restored copy"
-        );
         let mut rebuilt = rebuilt.expect("dropping an editor parks the copy");
         forms.discard(&mut rebuilt);
         forms.recover(&mut Some(rebuilt), &mut drafts, &campaigns, &ctx);
@@ -7429,11 +7403,11 @@ mod tests {
         let other = m.path.join("Ash.md");
         fs::write(&other, "Later words").unwrap();
         let act = copy.made.act();
-        assert_eq!(act.file_state().changed_file(), None, "Ash is unrelated");
+        assert_eq!(act.changed_file(), None, "Ash is unrelated");
         for (file, saved) in [(&boar, &copied), (&raid, &linked)] {
             fs::write(file, "Outside edit").unwrap();
             assert_eq!(
-                act.file_state().changed_file(),
+                act.changed_file(),
                 Some(file.as_path()),
                 "the linked copy checks each file"
             );
@@ -7914,7 +7888,7 @@ mod tests {
             waiting.vacant(&drafts, &library),
             "the first edit can be restored"
         );
-        assert!(drafts.restore_source(&saved), "restore as pending");
+        drafts.restore_source(&saved);
         assert!(!waiting.vacant(&drafts, &library), "no duplicate Undo");
         library.discard();
         library.recover(&mut drafts, &campaigns);

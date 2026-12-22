@@ -1,6 +1,6 @@
 //! The run's file, its steps, and Undo and Redo.
 use super::*;
-use splat_campaign::file_batch::{self, Print, Refusal, Written};
+use splat_campaign::file_batch::{self, Print, Refusal};
 
 pub(super) struct Storage {
     pub path: PathBuf,
@@ -12,17 +12,16 @@ pub(super) struct Storage {
 
 #[derive(Clone)]
 pub(super) enum Fault {
-    Changed(Option<String>),
+    Changed,
     Failed(String),
 }
 
 impl Fault {
     fn words(&self) -> String {
-        const CHANGED: &str = "The run file changed on disk.";
-        const CHOOSE: &str = "Choose how to keep this run first.";
         match self {
-            Self::Changed(None) => format!("{CHANGED} {CHOOSE}"),
-            Self::Changed(Some(kept)) => format!("{CHANGED} {kept} {CHOOSE}"),
+            Self::Changed => {
+                "The run file changed on disk. Choose how to keep this run first.".into()
+            }
             Self::Failed(words) => words.clone(),
         }
     }
@@ -72,12 +71,9 @@ impl Storage {
         fs::create_dir_all(folder)
             .map_err(|e| failed(splat_content::file_fault::on_make_folder(folder)(e)))?;
         match file_batch::write(&self.path, self.bytes().map(|bytes| &**bytes), bytes) {
-            Written::Done(()) => Ok(()),
-            Written::Refused(Refusal::Changed | Refusal::Exists) => Err(Fault::Changed(None)),
-            Written::Refused(refusal) => Err(failed(refusal.words(&self.path))),
-            Written::NotRestored { kept, error } => Err(Fault::Changed(Some(
-                file_batch::not_restored_words(&self.path, &kept, &error),
-            ))),
+            Ok(()) => Ok(()),
+            Err(Refusal::Changed | Refusal::Exists) => Err(Fault::Changed),
+            Err(refusal) => Err(failed(refusal.words(&self.path))),
         }
     }
 }
@@ -117,7 +113,7 @@ impl Run {
             let words = fault.words();
             let blocked = self.has_disk_conflict();
             match &fault {
-                Fault::Changed(None) if blocked => {}
+                Fault::Changed if blocked => {}
                 Fault::Failed(_) if blocked || !self.unsaved => {}
                 _ => self.fault = Some(fault),
             }
@@ -153,7 +149,7 @@ impl Run {
     }
 
     pub fn has_disk_conflict(&self) -> bool {
-        matches!(self.fault, Some(Fault::Changed(_)))
+        matches!(self.fault, Some(Fault::Changed))
     }
 
     pub fn save_problem(&self) -> Option<String> {
@@ -234,7 +230,7 @@ impl Run {
         copy.write(&bytes).map_err(|fault| fault.words())?;
         copy.holds(bytes);
         self.copied = copy.path.parent().map(|folder| {
-            splat_campaign::changes::Seen::begin([(folder, &splat_campaign::changes::ANY)])
+            splat_campaign::changes::Seen::begin([(folder, splat_campaign::changes::ANY)])
         });
         self.changed();
         self.added.clear();
