@@ -337,28 +337,6 @@ fn the_rail_shows_every_fault_and_draft() {
     }
 }
 
-/// Leave two matching titles, pick the older by keyboard and revisit the newer.
-pub(super) fn history_pair<T: PartialEq + std::fmt::Debug>(
-    shell: &mut Shell,
-    title: &str,
-    [(older, first), (newer, second)]: [(&str, T); 2],
-    current: impl Fn(&mut Shell) -> T,
-) {
-    let page = shell.page().name();
-    shell.show_page(Page::Settings);
-    shell.screen_reader();
-    shell.right_click("id:nav-back");
-    shell.capture_layout(&format!("history-{}", page.to_lowercase()));
-    for detail in [newer, older] {
-        assert!(shell.shows_text(detail), "{page} shows {detail}");
-        shell.accessible("MenuItem", &format!("{title} · {page}. {detail}"));
-    }
-    shell.press("home down enter");
-    assert_eq!(current(shell), first, "{page} opens {older}");
-    shell.click("id:nav-forward");
-    assert_eq!(current(shell), second, "{page} keeps {newer} on Forward");
-}
-
 #[test]
 fn the_keys_panel_reads_by_keyboard() {
     let mut setup = Shell::small("setup-keys", Seed::Empty);

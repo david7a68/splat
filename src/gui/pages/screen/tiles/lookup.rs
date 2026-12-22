@@ -6,7 +6,7 @@ use crate::gui::pages::{lookup, trackers};
 use crate::gui::theme::{Density, L, Type, TypeFace as _, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::history::Step;
-use crate::lookup::panel_view::{Showing, search_hint};
+use crate::lookup::panel_view::{SEARCH_HINT, Showing};
 use gpui::{Context, IntoElement, ParentElement, Styled, Window};
 
 fn preview(room: &Room) -> View {
@@ -23,7 +23,7 @@ fn preview(room: &Room) -> View {
     }
     let lookup = &root.app.lookup;
     let query = match lookup.query() {
-        "" => search_hint(f32::from(room.content_width())),
+        "" => SEARCH_HINT,
         query => query,
     };
     let mut column = column.child(kit::text::one_line(
@@ -33,7 +33,7 @@ fn preview(room: &Room) -> View {
     ));
     if lookup.results_shown() {
         let page = Host::tile_rows(lookup, room.body_height);
-        let first = lookup.highlighted().filter(|_| page == 1).unwrap_or(0);
+        let first = lookup.here.highlight.filter(|_| page == 1).unwrap_or(0);
         let rows = first..lookup.result_count().min(first + page.min(limit));
         column = column.children(rows.filter_map(|at| Some(line(lookup.result_row(at)?.title))));
     }

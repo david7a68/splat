@@ -9,7 +9,7 @@ pub(in crate::gui::pages) mod visits;
 
 use super::panes::conflict_message;
 use super::{SplatRoot, act, on_key, on_words};
-use crate::gui::pages::reader::entry::{self, EntryLink, EntryText, EntryView, Source};
+use crate::gui::pages::reader::entry::{self, EntryText, EntryView, Source};
 use crate::gui::{icons, kit, theme};
 use crate::lookup::card::Destination;
 use crate::lookup::{ContentIndex, Item};
@@ -331,7 +331,7 @@ pub(crate) fn ask_link_heading(root: &mut SplatRoot, host: Host, id: Uuid) {
     if host == Host::Lookup {
         let jump = &mut root.pages.lookup.jump;
         jump.campaign = root.app.campaigns.active_id();
-        jump.passage = root.app.lookup.passage();
+        jump.passage = root.app.lookup.here.seen.passage;
     }
     if let Some(target) = host.reader(root).take_passage_for(id) {
         let jump = host.jump(root);
@@ -363,7 +363,7 @@ pub(crate) fn link_choices(
         } else {
             format!("{} · {}", item.owner, item.entry.path)
         };
-        let to = Some(index.result_destination(position));
+        let to = Some(index.object_at(position, None));
         kit::Link::object(host.id(("world-many", position)), label, to)
             .wrap()
             .on_click(kit::clicked(cx, move |root| {
@@ -468,7 +468,7 @@ pub(crate) fn render_reader(
     let file_line = world && item.is_private();
     let in_menu = file_line
         && !item.is_note()
-        && !index.shares_name(at)
+        && !index.shared_folder(at).is_some()
         && faults.none()
         && Note::of(index, id).is_some();
 
@@ -514,7 +514,14 @@ pub(crate) fn render_reader(
         column = column.children(super::stories::for_note(shared, at, host, cx));
     }
     let file_line = file_line && !in_menu;
-    column = column.child(faults.draw(host, item, index.shares_name(at), file_line, campaign, cx));
+    column = column.child(faults.draw(
+        host,
+        item,
+        index.shared_folder(at).is_some(),
+        file_line,
+        campaign,
+        cx,
+    ));
     let mut empty_values = false;
     if item.entry.kind == "world" {
         let rows = match duplicate {
@@ -599,15 +606,7 @@ fn entry_text(
         unflagged.as_ref().map_or(own, |entry| entry.revision()),
         own,
     );
-    let go = kit::on_edit(cx, move |root, to: &EntryLink| {
-        if let Some((_, index)) = super::world(root)
-            && let Some(to) = to.place_in(&index)
-            && let Some(nav) = host.reader(root).go_to(to)
-        {
-            host.take_nav(root, nav, &index);
-        }
-    });
-    let links = entry::index_links(index.clone());
+    let links = index.clone();
     let jump = host.jump(root);
     let view = EntryView::new(
         host.id(("world-entry", id.as_u128() as u64)),
@@ -635,7 +634,6 @@ fn entry_text(
             Host::Lookup => view.text(text),
         })
         .related(related)
-        .on_open(move |link, window, cx| go(link, window, cx))
         .on_note(follow_destination(host, cx))
         .jump_in(&jump.scroll(id))
         .lands(jump.asked.landing())

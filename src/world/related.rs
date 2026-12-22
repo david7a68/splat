@@ -434,7 +434,7 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
         } else {
             line.links()
                 .iter()
-                .find_map(|link| index.session_names().get(link).map(String::as_str))
+                .find_map(|link| index.session_names.get(link).map(String::as_str))
         };
         let number = label
             .and_then(|label| label.strip_prefix("Session "))
