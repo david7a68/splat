@@ -309,6 +309,28 @@ fn only_the_computer_with_the_turn_saves_automatic_reads() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
     assert_eq!(saved(campaign.path()), 1);
     assert_eq!(reader.writer_elsewhere, None);
+    // Replace takes the file that the message named, and keeps the edited one as a copy.
+    let sheet = |record: &Arc<EntitySnapshot>| {
+        Event::Sheet(id.clone(), Box::new(Ok(EntitySnapshot::clone(record))))
+    };
+    reader.replace_conflict(&id, Path::new("/another.md"));
+    reader.take(sheet(&record));
+    reader.wait_for_load();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+    reader.replace_conflict(&id, &path);
+    reader.take(sheet(&record));
+    reader.wait_for_load();
+    assert!(reader.conflicts.is_empty());
+    let kept = std::fs::read_to_string(&reader.archived[&id]).unwrap();
+    assert_eq!(kept, edited);
+    let replaced = std::fs::read_to_string(&path).unwrap();
+    assert!(!replaced.contains("my own text"), "{replaced}");
+    // A campaign that closed gets no save that still waits.
+    std::fs::remove_file(&path).unwrap();
+    reader.alive = Arc::default();
+    reader.save(record.clone(), SheetRead::Refresh);
+    assert!(reader.saver.take().unwrap().events.recv().is_err());
+    assert!(!path.exists());
 }
 #[test]
 fn cached_sheets_wait_for_a_new_claim_and_ask_to_be_saved_after_it() {
