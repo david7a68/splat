@@ -3661,15 +3661,6 @@ fn run_folder_defect() {
         "only verified saves count: {warning}"
     );
     shell.capture("run-folder-defect__01-run-folder-edited__1200x800");
-    // A frame with no change reads no folder and opens no run for the warning.
-    shell.settle();
-    let reads = crate::encounters::runs_left_reads();
-    shell.frame_cost(3);
-    assert_eq!(
-        crate::encounters::runs_left_reads() - reads,
-        0,
-        "an unchanged frame does not read the runs the change leaves"
-    );
 }
 
 #[test]

@@ -29,7 +29,7 @@ pub(super) struct State {
     source: Source,
     /// The search of the groups or the party. The model keeps that of the creatures.
     words: String,
-    keys: kit::KeyList,
+    pub(super) keys: kit::KeyList,
     index: kit::KeptIndex,
     groups: Option<(GroupKey, Arc<Vec<Arc<RunGroup>>>)>,
     group_rows: Option<gpui::ListState>,

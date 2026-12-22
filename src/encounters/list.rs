@@ -482,7 +482,7 @@ impl Encounters {
         let act = draft.save(active, snapshot)?;
         let name = draft.name.clone();
         let words = format!("Kept “{name}” in Ready.");
-        let undo = format!("Undo change Ready status for {name}");
+        let undo = format!("Undo change to Ready status for {name}");
         self.acts
             .done(format!("note:{id}"), words, undo, move |world| {
                 act.undo()?;

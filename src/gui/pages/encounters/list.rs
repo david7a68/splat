@@ -39,7 +39,7 @@ pub(crate) struct Column {
     paused: Option<(usize, String)>,
     pub(crate) lines: Rc<[Line]>,
     index: Rc<kit::RowIndex>,
-    list: gpui::ListState,
+    pub(crate) list: gpui::ListState,
 }
 
 #[derive(Clone, Hash)]

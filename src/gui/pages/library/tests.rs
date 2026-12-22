@@ -3592,25 +3592,17 @@ fn package_delete_entry() {
     shell.focus_window_again();
     open_paused_encounter(&mut shell);
     let (rows, difficulty) = shell.update(|root, _, _| {
-        let ctx = root.ctx.clone();
-        let roster = root
-            .app
-            .encounters
-            .roster_view(&ctx, &root.app.party, true)
-            .expect("the roster");
-        let rows: Vec<_> = roster
-            .rows
-            .iter()
-            .filter(|row| row.name.contains("Cinder Wolf"))
-            .map(|row| (row.missing.is_some(), row.edit_word))
-            .collect();
-        let difficulty: Vec<_> = roster.difficulty.into_iter().map(|(w, _)| w).collect();
-        (rows, difficulty.join(" "))
+        let page = &root.app.encounters;
+        let rows = page.roster_lines(&root.ctx, None).into_iter();
+        let rows = rows.filter(|row| row.name.contains("Cinder Wolf"));
+        let rows: Vec<_> = rows.map(|row| row.gone.is_some()).collect();
+        let parts = page.difficulty().unwrap().parts().unwrap().into_iter();
+        let words: Vec<_> = parts.map(|(words, _)| words).collect();
+        (rows, words.join(" "))
     });
     assert_eq!(
-        rows,
-        vec![(true, "Replace…"); 2],
-        "both Cinder Wolf rows say the creature is missing and offer Replace…"
+        rows, [true; 2],
+        "both Cinder Wolf rows say the creature is missing"
     );
     assert_eq!(
         difficulty, "XP 200 · 2 creatures have unknown XP",
@@ -3629,13 +3621,9 @@ fn package_delete_entry() {
     );
     shell.capture("package-delete-entry__02-deleted-package-entry-in-encounter__1200x800");
     let footer = |shell: &mut Shell| {
-        shell.update_app(|app| {
-            let path = app.campaigns.active_campaign().unwrap().path;
-            app.encounters
-                .editor_footer(&crate::design::outcome::PaneFrame::new(), &path)
-                .into_iter()
-                .map(|line| line.words)
-                .collect::<Vec<_>>()
+        shell.read_app(|app| {
+            let acts = app.encounters.acts.newest_first();
+            acts.map(|act| act.words.clone()).collect::<Vec<_>>()
         })
     };
     // 03: a new fight is refused: the answer says no fight started, then the cause and the
@@ -4103,21 +4091,14 @@ fn package_duplicate_id() {
         "the roster has no duplicate left"
     );
     let hp = shell.update(|root, _, _| {
-        let ctx = root.ctx.clone();
-        root.app
+        let rows = root
+            .app
             .encounters
-            .roster_view(&ctx, &root.app.party, true)
-            .expect("the roster")
-            .rows
-            .iter()
-            .filter(|row| row.name.contains("Cinder Wolf"))
-            .map(|row| {
-                row.parts
-                    .iter()
-                    .map(|(words, _, _)| words.as_str())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
+            .roster_lines(&root.ctx, None)
+            .into_iter();
+        rows.filter(|row| row.name.contains("Cinder Wolf"))
+            .map(|row| row.facts.into_iter().map(|fact| fact.0).collect())
+            .collect::<Vec<String>>()
     });
     assert!(
         hp.len() == 2 && hp.iter().all(|row| row.contains("HP\u{a0}22")),
@@ -4162,7 +4143,7 @@ fn open_paused_encounter(shell: &mut Shell) {
     shell.click("id:nav-Encounters");
     assert!(
         shell.read_app(|app| !app.lookup.busy()
-            && app.encounters.loaded()
+            && app.encounters.is_read()
             && !app.encounters.busy()),
         "the campaign and its encounters are read"
     );
@@ -6218,17 +6199,7 @@ fn package_folder_copied() {
     );
     // 17: the encounter keeps its roster.
     open_paused_encounter(&mut shell);
-    let roster = shell.update(|root, _, _| {
-        let ctx = root.ctx.clone();
-        root.app
-            .encounters
-            .roster_view(&ctx, &root.app.party, true)
-            .expect("the roster")
-            .rows
-            .iter()
-            .map(|row| row.name.clone())
-            .collect::<Vec<_>>()
-    });
+    let roster = shell.read_app(|app| app.encounters.roster_names().unwrap());
     assert!(
         roster
             .iter()

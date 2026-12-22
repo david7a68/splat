@@ -31,6 +31,50 @@ impl Encounters {
         snapshot.is_some_and(|snapshot| snapshot.creatures.iter().any(|c| c.name == name))
     }
 
+    pub fn refresh_now(&mut self, active: &Campaign, modules: &[Module]) {
+        if self.active.as_ref().is_none_or(|own| own.id != active.id) {
+            self.enter(active.clone());
+        }
+        self.modules = modules.to_vec();
+        let basis = Basis::begin(active, modules);
+        let snapshot = Snapshot::load(active, modules, true).expect("a read of the campaign");
+        self.reading = Default::default();
+        self.install(snapshot, basis);
+        self.read_run_list(active, None);
+    }
+
+    pub fn saved_names(&self) -> Vec<String> {
+        let snapshot = self.snapshot.iter();
+        let templates = snapshot.flat_map(|snapshot| snapshot.templates.iter());
+        templates.map(|template| template.name.clone()).collect()
+    }
+
+    /// Each row of the roster with its initiative group.
+    pub fn roster_slots(&self) -> Vec<(String, Option<String>)> {
+        let rows = self.rows(Table::Roster).iter();
+        rows.map(|row| {
+            let group = row.extra.get("initiative_group").and_then(Value::as_str);
+            (row.key.clone(), group.map(str::to_owned))
+        })
+        .collect()
+    }
+
+    pub fn roster_names(&self) -> Option<Vec<String>> {
+        let rows = self.draft.as_ref()?.rows.iter();
+        let snapshot = self.snapshot.as_ref()?;
+        Some(rows.map(|row| row.name(snapshot)).collect())
+    }
+
+    /// The members of the open group, by the names its file has for them.
+    pub fn group_members(&self) -> Option<Vec<(String, u64)>> {
+        let rows = self.group.as_ref()?.rows.iter();
+        let named = rows.map(|row| {
+            let label = row.creature.as_ref().map(EntryRef::label);
+            (label.unwrap_or_default(), row.number())
+        });
+        Some(named.collect())
+    }
+
     fn read(&mut self) -> &mut Snapshot {
         self.snapshot.as_mut().expect("a read of the encounters")
     }

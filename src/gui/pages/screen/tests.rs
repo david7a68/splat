@@ -2063,7 +2063,6 @@ fn play_to_the_end(shell: &mut Shell, name: &str) {
     use crate::encounter_run::Command;
     shell.update_and_notify(|root| {
         let campaign = root.app.campaigns.active_campaign().expect("a campaign");
-        let modules = root.app.campaigns.modules().to_vec();
         let path = crate::gui::pages::sessions::with_plan(root, |_, _, _, plan| {
             plan.fights
                 .iter()
@@ -2072,7 +2071,7 @@ fn play_to_the_end(shell: &mut Shell, name: &str) {
         })
         .flatten()
         .expect("the planned fight");
-        root.app.encounters.run_path(&path, &campaign, &modules);
+        root.app.encounters.run_path(&path, &campaign).unwrap();
         let run = root.app.encounters.run_mut().expect("the fight started");
         for index in 0..run.state().participants.len() {
             run.apply(Command::Initiative(index, Some(20 - index as i64)))

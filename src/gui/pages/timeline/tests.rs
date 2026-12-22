@@ -2250,7 +2250,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             NAMES_TESTED.with(std::cell::Cell::get),
             ROWS_GIVEN.with(std::cell::Cell::get),
             SEARCHES.with(std::cell::Cell::get),
-            crate::encounters::ledger_rows_walked(),
+            crate::encounters::rows_walked(),
             crate::timeline::page::ROWS_COPIED.with(std::cell::Cell::get),
             crate::gui::kit::key_list::ROWS_INDEXED.with(std::cell::Cell::get),
         ]

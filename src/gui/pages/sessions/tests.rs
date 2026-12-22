@@ -1753,8 +1753,7 @@ fn a_sync_after_resuming_from_plan_stops_both_deletes() {
     // Dispatch the other host's command with the same row that was on screen before sync.
     let why = shell.update_app(|app| {
         let active = app.campaigns.active_campaign().unwrap();
-        app.encounters
-            .list_act(ListAction::Delete(target), &active, &app.campaigns);
+        app.encounters.list_act(ListAction::Delete(target), &active);
         app.encounters.take_refusal().unwrap_or_default()
     });
     assert!(
@@ -1799,7 +1798,9 @@ fn combat_starts_play_but_setup_and_reading_history_do_not() {
         let campaign = root.app.campaigns.active_campaign().unwrap();
         root.app.encounters.open_saved_run(&path, &campaign);
     });
-    assert!(shell.read_app(|app| app.encounters.history_open() && !app.encounters.has_run()));
+    assert!(!shell.read_app(|app| app.encounters.has_run()));
+    shell.show_page(crate::Page::Encounters);
+    shell.expect_words("Final state");
     assert_eq!(shell.played_session(), None);
     assert!(shell.read_app(|app| app.sessions.play_lock().is_none()));
 }
@@ -9916,9 +9917,7 @@ fn plan_group_assembly() {
         .center();
     // Beside Lookup the group editor shows one pane at a time: its members.
     shell.update_and_notify(|root| {
-        root.app
-            .encounters
-            .show_narrow_pane(splat_encounters_ui::encounters::model::NarrowPane::Roster)
+        root.app.encounters.pane = splat_encounters_ui::encounters::NarrowPane::Roster;
     });
     let to = shell
         .expect_bounds("id:group-members-drop", "the group's members")
@@ -10346,7 +10345,8 @@ fn prep_to_table() {
         root.app.encounters.refresh_now(&campaign, &modules);
         root.app
             .encounters
-            .run_path("Encounters/Shrine of Cinders.md", &campaign, &modules);
+            .run_path("Encounters/Shrine of Cinders.md", &campaign)
+            .unwrap();
         root.show_page(crate::Page::Run, cx);
     });
     let phase = |shell: &mut Shell| {

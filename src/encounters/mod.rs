@@ -23,6 +23,8 @@ use splat_campaign::changes::{ANY, Seen};
 use splat_content_ui::note_draft::NoteBody;
 use splat_session_records::encounters::{Template, Templates};
 pub use splat_session_records::saved_runs::SavedRuns;
+#[cfg(any(test, feature = "test-support"))]
+pub use splat_session_records::walks::rows_walked;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
