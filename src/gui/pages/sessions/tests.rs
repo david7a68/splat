@@ -1643,6 +1643,16 @@ fn templates_keep_their_words() {
     shell.click(&row("Town  notes"));
     shell.press("delete");
     assert!(!hand.exists());
+    // A file that goes away leaves the typed words on screen, with the choices.
+    shell.click_through(&[&row("Downtime"), "Template text"]);
+    shell.press("ctrl-end");
+    shell.type_text("Fog.");
+    std::fs::remove_file(&path).unwrap();
+    shell.press("ctrl-s");
+    refresh(&mut shell);
+    shell.expect_contains("Fog.");
+    shell.click("Save my draft as a new file");
+    assert!(read(&path).ends_with("Fog."));
     // The new session form names a template that it cannot read, and reads it again.
     let standard = path.with_file_name("Standard session.md");
     std::fs::write(&standard, [0xff]).unwrap();

@@ -1333,6 +1333,9 @@ mod tests {
         assert_eq!(read(), "Mine A mill. Rain.");
         gone(&mut sessions, " Fog.");
         act(&mut sessions, DraftAct::Discard);
+        assert_eq!(sessions.open_template().unwrap(), "Mine");
+        assert_eq!(undo(&mut sessions, "Undo discard of Mine"), None);
+        act(&mut sessions, DraftAct::Discard);
         sessions.select_template("Standard session");
         assert_eq!(sessions.open_template().unwrap(), "Standard session");
         fs::write(&path, "Mine").unwrap();
