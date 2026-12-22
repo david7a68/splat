@@ -90,7 +90,7 @@ fn write(campaign: &Path, read: Option<&[u8]>, holder: &Holder) -> Result<bool, 
     use splat_campaign::file_batch::Refusal;
     let path = path(campaign);
     let folder = path.parent().unwrap();
-    fs::create_dir_all(folder).map_err(|e| format!("{FILE} could not be created. {e}"))?;
+    fs::create_dir_all(folder).map_err(splat_content::file_fault::on_make_folder(folder))?;
     match splat_campaign::file_batch::write(&path, read, text_of(holder).as_bytes()) {
         Ok(()) => Ok(true),
         Err(Refusal::Changed | Refusal::Exists) => Ok(false),

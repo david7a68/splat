@@ -360,7 +360,7 @@ fn row(
                     kit::Button::quiet(id("now"), "Roll now")
                         .density(Density::Read)
                         .name(format!("Roll {key} now for {name}"))
-                        .blocked(table.is_none().then_some("Reading roll tables…"))
+                        .blocked(table.is_none().then_some("Splat is reading the roll tables."))
                         .on_click(open(true, cx)),
                 ),
                 Some(_) => {

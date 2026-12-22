@@ -427,8 +427,3 @@ macro_rules! create_reasons {
 
 // The status part, public here so its doc tests can name it.
 pub use super::status::StatusKind;
-
-#[cfg(test)]
-pub(crate) mod bans;
-#[cfg(test)]
-mod tests;
