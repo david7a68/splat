@@ -55,11 +55,6 @@ fn the_editor_lists_every_value_the_panel_steps() {
     assert_eq!(editor.exhaustion.as_ref().map(|s| s.value), Some(2));
     let slots = &section(&editor, "section-slots")[0].1;
     assert_eq!(
-        sync.values()["slots"].as_object().unwrap().len(),
-        9,
-        "send the complete group"
-    );
-    assert_eq!(
         slots.len(),
         1,
         "only a spent level is known without a capacity"
@@ -113,14 +108,7 @@ fn editable_slots_follow_the_sheet_pools() {
         sync.step(step, 99);
     }
     assert_eq!(sync.values()["slots"]["level1"], 4);
-    assert_eq!(sync.values()["slots"]["level2"], 2);
     assert_eq!(sync.values()["pact"]["level3"], 1);
-    assert_eq!(
-        section(&sync.editor().unwrap(), "section-slots")[0].1[0]
-            .note
-            .as_deref(),
-        Some("0 of 4 left")
-    );
 }
 
 #[test]

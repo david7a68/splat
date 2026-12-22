@@ -12,7 +12,6 @@ splat-content = { path = "../../crates/content" }
 splat-content-ui = { path = "../content_ui" }
 splat-design = { path = "../design" }
 serde_yaml_ng = "0.10"
-uuid = "1"
 
 [dev-dependencies]
 splat-party = { path = "../party_support", features = ["test-support"] }

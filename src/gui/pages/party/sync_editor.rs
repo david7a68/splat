@@ -529,14 +529,11 @@ fn form(
         }
     };
     let close = kit::on_act(cx, move |root| host.with(root, CombatSync::cancel_rest));
-    let shown = blocker.filter(
-        |_| !matches!(form, SheetAction::ShortRest { rejected, .. } if !rejected.is_empty()),
-    );
     let dialog = kit::Dialog::new(host.id("recovery"), title)
         .on_escape(close)
         .child(fields)
-        .child(kit::help(shown.unwrap_or(note)))
-        .children(shown.is_none().then(|| kit::help(question)))
+        .child(kit::help(blocker.unwrap_or(note)))
+        .children(blocker.is_none().then(|| kit::help(question)))
         .action(
             Button::secondary(host.id("cancel-rest"), "Cancel")
                 .on_click(host.press(cx, CombatSync::cancel_rest)),
