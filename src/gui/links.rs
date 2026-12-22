@@ -33,7 +33,6 @@ const GONE: &str = "That note is gone from the campaign.";
 pub(crate) enum Host {
     Session(Option<Uuid>),
     Event(String),
-    /// An encounter or a group.
     Encounter(Uuid),
     World(Uuid),
     Template(Rc<Path>),
@@ -174,7 +173,6 @@ impl Splat {
         note.map_or_else(|| "Unavailable session".to_owned(), |note| note.label())
     }
 
-    /// The host's page and its name there.
     pub(super) fn host_name(&mut self, host: &Host) -> (&'static str, String) {
         let name = match host {
             Host::Session(id) => {
@@ -372,7 +370,6 @@ pub(crate) fn note_links(
     links_in(root, cx, host, false)
 }
 
-/// `world_directory`: a new note can go in the directory that World shows.
 pub(crate) fn links_in(
     root: &mut SplatRoot,
     cx: &Context<SplatRoot>,
@@ -427,8 +424,6 @@ pub struct CampaignLinks {
     root: WeakEntity<SplatRoot>,
 }
 
-/// A row that `find` gave: an item of the content index, or an event of the events' index. The
-/// picker holds it as one number.
 #[derive(Clone, Copy)]
 enum Place {
     Note(usize),
@@ -468,7 +463,6 @@ fn event_row(events: &EventNames, at: usize) -> Option<PickerRow<NoteKey>> {
     })
 }
 
-/// A campaign note says where it is; a book's entry says what it is.
 fn note_row(index: &ContentIndex, at: usize) -> Option<PickerRow<NoteKey>> {
     let item = index.items.get(at)?;
     let path = &item.entry.path;
@@ -579,7 +573,6 @@ fn moved_words(
             let path = RelativePath::wiki(target)?.placed(folder)?;
             return Some(format!("{up}{path}"));
         }
-        // A session file outside the campaign has no path in it.
         if from.path().starts_with('/') || from.path().contains(['#', '|', '[', ']']) {
             return Some(from.id().to_string());
         }
@@ -646,9 +639,7 @@ fn note_written(root: &mut SplatRoot, campaign: Uuid, relative: &str) {
 }
 
 enum Attach {
-    /// A new image, and its folder in the DM's words.
     Saved(attach::MadeImage, String),
-    /// The embed of a file that the campaign already has.
     Embed(String),
 }
 
@@ -703,7 +694,6 @@ fn attach(campaign: &Path, note: &Path, image: kit::NewImage) -> Result<Attach, 
     Ok(Attach::Saved(made, words))
 }
 
-/// The target and the shown words of a text that is one wiki link, as the reader parses it.
 fn parsed(link: &str) -> Option<(String, String)> {
     use pulldown_cmark::{Event, Tag, TagEnd};
     let mut events = splat_content_ui::note_editor::parse(link).map(|(event, _)| event);
@@ -726,7 +716,6 @@ fn parsed(link: &str) -> Option<(String, String)> {
     whole.then(|| (dest_url.into_string(), shown))
 }
 
-/// In a table a bar would cut the cell.
 fn for_context(link: &str, context: LinkContext) -> String {
     match context {
         LinkContext::Prose => link.to_owned(),
@@ -734,7 +723,6 @@ fn for_context(link: &str, context: LinkContext) -> String {
     }
 }
 
-/// The headings and block ids that a link can lead to.
 pub(crate) fn anchors(body: &str) -> Vec<String> {
     let outline = headings::headings(body);
     let titles = outline.iter().map(|item| link_heading_words(&item.words));
@@ -752,7 +740,6 @@ pub(crate) fn anchors(body: &str) -> Vec<String> {
     all.filter(|word| !word.is_empty()).collect()
 }
 
-/// `link` with a heading or a block id after its name.
 pub(crate) fn with_section(
     link: &str,
     heading: &str,
@@ -778,7 +765,6 @@ pub(crate) fn with_section(
         .ok_or_else(|| invalid.to_owned())
 }
 
-/// Whether `target` leads to the file at `at` and to no other.
 fn leads_to(index: &ContentIndex, target: &str, at: usize, section: Option<&str>) -> bool {
     let entry = &index.items[at].entry;
     matches!(
@@ -901,7 +887,6 @@ impl CampaignLinks {
         Some((NoteKey::File { id, path }, found))
     }
 
-    /// The item of a note's key.
     fn at(&self, key: &NoteKey) -> Option<(Arc<ContentIndex>, usize)> {
         let NoteKey::File { id, path } = key else {
             return None;
@@ -1166,7 +1151,6 @@ impl CampaignLinks {
         Ok(kit::Attached { embed, made })
     }
 
-    /// Give a requested name to `open` when its place is still in this note.
     pub fn resume_name(&self, snapshot: &Snapshot, open: &mut dyn FnMut(NamePlace) -> bool) {
         let Some((host, drafts)) = &self.owner else {
             return;
@@ -1306,7 +1290,6 @@ impl CampaignLinks {
     }
 }
 
-/// The campaign's notes for a `kit::Picker`.
 pub(crate) struct Notes;
 
 impl kit::PickerSource<SplatRoot> for Notes {

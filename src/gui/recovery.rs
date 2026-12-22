@@ -8,7 +8,6 @@ use std::time::Duration;
 
 pub(super) const SUBMITTED: Slot<()> = Slot::new("checkpoint-after-action");
 
-/// Each draft file that failed, and what the DM can do.
 pub(super) fn fault_details(
     app: &crate::Splat,
     copied: Option<&kit::Copied<String>>,

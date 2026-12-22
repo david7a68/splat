@@ -15,7 +15,6 @@ use uuid::Uuid;
 
 pub(crate) type Lines = Vec<(String, CloseWork)>;
 
-/// What closing does to the work.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Effect {
     Edit,
@@ -38,7 +37,6 @@ enum Save {
 pub(crate) struct CloseWork {
     pub place: Option<&'static str>,
     open: Rc<dyn Fn(&mut SplatRoot)>,
-    /// The local draft that also holds it.
     draft: Option<&'static str>,
     note: Option<(Place, Uuid)>,
     pub effect: Effect,
@@ -354,7 +352,6 @@ impl Splat {
         self.timeline.save();
     }
 
-    /// The forms with values that no file holds.
     fn forms(&self) -> Vec<RailLine> {
         let sessions = self.sessions.campaign_forms().into_iter();
         let mut forms: Vec<_> = sessions
@@ -373,7 +370,6 @@ impl Splat {
         forms
     }
 
-    /// The Library's new package and new entry.
     pub(crate) fn library_forms(&self) -> impl Iterator<Item = RailLine> {
         let form = |open: fn(&mut crate::library::Library)| {
             CloseWork::new("Library", key::LIBRARY_FORMS, move |root| {
@@ -424,8 +420,10 @@ impl Splat {
         } else if party.unconfirmed() && self.recovery.campaign.is_none() {
             "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy."
         } else if beyond {
-            "Wait for D&D Beyond to answer before changing campaigns."
-        } else if sessions.busy_with_edit() || self.timeline.not_saved() {
+            "Wait for D&D Beyond to confirm your sheet and inventory changes before changing campaigns."
+        } else if self.timeline.not_saved() {
+            "Save the Timeline to change campaigns."
+        } else if sessions.busy_with_edit() {
             "Resolve the file that is not saved to change campaigns."
         } else {
             ""
@@ -474,7 +472,6 @@ impl Splat {
         })
     }
 
-    /// Generated characters that no note holds: the name, its reader, and the way to its card.
     fn npcs(&self) -> impl Iterator<Item = (&str, &'static str, CloseWork)> {
         let world = self.world_page.held_npc().map(|name| {
             let work = CloseWork::new("World", key::WORLD_NPC, |root| {
@@ -589,7 +586,6 @@ impl Splat {
         lines
     }
 
-    /// Every way back to unsaved work, for the switcher and the rail's menu of local drafts.
     pub(crate) fn ways_back(&mut self, pages: &pages::States) -> Lines {
         let mut ways = Lines::new();
         if self.encounters.has_run() {
@@ -804,7 +800,6 @@ impl Splat {
         done
     }
 
-    /// Whether World note `id` has unsaved work in either reader.
     pub(crate) fn world_note_unsaved(&self, id: Uuid) -> bool {
         let mut readers = READERS.iter();
         readers.any(|reader| (reader.of)(self).unsaved_in(id, reader.place))

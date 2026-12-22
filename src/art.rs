@@ -8,7 +8,6 @@ use std::{
     sync::{Arc, mpsc},
 };
 
-/// Keeps the art index in step with the registered packages.
 #[derive(Default)]
 pub struct Loader {
     roots: Vec<PathBuf>,
@@ -60,12 +59,10 @@ pub fn entry_art(ctx: &StateContext, entry: &Entry) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The generation of the art index in use, for a reader that keeps its figures.
 pub fn generation(ctx: &StateContext) -> Option<u64> {
     Some(ctx.get(INDEX)?.generation())
 }
 
-/// The local copy of the image at a link in a note.
 pub fn link_art(ctx: &StateContext, url: &str) -> Option<PathBuf> {
     ctx.get(INDEX)?.link(url).map(Path::to_path_buf)
 }

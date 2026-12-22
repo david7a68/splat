@@ -44,7 +44,6 @@ impl CloseReview {
         items.any(|(_, work)| work.loses_on_close(self.saved_party))
     }
 
-    /// The first item at risk, else the first item.
     fn first(&self) -> Option<&CloseWork> {
         let mut works = self.items.iter().map(|(_, work)| work);
         works

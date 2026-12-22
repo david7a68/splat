@@ -17,7 +17,6 @@ pub(crate) struct Recovery {
     pub at_risk: crate::unsaved::Lines,
 }
 
-/// What a write left in the file: its bytes, how many drafts, and the key of a lone one.
 struct Written {
     bytes: Option<Vec<u8>>,
     error: Option<String>,
@@ -150,7 +149,6 @@ impl File {
         }
     }
 
-    /// Write the drafts: on another thread with a context, else now.
     pub fn save(&mut self, background: Option<&StateContext>) {
         self.finish_write(background.is_none());
         self.drafts.finish();
@@ -272,7 +270,6 @@ impl Recovery {
             .any(|file| matches!(file.writing, Some((_, true))))
     }
 
-    /// The settings form that is the only work in the files.
     pub fn sole_saved_form(&self) -> Option<SettingsForm> {
         let mut held = self
             .files()

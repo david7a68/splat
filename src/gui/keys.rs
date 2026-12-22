@@ -153,7 +153,6 @@ pub(crate) fn bind(cx: &mut App) {
     cx.bind_keys(all);
 }
 
-/// The shown page's own keys, as the Keys panel shows them.
 pub(crate) fn page_sections(page: Page) -> Vec<Section> {
     use kit::key_list::{ORDER_KEYS, TREE_KEYS};
     let mut sections = match page {
@@ -203,7 +202,6 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
     panel_sections(Some(page), true)
 }
 
-/// The page's own keys first, then those of the app.
 fn panel_sections(page: Option<Page>, campaign_open: bool) -> Vec<Section> {
     let mut common = APP_KEYS.to_vec();
     if !campaign_open && let Some(row) = common.iter_mut().find(|row| row.action == AppKey::Notes) {
@@ -334,11 +332,9 @@ pub(crate) fn layer(
     Some(origin.child(layer).into_any_element())
 }
 
-/// Two columns when they fit, each section whole.
 fn panel(root: &SplatRoot, room: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let campaign = root.app.campaigns.active_id().is_some();
     let mut keys = panel_sections(root.app.content_page(), campaign);
-    // The keys of the editor that the panel was opened from come first.
     let note = keys
         .iter()
         .position(|section| section.heading == "In a note");

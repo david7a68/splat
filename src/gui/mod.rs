@@ -61,7 +61,6 @@ actions!(
 pub const WINDOW_SIZE: (f32, f32) = (1200.0, 800.0);
 pub const WINDOW_MIN_SIZE: (f32, f32) = (960.0, 640.0);
 
-/// How often the background poll looks for reported work between frames.
 pub(crate) const POLL_EVERY: Duration = Duration::from_millis(50);
 
 pub fn run() {
@@ -70,7 +69,6 @@ pub fn run() {
     });
 }
 
-/// The app and the kit gallery share a platform window, theme and key bindings.
 fn run_window<V: Render + 'static>(
     title: &'static str,
     app_id: &'static str,
@@ -149,12 +147,10 @@ pub fn init(cx: &mut App) {
         .detach();
 }
 
-/// The root view: the app's state, and what this window keeps.
 pub struct SplatRoot {
     pub app: Splat,
     pub ctx: StateContext,
     pub pages: pages::States,
-    /// The keyboard is here while no control has it.
     pub focus: FocusHandle,
     pub(crate) cards: kit::link_card::Owner,
     /// The files that a partial Save and close saved, until the prompt ends.
@@ -279,7 +275,6 @@ impl SplatRoot {
         vec![lost, escape, activation, kit::menu::watch_keys(cx)]
     }
 
-    /// Background work that reported a change gets its frame.
     fn poll_between_frames(
         waker: crate::state_context::Waker,
         window: &Window,
@@ -357,7 +352,6 @@ impl SplatRoot {
         cx.notify();
     }
 
-    /// Everything that a frame does before it draws.
     pub fn frame_logic(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Self { app, ctx, .. } = self;
         ctx.begin_pass();
@@ -476,7 +470,6 @@ impl SplatRoot {
         }
     }
 
-    /// Whether the session's notes stand beside the page. The Session page has the note itself.
     fn notes_beside(&self) -> bool {
         self.app.sessions.notes_open && self.app.page != Page::Sessions
     }
@@ -485,7 +478,6 @@ impl SplatRoot {
         self.app.lookup.place() == Place::Panel
     }
 
-    /// Lookup or the session's notes, beside the page.
     fn side_column(&self, window: &Window, room: Pixels) -> Option<kit::EdgeColumn> {
         let key = if self.lookup_beside() {
             kit::edge::LOOKUP
@@ -527,7 +519,6 @@ impl SplatRoot {
         limit.map_or(room, |limit| room.min(limit))
     }
 
-    /// Lookup's width, also while it is closed.
     fn lookup_width(&self, window: &Window, cx: &App) -> Pixels {
         let room = self.work_width(window, cx);
         let column = self.panel_column(window, room, kit::edge::LOOKUP);
@@ -544,7 +535,6 @@ impl SplatRoot {
         Some(column.width(room, cx))
     }
 
-    /// The width that a page lays out by.
     pub fn page_width(&self, window: &Window, cx: &App) -> Pixels {
         self.work_width(window, cx) - self.side_width(window, cx).unwrap_or_default() - M * 2.0
     }
@@ -742,7 +732,6 @@ impl SplatRoot {
         area.children(text).child(content).into_any_element()
     }
 
-    /// The page, and whether it is the page itself, whose keys the page area takes.
     fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
         #[cfg(test)]
         if self.gallery.is_some() {
@@ -893,7 +882,6 @@ impl SplatRoot {
         )
     }
 
-    /// The Lookup or Notes panel, and the note that words typed on the page go to.
     fn side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (side, text) = if self.lookup_beside() {
             (Some(pages::lookup::render_panel(self, window, cx)), None)
@@ -1090,7 +1078,6 @@ impl SplatRoot {
                     pages::sessions::navigate(root, event, window, cx);
                 }
             }))
-            // Space or Enter coming up presses a focused button.
             .capture_key_up(move |event, window, _| {
                 on_release.tick_clock();
                 if matches!(&*event.keystroke.key, "space" | "enter") && !kit::field::typing(window)

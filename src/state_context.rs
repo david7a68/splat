@@ -11,7 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A key for a slot: a name, made distinct by any hashable value (`Key::with`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key(&'static str, u64);
 
@@ -28,7 +27,6 @@ impl Key {
     }
 }
 
-/// A typed place in the context for one value of `T`.
 pub struct Slot<T>(Key, PhantomData<fn() -> T>);
 
 impl<T> Clone for Slot<T> {
@@ -44,7 +42,6 @@ impl<T> Slot<T> {
         Self(Key::new(name), PhantomData)
     }
 
-    /// This slot's own place for `part` (one view's value).
     #[must_use]
     pub fn with(self, part: impl Hash) -> Self {
         Self(self.0.with(part), PhantomData)
@@ -69,7 +66,6 @@ impl Waker {
         self.request_repaint_after(Duration::ZERO);
     }
 
-    /// Ask for a frame after `delay` (an hour at most). The soonest request wins.
     #[cfg_attr(any(test, feature = "test-support"), track_caller)]
     pub fn request_repaint_after(&self, delay: Duration) {
         let at = Instant::now() + delay.min(Duration::from_secs(3600));
@@ -85,7 +81,6 @@ impl Waker {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Whether a frame is due now; a due frame is taken.
     pub fn take_due(&self) -> bool {
         let mut due = self.lock();
         let now = due.at.is_some_and(|at| at <= Instant::now());
@@ -112,7 +107,6 @@ impl Waker {
     }
 }
 
-/// A cheap handle for the UI's thread: a clone shares it. Another thread takes the `Waker`.
 #[derive(Clone)]
 pub struct StateContext(Rc<Inner>);
 
@@ -139,7 +133,6 @@ impl StateContext {
         Self::default()
     }
 
-    /// Start a pass of the frame logic.
     pub fn begin_pass(&self) {
         self.tick_clock();
         self.0.pass.set(self.0.pass.get() + 1);
@@ -158,7 +151,6 @@ impl StateContext {
         self.0.waker.clone()
     }
 
-    /// Run one job in the background and wake the window after sending its answer.
     pub fn background<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,

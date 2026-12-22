@@ -1,7 +1,6 @@
 pub use splat_content::matching::*;
 use std::ops::Range;
 
-/// Shown when every result was found only with a typo.
 pub const CLOSE_NAMES: &str = "No exact matches. These results are close.";
 
 /// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case.
@@ -15,7 +14,6 @@ pub struct FindOptions {
     pub whole_word: bool,
 }
 
-/// The DM's words, prepared once for all the paragraphs of a note.
 pub struct Needle {
     words: String,
     options: FindOptions,
@@ -88,7 +86,6 @@ fn folded(hay: &str) -> (String, Vec<Option<usize>>) {
 /// How many characters a search's match line keeps: the row cuts it anyway.
 pub const MATCH_LINE_WIDTH: usize = 72;
 
-/// The words of a query in lower case, or its whole phrase.
 pub fn search_terms(query: &str, phrase: bool) -> Vec<String> {
     let query = query.trim().to_lowercase();
     if phrase && !query.is_empty() {
@@ -115,7 +112,6 @@ pub fn cut_around(words: &str, at: usize, width: usize) -> String {
     format!("{}{}{}", mark(start > 0), shown.trim_end(), mark(more))
 }
 
-/// The first place one of `terms` is in `words`, ignoring case.
 pub fn first_found(words: &str, terms: &[String]) -> Option<Range<usize>> {
     let first = |term: &String| {
         find_ignoring_case(words, 0..words.len(), term)

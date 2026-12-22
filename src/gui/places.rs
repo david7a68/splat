@@ -137,7 +137,6 @@ pub(crate) fn observe(root: &mut SplatRoot) {
     pages::canvas::history(root, false);
 }
 
-/// The two arrows beside the app name, each with a menu of its visits.
 pub(crate) fn history(
     root: &mut SplatRoot,
     window: &Window,
@@ -228,7 +227,6 @@ fn arrow(
             if previous != Some(page) {
                 item = item.heading_before(page);
             }
-            // Two visits can have one name. Then each also says its file.
             let twin = visits.iter().filter(|(other, _)| other == label).count() > 1;
             if let Some(source) = visit.1.source(&root.app).filter(|_| twin) {
                 item = item.detail(source);

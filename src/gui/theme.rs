@@ -4,14 +4,12 @@ use crate::design::tokens;
 use gpui::{App, FontStyle, FontWeight, Hsla, Pixels, Rgba, SharedString, Styled, TextAlign, px};
 use std::{borrow::Cow, sync::LazyLock};
 
-/// The design palette, with the translucent layers that only the renderer uses.
 #[derive(Clone, Copy, Debug)]
 pub struct Colors {
     palette: crate::design::Colors<Hsla>,
     pub backdrop: Hsla,
     pub shadow: Hsla,
     pub selection: Hsla,
-    /// A find's match behind its words, and the current match's.
     pub found: Hsla,
     pub found_current: Hsla,
 }
@@ -59,22 +57,16 @@ token_sizes! {
     READER_MEASURE, FORM_WIDTH, LIST_MEASURE,
 }
 
-/// The accent bar of a selected navigation item and of a message's tone.
 pub const MARK_WIDTH: Pixels = px(3.0);
-/// The underline of a chosen segment.
 pub const UNDERLINE_WIDTH: Pixels = px(2.0);
 pub const SCROLL_BAR_WIDTH: Pixels = px(8.0);
-/// The gap between items in a column.
 pub const LINE_GAP: Pixels = px(6.0);
 pub const RAIL_ITEM_GAP: Pixels = px(2.0);
 pub const SPLITTER_WIDTH: Pixels = px(10.0);
 pub const TOOLTIP_WIDTH: Pixels = px(320.0);
-/// A dialog's distance from the window's top and sides.
 pub const DIALOG_INSET: Pixels = XXL;
-/// A button's default height and every one-line text field's.
 pub const CONTROL_HEIGHT: Pixels = Density::Scan.control();
 
-/// How dense a control is, by what it is for (`tokens::Density`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Density {
     Glance,
@@ -103,7 +95,6 @@ impl Density {
 pub use crate::design::Type;
 pub use tokens::{RUN_COMPACT, RUN_LARGE, RUN_REGULAR, RunScale};
 
-/// The font families Splat ships (`assets/fonts/`).
 pub mod family {
     pub const UI: &str = "IBM Plex Sans";
     pub const SERIF: &str = "Source Serif 4";
@@ -185,7 +176,6 @@ pub trait TypeFace: Sized {
         self::font(family::ICONS, FontWeight::NORMAL, FontStyle::Normal)
     }
 
-    /// `Label` is set in capitals, with tracking (`kit::text` draws both).
     fn capitals(self) -> bool {
         self.role() == Type::Label
     }
@@ -197,16 +187,13 @@ impl TypeFace for Type {
     }
 }
 
-/// Text styles on any GPUI element.
 pub trait TypeExt: Styled + Sized {
-    /// Set this element's text in a role of the type ramp, with the fallbacks.
     fn ty(self, ty: Type) -> Self {
         self.font(ty.font())
             .text_size(ty.size_px())
             .line_height(ty.line_px())
     }
 
-    /// Icon glyphs (`gui::icons`) at a role's size and line.
     fn icon_font(self, ty: Type) -> Self {
         self.font(Type::icons())
             .text_size(ty.size_px())

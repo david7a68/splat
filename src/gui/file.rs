@@ -50,8 +50,11 @@ impl SplatRoot {
                 Some(Err(words))
             }
         };
-        let file = file.clone();
-        self.file_warning = issue.map(|issue| Warning { file, issue });
+        let draft = |warning: &Warning| warning.issue.is_ok();
+        if issue.is_some() || !self.file_warning.as_ref().is_some_and(draft) {
+            let file = file.clone();
+            self.file_warning = issue.map(|issue| Warning { file, issue });
+        }
         cx.notify();
     }
 

@@ -1,7 +1,6 @@
 //! The words and the presses of the creature filter (`kit::creature_filter`).
 use splat::content::creature_filter::{Facet, Filter};
 
-/// The words for a challenge rating: 0.25 is `1/4`.
 pub fn challenge_words(value: f64) -> String {
     match value {
         0.125 => "1/8".to_owned(),
@@ -11,7 +10,6 @@ pub fn challenge_words(value: f64) -> String {
     }
 }
 
-/// The words of a challenge range's chip: `CR 1 to 5`.
 pub fn range_words((low, high): (Option<f64>, Option<f64>)) -> String {
     match (low.map(challenge_words), high.map(challenge_words)) {
         (Some(low), Some(high)) if low == high => format!("CR {low}"),
@@ -33,7 +31,6 @@ pub fn filter_word(count: usize) -> String {
     counted("Filter", count)
 }
 
-/// A fact's row in the Filter menu, with how many of its values are chosen.
 pub fn facet_word(filter: &Filter, facet: Facet) -> String {
     let chosen = match facet {
         Facet::Challenge => usize::from(filter.challenge != (None, None)),

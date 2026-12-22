@@ -54,24 +54,18 @@ pub struct UiState {
     #[serde(deserialize_with = "or_default")]
     pub touchpad_speed: crate::touchpad::TouchpadSpeed,
     pub party_bar: Option<bool>,
-    /// The campaigns where the DM stopped Combat sync.
     pub party_sync_off: BTreeSet<Uuid>,
-    /// The last character opened, per campaign.
     pub party_member: BTreeMap<Uuid, String>,
     #[serde(deserialize_with = "notebooks")]
     pub notebooks: BTreeMap<Uuid, Notebook>,
     pub dm_screen: crate::screen::Kept,
-    /// Each window's place, by the window's name (`MAIN_WINDOW` for now).
     pub windows: BTreeMap<String, WindowPlace>,
 }
 
 type Places = BTreeMap<String, BTreeMap<Uuid, SessionPlace>>;
 
-/// The name of the app's one window for now, in `UiState::windows`.
 pub const MAIN_WINDOW: &str = "main";
 
-/// Where a window was and how large (the size to go back to while it is maximized), in logical
-/// pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WindowPlace {
     pub x: f32,
@@ -97,7 +91,6 @@ fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     Ok(serde_json::from_value(Value::deserialize(input)?).unwrap_or_default())
 }
 
-/// The entries of a map that this build reads.
 fn entries<K: FromStr + Ord, V: DeserializeOwned>(map: Value) -> BTreeMap<K, V> {
     let Value::Object(map) = map else {
         return BTreeMap::new();

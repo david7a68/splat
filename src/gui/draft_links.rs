@@ -6,7 +6,6 @@ use crate::{Page, Splat};
 use gpui::{AnyElement, Context, IntoElement, Window};
 use splat_content::recovery::key;
 
-/// One menu item for each way back. A press after a change of campaign does nothing.
 pub(super) fn items(ways: Lines, root: &SplatRoot, cx: &Context<SplatRoot>) -> Vec<kit::MenuItem> {
     let owner = root.app.campaigns.active_id();
     let item = |(label, work): (String, CloseWork)| {
@@ -31,7 +30,6 @@ pub(super) fn items(ways: Lines, root: &SplatRoot, cx: &Context<SplatRoot>) -> V
     ways.into_iter().map(item).collect()
 }
 
-/// A menu that lists its ways only while it is open.
 fn menu(
     id: &'static str,
     status: kit::Status,
@@ -140,13 +138,13 @@ impl Splat {
             }
         }
         // The rail and the close prompt can outlive the campaign that supplied a row.
-        let mut row = |place, key, id: String, label: String, open: Open| {
-            let work = CloseWork::local(place, key, id, move |root| {
+        let mut row = |place, key, id: &str, label: &str, open: Open| {
+            let work = CloseWork::local(place, key, id.to_owned(), move |root| {
                 if root.app.campaigns.active_id() == Some(campaign) {
                     open(root);
                 }
             });
-            rows.push((label, work));
+            rows.push((label.to_owned(), work));
         };
         if self.world_page.answer().is_some() {
             let open = |root: &mut SplatRoot| {
@@ -159,25 +157,13 @@ impl Splat {
                     app.page = Page::World;
                 }
             };
-            let label = "Unfinished answers".to_owned();
-            row(
-                "World",
-                key::WORLD_ANSWER,
-                String::new(),
-                label,
-                Box::new(open),
-            );
+            let open = Box::new(open);
+            row("World", key::WORLD_ANSWER, "", "Unfinished answers", open);
         }
         if campaign_file.is_some_and(|file| file.drafts.is_open(key::TRACKER_CHOICES)) {
-            let open = |root: &mut SplatRoot| pages::trackers::show(root, None);
-            let label = "Trackers · Changes left unchecked".to_owned();
-            row(
-                "Trackers",
-                key::TRACKER_CHOICES,
-                String::new(),
-                label,
-                Box::new(open),
-            );
+            let open = Box::new(|root: &mut SplatRoot| pages::trackers::show(root, None));
+            let label = "Trackers · Changes left unchecked";
+            row("Trackers", key::TRACKER_CHOICES, "", label, open);
         }
         let index = self.lookup.index();
         let entry_name = |id| {
@@ -195,7 +181,7 @@ impl Splat {
                 pages::world::State::resume_thread(root, key, missing, &title);
             };
             let id = format!("{missing}-{entry}-{session}");
-            row("World", key::WORLD_THREADS, id, label, Box::new(open));
+            row("World", key::WORLD_THREADS, &id, &label, Box::new(open));
         }
         for held in pages.editor_drafts.held(campaign) {
             let (host, draft) = (held.host, held.label);
@@ -227,7 +213,7 @@ impl Splat {
                 }
                 host.open(&mut root.app, &name);
             };
-            row(place, key, id, label, Box::new(open));
+            row(place, key, &id, &label, Box::new(open));
         }
         rows.extend(pages.screen.draft_fields(campaign, &self.screen));
         rows

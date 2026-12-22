@@ -4,7 +4,6 @@ use crate::state_context::Slot;
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
-/// The content index that readers resolve their links in.
 pub const LINK_INDEX: Slot<Arc<crate::lookup::ContentIndex>> = Slot::new("reader_link_index");
 /// The file a reader showed when the DM pressed a note link in it, if it showed one.
 pub const CLICKED_READER_DOCUMENT: Slot<Option<crate::lookup::NoteFile>> =
@@ -15,7 +14,6 @@ pub const USE_PACKAGE_ENTRY: Slot<(Uuid, Uuid)> = Slot::new("use_package_entry")
 #[derive(Clone)]
 pub struct LibraryRepair {
     pub path: PathBuf,
-    /// The missing member, among several in one file.
     pub link: Option<(crate::content::Reference, String)>,
 }
 

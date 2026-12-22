@@ -142,7 +142,7 @@ fn edit(editor: Editor, shell: &mut Shell) -> Case {
             });
             Case {
                 key: key::TIMELINE_FAILED,
-                lock: Some("Resolve the file that is not saved to change campaigns."),
+                lock: Some("Save the Timeline to change campaigns."),
                 close: &["The timeline is not saved."],
                 rail: &["Timeline changed"],
             }

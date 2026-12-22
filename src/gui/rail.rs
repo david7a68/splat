@@ -12,7 +12,6 @@ use pages::settings::Reveal;
 use splat_party::party_sync::live_rolls::Connection;
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
 
-/// Two `Small` lines of a long name and its frame.
 const SELECTOR_HEIGHT: f32 = 44.0;
 
 pub fn column(window: &Window) -> kit::EdgeColumn {
@@ -108,7 +107,6 @@ pub fn render(
         .child(lower_group(root, shown, window, cx).flex_none())
 }
 
-/// The open campaign's name, with a lock while it cannot change, over a menu of the others.
 fn switcher(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
@@ -173,7 +171,6 @@ fn statuses(
 ) -> (Option<kit::status::StatusLink>, Div) {
     let c = colors();
     let app = &root.app;
-    // Faults first, then drafts, then facts that need nothing.
     let mut faults = v_flex().gap(RAIL_ITEM_GAP);
     let mut facts = v_flex().gap(RAIL_ITEM_GAP);
     if let Some(reason) = app.campaigns.switch_error() {
@@ -317,20 +314,19 @@ fn trackers_fault(
 ) -> Option<(&'static str, String, gpui::Hsla)> {
     let c = colors();
     let file = match (&trackers.unreadable, &trackers.rules.unreadable) {
-        _ if !trackers.in_play() => return None,
         (Some(_), _) => crate::trackers::ledger::FILE,
         (_, Some(_)) => "A house rule file",
-        _ if trackers.due_incomplete() => {
-            let reason = "Some notices may be missing.".to_owned();
-            return Some(("Check rules", reason, c.result.warning));
-        }
-        _ => return None,
+        _ => "",
     };
-    Some((
-        "Trackers not read",
-        format!("{file} cannot be read."),
-        c.result.error,
-    ))
+    if !trackers.in_play() || file.is_empty() && !trackers.due_incomplete() {
+        None
+    } else if file.is_empty() {
+        let reason = "Some notices may be missing.".to_owned();
+        Some(("Check rules", reason, c.result.warning))
+    } else {
+        let reason = format!("{file} cannot be read.");
+        Some(("Trackers not read", reason, c.result.error))
+    }
 }
 
 /// The account's line: two rows high, so a longer status never moves the others.
@@ -365,14 +361,6 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         (_, true) => Some("Updating"),
         _ => None,
     };
-    let hint = format!(
-        "{hint}{}",
-        if updating {
-            " · Updating the party"
-        } else {
-            ""
-        }
-    );
     let indent = theme::ICON_SLOT - XS;
     v_flex()
         .id("rail-account")
@@ -387,7 +375,6 @@ fn account(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element()
 }
 
-/// The side panels, Settings, Keys and the account, at the rail's bottom edge.
 fn lower_group(
     root: &mut SplatRoot,
     page: Page,

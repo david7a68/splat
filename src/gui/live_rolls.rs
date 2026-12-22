@@ -22,7 +22,6 @@ pub(crate) struct History {
     rail: bool,
 }
 
-/// From the rail the layer opens beside it.
 pub(super) fn toggle(
     root: &mut SplatRoot,
     rail: bool,
@@ -81,7 +80,6 @@ pub(super) fn layer(
     )
 }
 
-/// The latest roll, with room for it before the first one comes.
 pub(crate) fn space(reader: &Reader, cx: &mut Context<SplatRoot>) -> gpui::Div {
     let width = px(if reader.signed_in() { 120.0 } else { 0.0 });
     kit::h_flex()

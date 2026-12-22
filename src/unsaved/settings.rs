@@ -1,7 +1,6 @@
 use super::{CloseWork, key};
 use crate::{CampaignTab, CombatFolder, PageTab, SettingsTab, Splat};
 
-/// A form in Settings or Campaign that its own Save writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsForm {
     Packages,
@@ -85,7 +84,6 @@ impl SettingsForm {
         self.facts().draft_word
     }
 
-    /// The form that the local draft `key` holds.
     pub(crate) fn for_key(key: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
