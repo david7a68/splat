@@ -79,12 +79,12 @@ impl Sessions {
         let note = self.notes.iter().find(|note| note.id == session)?;
         let text = std::fs::read_to_string(&note.path).ok()?;
         let at = fight.targets.run_fight(fight.source?)?;
-        let rows = read(
-            &text,
-            session,
-            events,
-            Files::new(&fight.targets, &fight.runs),
-        );
+        let files = Files {
+            targets: &fight.targets,
+            runs: &fight.runs,
+            read: [None; 2],
+        };
+        let rows = read(&text, session, events, files);
         checks::marked(&rows.fight_line(Some(at))?.words).1
     }
 
@@ -147,7 +147,10 @@ impl Sessions {
         };
         match book.events()[at].session {
             Some(note) => self.plan_rows(note, book, files, None).unwrap_or_default(),
-            None => std::rc::Rc::new(Rows::none(files)),
+            None => std::rc::Rc::new(Rows {
+                targets: files.targets.clone(),
+                ..Rows::default()
+            }),
         }
     }
 
@@ -183,7 +186,7 @@ impl Sessions {
         let name = &chosen.name;
         self.acts.done(
             road_key(journey),
-            format!("“{name}” is in the plan."),
+            format!("Added “{name}” to the plan."),
             format!("Undo add {name}"),
             move |sessions| sessions.undo_write(note, &undo),
         );
@@ -194,7 +197,7 @@ impl Sessions {
     /// An act on the checks of a journey, from its row in the plan.
     pub fn travel_act(&mut self, book: &mut Book, id: &str, act: checks::Act, plan: &Plan<'_>) {
         self.travel.block.problem = None;
-        self.scenes.reveal = Some(Reveal::Event(id.to_owned()));
+        self.scenes.reveal = Some(Reveal::Row(id.to_owned()));
         let done = match &act {
             checks::Act::Plan(chosen) => self.plan_check(book, id, chosen, plan.files()),
             _ => checks::apply(book, id, &act, plan.tables).map(drop),

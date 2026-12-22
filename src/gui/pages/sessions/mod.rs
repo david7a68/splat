@@ -51,8 +51,6 @@ pub struct State {
     recording_excerpt: [Option<(crate::lookup::NoteFile, kit::markdown::Excerpt)>; 5],
     pub(crate) focus_template: bool,
     pub(super) plan: plan::State,
-    pub(super) add_menu_open: [bool; 2],
-    pub(super) add_menu: [Option<plan::AddPicker>; 2],
     pub(super) list_keys: crate::gui::kit::KeyList,
     pub(super) template_keys: crate::gui::kit::KeyList,
     pub(super) list_index: crate::gui::kit::KeptIndex,

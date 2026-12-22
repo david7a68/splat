@@ -1270,7 +1270,7 @@ impl Splat {
 
     pub(crate) fn plan_act(&mut self, act: PlanAct) {
         use encounters::ListAction;
-        let session = self.sessions.selected_id();
+        let session = self.sessions.gv_selected();
         match act {
             PlanAct::StartFight(path) => self.act_on_fight(ListAction::Run(path)),
             PlanAct::Resume(run) => self.act_on_fight(ListAction::Resume(run)),
@@ -1291,7 +1291,7 @@ impl Splat {
             PlanAct::EditGroup(path) => self.edit_plan_group(&path),
             PlanAct::EditEncounter(id) => {
                 if let Err(why) = self.edit_encounter(id, session) {
-                    self.sessions.encounter_not_opened(why);
+                    self.sessions.acts.refuse(why);
                 }
             }
             PlanAct::AddToFight(group) => {
@@ -1310,7 +1310,7 @@ impl Splat {
         let Some(campaign) = self.campaigns.active_campaign() else {
             return;
         };
-        let session = self.sessions.selected_id();
+        let session = self.sessions.gv_selected();
         self.sessions.group_session = session;
         match self.encounters.open_group_in_plan(path, &campaign) {
             encounters::PlanOpen::Opened => {}
@@ -1324,7 +1324,7 @@ impl Splat {
 
     /// Another session, or nothing unsaved any more, ends the refusal.
     fn follow_plan_refusal(&mut self) {
-        let shown = self.sessions.selected_id();
+        let shown = self.sessions.gv_selected();
         let encounters = &self.encounters;
         let refused = &mut self.sessions.plan_group_refused;
         refused.take_if(|(session, group)| {
@@ -1357,10 +1357,11 @@ impl Splat {
             }
             return;
         }
-        if !started && why.is_none() {
-            self.page = Page::Encounters;
+        match why {
+            Some(why) => self.sessions.fight_not_opened(why),
+            None if !started => self.page = Page::Encounters,
+            None => {}
         }
-        self.sessions.plan_fight_answer(why);
     }
 
     /// Look at the campaign's files again at the next frame: another app can have written them.
