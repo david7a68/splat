@@ -8,6 +8,9 @@ mod forms;
 mod list;
 #[path = "library/recovery.rs"]
 mod recovery;
+#[cfg(test)]
+#[path = "library/tests.rs"]
+mod tests;
 use crate::{
     campaigns::Campaigns,
     content_workspace::{Made, MadeRefusal},
@@ -370,7 +373,8 @@ impl Library {
             }
         }
         self.left.retain(|object, bytes| {
-            let same = fs::read(object).ok() == *bytes;
+            // The Undo of a delete holds the only copy of the words.
+            let same = bytes.is_none() || fs::read(object).ok() == *bytes;
             if !same {
                 self.acts.changed(object);
             }

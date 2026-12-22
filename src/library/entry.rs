@@ -27,7 +27,7 @@ pub enum DiskChange {
 }
 
 impl DiskChange {
-    fn at_path(text: Option<String>) -> Self {
+    pub(super) fn at_path(text: Option<String>) -> Self {
         text.map_or(Self::Missing, |text| Self::Changed(text.into()))
     }
 
