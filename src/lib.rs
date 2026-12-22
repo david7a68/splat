@@ -1124,7 +1124,8 @@ impl Splat {
             Ask::Packages => self.open_campaign(CampaignTab::Packages),
             Ask::RunGroup(path) => {
                 if let Some(campaign) = active {
-                    let _ = self.encounters.open_group_in_plan(&path, &campaign);
+                    let open = encounters::ListAction::OpenGroup(path);
+                    self.encounters.list_act(open, &campaign);
                     self.page = Page::Encounters;
                 }
             }
