@@ -457,7 +457,7 @@ impl Encounters {
         let Some(snapshot) = &self.snapshot else {
             return Vec::new();
         };
-        let groups: Vec<_> = snapshot.groups.for_any().collect();
+        let groups: Vec<_> = snapshot.groups.of(None).collect();
         let names = self.finder.groups.get_or(snapshot.revision, || {
             NameList::new(groups.iter().map(|group| group.name.as_str()))
         });

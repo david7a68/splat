@@ -635,16 +635,13 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         let label = splat_party::combat_sync::COMBAT_SYNC;
         let tick = kit::Checkbox::new("encounter-sync", label, sync.on)
             .hint(help)
-            .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                let page = &mut root.app.encounters;
-                page.edit_encounter(|draft| draft.more.combat_sync ^= true);
+            .on_click(page_act(cx, |page| {
+                page.edit_encounter(|draft| draft.more.combat_sync ^= true)
             }));
         let connect = sync.connect.then(|| {
             kit::Link::new("encounter-connect", "Open Settings")
                 .small()
-                .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-                    root.app.open_sign_in();
-                }))
+                .on_click(app_act(cx, |app| app.open_sign_in()))
         });
         let line = sync.line.map(|line| {
             let words = kit::text(Type::Small, colors().text, line);
@@ -661,9 +658,8 @@ fn options(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let keep = draft.is_some_and(|draft| draft.more.repeatable);
     let keep = kit::Checkbox::new("encounter-repeatable", "Keep in Ready when played", keep)
         .hint("Keep this encounter ready for another fight. History keeps each fight.")
-        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            let page = &mut root.app.encounters;
-            page.edit_encounter(|draft| draft.more.repeatable ^= true);
+        .on_click(page_act(cx, |page| {
+            page.edit_encounter(|draft| draft.more.repeatable ^= true)
         }));
     options.child(keep)
 }

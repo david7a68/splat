@@ -177,7 +177,7 @@ pub struct Preview {
     pub loot: Vec<String>,
 }
 
-#[derive(Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Default, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Participant {
     pub name: String,
     pub side: String,
@@ -428,11 +428,7 @@ impl Snapshot {
                     creature: entry.map(|entry| entry.id),
                     name: row.name(self),
                     side: design::reader::human_label(side),
-                    cr: None,
-                    hp: None,
-                    ac: None,
-                    loot: None,
-                    note: None,
+                    ..Participant::default()
                 },
             };
             let party = row_count::is_party(side);

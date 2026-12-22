@@ -192,12 +192,8 @@ pub(super) fn row(
     let action = match line.gone.as_ref().and_then(|gone| gone.repair.clone()) {
         Some((label, path)) => {
             let repair = crate::requests::LibraryRepair::file(path);
-            kit::Button::quiet(id("repair"), label).on_click(kit::clicked(
-                cx,
-                move |root: &mut SplatRoot| {
-                    root.app.repair(repair.clone());
-                },
-            ))
+            kit::Button::quiet(id("repair"), label)
+                .on_click(app_act(cx, move |app| app.repair(repair.clone())))
         }
         None => {
             let handle = kit::focus::own_handle(&id("edit"), window, cx);
@@ -225,9 +221,7 @@ pub(super) fn row(
         items.push(kit::MenuItem::new(edit).on_click(press(cx)));
     }
     if let Some(creature) = line.creature {
-        let peek = kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.peek_creature(creature);
-        });
+        let peek = app_act(cx, move |app| app.peek_creature(creature));
         items.push(kit::MenuItem::new("Open in Lookup").on_click(peek));
     }
     for (up, edge) in [(true, at == 0), (false, at + 1 == count)] {
@@ -803,6 +797,9 @@ pub(super) fn hostility(
 
 // Another creature for a row whose own is gone.
 
+/// The search, whether all rows with the same creature change, and the first result shown.
+pub(super) type Replacing = (String, bool, usize);
+
 fn replacement(
     root: &mut SplatRoot,
     line: &RowLine,
@@ -829,6 +826,13 @@ fn replacement(
         .iter()
         .map(|row| row.unavailable.is_none().then_some(row.id))
         .collect();
+    let turn = |edit: fn(&mut Replacing, usize)| {
+        let owner = key.clone();
+        move |root: &mut SplatRoot, to: &usize| {
+            let state = root.pages.encounters.replacing.entry(owner.clone());
+            edit(state.or_insert_with(|| (String::new(), true, 0)), *to);
+        }
+    };
     let owner = key.clone();
     let field = kit::TextField::new(id("search"), query)
         .search()
@@ -858,11 +862,7 @@ fn replacement(
     }
     if total > PAGE {
         let end = start + rows.len();
-        let owner = key.clone();
-        let turn = kit::on_edit(cx, move |root: &mut SplatRoot, &target| {
-            let state = root.pages.encounters.replacing.entry(owner.clone());
-            state.or_insert_with(|| (String::new(), true, 0)).2 = target;
-        });
+        let turn = kit::on_edit(cx, turn(|state, to| state.2 = to));
         let (back, next) = (start.checked_sub(PAGE), (end < total).then_some(end));
         block = block.child(
             kit::Pager::new(name_id(format!("replacements:{key}")), back, next)
@@ -871,13 +871,10 @@ fn replacement(
         );
     }
     if same > 1 {
-        let owner = key.clone();
         let words = format!("Replace all {same} {} rows", line.name);
         let tick = kit::Checkbox::new(id("all"), words, all);
-        block = block.child(tick.on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-            let state = root.pages.encounters.replacing.entry(owner.clone());
-            state.or_insert_with(|| (String::new(), true, 0)).1 ^= true;
-        })));
+        let flip = turn(|state, _| state.1 ^= true);
+        block = block.child(tick.on_click(press(cx, move |root| flip(root, &0))));
     }
     for (at, row) in rows.into_iter().enumerate() {
         let (creature, choose) = (row.id, choose.clone());
@@ -915,10 +912,9 @@ fn replacement(
 }
 
 pub(super) fn packages_link(id: ElementId, cx: &mut Context<SplatRoot>) -> kit::Link {
-    kit::Link::new(id, "Open Campaign packages")
-        .on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.open_campaign(crate::CampaignTab::Packages)
-        }))
+    kit::Link::new(id, "Open Campaign packages").on_click(app_act(cx, |app| {
+        app.open_campaign(crate::CampaignTab::Packages)
+    }))
 }
 
 /// What stops a save or a start, with the way to the row.

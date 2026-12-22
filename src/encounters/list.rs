@@ -227,12 +227,9 @@ const CHANGED: &str = "This encounter changed. Reload from disk before keeping i
 
 impl Encounters {
     pub fn saved_runs(&self) -> SavedRuns {
-        let rows = self.snapshot.as_ref().map(|snapshot| &snapshot.runs.rows);
-        let live = self
-            .run
-            .as_ref()
-            .and_then(crate::encounter_run::Run::live_info);
-        rows.unwrap_or(SavedRuns::none()).with_open(live)
+        let live = self.run.as_ref();
+        let live = live.and_then(crate::encounter_run::Run::live_info);
+        self.saved_files().with_open(live)
     }
 
     /// Why the list cannot open another editor now.
@@ -421,7 +418,7 @@ impl Encounters {
                 || names.contains(name)
                 || active.path.join(path_of(name)).exists()
         });
-        let left = snapshot.groups.for_encounter(source.id).count();
+        let left = snapshot.groups.of(Some(source.id)).count();
         let path = path_of(&name);
         let (id, copy) = crate::content_workspace::fresh_copy(&text, &source, &name)?;
         #[allow(clippy::disallowed_methods, reason = "creates a note in a free file")]
@@ -723,22 +720,19 @@ impl Snapshot {
     }
 
     fn group_rows(&self, rows: &mut Vec<ListRow>, blocked: Option<&'static str>) {
-        let any = self
-            .groups
-            .for_any()
-            .map(|group| (group, "For any encounter".to_owned()));
+        let any = self.groups.of(None);
+        let any = any.map(|group| (group, "For any encounter".to_owned()));
         let own = self.templates.iter().flat_map(|template| {
-            let groups = self.groups.for_encounter(template.id);
+            let groups = self.groups.of(Some(template.id));
             groups.map(move |group| {
                 let label = self.template_label(template);
                 let name = label.as_deref().unwrap_or(&template.name);
                 (group, format!("For {name}"))
             })
         });
-        let orphans = self
-            .groups
-            .orphans()
-            .map(|group| (group, "Encounter deleted".to_owned()));
+        let lost = |group: &RunGroup| group.encounter.is_some() && group.encounter_name.is_none();
+        let orphans = self.groups.shared().iter().filter(|group| lost(group));
+        let orphans = orphans.map(|group| (group, "Encounter deleted".to_owned()));
         for (group, under) in any.chain(own).chain(orphans) {
             let path = &group.path;
             let note = Shown {
@@ -748,8 +742,10 @@ impl Snapshot {
                 name: group.name.clone(),
                 print: self.groups.print(group.id),
             };
-            let lost = group.encounter.is_some() && group.encounter_name.is_none();
-            let lost = if lost { "Offered in no fight · " } else { "" };
+            let lost = match lost(group) {
+                true => "Offered in no fight · ",
+                false => "",
+            };
             let warning = match (&group.problem, group.warnings.is_empty()) {
                 (Some(_), _) => Some("Cannot join"),
                 (None, false) => Some("Check members"),

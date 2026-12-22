@@ -234,7 +234,7 @@ pub(super) fn render(
         "encounters-reload",
         "Read encounters and fights from disk again",
         page.reload_blocked(),
-        kit::clicked(cx, |root: &mut SplatRoot| root.app.encounters.reload()),
+        page_act(cx, |page| page.reload()),
     );
     let reading = matches!(body, Body::Reading);
     let mut actions = Vec::new();
@@ -270,9 +270,7 @@ pub(super) fn render(
     let scope = kit::UndoScope::new("encounters-list");
     let folder = root.app.encounters.run_folder_fault().map(|words| {
         let edit = kit::Button::quiet("edit-run-folder", "Edit run folder");
-        let edit = edit.on_click(kit::clicked(cx, |root: &mut SplatRoot| {
-            root.app.edit_run_folder()
-        }));
+        let edit = edit.on_click(app_act(cx, |app| app.edit_run_folder()));
         let message = kit::Message::new(kit::Tone::Warning, words);
         message.action(edit).into_any_element()
     });

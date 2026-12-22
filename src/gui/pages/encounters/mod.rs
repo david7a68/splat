@@ -33,8 +33,7 @@ pub struct State {
     room: Rc<Cell<Option<Pixels>>>,
     notes: HashMap<Uuid, kit::NoteHandle>,
     pub(crate) loot: HashMap<String, loot::State>,
-    /// The search for a replacement: its words, whether it takes all rows, and its page.
-    replacing: HashMap<String, (String, bool, usize)>,
+    replacing: HashMap<String, row::Replacing>,
     /// The highlighted row of a picker, by the picker's identity.
     choice: Option<(ElementId, String)>,
     reveal_choice: Cell<bool>,
@@ -183,14 +182,22 @@ fn press(cx: &Context<SplatRoot>, act: impl Fn(&mut SplatRoot) + 'static) -> Cli
     Box::new(kit::clicked(cx, act))
 }
 
-/// `kit::clicked` for one act of the model.
+/// `kit::clicked` for one act of the app.
+fn app_act<T>(
+    cx: &Context<SplatRoot>,
+    act: impl Fn(&mut crate::Splat) -> T + 'static,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    kit::clicked(cx, move |root: &mut SplatRoot| {
+        act(&mut root.app);
+    })
+}
+
+/// `app_act` for one act of the model.
 fn page_act<T>(
     cx: &Context<SplatRoot>,
     act: impl Fn(&mut Encounters) -> T + 'static,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
-    kit::clicked(cx, move |root: &mut SplatRoot| {
-        act(&mut root.app.encounters);
-    })
+    app_act(cx, move |app| act(&mut app.encounters))
 }
 
 /// `kit::on_edit` for one edit of the model.

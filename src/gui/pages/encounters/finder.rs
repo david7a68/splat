@@ -436,9 +436,7 @@ fn result(
         let world = row.unavailable.is_some().then(|| {
             kit::Button::quiet(name_id(format!("open-in-world:{id}")), "Open in World")
                 .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                    root.app.show_in_world(id);
-                }))
+                .on_click(app_act(cx, move |app| app.show_in_world(id)))
         });
         kit::h_flex().gap(S).child(add).children(world)
     };
@@ -509,9 +507,7 @@ pub(super) fn creature_link(
     cx: &mut Context<SplatRoot>,
 ) -> kit::Link {
     let to = kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(creature));
-    let peek = kit::clicked(cx, move |root: &mut SplatRoot| {
-        root.app.peek_creature(creature);
-    });
+    let peek = app_act(cx, move |app| app.peek_creature(creature));
     kit::Link::object(id, name, to).on_click(peek)
 }
 

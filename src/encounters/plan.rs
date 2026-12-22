@@ -12,9 +12,8 @@ use splat_session_records::encounters::PlanNames;
 pub(super) struct GroupList {
     by_id: HashMap<Uuid, (usize, Option<Print>)>,
     rows: Arc<Vec<Arc<RunGroup>>>,
-    for_any: Vec<usize>,
-    by_encounter: HashMap<Uuid, Vec<usize>>,
-    orphans: Vec<usize>,
+    /// By the encounter that they belong to; `None` holds those for any encounter.
+    by_owner: HashMap<Option<Uuid>, Vec<usize>>,
 }
 
 impl GroupList {
@@ -24,15 +23,7 @@ impl GroupList {
             let print = catalogue.text_of(group.id);
             let print = print.map(|text| Print::of(text.as_bytes()));
             list.by_id.insert(group.id, (at, print));
-            match group.encounter {
-                None => list.for_any.push(at),
-                Some(encounter) => {
-                    list.by_encounter.entry(encounter).or_default().push(at);
-                    if group.encounter_name.is_none() {
-                        list.orphans.push(at);
-                    }
-                }
-            }
+            list.by_owner.entry(group.encounter).or_default().push(at);
         }
         list.rows = Arc::new(rows);
         list
@@ -50,17 +41,9 @@ impl GroupList {
         &self.rows
     }
 
-    pub fn for_any(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
-        self.for_any.iter().map(|&at| &self.rows[at])
-    }
-
-    pub fn for_encounter(&self, id: Uuid) -> impl Iterator<Item = &Arc<RunGroup>> {
-        let places = self.by_encounter.get(&id);
+    pub fn of(&self, encounter: Option<Uuid>) -> impl Iterator<Item = &Arc<RunGroup>> {
+        let places = self.by_owner.get(&encounter);
         places.into_iter().flatten().map(|&at| &self.rows[at])
-    }
-
-    pub fn orphans(&self) -> impl Iterator<Item = &Arc<RunGroup>> {
-        self.orphans.iter().map(|&at| &self.rows[at])
     }
 }
 
@@ -410,11 +393,8 @@ impl Encounters {
         if self.held().is_some() {
             return;
         }
-        let mut draft = Encounter::new();
-        if let Some(snapshot) = &self.snapshot {
-            let party = snapshot.creatures.iter().filter(|c| c.party);
-            draft.rows.extend(party.map(|c| Row::slot(c.id, "party")));
-        }
+        let snapshot = self.snapshot.as_ref();
+        let draft = snapshot.map_or_else(Encounter::new, Encounter::for_party);
         self.show(draft.into());
         self.focus_name = true;
     }

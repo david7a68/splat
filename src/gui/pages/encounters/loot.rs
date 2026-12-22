@@ -243,28 +243,27 @@ pub(super) fn list(
     let catalogue = loot_editor::catalogue(&root.ctx);
     let mode = list.state(root).mode;
     let mut actions = kit::wrapping_row().gap(XS);
-    for (part, label, act, icon, opens) in [
+    for (part, act, to, icon, opens) in [
         (
             "generate",
-            "Roll on a table…",
-            "Roll on a table for",
+            "Roll on a table",
+            "for",
             icons::DICE,
             Mode::Tables,
         ),
-        ("items", "Add item…", "Add item to", icons::ADD, Mode::Items),
+        ("items", "Add item", "to", icons::ADD, Mode::Items),
     ] {
         let press = list.set(cx, move |state| {
-            state.show(if state.mode == opens {
-                Mode::Quick
-            } else {
-                opens
+            state.show(match state.mode == opens {
+                true => Mode::Quick,
+                false => opens,
             });
         });
-        let button = kit::Button::quiet(list.id(part), label)
+        let button = kit::Button::quiet(list.id(part), format!("{act}…"))
             .icon(icon)
             .density(Density::Read)
             .selected(mode == opens)
-            .name(format!("{act} {name}"));
+            .name(format!("{act} {to} {name}"));
         actions = actions.child(button.on_click(press));
     }
     let title = kit::wrapping_row()
@@ -1062,9 +1061,7 @@ fn linked(
     let link = kit::Link::object(id, label.clone(), Some(to.clone()))
         .name(format!("Open {label} in Lookup"))
         .wrap()
-        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-            root.app.lookup.open_destination(&to);
-        }));
+        .on_click(app_act(cx, move |app| app.lookup.open_destination(&to)));
     let own = splat_content_ui::library::BUILTIN_NAME;
     let source = item.filter(|item| item.source != own);
     let source = source.map(|item| kit::secondary_text(item.source.clone()).truncate());

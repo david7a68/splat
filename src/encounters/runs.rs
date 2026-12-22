@@ -546,11 +546,7 @@ impl Encounters {
     ) -> Result<(), String> {
         self.read_now()?;
         let snapshot = self.snapshot.as_ref().ok_or(STILL_READING)?;
-        let mut draft = Encounter::new();
-        let party = snapshot.creatures.iter().filter(|creature| creature.party);
-        draft
-            .rows
-            .extend(party.map(|creature| Row::slot(creature.id, "party")));
+        let mut draft = Encounter::for_party(snapshot);
         if let Some(id) = fight.creature {
             let mut row = Row::slot(id, "enemies");
             if fight.npc {

@@ -78,16 +78,8 @@ impl Row {
     }
 
     pub fn side_now<'a>(&'a self, group: &'a str) -> &'a str {
-        let own = if self.side.is_empty() {
-            group
-        } else {
-            &self.side
-        };
-        self.overrides
-            .get("side")
-            .and_then(Value::as_str)
-            .unwrap_or(own)
-            .trim()
+        let changed = self.overrides.get("side").and_then(Value::as_str);
+        changed.unwrap_or_else(|| self.base_side(group)).trim()
     }
 
     /// The side under the row's changes.
@@ -623,6 +615,15 @@ impl Encounter {
         Self::of(id, source, "New encounter", setup, "")
     }
 
+    /// A new encounter with the party in its roster.
+    pub(super) fn for_party(snapshot: &Snapshot) -> Self {
+        let mut draft = Self::new();
+        let party = snapshot.creatures.iter().filter(|creature| creature.party);
+        let rows = party.map(|creature| Row::slot(creature.id, "party"));
+        draft.rows.extend(rows);
+        draft
+    }
+
     pub(super) fn open(root: &std::path::Path, path: &str) -> Result<Self, String> {
         let (text, entry) = read_note(root, path, "encounter")?;
         let setup = setup_of(&entry, Plan::FIELD)?;
@@ -646,7 +647,7 @@ impl Encounter {
 
     pub(super) fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {
         self.groups_read = true;
-        for group in snapshot.groups.for_encounter(self.id) {
+        for group in snapshot.groups.of(Some(self.id)) {
             match Doc::open_group(root, &group.path, Some(snapshot)) {
                 Ok(draft) if draft.id == group.id && draft.belongs_to(self.id) => {
                     self.groups.push(draft);
