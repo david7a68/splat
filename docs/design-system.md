@@ -2855,125 +2855,138 @@ change; results explaining which entry an encounter will use are Small muted tex
 
 ## Campaign
 
-The header counts the package entries in use: `41 package entries available`, or `after saving` while
-edits wait. `Reload from disk` stands last in the header of the Packages tab while the choices are
-clean.
+The header counts the package entries in use: `41 package entries available`, or `after saving` while edits
+wait. `Reload from disk` stands last in the header of the Packages tab while the choices are clean.
 
-On Packages, `Save selections` stands directly below the tabs, before notices, the review and the lists,
-and stays in view. The notices, the review and the content issues share one scroll area above the lists.
-The package list and its entries take the height below them, and each scrolls in its own column. Results
-go to the pane's footer, so no result moves the save row or the lists. The footer shows a failed Save, the results
-newest first, then each chosen package that Splat cannot find. A page with no lists to show (the load
-failed) puts its error at the top, where an empty state starts. A blank page with its only message at the
-bottom looks as if it did not load.
+On Packages, `Save selections` stands directly below the tabs, before notices, the review and the lists, and
+stays in view. The notices, the review and the content issues share one scroll area above the lists. The package
+list and its entries take the height below them, and each scrolls in its own column. Results go to the pane's
+footer, so no result moves the save row or the lists. The footer shows a failed Save, the results newest first,
+then each chosen package that Splat cannot find. A page with no lists to show (the load failed) puts its error
+at the top, where an empty state starts. A blank page with its only message at the bottom looks as if it did not
+load.
 
-**Content issues.** Show one fold with the count (`3 content issues to repair · 1 affected encounter`).
-A missing entry counts once, whatever number of notes need it. Open the fold when a file cannot be read or
+**Content issues.** Show one fold with the count (`3 content issues to repair · 1 affected encounter`). A
+missing entry counts once, whatever number of notes need it. Open the fold when a file cannot be read or
 `Campaign.md` has a fault, and keep the DM's choice after that. Each issue offers its repair, and each repair
-opens the file in Library, at the line that holds the link (`Repair Bridge Ambush in Library · line 14`). Campaign has no
-second editor. The inspiration rule offers `Choose in Rules and runs`. List the affected encounters below; each opens in
-Lookup.
+opens the file in Library, at the line that holds the link (`Repair Bridge Ambush in Library · line 14`).
+Campaign has no second editor. The inspiration rule offers `Choose in Rules and runs`. List the affected
+encounters below; each opens in Lookup.
 
 **A missing file or folder is a warning.** For a missing campaign folder, show its path once, with
 `Choose the new folder…` and `Create campaign folder`. For a missing `Campaign.md`, `Write Campaign.md again`
-writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default packages.
-Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and `Try again`.
+writes the copy that Splat last read. With no copy, `Write a new Campaign.md` makes one with the default
+packages. Both have Undo. When `Campaign.md` cannot be read, offer `Repair Campaign.md in Library` and
+`Try again`.
 
-**The choices.** A package row shows the box, the name and the count. The box includes the whole package, the name shows its
-entries. Only a whole package has a full tick and `All chosen · 2,065 entries`. When the DM ticks every entry one
-by one, the box stays mixed and the row says `6 of 6 chosen`: a whole package also takes future additions, a list of entries does
-not. Count required entries separately (`5 of 6 chosen · 1 required`). They stay ticked and locked and name the notes
-that need them (`needed by Old Tower`). The package's heading holds `Choose whole package` and `Clear whole package`. These
-change the whole package, also with a search. The heading then counts the matches.
+**The choices.** A package row shows the box, the name and the count. The box includes the whole package, the
+name shows its entries. Only a whole package has a full tick and `All chosen · 2,065 entries`. When the DM ticks
+every entry one by one, the box stays mixed and the row says `6 of 6 chosen`: a whole package also takes future
+additions, a list of entries does not. Count required entries separately (`5 of 6 chosen · 1 required`). They
+stay ticked and locked and name the notes that need them (`needed by Old Tower`). The package's heading holds
+`Choose whole package` and `Clear whole package`. These change the whole package, also with a search. The
+heading then counts the matches.
 
-In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To untick one entry of a
-whole package turns it into a list of entries and says that future additions are not included. Each bulk change has one Undo for
-that package, until the next edit of it. A wide list shows the source path within two reading measures of the
-name.
+In the entry list, a click on a name or Enter opens Lookup, and Space or the box changes a choice. To untick one
+entry of a whole package turns it into a list of entries and says that future additions are not included. Each
+bulk change has one Undo for that package, until the next edit of it. A wide list shows the source path within
+two reading measures of the name.
 
-`Included automatically` stands last in the package list. It holds the requirements that the DM did not choose. A name
-opens Lookup, and the row's menu opens the notes that need it.
+`Included automatically` stands last in the package list. It holds the requirements that the DM did not choose.
+A name opens Lookup, and the row's menu opens the notes that need it.
 
-`Add package…` stands beside the Packages heading and opens Manage packages in Library. A Library draft blocks it.
+`Add package…` stands beside the Packages heading and opens Manage packages in Library. A Library draft blocks
+it.
 
-When `Campaign.md` changes under a selections draft, Save waits: `Package selections changed on disk. Review your
-selections, then discard them to see the file.` Discard has Undo while the file holds the same choices.
+When `Campaign.md` changes under a selections draft, Save waits:
+`Package selections changed on disk. Review your selections, then discard them to see the file.` Discard has
+Undo while the file holds the same choices.
 
-**The review of imported entries.** List the changes that can apply first, each with a tick, then those on hold with their reasons.
-A change on hold opens its file in Library when the check knows it. `Select all` and `Clear all` act on every available change.
-Each list scrolls in place, so Apply stays in view. Say what Apply does above the rows. Beside Apply, say
-`Saving selections leaves these changes for review.` or why it is blocked. With every row on hold, leave Apply out. After an
-Apply that wrote only in part, name each change that did not finish. The rail counts the available changes (`4 to review`), and its count opens Packages. The Campaign
-link opens the last tab in use.
+**The review of imported entries.** List the changes that can apply first, each with a tick, then those on hold
+with their reasons. A change on hold opens its file in Library when the check knows it. `Select all` and
+`Clear all` act on every available change. Each list scrolls in place, so Apply stays in view. Say what Apply
+does above the rows. Beside Apply, say `Saving selections leaves these changes for review.` or why it is
+blocked. With every row on hold, leave Apply out. After an Apply that wrote only in part, name each change that
+did not finish. The rail counts the available changes (`4 to review`), and its count opens Packages. The
+Campaign link opens the last tab in use.
 
 ### Packages
 
 Campaign's `Add package…` focuses Package folder. Library's Manage packages focuses Name. Manage packages holds
-three groups: Add a package folder, New package, and Registered packages, each with Unregister. New packages go beside the last
-registered package until the DM types or browses for another parent folder. The line at Create says the full destination
-(`Will create …`) or why it is blocked. Creating a package opens its first entry form. Discard in New package has Undo.
+three groups: Add a package folder, New package, and Registered packages, each with Unregister. New packages go
+beside the last registered package until the DM types or browses for another parent folder. The line at Create
+says the full destination (`Will create …`) or why it is blocked. Creating a package opens its first entry form.
+Discard in New package has Undo.
 
-**A copied package folder** has the ID of the original, so `Add folder` is blocked: `Register it as a new package to add it.` The
-warning names the original and offers `Register as a new package`. That form takes the use box, the new name and `Register`.
-Start the use box off when the original is in use. The help says what the choice means for this campaign. Cancel keeps the typed name.
-Register writes new package and entry IDs, with one Undo for all files: `Registered “Ashen Reaches”, with every entry
-chosen for this campaign.` The result also offers `Use the copy in encounters`, which keeps roster names, counts and
-changes and has its own Undo. Undo of the registration refuses while a campaign uses the package, and names that campaign.
+**A copied package folder** has the ID of the original, so `Add folder` is blocked:
+`Register it as a new package to add it.` The warning names the original and offers `Register as a new package`.
+That form takes the use box, the new name and `Register`. Start the use box off when the original is in use. The
+help says what the choice means for this campaign. Cancel keeps the typed name. Register writes new package and
+entry IDs, with one Undo for all files: `Registered “Ashen Reaches”, with every entry chosen for this campaign.`
+The result also offers `Use the copy in encounters`, which keeps roster names, counts and changes and has its
+own Undo. Undo of the registration refuses while a campaign uses the package, and names that campaign.
 
-**A package that Splat cannot find** keeps its last known name. Show one warning in Campaign's footer that says where it was, and
-names up to three notes that need its entries, then a count. Splat searches beside the known package folders. One match gets `Use this
-folder` first, and an unregistered package gets `Register it again`. `Find the folder…` starts beside the old folder and checks the
-ID: `The folder <folder>/ holds a different package. Choose the folder that holds Ashen Marches.` `Remove from this campaign`
-comes last and waits while choices are unsaved. Recovery and removal have Undo. Only Technical details shows the ID.
+**A package that Splat cannot find** keeps its last known name. Show one warning in Campaign's footer that says
+where it was, and names up to three notes that need its entries, then a count. Splat searches beside the known
+package folders. One match gets `Use this folder` first, and an unregistered package gets `Register it again`.
+`Find the folder…` starts beside the old folder and checks the ID:
+`The folder <folder>/ holds a different package. Choose the folder that holds Ashen Marches.`
+`Remove from this campaign` comes last and waits while choices are unsaved. Recovery and removal have Undo. Only
+Technical details shows the ID.
 
-Unregister keeps the files: `Unregistered “<package>”. Its files stay in <folder>.` It says how many campaigns lose its entries. Its Undo
-checks that the folder still holds the same package.
+Unregister keeps the files: `Unregistered “<package>”. Its files stay in <folder>.` It says how many campaigns
+lose its entries. Its Undo checks that the folder still holds the same package.
 
-**A broken or deleted manifest** leaves the entries available. Campaign lists it as a content issue with `Open <package> in Library`.
-Library offers `Write the manifest again` for a missing file and `Replace with a basic <file>` for one that cannot be read, and warns that
-other fields will be dropped. Both keep the registered ID and have `Undo write <file>`.
+**A broken or deleted manifest** leaves the entries available. Campaign lists it as a content issue with
+`Open <package> in Library`. Library offers `Write the manifest again` for a missing file and
+`Replace with a basic <file>` for one that cannot be read, and warns that other fields will be dropped. Both
+keep the registered ID and have `Undo write <file>`.
 
 ### Rules and runs
 
 This tab and [Link and folder](#link-and-folder) each use one scroll pane and `kit::FormLayout`: two equal
 columns when each has room for a reading measure, else one column in the same reading and Tab order.
 
-`Save run settings` stays above the scrolling fields. Group initiative and inspiration first, then Difficulty and
-House rules in play. Show the inspiration choice only when the packages have more than one rule. Under Difficulty, say `Using the campaign party` or `No campaign party`
-above `Use a fallback party`. The fallback applies only without a campaign party, but the DM can edit it at any time.
-Its steppers stay visible and disabled while the box is off, and keep the last size and level when the DM switches it
-off and on. While it is on, both numbers must be valid to save.
+`Save run settings` stays above the scrolling fields. Group initiative and inspiration first, then Difficulty
+and House rules in play. Show the inspiration choice only when the packages have more than one rule. Under
+Difficulty, say `Using the campaign party` or `No campaign party` above `Use a fallback party`. The fallback
+applies only without a campaign party, but the DM can edit it at any time. Its steppers stay visible and
+disabled while the box is off, and keep the last size and level when the DM switches it off and on. While it is
+on, both numbers must be valid to save.
 
-Say once above the fields why the page is locked. Choices in `Campaign.md` that Splat could not read show above both
-columns, and Save replaces them. When the file changed the same rule after the DM's edit, Save waits for
+Say once above the fields why the page is locked. Choices in `Campaign.md` that Splat could not read show above
+both columns, and Save replaces them. When the file changed the same rule after the DM's edit, Save waits for
 `Keep my changes` or Discard. The reason that a house rule note cannot be made stands beside its button.
 
 ### Link and folder
 
-The first column holds the campaign's name and folder with `Edit details`, then D&D Beyond, then Session folder. The
-second holds the folders for runs, encounters and groups. Technical details comes after both. Each block has its
-heading with its state and one action, its field with help, its save row, and its own messages below. So a
+The first column holds the campaign's name and folder with `Edit details`, then D&D Beyond, then Session folder.
+The second holds the folders for runs, encounters and groups. Technical details comes after both. Each block has
+its heading with its state and one action, its field with help, its save row, and its own messages below. So a
 refusal or a warning never moves the field that it is about.
 
-`Edit details` replaces the campaign block with the details form. It holds only the open campaign.
-Ctrl+S saves the form that has the focus. Only the form that owns the key has a primary Save. An unsaved folder or
-rule leaves the other forms open, but the campaign cannot change until the DM saves or discards it.
-A fight locks the page, with the one act that ends the lock: `Pause the fight` for a live fight, `Close the fight` for setup and results.
+`Edit details` replaces the campaign block with the details form. It holds only the open campaign. Ctrl+S saves
+the form that has the focus. Only the form that owns the key has a primary Save. An unsaved folder or rule
+leaves the other forms open, but the campaign cannot change until the DM saves or discards it. A fight locks the
+page, with the one act that ends the lock: `Pause the fight` for a live fight, `Close the fight` for setup and
+results.
 
-Every folder field has Browse, which fills the field and leaves the change unsaved. A folder inside the campaign shows as a
-relative path. The encounter and group folders must stay inside the campaign and outside Campaign Package. They apply to new notes and copies;
-Splat moves no existing note, so the help reminds the DM to update path links after a move by hand.
+Every folder field has Browse, which fills the field and leaves the change unsaved. A folder inside the campaign
+shows as a relative path. The encounter and group folders must stay inside the campaign and outside Campaign
+Package. They apply to new notes and copies; Splat moves no existing note, so the help reminds the DM to update
+path links after a move by hand.
 
-**Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost: `If you save without
-moving, Splat no longer shows these files.` The run folder does the same for saved runs, with unreadable files and
-other campaigns' runs counted apart. The Save of that folder waits, disabled, and the warning below it offers the two choices: `Move files
-and save` or `Move runs and save`, and `Save without moving`. So a second press where Save was never moves files.
-A move of runs copies only verified runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals. It says before the
-press that it has no Undo.
+**Files that a change leaves behind.** A new session folder counts what the old one keeps and says the cost:
+`If you save without moving, Splat no longer shows these files.` The run folder does the same for saved runs,
+with unreadable files and other campaigns' runs counted apart. The Save of that folder waits, disabled, and the
+warning below it offers the two choices: `Move files and save` or `Move runs and save`, and
+`Save without moving`. So a second press where Save was never moves files. A move of runs copies only verified
+runs of this campaign, replaces nothing, saves the setting, and then removes the unchanged originals. It says
+before the press that it has no Undo.
 
-**D&D Beyond.** The link applies at once and has Undo. The picker names two campaigns with one name apart and says why one is
-blocked. Splat reads the campaign list when the block first shows. While signed out, show `Not connected`, the saved name and a link to
-Settings.
+**D&D Beyond.** The link applies at once and has Undo. The picker names two campaigns with one name apart and
+says why one is blocked. Splat reads the campaign list when the block first shows. While signed out, show
+`Not connected`, the saved name and a link to Settings.
 
 ## World
 
@@ -3796,591 +3809,163 @@ Table warnings name the affected part. Show the marker key on hover.
 
 ## The encounter ledger and editor
 
-The Encounters page, the encounter editor, the group editor, the creature pane and Rules and runs each have one message
-footer (`Footer`). The page's footer holds its kept results with their Undo (a discarded draft, a deleted run, a removed
-group or encounter), newest first, then its errors, then the run folder's warning. The editor's footer holds the
-discard's result, a group taken from the encounter, the roster replacement's result, then Save's reason (the last
-refusal, an empty group), then the encounter file's flags as typed faults: an unread roster row in the error tone,
-any other flag a warning, the last one with the file's line (path, `Edit in Obsidian`, `Show file`). The creature
-pane's footer holds Save's refusal; its body fills the room under the heading and actions (the creature's text is
-an editor as tall as its room). The group editor's footer holds the discard's result and the
-member results with the newest first, then Save's reason, then the file's warnings. Rules and runs gives its form to its pane
-(`Footer::pane_then`): the footer starts `S` below the form while the form fits, and is pinned at the tab's bottom only
-when the form scrolls. Its messages are read from their owners after the form's acts, so the frame of an edit, a
-Discard or a failed Save already shows what that act left. It holds the discard's result, then the reasons: the unread
-choice's warning with its file line, and last an act's error, so a failed save never moves the choice the DM pressed.
-The run folder's block on Link and folder holds its own messages in the same order: its discard's result, the folder
-move's warning with its two choices (it is why Save run folder waits), and last its commit's answer. Faults that belong to one
-row, member or field stay there.
+Encounters has a list on the left and the chosen file on the right. Each pane scrolls on its own, and the
+splitter keeps the width that the DM chose. When both panes do not fit beside each other, the details go below
+the list. One footer below both panes holds the results with their Undo and the fault of the run folder with
+`Edit run folder`. The header holds New encounter, New group and Reload from disk.
 
-Encounters has a list on the left and the selected file on the right. Each pane scrolls on its own.
-The splitter keeps the width the DM chose. Size the side panel from the space beside the rail.
-Use its minimum width when that keeps both panes side by side. With less room, the details
-sit below the list. A short list takes only the height of its rows, up to half the available
-height. The header holds New encounter…, New group… and
-Reload from disk, in that order. One footer holds the results and Undo across both panes.
-Call the saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
+Call a saved fight a fight in controls, messages and help. Keep the names of files, folders and settings.
 
-Keep the Ready to run, Groups and History tabs below the search. Show each nonzero match count
-and remember the selected file on each tab. In progress starts Ready with Resume fight on each paused fight. In Groups and History, collapse several paused fights into one link to Ready. Keep file warnings visible.
-Omit it when empty. Separate it from the selected tab’s rows with a rule and `L` of space.
-Groups keep their encounter headings and label the XP column once above all groups. When encounters share
-a name, Ready, the group headings and their details show the same folder or file as Belongs to.
-History keeps its session headings. A run folder fault gives both reasons even with History closed.
-In progress gives the file warning and Show file once. History refers to the same unreadable
-file by name. Leave it out of both fight counts.
+**The list.** Fights in progress come first: they show on Ready to run, and on the other two tabs several of
+them fold into `Show 3 fights in progress`. Below them stand the rows of the tab: Ready to run, Groups or
+History, each tab with its number of matches. Each tab keeps its chosen row and its place. A saved fight that
+Splat cannot read stays under In progress with its file, and History names it once. When two encounters have the
+same name, each shows its folder or file everywhere it is named.
 
-The search finds encounters, groups and fights by name in any case. It reads the name index and selects
-a tab with matches when the current tab has none. Escape in the field and Clear empty the search
-and return to the starting tab unless the DM chose a tab during that search.
-The list keeps its scroll position for each tab and search. It draws the rows in view and keeps the
-scroll bar's lane. XP lines up at the right, followed by difficulty or the group count and the menu.
-A ready fight linked from a plan says where, for example `Planned in Sessions 4 and 7`. Link each plan
-by session ID in the details. If two plans share a session number, show the total number of sessions
-in the list. Add the relative file path to each repeated number in the details and the menu.
+The search finds encounters, groups and fights by name. It opens the first tab with a match when the open tab
+has none. Clear returns to the tab where the search began, unless the DM chose a tab in the meantime.
 
-Select a row anywhere on its name or facts. The Edit button opens the editor.
-Give a Ready row a separate Start fight button. The arrows move the selection by file, past headings,
-reasons and unread files. Enter resumes a paused fight, returns to an open fight, edits an encounter
-or group, or shows a past fight’s log. Ctrl+Enter starts the selected Ready fight from the list or
-its search field. Show Ctrl+Enter on Start fight and Enter on Edit encounter in the Ready pane and
-row menu. Shift+F10 and the row’s menu use the same commands.
-Keep the menu inside the list, clear of the scroll lane and splitter, even when
-the panes stack. Delete removes the file when its menu allows it. The selected row has a mark and a
-fill. The detail pane starts at the top when the selection changes. It shows the full name, actions,
-roster by side, Read-aloud and notes and loot from the saved note. Fit side tables beside
-one another when there is room. Use the same counts in the list and pane. Combine matching
-creatures on the same side and keep distinct changes and notes separate. Omit single counts and
-skip CR for a side where no one has one. Keep the source loot link in view when Lookup changes
-the layout. Leave `XS` between the preparation and the
-scroll lane. A run labels these as encounter preparation.
-The saved note gives the preparation, and only the run gives the state of play. The group's pane
-holds its member faults and repairs. Both panes say `Check members` when part of a group can join.
-They say `Cannot join` only when the whole group is blocked. Each member appears on its effective side.
+A click selects a row, and the row holds buttons for Start and Edit. The arrows move from file to file, past
+headings and unread files. Enter resumes a paused fight, returns to the open one, edits an encounter or a group,
+or shows the log of an ended fight. Ctrl+Enter starts the chosen Ready encounter, also from the search.
+Shift+F10 opens the row's menu. A blocked Start says why in the row and in the details.
 
-An encounter with an unfinished run appears in In progress. History offers Continue fight
-or its reason before the log opens. Distinguish starting a new fight from continuing the old one.
-Open log and rewards below the facts. Keep Edit and the other actions in the pane’s menu.
-Put Start fight first in the Ready row menu. Keep Delete last, below a rule. When Ready is empty,
-point to History if it has played encounters. For a retired encounter, `Keep in Ready` writes the
-option in one step, leaves History open and offers Undo while the file still matches. The option keeps an
-encounter in Ready during and after a run. During a run, Start fight is blocked with a reason to
-resume from In progress. The option explains itself on hover. The Ready tab counts all Ready rows,
-including these repeatable fights. The menu always has `Delete encounter`. While a saved fight
-names the encounter, the reason reads `Its saved fights keep it. Delete them first.`
-Ready rows name creatures. Use the roster’s row count to block Start for an empty roster in Ready
-and History with `Add participants first.` The selected pane gives the reason `This fight is open.`
-with the link `Back to fight` or says `This fight is unfinished.` Keep the full reason on hover.
-End each blocked reason that is a sentence with a full stop.
+A ready encounter that a plan links says where (`Planned in Sessions 4 and 7`), and the details link each
+session. An encounter with an unfinished fight waits: `This fight is unfinished. Resume it in In progress.`
+`Keep in Ready when played` keeps an encounter in Ready beside its fight, and History offers `Keep in Ready` for
+one that left.
 
-Paused rows show Setup · Paused or Round 2 · Paused and Resume fight. Start the detail line with
-the fight icon. Put the save time before the last action and let the details wrap. Open rows use
-status links Setup or Round 2 with the save time below. Every unsaved-draft status in the rail
-(`Encounter draft`, `Group draft`, `Creature draft`, `Run settings draft`, `Library draft`, `World draft`, `World repair
-draft`, `Package selections draft`, `Session folder draft`, `Run folder draft`, `Encounter folder draft`, `Group folder draft`,
-`Campaign details draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
-tab, that holds the draft.
+Duplicate writes a new note with a new ID and the next free name. It takes the roster, the loot and the text,
+but no saved fight, and says how many groups stayed with the original. Delete is blocked while a saved fight
+needs the encounter: `Its saved fights keep it. Delete them first.` The Undo of both checks the disk first and
+refuses when the file changed, when a saved fight uses the copy, or when the ID or the path is in use again.
 
-**Encounter difficulty** (F1) is passive words at the end of a line that exists: `Low`, `Moderate`, `High` or
-`Above High`, from `difficulty::Scale::weigh`, the one computation. It compares the XP of every creature against
-the party with the party's budget from the campaign's rules (`splat_rule/parameters/per_character_xp`). The word
-is in the line's own type in `text`; its numbers and separators are `muted`; it has no icon and no state colour,
-because a colour would be a verdict. Its hover and accessible description give the budgets: `Budget for 5 at
-level 3: Low 750 · Moderate 1,125 · High 2,000` (`at levels 3 to 4`; `for the party of 5` when the roster has no
-character). Whom it weighs is one choice (`Scale::weighed_party`): the roster's characters; with none, the
-campaign's party; with no party at all, the party that Campaign → Rules and runs states under **Difficulty**
-(`Use a fallback party`, N characters at level L, saved as `splat_weigh_for_characters`
-and `splat_weigh_for_level`), which the hover names
-`for a stated party of 4`. It has one form on every line that shows it (`Rating::parts`, drawn with `difficulty::append_form`):
-`XP 1,050 · Moderate (up to 1,125)`. The number in brackets is the word's limit; `Above High` has none
-(`XP 2,400 · Above High`). In the editor the Enemies heading shows the number of creatures and the same rating. Keep the rating above the scrolling roster or in the narrow tab row.
-Use NumeralLarge for known XP and Heading for the difficulty. Give the budget its own muted line below.
-For a partial total, use Small and give the known XP and missing count, such as `XP 400 · 1 creature has unknown XP`.
-Below 760 px the tab row ends at its right with the rating. The selected Ready encounter and a planned fight’s row show
-the same form. The list puts XP and the word in separate columns. In a narrow list, give the
-name two lines and leave the difficulty word to the pane. Where a line
-has no room (Q-s), `5 party` goes first (it is the same on every row),
-then the limit (`XP 1,050 · Moderate`), then the XP number, then the creature summary from its end, by whole facts
-and members (`Cinder Tyrant, … · High`): the row answers "what can I run?", so the creatures stay longest. The
-row's hover and its accessible name keep the whole line. A fight with no word because an input is not known says
-`XP not known` in the word's place (`Difficulty::form`). R31: the reason drops its names only when every creature
-that the line still shows lacks its XP; then the line already says whose (`Nameless Thing · XP not known`).
-When a creature with a known XP is shown beside them, the reason keeps the names of the missing ones (`Wolf,
-Nameless Thing · XP not known: Nameless Thing`): saying whose input is missing is worth the repeated name. When
-the summary has given way and no longer shows a missing creature, the reason names it. "Shows" is decided by the
-member's identity (the name it is called by: a renamed `Shade (as Nameless Thing)` is `Shade`), never by parsed
-words; facts such as `Changed` are not creatures. The Ready row and the plan row use the one rule
-(`Missing::unsaid`).
-With no table or no party, or nothing against the party, the line is as before. A row with an unfinished run shows
-no word. Arrivals names what the XP is for: a group's heading says its side, its member count, then `Fight after:
-XP 450 · Low`, the fight once the group joins (`Enemies · 3 members · Fight after: XP 450 · Low`, the order of the
-Encounters list and the plan). R1: every group that can join says `Fight after`, also a group of allies and a fight
-with no word (`Fight after: XP not known: Ghost of the Mill`); with no form at all the heading says the group's own
-XP after its count instead. `Fight after` and its word never give way: the limit goes first, then the member count,
-then the side, then the XP number, through the one difficulty line (`difficulty::Line::fight_after`); the heading
-never adds a line. The answer is worked out when the encounter, the saved sheets or the rules
-change, and when the editor's draft changes; never on a frame with no change.
+**The details.** An encounter or a group shows its actions, its roster by side with CR, HP and AC, its text and
+its loot. A creature opens in Lookup. A group names each member that cannot join, and says `Cannot join` only
+when none can. An ended fight shows its final state, read-only. Its log and rewards open below. `Continue fight`
+or its reason shows before the log, so the DM can tell it from `Start another fight`.
 
-A Ready row's menu has `Duplicate` after Edit encounter: a new note in the encounter folder with a new id and the next
-free name (`Bridge Ambush copy`, then `Bridge Ambush copy 2`), with the roster, loot and text, and none of its saved
-runs or History. If groups belong to the original encounter, the result says how many stayed there.
-The name and the file are chosen together: a name that an encounter has, or whose file is there, takes
-the next number. The copy is made as Copy to campaign makes one (`content_workspace::fresh_copy`, the one list of what
-a copy does not keep): no key, not `Keep in Ready when played`, and `\n` line endings. The copy opens, and its result, `Made Bridge Ambush copy from Bridge Ambush.` with `Undo copy
-encounter Bridge Ambush copy`, shows in its editor and in the list. The copy owns its result by its id: another
-Duplicate keeps it, and it ends with its Undo, a reload of the campaign, or a read that no longer finds the copy. Undo
-removes the copy only while it holds the bytes Duplicate wrote, its editor has no changes, and Delete encounter would act on it
-(`list::removal_blocked`, the one test for both: a saved run of the copy keeps it); otherwise it says why and removes
-nothing.
+**Difficulty.** Show the rating as plain words at the end of a line that exists:
+`XP 1,050 · Moderate (up to 1,125)`. It has no icon and no colour, because a colour would be a verdict. The
+number in brackets is the limit of the word. `Above High` has none. The hover gives the budgets:
+`Budget for 5 at level 3: Low 750 · Moderate 1,125 · High 2,000`.
 
-A Ready row's menu has `Delete encounter` after Duplicate. In the detail pane, Edit sits beside the menu,
-which holds only Duplicate and Delete encounter. A saved fight can block deletion.
-Give the reason on the action. After deletion, name the encounter or group in the result.
-Its Undo restores the file only when no other file has its path. Each removed note owns its result and its Undo, until that Undo, a reload of the
-campaign, a new removal of that note, or a read that finds its id or its path in the campaign again (a sync
-put it back, or moved it): a removal of another encounter or group never ends it. The Undo reads the
-campaign first and writes nothing when the note's id or path is in use. A plan line that linked it gets no row, and its link in the note has the
-hover `Not found in this campaign`.
-
-Selecting an ended fight shows the read-only final state. When Start another fight is blocked, name that action beside its reason and offer Edit encounter. Keep HP aligned after names and
-wrap conditions when needed. Keep the Log and rewards toggle, Start another fight and menu on one
-line. The toggle adds the rewards below the final state, then the combat log. Whole run from a plan
-opens that expanded view. The live fight stays open. Reward actions write to the session note.
-
-Show `Rewards` in place of the session name when the detail already names that session.
+`difficulty::Scale` is the one computation. It weighs the creatures on hostile sides against the characters on
+the roster. With none there, it takes the campaign's party, and then the fallback party of Campaign → Rules and
+runs. The hover says which one. When an input is missing, say so in the place of the rating and name the
+creature: `XP not known: Nameless Thing and 1 more`. The heading of the roster gives the XP that is known:
+`XP 400 · 1 creature has unknown XP`. Compute the rating when the draft, the sheets or the rules change, never
+on an unchanged frame.
 
 ### Rosters and search
 
-Party starts folded. Its button shows the member count and the level range when all levels are known.
-Opening it shows each row in its saved place. Keep faults, changes and open forms visible when folded.
-Count each creature on its effective side, including a side set in Changes. For a custom side, show
-`All members of Night watch are hostile to the party` below the side picker, using the side’s name. It starts checked. The choice applies to the whole side
-in the encounter or group. A group supplies the choice only for a side new to the encounter or run.
-Count Enemies and custom sides hostile to Party for difficulty and XP, including survivors and awards.
-A neutral creature keeps its row and turn. The group’s own XP still describes all its creatures.
-If there is a third side,
-use Other participants for the total outside the party. Keep each existing row, count and changes
-even when two rows have the same name. Keep read-aloud text and notes in one field.
+Party is one fold with its member count and levels. A party row that is changed or has a fault shows while the
+fold is closed. Enemies follow. When a creature on the roster has another side, the heading says
+`Other participants` and counts all of them.
 
-Choose for this campaign adds the selected package entry to campaign search. Show the result, any refusal and Undo package choice here. Add remains a separate step.
+A creature's side is one of the campaign's sides or a name that the DM types (`Other…`). A side of the DM's own
+offers `All members of Night watch are hostile to the party`. The choice holds for the whole side. A neutral
+creature keeps its row and its turn but adds no XP.
 
-The three Add participants tabs each keep their own words and focus their search when selected.
-Enter in either editor’s name field opens the Add pane and focuses its search, even under tabs.
-A healthy group has a Members button. A partial group offers Who can join with a warning
-and identifies who needs repair before Add. For later keeps the roster
-as the destination. Number new groups when their default name is taken. Use the card number to tell equal names apart
-in the destination picker, the current target and Lookup. Lookup’s Add command and drag label name
-the destination, including a group in a plan. The destination picker checks the current target. Creatures keeps the search, filters (including Habitat),
-sorting and the repair actions. Groups searches saved groups available to any encounter. Put eligibility below the controls and open the member list directly under that row. Keep Add in place.
-Let a group name wrap above its actions when they cannot share a line. Add copies the members
-that can join to the starting roster with their sides, counts and changes. Preview the resulting
-starting difficulty. Say which sides take a different relation to the party in this encounter.
-For later makes an editable copy of the complete group for this encounter. Repair missing members before
-copying. Undo copy and Undo add act independently. Editing, removing or saving the copy ends its Undo.
-This includes a member’s pending reward or effect. Before a group moves to another encounter or
-becomes shared, finish or clear that group's pending choices. Other groups keep their own choices.
-The copy keeps the group’s notes and changes and does not affect starting XP. Both actions
-leave the original group available to other fights. Party lets the DM add one missing member or the whole party. Enter only adds. The separate Remove control uses the same Undo as the
-roster menu. The other tabs leave the creature query and filters intact. Group editors show only the creature finder.
+**A row** shows its count, its name, then side and stats, and last its fault or its `Changed` link. Edit and the
+menu stand at the right edge. Drag a row, use the menu or press Alt+Up and Alt+Down to move it. The menu also
+has Open in Lookup, Duplicate, `Make it yours` (a package creature) or `Edit creature` (the campaign's own), and
+Remove. A party member counts once and has no Duplicate.
 
-In both editors, Add, Enter and a drop increase the last row’s Count when it has the same
-creature on the same side in the same roster or group. Start a row for a different creature,
-a full Count, a named NPC, or a row with its own changes, starting values, controller,
-initiative group or copy in progress. The result menu offers `Add as a separate row` by right-click or Shift+F10.
-Never combine existing rows. A saved group’s Add keeps its members and counts together as prepared.
-Start fight gives each creature its own state and uses the campaign’s initiative rule.
+**Add participants** has three tabs. Creatures searches by name and details, with filters and three orders: Name
+(Best match while the DM searches), CR and Recent. Hover over Add, or focus it, to see the fight after it:
+`After adding Wolf · XP 450 · Low`. Groups adds a shared group to the roster, or copies it `For later` as a
+group of this encounter. Party adds one member or all. Words typed on Groups or Party clear when the tab
+changes. The search of creatures stays. The group editor shows only the creatures.
 
-Add, Enter and a drop leave `Added <name>.` with `Undo add <name>` in the editor footer. An encounter
-row owns its result. Add party and a saved group’s Add each have one Undo for the rows they added
-together. Give repeated groups’ Add results and Undo actions their current row numbers.
-A group member owns its Add. Adding one more to the last row also says `Count is now 2.`
-with the new count. Undo takes back only the increase or the added rows. Other rows and notes keep
-their edits. Changing or removing an added row ends that Add’s Undo. Save ends the draft’s results.
-Undo discard restores them with the draft. Adding a Library copy has its own Undo. It takes the row
-back and leaves the file for the Library’s Undo copy.
+Enter in the name field goes to the search. In the search it adds the active result. Add, Enter and a drop from
+Lookup raise the count of the last row when that row holds the same creature with nothing of its own
+(`Added “Wolf”. Count is now 2.`). `Add as a separate row` stands in the result's menu. Splat never joins two
+existing rows. When the encounter has groups, `Adding to the roster` chooses where new rows go, and Lookup names
+the same place.
 
-Creature stats use CR, XP, HP, AC in search, rosters and groups. Party rows use HP, AC. Label maximum HP in search and preparation. Show saved sheet totals with connection state and last read. NPC search keeps fixed
-CR, XP, HP, AC columns, then `NPC · as Guard`. NPC roster rows put `as Guard` last. The main source has no suffix;
-other sources and campaign-owned entries show source or Campaign, including roster rows; a search result shows
-it after the name, so the stats line keeps its room. Beside the filter, Name becomes Best match while searching. It puts exact matches first. CR puts the
-lowest rating first and unrated creatures last. Recent puts the last twelve creatures added in this
-window and campaign first, newest first. All orders keep approximate matches last. Align Add at
-the right edge, at least `L` after the widest facts. Reserve room after Add for Open in World only
-when a result needs it. Hover over Add or focus it to preview the named creature’s effect on starting XP and difficulty. Keep the preview clear of Add.
-A group target has no starting XP preview. A roster row’s inline Count
-works like a group member’s. Show each added or copied row. Keep Edit and the menu at the
-right edge. Duplicate gives its copy the keyboard. Drag the name or facts to move a row within
-its roster or group. Mark the drop before or after the destination. Menu moves, Alt+Up and
-Alt+Down move the same row and keep the keyboard on it. Look up both rows in the same draft
-when the move takes effect. When Edit opens a long form, scroll the name and Count into view
-with the first fields. When Replace opens a picker, show the picker even if the fault above it is long.
-Show the quantity once beside a Count control. With no control, a row of three says `3 × Wolf`.
-The roster tab, difficulty and summary count it three times.
-A party member counts once and has neither Count nor Duplicate. Reject repeated references to the
-same character before saving. Show starting and maximum HP together, plus temporary HP when set.
-Keep the starting and temporary fields with Maximum HP. A different draft
-starts with empty search. Names use text colour and underline on hover; a creature name opens its stat block,
-with Add as the one result button. Named NPCs say In roster after Add, in the same checked status as Party in
-roster (its check, word and colour). The Party tab shows all saved members and marks those already present In roster.
-The default search omits members already present until the DM searches by name. The search keeps its
-ranking until its words, filter, roster or campaign read changes, so a repaint ranks no creature.
+**A creature that cannot join** stays in the results with its reason: no maximum HP, an unreadable file, two
+files with one ID. The last one offers to make either file a separate creature, with Undo. A creature of a
+package that the campaign does not use offers `Choose for this campaign`. Add stays a separate step. An NPC
+joins with the stat block of its creature.
 
-Encounter and group searches include NPCs and add their usable stat block with the existing display-name
-override, without changing the saved encounter format. A missing NPC stat block stays visible with its name,
-blocked Add reason and Open in World repair. Unreadable package creatures retain filename and error line in
-the roster; Open in Library opens repair. A creature that two files claim says the short cause on its row,
-`Same entry in two files` (`Same note in two files` for a World note); the sentence with the file names is on the
-row’s hover and in the message the check gives. Deleted creatures keep their last known name or
-Missing creature, plus a warning such as `Enemies · Not found. Its package entry was deleted.`
-When Start refuses a deleted creature, shorten the row warning to `Missing creature`. Keep the
-explanation and `Replace missing creature` together in the footer. Only a deleted creature
-offers replacement. An unreadable creature offers repair in place of Edit. Use the same tone
-on the row and in the message.
-`HP not set` has the warning status (icon and words) in a search result, a roster row and a group member.
-An unreadable file is an error (the error icon and colour in the row), and a deleted entry is a warning. The
-check that finds the fault records its kind, and the message takes its tone from that kind, never from its
-words. A roster fault names the row as the DM sees it, `Row 2 (Cinder Wolf): …`, never its stored key or a
-stored field name. `Done` in a roster row's changes brings that row whole into view in the roster's column, the least
-scroll (`design::reveal`, owned by the draft). A Start fight that such rows refuse is answered with a `Refusal` (ruling M7) in the
-editor's footer, in place of the check's sentence: `No fight started from Bridge Ambush. The creature of the 2 Cinder
-Wolf rows was deleted. Choose replacements first.` (an unreadable creature's file:
-`… Splat cannot read the file of Cinder Wolf. Fix Cinder Wolf in Library first.`, which names the creature's Library
-entry, not a row's changed name; two files that claim the creature, a warning: `… Two files claim the creature Cinder
-Wolf. Fix Cinder Wolf in Library first.`; a creature whose package is not loaded, a warning, never "deleted": `… The
-package Ashen Marches of Cinder Wolf was not found. Add the Ashen Marches package in Campaign → Packages first.`;
-issue #530). Every other fault that Start's check finds is answered in the same form, each with its own typed
-cause in the editor's words and its step (`… The encounter has no name. Enter an encounter name first.`, `… The
-starting HP of the Cinder Wolf row must be a whole number, 0 or more. Change the starting values of the Cinder Wolf row
-in the roster first.`, `… A hostile side is missing. Repair this encounter in Library → Campaign only first.`;
-issue #530, item 4). It shows while the draft is the one
-Start checked and the check holds: an edit hides it, an Undo back to that draft shows it again, and a Save, another
-Start, a reload or another campaign ends it. Creatures of several unreadable files keep the check's sentence. Replacement search has Clear, a count, paging and a no-match message. Replace… uses the shared creature row with CR, HP, AC and Use. Replace all matching rows defaults to
-on and retains names and starting values, with one Undo. In a group's editor, Use says `Replaced Unknown creature
-with Ember Cultist.` with `Undo replacement` in the editor's footer, where Remove's result goes; the newest member result owns
-that line. Undo puts back only the creature, so later edits stay; a move or a removal ends it.
+A roster row keeps the last known name of a creature that is gone, and offers `Replace…`. The search there
+replaces one row or, by default, all rows with that creature, and keeps their names and starting values. A
+creature file that Splat cannot read offers its repair in place of Edit. A row that Splat cannot read stays
+above the table with its line and its file. The fight waits until the DM repairs or removes that row, and names
+the rows: `Choose replacements for the 2 Cinder Wolf rows before you save or start a fight.`
 
-`New creature`, a quiet action beside the heading in Add participants, makes up a creature that is in no package
-(T8): the creature pane opens in Add participants' place, headed `New creature`, with its name taking the keyboard,
-then Hit points, Armor class, Initiative (its bonus, `+2`) and CR (`2`, `1/4`). Its first Save writes it as this
-campaign's creature in `Creatures/` and adds it where Add puts a creature; its XP counts as any creature's does, from
-its CR. That Save leaves `Made creature <name>.` with `Undo make creature <name>`, owned by the creature's id, in the
-editor and in the list (a discarded encounter draft does not hide that the note is there). Its Undo takes the
-creature off the open roster and removes its note, only while the note holds the bytes the Save wrote, its form has
-no changes, and the open encounter's saved roster does not name it; otherwise it says why. A name that another entry
-has gets the warning Copy to campaign gives (`copy_dialog::name_taken_warning`, one rule for both) under the name,
-before Save. Hit points and armour class take the one check the run's Arrivals uses (`ad_hoc::hit_points`,
-`ad_hoc::armor_class`).
+**The creature form** opens in the place of the finder for `New creature…`, `Make it yours`, `Edit creature` and
+`Set CR`. Only `Save creature` writes the note and puts the creature in the row. A closed form leaves no file.
+The row that waits for a copy says `Copy goes here`. When that row is gone, the DM chooses `Use a new row`. Save
+writes only the fields that the DM changed, and writes XP and proficiency bonus with the CR. The Undo of a new
+creature removes its note, and refuses while an encounter or a group uses it.
 
-A roster row whose creature has no XP says `XP not known` in the warning tone on its second line, with the
-link `Set CR`: it opens the creature pane with its CR taking the keyboard (the link's hover names the file whose CR does
-not read). `Make it yours` and `Set CR` open a package creature the same way: as a draft of a campaign copy, headed
-`Copy of <creature>`. The roster marks the row with `Copy goes here`. Refer to that mark in the pane
-so a folded party does not affect the instructions. The copy follows the row’s key through moves and draft recovery. Undo discard
-for a copy belongs to that encounter, even when another encounter has the same rows. If its row is
-gone or holds another creature, Save creature waits for the DM to restore the row or choose `Use a new row`.
-Only `Save creature` makes the copy and puts it in that row or adds it as a new enemy. Closing the
-pane leaves no copy and the row as it was. The copy is work no file has yet, so its form says `Unsaved` from the start: Save makes it with no field changed, and `Discard creature changes` keeps its Undo. The focus is part of the open: a refused open (another creature has changes)
-changes no form, no focus and no text. On a creature that has a note, Save checks and writes only the fields the DM
-changed, so a value the reader accepts and the form does not show (`None`) stays. The pane's CR is saved with its XP
-and proficiency bonus (`1/2 (XP 100; PB +2)`), and keeps the challenge words the field does not show
-(`None (see the lair)` set to `2` is `2 (see the lair; XP 450; PB +2)`). `Discard creature changes` keeps the form
-whole, with `Undo discard of <name>`, until another creature form opens.
+**The layout.** Below 760 px of page width, the roster and the finder take turns under two tabs, with the rating
+beside the tabs. From there up, the finder stands at the right with a width that the DM can drag. When there is
+room for a third column, the text stands at the left of the roster and grows with its words up to a quarter of
+the window. Below that, the order is roster, groups, loot, text, Fight options. The two columns scroll together.
+The rating stays in view above them. With Lookup open, the page and Lookup share the width so that the roster,
+the finder and Lookup stay side by side.
 
-Roster rows and group members show the side first in the facts below the name. Use the same order
-for stats and put the Changed link last. Keep Edit and the menu together on the right.
-When several additions or moves have the same name, each Undo shows the current row number.
-A group’s name distinguishes rows in different groups.
-The names in saved preparation and Open in Lookup in both row menus open the source creature by ID. Menus hold ordering, duplication, Make it yours (a package creature) or Edit creature (the campaign’s
-own) and Remove. A menu choice’s
-reason (`Already last.`) or help line (`Edit a copy in this campaign.`) starts at the choice's words, after its
-padding and any icon. In a menu with any choice that has an icon (Move up, Move down, Remove), a choice without one
-keeps an empty icon slot, so every choice's words start at one x. The reason or help line ends that padding (`S`)
-before the menu's right edge: the menu asks for its width with
-both, so a long note keeps the right margin and wraps before it. A row menu opens below or above its button
-inside the pane that holds the button, never beside it over a splitter or scroll bar; while it is open, the pane
-keeps its button in view, also after the window shrinks. Side
-pickers offer Party, Enemies and Other…; only Other opens a name field and replaces the value. A roster row's `Remove` says `Removed <name>.` with
-`Undo remove <name>`, as a group member's does; the row comes back at its place. Each removed row owns its
-result by its own key, so removing another row keeps it, until a Save or Discard of the draft. Changed stays
-at the end of the second line as one collapsed link. Shorten muted detail first; keep `as <base creature>` and
-the full change link, removing source before base creature. Wrap after a separator. Remove a source whole without an ellipsis;
-hover keeps the full detail. The ` · ` before the link has the same blank on each side as the separators between
-the stats: no item spacing is added around it.
+**The head** holds the way back with its destination (`Encounters`, `Session` or `Plan`), the name, and one save
+row: the state, Discard, Save, then Start or Resume. A press that also saves says so: `Save and start`,
+`Save and resume`. Reserve the longest word, so nothing moves while the DM types. Only a fight in progress
+blocks Start. An ended fight closes first and stays in History. While an encounter's own fight is open, Save
+updates the text in that fight, and the help says that roster changes wait for the next fight.
 
-An unread roster row stays visible by participant name and line, with its file line (path, Edit in Obsidian and Show file). The roster also shows that row in its place among the rows that read: its name with no number (the run will not add it) and `⚠ Line 20 not read` in the warning tone, so two rows of one name stay apart. The warning is a reason in the editor's footer, so a fault that comes or goes moves no roster row, field, Save encounter or Start fight. The last warning ends with what to do, and its file line starts at its words. Start fight is blocked until the DM repairs or explicitly removes that row. Plan starts use the same check. A resumed setup keeps the warning and blocks Start round 1 while its source has unread rows. Saved run participants stay intact.
-
-The encounter and group editors start at the left. The toolbar and search end at the same edge.
-Search follows the usual side panel width up to `READER_MEASURE` (488 px). The DM can drag the
-encounter's search from 340 to 640 px. Below 760 px of page width, search and roster take turns under tabs.
-
-When the Encounters page can fit the roster, creature search and Lookup together, give Lookup 30%
-of the width after the rail, up to 440 px. Leave at least 760 px for the editor. Give creature search
-30% of the remaining editor width, up to 488 px. Both start at 340 px or wider. A saved width takes
-priority. Keep the usual Lookup width when the page needs tabs even at the narrowest Lookup width.
-Closing Lookup restores the editor's usual layout.
-
-When the space left after search and the scroll lane fits a 488 px roster, a 32 px gutter and a 340 px
-writing column, put notes on the left and the roster directly beside search. Notes take 45% of the
-space for both columns, up to `FORM_WIDTH` (560 px). Start short notes at eight lines on a
-1080 px screen and nine at 2160 px. Let the box grow with the text up to about a quarter of the
-window height, then scroll its contents. Fight options follow the notes.
-The roster grows up to `LIST_MEASURE` (880 px) to keep actions near names. Put groups and then loot
-below it, close to their pickers. Keep notes, roster and search together. Once the columns reach
-their limits, leave spare space to the right and align the title above the notes. Notes and roster
-scroll together. An open group uses the same layout for its members and notes. Inside an encounter,
-a group's notes stay with its members.
-
-With less space, show the roster, groups, loot, notes and Fight options in that order.
-Keep the same section headings at every width. Let the party description wrap beside Open Settings.
-The Party tab says where party members come from in the DM's words: `Party members come from the sheets Splat
-saved last.`
-Resizing keeps unsent notes, focus and scroll. Beside the roster, `This campaign’s
-creature` ends its Name field where Save creature ends. Its save row follows the save row rule (`save_row`): the
-word and Discard (which also closes the pane) at the left, Save creature at the right. When they do
-not fit together, Save creature stays at the right on a second line.
-The focused draft can have the primary Save. `Done` sits at the right of its heading line while nothing is changed, and that line keeps
-one control's height, so the save row never moves. Rules and runs puts its save state, Discard and reasons at
-the start of one row with `Save run settings` at its end; without room, the state's words wrap before Save. After
-a Save writes (also a repair), the row says `Saved` until the form's next edit, another campaign, or a change of the
-file's rules outside Splat; an edit put back then says `No changes`. Each combat folder follows the same rule, including
-a run move. Each Save reads the campaign again and keeps the other drafts and their answers. A run
-settings draft is only the fields the DM edited, over the file's values, so a read brings in every field the DM did not
-touch; a field that changed in the file too is a conflict, and Save waits with its reason while the draft's warning
-offers `Keep my changes` (Discard takes the file's).
-
-Both builders start with a back arrow and the destination name. Pin one save row above the scrolling
-fields. Keep the state and Discard on the left and Save on the right. In the encounter editor, put
-the secondary Start or Resume action after Save. Reserve room for the longest label in the current
-fight state. Show Ctrl+S only on the Save it activates.
-The focused creature and the encounter each save their own edits. The Roster tab leaves a hidden
-creature draft untouched. Use This creature to return to it.
-The editable name uses Title. When notes have their own column, the name shares the toolbar and
-stops at `READER_MEASURE`. Otherwise it starts the next line and ends at the roster’s edge.
-Keep its width as the save state changes. Let the save row wrap at narrow widths. While Save would refuse a
-changed draft (a roster row with no creature, or the refusal of the last Save while it still holds), the save row
-says `Invalid` and Save and Ctrl+S are blocked with the cause; otherwise a changed draft says `Unsaved`. A draft whose
-rows match the file again, as after `Undo replacement`, says `No changes`. If an item, roll or effect is
-pending, offer Review with its owner in the header. Review returns to that field without submitting it.
-When a pending choice alone holds Back, name the loot, side or effect that needs attention.
-If a file changed, summarize changes by part. Fold the original lines under `Compare source text`. Give long comparisons the extra height as the window grows.
-The summary, count, marks and navigation treat two complete links to the same creature ID as
-equivalent. Keep both spellings visible. A note containing that ID still compares as text.
-When a discard also removes the note, name both actions in the result. Undo restores both.
-
-A replacement belongs to the rows it changed. Undo restores just those rows and keeps unrelated
-edits. Saving the encounter ends the replacement result and its Undo, including when Start saves first.
-Save encounter updates the open fight’s read-aloud text and notes in Prep. Its roster and combat
-state stay, and other changes wait for the next fight. Put this guidance beside the actions for an unfinished fight.
-An unfinished encounter offers Resume fight and a quiet Start another fight. When the fight is
-open, use Back to setup or Back to fight. When a press also saves the encounter, use Save and
-start, Save and resume, Save and return to setup, Save and return to fight or Save and start
-another fight. Leave Start available for a retry after a refusal for a missing creature. Give
-the reason `Pause or close the open fight first.` on the blocked Start fight control. Only an
-ongoing fight blocks Start (`Encounters::open_fight`). When an ended fight needs no decision,
-Start fight or Resume fight closes it first. History keeps it. The action’s hint says so.
-Measure actions at their widest weight so nothing moves while the DM types. Add participants
-uses an `EdgeColumn` at the right. It keeps its natural or chosen width and leaves at least one minimum pane
-width for the roster. The header and the roster use the same layout decision during a drag.
-Give a blocked control its reason on hover, focus and activation. Keep field errors and failed
-actions visible. Show groups, then loot below the roster. Put Fight options after notes.
-Keep the notes and roster columns together on a wide screen. Bound the combined width of either
-editor and Lookup so the reference stays beside the finder, including after a splitter moves. In a group card, start empty
-notes folded under Add notes. The frame's Add slot keeps the width of `Adding here` with its
-check in every frame, so every name field ends at one edge and does not move with the Add target. Each encounter group has a frame below the roster with name,
-side, members and notes. The target frame has an accent outline. The Encounters page keeps groups in one
-closed section. Show the card’s Belongs to picker only when `Move to another encounter…` opens it. It searches the
-encounters; the full editor uses Belongs to as well, whose open menu is as wide as its control, as Library's scope menu is. A group that no fight can offer
-says so below Belongs to as a warning `small_message`, not as muted field help.
+When Save would refuse the draft, the save row says why, and a button leads to the row (`Show the row` or
+`Choose replacement`). Typed words that are not finished, such as a loot description, an effect or a side name,
+hold Save and come back after a restart. Encounter, group and creature have one form for an outside change: it
+names the differences, offers the source text of both, and waits for the choice. A creature draft has its own
+Save, and Ctrl+S saves the form with the focus.
 
 ### Groups and changes
 
-The group row menu offers Edit group, Duplicate and Delete group. Duplicate gives the copy its own
-file, free name and Undo. A member’s Duplicate copies its count and changes to a separate row.
-Undo takes back the whole copy, including its count, in either editor. Undo move returns only the moved row to its old neighbours. An addition to an encounter group names the destination group.
+A group is a set of creatures for a fight, prepared for any encounter or for one. The group editor has the
+layout of the encounter editor, with Default side and Belongs to above its members. In the encounter editor,
+each group of that encounter has a card below the roster with its name, side, members and notes. `Add here`
+makes the card the place for new creatures, and its frame takes the accent.
 
-The members column keeps the scroll bar's lane whether or not the bar shows, so no field or
-action moves when a long list starts to scroll. The group editor shares the encounter toolbar, editable title and save state.
-End the toolbar with Save group. Keep the save state, Discard and any missing member
-or file warning visible. A blocked control gives its own reason. A group draft that Save's check refuses says `Invalid`, changed
-or not, in the tone of its cause, and Save group is not primary: the error tone for a member's change that cannot
-stand, the warning tone for a thing that is gone (a creature this campaign cannot find, a deleted encounter; R41).
-The cause's own words (under Belongs to, on the member's row, beside Save, in the footer) take the same tone, from
-the same diagnosis value.
-A new group that lacks a required part (a name, a side, a creature) says `New` with no fault tone, and Save waits
-with its reason; a saved group that an edit left without one says `Invalid` in the warning tone (R37). The
-draft's origin, new or saved, is its own fact (`DraftOrigin`): it changes at the first save and Discard restores
-it with the text, so an empty list alone never says `New`;
-the check runs when the draft, the campaign's read or the open group changes, never on an unchanged frame. The fault
-shows at its own place: on the member's row, in the one member-fault form with its name and line
-(`Cinder Wolf · line 14: Maximum HP would become −28. It must be 1 or more.`), or beside Save; a fault with no
-place of its own is Save's reason in the footer. The group name field and Belongs to end at one edge: the column's edge, or
-`FORM_WIDTH` when that comes first by at least `XL`. So the edges are the same or clearly apart. In an
-encounter's group frame, the name starts at the frame's left edge and ends at `FORM_WIDTH` or before its
-actions. Keep each member’s latest action with that member in its group. Removing a member shows
-`Removed <name>.` and `Undo remove <name>` in the footer. Undo restores its place, count and changes
-and keeps other draft edits. If a creature disappears, name it from the last read in the row and its
-repair. When creating a shared group from a fight, use a free name, numbering it if needed.
+The card's menu moves the group to another encounter, makes it available to any, or deletes it. Each happens on
+Save. Until then a group that moves stays editable under `Moving on save`. A group whose encounter was deleted
+says that no fight offers it. Encounters and the plan put such groups under `Encounter deleted`.
 
-A group opened from **Plan** takes the place of the plan rows.
-Plan summaries start directly below name and action, without an extra item gap,
-and extend to the menu slot. Order summary parts as side,
-member count, XP, Changed, members. Shorten members first, with full text on hover. Member counts and XP use
-one dot-separated line. Members and XP share one heading. Keep a member summary below search when there are
-members, also in compact editors. Put Count at the left of each member’s name and stats. Keep Edit and the
-menu together at the right. Changes stay on one line, such as `Changed · 1 to add by hand`,
-until opened. Empty frames use one muted line, no zero count or duplicate search summary. Empty groups block
-Save group with `Add a creature first.`; the save row says `New` for a new group and `Invalid` for a saved one.
+Say how many members can join when not all can (`2 can join · XP 100`), in the list, the editor, the plan and
+the fight. Name each other member with its line and its cause. The readable members can still join. For later
+needs a group with no fault.
 
-A change form (group member or roster slot) has one right edge: Display name, Note, the Other effect field with its
-Add, and the Loot field end at one x. The loot actions sit above the field. The press that opens the form puts the keyboard in Display
-name with its words selected. Switching forms keeps the pressed row in place.
-Show the side first, then display name and stats. Keep the full display name in the draft and ask for a shorter name above 120 characters. Give Same the inherited number where known. Start Set to and Starting HP at the effective value. If a stat has no usable value, start Set to empty and require a value before saving. Keep the
-same field while the DM types. Escape closes the form and keeps unfinished input in the draft.
-For Add, offer Same as the way to remove the change. A zero amount cannot be saved.
-Set to accepts zero when the stat allows it.
-Show a changed value’s preview below its stepper. Replace the row’s Edit button with Done
-and omit Edit from its menu while open. Escape in the form closes it as Done does.
-Keep an unfinished Count, Starting HP or Temp HP with its row through a move or restart.
-Update XP as valid counts are typed. Save and starting a new fight wait for correction.
+**Changes** opens below its row, with the keyboard in Display name. `Done` or Escape closes it and keeps
+unfinished words in the draft. Each number offers Same, Set to or Add, with the printed value beside Same and
+the result below the stepper. An impossible result names the limit in the same place. The form also holds
+conditions and effects, the note, the loot and, in a roster, side, initiative group and starting HP. D&D Beyond
+decides the HP of a player while the encounter syncs. The form says so.
 
-Groups has one level of headings: For any encounter, each encounter, then Encounter deleted. A heading after a
-group has `M` more room above it than below it, so it reads as the start of its groups. Rows keep Edit
-and a Delete group menu action with Undo. Planned groups use Remove from plan and `Undo remove <name>`. Remove isolated
-plan links and retain words inside sentences.
-
-When the encounter editor opens, read only the groups that belong to this encounter. If a file is
-missing, unreadable or now belongs to another group or encounter, name the file in the footer. Keep the
-other groups editable. Before saving, check the changed groups for moved files and copies.
-
-In the encounter editor, `Belongs to`, `Move to another encounter…` and
-`Make available to any encounter` change a group's owner on Save. Until then keep the card
-editable under `Moving on save`. If the group was the Add target, send new additions and drops
-to the roster until the DM selects `Add here` again.
-Name the destination in the footer. For encounters with the same name, keep the picker's
-folder, file or `Not saved yet` in both the footer and the closed field.
-Undo move restores only that group's previous owner
-and keeps edits to its members and notes. A later move or removal of that group, a reload of its
-file or Save ends its Undo. `Delete group` is a separate action.
-
-Arrivals reserves one Add slot as wide as the widest Add label in the panel. Arrivals shares one group block, at
-the pane's left edge: as wide as the widest group heading (its name, then its facts with the widest join status it
-can show, so a join widens nothing), or member summary with its Initiative and Add, and no wider than
-`LIST_MEASURE`. Each group's Initiative and Add block ends at that block's right edge, so every
-Initiative field shares one left edge and every Add one right edge; the member summary takes the rest. A group's
-faults and their repair links may use the list's width (`LIST_MEASURE`), so a link stays on its fault's line. List, editor and Arrivals resolve the same joining members and XP. Partial groups say `1 of 3 can join · XP 50 · Will add: 1 × Goblin Warrior`; XP covers joining members only; `+ unknown` means a joining member lacks XP. Flagged list rows retain member summaries and Edit.
-Flagged members name their line, with a file line (path, Edit in Obsidian, Show file), Edit and a Remove member row menu
-aligned with other actions. Show Count once, in the action row; retain `Count not read` in a faulty stat summary. Put each repair link at the end of its own member fault, without repeating the link words in the sentence. Edit opens the normal change form with readable values, unread text, reason and
-example. Done keeps name and note; Remove has Undo. Groups, Arrivals and plan state how many can join and name
-each creature needing repair with its cause, in the roster row's form: `Scout (as Goblin Warrior) · line 15: The change
-"HP lots" was not read.` (shown name, base creature when different, source line, cause). One function
-(`groups::member_fault`) builds every member fault in this form: a missing creature (`Unknown creature · line 13: Not in
-this campaign’s packages.`), an invalid change, an unread row, a member with no maximum HP or a D&D Beyond sheet, in
-the list, the editor, the plan and Arrivals. Save's own check names the member the same way without a line, since a
-draft's lines can move. The example (`Use a number,
-such as HP +5.`) belongs to the group editor's warning, not to these summaries.
-In the plan, each
-such member is its typed fault in a compact `BodyMessage` (the size of a row's message, its tone from the
-fault) below the row's summary, with Edit group in the row's action column. Readable members can
-still join. While a fight is open, a group that some members can join keeps `Add to fight…` in its action column and
-puts `Edit group` in its row menu; a group none of whose members can join keeps `Edit group` there, because Arrivals
-could add nothing. Changed summaries also name the base creature. Wrap between members, never inside names; a member
-wider than its line breaks first before its `(as …)`, then at its own spaces, never inside a word, and `(line 15)`
-stays whole. When no member can join, the summary ends at the count (`Enemies · 0 of 1 can join`): no XP and no
-`Will add: none`. `Will add:` stays on a line with its first member whenever the two fit one line. The editor's members heading says how many can join when not all can (`Members 3 · 2 can join ·
-XP 100`).
-
-Every change field shows printed value and result, including changes added by hand. Editors, run cards and
-fault details share that preview. An invalid stat names only the limit crossed: `Maximum HP would become -28.
-It must be 1 or more.` Give an upper limit only when exceeded. In a change form, that error is a `small_message`
-directly below its own field, at the field's left edge, and the preview beside the field takes the error icon and
-colour; only a fault that no field explains (a value a linked sheet decides) stays at the top of the form. Done closes
-the form and returns to its row. Change forms use the run's condition grid. The grid, its Other effect field and Add
-stay within `FORM_WIDTH` at the pane's left edge, in the run and in Starting conditions. Both use one helper,
-`conditions_grid`. Each column has a fixed width: its longest choice in the selected (bordered) form, measured once per
-font size. Columns are `S` apart, so they sit near each other in a wide pane, and turning a condition on or off never
-moves another toggle. Other effects use the run's
-function: the `Other effects` label, each effect in Body text with its row menu, and the `Other effect…` field. Attack and damage changes sit below the affected action, with `XS`
-above and `L` below. Changed Speed uses stat-table label and value columns.
+Each row, group and file owns its last result with its Undo. An edit of the row ends it. Save ends the results
+of the rows. Undo of a discard brings the draft back with them.
 
 ### Loot lists
 
-One editor holds the encounter’s loot and each creature’s loot in Changes. Each row starts with a quantity.
-An unfinished quantity stays with its row through focus changes while the fight is open. Show its valid range
-and the last accepted value. Escape restores that value. Save keeps the last accepted quantity and
-writes other edits. An invalid roll count blocks that roll.
-Ordinary words edit in place. A unique item name opens its entry in Lookup. An explicit link keeps its own
-target, even when another item has the same name. The row menu edits a linked description or removes a row.
-Each list keeps Undo for its last addition, replacement or removal until its lines change or the draft
-is read again. A fresh read starts with the picker closed, even if the item text stayed the same. A quantity above
-one is part of the words (`2× A pearl`) or the visible name of a wiki link. The target stays intact.
+One editor holds the loot of the encounter and, in Changes, that of one creature. Each line starts with a count.
+Ordinary words edit in place. An item name opens its entry in Lookup, and an explicit link keeps its own target.
+A quantity above one is part of the words (`2× A pearl`).
 
-The selected encounter and group show prepared loot in the detail pane. Item names open the same source
-in Lookup as they do in the editor and the fight. A pending roll shows the table and count.
-When search has its own pane, the encounter’s item and table pickers take the place of Add participants.
-Keep the quick field in place as a disabled copy while the picker is beside the list.
-Report the encounter’s loot changes with Undo in the editor footer. A member’s receipt stays beside
-its list. Show the source next to a linked item, omitting the main source. Participants restores the search. If the panes stack or the
-creature editor occupies the second column, the picker opens below the list. A creature’s own loot
-stays in Changes.
+The field below the lines takes a description. While the DM types it suggests roll tables, then items. Down
+chooses a suggestion, and Enter without a choice adds the words as they are. `Add item…` opens the full list
+with quantity, rarity and pages, and `Roll on a table…` the campaign's marked roll tables. Both open in the
+place of the finder when it has its own column. `Participants` brings the finder back.
 
-Each loot list keeps one search, its roll preview and its last Undo with the draft. Undo discard
-restores that draft. A roll preview alone lets the DM leave. Keep the preview for that encounter through a close
-or restart. If a replacement’s original list changed, offer the result as new loot for review. Editing a description
-keeps its quantity, including while the description is empty.
+A table shows its file, dice and possible results. `Roll now` draws results that the DM can reroll one at a
+time. `Add to loot` takes them, and `Save rolls for play` keeps the roll itself as a line. A saved roll offers
+another table and a roll now, which replaces that line. When the line is gone, the results become new loot. A
+lower count hides results and draws none again when it goes back up. A result that is empty or names another
+roll has to be added by hand. A missing or faulty table says why it cannot roll.
 
-The quick field and `Add item` share the description. Keep its exact words in the local draft
-until the DM adds the item or clears the field. Recovery adds no reward. `Review roll` and
-`Review item` reopen a pending choice hidden by the other pane. Offer `Clear roll` even before
-the first roll. It leaves the item alone. `Clear` in `Add item` leaves the roll alone.
+The draft keeps typed words, a quantity and rolled results for their own encounter. A roll holds neither Back
+nor Save.
 
-The quick field takes a description on Enter. Suggestions under it show roll tables, then items.
-A leading `Roll` in this field limits suggestions to tables. In `Roll on a table`, the search reads only
-table keys. An initial x in a table key is part of the name. Up and
-Down choose a suggestion, Enter or a click adds it, and Escape lets go of a choice before clearing the words.
-Keep the active choice in view. A table or replacement search also takes arrows and Enter.
-Omit the pager for one page. Choosing a different table keeps the current preview until a table
-is selected. Cancel restores the preview and its rolled results.
-`Add item` opens the item search with a quantity and a Rarity menu. It searches only the campaign’s usable items. A name that starts with “Roll” stays an item name.
-The name opens the source. Add or Enter adds the selected link, initially the first match.
-Add as text uses the words in the field. Keep Qty in view and apply it even in quick entry.
-Keep a rejected quantity with the description through a restart. Block adding the item until
-the DM corrects the quantity or presses Escape in the field. The table picker stays available.
-Item, table and outcome pages show more rows in a taller pane.
-
-`Roll on a table` finds the campaign’s marked roll tables by key. Choose a table to see its file, dice and possible
-results. `Roll now` tries the table on separate dice. Use the dice icon for rerolls.
-Reducing the count hides the extra results until the DM raises it again. Draw only missing
-results. Accept only the results shown. A rejected count keeps the preview and the typed words
-through a restart. It blocks rolling, adding results and saving the roll for play until corrected.
-The DM can reroll one result or all of them, clear the
-preview, add its results, or save the rolls for play. A deferred roll shows its count, table and dice. Its
-table button changes the choice, and `Roll now` previews a replacement. The draft changes only on acceptance.
-Keep the replacement with its row through pane changes, recovery and edits to other rows.
-Changing or removing that roll ends the preview. Finish or clear a pending roll before starting another.
-A missing or faulty table says why it cannot roll. A creature's list
-refuses `;`, with the reason beside the field. Its Changes link stays one word, `Loot`, and names any key with no
-table. In a run, a standing creature's card has one muted `Loot · …` line, and the list opens at 0 HP. A note link opens its item in Lookup from both the card and the results, including links rolled
-on a table. Each occurrence has its own keyboard target. A result
-replaces its Roll button: the found thing first, then muted `<key> · <values> on <dice>`. A count of rolls on screen
-uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
-Final state first, so the whole party's HP is in view, then `L`, then `Loot`, counts of ready lines, their rolls and lines that need a table,
-secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions can wrap beside Lookup.
-For a missing or invalid table, block its `Roll` on the card and in the ended view. Give the reason
-beside the line. Skip that table in `Roll all`.
-Keep the session destination and `Add rewards` together below the actions and above the lists.
-Keep this row and `Copy rewards` for an XP-only fight. When the Timeline event has no session,
-`Open in Timeline` opens that event to assign it.
-If the event is missing, suggest copying the rewards into a session note.
-One line can call for several rolls. Undo counts the actual rolls. Show `No outcome recorded` in Results and History for a blank field. The Log records only the ending round in that case. Keep any typed outcome, including `Undecided`.
-Block Copy loot when there is no eligible loot. Keep the clipboard intact.
-`Copy loot` copies what `Add rewards` writes
-(`rewards::reward_holders`): the encounter's loot, each creature's at 0 HP, and of each standing creature only the
-results of the lines the DM rolled. Mark each included roll. Explain that the creature keeps its other items and unrolled lines.
-Under the outcome, the ended view shows the XP available to add to the session note,
-from the same rewards (`Rewards::xp_words`): a creature whose XP is not known is named, with no award to enter.
-
-Run settings put Roll NPC initiative help directly below its dropdown, before the tie checkbox: `Run setup
-starts with this choice. You can change it there for one roll. Groups that arrive later use it too.`
+A creature's list is one cell of a table, so it refuses `;`. A Loot section that holds more than a list belongs
+to the text, and the editor says so.
 
 ## The live run
 
