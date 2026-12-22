@@ -31,7 +31,6 @@ const INTERVAL: Duration = Duration::from_secs(15);
 /// The longest any sheet goes without a read, even if the stream reports nothing.
 const SAFETY_READ: Duration = Duration::from_secs(60);
 const PORTRAIT_HOSTS: &[&str] = &["www.dndbeyond.com", "media.dndbeyond.com"];
-const PORTRAIT_RETRY: Duration = Duration::from_secs(60 * 60);
 const LIMITED: &str = "D&D Beyond is limiting requests. Updates will retry after a delay.";
 
 #[derive(Clone, Deserialize)]
@@ -244,7 +243,6 @@ enum Event {
     /// The character's note is saved, with the edited notes that moved aside.
     Copy(String, Result<Vec<PathBuf>, CampaignCopyError>),
     Stored(Stored, Result<(), String>),
-    NoPortrait(String),
     /// The saver finished one sheet.
     Saved,
 }
@@ -352,8 +350,6 @@ impl Saver {
 #[derive(Default)]
 pub struct Reader {
     pub inventory: crate::inventory::Inventory,
-    /// The portrait addresses that failed, each with the time.
-    no_portraits: BTreeMap<String, Instant>,
     scope: Option<Scope>,
     /// A thread of an earlier campaign or sign-in finds this gone, and stops.
     pub(crate) alive: Arc<()>,
@@ -637,9 +633,12 @@ impl Reader {
         ids.extend(self.selected.clone());
         let full = full || self.selected.is_none();
         self.by_hand = by_hand;
-        self.no_portraits
-            .retain(|_, failed| failed.elapsed() < PORTRAIT_RETRY);
-        let skip = self.no_portraits.clone();
+        // A portrait that failed waits for the DM's own refresh.
+        let skip = if by_hand {
+            BTreeMap::new()
+        } else {
+            self.warnings.clone()
+        };
         self.background(ctx, move |send| {
             let mut ids: Vec<_> = ids.into_iter().collect();
             let started = client().and_then(|client| {
@@ -672,13 +671,10 @@ impl Reader {
             }
             // After the sheets, so that a slow image never holds a sheet back.
             for record in portraits {
-                let url = record.portrait_url().filter(|url| !skip.contains_key(*url));
+                let what = Stored::Portrait(record.source.character_id.clone());
+                let url = record.portrait_url().filter(|_| !skip.contains_key(&what));
                 let Some(url) = url else { continue };
                 let stored = store_portrait(&client, scope.local, &record, url);
-                if stored.is_err() {
-                    send(Event::NoPortrait(url.to_owned()));
-                }
-                let what = Stored::Portrait(record.source.character_id.clone());
                 if !send(Event::Stored(what, stored)) {
                     return;
                 }
@@ -785,7 +781,6 @@ impl Reader {
                     }
                 }
             }
-            Event::NoPortrait(url) => drop(self.no_portraits.insert(url, Instant::now())),
             Event::Saved => {
                 if let Some(saver) = &mut self.saver {
                     saver.left -= 1;

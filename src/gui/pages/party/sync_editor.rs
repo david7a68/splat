@@ -232,7 +232,7 @@ pub(crate) fn panel(
     if in_party {
         column = column
             .child(block_label("Hit points"))
-            .child(life(host, sync, &editor, None, window, cx));
+            .child(life(host, &editor, None, window, cx));
     }
     let form = form(host, sync, name, other_form == Some(true), window, cx);
     column
@@ -307,70 +307,58 @@ fn block_label(words: &'static str) -> Div {
     div().pt(L).pb(XS).child(words)
 }
 
-/// The widths that a grid's labels and wells share, so every − and + have one x.
-#[derive(Clone, Copy)]
-struct Columns {
-    label: Pixels,
-    well: Pixels,
-    small: bool,
+/// A label and its value, in the columns that every row of the editor shares.
+fn row(label: &str, width: Pixels, small: bool, value: impl IntoElement) -> Div {
+    let label = if small {
+        kit::secondary_text(label.to_owned())
+    } else {
+        kit::body_text(label.to_owned())
+    };
+    let label = kit::h_flex()
+        .min_h(Density::Read.control())
+        .w(width)
+        .flex_none()
+        .child(label);
+    kit::h_flex()
+        .min_h(Density::Read.control())
+        .child(label)
+        .child(div().flex_1().min_w_0().child(value))
 }
 
-impl Columns {
-    fn of<'a>(window: &Window, small: bool, steps: impl Iterator<Item = &'a Step>) -> Self {
-        let ty = if small { Type::Small } else { Type::Body };
-        let (label, digits) = steps.fold((px(0.), 1), |(width, digits), step| {
-            (
-                width.max(kit::measure::width(window, ty, &step.label)),
-                digits.max(stepper::digits(step.value)),
-            )
-        });
-        Self {
-            label: label + L,
-            well: stepper::well_for(window, digits),
-            small,
-        }
-    }
+const LABEL: Pixels = px(200.);
 
-    fn row(self, label: &str, value: impl IntoElement) -> Div {
-        let label = if self.small {
-            kit::secondary_text(label.to_owned())
-        } else {
-            kit::body_text(label.to_owned())
-        };
-        kit::h_flex()
-            .min_h(Density::Read.control())
-            .child(
-                kit::h_flex()
-                    .h(Density::Read.control())
-                    .w(self.label)
-                    .flex_none()
-                    .child(label),
-            )
-            .child(div().flex_1().min_w_0().child(value))
-    }
+/// A step's label and well widths.
+type Columns = (Pixels, Pixels, bool);
 
-    fn step(self, host: Host, step: &Step, writable: bool, cx: &mut Context<SplatRoot>) -> Div {
-        // The element ids of the two numbers that the sheet stores in another form.
-        let part = match step.field {
-            "removedHitPoints" if step.key == "hp" => "current",
-            "4" => "exhaustion",
-            field => field,
-        };
-        let changed = step.clone();
-        let stepper = Stepper::new(
-            host.id(format!("{}-{part}", step.key)),
-            step.name.clone(),
-            step.value,
-            step.range.clone(),
-        )
-        .well(self.well)
-        .inline_note(step.note.clone())
-        .blocked((!writable).then_some(READ_ONLY))
-        .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
-            host.with(root, |sync| sync.step(&changed, *value));
-        }));
-        self.row(&step.label, kit::h_flex().child(stepper))
-    }
+fn step_row(
+    host: Host,
+    step: &Step,
+    (label, well, small): Columns,
+    writable: bool,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    // The element ids of the two numbers that the sheet stores in another form.
+    let part = match step.field {
+        "removedHitPoints" if step.key == "hp" => "current",
+        "4" => "exhaustion",
+        field => field,
+    };
+    let changed = step.clone();
+    let digits = stepper::digits(step.value).max(3);
+    let stepper = Stepper::new(
+        host.id(format!("{}-{part}", step.key)),
+        step.name.clone(),
+        step.value,
+        step.range.clone(),
+    )
+    .well(well.max(stepper::well_for(window, digits)))
+    .inline_note(step.note.clone())
+    .blocked((!writable).then_some(READ_ONLY))
+    .on_enter_or_leave(kit::on_edit(cx, move |root, value: &i64| {
+        host.with(root, |sync| sync.step(&changed, *value));
+    }));
+    row(&step.label, label, small, kit::h_flex().child(stepper))
 }
 
 /// The linked fields beside the participant's own HP, in the columns of the run's form.
@@ -384,7 +372,6 @@ pub(crate) fn run_life(
     let editor = sync.editor()?;
     Some(life(
         Host::Run(index),
-        sync,
         &editor,
         Some(columns),
         window,
@@ -394,7 +381,6 @@ pub(crate) fn run_life(
 
 fn life(
     host: Host,
-    sync: &CombatSync,
     editor: &Editor,
     given: Option<(Pixels, Pixels)>,
     window: &Window,
@@ -404,16 +390,11 @@ fn life(
     let steps = editor.life.iter().filter(|step| {
         given.is_none() || (step.key.as_str(), step.field) != ("hp", "removedHitPoints")
     });
-    let mut columns = Columns::of(window, given.is_some(), steps.clone());
-    let widest = stepper::digits(sync.max_hp().unwrap_or(0));
-    columns.well = columns.well.max(stepper::well_for(window, widest));
-    if let Some((label, well)) = given {
-        columns.label = label;
-        columns.well = columns.well.max(well);
-    }
+    let (label, well) = given.unwrap_or((LABEL, Pixels::ZERO));
+    let columns = (label, well, given.is_some());
     let mut grid = kit::v_flex().gap(XS);
     for step in steps {
-        grid = grid.child(columns.step(host, step, editor.writable, cx));
+        grid = grid.child(step_row(host, step, columns, editor.writable, window, cx));
     }
     grid.children(editor.inspiration.map(|on| {
         kit::h_flex().child(
@@ -503,14 +484,6 @@ fn form(
         } => {
             let label = |class: &str, die: i64| format!("{class} (d{die})");
             let dice = sync.hit_dice();
-            let widths = dice
-                .iter()
-                .map(|hit| kit::measure::width(window, Type::Body, &label(&hit.name, hit.die)));
-            let columns = Columns {
-                label: widths.fold(px(0.), Pixels::max) + L,
-                well: stepper::well_for(window, 2),
-                small: false,
-            };
             fields = fields.child(kit::secondary_text("Hit Dice to spend"));
             for hit in dice {
                 let (class, left) = (hit.class, (hit.level - hit.used).max(0));
@@ -522,7 +495,7 @@ fn form(
                     spend,
                     0..=left,
                 )
-                .well(columns.well)
+                .well(stepper::well_for(window, 2))
                 .review(
                     rejected.get(&class).map(String::as_str),
                     kit::on_edit(cx, move |root, amount| {
@@ -533,8 +506,7 @@ fn form(
                 let left = kit::h_flex().h(Density::Read.control()).child(left);
                 let value = kit::h_flex().items_start().gap(S);
                 fields = fields.child(
-                    columns
-                        .row(&label, value.child(stepper).child(left))
+                    row(&label, LABEL, false, value.child(stepper).child(left))
                         .items_start()
                         .min_h(Density::Read.control() + px(Type::Small.line())),
                 );
@@ -618,37 +590,27 @@ fn toggle_reset(form: &mut SheetAction) {
 const COINS: &str = "section-currency";
 const INVENTORY: &str = "section-inventory";
 
-/// The links from Equipment to this sheet's own coins and items.
+/// The way from Equipment to this sheet's own coins and items.
 pub(super) fn personal(root: &SplatRoot, cx: &Context<SplatRoot>) -> Div {
     let party = &root.app.party;
     let owner = party.selected_owner();
-    let editor = (party.combat().filter(|sync| sync.ready())).and_then(CombatSync::editor);
-    let jump = |part: Option<&'static str>, title: &'static str| {
-        let link = Link::new(title, title).small();
-        link.on_click(kit::clicked(cx, move |root| {
-            if root.app.party.selected_owner() == owner {
-                super::sheet::choose_page(root, super::sheet::SYNC_PAGE);
-                root.pages.party.open.extend(part.map(str::to_owned));
-                root.pages.party.reveal.set(part.map(str::to_owned));
-            }
-        }))
+    let sync = party.combat().filter(|sync| sync.ready());
+    let help = match sync.map(CombatSync::read_only) {
+        None => "Check access to this character’s coins and items.",
+        Some(true) => "Read only",
+        Some(false) => "On D&D Beyond",
     };
-    let row = kit::wrapping_row().gap_x(S);
-    let Some(editor) = editor else {
-        let help = "Check access to this character’s coins and items.";
-        return row
-            .child(jump(None, "Open Sync"))
-            .child(kit::secondary_text(help));
-    };
-    let has = |id| editor.sections.iter().any(|section| section.id == id);
-    let access = if editor.writable {
-        "On D&D Beyond"
-    } else {
-        "Read only"
-    };
-    row.children((has(COINS) || has(INVENTORY)).then(|| kit::secondary_text(access)))
-        .children(has(COINS).then(|| jump(Some(COINS), "Sheet coins")))
-        .children(has(INVENTORY).then(|| jump(Some(INVENTORY), "Sheet items")))
+    let link = Link::new("party-personal", "Sheet coins and items").small();
+    let link = link.on_click(kit::clicked(cx, move |root| {
+        if root.app.party.selected_owner() == owner {
+            super::sheet::choose_page(root, super::sheet::SYNC_PAGE);
+            let state = &mut root.pages.party;
+            state.open.extend([COINS, INVENTORY].map(str::to_owned));
+            state.reveal.set(Some(COINS.to_owned()));
+        }
+    }));
+    let row = kit::wrapping_row().gap_x(S).child(link);
+    row.child(kit::secondary_text(help))
 }
 
 /// On Party a section stays open across members. In the run it stays with its participant.
@@ -690,9 +652,9 @@ fn sections(
             .gap_x(L)
             .gap_y(XS)
             .children(boxes);
-        let exhaustion = editor.exhaustion.as_ref().map(|step| {
-            Columns::of(window, true, std::iter::once(step)).step(host, step, writable, cx)
-        });
+        let columns = (LABEL, Pixels::ZERO, true);
+        let exhaustion = editor.exhaustion.as_ref();
+        let exhaustion = exhaustion.map(|step| step_row(host, step, columns, writable, window, cx));
         column = column.child(
             section("section-conditions", "Sheet conditions", cx)
                 .child(boxes)
@@ -701,13 +663,12 @@ fn sections(
     }
     for part in &editor.sections {
         let named = part.things.iter().any(|(name, _)| !name.is_empty());
-        let steps = part.things.iter().flat_map(|(_, steps)| steps);
-        let columns = Columns::of(window, named, steps);
+        let columns = (LABEL, Pixels::ZERO, named);
         let mut block = kit::v_flex().gap(XS);
         for (name, steps) in &part.things {
             let rows = steps
                 .iter()
-                .map(|step| columns.step(host, step, writable, cx));
+                .map(|step| step_row(host, step, columns, writable, window, cx));
             let rows = kit::v_flex()
                 .gap(XS)
                 .when(named, |rows| rows.pl(L))
