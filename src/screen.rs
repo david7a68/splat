@@ -112,6 +112,8 @@ pub struct Tile {
 const STRIP: Span = Span { cols: 3, rows: 2 };
 
 impl Tile {
+    /// The id of the tab in a new tile.
+    pub const FIRST_TAB: &str = "view";
     pub const EMPTY_TITLE: &str = "Empty tile";
     pub const EMPTY_ABOUT: &str = "A tile with no tabs. Use Add tab to fill it.";
 
@@ -126,7 +128,7 @@ impl Tile {
 
     /// A new tile with one tab, or with none.
     pub fn of(place: Place, kind: Option<Kind>) -> Self {
-        let tabs = kind.map(|kind| Tab::new("view", kind));
+        let tabs = kind.map(|kind| Tab::new(Self::FIRST_TAB, kind));
         Self::new(new_id(), place, tabs.into_iter().collect())
     }
 
