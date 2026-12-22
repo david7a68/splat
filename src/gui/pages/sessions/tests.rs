@@ -6444,7 +6444,15 @@ fn review_panel_after_group_rename() {
     let before = "## Plan for tonight\n\n- [[Oar crew]]\n\n## What happened\n\nA bell rang.\n\n\n\n## Open threads\n\nAsk [[Oar crew]].\n";
     load_note(&mut shell, before);
     shell.click("Timeline");
-    shell.update_and_notify(|root| root.app.sessions.rename_links("Oar crew", "Reed crew"));
+    shell.update_and_notify(|root| {
+        root.app
+            .encounters
+            .asks
+            .push(crate::requests::Ask::GroupRenamed(
+                "Oar crew".into(),
+                "Reed crew".into(),
+            ))
+    });
     let renamed = before.replace("Oar crew", "Reed crew");
     assert_eq!(note_words(&mut shell), renamed);
     shell.press("ctrl-j");

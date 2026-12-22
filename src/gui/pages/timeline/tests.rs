@@ -640,7 +640,12 @@ fn a_journeys_checks() {
 
     shell.replace_in("How long", "1 day");
     shell.expect_words("Outside this journey now");
-    shell.update_and_notify(|root| root.app.lookup.search_for("quarry gate"));
+    shell.update_and_notify(|root| {
+        root.app
+            .world_page
+            .asks
+            .push(crate::requests::Ask::Find("quarry gate".into()))
+    });
     shell.settle();
     let found = shell.read_app(|app| {
         let mut rows = 0..app.lookup.result_count();
