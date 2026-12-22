@@ -822,11 +822,18 @@ impl Lookup {
             return None;
         };
         let index = self.index.as_ref()?;
-        let heading = self.here.target.as_ref().and_then(Passage::heading);
+        let headings = index.items[at].headings();
+        let heading = match self.here.target.as_ref() {
+            Some(Passage::Heading(words)) => headings.iter().find(|(other, _)| other == words),
+            Some(Passage::Section { index, words }) => {
+                headings.get(*index).filter(|(other, _)| other == words)
+            }
+            _ => None,
+        };
         Some(EntryFile {
             heading: heading
-                .filter(|words| index.items[at].unique_heading(words))
-                .map(str::to_owned),
+                .filter(|(_, once)| *once)
+                .map(|(words, _)| words.clone()),
             ..index.entry_file(at)?
         })
     }

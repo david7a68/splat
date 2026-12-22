@@ -499,12 +499,6 @@ impl Item {
             .or_else(|| names().find(|name| LinkHeading::heading(name) == key))
     }
 
-    fn unique_heading(&self, words: &str) -> bool {
-        self.headings()
-            .iter()
-            .any(|(name, once)| *once && name == words)
-    }
-
     pub fn is_campaign_file(&self) -> bool {
         self.is_private()
     }
