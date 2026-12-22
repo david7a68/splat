@@ -884,6 +884,7 @@ fn the_ribbon_scrolls_and_reveals_the_chosen_member() {
 }
 
 pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot) {
+    sheet.source.content_hash.push('+');
     sheet.source.raw["spells"]["class"]
         .as_array_mut()
         .unwrap()
@@ -2574,7 +2575,7 @@ fn party_sync_editor_edits() {
             .get("11")
             .is_some()
     }));
-    shell.click_through(&["Equipment", "Sheet coins"]);
+    shell.click_through(&["Equipment", "Sheet coins and items"]);
     let coins = shell.expect_unclipped("Coins");
     assert_eq!(
         crate::gui::kit::probe::focused().map(|(r, _)| r),
@@ -2596,7 +2597,7 @@ fn party_sync_editor_edits() {
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
     shell.click_through(&[
         "Equipment",
-        "Sheet items",
+        "Sheet coins and items",
         "Increase Wand of Web charges spent",
     ]);
     assert_eq!(values(&mut shell, "item/4", "charges"), 2);
@@ -4163,8 +4164,9 @@ fn shared_inventory_container_actions() {
     shell.press("ctrl-a backspace");
     shell.expect_unclipped("id:inventory-row-206");
     hover(&mut shell, "id:inventory-row-12");
-    shell.replace_in("Lantern count in Backpack #201", "0");
+    shell.click("id:inventory-row-12");
+    shell.press("delete");
     shell.click("Remove all 17");
     shell.settle();
-    shell.expect_no_target("id:inventory-row-12", "a confirmed zero removes that stack");
+    shell.expect_no_target("id:inventory-row-12", "the stack is gone");
 }

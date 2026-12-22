@@ -47,7 +47,7 @@ pub struct State {
     pub(crate) open: HashSet<String>,
     spell: HashMap<Uuid, String>,
     technical: sheet::Kept<String, String>,
-    spells: sheet::Kept<(Uuid, String), splat_party::party::SheetEntry>,
+    spells: sheet::Kept<(Revision, Uuid, String), splat_party::party::SheetEntry>,
     hovered_bar: Option<ElementId>,
     pub(crate) members: list::Ribbon,
     pub(crate) inventory: inventory::State,
@@ -582,14 +582,16 @@ fn body(
     } else if inventory_open && root.app.party.selected_sheet().is_none() {
         inventory::pane(root, widths.room, window, cx)
     } else if inventory_open && widths.room >= px(1400.) {
-        let bag = (widths.room * 0.3).clamp(px(400.), LIST_MEASURE);
-        let rest = Widths::new(widths.room - bag - L);
+        let bag = (widths.room * 0.46).clamp(px(400.), LIST_MEASURE);
+        // Two attack tiles, or a spell column beside the actions, use two reading measures.
+        let most = widths.stats() + READER_MEASURE * 2. + L * 3.;
+        let rest = Widths::new((widths.room - bag - L).min(most));
         let sheet = sheet::view(root, connected, rest, None, window, cx);
         let bag = div()
             .w(bag)
             .flex_none()
             .child(inventory::pane(root, bag, window, cx));
-        let sheet = div().flex_1().min_w_0().child(sheet);
+        let sheet = div().w(rest.room).flex_none().child(sheet);
         let row = kit::flex_row().size_full().gap(L);
         row.child(sheet).child(bag).into_any_element()
     } else {

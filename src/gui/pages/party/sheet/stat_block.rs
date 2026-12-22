@@ -411,7 +411,8 @@ impl<'a> Sheet<'a> {
             .children(lookup)
             .child(close);
         let reader = action_tile::spell_reader(part("reader"), title, words);
-        kit::target(reader.max_h(gpui::relative(0.4)), "Spell reader").into_any_element()
+        let reader = reader.when(!self.run, |reader| reader.max_h(gpui::relative(0.4)));
+        kit::target(reader, "Spell reader").into_any_element()
     }
 
     fn fold_link(&self, key: String, name: &str, cx: &Context<SplatRoot>) -> Link {

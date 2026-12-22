@@ -46,6 +46,7 @@ pub(crate) fn entries(root: &SplatRoot, record: &EntitySnapshot, page: usize) ->
         return make();
     }
     let version = (
+        root.app.party.reader.revision.revision(),
         record.definition.splat_id,
         record.source.content_hash.clone(),
     );
