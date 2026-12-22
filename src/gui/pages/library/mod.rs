@@ -184,7 +184,7 @@ fn results(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Vec<AnyElement>
     lines.extend(kit::acts(
         "library-acts",
         &scope,
-        root.app.library.acts.newest_first(),
+        (root.app.library.acts).shown(|owner| root.app.library.shows_act(owner)),
         cx,
         |root| &mut root.app as &mut World,
         |desk| &mut desk.library().0.acts,

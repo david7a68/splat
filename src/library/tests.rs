@@ -553,9 +553,15 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
         let act = bench.library.acts.newest_first().next().unwrap();
         act.offers.first().map(|(label, _)| label.clone())
     };
-    assert_eq!(offer(&bench).as_deref(), Some("Update 2 links"));
+    assert_eq!(offer(&bench).as_deref(), Some("Update links"));
     bench.frame();
     let (pier, road) = (bench.read("Pier.md"), bench.read("Road.md"));
+    for (open, shown) in [("Ash.md", 0), ("Watch.md", 1)] {
+        bench.open(open);
+        let library = &bench.library;
+        let acts = library.acts.shown(|owner| library.shows_act(owner));
+        assert_eq!(acts.count(), shown, "the offer shows with its entry");
+    }
 
     // The renamed entry is another one now.
     let ward = bench.read("Watch.md");
@@ -573,6 +579,10 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     assert_eq!(bench.read("Pier.md"), pier.replace("[[Watch#", "[[Ward#"));
     assert_eq!(bench.read("Road.md"), "Outside words.");
     let words = &bench.library.acts.newest_first().next().unwrap().words;
+    assert!(
+        words.starts_with("Links in 1 note now say “Ward”."),
+        "{words}"
+    );
     assert!(words.contains("Road.md"), "{words}");
     bench.write("Road.md", &road);
     bench.frame();
@@ -589,6 +599,13 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
     let mut acts = bench.library.acts.newest_first();
     assert!(acts.any(|act| act.words.contains("Pier.md")), "it is named");
     drop(acts);
+    // The links changed since the offer: the press counts them again.
+    bench.write("Road.md", "No link.");
+    bench.watch();
+    bench.press_offer();
+    let act = bench.library.acts.newest_first().next().unwrap();
+    assert_eq!(act.words, "No note links to “Watch” now.");
+    assert!(act.offers.is_empty());
 
     // A second entry or file with the old or the new name: no one can say what a link means.
     let loaded = bench.library.loaded.as_ref().unwrap();
@@ -609,7 +626,7 @@ fn a_rename_updates_the_links_that_still_are_as_read() {
 fn two_files_with_one_id_become_two_entries() {
     let mut bench = Bench::new(&["Wolf", "Ash"]);
     let text = bench.read("Wolf.md");
-    bench.write("Wolf copy.md", text.clone() + "Variant.\n");
+    bench.write("Den/Wolf.md", text.clone() + "Variant.\n");
     bench.watch();
     let choices = CampaignDocument::load(&bench.campaign).unwrap();
     let catalogue = Catalogue::load(bench.campaigns.modules(), Some(&choices.campaign));
@@ -622,31 +639,33 @@ fn two_files_with_one_id_become_two_entries() {
     let draft = bench.draft("Wolf.md", "My words.");
     bench.library.save();
     assert_eq!(bench.read("Wolf.md"), draft);
-    let copy = bench.read("Wolf copy.md");
+    let copy = bench.read("Den/Wolf.md");
     assert_eq!(copy, text + "Variant.\n");
 
-    bench.open("Wolf copy.md");
+    bench.open("Den/Wolf.md");
     let repairs = bench.library.repairs();
-    let repair = &repairs[bench_repair(&repairs, "Wolf copy.md")];
+    let repair = &repairs[bench_repair(&repairs, "Den/Wolf.md")];
     let newer = copy.clone() + "Outside.\n";
-    bench.write("Wolf copy.md", &newer);
+    bench.write("Den/Wolf.md", &newer);
     bench.library.separate(repair, &bench.campaigns);
     assert!(bench.refusal().is_some(), "not the file that the DM saw");
-    assert_eq!(bench.read("Wolf copy.md"), newer);
-    bench.write("Wolf copy.md", &copy);
+    assert_eq!(bench.read("Den/Wolf.md"), newer);
+    bench.write("Den/Wolf.md", &copy);
 
     bench.library.separate(repair, &bench.campaigns);
-    let separate = bench.read("Wolf copy.md");
+    let words = &bench.library.acts.newest_first().next().unwrap().words;
+    assert_eq!(words, "Den/Wolf.md is now a separate entry.");
+    let separate = bench.read("Den/Wolf.md");
     assert_ne!(note_id(&separate), Some(id));
     assert!(separate.ends_with("Variant.\n"));
     assert_eq!(bench.read("Wolf.md"), draft);
     assert_eq!(bench.undo("Undo separate entry"), None);
-    assert_eq!(bench.read("Wolf copy.md"), copy);
+    assert_eq!(bench.read("Den/Wolf.md"), copy);
     bench.library.separate(repair, &bench.campaigns);
-    bench.write("Wolf copy.md", &newer);
+    bench.write("Den/Wolf.md", &newer);
     assert!(bench.undo("Undo separate entry").is_some());
-    assert_eq!(bench.read("Wolf copy.md"), newer);
-    fs::remove_file(bench.file("Wolf copy.md")).unwrap();
+    assert_eq!(bench.read("Den/Wolf.md"), newer);
+    fs::remove_file(bench.file("Den/Wolf.md")).unwrap();
 
     // A copied folder: one press for all its files, and the links between them follow.
     let den = create_module(&bench.dir.path().join("den"), "Den", "den").unwrap();
