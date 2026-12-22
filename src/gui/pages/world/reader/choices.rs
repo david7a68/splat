@@ -49,7 +49,7 @@ pub(crate) fn creation_place(
 
 impl ValueChoices {
     fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
-        let choices = index.world_lists();
+        let choices = &index.world_lists;
         match self.key {
             "in" | "home" | "connected_locations" | "territory" | "relevant_locations" => {
                 &choices.places
@@ -76,7 +76,7 @@ impl ValueChoices {
             let Some((tier, _)) = item.name_match(words) else {
                 continue;
             };
-            if !item.is_campaign_file() {
+            if !item.is_private() {
                 continue;
             }
             let id = item.entry.id;

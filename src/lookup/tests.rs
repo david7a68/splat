@@ -105,7 +105,7 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         found
     };
     let mut all = BTreeMap::new();
-    let checks = index.world_checks();
+    let checks = &index.world_checks;
     for (at, item) in index.items.iter().enumerate() {
         if item.is_builtin() {
             continue;
@@ -125,13 +125,14 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         let related = world::related::related_facts(item, index);
         let related = related.relationships.into_iter();
         let related: Vec<_> = related.map(|page| (page.name, page.detail)).collect();
+        let groups = index.groups_of(&item.entry).iter().map(|group| &group.0);
         let near = (
             index.place_of(id).map(path),
             sorted(&index.inside(&item.entry)),
             sorted(index.residents(id)),
             sorted(index.members(id)),
             sorted(&index.history_of(id)),
-            index.groups_of(&item.entry).iter().map(|group| &group.0),
+            groups.collect::<Vec<_>>(),
         );
         let words = (
             &*item.entry.fields,
@@ -150,20 +151,14 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
             index.usable_in_play(item),
             index.stories.targets(at).map(path).collect::<Vec<_>>(),
         );
-        let near = (
-            near.0,
-            near.1,
-            near.2,
-            near.3,
-            near.4,
-            near.5.collect::<Vec<_>>(),
-        );
         all.insert(
             key,
             format!("{words:#?}\n{lines:?}\n{near:?}\n{related:?}\n{found:?}\n{own:?}"),
         );
     }
-    let groups = index.world_groups("").into_iter();
+    let groups = index
+        .world_groups_filtered("", &Default::default())
+        .into_iter();
     let groups = groups.map(|(key, rows)| {
         let rows = rows.into_iter().map(|(at, depth)| (path(at), depth));
         (key, rows.collect::<Vec<_>>())
@@ -172,12 +167,20 @@ fn facts(index: &ContentIndex, words: &[&str]) -> BTreeMap<String, String> {
         "groups".into(),
         format!("{:#?}", groups.collect::<Vec<_>>()),
     );
-    all.insert("choices".into(), format!("{:?}", index.world_choices()));
+    all.insert("choices".into(), format!("{:?}", index.world_choices));
     let wanted = checks
         .requests()
         .iter()
         .map(|((count, name), on)| (name, count.0, sorted(on)));
     all.insert("wanted".into(), format!("{:?}", wanted.collect::<Vec<_>>()));
+    let shared = |rows: &world::checks::Shared| {
+        let rows = rows.iter().map(|(name, on)| (name.clone(), sorted(on)));
+        rows.collect::<Vec<_>>()
+    };
+    let twice = (shared(&checks.shared_names), shared(&checks.repeated));
+    let copies: Vec<_> = index.duplicate_world.keys().collect();
+    let counts = (checks.problems(), twice, copies);
+    all.insert("checks".into(), format!("{counts:#?}"));
     let mut errors = index.errors.clone();
     errors.sort();
     all.insert("errors".into(), errors.join("\n"));
@@ -234,6 +237,14 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
             &new_world("Storm", storm, "A storm floods the road.\n"),
         ),
         ("Notes/Harbour.md", &harbour("tags: [harbour]\n", docks)),
+        (
+            "Notes/Open.md",
+            "- [ ] Who paid [[Nobody Here]]?\n- [x] Is it cold?\n- It rained 3 days ago.\n",
+        ),
+        (
+            "Locations/Hall.md",
+            &new_world("Hall", "  type: location", "## Guards\n"),
+        ),
     ]);
     crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
     let lost = pier("Lost Pier");
@@ -256,7 +267,8 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let looped = ferry("").replace("type: location", "type: location\nsplat_in: '[[Ferry]]'");
     let told = |title: &str, words: &str| session(played, title, words);
     let (many, one) = ("tags: [harbour, smugglers]\n", "tags: [harbour]\n");
-    let bay = "# Bay\n\nNear the [[Ferry]] and Rook.\n".into();
+    let bay = |name: &str| format!("# {name}\n\nNear the [[Ferry]] and Rook.\n");
+    let twin = |at: u128| world_file(Uuid::from_u128(7), &format!("Twin {at}"), "", "One id.\n");
     let wrong = "---\nsplat_schema: 2\nsplat_id: [\n---\n".into();
     let steps = [
         ("words", play, told("Crossing", "- [ ] Find [[Lost Pier]].")),
@@ -303,7 +315,17 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
         ("the first copy goes", far, gone()),
         ("the note goes", "Copy.md", gone()),
         ("the note comes back", moved, lost),
-        ("a new note", "Bay.md", bay),
+        ("a new note", "Bay.md", bay("Bay")),
+        ("a move and an edit", "Bay.md", gone()),
+        ("a move and an edit", "Cove.md", bay("Cove")),
+        (
+            "a move and an edit",
+            old,
+            mill("See [[Bay]] and [[Cove]].\n\n- [ ] Who left?\n"),
+        ),
+        ("two new files with one id", "Twin 1.md", twin(1)),
+        ("two new files with one id", "Twin 2.md", twin(2)),
+        ("one of the two goes", "Twin 2.md", gone()),
         ("a full name", at, rook("Rook Ambry", found)),
         ("a place", at, rook("Rook Ambry", placed)),
         ("a place loop", ferries, looped),
@@ -359,6 +381,17 @@ fn a_followed_change_gives_the_index_that_a_load_gives() {
     let next = Arc::new(index).checked().unwrap();
     assert_eq!(names(&next, next.search("zylvark")), ["Bog Beast"]);
     assert_eq!(next.items[mill].entry.path, "Locations/Old Mill.md");
+    // A load reads no symbolic link, so a file that becomes one is gone.
+    #[cfg(unix)]
+    {
+        let (file, moved) = ("Creatures/Bog Beast.md", dir.path().join(".moved"));
+        std::fs::rename(shelf.path().join(file), &moved).unwrap();
+        std::os::unix::fs::symlink(moved, shelf.path().join(file)).unwrap();
+        let next = next.checked().unwrap();
+        assert!(next.search("zylvark").is_empty());
+        let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        assert_eq!(facts(&next, &words), facts(&fresh, &words));
+    }
 }
 
 #[test]
@@ -366,7 +399,10 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
     let hidden = "The gate.\n\n<!-- vesperbell -->\n%% vesperbell %%\n";
     let alias = "  type: location\n  aliases: [Iron Door]";
     let (_dir, campaign) = campaign_with(&[
-        ("Creatures/Ashwolf.md", &creature("Ashwolf", "")),
+        (
+            "Creatures/Ashwolf.md",
+            &format!("{}\nThe 川 beast.\n", creature("Ashwolf", "")),
+        ),
         ("Bad Wolf.md", "# Bad Wolf\n\nA story.\n"),
         ("Werewolf Lore.md", "# Werewolf Lore\n\nSilver.\n"),
         ("Harbor.md", "# Harbor\n\nThe smugglers hide here.\n"),
@@ -378,7 +414,7 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
             "Gull.md",
             "---\naliases: Lighthouse\ntags: [saltwatch]\n---\n# Gull\n",
         ),
-        ("Azure 2.md", "# Azure 2\n"),
+        ("Azure 2.md", "# Azure 2\n\nOn the 川.\n"),
         ("Azure 10.md", "# Azure 10\n"),
     ]);
     let index = load(&campaign);
@@ -393,6 +429,8 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
         ("iron door", &["Keep"]),
         ("saltwatch", &["Gull"]),
         ("azure", &["Azure 2", "Azure 10"]),
+        // One character of another script can be a word.
+        ("川", &["Ashwolf", "Azure 2"]),
     ] {
         assert_eq!(own(words), expected, "{words}");
     }
@@ -423,6 +461,7 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
         "Werewolf Lore",
     ];
     assert!(order.map(place).is_sorted(), "{wolves:?}");
+    assert_eq!(names(&index, index.world_files("川")), ["Azure 2"]);
     // One letter finds names, and not every text that has it.
     let found = names(&index, index.search("z"));
     assert!(!found.is_empty() && found.iter().all(|name| name.to_lowercase().contains('z')));
@@ -431,7 +470,7 @@ fn one_letter_a_word_and_a_typo_find_names_before_texts() {
     assert_eq!((&best[..], all), (&every[..4], every.len()));
     let line = |words: &str, term: &str| {
         let at = index.search(words)[0];
-        index.match_line(at, &[term.into()])
+        Some(index.match_excerpt(at, &[term.into()])?.0)
     };
     assert!(
         line("powdered rhubarb leaf", "rhubarb")
@@ -503,7 +542,7 @@ fn the_indexed_search_finds_what_reading_every_item_finds() {
             every.extend(
                 typed
                     .with_text(name, &prose[at], 7)
-                    .map(|rank| (rank, item.origin(), at)),
+                    .map(|rank| (rank, item.origin, at)),
             );
         }
         let every = index.first(every, usize::MAX);
@@ -544,6 +583,7 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
     for (words, path, heading) in [
         ("lantern bridge", "Sessions/Session 1.md", "Lantern bridge"),
         ("floodgate", "Keep.md", "Floodgate"),
+        ("flodgate", "Keep.md", "Floodgate"),
         ("room #3", "Gate.md", "Room #3"),
         ("low water", "Rules/Tide.md", "Low water"),
     ] {
@@ -567,7 +607,7 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         let link = index.link_to_section(at, Some(heading));
         let mut lookup = lookup_in(index.clone(), &campaign);
         let link = link.trim_matches(['[', ']']);
-        let to = card::Destination::of_link(Some(&index), link);
+        let to = card::Destination::from_note(Some(&index), link, None);
         assert!(lookup.open_destination(&to), "{link}");
         let open = lookup.reading_file().unwrap();
         assert_eq!(
@@ -583,7 +623,7 @@ fn a_heading_opens_its_note_there_whatever_the_note_is() {
         lookup.preview_result(lookup.results(), row);
         assert!(lookup.result_row(row).unwrap().file.is_none());
         assert!(
-            matches!(&lookup.here.target, Some(Passage::Section { index, .. }) if *index == row + 1)
+            matches!(&lookup.here.seen.target, Some(Passage::Section { index, .. }) if *index == row + 1)
         );
     }
 }
@@ -609,7 +649,7 @@ fn a_link_leads_to_the_one_note_that_it_names() {
     let wolf = plain.items[at].entry.clone();
     let key = wolf.key.clone().unwrap();
     let copy = creature("Wolf", &format!("splat_origin: {{key: '{key}'}}\n"));
-    let (_dir, campaign) = campaign_with(&[
+    let (dir, campaign) = campaign_with(&[
         ("Powers/Verori.md", headings),
         ("A/Twin.md", "One\n"),
         ("B/Twin.md", "Two\n"),
@@ -723,6 +763,37 @@ fn a_link_leads_to_the_one_note_that_it_names() {
             );
         }
     }
+    // A stat block leads to one creature, the same for World and for the encounters. The
+    // campaign's plain note hides the book's file of that name.
+    let stem = |name: &str| {
+        let [stem, _] = plain.items[plain.search(name)[0]].file_keys();
+        stem
+    };
+    let (hidden, book) = (stem("aboleth"), stem("owlbear"));
+    put(dir.path(), "Beasts/Real.md", &creature("Signal", ""));
+    put(dir.path(), &format!("Notes/{hidden}.md"), "No stats.\n");
+    let cast = [
+        ("[[Signal]]".into(), None),
+        ("[[Verori]]".into(), None),
+        (format!("[[{hidden}]]"), None),
+        ("[[Real]]".into(), Some("Signal")),
+        ("Signal".into(), Some("Signal")),
+        (format!("[[{book}]]"), Some("Owlbear")),
+    ];
+    for (n, (link, _)) in cast.iter().enumerate() {
+        let npc = new_world(&format!("'{n}'"), &format!("  stat_block: '{link}'"), "");
+        put(dir.path(), &format!("Cast/{n}.md"), &npc);
+    }
+    let index = load(&campaign);
+    let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
+    let blocks = world_stat_blocks(&catalogue).map(|(npc, _, id)| {
+        let (link, expected) = &cast[npc.entry.name.parse::<usize>().unwrap()];
+        let world = index.world_target(&npc.entry, "creature");
+        let found = [id.and_then(|id| index.position(id)), world];
+        let found = found.map(|at| Some(index.items[at?].entry.name.as_str()));
+        assert_eq!(found, [*expected; 2], "{link}");
+    });
+    assert_eq!(blocks.count(), cast.len());
 }
 
 /// An act keeps its file and heading, and finds that file again or says why not.
@@ -741,6 +812,7 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
     let (dir, campaign) = campaign_with(&[
         ("Keep.md", &keep),
         ("Keep copy.md", &keep),
+        ("Road.md", "Past the Keep.\n"),
         ("Gate.md", gate),
     ]);
     let index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
@@ -762,7 +834,10 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
             Ok(at),
             "each copy is its own file"
         );
+        assert_eq!(index.at_file(file.id, path), Some(at));
+        assert_eq!(index.at_file(file.id, "Elsewhere.md"), None);
         assert_eq!(index.duplicate_copies(&index.items[at]).unwrap().len(), 2);
+        assert_eq!(paths(&index, index.mentions_of(file.id)), ["Road.md"]);
     }
     let mut section = index.entry_file(index.at_path("Gate.md").unwrap()).unwrap();
     section.heading = Some("Gone".into());
@@ -785,9 +860,11 @@ fn a_row_acts_on_its_own_file_or_says_why_not() {
         (section, Some(Passage::Heading("Floodgate".into())))
     );
     // The heading goes. The note stays open, and the next press names the note alone.
-    put(dir.path(), "Gate.md", "# Gate\n\nRust.\n");
+    put(dir.path(), "Gate.md", "# Gate\n\nThe floodgate rusts.\n");
     let next = follow(lookup.index.as_ref().unwrap(), "Gate.md");
     lookup.take_index(next);
+    lookup.refresh_matches();
+    assert_eq!((lookup.match_count(), lookup.here.highlight), (1, None));
     let open = lookup.entry_to_open().unwrap();
     assert_eq!(
         (open.file.path.as_str(), open.file.heading),
@@ -867,6 +944,7 @@ fn places_groups_and_events_connect_from_both_ends() {
             "History/Revolt.md",
             &new_world("Revolt", revolt, "The Arena fell.\n"),
         ),
+        ("Beasts/Mimic.md", &creature("Dock", "")),
         ("Setting.md", "```\n[[Horn Rings]]\n```\n"),
         ("Rumours.md", "Talk of a Horn Ringsmith.\n"),
     ]);
@@ -931,7 +1009,7 @@ fn places_groups_and_events_connect_from_both_ends() {
     );
     let warning = "Ring is in Rung, and Rung is in Ring. Change one of them.";
     assert_eq!(index.place_loop_words(id("Ring")).as_deref(), Some(warning));
-    let groups = index.world_groups("");
+    let groups = index.world_groups_filtered("", &Default::default());
     let listed = |order: u8, name: &str| {
         let rows = &groups[&(order, name.to_owned())];
         rows.iter()
@@ -981,13 +1059,17 @@ fn places_groups_and_events_connect_from_both_ends() {
     let folder = index.type_folder(&WorldType::LOCATION);
     assert_eq!(folder.as_deref(), Some("Places"));
 
-    // Two places have the alias, so the DM chooses. A filter is no name for a new note.
+    // Two places have the alias, so the DM chooses, also beside a creature of that name.
+    // A filter is no name for a new note.
     let mut lookup = lookup_in(index, &campaign);
-    lookup.set_query("type:location dock");
-    assert_eq!(
-        (lookup.showing(), lookup.highlighted()),
-        (Showing::Nothing, None)
-    );
+    for words in ["dock", "type:location dock"] {
+        lookup.set_query(words);
+        assert_eq!(
+            (lookup.showing(), lookup.here.highlight),
+            (Showing::Nothing, None),
+            "{words}"
+        );
+    }
     assert!(!lookup.accept_search() && lookup.results_shown());
     for row in [0, 1].map(|row| lookup.result_row(row).unwrap()) {
         assert!(
@@ -1039,7 +1121,7 @@ fn back_and_forward_return_to_what_was_on_screen() {
     let place = |lookup: &Lookup| match lookup.showing() {
         Showing::Entry(at) => lookup.index.as_ref().unwrap().items[at].entry.name.clone(),
         Showing::Written(at) => lookup.written_at(at).unwrap().title.clone(),
-        Showing::Generated => format!("NPC {}", lookup.generated_name().unwrap()),
+        Showing::Generated => format!("NPC {}", lookup.generated().unwrap().name),
         other => format!("{other:?}"),
     };
     let notes = || {
@@ -1093,7 +1175,7 @@ fn back_and_forward_return_to_what_was_on_screen() {
     assert_eq!(place(&lookup), "Bay");
     lookup.go(Step::Back);
     assert_eq!(place(&lookup), "Veldrin", "Back passes a card that is gone");
-    assert_eq!(lookup.discarded_name(), Some("Tally"));
+    assert!(lookup.acts.of("npc").unwrap().words.contains("Tally"));
     lookup.open_position(qorvax);
     assert!(
         !lookup.can_step(Step::Forward),
@@ -1107,6 +1189,15 @@ fn back_and_forward_return_to_what_was_on_screen() {
     assert_eq!(lookup.showing(), Showing::Choice);
     lookup.go(Step::Back);
     assert_eq!(place(&lookup), "Qorvax");
+    // The whole list comes back too, and not its first rows.
+    lookup.set_query("fire");
+    lookup.here.seen.show_all = true;
+    let count = lookup.result_count();
+    lookup.open_position(bay);
+    lookup.go(Step::Back);
+    lookup.refresh_matches();
+    assert!(count > RESULTS_LISTED);
+    assert_eq!(lookup.result_count(), count);
 }
 
 /// More notes than one frame may read, so each answer comes later.
@@ -1217,7 +1308,7 @@ fn a_write_during_a_read_lands_in_the_next_index() {
         ..Lookup::default()
     };
     // Before the first index, only the last link opens. A search or a close ends the wait.
-    let link = |words: &str| card::Destination::of_link(None, words);
+    let link = |words: &str| card::Destination::from_note(None, words, None);
     let mut lookup = new();
     lookup.open_destination(&link("Place 1"));
     lookup.open_destination(&link("Place 2"));
@@ -1329,16 +1420,17 @@ fn an_unsaved_npc_survives_a_restart_in_its_own_campaign() {
     second.discard_generated();
     second.recover(&mut drafts);
     assert!(drafts.is_empty());
-    second.undo_discard_generated();
+    let discarded = second.acts.of("npc").unwrap().id;
+    crate::design::acts::undo(&mut second, |lookup| &mut lookup.acts, discarded);
     assert_eq!(second.generated_card(), held.as_ref());
     // A failed save keeps the NPC, and says why.
     second.edit_generated(|card| card.npc.name = "???".into());
     second.save_generated(&mut Default::default());
     assert!(second.npc.is_some() && second.here.create_error.is_some());
     second.discard_generated();
-    second.leave_campaign(Some(stranger.id));
+    second.leave_campaign();
     assert!(
-        second.discarded_name().is_none(),
+        second.acts.is_empty(),
         "the discarded NPC belongs to its campaign"
     );
 }

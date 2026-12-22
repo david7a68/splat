@@ -3,7 +3,6 @@ use super::{FoldMark, FoldOf, Inputs, Source};
 use crate::lookup::{ContentIndex, MISSING_LINK, NoteFile, WikiLink};
 use crate::markdown_view::NOTE_LINK;
 use pulldown_cmark::{CowStr, Event, HeadingLevel, LinkType, Tag, TagEnd};
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -157,9 +156,9 @@ impl<'a> Events<'a, '_> {
         };
         let note = relative_note(&url, index, self.inputs.from).map(CowStr::from);
         let url = note.unwrap_or(url);
-        match index.reader_destination(&url, self.inputs.from) {
-            Cow::Owned(missing) => missing.into(),
-            Cow::Borrowed(_) => url,
+        match url.strip_prefix(NOTE_LINK) {
+            Some(note) => index.link_url(note, self.inputs.from).into(),
+            None => url,
         }
     }
 

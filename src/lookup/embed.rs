@@ -123,7 +123,7 @@ pub fn shown(
         fault(Fault::Itself)
     } else if chain.contains(&item.entry.id) {
         fault(Fault::Again)
-    } else if !item.is_campaign_note() || chain.len() > DEPTH {
+    } else if !item.is_private() || chain.len() > DEPTH {
         Shown::Link
     } else {
         match (part(&item.entry.body, heading), heading) {

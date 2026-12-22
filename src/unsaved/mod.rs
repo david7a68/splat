@@ -478,13 +478,17 @@ impl Splat {
             });
             (name, "World", work)
         });
-        let lookup = self.lookup.generated_name().map(|name| {
-            let work = CloseWork::new("Lookup", key::LOOKUP_NPC, |root| {
-                root.app.notes_give_way();
-                root.app.lookup.show_generated();
+        let lookup = self
+            .lookup
+            .generated()
+            .map(|npc| npc.name.as_str())
+            .map(|name| {
+                let work = CloseWork::new("Lookup", key::LOOKUP_NPC, |root| {
+                    root.app.notes_give_way();
+                    root.app.lookup.show_generated();
+                });
+                (name, "Lookup", work)
             });
-            (name, "Lookup", work)
-        });
         world.into_iter().chain(lookup)
     }
 
